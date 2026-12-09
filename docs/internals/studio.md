@@ -1215,10 +1215,18 @@ when it has no disposition and discharges only on a prior acknowledgement.
 Studio links the play name to Fleet and shows no action controls on that row.
 
 If an older daemon returns 404 for this route, the browser uses its existing
-queue projection and reads. A missing required source on a daemon that serves
-the route returns 424 and stays a board error. The fallback stays until support
-ends for daemons that lack the route. It recognizes the same explicit unreadable
-marker. A daemon already serving a projected gated item retains its reported meaning.
+queue projection and reads. The route first shipped in release 1.2.0, so the
+daemons that answer 404 are 1.1.0 and older. A mounted board remembers the 404
+and asks for the route again a minute later, so such a daemon is not sent a
+failing board request on every poll and a daemon upgraded in place is picked up
+within a minute. A missing required source on a daemon that serves the route
+returns 424 and stays a board error. The fallback stays until support ends for
+daemons that lack the route. It recognizes the same explicit unreadable marker,
+and the browser test runs every projection vector the server runs, the
+server-only ones included: a run or invocation without a status, which an older
+daemon's lists can also carry, projects as the server projects it and shows an
+empty status. A daemon already serving a projected gated item retains its
+reported meaning.
 
 ## apps/studio/backend/src/lionagi_studio/services/leo.py
 

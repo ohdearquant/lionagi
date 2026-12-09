@@ -216,7 +216,7 @@ function buildAttentionItems(
     // DESIGN-BRIEF §0: a daemon-restart reap is housekeeping, never attention
     // — it must not surface here as "failed" or under any other reason.
     if (isOrphanedReason(run)) continue;
-    const s = run.status.toLowerCase();
+    const s = statusText(run.status).toLowerCase();
     const derived = deriveDisplayStatus(run);
     // Status-based reasons take precedence; stale health is the fallback so
     // an actionable gated/stuck run never degrades into an informational row.
@@ -249,7 +249,7 @@ function buildAttentionItems(
       reason,
       startedAt: run.started_at ?? null,
       href: `/runs/${run.id}`,
-      status: run.status,
+      status: statusText(run.status),
       ...(reason === "failed" && run.status_reason_summary
         ? { reasonSummary: run.status_reason_summary }
         : {}),
@@ -257,7 +257,7 @@ function buildAttentionItems(
   }
 
   for (const inv of invocations) {
-    const s = inv.status.toLowerCase();
+    const s = statusText(inv.status).toLowerCase();
     if (FAILED_STATUSES.has(s)) {
       if (!failedRecently(inv.ended_at, inv.started_at, nowSec)) continue;
       items.push({
@@ -267,7 +267,7 @@ function buildAttentionItems(
         reason: "failed",
         startedAt: inv.started_at ?? null,
         href: `/invocations/${inv.id}`,
-        status: inv.status,
+        status: statusText(inv.status),
       });
     } else if (GATED_STATUSES.has(s)) {
       items.push({
@@ -277,7 +277,7 @@ function buildAttentionItems(
         reason: "gated",
         startedAt: inv.started_at ?? null,
         href: `/invocations/${inv.id}`,
-        status: inv.status,
+        status: statusText(inv.status),
       });
     }
   }
@@ -362,6 +362,12 @@ function displayAttentionItem(row: AttentionReadItem, runs: ReadonlyMap<string, 
   return item;
 }
 
+// A daemon's runs and invocations can carry a null or missing status, because the store's status
+// column is nullable. Such a row matches no status and shows an empty one, as a board row does.
+function statusText(status: string | null | undefined): string {
+  return status ?? "";
+}
+
 // Board order (Running now): creation order, oldest first — never recency.
 // The API sorts by updated_at (recency), which is right for Recent Runs but
 // wrong here — updated_at bumps on every message, so a recency-ordered board
@@ -398,7 +404,7 @@ function deriveRecentRuns(runs: RunSummary[]): RunSummary[] {
 
 function deriveActiveInvocations(invocations: InvocationSummary[]): InvocationSummary[] {
   return invocations
-    .filter((i) => RUNNING_STATUSES.has(i.status.toLowerCase()))
+    .filter((i) => RUNNING_STATUSES.has(statusText(i.status).toLowerCase()))
     .sort(
       (a, b) => invocationCreationKey(a) - invocationCreationKey(b) || a.id.localeCompare(b.id),
     );
