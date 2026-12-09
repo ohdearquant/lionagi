@@ -113,7 +113,7 @@ async def test_create_agent_applies_its_model_settings_in_one_place(tmp_path, pr
     spec = _make_coding_preset(
         cwd=str(tmp_path), effort="high", system_prompt=None, role="implementer"
     )
-    spec._set_origins(effort="explicit", supplied_model=True)
+    spec.set_origins(effort="explicit", effort_in_model=True)
     created = await create_agent(
         spec, chat_model=model(), load_settings=False, resolved_mcp_servers={}
     )
