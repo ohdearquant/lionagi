@@ -29,7 +29,12 @@ from lionagi.ln import (
     import_module,
     prepare_process_group_env,
 )
-from lionagi.ln._proc import _end_abandoned_spawn, _spawn_in_group, env_without_state_db_url
+from lionagi.ln._proc import (
+    _close_group_launch,
+    _end_abandoned_spawn,
+    _spawn_in_group,
+    env_without_state_db_url,
+)
 from lionagi.ln.concurrency import CancelScope, get_cancelled_exc_class
 from lionagi.ln.concurrency.errors import shield_quietly
 
@@ -979,7 +984,11 @@ def _make_exec_handler(
             with CancelScope(shield=True):
                 try:
                     group_witnesses = (
-                        capture_group_witnesses(proc, expected_leader_created=leader_created)
+                        capture_group_witnesses(
+                            proc,
+                            expected_leader_created=leader_created,
+                            expected_marker=group_marker,
+                        )
                         if leader_created is not None
                         else ()
                     )
@@ -993,6 +1002,10 @@ def _make_exec_handler(
                 except Exception:  # noqa: BLE001 -- still attempt to reap the child
                     logger.warning("notify.on_terminal global adapter: exec_cleanup_unconfirmed")
                 await _await_proc_dead(proc, safe_logging=safe_logging)
+        if proc is not None:
+            # The group has been read and, where the exchange failed, ended; the launcher's
+            # sentinel leaves it once its lifeline is closed.
+            _close_group_launch(proc)
         if isinstance(primary, (asyncio.TimeoutError, get_cancelled_exc_class())):
             if isinstance(primary, get_cancelled_exc_class()):
                 raise primary

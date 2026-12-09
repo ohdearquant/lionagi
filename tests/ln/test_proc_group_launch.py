@@ -75,14 +75,9 @@ async def test_a_platform_binary_left_holding_the_output_is_ended_at_the_timeout
 async def test_teardown_signals_no_group_whose_number_now_names_another_spawn() -> None:
     ours_env, ours = _proc.prepare_process_group_env()
     other_env, other = _proc.prepare_process_group_env()
-    mine, mine_created = await _proc._spawn_in_group(
-        ["/usr/bin/true"], ours_env, ours, through_launcher=True
-    )
+    mine, mine_created = await _proc._spawn_in_group(["/usr/bin/true"], ours_env, ours)
     theirs, _ = await _proc._spawn_in_group(
-        [sys.executable, "-c", "import time; time.sleep(30)"],
-        other_env,
-        other,
-        through_launcher=True,
+        [sys.executable, "-c", "import time; time.sleep(30)"], other_env, other
     )
     try:
         assert await mine.wait() == 0
@@ -121,9 +116,7 @@ async def test_a_command_collected_before_its_exec_is_reported_keeps_its_leader(
 
     monkeypatch.setattr(_proc.GroupLaunch, "exec_error", late_report)
     env, marker = _proc.prepare_process_group_env()
-    proc, created = await _proc._spawn_in_group(
-        ["/usr/bin/true"], env, marker, through_launcher=True
-    )
+    proc, created = await _proc._spawn_in_group(["/usr/bin/true"], env, marker)
     try:
         assert proc.returncode == 0, "the command was not collected before the spawn returned"
         assert created is not None
