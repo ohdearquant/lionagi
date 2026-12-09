@@ -628,8 +628,18 @@ like a quiet subprocess.
 
 A child can also close its stdin before the whole prompt is written to it
 and still exit cleanly. `ndjson_from_cli` then calls `on_input_incomplete`
-with one sentence naming the prompt's size and why the write stopped. Codex
-is the provider that passes this callback today. A Codex turn that produced
+with one sentence naming the prompt's size and why the write stopped. A
+prompt that fits in the pipe buffer is written in full whether or not the
+child reads it, so with this callback the spawn gives the child a pipe
+whose read end this process also keeps open. When the child has exited,
+the bytes it never read are still in that pipe; `ndjson_from_cli` counts
+them (`FIONREAD`) and names the count in the same kind of sentence. It
+then closes its read end, so a write still waiting on a full pipe fails
+at once rather than waiting for teardown. The count is taken when the CLI
+exits: a process the CLI started that still holds its input may read more
+afterwards, and on a platform where the count cannot be read only the
+write's own outcome is reported. Codex is the provider that passes this
+callback today. A Codex turn that produced
 nothing fails with that sentence in its failure; a turn that
 answered keeps its outcome and ends its stream with a `result` chunk carrying
 `{"input_incomplete": <sentence>}`, which `run()` stores on the reply's
