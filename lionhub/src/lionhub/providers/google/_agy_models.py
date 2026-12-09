@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import Any
 
 from lionhub.providers.model_spec import _clamp_gemini_effort
 
@@ -186,7 +188,13 @@ def resolve_agy_model(
     return (_with_tier(target, effort) or target) if effort is not None else target
 
 
-def _cli_model_report(model: str | None, effort: str | None) -> dict[str, object] | None:
+def _cli_model_report(
+    model: str | None, effort: str | None, resolved: Mapping[str, Any]
+) -> dict[str, object] | None:
+    """The Antigravity model a profile runs, for ``profile.show``, with the command
+    ``--check-availability`` runs for it: ``agy`` and the arguments the check builds for the
+    profile's *resolved* settings on this host (``_agy_models_args``). None for a profile that
+    does not run on Antigravity."""
     if not isinstance(model, str) or not model:
         return None
     from lionagi.service.connections.registry import EndpointRegistry
@@ -203,10 +211,14 @@ def _cli_model_report(model: str | None, effort: str | None) -> dict[str, object
     ):
         return None
 
+    from lionhub.providers.google.gemini_code import _agy_models_args
+    from lionhub.tools._seatbelt import seatbelt_available
+
     selection = parse_model_spec(model)
     _, _, name = selection.model.partition("/")
     return {
         "name": resolve_agy_model(name, effort=effort or selection.effort),
         "availability": "not_checked",
-        "check_command": ["agy", "models"],
+        # agy's own flags; under the macOS sandbox the check runs it inside that sandbox.
+        "check_command": ["agy", *_agy_models_args(not seatbelt_available(), resolved)],
     }

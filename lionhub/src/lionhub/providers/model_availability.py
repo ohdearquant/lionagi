@@ -39,7 +39,7 @@ alone, a record is written ``0600`` without following a link, and a record that 
 regular file of the current user's that no one else may read or write is ignored.
 
 Antigravity: ``agy models`` as the run's account under its child policy (``_probe_agy_model``),
-whose ``unknown`` is passed on as it is.
+whose answer and reason are passed on as they are.
 
 Claude Code: the CLI has no command that lists an account's models, so always unknown.
 """
@@ -151,16 +151,7 @@ async def check_model_availability(
     if canonical in PROVIDERS_EFFORT_VIA_MODEL_NAME:
         from lionhub.providers.google.gemini_code import _probe_agy_model
 
-        answer = await _probe_agy_model(model, dict(profile or {}))
-        if answer == "available":
-            return ModelAvailability(model, "available", "the account's model list names it")
-        if answer == "unavailable":
-            return ModelAvailability(
-                model, "unavailable", "the account's model list, read now, does not name it"
-            )
-        return ModelAvailability(
-            model, "unknown", "the Antigravity CLI's model list could not be read"
-        )
+        return await _probe_agy_model(model, dict(profile or {}))
     if canonical in _CLAUDE_PROVIDER_NAMES:
         return ModelAvailability(
             model, "unknown", "the Claude Code CLI has no command that lists an account's models"
