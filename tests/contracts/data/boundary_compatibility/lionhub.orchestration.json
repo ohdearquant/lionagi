@@ -1,5 +1,8 @@
 {
   "environment_lookups": {
+    "lionhub/src/lionhub/orchestration/engine_definitions.py": [
+      "os.environ.get:\"LIONAGI_STUDIO_ENGINE_EXPORT_ROOT\""
+    ],
     "lionhub/src/lionhub/orchestration/runs.py": [
       "os.environ.get:_RUN_ID_ENV_VAR"
     ],
@@ -244,7 +247,8 @@
       "enqueue_revival_heartbeat"
     ],
     "lionhub/src/lionhub/orchestration/engine_definitions.py": [
-      "import_engine_class"
+      "import_engine_class",
+      "resolve_engine_export_dir"
     ],
     "lionhub/src/lionhub/orchestration/engines/checkpoint.py": [
       "CheckpointError",
