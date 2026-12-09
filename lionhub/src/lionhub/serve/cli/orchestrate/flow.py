@@ -389,9 +389,11 @@ async def _persist_control_poller_state_bounded(env, state: str) -> None:
     write lock, and teardown's own status write is queued behind it. The budget
     bounds the caller, not the store: a cooperative write is cut at the budget,
     while one parked in a driver call (SQLite's busy wait) keeps the lock until
-    that call returns, bounded by the driver's busy timeout
-    (``LIONAGI_SQLITE_BUSY_TIMEOUT_MS``, 5 s by default). A write that ignores
-    the cancel is abandoned and reported, not awaited.
+    that call returns, which is when the driver gives up its busy wait. The
+    driver's busy timeout (``LIONAGI_SQLITE_BUSY_TIMEOUT_MS``, 5 s by default)
+    counts the sleeps SQLite asks for, not elapsed time, so on a loaded host the
+    wait can run well past it. A write that ignores the cancel is abandoned and
+    reported, not awaited.
     """
     write = _asyncio.ensure_future(_persist_control_poller_state(env, state))
     try:
@@ -4526,8 +4528,8 @@ async def _execute_dag(
     # The run-start publish is bounded the same way as the stop marker, and has
     # the same limit: a cooperative write is cut at the budget, while one parked
     # in the store driver's busy wait keeps the writer lock until that call
-    # returns, so run start can wait out the driver's busy timeout on a stalled
-    # store.
+    # returns, so run start can wait out the driver's busy wait on a stalled
+    # store, which can run past the nominal busy timeout.
     await _persist_control_poller_state_bounded(env, "active")
     _hb_task = _asyncio.ensure_future(_heartbeat_loop())
     _ctl_task = _asyncio.ensure_future(_control_poll_loop())
