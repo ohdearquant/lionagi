@@ -597,9 +597,9 @@ async def test_lookup_timeout_passes_spawn_bound_witnesses(monkeypatch):
         "prepare_process_group_env",
         lambda env=None: ({"MARKED": "secret"}, "secret-token"),
     )
+    # The spawn reads the leader in the module that starts it.
     monkeypatch.setattr(
-        _secret_resolution,
-        "observe_process_group_leader",
+        "lionagi.ln._proc.observe_process_group_leader",
         lambda pid, *, expected_marker: (
             16.0 if (pid, expected_marker) == (5151, "secret-token") else None
         ),
@@ -647,10 +647,10 @@ async def test_a_cancel_during_the_timeout_cleanup_waits_for_the_child_to_stop(
     stopped = []
     real = getattr(_secret_resolution, cleanup)
 
-    async def held_open(proc, leader_created):
+    async def held_open(proc, leader_created, group_marker):
         started.set()
         await release.wait()
-        await real(proc, leader_created)
+        await real(proc, leader_created, group_marker)
         stopped.append(proc.returncode)
 
     monkeypatch.setattr(_secret_resolution, cleanup, held_open)
@@ -664,6 +664,54 @@ async def test_a_cancel_during_the_timeout_cleanup_waits_for_the_child_to_stop(
         asyncio.get_running_loop().call_later(0.1, release.set)
         tg.cancel_scope.cancel()
     assert len(stopped) == 1 and stopped[0] is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS hides a platform binary's environment")
+@pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
+async def test_a_platform_binary_the_lookup_left_running_is_ended_at_its_timeout(
+    monkeypatch, tmp_path, one_name
+):
+    import os
+    import shlex
+    import signal
+    import time
+
+    import psutil
+
+    monkeypatch.setattr(_secret_resolution, "_LOOKUP_TIMEOUT_SECONDS", 1.0)
+    pid_file = tmp_path / "survivor.pid"
+    # The command exits at once. The sleep it leaves holds the output pipe, so the lookup
+    # runs into its timeout with only the sleep in the command's group.
+    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; exit 0"
+    lookup = resolve_secret_lookup_config(
+        settings=_block(["/bin/sh", "-c", script, "{name}"])
+    ).lookup
+
+    def gone(pid):
+        stop = time.monotonic() + 5.0
+        while time.monotonic() < stop:
+            try:
+                if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                    return True
+            except psutil.NoSuchProcess:
+                return True
+            time.sleep(0.02)
+        return False
+
+    try:
+        if one_name:
+            result = await _secret_resolution.lookup_one_name(lookup, NAME, env={}, max_bytes=64)
+            assert result.failure == "timeout"
+        else:
+            assert await _secret_resolution._run_lookup(lookup, NAME) is None
+        ended = gone(int(pid_file.read_text()))
+    finally:
+        try:
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+    assert ended, "the descendant outlived the lookup"
 
 
 @pytest.mark.asyncio

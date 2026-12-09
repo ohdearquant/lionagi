@@ -54,6 +54,11 @@ class _Child:
         return self.returncode
 
 
+def _command(argv):
+    """The command the group launcher was asked to run."""
+    return argv[argv.index("--") + 1 :]
+
+
 def _install_child(monkeypatch, child):
     calls = []
 
@@ -94,7 +99,7 @@ async def test_token_timeout_kills_reaps_and_warns_without_token(monkeypatch, ca
     caplog.set_level(logging.WARNING, logger="lionagi.studio.scheduler.github")
 
     assert await asyncio.wait_for(github._gh_cli_token(), 0.5) is None
-    assert calls[0][0] == ("gh", "auth", "token")
+    assert _command(calls[0][0]) == ("gh", "auth", "token")
     assert calls[0][1]["start_new_session"] is True
     assert child.stdin == b""
     assert child.kills == 1
@@ -207,7 +212,7 @@ async def test_success_returns_stripped_token_in_separate_session(monkeypatch, c
     caplog.set_level(logging.WARNING, logger="lionagi.studio.scheduler.github")
 
     assert await asyncio.wait_for(github._gh_cli_token(), 0.5) == "synthetic-secret-token"
-    assert calls[0][0] == ("gh", "auth", "token")
+    assert _command(calls[0][0]) == ("gh", "auth", "token")
     assert calls[0][1]["start_new_session"] is True
     assert "LIONAGI_STATE_DB_URL" not in calls[0][1]["env"]
     assert child.stdin == b""
