@@ -1604,16 +1604,20 @@ async def _spawn_in_group(
         raise
     launch.started()
     proc._lionagi_group_launch = launch
+    # Bound before the exec report is read, while the launcher still holds the pid and its
+    # environment carries the marker. A command that exits at once can be collected by the event
+    # loop while the report is read, and a leader looked for after that is gone.
+    leader_created = observe_process_group_leader(
+        getattr(proc, "pid", None),
+        expected_marker=group_marker,
+    )
     exec_error = await launch.exec_error()
     if exec_error is not None:
         # The launcher ended the group it made, the sentinel with it; collect the launcher.
         launch.close()
         await _wait_proc(proc)
         raise exec_error
-    return proc, observe_process_group_leader(
-        getattr(proc, "pid", None),
-        expected_marker=group_marker,
-    )
+    return proc, leader_created
 
 
 def _end_abandoned_spawn(group_marker: str, spawn: asyncio.Future) -> None:

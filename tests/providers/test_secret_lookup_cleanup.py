@@ -152,14 +152,14 @@ def install_fake(monkeypatch):
     # The constant is absent on the old implementation, so these tests still
     # exercise its observable unbounded wait when run as a red baseline.
     monkeypatch.setattr(secret_lookup, "_REAP_TIMEOUT_SECONDS", 0.03, raising=False)
-    monkeypatch.setattr(secret_lookup, "observe_process_group_leader", lambda *a, **k: None)
     monkeypatch.setattr(
         secret_lookup, "prepare_process_group_env", lambda env=None: ({"VISIBLE": "yes"}, "mark")
     )
 
     def install(proc):
         async def spawn(*args, **kwargs):
-            return proc
+            # No leader start time, as when the child cannot be bound to the spawn.
+            return proc, None
 
         async def terminate(child, **kwargs):
             assert child is proc
@@ -167,7 +167,7 @@ def install_fake(monkeypatch):
             proc.events.append("kill")
             proc.killed.set()
 
-        monkeypatch.setattr(secret_lookup.asyncio, "create_subprocess_exec", spawn)
+        monkeypatch.setattr(secret_lookup, "_spawn_in_group", spawn)
         monkeypatch.setattr(secret_lookup, "aterminate_process_group", terminate)
         return proc
 
@@ -538,10 +538,10 @@ async def test_cancellation_before_kill_finishes_cleanup_and_propagates(
     real_cleanup = getattr(secret_lookup, cleanup_name)
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def delayed_cleanup(child, leader_created):
+    async def delayed_cleanup(child, leader_created, group_marker):
         started.set()
         await release.wait()
-        await real_cleanup(child, leader_created)
+        await real_cleanup(child, leader_created, group_marker)
 
     monkeypatch.setattr(secret_lookup, cleanup_name, delayed_cleanup)
     task = asyncio.create_task(_lookup(path, proc))
@@ -767,7 +767,7 @@ async def test_terminate_failure_is_raised_once_the_child_is_reaped(
     with pytest.raises(OSError) as raised:
         await asyncio.wait_for(
             secret_lookup._terminate_and_reap(
-                proc, None, ignore_drain_failure=ignore_drain_failure
+                proc, None, "mark", ignore_drain_failure=ignore_drain_failure
             ),
             timeout=10.0,
         )

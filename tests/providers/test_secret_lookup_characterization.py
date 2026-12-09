@@ -31,17 +31,21 @@ def fake_child(monkeypatch):
         communicate=AsyncMock(return_value=(b"", b"")),
         wait=AsyncMock(return_value=-9),
     )
-    spawn = AsyncMock(return_value=proc)
+    spawn = AsyncMock(return_value=None)
     stop = AsyncMock()
     capture = Mock(return_value=((5151, 17.0),))
     observe = Mock(return_value=17.0)
-    monkeypatch.setattr(lookup_module.asyncio, "create_subprocess_exec", spawn)
+
+    async def spawn_in_group(argv, env, group_marker, **kwargs):
+        await spawn(*argv, env=env, group_marker=group_marker, **kwargs)
+        return proc, observe(proc.pid, expected_marker=group_marker)
+
+    monkeypatch.setattr(lookup_module, "_spawn_in_group", spawn_in_group)
     monkeypatch.setattr(
         lookup_module,
         "prepare_process_group_env",
         lambda env: ({**env, "GROUP_MARKER": "witness"}, "witness"),
     )
-    monkeypatch.setattr(lookup_module, "observe_process_group_leader", observe)
     monkeypatch.setattr(lookup_module, "capture_group_witnesses", capture)
     monkeypatch.setattr(lookup_module, "aterminate_process_group", stop)
     return SimpleNamespace(proc=proc, spawn=spawn, stop=stop, capture=capture, observe=observe)
@@ -50,10 +54,11 @@ def fake_child(monkeypatch):
 def _assert_spawn(fake, *, keep):
     args, kwargs = fake.spawn.await_args
     assert args == ("/fake/secret-reader", f"--name={_NAME}", _NAME)
+    # Started through the group launcher, in a session of its own, with only stdout piped.
+    assert kwargs["through_launcher"] is True
     assert kwargs["stdin"] is asyncio.subprocess.DEVNULL
-    assert kwargs["stdout"] is asyncio.subprocess.PIPE
     assert kwargs["stderr"] is asyncio.subprocess.DEVNULL
-    assert kwargs["start_new_session"] is True
+    assert kwargs["group_marker"] == "witness"
     assert kwargs["env"]["KEEP_FOR_LOOKUP"] == keep
     assert kwargs["env"]["GROUP_MARKER"] == "witness"
     assert all(key.upper() != "LIONAGI_STATE_DB_URL" for key in kwargs["env"])
@@ -61,7 +66,9 @@ def _assert_spawn(fake, *, keep):
 
 
 def _assert_stopped(fake):
-    fake.capture.assert_called_once_with(fake.proc, expected_leader_created=17.0)
+    fake.capture.assert_called_once_with(
+        fake.proc, expected_leader_created=17.0, expected_marker="witness"
+    )
     fake.stop.assert_awaited_once_with(fake.proc, grace=None, group_witnesses=((5151, 17.0),))
     fake.proc.wait.assert_awaited_once()
 

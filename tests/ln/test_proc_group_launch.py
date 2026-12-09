@@ -106,6 +106,34 @@ async def test_teardown_signals_no_group_whose_number_now_names_another_spawn() 
             await asyncio.wait_for(theirs.wait(), 5)
 
 
+async def test_a_command_collected_before_its_exec_is_reported_keeps_its_leader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A command that exits at once can be collected by the event loop while the launcher's exec
+    # report is still being read. The leader must be bound by then, or teardown has no start
+    # time to check the group against and the sentinel is never asked.
+    report = _proc.GroupLaunch.exec_error
+
+    async def late_report(self: _proc.GroupLaunch) -> OSError | None:
+        error = await report(self)
+        await asyncio.sleep(0.5)
+        return error
+
+    monkeypatch.setattr(_proc.GroupLaunch, "exec_error", late_report)
+    env, marker = _proc.prepare_process_group_env()
+    proc, created = await _proc._spawn_in_group(
+        ["/usr/bin/true"], env, marker, through_launcher=True
+    )
+    try:
+        assert proc.returncode == 0, "the command was not collected before the spawn returned"
+        assert created is not None
+        assert _proc._spawn_witnesses(proc, created, marker)
+    finally:
+        _proc._close_group_launch(proc)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.wait(), 5)
+
+
 async def test_the_sentinel_leaves_once_the_call_returns() -> None:
     code = "import os; print(os.getpgrp())"
     returncode, out, _ = await communicate_in_process_group(
