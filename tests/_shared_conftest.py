@@ -51,7 +51,8 @@ if os.environ.get("LIONAGI_TEST_HOME"):
 
     _home_dotenv = os.path.join(os.environ["LIONAGI_TEST_HOME"], ".env")
     if os.path.isfile(_home_dotenv) and any(
-        str(key).upper() == "LIONAGI_STATE_DB_URL" for key in dotenv_values(_home_dotenv)
+        value is not None and str(key).upper() == "LIONAGI_STATE_DB_URL"
+        for key, value in dotenv_values(_home_dotenv).items()
     ):
         raise RuntimeError(
             f"{_home_dotenv} sets LIONAGI_STATE_DB_URL, so the tests would open that store; "
@@ -69,7 +70,7 @@ def _refuse_a_store_url_in_dotenv_files(repo_root, workdir):
     process: this one, which runs from ``workdir``, and the children the suite starts, many of
     them from ``repo_root``. A store URL in one of them would send those processes to that store
     however LIONAGI_HOME was redirected. Each file is parsed as the loader parses it, so a
-    commented-out line is no setting, and names are compared without regard to case, as the loader
+    commented-out line, or the name with no value, is no setting, and names are compared without regard to case, as the loader
     compares them. Every file found is named in one message with what to do about it.
     """
     from dotenv import dotenv_values
@@ -85,8 +86,8 @@ def _refuse_a_store_url_in_dotenv_files(repo_root, workdir):
             if path in seen or not os.path.isfile(path):
                 continue
             seen.add(path)
-            for key in dotenv_values(path, encoding="utf-8"):
-                if str(key).upper() == "LIONAGI_STATE_DB_URL":
+            for key, value in dotenv_values(path, encoding="utf-8").items():
+                if value is not None and str(key).upper() == "LIONAGI_STATE_DB_URL":
                     found.append(f"  {path} sets {key}: {remedy}.")
     if found:
         raise RuntimeError(

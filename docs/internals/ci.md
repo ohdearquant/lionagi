@@ -352,7 +352,8 @@ checks the refusal.
 A store URL in one of those files stops the session before a test runs, because every
 lionagi child the suite starts reads them too. The conftest reads `.env`, `.env.local`
 and `.secrets.env` in the repository root and in the directory the suite runs from,
-parsed as the settings loader parses them (a commented-out line is no setting) and
+parsed as the settings loader parses them (a commented-out line, or the name with
+no value, is no setting) and
 with the variable's name compared without regard to case. One message names each
 file and the spelling it uses, and says what to do: move the line out of the file,
 or, for the working directory, run the tests from another one. A `.env` under a

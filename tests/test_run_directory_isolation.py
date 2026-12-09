@@ -376,12 +376,14 @@ def test_a_working_directory_dotenv_that_names_a_store_refuses_the_session(
     [
         "OTHER_SETTING=1\n",
         "# LIONAGI_STATE_DB_URL=sqlite:///{store}\nOTHER_SETTING=1\n",
+        "LIONAGI_STATE_DB_URL\nOTHER_SETTING=1\n",
     ],
-    ids=["no-store-url", "commented-out"],
+    ids=["no-store-url", "commented-out", "name-without-a-value"],
 )
 def test_a_working_directory_dotenv_without_a_store_url_starts_normally(probe, tmp_path, content):
-    """Only a line that sets the variable stops the session: a dotenv file without one, or with
-    the line commented out, is read as the settings loader reads it and the tests run."""
+    """Only a line that sets the variable stops the session: a dotenv file without one, with
+    the line commented out, or with the name and no value, is read as the settings loader reads
+    it and the tests run."""
     caller_store = tmp_path / "caller-state.db"
     workdir = tmp_path / "workdir"
     workdir.mkdir()
