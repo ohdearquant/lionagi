@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+import time
 import uuid
 
 import pytest
@@ -495,23 +496,94 @@ async def _first_attempt(runner, adapter, db, event_id, key, started, tries=3):
     attempted, one that fails before the hook without spending its budget, and one that
     never begins within ``tries`` attempts are returned unchanged, so the caller's
     assertion still fails.
+
+    On a private in-memory store each read before the hook runs to its end even when the
+    budget expires inside it, and a repeat first waits for those reads, for at most the
+    budget just spent. An interrupted read makes SQLAlchemy discard the store's only
+    connection, and the database goes with it, so the repeat would find no schema.
     """
     loop = asyncio.get_running_loop()
     bound = runner.timeout
     begun = loop.time()
+    reads: list[asyncio.Task] = []
+    replaced = {}
+    if str(key[0]).startswith("sqlite-memory:private:"):
+        for name in _PRE_HOOK_READS:
+            replaced[name] = getattr(reconciliation, name)
+            setattr(reconciliation, name, _run_to_end(replaced[name], reads))
     try:
         result = await getattr(runner, adapter)(db, event_id)
         for _ in range(tries - 1):
             expired = loop.time() - begun >= 0.9 * runner.timeout
             if started.is_set() or result.status != "failed" or result.attempted or not expired:
                 break
+            unfinished = [read for read in reads if not read.done()]
+            if unfinished:
+                await asyncio.wait(unfinished, timeout=runner.timeout)
             await _wait_for_attempt_release(key)
             runner.timeout *= 2
             begun = loop.time()
             result = await getattr(runner, adapter)(db, event_id)
     finally:
+        for name, read in replaced.items():
+            setattr(reconciliation, name, read)
         runner.timeout = bound
     return result
+
+
+#: The reads an attempt makes before its delivery hook begins.
+_PRE_HOOK_READS = ("get_owed_transition", "_consumer_is_active")
+
+
+def _run_to_end(read, reads):
+    """*read* as a task of its own that a cancelled caller leaves running, kept in *reads*."""
+
+    async def run(*args, **kwargs):
+        task = asyncio.ensure_future(read(*args, **kwargs))
+        reads.append(task)
+        return await asyncio.shield(task)
+
+    return run
+
+
+@pytest.mark.asyncio
+async def test_a_budget_expiring_inside_a_read_keeps_the_private_memory_store(monkeypatch):
+    real_read = reconciliation.get_owed_transition
+    held = []
+
+    async def read_held_past_the_budget(db, consumer, transition_id):
+        # The first read stays inside the driver for longer than the attempt's budget.
+        if not held:
+            held.append(True)
+            async with db._read() as conn:
+                raw = await conn.get_raw_connection()
+                await raw.driver_connection.create_function("hold", 0, lambda: time.sleep(1.0))
+                await conn.exec_driver_sql("SELECT hold()")
+        return await real_read(db, consumer, transition_id)
+
+    monkeypatch.setattr(reconciliation, "get_owed_transition", read_held_past_the_budget)
+    started = threading.Event()
+
+    def deliver():
+        started.set()
+        return DeliveryOutcome.SUCCESS
+
+    async def prepare(_row, _db):
+        return PreparedDelivery(deliver)
+
+    db = StateDB(":memory:")
+    await db.open()
+    try:
+        event_id = await _seed(db)
+        await register_consumer(db, "held-read", start="all")
+        key = (reconciliation._store_identity(db), "held-read", event_id)
+        runner = TerminalReconciler("held-read", prepare, batch_size=1, timeout=0.25)
+        result = await _first_attempt(runner, "attempt_exact", db, event_id, key, started)
+        assert held == [True] and started.is_set()
+        assert result.status == "acknowledged" and result.attempted
+        assert await is_acknowledged(db, event_id, "held-read")
+    finally:
+        await db.close()
 
 
 def _late_async_prepare(release, calls, started: asyncio.Event | threading.Event):
