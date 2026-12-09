@@ -29,75 +29,19 @@ from lionhub.serve.cli import remote as remote_cli
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
 
-TOKEN = "example-remote-value"  # noqa: S105 (a test value, never a real credential)
-HEAD = "0123456789abcdef0123456789abcdef01234567"
-INV = "0123abcd4567"
+from ._fake_run_host import HEAD, INV, TOKEN, install_call
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    home = tmp_path / "home"
-    (home / ".lionagi").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
-    monkeypatch.delenv("LIONAGI_STUDIO_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("LIONAGI_RUN_ID", raising=False)
-    monkeypatch.setenv("LIONAGI_REMOTE_LEGBOX_TOKEN", TOKEN)
-    remotes = {
-        name: {"url": "http://127.0.0.1:1", "token_env": "LIONAGI_REMOTE_LEGBOX_TOKEN"}
-        for name in ("legbox", "otherbox")
-    }
-    (home / ".lionagi" / "remotes.yaml").write_text(json.dumps(remotes))
-    monkeypatch.setattr("lionhub.orchestration.runs.RUNS_ROOT", tmp_path / "runs")
-    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", tmp_path / "state.db")
-    monkeypatch.setattr("lionhub.state.db.settings", SimpleNamespace(LIONAGI_STATE_DB_URL=None))
+def home(tmp_path: Path, remotes, monkeypatch: pytest.MonkeyPatch) -> Path:
+    remotes(
+        {
+            name: {"url": "http://127.0.0.1:1", "token_env": "LIONAGI_REMOTE_LEGBOX_TOKEN"}
+            for name in ("legbox", "otherbox")
+        }
+    )
     monkeypatch.setattr(remote_cli, "_refused_inside_an_agent", lambda: False)
     return tmp_path
-
-
-def _fake_host(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    statuses: dict[str, list[str]] | None = None,
-    leg_host: bool = True,
-    outputs: list[dict] | None = None,
-    kept: dict[str, bytes] | None = None,
-    unknown: tuple[str, ...] = (),
-) -> list[tuple[str, str]]:
-    """Answer `_call` as a run host would; return the requests it was sent, in order.
-
-    Each run's status list is read front to back and its last entry repeats.
-    """
-    seen: list[tuple[str, str]] = []
-    queues = {inv: list(values) for inv, values in (statuses or {INV: ["completed"]}).items()}
-
-    def _call(remote, method, path, body=None, *, upload=None, download=None, timeout=None):
-        seen.append((method, path))
-        if path == "/api/launches/capabilities":
-            return {"leg_host": leg_host, "pinned_head": leg_host, "outputs": True}
-        if path == "/api/launches/":
-            reply = {"invocation_id": INV, "action_head": body["action_head"]}
-            if "action_outputs" in body:
-                reply["action_outputs"] = body["action_outputs"]
-            return reply
-        if method == "POST" and path.endswith("/cancel"):
-            return {"status": "cancelling"}
-        if path.startswith("/api/invocations/"):
-            inv = path.rsplit("/", 1)[-1]
-            if inv in unknown:
-                raise remote_cli.RemoteError("no such run", status=404)
-            queue = queues.get(inv) or ["running"]
-            return {"id": inv, "status": queue.pop(0) if len(queue) > 1 else queue[0]}
-        if path == f"/api/launches/{INV}/result":
-            return {"status": "completed", "result": "LGTM", "truncated": False, "outputs": outputs}
-        if path.startswith("/api/leg-blobs/") and download is not None and kept:
-            dest, digest, _size = download
-            dest.write_bytes(kept[digest])
-            return None
-        raise AssertionError(f"unexpected request {method} {path}")
-
-    monkeypatch.setattr(remote_cli, "_call", _call)
-    return seen
 
 
 def _run_args(**overrides: object) -> argparse.Namespace:
@@ -185,7 +129,7 @@ def _manifest(home: Path, run_id: str) -> dict[str, Any]:
 def test_a_run_is_recorded_while_it_runs_and_closed_from_the_remotes_status(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fake_host(monkeypatch, statuses={INV: ["running", "completed"]})
+    install_call(monkeypatch, statuses={INV: ["running", "completed"]})
     during: list[list[dict[str, Any]]] = []
     wait = remote_cli._wait
 
@@ -220,7 +164,7 @@ def test_outputs_land_in_the_runs_artifacts_and_no_token_is_written_anywhere(
     data = b"findings"
     digest = hashlib.sha256(data).hexdigest()
     kept = [{"path": "out/report.md", "sha256": digest, "size": len(data)}]
-    _fake_host(monkeypatch, outputs=kept, kept={digest: data})
+    install_call(monkeypatch, outputs_record=kept, kept={digest: data})
 
     assert remote_cli.run_remote(_run_args(outputs=["out/report.md"], output_dir=None)) == 0
 
@@ -239,7 +183,7 @@ def test_outputs_land_in_the_runs_artifacts_and_no_token_is_written_anywhere(
 def test_a_launch_that_fails_leaves_a_failed_run_and_no_row(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    _fake_host(monkeypatch, leg_host=False)
+    install_call(monkeypatch, leg_host=False)
     assert remote_cli.run_remote(_run_args()) == 1
     assert "is not a leg host" in capsys.readouterr().err
     (run_dir,) = (home / "runs").iterdir()
@@ -252,7 +196,7 @@ def _kept_report(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     data = b"findings"
     digest = hashlib.sha256(data).hexdigest()
     kept = [{"path": "out/report.md", "sha256": digest, "size": len(data)}]
-    _fake_host(monkeypatch, outputs=kept, kept={digest: data})
+    install_call(monkeypatch, outputs_record=kept, kept={digest: data})
     return kept
 
 
@@ -497,7 +441,7 @@ def test_a_remotes_status_and_output_error_are_printed_escaped(
 def test_an_interrupted_run_is_cancelled_and_its_row_closed_cancelled(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen = _fake_host(monkeypatch, statuses={INV: ["cancelled"]})
+    seen = install_call(monkeypatch, statuses={INV: ["cancelled"]}).calls
 
     def _interrupt(remote, inv_id, poll):
         raise KeyboardInterrupt
@@ -593,7 +537,7 @@ def test_li_kill_cancels_the_remote_run_and_closes_its_row(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
-    seen = _fake_host(monkeypatch, statuses={INV: ["running", "cancelled"]})
+    seen = install_call(monkeypatch, statuses={INV: ["running", "cancelled"]}).calls
     monkeypatch.setattr(remote_cli.time, "sleep", lambda seconds: None)
 
     assert asyncio.run(kill_cli._do_kill("aaaa0001aaaa0001")) == 0
@@ -608,7 +552,7 @@ def test_li_kill_without_the_remotes_token_stops_nothing_and_says_so(
     home: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
-    seen = _fake_host(monkeypatch)
+    seen = install_call(monkeypatch).calls
     monkeypatch.delenv("LIONAGI_REMOTE_LEGBOX_TOKEN")
 
     assert asyncio.run(kill_cli._do_kill("aaaa0001aaaa0001")) == 1
@@ -622,7 +566,7 @@ def test_li_kill_of_a_run_that_does_not_end_leaves_its_row_running(
     home: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
-    seen = _fake_host(monkeypatch, statuses={INV: ["running"]})
+    seen = install_call(monkeypatch, statuses={INV: ["running"]}).calls
     row = _row("aaaa0001aaaa0001")
     row["node_metadata"] = _metadata(row)
 
@@ -640,7 +584,7 @@ def test_a_kill_preview_of_a_remote_run_names_the_cancel_and_sends_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     _remote_row("aaaa0001aaaa0001", INV, caller=current_pid_markers())
-    seen = _fake_host(monkeypatch)
+    seen = install_call(monkeypatch).calls
     assert (
         asyncio.run(
             kill_cli._do_kill_preview("aaaa0001aaaa0001", recursive=False, grace_seconds=5.0)
@@ -664,11 +608,11 @@ def test_li_remote_closes_rows_whose_caller_died_from_the_remotes_record(
     _remote_row("aaaa0003aaaa0003", "bbbb0003", caller=current_pid_markers())  # caller alive
     _remote_row("aaaa0004aaaa0004", "bbbb0004", caller=dead)  # still running there
     _remote_row("aaaa0005aaaa0005", "bbbb0005", caller=dead, remote="otherbox")
-    seen = _fake_host(
+    seen = install_call(
         monkeypatch,
         statuses={"bbbb0001": ["completed"], "bbbb0004": ["running"]},
         unknown=("bbbb0002",),
-    )
+    ).calls
 
     remote_cli._settle_orphans(remote_cli.load_remote("legbox"))
 
@@ -705,7 +649,7 @@ def test_the_request_asked_for_is_sent_before_earlier_runs_are_swept(
     home: Path, monkeypatch: pytest.MonkeyPatch, action: str, first: tuple[str, str]
 ) -> None:
     _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller())
-    seen = _fake_host(monkeypatch, statuses={"bbbb0001": ["completed"], INV: ["completed"]})
+    seen = install_call(monkeypatch, statuses={"bbbb0001": ["completed"], INV: ["completed"]}).calls
     args = argparse.Namespace(remote="legbox", remote_action=action, invocation_id=INV)
 
     assert remote_cli.run_remote(args) == 0
@@ -719,7 +663,7 @@ def test_the_sweep_reads_no_row_once_its_time_is_spent(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller())
-    seen = _fake_host(monkeypatch, statuses={"bbbb0001": ["completed"]})
+    seen = install_call(monkeypatch, statuses={"bbbb0001": ["completed"]}).calls
     monkeypatch.setattr(remote_cli, "_SWEEP_SECONDS", 0.0)
 
     remote_cli._settle_orphans(remote_cli.load_remote("legbox"))
@@ -734,7 +678,7 @@ def test_each_read_of_the_sweep_is_bounded_by_the_time_left(
 ) -> None:
     _remote_row("aaaa0001aaaa0001", "bbbb0001", caller=_dead_caller())
     _remote_row("aaaa0002aaaa0002", "bbbb0002", caller=_dead_caller())
-    _fake_host(monkeypatch, statuses={"bbbb0001": ["running"], "bbbb0002": ["running"]})
+    install_call(monkeypatch, statuses={"bbbb0001": ["running"], "bbbb0002": ["running"]})
     answer = remote_cli._call
     timeouts: list[float] = []
 
