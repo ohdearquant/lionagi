@@ -16,9 +16,11 @@ import json
 import re
 import socket
 import sys
+import tempfile
 import time
 import warnings
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -801,6 +803,32 @@ def test_differential_capture_batch_crosses_the_clock_boundary_once(monkeypatch)
         assert len(case_runs) == 3
         assert case_runs[0]["stdout"] == case_runs[1]["stdout"] == "second=100"
         assert case_runs[2]["stdout"] == "second=101"
+
+
+def test_differential_capture_runs_in_a_directory_of_its_own(monkeypatch):
+    varied: list[tuple[Path, dict[str, str]]] = []
+
+    def fake_run(argv, env_overrides=None, cwd=None, timeout=20.0):
+        if cwd is not None:
+            assert cwd.is_dir()
+            varied.append((cwd, dict(env_overrides or {})))
+        return {"argv": list(argv), "stdout": "", "stderr": "", "exit_code": 0}
+
+    monkeypatch.setattr(_capture, "_run_cli_env", fake_run)
+    monkeypatch.setattr(_capture.time, "sleep", lambda _delay: None)
+
+    _capture.differential_capture_many((("first",),))
+    _capture.differential_capture_many((("first",),))
+
+    assert len(varied) == 2
+    assert varied[0][0] != varied[1][0]
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    for cwd, env in varied:
+        assert cwd.resolve().is_relative_to(temp_root)
+        assert env["TMPDIR"] == str(cwd)
+        assert Path(env["HOME"]).parent == cwd.parent
+        # The directory is removed when the capture ends.
+        assert not cwd.parent.exists()
 
 
 def _identity_hits(text: str, identity: frozenset[str]) -> list[str]:
