@@ -1548,20 +1548,68 @@ async def _end_spawned_group(proc: Any, leader_created: float | None, group_mark
     """
     group_witnesses = _spawn_witnesses(proc, leader_created, group_marker)
     await aterminate_process_group(proc, grace=None, group_witnesses=group_witnesses)
+    _close_group_launch(proc)
     await shield(_wait_proc, proc)
 
 
+def _close_group_launch(proc: Any) -> None:
+    """Close the lifeline of the sentinel in *proc*'s group, which then leaves the group.
+
+    Called once the group has been read and signalled, or once the command has returned:
+    the sentinel is the member that proves the group is this spawn's after the command exits.
+    """
+    launch = getattr(proc, "_lionagi_group_launch", None)
+    if isinstance(launch, GroupLaunch):
+        launch.close()
+
+
 async def _spawn_in_group(
-    argv: Sequence[str], env: dict[str, str], group_marker: str
+    argv: Sequence[str],
+    env: dict[str, str],
+    group_marker: str,
+    *,
+    through_launcher: bool = False,
+    stdin: int = asyncio.subprocess.PIPE,
+    stderr: int = asyncio.subprocess.PIPE,
 ) -> tuple[asyncio.subprocess.Process, float | None]:
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        env=env,
-    )
+    if not through_launcher:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=stdin,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr,
+            start_new_session=True,
+            env=env,
+        )
+        return proc, observe_process_group_leader(
+            getattr(proc, "pid", None),
+            expected_marker=group_marker,
+        )
+    # Started through the group launcher (GroupLaunch), so the group keeps a member teardown
+    # can read after the command has exited. The pid, start time and exit status are the
+    # command's own.
+    launch = GroupLaunch(argv)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *launch.argv,
+            pass_fds=launch.pass_fds,
+            stdin=stdin,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr,
+            start_new_session=True,
+            env=env,
+        )
+    except BaseException:
+        launch.close()
+        raise
+    launch.started()
+    proc._lionagi_group_launch = launch
+    exec_error = await launch.exec_error()
+    if exec_error is not None:
+        # The launcher ended the group it made, the sentinel with it; collect the launcher.
+        launch.close()
+        await _wait_proc(proc)
+        raise exec_error
     return proc, observe_process_group_leader(
         getattr(proc, "pid", None),
         expected_marker=group_marker,
@@ -1582,6 +1630,7 @@ def _end_abandoned_spawn(group_marker: str, spawn: asyncio.Future) -> None:
         grace=None,
         group_witnesses=_spawn_witnesses(proc, leader_created, group_marker),
     )
+    _close_group_launch(proc)
 
 
 async def communicate_in_process_group(
@@ -1597,6 +1646,12 @@ async def communicate_in_process_group(
     child's whole process group before the exception leaves, so neither the command nor
     anything it started keeps running once it is given up on. The timeout raises the
     event loop's timeout error, ``asyncio.TimeoutError`` before Python 3.11.
+
+    The child is started through the group launcher (:class:`GroupLaunch`), so the group
+    can still be proven this call's after the command has exited and left only a platform
+    binary such as ``/bin/sleep`` behind, whose environment macOS does not disclose. That
+    costs one more interpreter start per call, about 10 ms. A command that cannot be
+    executed raises the :class:`OSError` the spawn would have raised.
     """
     child_env, group_marker = prepare_process_group_env(env_without_state_store_settings())
     proc = None
@@ -1605,7 +1660,9 @@ async def communicate_in_process_group(
         # Shielded: the OS has started the child before the spawn call returns, so a
         # cancellation landing inside it would otherwise lose the only handle to that
         # child's group. The done-callback kills the group once the handle arrives.
-        spawn = asyncio.ensure_future(_spawn_in_group(argv, child_env, group_marker))
+        spawn = asyncio.ensure_future(
+            _spawn_in_group(argv, child_env, group_marker, through_launcher=True)
+        )
         try:
             proc, leader_created = await shield_quietly(spawn)
         except BaseException:
@@ -1621,4 +1678,5 @@ async def communicate_in_process_group(
             # not replaced by the error the caller turns this exception into.
             await checkpoint_if_cancelled()
         raise
+    _close_group_launch(proc)
     return proc.returncode, stdout_bytes, stderr_bytes

@@ -325,6 +325,25 @@ async def test_a_member_left_in_the_group_is_ended_after_the_leader_exits(tmp_pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS hides a platform binary's environment")
+async def test_a_platform_binary_left_in_the_group_is_ended_after_the_leader_exits(tmp_path):
+    pid_file = tmp_path / "member.pid"
+    # macOS discloses no environment for /bin/sleep, so once the shell has exited nothing
+    # the command started can show the group is this launch's.
+    script = f"/bin/sleep 30 >/dev/null 2>&1 & echo $! > {str(pid_file)!r}; exit 0"
+    try:
+        result = await _run(tmp_path, ["/bin/sh", "-c", script])
+        alive = _alive(int(pid_file.read_text()))
+    finally:
+        if pid_file.exists():
+            with __import__("contextlib").suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+    assert result["status"] == "completed"
+    assert result["group_gone"] is True
+    assert not alive
+
+
+@pytest.mark.asyncio
 async def test_a_process_that_left_the_group_with_a_pipe_holds_the_node_one_second(tmp_path):
     pid_file = tmp_path / "escaped.pid"
     escaped = (
