@@ -46,10 +46,13 @@ On the machine that runs the legs, under the account they run as:
 When a hold lock is configured, admission tries a nonblocking shared lock before taking a
 launch slot. If an exclusive holder is present, a launch receives HTTP 503 with the path.
 A missing file is logged and admission continues. Other file or lock errors receive HTTP 503 with the
-path and errno. Studio opens the file read-only and releases the probe immediately, so it never
-creates the lock file or holds it for the life of a leg. The authenticated launch capabilities
+path and errno. A value that becomes empty or relative after startup refuses each launch with
+HTTP 503 naming `LIONAGI_STUDIO_LEG_HOST_HOLD_LOCK`. In-process callers of the daemon's launch
+service, such as an attached application, receive each of these refusals as
+`lionhub.serve.daemon.leg_host.HoldLockError`. Studio opens the file read-only and releases
+the probe immediately, so it never creates the lock file or holds it for the life of a leg. The authenticated launch capabilities
 response includes the boolean `hold_lock`, which reports whether a leg host has configured the
-check.
+check, valid or not.
 
 ## Calling it
 
