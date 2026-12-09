@@ -291,3 +291,82 @@ async def test_a_continuation_whose_window_is_spent_ends_without_a_turn(monkeypa
     _assert_shares(turn_timeouts, [1.0])
     expected = {"seconds": 2, "origin": "profile", "legs": [1.0, 1.0]}
     assert _deadlines(records) == [expected, expected]
+
+
+# ---- the deadline one attempt is held to ---------------------------------------------------
+
+
+def test_a_first_attempt_with_a_continuation_armed_ends_where_the_window_begins():
+    from lionhub.serve.cli.agent import _RunDeadline
+
+    deadline = _RunDeadline.first_attempt(
+        entered_at=100.0, seconds=300, origin="profile", arm_continuation=True
+    )
+
+    assert deadline.record == {"seconds": 300, "origin": "profile", "legs": [240, 60]}
+    assert deadline.run_ends_at == 400.0
+    assert (deadline.attempt_seconds, deadline.continuation_window) == (240, 60)
+    assert deadline.attempt_ends_at == 340.0
+
+
+def test_without_a_continuation_the_attempt_has_the_whole_deadline():
+    from lionhub.serve.cli.agent import _RunDeadline
+
+    deadline = _RunDeadline.first_attempt(
+        entered_at=100.0, seconds=300, origin="explicit", arm_continuation=False
+    )
+
+    assert deadline.record == {"seconds": 300, "origin": "explicit"}
+    assert (deadline.attempt_seconds, deadline.continuation_window) == (300, None)
+    assert deadline.run_ends_at == deadline.attempt_ends_at == 400.0
+
+
+@pytest.mark.parametrize(
+    ("entered_at", "ends_at"),
+    [
+        # Entered where the window begins: the whole window.
+        (340.0, 400.0),
+        # A slow handoff is spent from the window: the run's end still holds.
+        (350.0, 400.0),
+        # Entered early: the window, counted from entry.
+        (330.0, 390.0),
+    ],
+)
+def test_the_continuation_runs_on_the_window_and_never_past_the_runs_end(entered_at, ends_at):
+    from lionhub.serve.cli.agent import _RunDeadline
+
+    first = _RunDeadline.first_attempt(
+        entered_at=100.0, seconds=300, origin="profile", arm_continuation=True
+    )
+
+    continuation = first.continuation(entered_at=entered_at)
+
+    assert continuation.record == first.record
+    assert continuation.run_ends_at == 400.0
+    assert (continuation.attempt_seconds, continuation.continuation_window) == (60, None)
+    assert continuation.attempt_ends_at == ends_at
+
+
+def test_a_deadline_with_no_window_arms_no_continuation():
+    from lionhub.serve.cli.agent import _RunDeadline
+
+    deadline = _RunDeadline.first_attempt(
+        entered_at=100.0, seconds=300, origin="profile", arm_continuation=False
+    )
+
+    with pytest.raises(ValueError, match="no continuation"):
+        deadline.continuation(entered_at=200.0)
+
+
+def test_the_time_left_counts_down_to_the_attempts_end_and_refuses_a_spent_share(monkeypatch):
+    import lionhub.serve.cli.agent as agent_mod
+
+    deadline = agent_mod._RunDeadline.first_attempt(
+        entered_at=100.0, seconds=300, origin="profile", arm_continuation=True
+    )
+    monkeypatch.setattr(agent_mod.time, "monotonic", lambda: 150.0)
+    assert deadline.time_left() == 190.0
+    # A share spent to the instant is spent: the run loop reads a timeout of zero as none.
+    monkeypatch.setattr(agent_mod.time, "monotonic", lambda: 340.0)
+    with pytest.raises(TimeoutError, match="deadline passed"):
+        deadline.time_left()
