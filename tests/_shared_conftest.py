@@ -58,6 +58,45 @@ if os.environ.get("LIONAGI_TEST_HOME"):
             "remove the line or choose another LIONAGI_TEST_HOME."
         )
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_DOTENV_FILES = (".env", ".env.local", ".secrets.env")
+
+
+def _refuse_a_store_url_in_dotenv_files(repo_root, workdir):
+    """Stop the session when a dotenv file the settings loader reads names a state store.
+
+    The settings loader reads these three files from the working directory of every lionagi
+    process: this one, which runs from ``workdir``, and the children the suite starts, many of
+    them from ``repo_root``. A store URL in one of them would send those processes to that store
+    however LIONAGI_HOME was redirected. Each file is parsed as the loader parses it, so a
+    commented-out line is no setting, and names are compared without regard to case, as the loader
+    compares them. Every file found is named in one message with what to do about it.
+    """
+    from dotenv import dotenv_values
+
+    found = []
+    seen = set()
+    for directory, remedy in (
+        (repo_root, "move the line out of that file"),
+        (workdir, "move the line out of that file or run the tests from another directory"),
+    ):
+        for name in _DOTENV_FILES:
+            path = os.path.realpath(os.path.join(directory, name))
+            if path in seen or not os.path.isfile(path):
+                continue
+            seen.add(path)
+            for key in dotenv_values(path, encoding="utf-8"):
+                if str(key).upper() == "LIONAGI_STATE_DB_URL":
+                    found.append(f"  {path} sets {key}: {remedy}.")
+    if found:
+        raise RuntimeError(
+            "A dotenv file names a state store, so the tests and the lionagi processes they start "
+            "would open it:\n" + "\n".join(found)
+        )
+
+
+_refuse_a_store_url_in_dotenv_files(_REPO_ROOT, os.getcwd())
+
 # A machine-wide agent cap exported by the calling shell would make every test that spawns a
 # CLI child wait for, or be refused, a slot held by work outside the suite. Tests that exercise
 # admission set their own caps.
@@ -110,10 +149,9 @@ if "lionagi._paths" in sys.modules:
         "LIONAGI_HOME; the run directory used by this session is not isolated."
     )
 
-# The settings loader also reads `.env`, `.env.local` and `.secrets.env` from the directory the
-# suite runs from. A store URL in one of them would send every test that opens the default store
-# to that store, so the suite's settings drop it here, before any module binds them. Tests that
-# need the setting set their own.
+# The check above refuses a session whose dotenv files name a store. This process's settings
+# still drop any store URL they hold, before any module binds them, so a store the check did not
+# see is not opened by a test here either. Tests that need the setting set their own.
 import lionagi.config as _config  # noqa: E402
 
 if _config.settings.LIONAGI_STATE_DB_URL is not None:
