@@ -692,6 +692,7 @@
     },
     "attention": {
       "incomplete": "Data untuk item yang perlu diperhatikan belum lengkap.",
+      "daemonTooOld": "Daemon ini lebih lama dari 1.2.0 dan tidak melaporkan item yang perlu diperhatikan. Perbarui daemon untuk melihatnya.",
       "title": "Perlu perhatian",
       "viewAll": "Lihat semua →",
       "open": "Buka →",

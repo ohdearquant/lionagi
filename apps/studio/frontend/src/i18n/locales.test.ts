@@ -235,8 +235,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // Recorded workflow profiles add four labels.
   // Removing the Library's Engine tab drops its 27 labels.
   // 1136 adds four labels for the independent session-statistics request.
-  it("en.json has 1136 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1136);
+  // 1137 adds the line telling the operator a daemon older than 1.2.0 must be upgraded.
+  it("en.json has 1137 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1137);
   });
 
   it.each(LOCALES.map((l) => l.code))(

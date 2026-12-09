@@ -53,7 +53,8 @@ export default function MissionControl() {
             <p className="mt-0.5 font-data tabular-nums text-[length:var(--t-xs)] text-content-muted">
               {/* An unknown count gets a line that takes no count: most locales
                   format it as a plural, which a placeholder cannot fill. The
-                  incomplete-data line below says why it is missing. */}
+                  line below says why it is missing: incomplete data, or a daemon
+                  too old to report it. */}
               {attentionCount === null
                 ? t("page.summaryRunningOnly", { running: runningCount })
                 : t("page.summary", {
@@ -64,7 +65,7 @@ export default function MissionControl() {
           )}
           {!isInitialLoad && attentionCount === null && (
             <p role="status" className="text-xs text-content-muted">
-              {t("attention.incomplete")}
+              {t(board.attentionRouteMissing ? "attention.daemonTooOld" : "attention.incomplete")}
             </p>
           )}
         </div>
