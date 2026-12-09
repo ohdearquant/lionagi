@@ -169,7 +169,7 @@ async def test_command_launch_failure_reaps_the_spawned_group(
     original_spawn = asyncio.create_subprocess_exec
 
     async def spawn(*argv, **kwargs):
-        assert argv[0] == _COMMAND and kwargs["start_new_session"] is True
+        assert argv[argv.index("--") + 1] == _COMMAND and kwargs["start_new_session"] is True
         child = await original_spawn(*argv, **kwargs)
         spawned.append(child)
         return child

@@ -41,7 +41,7 @@ class _CommandChild:
         self.waits = 0
 
     async def spawn(self, *argv, env, start_new_session, **_kwargs):
-        assert argv == ("probe-cmd",)
+        assert argv[argv.index("--") + 1 :] == ("probe-cmd",)
         assert start_new_session is True
         self.invocation_id = env["LIONAGI_INVOCATION_ID"]
         self.marker = env[_proc._PROCESS_GROUP_MARKER]

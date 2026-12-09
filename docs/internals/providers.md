@@ -590,6 +590,10 @@ Teardown then closes the lifeline itself and waits briefly for the sentinel
 to leave before it reads the group, so the group is judged as it was
 without one.
 
+The same launcher starts a declared secret lookup, a flow's command step and
+a scheduled command. It adds about 10 ms to each spawn: the launcher is a
+second Python interpreter started before the command.
+
 The retained spawn task keeps ownership across caller cancellation while
 creation and registration finish. A caller that unwinds after the create call
 has returned the child, while that task still waits, does not leave the end to

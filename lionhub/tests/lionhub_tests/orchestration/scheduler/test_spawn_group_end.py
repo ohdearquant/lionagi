@@ -96,16 +96,46 @@ async def test_without_group_end_a_normal_exit_leaves_the_group_as_it_is(tmp_pat
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
-async def test_a_group_left_with_no_marked_member_is_not_signalled_or_called_gone(
+async def test_a_straggler_without_the_marker_is_ended_with_the_launch_sentinel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(subprocess_mod, "_PROCESS_TERMINATION_GRACE_SECONDS", 0.2)
+    """The launch's sentinel keeps a marked member in the group after the child exits."""
+    monkeypatch.setattr(subprocess_mod, "_PROCESS_TERMINATION_GRACE_SECONDS", 0.5)
     pid_file = tmp_path / "straggler.pid"
     end = GroupEnd()
     try:
-        await spawn_and_wait(_leaves_a_straggler(pid_file, marked=False), "inv-g4", group_end=end)
-        assert end == GroupEnd(spawned=True, gone=False)
-        assert _alive(int(pid_file.read_text()))
+        code, _ = await spawn_and_wait(
+            _leaves_a_straggler(pid_file, marked=False), "inv-g4", group_end=end
+        )
+        straggler = int(pid_file.read_text())
+        assert code == 0
+        assert end == GroupEnd(spawned=True, gone=True)
+        assert await _gone_within(straggler, 2.0)
+    finally:
+        if pid_file.exists() and _alive(int(pid_file.read_text())):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS hides a platform binary's environment")
+async def test_a_platform_binary_left_in_the_group_is_ended_after_the_leader_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No environment can be read from /bin/sleep, so only the sentinel witnesses its group."""
+    monkeypatch.setattr(subprocess_mod, "_PROCESS_TERMINATION_GRACE_SECONDS", 0.5)
+    pid_file = tmp_path / "straggler.pid"
+    script = (
+        "import pathlib, subprocess; "
+        "child = subprocess.Popen(['/bin/sleep', '120'], stdin=subprocess.DEVNULL, "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid))"
+    )
+    end = GroupEnd()
+    try:
+        code, _ = await spawn_and_wait([sys.executable, "-c", script], "inv-g9", group_end=end)
+        straggler = int(pid_file.read_text())
+        assert code == 0
+        assert end == GroupEnd(spawned=True, gone=True)
+        assert await _gone_within(straggler, 2.0)
     finally:
         if pid_file.exists() and _alive(int(pid_file.read_text())):
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
