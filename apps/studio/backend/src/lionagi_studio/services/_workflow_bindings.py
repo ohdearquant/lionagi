@@ -107,8 +107,13 @@ def _check_json(
             pending.extend((child, depth + 1) for child in reversed(item))
         elif isinstance(item, str):
             size += len(item)
-        elif type(item) is int and item.bit_length() > 4096:
-            raise ValueError(f"{label} exceeds the 4096-bit integer limit")
+        elif type(item) is int:
+            if item.bit_length() > 4096:
+                raise ValueError(f"{label} exceeds the 4096-bit integer limit")
+            # The encoding writes an integer as decimal digits, which would otherwise go
+            # uncounted until the whole encoding is built. A b-bit integer has at least
+            # (b - 1) * 0.3 + 1 digits, so this count never exceeds what is written.
+            size += (item.bit_length() - 1) * 3 // 10 + 1 + (item < 0)
         elif not (
             item is None or type(item) in (bool, int) or type(item) is float and math.isfinite(item)
         ):
