@@ -1913,11 +1913,12 @@ def _account_endpoints(branch: Any) -> list[Any]:
 def _check_account_fallback(agent_name: str, profile: Any, provider: str) -> tuple[str, ...]:
     """The profile's ``account_fallback``, checked for a new run whose provider is *provider*.
 
-    Only a Claude Code run moves to another account: its transcript is kept on this machine, so
-    the refused first turn can be sent again under another login. A Codex session lives under
-    its home, and moving it needs its model rebuilt. Each listed name must be an account of the
-    run's own provider. Checked before any run is allocated, like ``account``; a refusal names
-    the profile file, the key and the reason.
+    A Claude Code run and a Codex run move to another account. A Claude Code run's transcript is
+    kept on this machine, so the refused first turn is sent again under another login. A Codex
+    request is resolved against its account's home when its model is built, so a Codex run's
+    model is built again on the next account (``_move_codex_run``). Each listed name must be an
+    account of the run's own provider. Checked before any run is allocated, like ``account``; a
+    refusal names the profile file, the key and the reason.
     """
     from lionhub.agent.subscription_accounts import (
         SubscriptionAccountError,
@@ -1932,11 +1933,11 @@ def _check_account_fallback(agent_name: str, profile: Any, provider: str) -> tup
         Path.home() / ".lionagi" / "agents", agent_name, unreadable_symlinks=[]
     )
     where = f"agent profile {agent_name!r} at {path}"
-    if account_provider(provider) != "claude_code":
+    if account_provider(provider) not in ("claude_code", "codex"):
         raise SubscriptionAccountError(
-            f"{where} sets account_fallback, which moves only a Claude Code run; this run's "
-            f"model provider is {provider!r}. Remove account_fallback from the profile, or run "
-            "the role on a Claude Code model."
+            f"{where} sets account_fallback, which moves only a Claude Code or a Codex run; "
+            f"this run's model provider is {provider!r}. Remove account_fallback from the "
+            "profile, or run the role on a Claude Code or a Codex model."
         )
     for name in profile.account_fallback:
         try:
@@ -1982,16 +1983,22 @@ async def _first_turn_on_fallback_accounts(
     account_switches: list[dict[str, Any]],
     run_manifest: dict[str, Any],
     snapshot_dir: str,
+    move: Callable[[Any], Awaitable[str | None]] | None = None,
 ) -> Any:
     """Take a new run's first turn, moving to the next account of *fallback* on a quota refusal.
 
     The run moves only while nothing came back: the refused turn added nothing but Instructions
     and the error carries no partial text. A move puts the next account on the branch's
-    endpoints, removes those Instructions, records the move, saves the branch and sends the
-    prompt again, so the saved branch holds the prompt once. Each account is tried at most
-    once. Any other failure, and a quota refusal on the last account, ends the run as before.
-    Every attempt is a row of the run record's ``account_attempts``; every move prints one
-    line, and a run that moved prints the accounts it tried, in order.
+    model, removes those Instructions, records the move, saves the branch and sends the
+    prompt again, so the saved branch holds the prompt once. *move* puts the account on the
+    branch's model and returns why it could not, or None; without it the account is put on the
+    branch's endpoints (``_place_account_on_branch``). Each account is tried at most once. Any
+    other failure, and a quota refusal on the last account, ends the run as before.
+
+    Every attempt is a row of the run record's ``account_attempts``; a Codex attempt's row also
+    names the home, the model and the effort the turn ran with. A refusal the run did not move away from
+    names, in its row, the account it did not move to and why. Every move prints one line, and a
+    run that moved prints the accounts it tried, in order.
     """
     from lionagi._provider_errors import ProviderQuotaError
     from lionagi.operations.run.run import _write_branch_snapshot
@@ -2015,6 +2022,10 @@ async def _first_turn_on_fallback_accounts(
                 "account": current.record["account"],
                 "account_provider": current.record["account_provider"],
             }
+            if "codex_home" in current.record:
+                row["codex_home"] = current.record["codex_home"]
+                row["model"] = branch.chat_model.model_name
+                row["effort"] = resolve_persisted_effort(provider, branch.chat_model, None)
             attempts.append(row)
             try:
                 return await take_turn()
@@ -2046,8 +2057,12 @@ async def _first_turn_on_fallback_accounts(
                     except SubscriptionAccountError as move_exc:
                         held = f"that account cannot be used: {move_exc}"
                 if held is None:
-                    held = _place_account_on_branch(branch, nxt)
+                    if move is not None:
+                        held = await move(nxt)
+                    else:
+                        held = _place_account_on_branch(branch, nxt)
                 if held is not None:
+                    row["not_moved_to"] = {"account": remaining[0], "reason": held}
                     warn(
                         f"account {row['account']} refused the first turn (quota); not moving "
                         f"to {remaining[0]}: {held}"
@@ -2073,6 +2088,82 @@ async def _first_turn_on_fallback_accounts(
     finally:
         if len(attempts) > 1:
             warn("accounts tried, in order: " + ", ".join(r["account"] for r in attempts))
+
+
+async def _move_codex_run(
+    branch: Any,
+    leg: Any,
+    *,
+    launch: _LaunchModelRequest,
+    shape: Callable[[Any], None],
+    profile: Any,
+    agent_name: str | None,
+    cwd: str | None,
+    scratch: Any,
+) -> tuple[str | None, _LaunchModel | None]:
+    """Build a new Codex run's model again on *leg*'s account and put it on *branch*.
+
+    The model is built from the launch's own options by the launch's own steps
+    (``_build_launch_model``), so the config profile its name refers to, its effort and the
+    generated MCP profile come from the next account's home, and it is refused when that
+    account's model list does not offer it. It then takes what the launch's model took before
+    its first turn: the run's spawn shape (*shape*, given a branch holding the new model), the
+    profile's read holds and the run's scratch directory. A hooks file's deny rules never reach
+    a Codex model: the launch refuses them for any leg not on Claude Code. Only then does it
+    replace the branch's chat model, and the parse model when that is the same
+    model. The refused model is closed, and the generated profiles this process wrote in the
+    refused account's home are removed by the ownership test the exit hook uses, so another
+    run's profiles in that home stay.
+
+    The new model holds no Codex session, and none is needed: no Codex thread is resumed, and
+    each turn renders the branch's messages into its prompt, so the first turn on the next
+    account carries every message the branch holds.
+
+    Returns why the run does not move, with the branch and both homes as they were, or None
+    and what building the model decided.
+    """
+    from lionhub.agent.factory import (
+        _codex_home,
+        _codex_mcp_profiles_written,
+        _remove_written_codex_profile,
+    )
+    from lionhub.agent.subscription_accounts import account_provider
+
+    old = branch.chat_model
+    parse = branch.parse_model
+    parse_follows = parse is None or parse is old
+    if (
+        not parse_follows
+        and getattr(parse, "is_cli", False)
+        and account_provider(parse.endpoint.config.provider or "") == "codex"
+    ):
+        return "the branch's parse model runs Codex apart from its chat model", None
+    old_env = getattr(old.endpoint, "_runtime_state", {}).get("env")
+    written_before = _codex_mcp_profiles_written()
+    try:
+        launched = await _build_launch_model(launch, leg)
+        candidate = Branch(
+            chat_model=launched.chat_model,
+            log_config=DataLoggerConfig(auto_save_on_exit=False),
+        )
+        shape(candidate)
+        _hold_profile_reads(candidate, profile, agent_name, api_launch=None, cwd=cwd)
+        new = candidate.chat_model
+        _bind_run_scratch(new, scratch)
+    except ConfigurationError as exc:
+        # Whatever this build wrote into the next account's home goes with it.
+        for path in _codex_mcp_profiles_written() - written_before:
+            _remove_written_codex_profile(path)
+        return f"its model could not be built on that account: {exc}", None
+    branch.chat_model = new
+    if parse_follows:
+        branch.parse_model = new
+    await old.close()
+    refused_home = _codex_home(old_env)
+    for path in written_before:
+        if path.parent == refused_home:
+            _remove_written_codex_profile(path)
+    return None, launched
 
 
 def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception | None:
@@ -2931,6 +3022,10 @@ async def _run_agent(
         # The accounts a new run moves to when its account refuses the first turn for quota:
         # the profile's account_fallback, unless the line's --account pins the run.
         fallback_accounts: tuple[str, ...] = ()
+        # What a new run's model was built from and the spawn shape it took, so that a Codex
+        # run moving to the next account has its model built again the way the launch built it.
+        launch_request: _LaunchModelRequest | None = None
+        launch_shape: Callable[[Any], None] | None = None
 
         profile_disables_mcp = getattr(profile, "mcp", None) == _profile_mcp.MCP_NONE
         if mcp_config is not None and mcp_submit_snapshot is not None:
@@ -3245,30 +3340,28 @@ async def _run_agent(
                 if account is None and getattr(profile, "account_fallback", ()):
                     fallback_accounts = _check_account_fallback(agent_name, profile, provider)
             requested_effort = effort
-            launched = await _build_launch_model(
-                _LaunchModelRequest(
-                    provider=provider,
-                    model=model,
-                    canonical=canonical,
-                    yolo=yolo,
-                    verbose=verbose,
-                    theme=theme,
-                    effort=effort,
-                    effort_origin=effort_origin,
-                    fast=fast,
-                    bypass=bypass,
-                    mcp_resolution=mcp_resolution,
-                    account_connectors=account_connectors,
-                    contain_account_integrations=contain_account_integrations,
-                    containment_profile=containment_profile,
-                    workload=workload,
-                    tool_settings=tool_settings,
-                    profile=profile,
-                    agent_name=agent_name,
-                    requested_account=requested_account,
-                ),
-                leg_account,
+            launch_request = _LaunchModelRequest(
+                provider=provider,
+                model=model,
+                canonical=canonical,
+                yolo=yolo,
+                verbose=verbose,
+                theme=theme,
+                effort=effort,
+                effort_origin=effort_origin,
+                fast=fast,
+                bypass=bypass,
+                mcp_resolution=mcp_resolution,
+                account_connectors=account_connectors,
+                contain_account_integrations=contain_account_integrations,
+                containment_profile=containment_profile,
+                workload=workload,
+                tool_settings=tool_settings,
+                profile=profile,
+                agent_name=agent_name,
+                requested_account=requested_account,
             )
+            launched = await _build_launch_model(launch_request, leg_account)
             chat_model = launched.chat_model
             effort = launched.effort
             _model_availability = launched.model_availability
@@ -3362,17 +3455,18 @@ async def _run_agent(
                 # it the factory looks for a config of its own, and a leg pointed
                 # at a checkout gets whatever is found near the target instead of
                 # what this command resolved and reported.
+                # An API-model leg is handed no MCP server: its tools are the read set.
+                handed_mcp_servers = (
+                    {}
+                    if api_launch is not None or mcp_resolution.declared_empty
+                    else mcp_resolution.servers
+                )
                 branch = await create_agent(
                     spec,
                     chat_model=chat_model,
                     log_config=DataLoggerConfig(auto_save_on_exit=False),
                     load_settings=False,
-                    # An API-model leg is handed no MCP server: its tools are the read set.
-                    resolved_mcp_servers=(
-                        {}
-                        if api_launch is not None or mcp_resolution.declared_empty
-                        else mcp_resolution.servers
-                    ),
+                    resolved_mcp_servers=handed_mcp_servers,
                     resolved_mcp_explicit=mcp_resolution.explicit,
                     # The child sandbox exemption is keyed on the agent profile file
                     # named by -a, not on the role the spec casts the leg as.
@@ -3380,6 +3474,15 @@ async def _run_agent(
                     # The pre-turn khive client is given the actor the khive
                     # servers handed to the child above are given.
                     khive_actor=run_khive_actor(agent_name),
+                )
+                from lionhub.agent.factory import _prepare_supplied_agent_model
+
+                launch_shape = functools.partial(
+                    _prepare_supplied_agent_model,
+                    spec=spec,
+                    sandbox_profile=agent_name or None,
+                    resolved_mcp_servers=handed_mcp_servers,
+                    resolved_mcp_explicit=mcp_resolution.explicit,
                 )
                 if api_launch is not None:
                     branch.metadata[_API_LAUNCH_KEY] = dict(api_launch)
@@ -3416,6 +3519,13 @@ async def _run_agent(
                 from lionhub.serve.cli.orchestrate._orchestration import _confine_claude_worker
 
                 _confine_claude_worker(chat_model, agent_name if profile is not None else None)
+
+                def _confine_shape(candidate: Any) -> None:
+                    _confine_claude_worker(
+                        candidate.chat_model, agent_name if profile is not None else None
+                    )
+
+                launch_shape = _confine_shape
                 branch = Branch(
                     chat_model=chat_model,
                     log_config=DataLoggerConfig(auto_save_on_exit=False),
@@ -4557,6 +4667,48 @@ async def _run_agent(
                         **({"repo": cwd} if cwd else {}),
                     )
 
+                _move: Callable[[Any], Awaitable[str | None]] | None = None
+                if (
+                    fallback_accounts
+                    and launch_request is not None
+                    and launch_shape is not None
+                    and _canonical_provider(provider) == "codex"
+                ):
+
+                    async def _move(nxt: Any) -> str | None:
+                        nonlocal effort
+                        held, moved = await _move_codex_run(
+                            branch,
+                            nxt,
+                            launch=launch_request,
+                            shape=launch_shape,
+                            profile=profile,
+                            agent_name=agent_name,
+                            cwd=cwd,
+                            scratch=_run_scratch,
+                        )
+                        if moved is None:
+                            return held
+                        # The run's record takes what the next account decided, as the move to
+                        # the subscription route does.
+                        effort = moved.effort
+                        if moved.model_availability is not None:
+                            run_manifest["model_availability"] = dict(moved.model_availability)
+                        if live is not None and live.get("db") is not None:
+                            try:
+                                await live["db"].update_session(
+                                    live["session_id"],
+                                    model=resolved_model_spec,
+                                    provider=provider,
+                                    effort=effort,
+                                )
+                            except Exception as record_exc:  # noqa: BLE001 — the run goes on
+                                log_error(
+                                    f"could not record the account move on the session: "
+                                    f"{record_exc!r}"
+                                )
+                        return None
+
                 if fallback_accounts:
                     res = await _first_turn_on_fallback_accounts(
                         branch,
@@ -4567,6 +4719,7 @@ async def _run_agent(
                         account_switches=account_switches,
                         run_manifest=run_manifest,
                         snapshot_dir=str(run.branches_dir),
+                        move=_move,
                     )
                 else:
                     res = await _first_turn()

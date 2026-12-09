@@ -891,6 +891,42 @@ def _prepare_agent_models(
     _hold_profile_read_only(models, sandbox_profile)
 
 
+def _prepare_supplied_agent_model(
+    branch: Branch,
+    spec: AgentSpec,
+    *,
+    sandbox_profile: str | None,
+    resolved_mcp_servers: dict[str, Any] | None,
+    resolved_mcp_explicit: bool,
+) -> None:
+    """Give the caller's model on ``branch`` what ``create_agent`` gives a supplied model.
+
+    ``create_agent``'s steps for a caller's ``chat_model`` and a server set the caller
+    resolved: the spec's effort and the profile's sandbox and read holds
+    (``_prepare_agent_models``), then the server set handed into the CLI request
+    (``_forward_mcp_to_cli_request``). For a model built again for a run ``create_agent``
+    started, as when the run moves to another account; the branch's tools, providers, hooks and
+    system message belong to the branch and are not touched.
+
+    Raises:
+        ConfigurationError: a model here cannot hold what the profile declares, or the server
+            set cannot be handed to it.
+    """
+    _prepare_agent_models(
+        branch,
+        spec,
+        chat_model=branch.chat_model,
+        supplied_model=True,
+        sandbox_profile=sandbox_profile,
+    )
+    _forward_mcp_to_cli_request(
+        branch,
+        spec,
+        resolved_servers=resolved_mcp_servers,
+        resolved_servers_explicit=resolved_mcp_explicit,
+    )
+
+
 def _wire_external_hooks(branch: Branch, spec: AgentSpec) -> None:
     """Attach ``hooks_external`` entries to the seam their event maps to.
 
@@ -2147,6 +2183,29 @@ def _missing_generated_codex_profile(
 # and safe to reap on the next write.
 _STALE_PROFILE_MAX_AGE_SECONDS = 24 * 60 * 60
 
+#: The generated profile files this process wrote and has not removed. Another process writing
+#: profiles into the same codex home holds its own set, so neither removes the other's files.
+_WRITTEN_CODEX_PROFILES: set[Path] = set()
+
+
+def _remove_written_codex_profile(path: Path) -> bool:
+    """Remove the generated profile file *path* if this process wrote it; False otherwise.
+
+    The one ownership test for these files. The exit hook removes a file through it, and so
+    does a run that moves to another account's home, so a file another process wrote in the
+    same home is never removed here.
+    """
+    if path not in _WRITTEN_CODEX_PROFILES:
+        return False
+    _WRITTEN_CODEX_PROFILES.discard(path)
+    path.unlink(missing_ok=True)
+    return True
+
+
+def _codex_mcp_profiles_written() -> frozenset[Path]:
+    """The generated profile files this process wrote and has not removed."""
+    return frozenset(_WRITTEN_CODEX_PROFILES)
+
 
 def _reap_stale_codex_mcp_profiles(codex_home: Path) -> None:
     """Delete generated profile files older than 24h.
@@ -2229,6 +2288,7 @@ def _write_codex_mcp_secret_profile(
     fd = os.open(profile_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(toml.dumps(profile_doc))
-    atexit.register(lambda: profile_path.unlink(missing_ok=True))
+    _WRITTEN_CODEX_PROFILES.add(profile_path)
+    atexit.register(_remove_written_codex_profile, profile_path)
 
     kwargs["profile"] = profile_name
