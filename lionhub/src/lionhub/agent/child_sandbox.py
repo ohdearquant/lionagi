@@ -734,6 +734,17 @@ def _read_extends(raw: Any) -> list[tuple[list[str], dict]]:
     return layers
 
 
+class _ProfileReadRuleError(ConfigurationError):
+    """An agent profile refused over its ``deny_read``, ``read_roots`` or ``read_only``: a value
+    that is malformed, cannot be read, or sits outside the leading frontmatter.
+
+    A caller that runs a role on its other settings when the role's profile fails to load tells
+    this refusal from any other by its type, never by the words of its message.
+    """
+
+    __slots__ = ()
+
+
 #: Characters that make an entry a pattern on some route. An agent profile's ``deny_read`` entry
 #: may hold none of them, so every route reads it as the one path it names.
 _PATTERN_CHARACTERS = frozenset("*?[]{}")
@@ -751,7 +762,7 @@ def profile_deny_read(profile: str, raw: Any) -> tuple[str, ...]:
     exist is accepted and denies the path if it appears. ``None`` (the key absent) is ``()``.
 
     Raises:
-        ConfigurationError: the value is not a list of non-empty strings, or an entry breaks one
+        _ProfileReadRuleError: the value is not a list of non-empty strings, or an entry breaks one
             of the rules above; the message names the entry.
     """
     if raw is None:
@@ -772,7 +783,7 @@ def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
     value only when the key is present, so ``None`` (the key written with no value) is refused.
 
     Raises:
-        ConfigurationError: the value is not a list of non-empty strings, or an entry breaks one
+        _ProfileReadRuleError: the value is not a list of non-empty strings, or an entry breaks one
             of the rules above; the message names the entry.
     """
     label = f"agent profile {profile!r}: read_roots"
@@ -786,12 +797,12 @@ def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
             # refused here, before the shape rules would call them relative.
             if isinstance(raw_entry, str) and raw_entry.strip():
                 if re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/") in {"", "~"}:
-                    raise ConfigurationError(f"{label} entry {raw_entry!r} {home_refusal}")
+                    raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} {home_refusal}")
     entries = _profile_paths(label, raw, "name each directory the agent reads")
     for entry in entries:
         # By identity, not spelling: on a case-insensitive volume ``/users`` holds ``/Users/u``.
         if _reaches_home(entry):
-            raise ConfigurationError(f"{label} entry {entry!r} {home_refusal}")
+            raise _ProfileReadRuleError(f"{label} entry {entry!r} {home_refusal}")
     return entries
 
 
@@ -799,22 +810,22 @@ def _profile_paths(label: str, raw: Any, purpose: str) -> tuple[str, ...]:
     """An agent profile's list of paths under ``label``, checked by the rules
     :func:`profile_deny_read` states; ``purpose`` ends the refusal of a pattern entry."""
     if not isinstance(raw, list) or not all(isinstance(p, str) and p.strip() for p in raw):
-        raise ConfigurationError(f"{label} must be a list of non-empty paths")
+        raise _ProfileReadRuleError(f"{label} must be a list of non-empty paths")
     entries: list[str] = []
     for raw_entry in raw:
         if _PATTERN_CHARACTERS.intersection(raw_entry):
-            raise ConfigurationError(f"{label} entry {raw_entry!r} is a pattern; {purpose}")
+            raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} is a pattern; {purpose}")
         path = re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/")
         if not path.startswith(("~/", "/")):
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"{label} entry {raw_entry!r} must be an absolute path or start with '~/'"
             )
         if any(part in {".", ".."} for part in path.split("/")):
-            raise ConfigurationError(f"{label} entry {raw_entry!r} must not contain '.' or '..'")
+            raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} must not contain '.' or '..'")
         written = os.path.normpath(os.path.expanduser(path))
         resolved = os.path.realpath(written)
         if resolved != written:
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"{label} entry {raw_entry!r} passes through a symbolic link and resolves to "
                 f"{resolved!r}; write that path instead"
             )

@@ -2480,6 +2480,7 @@ def _check_readable_profile_settings(
     name: str, text: str, frontmatter: dict[str, Any], *, line_offset: int
 ) -> str:
     """Check the leading declaration names and the body, returning the leading source."""
+    from lionhub.agent.child_sandbox import _ProfileReadRuleError
     from lionhub.orchestration.frontmatter import _FM_SPLIT, _with_unescaped_scalars
 
     text = text.strip()
@@ -2499,7 +2500,7 @@ def _check_readable_profile_settings(
         if keys := _read_limit_keys(_with_unescaped_scalars(block)):
             # Read as prompt text, a deny_read here would deny nothing, read_roots would leave
             # reads unrestricted, and read_only would leave the working directory writable.
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: the --- block on line "
                 f"{body_line_offset + opening_line + 1} sets {keys[0]} outside the "
                 "leading frontmatter, where it would be ignored; move it to the top of the file"
@@ -2529,6 +2530,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
     """
     import yaml
 
+    from lionhub.agent.child_sandbox import _ProfileReadRuleError
     from lionhub.orchestration.console import warn
     from lionhub.orchestration.frontmatter import (
         _FM_SPLIT,
@@ -2584,17 +2586,17 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         else:
             key = next((k for k in _READ_LIMIT_KEYS if k in block), None)
         if key == "deny_read":
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: deny_read could not be read, and the child would "
                 "read what it denies; fix the frontmatter to proceed"
             )
         if key == "read_only":
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: read_only could not be read, and the child would "
                 "write its working directory; fix the frontmatter to proceed"
             )
         if key is not None:
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: read_roots could not be read, and the child would "
                 "read outside its roots; fix the frontmatter to proceed"
             )
@@ -2648,7 +2650,13 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             declared.update(containment_settings(block, document))
         if declared:
             keys = ", ".join(sorted(declared))
-            raise ConfigurationError(
+            # A read limit among the keys makes this a refusal about it, whatever else is named.
+            refusal = (
+                _ProfileReadRuleError
+                if declared.intersection(_READ_LIMIT_KEYS)
+                else ConfigurationError
+            )
+            raise refusal(
                 f"agent profile {name!r}: the --- block on line {opening + 1} follows "
                 f"text on lines of its own, so its {keys} declaration "
                 "would be ignored; move the block to the top of the file"
