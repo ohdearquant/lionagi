@@ -429,6 +429,18 @@ def test_a_repository_root_dotenv_that_names_a_store_is_refused_from_any_directo
     assert Path(_shared_conftest._REPO_ROOT) == _REPO_ROOT
 
 
+def test_the_refusal_reads_the_files_the_settings_loader_reads():
+    """The check runs before lionagi is imported, so it names the files itself; this keeps that
+    list equal to the loader's working-directory files."""
+    from lionagi.config import AppSettings
+    from tests import _shared_conftest
+
+    loader_files = [
+        str(name) for name in AppSettings.model_config["env_file"] if not Path(name).is_absolute()
+    ]
+    assert loader_files == list(_shared_conftest._DOTENV_FILES)
+
+
 def test_the_working_directory_that_is_the_repository_root_is_reported_once(tmp_path):
     """Run from the repository root, the two directories are one: its file is named once, with
     the remedy that holds for the root."""
