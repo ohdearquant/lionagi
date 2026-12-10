@@ -2300,7 +2300,9 @@ async def _consumer_replay_contract(db: StateDB) -> None:
     import asyncio
 
     from lionhub.state.lifecycle.deliveries import (
+        ConsumerAlreadyRetiredError,
         ack_delivery,
+        change_consumer,
         is_acknowledged,
         reconcile_unacknowledged,
         register_consumer,
@@ -2326,11 +2328,19 @@ async def _consumer_replay_contract(db: StateDB) -> None:
 
     # No claim is exclusive: concurrent acknowledgements and retirement may
     # overlap, and a late successful delivery remains acknowledged.
-    await asyncio.gather(
+    async def retire_with_snapshot():
+        try:
+            return (await change_consumer(db, "all", action="retire")).changed
+        except ConsumerAlreadyRetiredError:
+            return False
+
+    legacy, snapshot, _, _ = await asyncio.gather(
         retire_consumer(db, "all"),
+        retire_with_snapshot(),
         ack_delivery(db, "a", "all"),
         ack_delivery(db, "a", "all"),
     )
+    assert (legacy, snapshot) in ((True, False), (False, True))
     assert await is_acknowledged(db, "a", "all")
     await ack_delivery(db, "b", "all")
     assert await ids() == []
