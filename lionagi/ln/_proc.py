@@ -11,6 +11,7 @@ import logging
 import math
 import os
 import secrets
+import selectors
 import signal
 import socket
 import subprocess
@@ -142,6 +143,9 @@ def _settle(future: asyncio.Future) -> None:
 
 # Run by path, in isolated mode, by the interpreter running this process; see GroupLaunch.
 _GROUP_LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_group_launcher.py")
+# How the synchronous wait watches the status pipe: poll where the platform has it, since one
+# descriptor needs nothing more and select() refuses a descriptor above FD_SETSIZE.
+_EXEC_REPORT_SELECTOR = getattr(selectors, "PollSelector", selectors.SelectSelector)
 
 
 class GroupLaunch:
@@ -169,9 +173,10 @@ class GroupLaunch:
 
     def __init__(self, command: Sequence[str], *, executable: str | None = None) -> None:
         """*executable*, when given, is the file exec'd with *command* as its argv, as
-        ``subprocess`` does with ``executable=``."""
+        ``subprocess`` does with ``executable=``. An empty string is exec'd as given and fails
+        as it does there; only ``None`` means the command's first word."""
         self._fds: dict[str, int] = {}
-        self._program = executable or (command[0] if command else "")
+        self._program = executable if executable is not None else (command[0] if command else "")
         try:
             self._fds["lifeline_end"], self._fds["lifeline"] = os.pipe()
             self._fds["status"], self._fds["status_end"] = os.pipe()
@@ -184,7 +189,7 @@ class GroupLaunch:
             "-I",
             _GROUP_LAUNCHER,
             *(str(fd) for fd in self.pass_fds),
-            *(("--executable", executable) if executable else ()),
+            *(("--executable", executable) if executable is not None else ()),
             "--",
             *command,
         ]
@@ -225,16 +230,32 @@ class GroupLaunch:
             self._close("status")
         return self._status_error(data)
 
-    def wait_exec_error(self) -> OSError | None:
+    def wait_exec_error(self, timeout: float | None = None) -> OSError | None:
         """The answer of :meth:`exec_error`, waited for in this thread, for a caller with no
-        event loop. The launcher reaches its exec within one interpreter start."""
+        event loop. The launcher reaches its exec within one interpreter start.
+
+        *timeout* bounds the wait, in seconds. When it passes first, :class:`TimeoutError` is
+        raised with the status pipe closed; the launcher may still be running, and ending it,
+        its group and its pipes is the caller's.
+        """
         fd = self._fds.get("status")
         if fd is None:
             return None
+        deadline = None if timeout is None else time.monotonic() + timeout
         data = b""
         try:
-            while chunk := os.read(fd, 64):
-                data += chunk
+            with _EXEC_REPORT_SELECTOR() as selector:
+                selector.register(fd, selectors.EVENT_READ)
+                while True:
+                    wait = None if deadline is None else max(0.0, deadline - time.monotonic())
+                    if not selector.select(wait):
+                        if deadline is not None and time.monotonic() >= deadline:
+                            raise TimeoutError(f"no exec report within {timeout} s")
+                        continue
+                    chunk = os.read(fd, 64)
+                    if not chunk:
+                        break
+                    data += chunk
         finally:
             self._close("status")
         return self._status_error(data)

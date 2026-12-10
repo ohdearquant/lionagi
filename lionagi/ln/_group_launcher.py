@@ -73,7 +73,7 @@ def main(argv: list[str]) -> None:
             if number is not None:
                 signal.signal(number, signal.SIG_DFL)
         # The command the caller would have handed subprocess, exec'd as subprocess would.
-        os.execvp(executable or command[0], command)  # noqa: S606
+        os.execvp(command[0] if executable is None else executable, command)  # noqa: S606
     except BaseException as exc:
         number = exc.errno if isinstance(exc, OSError) and exc.errno else 22
         try:
