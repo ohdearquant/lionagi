@@ -172,7 +172,7 @@ def load_global_settings_layer() -> Any:
 
 
 def project_search_root() -> Path | None:
-    """The directory the project-settings search stops at, or ``None`` for no bound.
+    """The directory the project-settings search stops at, or ``None`` for the default bound.
 
     Read from ``LIONAGI_PROJECT_SEARCH_ROOT`` on every call and returned with its links
     resolved. Unset or empty means the search stops where :func:`_project_search_dirs`
