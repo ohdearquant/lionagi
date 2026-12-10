@@ -8,6 +8,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 
 from lionhub.state.db import StateDB
 from tests._state_db_fixtures import db as db
@@ -110,9 +111,7 @@ async def test_target_filter_matches_literal_direct_and_legacy_ids(audit_db, suf
         event_id = await audit_db.insert_admin_event(
             action=event_action, target_id=event_target, details=details
         )
-        await audit_db.execute(
-            "UPDATE admin_events SET created_at=? WHERE id=?", (stamp, event_id)
-        )
+        await audit_db.execute("UPDATE admin_events SET created_at=? WHERE id=?", (stamp, event_id))
         ids.append(event_id)
 
     result = await audit_db.list_admin_events(action=action, target_id=target)
