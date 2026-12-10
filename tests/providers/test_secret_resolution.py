@@ -681,9 +681,9 @@ async def test_a_platform_binary_the_lookup_left_running_is_ended_at_its_timeout
 
     monkeypatch.setattr(_secret_resolution, "_LOOKUP_TIMEOUT_SECONDS", 1.0)
     pid_file = tmp_path / "survivor.pid"
-    # The command exits at once. The sleep it leaves holds the output pipe, so the lookup
-    # runs into its timeout with only the sleep in the command's group.
-    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; exit 0"
+    # The command and the sleep it starts are both platform binaries, whose environment macOS
+    # does not disclose, and the command is still running when the lookup runs into its timeout.
+    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; exec /bin/sleep 30"
     lookup = resolve_secret_lookup_config(
         settings=_block(["/bin/sh", "-c", script, "{name}"])
     ).lookup
@@ -712,6 +712,146 @@ async def test_a_platform_binary_the_lookup_left_running_is_ended_at_its_timeout
         except (OSError, ValueError):
             pass
     assert ended, "the descendant outlived the lookup"
+
+
+def _helper_state(pid_file: Path) -> str:
+    """``ended`` once the helper whose pid *pid_file* holds has gone, else ``running``."""
+    import time
+
+    import psutil
+
+    pid = int(pid_file.read_text())
+    stop = time.monotonic() + 5.0
+    while time.monotonic() < stop:
+        try:
+            if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return "ended"
+        except psutil.NoSuchProcess:
+            return "ended"
+        time.sleep(0.02)
+    return "running"
+
+
+def _kill_helper(pid_file: Path) -> None:
+    import signal
+
+    try:
+        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+    except (OSError, ValueError):
+        pass
+
+
+async def _lookup_value(lookup, one_name: bool) -> str | None:
+    if one_name:
+        result = await _secret_resolution.lookup_one_name(lookup, NAME, env={}, max_bytes=64)
+        assert result.failure is None
+        return result.value.decode().strip()
+    return await _secret_resolution._run_lookup(lookup, NAME)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
+async def test_a_helper_left_in_the_group_is_ended_when_the_lookup_completes(tmp_path, one_name):
+    import shlex
+
+    pid_file = tmp_path / "helper.pid"
+    # The command prints its value and exits. The helper it leaves in its group has its output
+    # elsewhere, so the lookup completes normally with the helper still running.
+    script = f"/bin/sleep 30 > /dev/null 2>&1 & echo $! > {shlex.quote(str(pid_file))}; echo value"
+    lookup = resolve_secret_lookup_config(
+        settings=_block(["/bin/sh", "-c", script, "{name}"])
+    ).lookup
+    try:
+        assert await _lookup_value(lookup, one_name) == "value"
+        state = _helper_state(pid_file)
+    finally:
+        _kill_helper(pid_file)
+    assert state == "ended", "the helper left in the lookup's group outlived the lookup"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
+async def test_a_helper_holding_the_output_is_ended_when_the_command_exits(
+    tmp_path, monkeypatch, one_name
+):
+    import shlex
+    import time
+
+    monkeypatch.setattr(_secret_resolution, "_LOOKUP_TIMEOUT_SECONDS", 5.0)
+    pid_file = tmp_path / "helper.pid"
+    # The helper keeps the command's stdout, so the output reaches its end only once the helper
+    # has gone. The lookup still returns what the command printed, well before its timeout.
+    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; echo value"
+    lookup = resolve_secret_lookup_config(
+        settings=_block(["/bin/sh", "-c", script, "{name}"])
+    ).lookup
+    started = time.monotonic()
+    try:
+        value = await _lookup_value(lookup, one_name)
+        elapsed = time.monotonic() - started
+        state = _helper_state(pid_file)
+    finally:
+        _kill_helper(pid_file)
+    assert value == "value"
+    assert state == "ended", "the helper holding the output outlived the lookup"
+    assert elapsed < 4.0, f"the lookup waited {elapsed:.1f}s on the helper holding its output"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
+async def test_a_helper_that_cannot_be_ended_leaves_the_lookup_to_its_timeout(
+    tmp_path, monkeypatch, one_name
+):
+    import shlex
+
+    monkeypatch.setattr(_secret_resolution, "_LOOKUP_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(_secret_resolution, "_REAP_TIMEOUT_SECONDS", 1.0)
+    # With no witnesses nothing proves the group is still this lookup's, so it is not signalled.
+    monkeypatch.setattr(_secret_resolution, "capture_group_witnesses", lambda *_a, **_k: ())
+    pid_file = tmp_path / "helper.pid"
+    # The helper keeps the command's stdout and survives, so the output never reaches its end.
+    # The lookup gives no value rather than one it did not read to its end.
+    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; echo value"
+    lookup = resolve_secret_lookup_config(
+        settings=_block(["/bin/sh", "-c", script, "{name}"])
+    ).lookup
+    try:
+        if one_name:
+            result = await _secret_resolution.lookup_one_name(lookup, NAME, env={}, max_bytes=64)
+            outcome = (result.value, result.failure)
+        else:
+            outcome = await _secret_resolution._run_lookup(lookup, NAME)
+        state = _helper_state(pid_file)
+    finally:
+        _kill_helper(pid_file)
+    assert outcome == ((None, "timeout") if one_name else None)
+    assert state == "running", "a group nothing proved to be the lookup's was signalled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
+async def test_a_helper_in_a_session_of_its_own_keeps_running_after_the_lookup(tmp_path, one_name):
+    import psutil
+
+    pid_file = tmp_path / "helper.pid"
+    # A caching agent that starts its own session, as gpg-agent, rbw-agent and ssh-agent do,
+    # is not a member of the lookup's group.
+    code = (
+        "import subprocess; "
+        "p = subprocess.Popen(['/bin/sleep', '30'], start_new_session=True, "
+        "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid)); print('value')"
+    )
+    lookup = resolve_secret_lookup_config(
+        settings=_block([sys.executable, "-c", code, "{name}"])
+    ).lookup
+    try:
+        assert await _lookup_value(lookup, one_name) == "value"
+        helper = psutil.Process(int(pid_file.read_text()))
+        running = helper.is_running() and helper.status() != psutil.STATUS_ZOMBIE
+    finally:
+        _kill_helper(pid_file)
+    assert running, "a helper in a session of its own was ended with the lookup"
 
 
 @pytest.mark.asyncio
