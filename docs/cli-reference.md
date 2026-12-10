@@ -1263,10 +1263,14 @@ than in its arguments.
 
 The project file is the nearest `.lionagi/settings.yaml` at or above the run's
 directory. A nearest entry that is not a readable file, a dangling link included,
-is a read failure; the search does not pass over it to a farther file. Without a
-bound the search reaches every parent directory, so a run started in a scratch
-directory takes whatever project settings sit above it.
-`LIONAGI_PROJECT_SEARCH_ROOT`, an absolute path to an existing directory, stops the
+is a read failure; the search does not pass over it to a farther file. With
+`LIONAGI_PROJECT_SEARCH_ROOT` unset or empty, the search stops at the nearest
+directory at or above the run's directory that holds a `.git` entry (a directory or
+a file) or is the account home, so a submodule or a worktree is its own bound and a
+settings file in its superproject is not read. A run outside every repository and
+outside the account home reads only its own directory.
+`LIONAGI_PROJECT_SEARCH_ROOT=/` is the explicit unbounded walk through every parent
+directory. Any other value, an absolute path to an existing directory, stops the
 search at that directory. A run whose directory, with its links resolved, is not
 inside it has no project settings, and a settings file inside it that is a link
 leading out of it is a read failure naming both paths. The bound applies to every
@@ -1723,7 +1727,7 @@ li agent -c "continue most recent"
 |----------|---------|--------|
 | `LIONAGI_RUN_ID` | When explicitly set for a task-producing child process, reuse the supplied run ID | `lionhub/src/lionhub/orchestration/runs.py` |
 | `LIONAGI_HOME` | Override `~/.lionagi/` base dir | `lionagi/utils.py` |
-| `LIONAGI_PROJECT_SEARCH_ROOT` | Stops the project-settings search at this directory (an absolute path to an existing directory); unset or empty, the search reaches every parent. See [Where a terminal callback comes from](#where-a-terminal-callback-comes-from) | `lionagi/_settings.py` |
+| `LIONAGI_PROJECT_SEARCH_ROOT` | Stops the project-settings search at this directory (an absolute path to an existing directory); `/` lets it reach every parent. Unset or empty, the search stops at the nearest directory holding `.git` or the account home, whichever is nearer, and outside both reads only the run's directory. See [Where a terminal callback comes from](#where-a-terminal-callback-comes-from) | `lionagi/_settings.py` |
 | `LIONAGI_WORKER_LIVENESS_TIMEOUT` | Seconds `run()` waits for a CLI worker's first stream chunk before retrying once, then raising `WorkerLivenessError`; default `120`, `0` disables. Applied by default only to endpoints that stream output early (`claude_code`, `codex`) — buffered endpoints (`gemini-cli`, `pi`) are unaffected unless `liveness_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_WORKER_IDLE_TIMEOUT` | Maximum silence between chunks from an early-streaming CLI worker; resets per chunk, defaults to `600`, and `0` disables. A miss after partial output raises `WorkerLivenessError` (`worker.stream_idle`) without retry. Buffered endpoints are unaffected unless `idle_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_MAX_SUBAGENTS`, `LIONAGI_MAX_SUBAGENTS_HEAVY`, `LIONAGI_MAX_SUBAGENTS_<ENGINE>` | Machine-wide caps on CLI workers; unset or `0` means no cap. See [Agent caps and workload](#agent-caps-and-workload) | `lionhub/src/lionhub/providers/_subagent_admission.py` |
