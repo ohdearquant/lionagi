@@ -20,6 +20,7 @@ from lionagi.protocols.generic import Event, EventStatus, Execution, Log
 from lionagi.protocols.ids import to_uuid
 
 from ._api_telemetry import _record_response_usage, record_served_model
+from .accounts._usage_shape import _read_usage_count
 from .connections import AgenticEndpoint, APICalling, Endpoint, match_endpoint
 from .connections.agentic_endpoint import _UNHELD_SESSION_TEXT
 from .connections.endpoint import (
@@ -268,25 +269,18 @@ def reported_input_tokens(usage: Any) -> int | None:
     Chat Completions reports ``prompt_tokens``, cached tokens included. The Messages API reports
     ``input_tokens`` net of ``cache_read_input_tokens`` and ``cache_creation_input_tokens``, so the
     three are summed; the Responses API reports ``input_tokens`` with cached tokens included and
-    neither cache key. A count that is not a non-negative integer is not read.
+    neither cache key. The run record keeps fresh Messages input, while calibration includes
+    cache reads and writes.
     """
-    if not isinstance(usage, dict):
-        return None
-
-    def count(key: str) -> int | None:
-        value = usage.get(key)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            return None
-        return value
-
-    prompt = count("prompt_tokens")
+    prompt = _read_usage_count(usage, "prompt_tokens")
     if prompt is not None:
         return prompt
-    fresh = count("input_tokens")
+    fresh = _read_usage_count(usage, "input_tokens")
     if fresh is None:
         return None
     return fresh + sum(
-        count(key) or 0 for key in ("cache_read_input_tokens", "cache_creation_input_tokens")
+        _read_usage_count(usage, key) or 0
+        for key in ("cache_read_input_tokens", "cache_creation_input_tokens")
     )
 
 
@@ -1019,6 +1013,7 @@ class iModel:  # noqa: N801
             raise ValueError(f"Failed to stream API call: {stream_error}") from stream_error
         if not failed and api_call.status == EventStatus.COMPLETED:
             self._calibrate_input_scale(api_call, usage)
+            # Endpoint.stream has no local response-cache branch.
             self._observe_response_usage(api_call, served_model, usage)
 
     @staticmethod
@@ -1114,9 +1109,7 @@ class iModel:  # noqa: N801
             ):
                 usage = response.get("usage")
                 self._calibrate_input_scale(completed_call, usage)
-                if getattr(
-                    completed_call, "_uncached_response", False
-                ) and not self._reports_failure(response):
+                if completed_call._uncached_response and not self._reports_failure(response):
                     self._observe_response_usage(completed_call, served_model, usage)
             if (
                 restored_resume is not None

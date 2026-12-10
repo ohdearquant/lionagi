@@ -7,13 +7,8 @@ from __future__ import annotations
 import math
 
 from lionagi.ln import copy
-from lionagi.operations._api_hooks import _safe_identifier
+from lionagi.operations._api_hooks import _durable_identifier as _identifier
 from lionagi.service._api_telemetry import InputDecision
-
-
-def _identifier(value: str | None) -> str | None:
-    safe = _safe_identifier(value)
-    return None if safe == "unknown" else safe
 
 
 def _count(value: int | None) -> int | None:
@@ -74,6 +69,8 @@ class APIUsageCollector:
                 "selected_attempts": [],
             }
         )
+        if decision.provider == "anthropic":
+            self._requests[-1].update(max_tokens=decision.max_tokens, effort=decision.effort)
         return index
 
     def _row(self, request_index: int) -> dict | None:
