@@ -2,11 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The one way the CLI builds a request to its Studio daemon.
 
-Every Studio HTTP client in the CLI builds its request with :func:`studio_request`, so
-the rule for the daemon's bearer lives in one place: it is sent only to the configured
-Studio (``LIONAGI_STUDIO_URL``, or the host and port settings), never to another
-address a caller probes, and never across a redirect. A 401 is turned into a message by
-:func:`with_unauthorized_hint`, which names the variable to set and never its value.
+Protected routes use :func:`studio_request`, which sends the daemon's bearer only to its
+configured origin. The public health probe uses :func:`studio_health_request`. A 401
+is reported by :func:`with_unauthorized_hint`, which names the variable to set.
 """
 
 from __future__ import annotations
@@ -18,12 +16,13 @@ import urllib.request
 from typing import Any
 
 from lionagi.ln._ssrf import _is_loopback_host
-from lionhub.orchestration.schedule.parsing import _base_url
+from lionhub.orchestration.schedule.parsing import _base_url, _url_authority
 from lionhub.state.log_channels import warn
 
 __all__ = (
     "STUDIO_TOKEN_ENV",
     "STUDIO_UNAUTHORIZED_HINT",
+    "studio_health_request",
     "studio_request",
     "with_unauthorized_hint",
 )
@@ -77,6 +76,16 @@ def _bearer_for(url: str) -> str | None:
             "tunnel, for a daemon on another machine."
         )
     return token
+
+
+def studio_health_request(
+    host: str, port: int, challenge: str | None = None
+) -> urllib.request.Request:
+    """Build a bearer-free GET for the daemon's public health route."""
+    url = f"http://{_url_authority(host)}:{port}/health"
+    if challenge is not None:
+        url += "?" + urllib.parse.urlencode({"challenge": challenge})
+    return urllib.request.Request(url)  # noqa: S310 — the configured Studio health probe
 
 
 def studio_request(

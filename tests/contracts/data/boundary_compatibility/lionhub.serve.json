@@ -204,7 +204,7 @@
       "__all__ = (\n    \"run_agent_status\",\n    \"run_play_status\",\n    \"run_ctl_status\",\n)"
     ],
     "lionhub/src/lionhub/serve/cli/studio_client.py": [
-      "__all__ = (\n    \"STUDIO_TOKEN_ENV\",\n    \"STUDIO_UNAUTHORIZED_HINT\",\n    \"studio_request\",\n    \"with_unauthorized_hint\",\n)"
+      "__all__ = (\n    \"STUDIO_TOKEN_ENV\",\n    \"STUDIO_UNAUTHORIZED_HINT\",\n    \"studio_health_request\",\n    \"studio_request\",\n    \"with_unauthorized_hint\",\n)"
     ],
     "lionhub/src/lionhub/serve/cli/wait.py": [
       "__all__ = (\n    \"wait_for_terminal\",\n    \"run_wait\",\n)"
@@ -632,6 +632,7 @@
       "run_studio"
     ],
     "lionhub/src/lionhub/serve/cli/studio_client.py": [
+      "studio_health_request",
       "studio_request",
       "with_unauthorized_hint"
     ],
