@@ -15,7 +15,7 @@
  * out of this list; letting it be snoozed/resolved here would hide a
  * pending approval without anyone having acted on it.
  *
- * These persist server-side (see boardReducer's dispositions join) — a
+ * These persist server-side (the board route joins them to each row) — a
  * discharged (resolved/expected/snoozed) item leaves this default view on
  * the next poll, but stays queryable via "Show discharged" below or the
  * full Attention tab. Acknowledged items stay visible here, only restyled:

@@ -104,7 +104,7 @@ function AttentionPage() {
 
         {!isInitialLoad && incomplete && (
           <p role="status" className="text-sm text-content-muted">
-            {t("attention.incomplete")}
+            {t(board.attentionRouteMissing ? "attention.daemonTooOld" : "attention.incomplete")}
           </p>
         )}
 

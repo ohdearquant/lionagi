@@ -128,7 +128,6 @@ def test_brief_digest_family_keeps_blake2b_snapshot(tmp_path):
 def test_pydantic_class_callers_keep_classes_instances_and_rejections():
     from lionagi.libs.validate.common_field_validators import validate_model_to_type
     from lionagi.models._build_model import build_model_type
-    from lionagi.operations.select.utils import parse_selection
 
     class Choice(BaseModel):
         answer: int = 3
@@ -138,7 +137,6 @@ def test_pydantic_class_callers_keep_classes_instances_and_rejections():
     with pytest.raises(ValueError, match="BaseModel subclass or instance"):
         validate_model_to_type(None, {"answer": 3})
     assert issubclass(build_model_type(base_type=Choice), Choice)
-    assert parse_selection("Choice", [Choice]) == "Choice"
 
 
 @pytest.mark.parametrize(

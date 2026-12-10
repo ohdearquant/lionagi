@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""The server and Mission's legacy DATA_OK reducer consume the same projection vectors."""
+"""The server's attention projection against the shared projection vectors."""
 
 import json
 from pathlib import Path
@@ -18,8 +18,8 @@ VECTORS = json.loads(
 ITEMS = TypeAdapter(list[AttentionItem])
 
 
-# The server-only rows carry runs and invocations without a status. The browser's reducer
-# runs them too and shows such a status as an empty string; both paths use the shared rows.
+# The server-only rows carry runs and invocations without a status. Studio's Attention queue
+# renders the shared rows from the server's response.
 @pytest.mark.parametrize(
     "case", [*VECTORS["shared"], *VECTORS["server_only"]], ids=lambda c: c["id"]
 )

@@ -721,6 +721,7 @@
     },
     "attention": {
       "incomplete": "Les données sur les éléments à traiter sont incomplètes.",
+      "daemonTooOld": "Ce démon est antérieur à la version 1.2.0 et ne signale pas les éléments à traiter. Mettez le démon à jour pour les voir.",
       "title": "Nécessite une attention",
       "viewAll": "Tout voir →",
       "open": "Ouvrir →",

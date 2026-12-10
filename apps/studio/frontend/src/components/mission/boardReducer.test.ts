@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { boardReducer, initialBoardState } from "./boardReducer";
-import type { AttentionItem, BoardState } from "./boardReducer";
+import type { BoardState } from "./boardReducer";
 import type { RunSummary, ScheduleSummary } from "@/lib/types";
 import type {
   AttentionDisposition,
@@ -59,7 +57,6 @@ function dispatchOk(
   invocations: InvocationSummary[] = [],
   nowSec = 1_000_000,
   schedules: ScheduleSummary[] | null = null,
-  dispositions: Record<string, AttentionDisposition> | null = null,
   gatedPlays: GatedPlaySummary[] | null = null,
 ): BoardState {
   return boardReducer(state, {
@@ -67,7 +64,6 @@ function dispatchOk(
     runs,
     invocations,
     schedules,
-    dispositions,
     gatedPlays,
     nowSec,
   });
@@ -83,24 +79,6 @@ function makeGatedPlay(
     session_id: null,
     ...overrides,
   };
-}
-
-function makeDisposition(
-  overrides: Partial<AttentionDisposition> & {
-    item_id: string;
-    state: AttentionDisposition["state"];
-  },
-): AttentionDisposition {
-  const base: Omit<AttentionDisposition, "item_id" | "state"> = {
-    note: null,
-    created_at: 1_000_000,
-    updated_at: 1_000_000,
-    expires_at: null,
-    actor: "operator",
-    source_status: "failed",
-    revision: 1,
-  };
-  return { ...base, ...overrides };
 }
 
 function makeSchedule(
@@ -196,271 +174,6 @@ describe("boardReducer — three distinct non-data states", () => {
     const ts = live.lastUpdatedMs;
     const stale = boardReducer(live, { type: "MARK_STALE" });
     expect(stale.lastUpdatedMs).toBe(ts);
-  });
-});
-
-// ─── Attention queue derivation ───────────────────────────────────────────────
-
-function projectionRow({
-  startedAt,
-  reasonSummary,
-  streakCount,
-  sessionId,
-  ...row
-}: AttentionItem) {
-  return {
-    ...row,
-    // The old gated-play feed can omit its time; the server emits null in this required field.
-    started_at: startedAt ?? null,
-    ...(reasonSummary !== undefined && { reason_summary: reasonSummary }),
-    ...(streakCount !== undefined && { streak_count: streakCount }),
-    ...(sessionId !== undefined && { session_id: sessionId }),
-  };
-}
-
-describe("boardReducer — shared attention projection", () => {
-  // Read only in Vitest. The production Docker build copies frontend/ alone.
-  type ProjectionVector = {
-    id: string;
-    input: {
-      runs?: RunSummary[];
-      invocations?: InvocationSummary[];
-      schedules?: ScheduleSummary[];
-      dispositions?: Record<string, AttentionDisposition>;
-      gated_plays?: GatedPlaySummary[];
-    };
-    active: unknown[];
-    discharged: unknown[];
-  };
-  const vectors: {
-    now_sec: number;
-    shared: ProjectionVector[];
-    server_only: ProjectionVector[];
-  } = JSON.parse(
-    readFileSync(
-      resolve(__dirname, "../../../../tests/fixtures/attention_projection.json"),
-      "utf8",
-    ),
-  );
-  it.each([...vectors.shared, ...vectors.server_only])(
-    "$id",
-    ({ input: sample, active, discharged }) => {
-      // Pass sparse wire records through untouched, including historical string play timestamps.
-      const state = dispatchOk(
-        initialBoardState(),
-        sample.runs ?? [],
-        sample.invocations ?? [],
-        vectors.now_sec,
-        sample.schedules ?? [],
-        sample.dispositions ?? {},
-        sample.gated_plays ?? [],
-      );
-      expect(state.attentionItems.map(projectionRow)).toStrictEqual(shown(active));
-      expect(state.dischargedAttentionItems.map(projectionRow)).toStrictEqual(shown(discharged));
-    },
-  );
-
-  // The server-only rows carry runs and invocations without a status, which an older daemon's
-  // lists can send too. The browser shows such a status as an empty one, as it does a board row's.
-  function shown(rows: unknown[]) {
-    return rows.map((row) => {
-      const projected = row as { reason: string; status: string | null };
-      return projected.reason !== "unavailable" && projected.status === null
-        ? { ...projected, status: "" }
-        : projected;
-    });
-  }
-});
-
-describe("boardReducer — attention queue derivation", () => {
-  it("empty when no runs/invocations", () => {
-    const s = dispatchOk(initialBoardState(), []);
-    expect(s.attentionItems).toHaveLength(0);
-  });
-
-  it("failed runs appear in attention queue", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({ run_id: "r1", status: "failed", started_at: 1_000_000 - 600 }),
-    ]);
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].reason).toBe("failed");
-    expect(s.attentionItems[0].kind).toBe("run");
-  });
-
-  it("keys and links a projected run by Session id, not CLI-run provenance", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({
-        id: "session-1",
-        run_id: "cli-run-1",
-        status: "failed",
-        started_at: 1_000_000 - 600,
-      }),
-    ]);
-
-    expect(s.attentionItems[0].id).toBe("run:session-1");
-    expect(s.attentionItems[0].href).toBe("/runs/session-1");
-  });
-
-  it("failures older than 24h are excluded — they belong to History", () => {
-    const nowSec = 1_000_000;
-    const s = dispatchOk(
-      initialBoardState(),
-      [
-        makeRun({ run_id: "old", status: "failed", ended_at: nowSec - 25 * 3600 }),
-        makeRun({ run_id: "recent", status: "failed", ended_at: nowSec - 3600 }),
-      ],
-      [],
-      nowSec,
-    );
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].id).toBe("run:recent");
-  });
-
-  it("undated failures are excluded — age unknown is not actionable", () => {
-    const s = dispatchOk(initialBoardState(), [makeRun({ run_id: "undated", status: "failed" })]);
-    expect(s.attentionItems).toHaveLength(0);
-  });
-
-  it("a run's attention-queue name matches the shared resolver, never a raw playbook/agent fallback", () => {
-    const run = makeRun({
-      run_id: "r1",
-      status: "failed",
-      started_at: 1_000_000 - 600,
-      playbook_name: "pr-merge-review",
-      agent_name: "implementer",
-    });
-    const s = dispatchOk(initialBoardState(), [run]);
-    expect(s.attentionItems[0].name).toBe(resolveRunLabel(run));
-  });
-
-  it("running + stale health appears in attention queue", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({ run_id: "r1", status: "running", effective_health: "stale" }),
-    ]);
-    expect(s.attentionItems[0].reason).toBe("stale");
-  });
-
-  it("orphaned health flags a running run as stale", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({ run_id: "r1", status: "running", effective_health: "orphaned" }),
-    ]);
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].reason).toBe("stale");
-  });
-
-  it("stale health does not demote a gated run — gated wins", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({ run_id: "r1", status: "needs_review", effective_health: "stale" }),
-    ]);
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].reason).toBe("gated");
-  });
-
-  it("unresponsive health flags a running run as stuck", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({ run_id: "r1", status: "running", effective_health: "unresponsive" }),
-    ]);
-    expect(s.attentionItems[0].reason).toBe("stuck");
-  });
-
-  it("gated invocations appear in attention queue", () => {
-    const s = dispatchOk(
-      initialBoardState(),
-      [],
-      [makeInvocation({ id: "i1", status: "gated", skill: "code-review" })],
-    );
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].reason).toBe("gated");
-    expect(s.attentionItems[0].kind).toBe("invocation");
-  });
-
-  it("a gated PLAY is sourced live and reaches the queue with kind play and its feedback as reasonSummary", () => {
-    const s = dispatchOk(initialBoardState(), [], [], 1_000_000, null, null, [
-      makeGatedPlay({
-        id: "play:show-1:p1",
-        topic: "show-1",
-        play_name: "p1",
-        feedback: "needs another pass on the retry logic",
-      }),
-    ]);
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0]).toMatchObject({
-      id: "play:show-1:p1",
-      kind: "play",
-      reason: "gated",
-      reasonSummary: "needs another pass on the retry logic",
-    });
-  });
-
-  it("a run in the terminal 'blocked' status is never treated as gated", () => {
-    const s = dispatchOk(initialBoardState(), [makeRun({ run_id: "r1", status: "blocked" })]);
-    expect(s.attentionItems).toHaveLength(0);
-  });
-
-  it("sorts gated before stuck before failed before stale", () => {
-    const nowSec = 2_000_000;
-    const s = dispatchOk(
-      initialBoardState(),
-      [
-        makeRun({ run_id: "stuck", status: "running", effective_health: "unresponsive" }),
-        makeRun({ run_id: "failed", status: "failed", started_at: nowSec - 600 }),
-        makeRun({ run_id: "gated", status: "gated" }),
-        makeRun({ run_id: "stale", status: "running", effective_health: "stale" }),
-      ],
-      [],
-      nowSec,
-    );
-    const reasons = s.attentionItems.map((i) => i.reason);
-    expect(reasons[0]).toBe("gated");
-    expect(reasons[1]).toBe("stuck");
-    expect(reasons[2]).toBe("failed");
-    expect(reasons[3]).toBe("stale");
-  });
-
-  it("a phantom-reaped run never appears in the attention queue — housekeeping, not failure (DESIGN-BRIEF §0)", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({
-        run_id: "r1",
-        status: "failed",
-        started_at: 1_000_000 - 600,
-        status_reason_summary: "phantom_reaped",
-      }),
-    ]);
-    expect(s.attentionItems).toHaveLength(0);
-  });
-
-  it("a zombie (stale-locks) reap still surfaces as a real failure", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({
-        run_id: "r1",
-        status: "failed",
-        started_at: 1_000_000 - 600,
-        status_reason_code: "session.zombie.stale_locks",
-        status_reason_summary: "phantom_reaped",
-      }),
-    ]);
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].reason).toBe("failed");
-  });
-
-  it("deduplicates: a run that matches multiple criteria appears once (worst reason)", () => {
-    const nowSec = 2_000_000;
-    // Same run: failed status AND stale health — should appear once as "failed"
-    const s = dispatchOk(
-      initialBoardState(),
-      [
-        makeRun({
-          run_id: "r1",
-          status: "failed",
-          started_at: nowSec - 600,
-          effective_health: "stale",
-        }),
-      ],
-      [],
-      nowSec,
-    );
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].reason).toBe("failed");
   });
 });
 
@@ -615,113 +328,6 @@ describe("boardReducer — TICK", () => {
   });
 });
 
-// ─── Schedule failure streaks ─────────────────────────────────────────────────
-
-describe("boardReducer — schedule failure streaks", () => {
-  it("surfaces a streak row when consecutive_failures reaches the threshold", () => {
-    const sched = makeSchedule({
-      id: "sch-1",
-      name: "nightly-sync",
-      consecutive_failures: 3,
-      last_status: "failed",
-      last_fired_at: 999_000,
-    });
-    const s = dispatchOk(initialBoardState(), [], [], 1_000_000, [sched]);
-    expect(s.attentionItems).toHaveLength(1);
-    const item = s.attentionItems[0];
-    expect(item.reason).toBe("streak");
-    expect(item.kind).toBe("schedule");
-    expect(item.streakCount).toBe(3);
-    expect(item.name).toBe("nightly-sync");
-  });
-
-  it("ignores schedules below the threshold", () => {
-    const sched = makeSchedule({ id: "sch-1", name: "s", consecutive_failures: 2 });
-    const s = dispatchOk(initialBoardState(), [], [], 1_000_000, [sched]);
-    expect(s.attentionItems).toHaveLength(0);
-  });
-
-  it("ignores disabled schedules regardless of streak", () => {
-    const sched = makeSchedule({
-      id: "sch-1",
-      name: "s",
-      enabled: 0,
-      consecutive_failures: 9,
-    });
-    const s = dispatchOk(initialBoardState(), [], [], 1_000_000, [sched]);
-    expect(s.attentionItems).toHaveLength(0);
-  });
-
-  it("orders streak rows above gated and failed items", () => {
-    const failedRun = makeRun({
-      run_id: "r1",
-      status: "failed",
-      started_at: 999_990,
-      ended_at: 999_995,
-    });
-    const gatedRun = makeRun({ run_id: "r2", status: "needs_review", started_at: 999_990 });
-    const sched = makeSchedule({ id: "sch-1", name: "s", consecutive_failures: 4 });
-    const s = dispatchOk(initialBoardState(), [failedRun, gatedRun], [], 1_000_000, [sched]);
-    expect(s.attentionItems.map((i) => i.reason)).toEqual(["streak", "gated", "failed"]);
-  });
-
-  it("keeps the last-known schedules when the schedules fetch degrades to null", () => {
-    const sched = makeSchedule({ id: "sch-1", name: "s", consecutive_failures: 5 });
-    let s = dispatchOk(initialBoardState(), [], [], 1_000_000, [sched]);
-    expect(s.attentionItems).toHaveLength(1);
-    s = dispatchOk(s, [], [], 1_000_001, null);
-    expect(s.schedules).toHaveLength(1);
-    expect(s.attentionItems).toHaveLength(1);
-  });
-
-  it("clears the streak row once a fresh fetch reports recovery", () => {
-    const failing = makeSchedule({ id: "sch-1", name: "s", consecutive_failures: 3 });
-    const recovered = makeSchedule({
-      id: "sch-1",
-      name: "s",
-      consecutive_failures: 0,
-      last_status: "completed",
-    });
-    let s = dispatchOk(initialBoardState(), [], [], 1_000_000, [failing]);
-    expect(s.attentionItems).toHaveLength(1);
-    s = dispatchOk(s, [], [], 1_000_001, [recovered]);
-    expect(s.attentionItems).toHaveLength(0);
-  });
-});
-
-describe("failure reason summaries", () => {
-  it("carries the run's status_reason_summary on failed items", () => {
-    const run = makeRun({
-      run_id: "r1",
-      status: "failed",
-      started_at: 999_000,
-      ended_at: 999_500,
-      status_reason_summary: "ProviderQuotaError: usage limit reached",
-    });
-    const s = dispatchOk(initialBoardState(), [run]);
-    expect(s.attentionItems[0].reasonSummary).toBe("ProviderQuotaError: usage limit reached");
-  });
-
-  it("omits reasonSummary when the run has none or is not failed", () => {
-    const bare = makeRun({
-      run_id: "r1",
-      status: "failed",
-      started_at: 999_000,
-      ended_at: 999_500,
-    });
-    const gated = makeRun({
-      run_id: "r2",
-      status: "needs_review",
-      started_at: 999_000,
-      status_reason_summary: "should not surface on gated rows",
-    });
-    const s = dispatchOk(initialBoardState(), [bare, gated]);
-    const byId = new Map(s.attentionItems.map((i) => [i.id, i]));
-    expect(byId.get("run:r1")?.reasonSummary).toBeUndefined();
-    expect(byId.get("run:r2")?.reasonSummary).toBeUndefined();
-  });
-});
-
 describe("systemEmpty", () => {
   it("starts false while loading", () => {
     expect(initialBoardState().systemEmpty).toBe(false);
@@ -761,6 +367,16 @@ describe("systemEmpty", () => {
     expect(s.systemEmpty).toBe(false);
   });
 
+  it("keeps the last-known schedules when the schedules fetch degrades to null", () => {
+    const first = makeSchedule({ id: "sch-1", name: "s" });
+    const second = makeSchedule({ id: "sch-2", name: "t", enabled: 0 });
+    let s = dispatchOk(initialBoardState(), [], [], 1_000_000, [first, second]);
+    expect(s.schedules).toEqual([first, second]);
+    s = dispatchOk(s, [], [], 1_000_001, null);
+    expect(s.schedules).toEqual([first, second]);
+    expect(s.schedulesKnown).toBe(true);
+  });
+
   it("stays false when the first schedules fetch is degraded — empty placeholder is not knowledge", () => {
     let s = dispatchOk(initialBoardState(), [], [], 1_000_000, null);
     expect(s.systemEmpty).toBe(false);
@@ -777,174 +393,73 @@ describe("systemEmpty", () => {
     s = dispatchOk(s, [], [], 1_000_001, null);
     expect(s.systemEmpty).toBe(true);
   });
+
+  it("stays false when a gated play is the only work", () => {
+    const s = dispatchOk(
+      initialBoardState(),
+      [],
+      [],
+      1_000_000,
+      [],
+      [makeGatedPlay({ id: "p1", topic: "t", play_name: "review" })],
+    );
+    expect(s.systemEmpty).toBe(false);
+  });
 });
 
-// ─── Attention discharge lifecycle (dispositions join/filter) ────────────────
+// ─── Daemon older than 1.2.0: no board route ─────────────────────────────────
 
-describe("boardReducer — disposition join and active/discharged split", () => {
-  it("an item with no disposition is 'open' — active, no disposition field", () => {
-    const s = dispatchOk(initialBoardState(), [
-      makeRun({ run_id: "r1", status: "failed", started_at: 1_000_000 - 600 }),
-    ]);
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].disposition).toBeUndefined();
-    expect(s.dischargedAttentionItems).toHaveLength(0);
-    expect(s.unacknowledgedAttentionCount).toBe(1);
+describe("boardReducer — daemon without the board route", () => {
+  it("starts without the older-daemon mark", () => {
+    expect(initialBoardState().attentionRouteMissing).toBe(false);
   });
 
-  it("acknowledged stays in the active list, restyled, and leaves the unacknowledged count", () => {
+  it("shows no attention from the older reads, whatever they hold, and marks the daemon too old", () => {
     const nowSec = 1_000_000;
     const s = dispatchOk(
       initialBoardState(),
-      [makeRun({ run_id: "r1", status: "failed", started_at: nowSec - 600 })],
-      [],
+      [
+        makeRun({
+          run_id: "failed",
+          status: "failed",
+          started_at: nowSec - 600,
+          ended_at: nowSec - 300,
+        }),
+        makeRun({ run_id: "gated", status: "needs_review", started_at: nowSec - 600 }),
+        makeRun({ run_id: "live", status: "running", started_at: nowSec - 60 }),
+      ],
+      [makeInvocation({ id: "i1", status: "needs_review", skill: "s" })],
       nowSec,
-      null,
-      { "run:r1": makeDisposition({ item_id: "run:r1", state: "acknowledged" }) },
+      [makeSchedule({ id: "sch-1", name: "nightly", consecutive_failures: 5 })],
+      [makeGatedPlay({ id: "p1", topic: "t", play_name: "review" })],
     );
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].disposition?.state).toBe("acknowledged");
-    expect(s.dischargedAttentionItems).toHaveLength(0);
-    expect(s.unacknowledgedAttentionCount).toBe(0);
+
+    expect(s.attentionItems).toEqual([]);
+    expect(s.dischargedAttentionItems).toEqual([]);
+    expect(s.unacknowledgedAttentionCount).toBeNull();
+    expect(s.attentionRouteMissing).toBe(true);
+    // The rest of the board still reads the daemon; a run awaiting review stays on the board.
+    expect(s.activeRuns.map((r) => r.run_id)).toEqual(["gated", "live"]);
+    expect(s.recentRuns.map((r) => r.run_id)).toContain("failed");
+    expect(s.systemEmpty).toBe(false);
+    expect(s.dataState).toBe("live");
   });
 
-  it("a gated run carrying a stale resolved/expected/snoozed disposition from before gate-awareness stays active, never permanently discharged", () => {
-    const nowSec = 1_000_000;
-    const s = dispatchOk(
-      initialBoardState(),
-      [makeRun({ run_id: "r1", status: "needs_review" })],
-      [],
-      nowSec,
-      null,
-      { "run:r1": makeDisposition({ item_id: "run:r1", state: "resolved" }) },
-    );
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].reason).toBe("gated");
-    expect(s.dischargedAttentionItems).toHaveLength(0);
+  it("clears the mark on the first board sample from a daemon upgraded in place", () => {
+    const older = dispatchOk(initialBoardState(), [], [], 1_000_000, []);
+    expect(older.attentionRouteMissing).toBe(true);
+
+    const upgraded = boardReducer(older, { type: "DATA_SAMPLE", sample: attentionBoardSample() });
+    expect(upgraded.attentionRouteMissing).toBe(false);
+    expect(upgraded.unacknowledgedAttentionCount).toBe(0);
   });
 
-  it("a gate is discharged by acknowledged, never by resolved/expected/snoozed", () => {
-    const nowSec = 1_000_000;
-    const s = dispatchOk(
-      initialBoardState(),
-      [makeRun({ run_id: "r1", status: "needs_review" })],
-      [],
-      nowSec,
-      null,
-      { "run:r1": makeDisposition({ item_id: "run:r1", state: "acknowledged" }) },
-    );
-    // Acknowledged is the one state that actually clears a gate from the
-    // active queue — the human made the decision the gate was waiting on
-    // them to see. It lands in discharged (queryable), never vanishes.
-    expect(s.attentionItems).toHaveLength(0);
-    expect(s.dischargedAttentionItems).toHaveLength(1);
-    expect(s.dischargedAttentionItems[0].disposition?.state).toBe("acknowledged");
-  });
-
-  it("resolved leaves the active list for dischargedAttentionItems", () => {
-    const nowSec = 1_000_000;
-    const s = dispatchOk(
-      initialBoardState(),
-      [makeRun({ run_id: "r1", status: "failed", started_at: nowSec - 600 })],
-      [],
-      nowSec,
-      null,
-      { "run:r1": makeDisposition({ item_id: "run:r1", state: "resolved" }) },
-    );
-    expect(s.attentionItems).toHaveLength(0);
-    expect(s.dischargedAttentionItems).toHaveLength(1);
-    expect(s.dischargedAttentionItems[0].disposition?.state).toBe("resolved");
-    expect(s.unacknowledgedAttentionCount).toBe(0);
-  });
-
-  it("expected and snoozed also leave the active list", () => {
-    const nowSec = 1_000_000;
-    const runs = [
-      makeRun({ run_id: "r-expected", status: "failed", started_at: nowSec - 600 }),
-      makeRun({ run_id: "r-snoozed", status: "failed", started_at: nowSec - 600 }),
-    ];
-    const dispositions = {
-      "run:r-expected": makeDisposition({
-        item_id: "run:r-expected",
-        state: "expected",
-        note: "deploy window",
-        expires_at: nowSec + 3600,
-      }),
-      "run:r-snoozed": makeDisposition({
-        item_id: "run:r-snoozed",
-        state: "snoozed",
-        expires_at: nowSec + 3600,
-      }),
-    };
-    const s = dispatchOk(initialBoardState(), runs, [], nowSec, null, dispositions);
-    expect(s.attentionItems).toHaveLength(0);
-    expect(s.dischargedAttentionItems).toHaveLength(2);
-  });
-
-  it("a resolved disposition on an old run never suppresses a different, later run with a new id", () => {
-    const nowSec = 1_000_000;
-    const s = dispatchOk(
-      initialBoardState(),
-      [makeRun({ run_id: "new-failure", status: "failed", started_at: nowSec - 600 })],
-      [],
-      nowSec,
-      null,
-      // A disposition keyed to a *different* item id (the prior occurrence)
-      // must never touch this run — item ids are per-occurrence by construction.
-      { "run:old-failure": makeDisposition({ item_id: "run:old-failure", state: "resolved" }) },
-    );
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].id).toBe("run:new-failure");
-    expect(s.dischargedAttentionItems).toHaveLength(0);
-  });
-
-  it("a schedule streak re-enters the active list after recovering and re-crossing the threshold, even with a stale resolved disposition", () => {
-    // The streak item id is stable (sched:<id>) across the whole burst — the
-    // reducer doesn't know "this streak" from "that streak", so a lingering
-    // resolved disposition DOES still hide a re-crossed streak today; this
-    // is the documented weakness of the per-item overlay design (issue
-    // fences: schedule streak re-entry is expiry/threshold-driven, not a
-    // generation key). We assert the actually-implemented contract: absent
-    // a disposition, the item is active again.
-    const nowSec = 1_000_000;
-    const sched = makeSchedule({ id: "s1", name: "nightly", consecutive_failures: 5 });
-    const s = dispatchOk(initialBoardState(), [], [], nowSec, [sched]);
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].id).toBe("sched:s1");
-    expect(s.attentionItems[0].disposition).toBeUndefined();
-  });
-
-  it("degrades to the last-known dispositions map when a poll's dispositions fetch fails (null)", () => {
-    const nowSec = 1_000_000;
-    const run = makeRun({ run_id: "r1", status: "failed", started_at: nowSec - 600 });
-    let s = dispatchOk(initialBoardState(), [run], [], nowSec, null, {
-      "run:r1": makeDisposition({ item_id: "run:r1", state: "resolved" }),
-    });
-    expect(s.dischargedAttentionItems).toHaveLength(1);
-
-    // Next poll: dispositions fetch failed (null) — the last-known map must
-    // be kept, same contract as the existing schedules degrade-to-null path.
-    s = dispatchOk(s, [run], [], nowSec + 3, null, null);
-    expect(s.dischargedAttentionItems).toHaveLength(1);
-    expect(s.dispositions["run:r1"].state).toBe("resolved");
-  });
-
-  it("a lapsed snoozed/expected disposition is simply absent from the server read — the item reads as open again", () => {
-    // The server (list_dispositions) already drops lapsed rows; the reducer
-    // only ever sees what's still active, so an item with no matching key
-    // in the dispositions map is open, never distinguished from "never
-    // discharged" — this is the documented, intentional lapse semantics.
-    const nowSec = 1_000_000;
-    const s = dispatchOk(
-      initialBoardState(),
-      [makeRun({ run_id: "r1", status: "failed", started_at: nowSec - 600 })],
-      [],
-      nowSec,
-      null,
-      {}, // server already excluded the lapsed row
-    );
-    expect(s.attentionItems).toHaveLength(1);
-    expect(s.attentionItems[0].disposition).toBeUndefined();
+  it("keeps the mark through a failed poll and a stale mark", () => {
+    const older = dispatchOk(initialBoardState(), []);
+    const errored = boardReducer(older, { type: "DATA_ERROR", message: "gone" });
+    expect(errored.attentionRouteMissing).toBe(true);
+    const stale = boardReducer(older, { type: "MARK_STALE" });
+    expect(stale.attentionRouteMissing).toBe(true);
   });
 });
 

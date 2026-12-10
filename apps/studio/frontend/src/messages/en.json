@@ -990,6 +990,7 @@
     },
     "attention": {
       "incomplete": "Attention data is incomplete.",
+      "daemonTooOld": "This daemon is older than 1.2.0 and does not report what needs attention. Upgrade the daemon to see it.",
       "title": "Needs attention",
       "viewAll": "View all →",
       "open": "Open →",
