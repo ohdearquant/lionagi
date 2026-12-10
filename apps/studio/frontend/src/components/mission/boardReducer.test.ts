@@ -367,6 +367,16 @@ describe("systemEmpty", () => {
     expect(s.systemEmpty).toBe(false);
   });
 
+  it("keeps the last-known schedules when the schedules fetch degrades to null", () => {
+    const first = makeSchedule({ id: "sch-1", name: "s" });
+    const second = makeSchedule({ id: "sch-2", name: "t", enabled: 0 });
+    let s = dispatchOk(initialBoardState(), [], [], 1_000_000, [first, second]);
+    expect(s.schedules).toEqual([first, second]);
+    s = dispatchOk(s, [], [], 1_000_001, null);
+    expect(s.schedules).toEqual([first, second]);
+    expect(s.schedulesKnown).toBe(true);
+  });
+
   it("stays false when the first schedules fetch is degraded — empty placeholder is not knowledge", () => {
     let s = dispatchOk(initialBoardState(), [], [], 1_000_000, null);
     expect(s.systemEmpty).toBe(false);
