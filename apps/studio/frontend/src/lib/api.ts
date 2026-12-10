@@ -1013,6 +1013,10 @@ export interface RunListResponse {
   total_pages: number;
   has_next: boolean;
   has_prev: boolean;
+  /** True when the server applied the "active" status filter. A server older
+   * than that filter reads "active" as a stored status and answers an empty
+   * page, so only this flag says the page is the in-flight set. */
+  active_only?: boolean;
 }
 
 export async function listRuns(params?: RunListParams): Promise<RunListResponse> {
@@ -2006,6 +2010,8 @@ export interface InvocationListResponse {
   completed_total: number;
   /** Terminal records matching skill/plugin, ignoring params.status; older servers omit it. */
   finished_total?: number | null;
+  /** True when the server applied the "active" status filter; see RunListResponse. */
+  active_only?: boolean;
 }
 
 export interface InvocationListParams {

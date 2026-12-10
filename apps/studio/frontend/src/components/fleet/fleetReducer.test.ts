@@ -760,3 +760,52 @@ describe("createHistoryPager", () => {
     expect(filteredPage2.map((r) => r.id)).toEqual(["cheap-failed"]);
   });
 });
+
+// ─── Active page ──────────────────────────────────────────────────────────────
+
+describe("fleetReducer — active page from the server's active filter", () => {
+  const finished = makeRun({ run_id: "done-1", status: "completed", ended_at: 999_000 });
+  const running = makeRun({ run_id: "live-1", status: "running", started_at: 999_900 });
+
+  it("builds org units and counts from the active page, and the recent list from the newest page", () => {
+    // The newest page holds only finished work, as it does on a store whose
+    // history outnumbers the page size; the running row is on the active page.
+    const s = fleetReducer(initialFleetState(), {
+      type: "DATA_OK",
+      invocations: [],
+      runs: [finished],
+      runsHasNext: true,
+      activeRuns: [running],
+      activeRunsHasNext: false,
+      nowSec: 1_000_000,
+    });
+    expect(s.orgUnits.flatMap((u) => u.agents.map((a) => a.id))).toEqual(["live-1"]);
+    expect(s.counts.agents).toBe(1);
+    expect(s.recent.map((r) => r.id)).toEqual(["done-1"]);
+    expect(s.runsHasNext).toBe(true);
+  });
+
+  it("falls back to the newest page when no active page was supplied", () => {
+    const s = dispatchOk(initialFleetState(), [], [finished], 1_000_000, undefined, true);
+    expect(s.orgUnits).toEqual([]);
+    expect(s.counts.agents).toBe(0);
+  });
+
+  it("judges a scoped invocation with no child by the active page's own has_next", () => {
+    const inv = makeInvocation({ id: "inv-1", status: "running", skill: "deploy" });
+    const base = {
+      type: "DATA_OK" as const,
+      invocations: [inv],
+      runs: [finished],
+      // The newest page has more rows; that says nothing about the active set.
+      runsHasNext: true,
+      activeRuns: [] as RunSummary[],
+      nowSec: 1_000_000,
+      project: "alpha",
+    };
+    const exhaustive = fleetReducer(initialFleetState(), { ...base, activeRunsHasNext: false });
+    expect(exhaustive.orgUnits.map((u) => u.id)).toEqual([]);
+    const partial = fleetReducer(initialFleetState(), { ...base, activeRunsHasNext: true });
+    expect(partial.orgUnits.map((u) => u.id)).toEqual(["inv-1"]);
+  });
+});

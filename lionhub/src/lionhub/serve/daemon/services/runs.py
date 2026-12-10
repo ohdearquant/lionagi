@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from lionagi.libs.path_safety import resolve_workspace_path
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services._path_safety import public_path
+from lionhub.state.db import ACTIVE_SESSION_STATUSES, ACTIVE_STATUS_FILTER
 
 from . import sessions as _sessions_svc
 from .sessions import display_cost, display_model
@@ -29,6 +30,9 @@ _STATUS_ALIASES: dict[str, set[str]] = {
     "timed_out": {"timed_out", "timeout"},
     "timeout": {"timed_out", "timeout"},
     "pending": {"pending", "prepared"},
+    # Every run still in flight, selected before the page cap rather than
+    # sieved out of a page of newer finished runs.
+    ACTIVE_STATUS_FILTER: set(ACTIVE_SESSION_STATUSES),
 }
 
 
@@ -43,7 +47,13 @@ class _RunListQuery(BaseModel):
         le=_sessions_svc.MAX_SESSION_PAGE,
         description=f"Rows per page (max {_sessions_svc.MAX_SESSION_PAGE})",
     )
-    status: list[str] | None = Field(default=None, description="Repeated status filter")
+    status: list[str] | None = Field(
+        default=None,
+        description=(
+            "Repeated status filter. 'active' selects every run still in flight before the page "
+            "limit applies."
+        ),
+    )
     # ADR-0079 replaced the old `worker` spelling; strict extras make a stale
     # caller fail visibly instead of returning an unfiltered list.
     playbook: str | None = Field(
@@ -457,7 +467,12 @@ async def list_runs_route(
         sort=sort,
     )
     total = await _sessions_svc.count_sessions(where)
-    return paginate_runs(runs, page=page, per_page=per_page, total=total)
+    envelope = paginate_runs(runs, page=page, per_page=per_page, total=total)
+    # Tells a client this server understood the active filter: a server older
+    # than it reads 'active' as a stored status and answers an empty page,
+    # which must not be shown as "nothing running".
+    envelope["active_only"] = ACTIVE_STATUS_FILTER in (status or [])
+    return envelope
 
 
 # Registered before /runs/{run_id} so the literal path is not captured as a run id.

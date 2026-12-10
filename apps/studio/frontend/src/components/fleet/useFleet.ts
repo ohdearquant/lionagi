@@ -1,7 +1,8 @@
 /**
  * Data-source hook for Fleet view.
  *
- * Polls invocations + runs every 3s via Promise.all. Client-side watchdog
+ * Polls the active invocations, the active runs and the newest runs every 3s
+ * via Promise.all. Client-side watchdog
  * transitions to "stale" after >5s silence. Stale clears only after
  * ≥2 consecutive successful fetches (hysteresis). SSE can replace polling
  * later by changing only this file — reducer and components are unchanged.
@@ -13,6 +14,9 @@ import { fleetReducer, initialFleetState } from "./fleetReducer";
 import type { FleetState } from "./fleetReducer";
 
 const POLL_INTERVAL_MS = 3_000;
+const PAGE_SIZE = 200;
+/** Server-side status value selecting every entity still in flight. */
+const ACTIVE_STATUS = "active";
 const STALE_THRESHOLD_MS = 5_000;
 const STABLE_RESUMPTION_COUNT = 2;
 
@@ -76,16 +80,28 @@ export function useFleet(filters?: FleetFilters): FleetState {
       inFlight = true;
       try {
         const nowSec = Math.floor(Date.now() / 1000);
-        const [invsResp, runsResp] = await Promise.all([
-          listInvocations({ limit: 200 }),
-          listRuns({
-            per_page: 200,
-            project,
-            project_null: projectNull,
-            search,
-            kind: kind ? [kind] : undefined,
-          }),
+        const scope = {
+          project,
+          project_null: projectNull,
+          search,
+          kind: kind ? [kind] : undefined,
+        };
+        // The unfiltered page is newest first, so on a store with a long
+        // history it can be all finished rows while older work still runs.
+        // The active reads select the in-flight set on the server before the
+        // page limit; the unfiltered page still feeds the recent list.
+        const [activeInvsResp, runsResp, activeRunsResp] = await Promise.all([
+          listInvocations({ status: ACTIVE_STATUS, limit: PAGE_SIZE }),
+          listRuns({ per_page: PAGE_SIZE, ...scope }),
+          listRuns({ per_page: PAGE_SIZE, status: [ACTIVE_STATUS], ...scope }),
         ]);
+        // A server without the filter answers an empty page for "active";
+        // only active_only says the page is the in-flight set.
+        const invocations =
+          activeInvsResp.active_only === true
+            ? activeInvsResp.invocations
+            : (await listInvocations({ limit: PAGE_SIZE })).invocations;
+        const activeRunsKnown = activeRunsResp.active_only === true;
         if (!active) return;
 
         lastSuccessAt = Date.now();
@@ -96,9 +112,11 @@ export function useFleet(filters?: FleetFilters): FleetState {
           wasStaleRef.current = false;
           dispatch({
             type: "DATA_OK",
-            invocations: invsResp.invocations,
+            invocations,
             runs: runsResp.runs,
             runsHasNext: runsResp.has_next,
+            activeRuns: activeRunsKnown ? activeRunsResp.runs : undefined,
+            activeRunsHasNext: activeRunsKnown ? activeRunsResp.has_next : undefined,
             nowSec,
             project,
             projectNull,

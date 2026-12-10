@@ -8087,8 +8087,10 @@
                     "type": "null"
                   }
                 ],
+                "description": "Status filter. 'active' selects every invocation still in flight before the page limit applies.",
                 "title": "Status"
-              }
+              },
+              "description": "Status filter. 'active' selects every invocation still in flight before the page limit applies."
             }
           ],
           "responses": {
@@ -10008,10 +10010,10 @@
                     "type": "null"
                   }
                 ],
-                "description": "Repeated status filter",
+                "description": "Repeated status filter. 'active' selects every run still in flight before the page limit applies.",
                 "title": "Status"
               },
-              "description": "Repeated status filter"
+              "description": "Repeated status filter. 'active' selects every run still in flight before the page limit applies."
             },
             {
               "name": "tag",
