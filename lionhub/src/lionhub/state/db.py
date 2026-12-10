@@ -7511,8 +7511,16 @@ class StateDB:
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        by_start: bool = False,
+        before_started_at: float | None = None,
+        before_id: str | None = None,
         connection: AsyncConnection | None = None,
     ) -> list[dict[str, Any]]:
+        # ``by_start`` orders newest start first on ``(started_at, id)``, the key the lifecycle
+        # reaper pages on because rows change while it scans: an update moves a row in
+        # ``updated_at`` order but never in this one. ``before_started_at``/``before_id`` continue
+        # such a list after the last row a caller read.
+        #
         # Per invocation, take project/project_source from its latest-updated session; ROW_NUMBER()
         # is portable where the old SQLite idiom is rejected by PostgreSQL. The schedule_run that
         # fired the invocation is surfaced alongside so the UI can show why a scheduled run failed
@@ -7562,9 +7570,20 @@ class StateDB:
             clause, status_params = invocation_status_clause(status, "inv.status")
             conds.append(clause)
             params.update(status_params)
+        if before_started_at is not None or before_id is not None:
+            if before_started_at is None or before_id is None:
+                raise ValueError("invocation cursor requires both started_at and id")
+            if not by_start:
+                raise ValueError("an invocation cursor continues only the start-ordered list")
+            conds.append("(inv.started_at, inv.id) < (:before_started_at, :before_id)")
+            params["before_started_at"] = before_started_at
+            params["before_id"] = before_id
         if conds:
             query += " WHERE " + " AND ".join(conds)
-        query += " ORDER BY inv.updated_at DESC LIMIT :limit OFFSET :offset"
+        if by_start:
+            query += " ORDER BY inv.started_at DESC, inv.id DESC LIMIT :limit OFFSET :offset"
+        else:
+            query += " ORDER BY inv.updated_at DESC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
         return await self._read_rows(query, params, connection=connection)

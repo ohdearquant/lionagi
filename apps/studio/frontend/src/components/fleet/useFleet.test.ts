@@ -192,6 +192,32 @@ describe("useFleet — active reads", () => {
     ]);
   });
 
+  it("follows the server's cursor on the active invocation list when it gives one", async () => {
+    vi.mocked(listInvocations).mockImplementation(async (params?: InvocationListParams) => {
+      if (params?.status !== "active") return invocationsPage([]);
+      return params.cursor === undefined
+        ? {
+            ...invocationsPage([invocation("inv-1", "running")], true, true),
+            next_cursor: "after-inv-1",
+          }
+        : { ...invocationsPage([invocation("inv-2", "running")], true, false), next_cursor: null };
+    });
+    vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) =>
+      runsPage([], false, params?.status?.includes("active") === true),
+    );
+
+    await mount();
+
+    expect(listInvocations).toHaveBeenCalledWith({
+      status: "active",
+      limit: 200,
+      cursor: "after-inv-1",
+    });
+    const offsets = vi.mocked(listInvocations).mock.calls.filter(([p]) => p?.offset !== undefined);
+    expect(offsets).toEqual([]);
+    expect(latest?.orgUnits.map((u) => u.id).sort()).toEqual(["inv-1", "inv-2"]);
+  });
+
   it("stops following active pages at the bound when the server never ends them", async () => {
     vi.mocked(listInvocations).mockImplementation(async () => invocationsPage([], true));
     vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) => {

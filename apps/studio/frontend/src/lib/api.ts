@@ -2012,6 +2012,9 @@ export interface InvocationListResponse {
   finished_total?: number | null;
   /** True when the server applied the "active" status filter; see RunListResponse. */
   active_only?: boolean;
+  /** Continues the "active" list after this page's last row; null on its last page.
+   * Older servers omit it and page that list by offset. */
+  next_cursor?: string | null;
 }
 
 export interface InvocationListParams {
@@ -2020,6 +2023,8 @@ export interface InvocationListParams {
   status?: string;
   limit?: number;
   offset?: number;
+  /** The previous page's next_cursor; replaces offset on the "active" list. */
+  cursor?: string;
   /** Ask the server for the recorded-usage aggregates; polls leave it off. */
   includeUsage?: boolean;
 }
@@ -2033,6 +2038,7 @@ export async function listInvocations(
   if (params?.status) query.set("status", params.status);
   if (params?.limit !== undefined) query.set("limit", String(params.limit));
   if (params?.offset !== undefined) query.set("offset", String(params.offset));
+  if (params?.cursor) query.set("cursor", params.cursor);
   if (params?.includeUsage) query.set("include_usage", "true");
   const qs = query.toString();
   return fetchJson<InvocationListResponse>(`/api/invocations/${qs ? `?${qs}` : ""}`);

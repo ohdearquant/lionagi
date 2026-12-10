@@ -7,11 +7,14 @@ returns every active entity across its pages."""
 
 from __future__ import annotations
 
+import base64
 import time
 from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+
+from lionagi._errors import ValidationError
 
 pytest.importorskip("fastapi", reason="studio extra not installed")
 
@@ -201,3 +204,102 @@ async def test_active_invocation_count_matches_the_page_rows(store):
         assert await db.count_invocations(status="active") == ACTIVE_ROWS
         rows = await db.list_invocations(status="active", limit=ACTIVE_ROWS + 1)
     assert {row["id"] for row in rows} == active_invocations
+
+
+async def _active_route(**overrides):
+    args = {
+        "skill": None,
+        "plugin": None,
+        "status": "active",
+        "limit": PAGE,
+        "offset": 0,
+        "cursor": None,
+        "include_usage": False,
+    }
+    args.update(overrides)
+    return await invocations_svc.list_invocations_route(**args)
+
+
+async def test_active_invocation_cursor_reads_every_active_invocation_newest_start_first(store):
+    _, active_invocations = store
+    first = await _active_route()
+    assert first["has_next"] is True
+    assert isinstance(first["next_cursor"], str)
+    second = await _active_route(cursor=first["next_cursor"])
+    assert second["has_next"] is False
+    assert second["next_cursor"] is None
+    rows = first["invocations"] + second["invocations"]
+    ids = [row["id"] for row in rows]
+    assert len(ids) == len(set(ids))
+    assert set(ids) == active_invocations
+    keys = [(row["started_at"], row["id"]) for row in rows]
+    assert keys == sorted(keys, reverse=True)
+
+
+async def test_active_invocation_cursor_misses_no_row_that_changes_during_the_read(store):
+    """Between two pages a row already read finishes and an unread one is
+    updated. Continuing by offset skips a row; the cursor reads every unread
+    active row once, in order."""
+    _, active_invocations = store
+    first = await _active_route()
+    read = [row["id"] for row in first["invocations"]]
+    # Fixture rows start one second apart in id order, so newest start first is id order.
+    unread = sorted(active_invocations - set(read))
+    finished, touched = read[0], unread[len(unread) // 2]
+    async with StateDB() as db:
+        await db.execute(
+            "UPDATE invocations SET status = ?, updated_at = ? WHERE id = ?",
+            ("completed", time.time() + 10, finished),
+        )
+        await db.execute(
+            "UPDATE invocations SET updated_at = ? WHERE id = ?", (time.time() + 20, touched)
+        )
+
+    by_offset = await _active_route(offset=PAGE)
+    by_cursor = await _active_route(cursor=first["next_cursor"])
+
+    # The control: the finished row left the set ahead of the offset, every
+    # later row moved up one place, and the first unread row fell behind it.
+    assert set(unread) - {row["id"] for row in by_offset["invocations"]} == {unread[0]}
+    assert [row["id"] for row in by_cursor["invocations"]] == unread
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"status": None}, "only the 'active'"),
+        ({"offset": 5}, "not both"),
+        ({"skill": "other:skill"}, "Invalid invocation cursor"),
+    ],
+    ids=["unfiltered", "with-offset", "other-filters"],
+)
+async def test_active_invocation_cursor_refuses_a_list_it_does_not_continue(
+    store, overrides, message
+):
+    cursor = (await _active_route())["next_cursor"]
+    with pytest.raises(ValidationError, match=message):
+        await _active_route(cursor=cursor, **overrides)
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "not-a-cursor",
+        "e30",
+        base64.urlsafe_b64encode(b'{"v":1}').decode(),
+        base64.urlsafe_b64encode(b'{"filters":[null,null,"active"],"v":1}').decode(),
+        base64.urlsafe_b64encode(
+            b'{"filters":[null,null,"active"],"id":"inv-0400","started_at":true,"v":1}'
+        ).decode(),
+    ],
+    ids=["not-base64-json", "empty-object", "no-filters", "no-anchor", "boolean-start"],
+)
+async def test_active_invocation_cursor_refuses_a_malformed_cursor(store, cursor):
+    with pytest.raises(ValidationError, match="Invalid invocation cursor"):
+        await _active_route(cursor=cursor)
+
+
+async def test_invocation_cursor_is_refused_on_the_update_ordered_list(store):
+    async with StateDB(readonly=True) as db:
+        with pytest.raises(ValueError, match="start-ordered"):
+            await db.list_invocations(status="active", before_started_at=1.0, before_id="inv-0001")

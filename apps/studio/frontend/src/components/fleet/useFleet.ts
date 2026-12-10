@@ -53,7 +53,12 @@ async function listActiveRuns(scope: RunScope): Promise<RunListResponse> {
   return { ...first, runs, has_next: last.has_next };
 }
 
-/** Every page of the active-filtered invocation list; see listActiveRuns. */
+/**
+ * Every page of the active-filtered invocation list; see listActiveRuns. Pages
+ * follow the server's cursor, which is keyed on start time and id, so a row
+ * updated or finished during the read cannot push an unread one past it. A
+ * server without the cursor is paged by offset.
+ */
 async function listActiveInvocations(): Promise<InvocationListResponse> {
   const first = await listInvocations({ status: ACTIVE_STATUS, limit: PAGE_SIZE });
   if (first.active_only !== true) return first;
@@ -66,7 +71,12 @@ async function listActiveInvocations(): Promise<InvocationListResponse> {
     last.has_next && last.invocations.length > 0 && page <= MAX_ACTIVE_PAGES;
     page++
   ) {
-    last = await listInvocations({ status: ACTIVE_STATUS, limit: PAGE_SIZE, offset });
+    const cursor = last.next_cursor;
+    last = await listInvocations(
+      cursor
+        ? { status: ACTIVE_STATUS, limit: PAGE_SIZE, cursor }
+        : { status: ACTIVE_STATUS, limit: PAGE_SIZE, offset },
+    );
     offset += last.invocations.length;
     for (const inv of last.invocations) {
       if (seen.has(inv.id)) continue;
