@@ -236,8 +236,9 @@ describe("messages — leaf-key parity across all 16 locales", () => {
   // Removing the Library's Engine tab drops its 27 labels.
   // 1136 adds four labels for the independent session-statistics request.
   // 1137 adds the line telling the operator a daemon older than 1.2.0 must be upgraded.
-  it("en.json has 1137 leaves", () => {
-    expect(EN_LEAVES.size).toBe(1137);
+  // 1138 adds the Fleet note that an active read stopped at its page bound.
+  it("en.json has 1138 leaves", () => {
+    expect(EN_LEAVES.size).toBe(1138);
   });
 
   it.each(LOCALES.map((l) => l.code))(

@@ -638,7 +638,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# آرکیسٹریشن فعال} other {# آرکیسٹریشنز فعال}}",
       "agents": "{count, plural, one {# ایجنٹ لائیو} other {# ایجنٹس لائیو}}",
-      "attention": "{count, plural, one {# توجہ طلب} other {# توجہ طلب}}"
+      "attention": "{count, plural, one {# توجہ طلب} other {# توجہ طلب}}",
+      "partial": "جاری کام کا صرف ایک حصہ دکھایا گیا ہے"
     },
     "group": {
       "direct": "براہ راست",

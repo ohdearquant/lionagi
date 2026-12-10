@@ -87,6 +87,9 @@ export interface FleetState {
   recent: RecentRow[];
   /** Whether the server has runs beyond the polled first page. */
   runsHasNext: boolean;
+  /** Whether an active read stopped before the server's last page, so the
+   *  org units and counts hold only part of the in-flight set. */
+  activeSetCut: boolean;
   dataState: DataState;
   lastUpdatedMs: number | null;
   errorMessage: string | null;
@@ -105,6 +108,9 @@ export type FleetAction =
        *  filter. Org units and counts read it; the recent list reads `runs`. */
       activeRuns?: RunSummary[];
       activeRunsHasNext?: boolean;
+      /** The active invocation read's has_next, when the server applied the
+       *  filter. True means invocations past the last page read are missing. */
+      activeInvocationsHasNext?: boolean;
       nowSec: number;
       /** Same filters just sent to listRuns() — determines whether an
        *  invocation group with no matching child should be suppressed. */
@@ -387,6 +393,7 @@ export function initialFleetState(): FleetState {
     counts: { orchestrations: 0, agents: 0, attention: 0 },
     recent: [],
     runsHasNext: false,
+    activeSetCut: false,
     dataState: "loading",
     lastUpdatedMs: null,
     errorMessage: null,
@@ -420,6 +427,11 @@ export function fleetReducer(state: FleetState, action: FleetAction): FleetState
       const liveRunsHasNext = activeRuns ? (action.activeRunsHasNext ?? false) : runsHasNext;
       const orgUnits = buildOrgUnits(invocations, liveRuns, nowSec, scoped, liveRunsHasNext);
       const counts = deriveCounts(orgUnits, liveRuns);
+      // Only an active read can be cut: the newest page's has_next is the
+      // history continuing, not live work left out.
+      const activeSetCut =
+        (action.activeInvocationsHasNext ?? false) ||
+        (activeRuns !== undefined && (action.activeRunsHasNext ?? false));
       return {
         ...state,
         nowSec,
@@ -427,6 +439,7 @@ export function fleetReducer(state: FleetState, action: FleetAction): FleetState
         counts,
         recent: terminalRecentRows(runs),
         runsHasNext,
+        activeSetCut,
         dataState: "live",
         lastUpdatedMs: Date.now(),
         errorMessage: null,

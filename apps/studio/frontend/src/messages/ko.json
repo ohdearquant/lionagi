@@ -679,7 +679,8 @@
     "counts": {
       "orchestrations": "{count, plural, other {#개 오케스트레이션 활성}}",
       "agents": "{count, plural, other {#개 에이전트 라이브}}",
-      "attention": "{count, plural, other {#개 주의 필요}}"
+      "attention": "{count, plural, other {#개 주의 필요}}",
+      "partial": "실행 중인 작업의 일부만 표시됩니다"
     },
     "group": {
       "direct": "직접",
