@@ -162,6 +162,7 @@ async def test_cli_fill_cancel_stops_child_and_propagates(fake_child):
         await never.wait()
 
     fake_child.proc.communicate.side_effect = communicate
+    fake_child.proc.returncode = None  # the command is still running when it is cancelled
     task = asyncio.create_task(lookup_module._run_lookup(_LOOKUP, _NAME))
     await started.wait()
     task.cancel()
@@ -188,6 +189,7 @@ async def test_strict_cancel_clears_partial_reader_frame_and_stops_child(fake_ch
         return b""
 
     proc.stdout.read = AsyncMock(side_effect=read)
+    proc.returncode = None  # the command is still writing when it is cancelled
     task = asyncio.create_task(
         lookup_module.lookup_one_name(
             _LOOKUP, _NAME, env={"KEEP_FOR_LOOKUP": "explicit"}, max_bytes=64

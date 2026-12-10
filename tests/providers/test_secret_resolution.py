@@ -681,9 +681,9 @@ async def test_a_platform_binary_the_lookup_left_running_is_ended_at_its_timeout
 
     monkeypatch.setattr(_secret_resolution, "_LOOKUP_TIMEOUT_SECONDS", 1.0)
     pid_file = tmp_path / "survivor.pid"
-    # The command exits at once. The sleep it leaves holds the output pipe, so the lookup
-    # runs into its timeout with only the sleep in the command's group.
-    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; exit 0"
+    # The command and the sleep it starts are both platform binaries, whose environment macOS
+    # does not disclose, and the command is still running when the lookup runs into its timeout.
+    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; exec /bin/sleep 30"
     lookup = resolve_secret_lookup_config(
         settings=_block(["/bin/sh", "-c", script, "{name}"])
     ).lookup
@@ -767,6 +767,34 @@ async def test_a_helper_left_in_the_group_is_ended_when_the_lookup_completes(tmp
     finally:
         _kill_helper(pid_file)
     assert state == "ended", "the helper left in the lookup's group outlived the lookup"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
+async def test_a_helper_holding_the_output_is_ended_when_the_command_exits(
+    tmp_path, monkeypatch, one_name
+):
+    import shlex
+    import time
+
+    monkeypatch.setattr(_secret_resolution, "_LOOKUP_TIMEOUT_SECONDS", 5.0)
+    pid_file = tmp_path / "helper.pid"
+    # The helper keeps the command's stdout, so the output reaches its end only once the helper
+    # has gone. The lookup still returns what the command printed, well before its timeout.
+    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; echo value"
+    lookup = resolve_secret_lookup_config(
+        settings=_block(["/bin/sh", "-c", script, "{name}"])
+    ).lookup
+    started = time.monotonic()
+    try:
+        value = await _lookup_value(lookup, one_name)
+        elapsed = time.monotonic() - started
+        state = _helper_state(pid_file)
+    finally:
+        _kill_helper(pid_file)
+    assert value == "value"
+    assert state == "ended", "the helper holding the output outlived the lookup"
+    assert elapsed < 4.0, f"the lookup waited {elapsed:.1f}s on the helper holding its output"
 
 
 @pytest.mark.asyncio

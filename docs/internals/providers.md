@@ -866,9 +866,13 @@ A lookup command starts in a process group of its own, through the group
 launcher. When the command exits, whatever it left running in that group is
 sent SIGTERM and, one second later, SIGKILL, the same rule a flow's command
 step and a scheduled command follow; a timeout or a cancellation ends the
-group at once. A helper that starts a session of its
-own is not in the group and keeps running: gpg-agent, rbw-agent and
-ssh-agent all do, so an unlocked agent survives from one lookup to the next.
+group at once. The command's own exit is what ends the group, so a helper
+left in it that still holds the command's output does not hold the lookup:
+the output is read to its end once the helper has gone. A helper that starts
+a session of its own is not in the group and keeps running: gpg-agent,
+rbw-agent and ssh-agent all do, so an unlocked agent survives from one lookup
+to the next. Such a helper that keeps the command's output open still holds
+the lookup until its timeout.
 
 ## Runtime-only endpoint state kept out of serialization
 
