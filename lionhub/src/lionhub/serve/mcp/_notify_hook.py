@@ -26,6 +26,7 @@ Run by absolute argv, never through a shell.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -169,12 +170,16 @@ def _delivery_failure(exc: BaseException, program: str | None) -> dict[str, Any]
     exactly the free text this module exists to keep out of the record.
     """
     timed_out = isinstance(exc, subprocess.TimeoutExpired)
+    # A TimeoutError is a launch that never reported its exec: nothing ran, so nothing was
+    # sent, and it is a failure rather than the unconfirmed delivery marked below.
     outcome = {
         "attempted": True,
         "ok": False,
         "exit_code": None,
         "error": type(exc).__name__,
-        "failure_class": _pin_failure_class(_FAILURE_TIMEOUT if timed_out else _FAILURE_UNKNOWN),
+        "failure_class": _pin_failure_class(
+            _FAILURE_TIMEOUT if timed_out or isinstance(exc, TimeoutError) else _FAILURE_UNKNOWN
+        ),
         "command": program,
     }
     if timed_out:
@@ -227,15 +232,31 @@ def _kill_delivery_group(
         if expected_leader_created is not None
         else ()
     )
-    terminate_process_group(
-        proc,
-        grace=None,
-        group_witnesses=group_witnesses,
-    )
     try:
-        proc.communicate(timeout=_REAP_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError):
-        pass
+        terminate_process_group(
+            proc,
+            grace=None,
+            group_witnesses=group_witnesses,
+        )
+    finally:
+        reap_deadline = time.monotonic() + _REAP_TIMEOUT_S
+        try:
+            proc.communicate(timeout=_REAP_TIMEOUT_S)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # A pipe held outside the group can outlast the reap; the child is still
+            # collected, inside what is left of the same bound.
+            wait = getattr(proc, "wait", None)
+            if wait is not None:
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    wait(timeout=max(0.0, reap_deadline - time.monotonic()))
+        finally:
+            # Closed even when the reap ran out of time, so nothing this delivery opened is
+            # left open behind it.
+            for name in ("stdin", "stdout", "stderr"):
+                close = getattr(getattr(proc, name, None), "close", None)
+                if close is not None:
+                    with contextlib.suppress(OSError):
+                        close()
 
 
 def _classify_quietly(text: str) -> str:
@@ -551,14 +572,30 @@ def _deliver(
     except (OSError, subprocess.SubprocessError) as exc:
         launch.close()
         return _delivery_failure(exc, program)
+    except BaseException:
+        launch.close()
+        raise
     launch.started()
+    # The timeout is budgeted to fit inside the hook's own deadline, so the wait for the exec
+    # report is taken out of it rather than added to it.
+    deadline = time.monotonic() + timeout
 
     try:
         leader_created = observe_process_group_leader(
             getattr(proc, "pid", None),
             expected_marker=group_marker,
         )
-        exec_error = launch.wait_exec_error()
+        try:
+            exec_error = launch.wait_exec_error(timeout=max(0.0, deadline - time.monotonic()))
+        except BaseException as exc:
+            _kill_delivery_group(
+                proc,
+                expected_leader_created=leader_created,
+                expected_marker=group_marker,
+            )
+            if isinstance(exc, TimeoutError):
+                return _delivery_failure(exc, program)
+            raise
         if exec_error is not None:
             # The launcher has ended the group it made; collect it and close the pipes.
             try:
@@ -567,7 +604,9 @@ def _deliver(
                 pass
             return _delivery_failure(exec_error, program)
         try:
-            stdout, stderr = proc.communicate(input=json.dumps(payload), timeout=timeout)
+            stdout, stderr = proc.communicate(
+                input=json.dumps(payload), timeout=max(0.0, deadline - time.monotonic())
+            )
         except (OSError, subprocess.SubprocessError) as exc:
             _kill_delivery_group(
                 proc,
