@@ -61,6 +61,12 @@ def _safe_identifier(value: Any) -> str:
     return value
 
 
+def _durable_identifier(value: object) -> str | None:
+    """Use null for an unknown identifier in run usage and saved branch state."""
+    safe = _safe_identifier(value)
+    return None if safe == "unknown" else safe
+
+
 # Normalized StreamChunk.type values (service/types/stream_chunk.py); chunk.type
 # reaches this adapter from a provider stream and could carry arbitrary text,
 # so only this closed vocabulary is forwarded — anything else is redacted.
