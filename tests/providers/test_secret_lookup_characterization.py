@@ -73,6 +73,19 @@ def _assert_stopped(fake):
     fake.proc.wait.assert_awaited_once()
 
 
+def _assert_rest_of_group_ended(fake):
+    # The command has exited: what it left in its group gets SIGTERM, then SIGKILL after the
+    # grace, read while the sentinel still witnesses the group.
+    fake.capture.assert_called_once_with(
+        fake.proc, expected_leader_created=17.0, expected_marker="witness"
+    )
+    fake.stop.assert_awaited_once_with(
+        fake.proc,
+        grace=lookup_module._LEFTOVER_GRACE_SECONDS,
+        group_witnesses=((5151, 17.0),),
+    )
+
+
 @pytest.mark.parametrize("outcome", ["success", "nonzero", "timeout", "run-error"])
 async def test_cli_fill_results_environment_and_cleanup(fake_child, monkeypatch, caplog, outcome):
     monkeypatch.setenv("KEEP_FOR_LOOKUP", "ambient")
@@ -93,6 +106,8 @@ async def test_cli_fill_results_environment_and_cleanup(fake_child, monkeypatch,
     if outcome == "timeout":
         _assert_stopped(fake_child)
         assert "timed out" in caplog.text
+    elif outcome in {"success", "nonzero"}:
+        _assert_rest_of_group_ended(fake_child)
     else:
         fake_child.stop.assert_not_awaited()
     assert "value-" not in caplog.text
@@ -133,7 +148,7 @@ async def test_one_name_results_environment_and_cleanup(fake_child, caplog, outc
     if outcome in {"timeout", "too-long", "read-error"}:
         _assert_stopped(fake_child)
     else:
-        fake_child.stop.assert_not_awaited()
+        _assert_rest_of_group_ended(fake_child)
         proc.wait.assert_awaited_once()
     assert "lookup-output-secret" not in caplog.text
 

@@ -862,6 +862,14 @@ keychain that wants to prompt interactively will exceed it by design — the
 prompt gets answered once, out of band, with the variable exported, rather
 than blocking every spawn on a UI it can't display.
 
+A lookup command starts in a process group of its own, through the group
+launcher. When the command exits, whatever it left running in that group is
+sent SIGTERM and, one second later, SIGKILL, the same rule a flow's command
+step and a scheduled command follow; a timeout or a cancellation ends the
+group at once. A helper that starts a session of its
+own is not in the group and keeps running: gpg-agent, rbw-agent and
+ssh-agent all do, so an unlocked agent survives from one lookup to the next.
+
 ## Runtime-only endpoint state kept out of serialization
 
 **`providers/_agentic_handlers.py`**

@@ -60,6 +60,9 @@ _NAME_PLACEHOLDER = "{name}"
 # and the variable exported, rather than blocking every leg.
 _LOOKUP_TIMEOUT_SECONDS = 15.0
 _REAP_TIMEOUT_SECONDS = 2.0
+# What a lookup command that has exited left running in its group gets SIGTERM, and
+# SIGKILL once this has passed.
+_LEFTOVER_GRACE_SECONDS = 1.0
 
 _ALLOWED_KEYS = frozenset({"argv", "names", "enabled"})
 
@@ -353,6 +356,41 @@ async def _spawn_lookup(
         raise
 
 
+async def _end_what_is_left(
+    proc: asyncio.subprocess.Process, leader_created: float | None, group_marker: str
+) -> None:
+    """End what a lookup command that has exited left running in its process group.
+
+    A helper the command started and left in its group gets SIGTERM, then SIGKILL after
+    :data:`_LEFTOVER_GRACE_SECONDS`, as a flow's command step and a scheduled command do. A
+    helper that started a session of its own is not a member and keeps running; gpg-agent,
+    rbw-agent and ssh-agent start their own. The group is read while the launcher's sentinel,
+    which carries the spawn marker, still proves it is this lookup's, and the sentinel ends
+    with it. The command's output has been read by then, so a failure here is logged by its
+    type and the lookup keeps its result.
+    """
+
+    async def end() -> None:
+        group_witnesses = (
+            capture_group_witnesses(
+                proc, expected_leader_created=leader_created, expected_marker=group_marker
+            )
+            if leader_created is not None
+            else ()
+        )
+        try:
+            await aterminate_process_group(
+                proc, grace=_LEFTOVER_GRACE_SECONDS, group_witnesses=group_witnesses
+            )
+        finally:
+            _close_group_launch(proc)
+
+    try:
+        await _await_cleanup(end())
+    except Exception as exc:  # noqa: BLE001 -- the output has been read; keep the result
+        logger.warning("secret lookup group cleanup failed (%s)", type(exc).__name__)
+
+
 async def _run_lookup(lookup: ResolvedSecretLookup, name: str) -> str | None:
     """Run the lookup for one variable, returning its value or None.
 
@@ -397,7 +435,7 @@ async def _run_lookup(lookup: ResolvedSecretLookup, name: str) -> str | None:
         )
         return None
 
-    _close_group_launch(proc)
+    await _end_what_is_left(proc, leader_created, group_marker)
     if proc.returncode != 0:
         logger.warning("secret lookup %s for %s exited %s", program, name, proc.returncode)
         return None
@@ -488,7 +526,7 @@ async def lookup_one_name(
     if out is None:
         await _cleanup_after_lookup_failure(proc, leader_created, group_marker)
         return OneNameLookup(failure="too_long")
-    _close_group_launch(proc)
+    await _end_what_is_left(proc, leader_created, group_marker)
     if proc.returncode != 0:
         return OneNameLookup(failure="exit_nonzero")
     return OneNameLookup(value=out)
