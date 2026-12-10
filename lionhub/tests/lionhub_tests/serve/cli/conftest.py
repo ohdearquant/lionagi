@@ -3,8 +3,10 @@
 
 """Shared fixtures for CLI and command adapter tests."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import toml
@@ -46,6 +48,33 @@ def codex_home(monkeypatch, tmp_path) -> CodexHome:
     home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(home))
     return CodexHome(home)
+
+
+@pytest.fixture
+def remotes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A home whose ~/.lionagi/remotes.yaml names ``legbox``; returns a writer that replaces it.
+
+    A remote run is recorded on this machine, so its run directory and state row are kept in
+    the test's own tree.
+    """
+    from ._fake_run_host import TOKEN
+
+    home = tmp_path / "home"
+    (home / ".lionagi").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
+    monkeypatch.delenv("LIONAGI_STUDIO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("LIONAGI_RUN_ID", raising=False)
+    monkeypatch.setenv("LIONAGI_REMOTE_LEGBOX_TOKEN", TOKEN)
+    monkeypatch.setattr("lionhub.orchestration.runs.RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", tmp_path / "state.db")
+    monkeypatch.setattr("lionhub.state.db.settings", SimpleNamespace(LIONAGI_STATE_DB_URL=None))
+
+    def write(entries: dict) -> None:
+        (home / ".lionagi" / "remotes.yaml").write_text(json.dumps(entries))
+
+    write({"legbox": {"url": "http://127.0.0.1:1", "token_env": "LIONAGI_REMOTE_LEGBOX_TOKEN"}})
+    return write
 
 
 @pytest.fixture(autouse=True)

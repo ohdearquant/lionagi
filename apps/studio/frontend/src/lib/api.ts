@@ -2802,14 +2802,6 @@ export function readAttentionBoard(): Promise<AttentionBoardSample> {
   return fetchJson<AttentionBoardSample>("/api/attention/?include_board=true");
 }
 
-/** Batch-read current, non-lapsed dispositions keyed by item_id. */
-export async function listAttentionDispositions(): Promise<Record<string, AttentionDisposition>> {
-  const res = await fetchJson<{ dispositions: Record<string, AttentionDisposition> }>(
-    "/api/attention/dispositions/",
-  );
-  return res.dispositions;
-}
-
 /**
  * Create-or-replace one item's disposition. Idempotent under retry while the
  * disposition stays active. `revision` should be the value last read for

@@ -513,18 +513,6 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations.select": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.select.select": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.select.utils": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations.types": {
       "layer": "sdk",
       "owner": "operations"

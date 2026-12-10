@@ -27,15 +27,13 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listRuns: vi.fn(),
     listInvocations: vi.fn(),
     listSchedules: vi.fn(),
-    // The legacy cases exercise the original five reads after a 404.
-    listAttentionDispositions: vi.fn().mockResolvedValue({}),
+    // The older-daemon cases exercise its four reads after a 404.
     listGatedPlays: vi.fn().mockResolvedValue([]),
   };
 });
 
 import {
   ApiError,
-  listAttentionDispositions,
   listGatedPlays,
   listInvocations,
   listRuns,
@@ -737,13 +735,7 @@ describe("useLiveBoard — attention endpoint rollout", () => {
   let container: HTMLDivElement;
   let root: Root;
   let latest: BoardState | null;
-  const legacyReads = [
-    listRuns,
-    listInvocations,
-    listSchedules,
-    listAttentionDispositions,
-    listGatedPlays,
-  ];
+  const legacyReads = [listRuns, listInvocations, listSchedules, listGatedPlays];
 
   function Harness() {
     latest = useLiveBoard();
@@ -778,7 +770,6 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     vi.mocked(listRuns).mockReset();
     vi.mocked(listInvocations).mockReset();
     vi.mocked(listSchedules).mockReset();
-    vi.mocked(listAttentionDispositions).mockReset().mockResolvedValue({});
     vi.mocked(listGatedPlays).mockReset().mockResolvedValue([]);
   });
 
@@ -819,7 +810,7 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     expect(latest?.systemEmpty).toBe(false);
   });
 
-  it("reads the same five legacy endpoints when the board route returns HTTP 404", async () => {
+  it("reads the four older endpoints and marks the daemon too old when the board route returns HTTP 404", async () => {
     vi.mocked(readAttentionBoard).mockRejectedValueOnce(new ApiError(404, "Route not found"));
     vi.mocked(listRuns).mockResolvedValueOnce({
       runs: [{ id: "session-1", run_id: null, status: "running", started_at: 100 }],
@@ -866,15 +857,13 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     expect(listRuns).toHaveBeenCalledWith({ per_page: 200 });
     expect(listInvocations).toHaveBeenCalledWith({ limit: 100 });
     expect(listSchedules).toHaveBeenCalledWith({ enabled: true });
-    expect(listAttentionDispositions).toHaveBeenCalledWith();
     expect(listGatedPlays).toHaveBeenCalledWith();
-    expect(latest?.attentionItems).toHaveLength(1);
-    expect(latest?.attentionItems[0]).toMatchObject({
-      id: "play:show:review",
-      reason: "unavailable",
-      status: null,
-    });
-    expect(latest?.unacknowledgedAttentionCount).toBe(1);
+    // A daemon older than 1.2.0 does not report what needs attention: the board shows none and
+    // says the daemon must be upgraded, even with a gated play in hand.
+    expect(latest?.attentionItems).toEqual([]);
+    expect(latest?.unacknowledgedAttentionCount).toBeNull();
+    expect(latest?.attentionRouteMissing).toBe(true);
+    expect(latest?.systemEmpty).toBe(false);
     expect(latest?.dataState).toBe("live");
     expect(latest?.activeRuns.map((run) => run.id)).toEqual(["session-1"]);
   });
@@ -939,6 +928,7 @@ describe("useLiveBoard — attention endpoint rollout", () => {
     expect(readAttentionBoard).toHaveBeenCalledTimes(3);
     expect(listRuns).toHaveBeenCalledTimes(olderPolls);
     expect(latest?.dataState).toBe("live");
+    expect(latest?.attentionRouteMissing).toBe(false);
   });
 
   it("asks again after the minute even when the board route is still missing", async () => {
