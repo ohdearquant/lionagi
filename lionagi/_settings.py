@@ -14,7 +14,6 @@ import yaml
 
 from lionagi._errors import ConfigurationError
 from lionagi._paths import LionagiHomeRelativeError, is_account_lionagi_dir
-from lionagi.libs.nested import deep_merge as _deep_merge_impl
 
 __all__ = (
     "LionagiHomeNotAbsoluteError",
@@ -353,7 +352,8 @@ def _merge_settings_layers(
     The one merge :func:`load_settings` uses, so a reader that names where a setting came
     from reads the value a run uses rather than working the files out again. The rules are
     ``deep_merge(mutate=True)``'s: mappings merge key by key, two lists concatenate, and
-    anything else replaces. The record has the value's shape: a mapping for each mapping, a
+    anything else replaces, which ``tests/test_settings_merge.py`` holds it to. The record has
+    the value's shape: a mapping for each mapping, a
     list holding one file per element for each list, and a file for anything else.
     """
     merged: dict[str, Any] = {}
@@ -383,7 +383,3 @@ def _sources_of(value: Any, file: str) -> Any:
     if isinstance(value, list):
         return [file] * len(value)
     return file
-
-
-def _deep_merge(base: dict, override: dict) -> dict:
-    return _deep_merge_impl(base, override, mutate=True)
