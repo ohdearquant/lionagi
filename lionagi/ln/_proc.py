@@ -167,9 +167,11 @@ class GroupLaunch:
     leave before it reads the group, so the group is judged as it was without one.
     """
 
-    def __init__(self, command: Sequence[str]) -> None:
+    def __init__(self, command: Sequence[str], *, executable: str | None = None) -> None:
+        """*executable*, when given, is the file exec'd with *command* as its argv, as
+        ``subprocess`` does with ``executable=``."""
         self._fds: dict[str, int] = {}
-        self._program = command[0] if command else ""
+        self._program = executable or (command[0] if command else "")
         try:
             self._fds["lifeline_end"], self._fds["lifeline"] = os.pipe()
             self._fds["status"], self._fds["status_end"] = os.pipe()
@@ -182,6 +184,7 @@ class GroupLaunch:
             "-I",
             _GROUP_LAUNCHER,
             *(str(fd) for fd in self.pass_fds),
+            *(("--executable", executable) if executable else ()),
             "--",
             *command,
         ]
@@ -220,6 +223,23 @@ class GroupLaunch:
                 data += chunk
         finally:
             self._close("status")
+        return self._status_error(data)
+
+    def wait_exec_error(self) -> OSError | None:
+        """The answer of :meth:`exec_error`, waited for in this thread, for a caller with no
+        event loop. The launcher reaches its exec within one interpreter start."""
+        fd = self._fds.get("status")
+        if fd is None:
+            return None
+        data = b""
+        try:
+            while chunk := os.read(fd, 64):
+                data += chunk
+        finally:
+            self._close("status")
+        return self._status_error(data)
+
+    def _status_error(self, data: bytes) -> OSError | None:
         if not data:
             return None
         try:
@@ -1568,23 +1588,9 @@ async def _spawn_in_group(
     env: dict[str, str],
     group_marker: str,
     *,
-    through_launcher: bool = False,
     stdin: int = asyncio.subprocess.PIPE,
     stderr: int = asyncio.subprocess.PIPE,
 ) -> tuple[asyncio.subprocess.Process, float | None]:
-    if not through_launcher:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=stdin,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=stderr,
-            start_new_session=True,
-            env=env,
-        )
-        return proc, observe_process_group_leader(
-            getattr(proc, "pid", None),
-            expected_marker=group_marker,
-        )
     # Started through the group launcher (GroupLaunch), so the group keeps a member teardown
     # can read after the command has exited. The pid, start time and exit status are the
     # command's own.
@@ -1664,9 +1670,7 @@ async def communicate_in_process_group(
         # Shielded: the OS has started the child before the spawn call returns, so a
         # cancellation landing inside it would otherwise lose the only handle to that
         # child's group. The done-callback kills the group once the handle arrives.
-        spawn = asyncio.ensure_future(
-            _spawn_in_group(argv, child_env, group_marker, through_launcher=True)
-        )
+        spawn = asyncio.ensure_future(_spawn_in_group(argv, child_env, group_marker))
         try:
             proc, leader_created = await shield_quietly(spawn)
         except BaseException:

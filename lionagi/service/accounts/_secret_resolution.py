@@ -347,7 +347,6 @@ async def _spawn_lookup(
             argv,
             child_env,
             group_marker,
-            through_launcher=True,
             stdin=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )

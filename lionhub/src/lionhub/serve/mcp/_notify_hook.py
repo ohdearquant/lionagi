@@ -41,7 +41,7 @@ from lionagi.ln import (
     prepare_process_group_env,
     terminate_process_group,
 )
-from lionagi.ln._proc import env_without_state_db_url
+from lionagi.ln._proc import GroupLaunch, env_without_state_db_url
 from lionhub.state.lifecycle.callbacks import HANDLER_BUDGET_SECONDS, Correlation
 from lionhub.state.lifecycle.notify_settings import (
     MAX_CORRELATION_ID_CHARS,
@@ -57,6 +57,8 @@ from ._terminal_cause import read_terminal_cause
 _logger = logging.getLogger(__name__)
 
 _DELIVERY_TIMEOUT_S = 30
+# A command that could not be executed: its launcher has already ended its group.
+_EXEC_FAILURE_REAP_S = 1.0
 
 _STARTED_AT = time.monotonic()
 # Interpreter start and this module's imports, which precede _STARTED_AT and so
@@ -192,6 +194,7 @@ def _kill_delivery_group(
     proc: subprocess.Popen,
     *,
     expected_leader_created: float | None,
+    expected_marker: str | None = None,
 ) -> None:
     """Take down the delivery's whole process group, then reap it.
 
@@ -219,6 +222,7 @@ def _kill_delivery_group(
         capture_group_witnesses(
             proc,
             expected_leader_created=expected_leader_created,
+            expected_marker=expected_marker,
         )
         if expected_leader_created is not None
         else ()
@@ -528,9 +532,14 @@ def _deliver(
     # holding whatever the notifier held, and nothing left watching them.
     # A configured command: it names its own store if it needs one.
     child_env, group_marker = prepare_process_group_env(env_without_state_db_url(env))
+    # Through the group launcher, so the group keeps a member carrying the marker after the
+    # notifier has exited; see GroupLaunch. A descendant the notifier leaves running is not
+    # signalled when the exchange ends, only when it fails.
+    launch = GroupLaunch(argv)
     try:
         proc = subprocess.Popen(  # noqa: S603 — argv is the operator-configured delivery command, no shell
-            argv,
+            launch.argv,
+            pass_fds=launch.pass_fds,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -540,21 +549,34 @@ def _deliver(
             start_new_session=True,
         )
     except (OSError, subprocess.SubprocessError) as exc:
+        launch.close()
         return _delivery_failure(exc, program)
-
-    leader_created = observe_process_group_leader(
-        getattr(proc, "pid", None),
-        expected_marker=group_marker,
-    )
+    launch.started()
 
     try:
-        stdout, stderr = proc.communicate(input=json.dumps(payload), timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as exc:
-        _kill_delivery_group(
-            proc,
-            expected_leader_created=leader_created,
+        leader_created = observe_process_group_leader(
+            getattr(proc, "pid", None),
+            expected_marker=group_marker,
         )
-        return _delivery_failure(exc, program)
+        exec_error = launch.wait_exec_error()
+        if exec_error is not None:
+            # The launcher has ended the group it made; collect it and close the pipes.
+            try:
+                proc.communicate(timeout=_EXEC_FAILURE_REAP_S)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            return _delivery_failure(exec_error, program)
+        try:
+            stdout, stderr = proc.communicate(input=json.dumps(payload), timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as exc:
+            _kill_delivery_group(
+                proc,
+                expected_leader_created=leader_created,
+                expected_marker=group_marker,
+            )
+            return _delivery_failure(exc, program)
+    finally:
+        launch.close()
 
     ok = proc.returncode == 0
     failure_class = _pin_failure_class(
