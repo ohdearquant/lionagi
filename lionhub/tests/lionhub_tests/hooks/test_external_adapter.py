@@ -946,7 +946,8 @@ async def test_trusted_exec_spawns_a_private_copy_not_the_configured_path(monkey
     captured: dict[str, Any] = {}
 
     async def _capture(*args, **kwargs):
-        captured["executable"] = kwargs.get("executable")
+        # The group launcher executes the program named after its --executable option.
+        captured["executable"] = args[args.index("--executable") + 1]
         return await original_exec(*args, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _capture)

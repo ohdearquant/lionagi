@@ -21,6 +21,11 @@ from lionhub.state.lifecycle.notify_settings import (
 )
 
 
+def _command(argv):
+    """The command a spawn starts, without the group launcher in front of it."""
+    return list(argv[argv.index("--") + 1 :]) if "--" in argv else argv
+
+
 @pytest.fixture
 def job(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "JOBS_DIR", tmp_path / "jobs")
@@ -145,7 +150,7 @@ def test_free_text_still_reaches_the_notifier_on_stdin(job, monkeypatch):
     seen: dict = {}
 
     def fake_popen(argv, **kw):
-        seen["argv"] = argv
+        seen["argv"] = _command(argv)
         seen["proc"] = _Delivery()
         return seen["proc"]
 
@@ -354,7 +359,7 @@ def test_a_value_the_command_does_not_name_is_not_checked(job, monkeypatch):
     seen: dict = {}
 
     def fake_popen(argv, **kw):
-        seen["argv"] = argv
+        seen["argv"] = _command(argv)
         return _Delivery()
 
     monkeypatch.setattr(_notify_hook.subprocess, "Popen", fake_popen)

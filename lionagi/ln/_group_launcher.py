@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Start a command in a process group that keeps a member after the command has exited.
 
-Run as ``python -I <this file> LIFELINE STATUS -- COMMAND...``, already the leader of a new
-session and group. It imports the standard library only and is run by path in isolated mode, so
+Run as ``python -I <this file> LIFELINE STATUS [--executable PATH] -- COMMAND...``, already the
+leader of a new session and group. It imports the standard library only and is run by path in isolated mode, so
 nothing from the working directory, the environment or the user's site is imported here.
 
 It forks a sentinel into the group: a second interpreter that inherits the environment, and so
 the group's spawn marker, holds ``/dev/null`` on its standard streams and waits on LIFELINE
 until the process holding the write end closes it or ends. The sentinel is forked twice, so it
 is never a child of the command. The launcher then closes its own LIFELINE and execs COMMAND
-in its own pid, which therefore stays the group's leader. A successful exec closes STATUS; a
+in its own pid, which therefore stays the group's leader. With ``--executable`` it execs PATH
+with COMMAND as its argv, as ``subprocess`` does with ``executable=``. A successful exec closes STATUS; a
 failed one writes the errno there, ends the group it made (the sentinel with it) and exits.
 
 See ``lionagi.ln._proc.GroupLaunch``.
@@ -55,9 +56,13 @@ def main(argv: list[str]) -> None:
     status = -1
     try:
         lifeline, status = int(argv[1]), int(argv[2])
-        if len(argv) < 5 or argv[3] != "--":
-            raise OSError(22, "usage: LIFELINE STATUS -- COMMAND...")
-        command = argv[4:]
+        rest = argv[3:]
+        executable = None
+        if len(rest) >= 2 and rest[0] == "--executable":
+            executable, rest = rest[1], rest[2:]
+        if len(rest) < 2 or rest[0] != "--":
+            raise OSError(22, "usage: LIFELINE STATUS [--executable PATH] -- COMMAND...")
+        command = rest[1:]
         os.set_inheritable(status, False)
         _start_sentinel(lifeline)
         os.close(lifeline)
@@ -68,7 +73,7 @@ def main(argv: list[str]) -> None:
             if number is not None:
                 signal.signal(number, signal.SIG_DFL)
         # The command the caller would have handed subprocess, exec'd as subprocess would.
-        os.execvp(command[0], command)  # noqa: S606
+        os.execvp(executable or command[0], command)  # noqa: S606
     except BaseException as exc:
         number = exc.errno if isinstance(exc, OSError) and exc.errno else 22
         try:

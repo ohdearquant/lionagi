@@ -18,6 +18,7 @@ from lionagi.ln import (
     prepare_process_group_env,
     terminate_process_group,
 )
+from lionagi.ln._proc import GroupLaunch
 from lionhub.tools.command_env_metadata import command_environment
 
 # The real class, kept before anything can replace the module attribute: only a child this
@@ -121,10 +122,16 @@ def _subprocess_sync(
     child_env, group_marker = prepare_process_group_env(
         command_environment() if env is None else env
     )
+    # Through the group launcher (GroupLaunch), so the group keeps a member carrying the
+    # marker after the command has exited. The launcher's sentinel signals nothing: it leaves
+    # the group when the launch is closed, so a process the command left running in the
+    # background on purpose, with its output elsewhere, keeps running after this returns.
+    launch = GroupLaunch(_command_argv(cmd, shell))
     try:
         proc = subprocess.Popen(  # noqa: S603
-            cmd,
-            shell=shell,
+            launch.argv,
+            shell=False,
+            pass_fds=launch.pass_fds,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             cwd=cwd or None,
@@ -132,8 +139,32 @@ def _subprocess_sync(
             start_new_session=True,
         )
     except Exception as e:
+        launch.close()
         return {"stdout": "", "stderr": f"Execution error: {e}", "returncode": -1}
+    launch.started()
+    try:
+        exec_error = launch.wait_exec_error()
+        if exec_error is not None:
+            # The launcher has ended the group it made; collect it and close the pipes.
+            try:
+                proc.communicate(timeout=_CLEANUP_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+            return {"stdout": "", "stderr": f"Execution error: {exec_error}", "returncode": -1}
+        return _await_command(proc, group_marker, timeout_sec, timeout_ms)
+    finally:
+        launch.close()
 
+
+def _command_argv(cmd: str | list[str], shell: bool) -> list[str]:
+    """The argv ``subprocess.Popen`` would execute for *cmd* on POSIX."""
+    args = [cmd] if isinstance(cmd, (str, bytes)) else list(cmd)
+    return ["/bin/sh", "-c", *args] if shell else args
+
+
+def _await_command(
+    proc: subprocess.Popen, group_marker: str, timeout_sec: float, timeout_ms: int | None
+) -> dict:
     deadline = time.monotonic() + timeout_sec
     leader_created = observe_process_group_leader(
         getattr(proc, "pid", None),
