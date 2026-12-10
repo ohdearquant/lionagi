@@ -24,6 +24,8 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -362,12 +364,26 @@ def differential_capture_many(
     # Each call gets its own directory, so concurrent runs never share one and a sandbox
     # that refuses a fixed path outside its temporary directory can still run the check.
     # The runs are compared with each other, never with a fixed path, so the directory's
-    # name reaches no expected output.
-    with tempfile.TemporaryDirectory(prefix="lionagi-differential-") as scratch:
-        runs = {argv: _environment_and_cwd_runs(argv, timeout, Path(scratch)) for argv in keys}
-    _wait_for_next_wall_clock_second()
-    for argv in keys:
-        runs[argv].append(_run_cli_env(list(argv), timeout=timeout))
+    # name reaches no expected output. Two cases run at once, each under a directory of its
+    # own, so they never share a changed HOME or working directory, and every case takes its
+    # first two samples before the shared wall-clock boundary is crossed.
+    with (
+        tempfile.TemporaryDirectory(prefix="lionagi-differential-") as scratch,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        directories = [Path(scratch) / str(index) for index in range(len(keys))]
+        for directory in directories:
+            directory.mkdir()
+        initial = pool.map(
+            lambda argv, directory: _environment_and_cwd_runs(argv, timeout, directory),
+            keys,
+            directories,
+        )
+        runs = dict(zip(keys, initial, strict=True))
+        _wait_for_next_wall_clock_second()
+        final = pool.map(partial(_run_cli_env, timeout=timeout), map(list, keys))
+        for argv, sample in zip(keys, final, strict=True):
+            runs[argv].append(sample)
     return runs
 
 
