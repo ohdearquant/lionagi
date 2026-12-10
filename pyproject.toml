@@ -295,6 +295,8 @@ artifacts = [
     "lionhub/src/lionhub/py.typed",
     "lionhub/src/lionhub/state/schema.sql",
     "lionhub/src/lionhub/agent/casts/packs/*.yaml",
+    "lionhub/src/lionhub/providers/*/models.yaml",
+    "lionhub/src/lionhub/providers/openai_models.yaml",
     "apps/studio/backend/src/lionagi_studio/py.typed",
     "apps/studio/backend/src/lionagi_studio/compatibility.json",
     "apps/studio/backend/src/lionagi_studio/engine_topologies.json",

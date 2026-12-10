@@ -36,24 +36,29 @@ the Codex and Gemini clamps run in the hub's CLI adapters and spawn code.
 These providers clamp the extracted effort further, because their model
 catalogues don't support every level lionagi recognizes:
 
-- **Claude** (`_clamp_claude_effort`): only the Opus line, from Opus 4.7
-  onward, accepts `xhigh` — everything else clamps to `high`. There is no
-  `ultra` tier at all; `ultra` always clamps to `max`. The set of models
-  that accept `xhigh` is an explicit allow-list of exact strings (both the
-  bare alias and the `claude-` prefixed form, since callers pass either), so
-  a new Opus release silently loses `xhigh` — the request still succeeds,
-  one tier lower, with nothing in the result saying so — until its name is
-  added to `_CLAUDE_XHIGH_MODELS`.
+The tables these clamps read are data, in each provider package's
+`models.yaml` (`anthropic/models.yaml` under `claude_code`,
+`openai/models.yaml` under `codex`, `google/models.yaml` under
+`gemini_code`), read through `lionhub.providers._model_data`. A model a table
+does not list is sent to the provider as written, and the provider says
+whether it serves it with that effort. A new model needs an edit to the
+file only when one of its facts matters, never a code change.
+
+- **Claude** (`_clamp_claude_effort`): Claude has no `ultra` tier, so
+  `ultra` is sent as `max` (`effort_aliases`). Every other level, `xhigh`
+  included, is sent as asked on every model, listed or not; a model that does
+  not take a level is refused by the CLI rather than run one tier lower.
 - **Codex** (`_clamp_codex_effort`): reasoning-effort ceilings are
-  model-dependent, sourced from the CLI's own live model list
-  (`_CODEX_ULTRA_MODELS`, `_CODEX_MAX_ONLY_MODELS`,
-  `_CODEX_XHIGH_CEILING_MODELS`). Unrecognized (future) models pass through
-  unclamped rather than being rejected.
-- **Gemini** (`_clamp_gemini_effort`): effort is baked into the `--model` name
-  as `Low`/`Medium`/`High`, plus `XHigh` for a family that has it (Gemini 4
-  Neon and Hydrogen, `has_xhigh=True`), where `xhigh`, `max` and `ultra` take
-  it; the Pro variant has no `Medium` tier (`Medium` promotes to `High` for
-  Pro).
+  model-dependent, from `effort_ceilings` (read into `_CODEX_ULTRA_MODELS`,
+  `_CODEX_MAX_ONLY_MODELS`, `_CODEX_XHIGH_CEILING_MODELS`). Unlisted models
+  pass through unclamped rather than being rejected.
+- **Gemini** (`_gemini_tier`, and `_clamp_gemini_effort` for callers that
+  describe a family by flags): effort is baked into the `--model` name as the
+  family's tier. `effort_tiers` lists, for each effort level, the tiers it
+  asks for in order of preference, and `families` lists the tiers each
+  family has, so `xhigh`, `max` and `ultra` take `XHigh` where a family has
+  it (Gemini 4 Neon and Hydrogen) and `High` elsewhere, and `medium` takes
+  `High` on Gemini 3.1 Pro, which has no `Medium`.
 
 ## Runtime-state adoption
 

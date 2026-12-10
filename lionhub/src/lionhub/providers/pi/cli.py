@@ -40,6 +40,7 @@ from lionhub.providers._cli_subprocess import (
     redact_runtime_fields_in_place,
     validate_message_prompt,
 )
+from lionhub.providers._model_data import provider_models
 from lionhub.providers._subagent_admission import (
     DEFAULT_WORKLOAD,
     SubagentWorkload,
@@ -68,17 +69,19 @@ PiThinkingLevel = Literal[
 
 __all__ = ("PiChunk", "PiCodeRequest", "PiSession", "stream_pi_cli", "PiCLIEndpoint")
 
+
+def _pi_model_provider_map() -> list[tuple[str, str, bool]]:
+    """``provider_by_model_prefix`` from this package's models.yaml, as (prefix, provider,
+    strip the prefix) rows in the order the file lists them."""
+    rows = provider_models("lionhub.providers.pi", "pi").records("provider_by_model_prefix")
+    return [
+        (row.string("prefix"), row.string("provider"), row.flag("strip_prefix")) for row in rows
+    ]
+
+
 # Model prefix → pi --provider. Only unambiguous prefixes; ambiguous names
-# (llama, gemma, mistral) are omitted — set provider explicitly, or let pi resolve.
-_PI_MODEL_PROVIDER_MAP: list[tuple[str, str, bool]] = [
-    ("openrouter/", "openrouter", True),
-    ("deepseek-", "deepseek", False),
-    ("claude-", "anthropic", False),
-    ("gpt-", "openai", False),
-    ("o1", "openai", False),
-    ("o3", "openai", False),
-    ("o4", "openai", False),
-]
+# (llama, gemma, mistral) are omitted: set provider explicitly, or let pi resolve.
+_PI_MODEL_PROVIDER_MAP: list[tuple[str, str, bool]] = _pi_model_provider_map()
 
 
 # --------------------------------------------------------------------------- request model

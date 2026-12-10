@@ -8,15 +8,23 @@ aliases, and the parser that turns ``provider/model-effort`` into a model and an
 The effort vocabulary and the model-name suffix grammar stay in
 ``lionagi.service.providers``, and ``iModel`` reads the effort field from the selected
 endpoint class, so the core holds none of these tables.
+
+What these tables know about the vendors' models (the codex effort ceilings, Claude's
+model family words and effort aliases, the Gemini effort tiers, the model each bare spec
+runs) is data in the provider packages' ``models.yaml`` files, read here at import. The
+request fields and kwargs stay in this module, because they change only with the
+adapters' code. A model those files do not list is passed to its provider as written.
 """
 
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from lionagi.service.providers import normalize_effort, split_effort_suffix
+from lionhub.providers._model_data import ModelDataError, provider_models
 
 __all__ = (
     "BACKENDS",
@@ -35,31 +43,39 @@ __all__ = (
     "reclamp_effort_for_model",
 )
 
-# Codex reasoning-effort ceilings are model-dependent (source: codex CLI's live model
-# list for gpt-5.6, the provider's model pages for gpt-6). The sets are hand-typed:
-# when codex ships a model, someone adds it here or it is treated as unknown. For an
-# unknown model an EXPLICIT effort passes through unclamped (the caller asked for it),
-# while codex_unset_effort_default emits nothing, since no ceiling knowledge means no
-# guessing. See docs/internals/runtime.md.
-_CODEX_ULTRA_MODELS = frozenset({"gpt-5.6-sol", "gpt-5.6-terra"})
-_CODEX_MAX_ONLY_MODELS = frozenset(
-    {"gpt-5.6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"}
-)
-_CODEX_NO_MINIMAL_MODELS = frozenset({"gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"})
-_CODEX_XHIGH_CEILING_MODELS = frozenset(
-    {
-        "gpt-5.5",
-        "gpt-5.4",
-        "gpt-5.4-mini",
-        "gpt-5.3-codex",
-        "gpt-5.3-codex-spark",
-        "codex-auto-review",
-    }
-)
-# Models whose effort ceiling the tables above actually know.
-_CODEX_KNOWN_EFFORT_MODELS = (
-    _CODEX_ULTRA_MODELS | _CODEX_MAX_ONLY_MODELS | _CODEX_XHIGH_CEILING_MODELS
-)
+_ANTHROPIC_PACKAGE = "lionhub.providers.anthropic"
+_GOOGLE_PACKAGE = "lionhub.providers.google"
+_OPENAI_PACKAGE = "lionhub.providers.openai"
+_PI_PACKAGE = "lionhub.providers.pi"
+
+# Codex reasoning-effort ceilings are model-dependent. They are data, in
+# lionhub/providers/openai/models.yaml under codex.effort_ceilings: when codex ships a
+# model, it is added there or treated as unknown. For an unknown model an EXPLICIT effort
+# passes through unclamped (the caller asked for it), while codex_unset_effort_default
+# emits nothing, since no ceiling knowledge means no guessing. See
+# docs/internals/runtime.md.
+_CODEX_MODELS = provider_models(_OPENAI_PACKAGE, "codex")
+_CODEX_CEILING_LEVELS = ("ultra", "max", "xhigh")
+
+
+def _codex_ceilings() -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """The models at each codex effort ceiling, ultra, max and xhigh, as models.yaml lists them."""
+    ceilings = _CODEX_MODELS.section("effort_ceilings", required=True)
+    unknown = sorted(set(ceilings.keys()) - set(_CODEX_CEILING_LEVELS))
+    if unknown:
+        raise ceilings.invalid(
+            unknown[0], "not a ceiling; the ceilings are " + ", ".join(_CODEX_CEILING_LEVELS)
+        )
+    levels = tuple(frozenset(ceilings.strings(level)) for level in _CODEX_CEILING_LEVELS)
+    seen: dict[str, str] = {}
+    for level, models in zip(_CODEX_CEILING_LEVELS, levels, strict=True):
+        for model in sorted(models):
+            if model != _clamp_name(model):
+                raise ceilings.invalid(level, f"{model!r} is not a lowercase model name")
+            if model in seen:
+                raise ceilings.invalid(level, f"{model!r} is also listed under {seen[model]}")
+            seen[model] = level
+    return levels
 
 
 _CLAMP_IGNORED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
@@ -71,6 +87,14 @@ def _clamp_name(text: str) -> str:
     as the bare name is rather than passing the clamp to the CLI."""
     kept = "".join(c for c in text if unicodedata.category(c) not in _CLAMP_IGNORED_CATEGORIES)
     return kept.strip().lower()
+
+
+_CODEX_ULTRA_MODELS, _CODEX_MAX_ONLY_MODELS, _CODEX_XHIGH_CEILING_MODELS = _codex_ceilings()
+_CODEX_NO_MINIMAL_MODELS = frozenset(_CODEX_MODELS.strings("no_minimal_effort"))
+# Models whose effort ceiling the tables above actually know.
+_CODEX_KNOWN_EFFORT_MODELS = (
+    _CODEX_ULTRA_MODELS | _CODEX_MAX_ONLY_MODELS | _CODEX_XHIGH_CEILING_MODELS
+)
 
 
 def _clamp_codex_effort(effort: str, model: str | None) -> str:
@@ -194,82 +218,81 @@ def reclamp_effort_for_model(provider: str, effort: str | None, model: str | Non
     return effort
 
 
-# Claude effort ceilings vary by model; the documented xhigh models are
-# allow-listed and other models clamp to high. Claude has no ultra tier, so
-# ultra clamps to max. Keep both bare aliases and prefixed ids because callers
-# pass either form.
-_CLAUDE_XHIGH_MODELS = frozenset(
-    {
-        "opus",
-        "opus-4-7",
-        "claude-opus-4-7",
-        "opus-4-8",
-        "claude-opus-4-8",
-        "opus-5",
-        "claude-opus-5",
-        "opus-5-5",
-        "claude-opus-5-5",
-        "sonnet",
-        "sonnet-5",
-        "claude-sonnet-5",
-        "sonnet-5-5",
-        "claude-sonnet-5-5",
-        "haiku",
-        "haiku-5-5",
-        "claude-haiku-5-5",
-        "fable",
-        "fable-5",
-        "claude-fable-5",
-        "fable-5-1",
-        "claude-fable-5-1",
-        "mythos",
-        "mythos-5-1",
-        "claude-mythos-5-1",
-    }
+# Claude's model data is in lionhub/providers/anthropic/models.yaml under claude_code.
+_CLAUDE_MODELS = provider_models(_ANTHROPIC_PACKAGE, "claude_code")
+
+# lionagi effort levels Claude has no tier for, and the tier sent in their place: Claude
+# has no ultra, so ultra is sent as max. Every other level is sent as asked on every
+# model, listed or not; a model that does not take a level is refused by the CLI.
+_CLAUDE_EFFORT_ALIASES: Mapping[str, str] = MappingProxyType(
+    _CLAUDE_MODELS.string_map("effort_aliases")
 )
 
 
 def _clamp_claude_effort(effort: str, model: str) -> str:
-    """Clamp ultra to max, and xhigh to high for Claude models without an xhigh tier."""
-    if effort == "ultra":
-        return "max"
-    if effort != "xhigh":
+    """The level Claude is sent for ``effort``: one Claude has no tier for becomes the tier
+    ``effort_aliases`` names (``ultra`` becomes ``max``), and any other is sent as asked.
+
+    ``model`` does not change the answer: which levels a Claude model takes is the
+    provider's to say. It stays a parameter so every effort clamp is called alike.
+    """
+    if not isinstance(effort, str):
+        # Left for the request's own validation to refuse.
         return effort
-    model_part = model.split("/", 1)[-1] if "/" in model else model
-    if model_part in _CLAUDE_XHIGH_MODELS:
-        return effort
-    return "high"
+    return _CLAUDE_EFFORT_ALIASES.get(effort, effort)
 
 
-# agy has no effort kwarg — effort is baked into the --model name as Low/Medium/High,
-# and Gemini 3.1 Pro has no Medium tier. See docs/internals/runtime.md.
+# agy has no effort kwarg: effort is baked into the --model name as a tier. The tiers each
+# lionagi effort level asks for, in order of preference, are data in
+# lionhub/providers/google/models.yaml under gemini_code.effort_tiers. See
+# docs/internals/runtime.md.
+def _gemini_effort_tiers() -> Mapping[str, tuple[str, ...]]:
+    tiers = provider_models(_GOOGLE_PACKAGE, "gemini_code").section("effort_tiers", required=True)
+    table = {effort: tiers.strings(effort, required=True) for effort in tiers.keys()}
+    for effort, preferred in table.items():
+        if not preferred:
+            raise tiers.invalid(effort, "expected at least one tier")
+    if "medium" not in table:
+        # An effort level the table does not name asks for what medium asks for.
+        raise tiers.invalid("medium", "missing")
+    return MappingProxyType(table)
+
+
+_GEMINI_EFFORT_TIERS = _gemini_effort_tiers()
+# The tiers of a Gemini family that has Low, Medium and High and nothing else.
+_GEMINI_THREE_TIERS: tuple[str, ...] = ("Low", "Medium", "High")
+
+
+def _gemini_tier(effort: str, tiers: Sequence[str]) -> str:
+    """The tier a family with ``tiers`` is asked for at ``effort``: the first of the
+    effort's preferred tiers the family has, else the first preferred tier, which agy
+    then refuses. An effort level the table does not name is read as ``medium``."""
+    preferred = _GEMINI_EFFORT_TIERS.get(effort) or _GEMINI_EFFORT_TIERS["medium"]
+    for tier in preferred:
+        if tier in tiers:
+            return tier
+    return preferred[0]
+
+
+# The tier each effort level selects on a family with Low, Medium and High.
 _GEMINI_EFFORT_CLAMP: dict[str, str] = {
-    "none": "Low",
-    "minimal": "Low",
-    "low": "Low",
-    "medium": "Medium",
-    "high": "High",
-    "xhigh": "High",
-    "max": "High",
-    "ultra": "High",
+    effort: _gemini_tier(effort, _GEMINI_THREE_TIERS) for effort in _GEMINI_EFFORT_TIERS
 }
 
 
-# Efforts above high: a model that has an XHigh tier gets it, every other model gets High.
-_GEMINI_XHIGH_EFFORTS: frozenset[str] = frozenset({"xhigh", "max", "ultra"})
+# Efforts that take an XHigh tier on a family that has one.
+_GEMINI_XHIGH_EFFORTS: frozenset[str] = frozenset(
+    effort for effort, preferred in _GEMINI_EFFORT_TIERS.items() if preferred[0] == "XHigh"
+)
 
 
 def _clamp_gemini_effort(effort: str, is_pro: bool, *, has_xhigh: bool = False) -> str:
-    """Map lionagi's effort vocabulary onto agy's Low/Medium/High tiers; Pro has no Medium.
-
-    A model with an XHigh tier (``has_xhigh``) takes it for ``xhigh``, ``max`` and ``ultra``.
-    """
-    if has_xhigh and effort in _GEMINI_XHIGH_EFFORTS:
-        return "XHigh"
-    tier = _GEMINI_EFFORT_CLAMP.get(effort, "Medium")
-    if is_pro and tier == "Medium":
-        return "High"
-    return tier
+    """The agy tier for ``effort`` on a family described by flags: Low, Medium and High,
+    with no Medium for Pro (``is_pro``) and with XHigh for ``has_xhigh``."""
+    tiers = ("Low", "High") if is_pro else _GEMINI_THREE_TIERS
+    if has_xhigh:
+        tiers = (*tiers, "XHigh")
+    return _gemini_tier(effort, tiers)
 
 
 # CLI providers use subprocess auth; api_key is a placeholder. Passing a placeholder to API providers OVERRIDES key resolution.
@@ -403,19 +426,29 @@ PROVIDER_TO_ALIAS: dict[str, str] = {
 
 # ── Aliases (bare name → provider/model) ──────────────────────────────────
 
-BACKENDS: dict[str, str] = {
-    "claude": "claude_code/sonnet",
-    "claude-code": "claude_code/sonnet",
-    "claude_code": "claude_code/sonnet",
-    "codex": "codex/gpt-5.3-codex-spark",
-    "gemini-code": "gemini_code/gemini-4-argon",
-    "gemini_code": "gemini_code/gemini-4-argon",
-    "gemini-cli": "gemini_code/gemini-4-argon",
-    "gemini_cli": "gemini_code/gemini-4-argon",
-    "pi": "pi/gemini-2.5-flash",
-    "pi-code": "pi/gemini-2.5-flash",
-    "pi_code": "pi/gemini-2.5-flash",
-}
+
+def _backends() -> dict[str, str]:
+    """Each provider's ``bare_specs``, mapped to the provider and its ``default_model``."""
+    backends: dict[str, str] = {}
+    for package, provider in (
+        (_ANTHROPIC_PACKAGE, "claude_code"),
+        (_OPENAI_PACKAGE, "codex"),
+        (_GOOGLE_PACKAGE, "gemini_code"),
+        (_PI_PACKAGE, "pi"),
+    ):
+        models = provider_models(package, provider)
+        default_model = models.string("default_model")
+        for spec in models.strings("bare_specs", required=True):
+            if spec in backends:
+                raise ModelDataError(
+                    f"bare spec {spec!r} is named by both {backends[spec]!r} and "
+                    f"{provider}/{default_model}"
+                )
+            backends[spec] = f"{provider}/{default_model}"
+    return backends
+
+
+BACKENDS: dict[str, str] = _backends()
 
 
 # ── Parsing ───────────────────────────────────────────────────────────────
@@ -434,7 +467,7 @@ class ModelSpec:
         return self.model
 
 
-_CLAUDE_MODEL_PREFIXES = ("opus", "sonnet", "haiku", "fable", "mythos")
+_CLAUDE_MODEL_PREFIXES: tuple[str, ...] = _CLAUDE_MODELS.strings("model_families", required=True)
 
 
 _CLAUDE_PROVIDER_NAMES = frozenset(

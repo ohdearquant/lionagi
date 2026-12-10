@@ -135,11 +135,11 @@ class TestProviderAuthorityInventory(unittest.TestCase):
         )
 
     def test_changing_one_context_window_is_detected(self):
-        config = f"{HUB}/google/_config.py"
+        models = f"{HUB}/google/models.yaml"
         self.assert_stale(
             {
-                config: replaced(
-                    config, '"gemini-2.0-flash": 1_048_576', '"gemini-2.0-flash": 2_048_576'
+                models: replaced(
+                    models, "    gemini-2.0-flash: 1048576\n", "    gemini-2.0-flash: 2048576\n"
                 ),
             }
         )
