@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 from lionagi._errors import ConfigurationError
-from lionagi._paths import LionagiHomeRelativeError, is_account_lionagi_dir
+from lionagi._paths import LionagiHomeRelativeError, is_account_home, is_account_lionagi_dir
 
 __all__ = (
     "LionagiHomeNotAbsoluteError",
@@ -172,10 +172,11 @@ def load_global_settings_layer() -> Any:
 
 
 def project_search_root() -> Path | None:
-    """The directory the project-settings search stops at, or ``None`` for no bound.
+    """The directory the project-settings search stops at, or ``None`` for the default bound.
 
     Read from ``LIONAGI_PROJECT_SEARCH_ROOT`` on every call and returned with its links
-    resolved. Unset or empty means the search may reach the filesystem root.
+    resolved. Unset or empty means the search stops where :func:`_project_search_dirs`
+    describes; ``/`` lets it reach every parent directory.
 
     Raises:
         ConfigurationError: the value is not an absolute path to an existing directory. A
@@ -188,8 +189,8 @@ def project_search_root() -> Path | None:
     if not path.is_absolute() or not path.is_dir():
         raise ConfigurationError(
             f"LIONAGI_PROJECT_SEARCH_ROOT must be an absolute path to an existing directory, "
-            f"not {configured!r}. Unset it to let the project-settings search reach every "
-            f"parent directory."
+            f"not {configured!r}. Set it to / to let the project-settings search reach every "
+            f"parent directory, or unset it for the default bound."
         )
     return path.resolve()
 
@@ -197,17 +198,26 @@ def project_search_root() -> Path | None:
 def _project_search_dirs(project_dir: str | Path | None) -> tuple[Path, ...]:
     """The directories the project-settings search examines, nearest first.
 
-    Under a search root, the run's directory and its parents up to and including the root,
-    compared after resolving links; none when the run's directory is outside the root.
+    Without a search root, the run's directory and its parents up to and including the
+    nearest one that holds a ``.git`` entry, a directory or a file, so a worktree or a
+    submodule is a bound of its own; or up to the account home, the one the password
+    database names, when the walk reaches it first. A run directory that is in neither has
+    only its own directory examined. Under a search root, the run's directory and its parents
+    up to and including the root, compared after resolving links; none when the run's
+    directory is outside the root.
     """
     search_root = project_search_root()
     if search_root is None:
         # Absolute before the walk: a relative path's parents end at '.', so the search would
         # stop short of the working directory's own parents. abspath also removes a '..' with
         # the name before it, as text and without reading the filesystem, so 'link/..' is the
-        # directory holding 'link'; it keeps links as written, as the unbounded walk always has.
+        # directory holding 'link'; it keeps links as written, as this walk always has.
         root = Path(os.path.abspath(project_dir)) if project_dir else Path.cwd()
-        return (root, *root.parents)
+        walk = (root, *root.parents)
+        for index, parent in enumerate(walk):
+            if os.path.lexists(parent / ".git") or is_account_home(parent):
+                return walk[: index + 1]
+        return (root,)
     # Under a root the directory is resolved as written, so a '..' after a link leads to the
     # parent of the link's target, the directory the run is in, wherever that is.
     start = (Path(project_dir) if project_dir else Path.cwd()).resolve()
@@ -228,7 +238,9 @@ def find_project_settings_file(project_dir: str | Path | None = None) -> Path | 
     the search with no project file. So does reaching the global settings file itself, the one
     ``user_settings_path`` names, compared as a file rather than by spelling: with ``HOME`` and
     ``LIONAGI_HOME`` pointed into the directory a run starts in, that file is the global layer
-    and is not read a second time as the project layer. ``LIONAGI_PROJECT_SEARCH_ROOT`` bounds the search (see
+    and is not read a second time as the project layer. The search stops at the nearest
+    directory holding ``.git``, else at the account home, else at the run's directory (see
+    :func:`_project_search_dirs`); ``LIONAGI_PROJECT_SEARCH_ROOT`` replaces that bound (see
     :func:`project_search_root`). An entry at the nearest ``.lionagi/settings.yaml`` that is
     not a readable file, a dangling link included, is returned rather than passed over, so
     reading it fails instead of a farther file being read. So is a file inside the search root

@@ -69,6 +69,7 @@ def test_broken_global_symlink_is_read_failure_and_missing_is_empty(tmp_path, mo
 def test_broken_nearest_project_symlink_refuses_fallback(tmp_path, which):
     root = tmp_path / "project"
     root.mkdir()
+    (root / ".git").mkdir()
     (root / ".lionagi").mkdir()
     (root / ".lionagi" / "settings.yaml").write_text("notify: {}\n")
     child = root / "child"
@@ -89,6 +90,7 @@ def test_nearest_project_settings_directory_refuses_ancestor_fallback(tmp_path, 
     child = root / "child"
     (root / ".lionagi").mkdir(parents=True)
     (root / ".lionagi" / "settings.yaml").write_text("notify: {}\n")
+    (root / ".git").mkdir()
     (child / ".lionagi" / "settings.yaml").mkdir(parents=True)
     monkeypatch.setattr(_settings, "is_account_lionagi_dir", lambda _path: False)
     with pytest.raises(OSError):
@@ -345,6 +347,7 @@ def test_regular_file_project_dot_lionagi_is_skipped(tmp_path, monkeypatch, ance
     root = tmp_path / "project"
     child = root / "child"
     child.mkdir(parents=True)
+    (root / ".git").mkdir()
     (child / ".lionagi").write_text("not a directory")
     if ancestor_layer:
         (root / ".lionagi").mkdir()
@@ -358,6 +361,7 @@ def test_project_dot_lionagi_symlink_to_file_fails_without_ancestor_fallback(tmp
     root = tmp_path / "project"
     child = root / "child"
     child.mkdir(parents=True)
+    (root / ".git").mkdir()
     (root / ".lionagi").mkdir()
     (root / ".lionagi" / "settings.yaml").write_text("notify: {}\n")
     target = child / "regular-file"
