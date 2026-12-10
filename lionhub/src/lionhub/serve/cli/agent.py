@@ -51,7 +51,6 @@ from lionagi.protocols.messages import ActionRequest, AssistantResponse
 from lionagi.service._api_telemetry import collect_api_turn
 from lionagi.service._output_limit import _anthropic_output_settings
 from lionagi.service.imodel import _endpoint_routing_enabled
-from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, _fold_settings
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
 from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.arguments import BoundedInt
@@ -518,6 +517,8 @@ def _profile_api_launch(profile) -> dict | None:
     the write set on a host without sandbox-exec, is refused here before a run exists.
     Additional controls remain in the profile's extra mapping.
     """
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
+
     extra = (getattr(profile, "extra", None) or {}) if profile is not None else {}
     name = getattr(profile, "name", "<unknown>")
     if "api_tools" not in extra:
@@ -581,6 +582,8 @@ def _profile_api_launch(profile) -> dict | None:
 
 def _api_requested_settings(values: dict, *, label: str, stored: bool = False) -> dict:
     """Validate requested settings, preserving unset values separately from defaults."""
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, _fold_settings
+
     settings = {key: values.get(key) for key in API_LAUNCH_SETTINGS}
     for key, rule in API_LAUNCH_SETTINGS.items():
         value = settings[key]
@@ -814,6 +817,7 @@ def _install_api_input_cap(branch, policy: object, **requested):
     Returns the branch's ContextFold, or None when the leg runs without a cap.
     """
     from lionagi.ln import copy
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, _fold_settings
     from lionhub.agent.context_fold import install_context_fold
 
     for key in requested:
@@ -2918,6 +2922,8 @@ async def _run_agent(
     maps ``file``, ``text`` and ``max_continuations`` to the values the caller gave, None for
     one not given; each given value wins over the profile's (ADR-0108 Amendment 3).
     """
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
+
     async with AsyncExitStack() as _worker_spawn_bindings:
         # The run's deadline is counted from here, so the setup below is spent from it.
         _entered_at = time.monotonic()
