@@ -38,6 +38,8 @@ class InputDecision:
     prompt_chars: int | None
     provider: str | None
     model: str | None
+    max_tokens: int | None = None
+    effort: str | None = None
 
 
 class APIUsageSink(Protocol):

@@ -1411,6 +1411,11 @@ A refused construction remains visible with no dispatch. An uncapped request has
 estimate and does not enable token calibration. Repeated fold estimates and rethrows of a
 latched refusal add no requests.
 
+For Anthropic, each request records its prepared `max_tokens` and `effort`.
+The effort is `null` when the request carries no recognized effort. The startup
+output shows the configured limit for each model role. When an empty response
+hits its output limit, the failure message gives that response's request settings.
+
 The request's `dispatch_started` marks entry into its API execution, while
 `selected_attempts` associates actual routed account selections and attempt IDs with that
 request. A retry can select another attempt without creating another request. A selection

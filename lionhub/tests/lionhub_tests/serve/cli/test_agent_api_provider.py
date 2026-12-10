@@ -1085,11 +1085,12 @@ async def test_the_failed_round_check_reads_the_last_round_and_the_answer_by_pos
     assert '\\"answer\\": \\"hello\\"' in added[-1]
 
 
-def test_a_model_that_names_its_output_limit_keeps_it():
+def test_a_model_that_names_its_output_limit_keeps_it(monkeypatch):
     import lionhub.serve.cli.agent as agent_mod
     from lionagi import Branch
     from lionagi.service.imodel import iModel
 
+    hints = _capture_hints(monkeypatch)
     named = iModel(provider="anthropic", model="claude-haiku-5-5", api_key="k", max_tokens=64)
     unnamed = iModel(provider="anthropic", model="claude-haiku-5-5", api_key="k")
     branch = Branch(chat_model=unnamed, parse_model=named)
@@ -1100,6 +1101,8 @@ def test_a_model_that_names_its_output_limit_keeps_it():
     assert branch.chat_model.endpoint.config.kwargs["max_tokens"] == (
         agent_mod._API_MAX_OUTPUT_TOKENS
     )
+    assert any("parse" in line and "64 tokens" in line for line in hints)
+    assert any("32,768 tokens" in line for line in hints)
     # The model the caller built is left as it was.
     assert unnamed.endpoint.config.kwargs.get("max_tokens") is None
 
@@ -1377,6 +1380,44 @@ async def test_an_answer_that_keeps_having_no_text_fails_the_turn(leg):
     assert raised.value.details == {"continued": agent_mod._API_ROUND_RESUMES}
     assert leg.replies == []
     assert leg.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_capped_round_reports_its_own_request_settings(leg, monkeypatch, tmp_path):
+    import lionhub.serve.cli.agent as agent_mod
+    from lionagi._errors import FailedRoundError
+    from lionagi.service.imodel import iModel
+
+    hints = _capture_hints(monkeypatch)
+    invoke = iModel.invoke
+
+    async def vary_settings(model, **kwargs):
+        answer_turn = len(leg.payloads) % 2
+        kwargs.update(
+            max_tokens=511 if answer_turn else 257,
+            output_config={"effort": "medium" if answer_turn else "low"},
+        )
+        return await invoke(model, **kwargs)
+
+    monkeypatch.setattr(iModel, "invoke", vary_settings)
+    for _ in range(agent_mod._API_ROUND_RESUMES + 1):
+        leg.replies.extend([_cut_off(), _answer("partial answer")])
+
+    with pytest.raises(FailedRoundError) as raised:
+        await leg.run(_profile(api_tools="read"), effort="max")
+
+    assert [(p["max_tokens"], p["output_config"]["effort"]) for p in leg.payloads] == [
+        (257, "low"),
+        (511, "medium"),
+    ] * (agent_mod._API_ROUND_RESUMES + 1)
+    assert "max_tokens 257, effort low" in str(raised.value)
+    manifest = _run_record(tmp_path)
+    assert [(row["max_tokens"], row["effort"]) for row in manifest["api_usage"]["requests"]] == [
+        (p["max_tokens"], p["output_config"]["effort"]) for p in leg.payloads
+    ]
+    assert any(
+        "[api] output limit" in line and "65,536" in line and "effort max" in line for line in hints
+    )
 
 
 @pytest.mark.asyncio
@@ -1944,7 +1985,9 @@ async def test_an_openai_refusal_carries_its_text_beside_the_stop_reason(
 
     # The scripted endpoint speaks the Anthropic wire, so the pass's raw responses are
     # swapped for the OpenAI-shaped one the failed-round check reads.
-    monkeypatch.setattr(agent_mod, "_pass_responses", lambda branch, before: [response])
+    monkeypatch.setattr(
+        agent_mod, "_new_assistant_replies", lambda branch, before: [_Reply(response)]
+    )
     for _ in range(agent_mod._API_ROUND_RESUMES + 1):
         leg.replies.extend([_last_round(), _answer("half an answer")])
 
