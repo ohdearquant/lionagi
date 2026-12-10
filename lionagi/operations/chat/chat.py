@@ -135,5 +135,13 @@ async def chat(
     )
     res.metadata.update(_turn_continuation(api_call))
     if return_ins_res_message:
+        raw = res.model_response
+        if isinstance(raw, dict) and raw.get("stop_reason") == "max_tokens":
+            from lionagi.service._output_limit import _anthropic_output_settings
+
+            # The following answer or parse repair can carry different request settings.
+            limit, effort = _anthropic_output_settings(getattr(api_call, "payload", {}))
+            if limit is not None:
+                res.metadata["output_settings"] = {"max_tokens": limit, "effort": effort}
         return ins, res
     return res.response
