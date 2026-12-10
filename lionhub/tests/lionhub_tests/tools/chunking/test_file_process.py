@@ -1,21 +1,21 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Coverage tests for lionagi/libs/file/process.py — uncovered paths."""
+"""Coverage tests for lionhub/src/lionhub/tools/chunking/process.py — uncovered paths."""
 
 import logging
 from pathlib import Path
 
 import pytest
 
-from lionagi.libs.file.process import chunk, dir_to_files
+from lionhub.tools.chunking.process import chunk, dir_to_files
 
 
 def test_dir_to_files_verbose_logs_count(tmp_path, caplog):
     (tmp_path / "a.txt").write_text("hello")
     (tmp_path / "b.txt").write_text("world")
 
-    with caplog.at_level(logging.INFO, logger="lionagi.libs.file.process"):
+    with caplog.at_level(logging.INFO, logger="lionhub.tools.chunking.process"):
         result = dir_to_files(tmp_path, verbose=True)
 
     assert len(result) == 2
