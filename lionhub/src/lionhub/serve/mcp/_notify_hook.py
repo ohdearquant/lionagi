@@ -575,17 +575,19 @@ def _deliver(
     except BaseException:
         launch.close()
         raise
-    launch.started()
-    # The timeout is budgeted to fit inside the hook's own deadline, so the wait for the exec
-    # report is taken out of it rather than added to it.
-    deadline = time.monotonic() + timeout
-
+    leader_created: float | None = None
     try:
-        leader_created = observe_process_group_leader(
-            getattr(proc, "pid", None),
-            expected_marker=group_marker,
-        )
+        # Everything from the spawn to the exec report is one interval: whatever ends it early,
+        # an interrupt included, ends the delivery it leaves behind.
         try:
+            launch.started()
+            # The timeout is budgeted to fit inside the hook's own deadline, so the wait for the
+            # exec report is taken out of it rather than added to it.
+            deadline = time.monotonic() + timeout
+            leader_created = observe_process_group_leader(
+                getattr(proc, "pid", None),
+                expected_marker=group_marker,
+            )
             exec_error = launch.wait_exec_error(timeout=max(0.0, deadline - time.monotonic()))
         except BaseException as exc:
             _kill_delivery_group(
