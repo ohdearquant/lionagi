@@ -19,6 +19,7 @@ import pytest
 
 import lionhub.state.db as state_db_mod
 from lionhub.serve.mcp import config, dispatch
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 
@@ -157,6 +158,41 @@ def test_detail_true_with_no_session_recorded_is_soft(isolated_state):
 
 
 # ── the richer view for a seeded run ────────────────────────────────────────
+
+
+@pytest.mark.usefixtures("temp_db_path_without_url")
+async def test_current_job_detail_silently_selects_most_recently_updated_session(
+    isolated_state, monkeypatch
+):
+    """ADR-0123 row 7. CLI provenance can identify several different Session graphs."""
+    from uuid import uuid4
+
+    from lionhub.serve.mcp.jobs import new_run_id
+    from tests._state_seed import seed_progression_session
+
+    monkeypatch.setattr("lionagi._paths.RUNS_ROOT", isolated_state.parent / "runs")
+    run_id = new_run_id()
+    session_ids = [str(uuid4()) for _ in range(3)]
+    async with StateDB(isolated_state) as db:
+        for sid, operation in zip(session_ids, ("collect", "review", "publish"), strict=True):
+            await seed_progression_session(
+                db,
+                id=sid,
+                progression_id=str(uuid4()),
+                run_id=run_id,
+                node_metadata={"operations": [{"id": operation}]},
+            )
+        # Edit the middle row so choosing the first or last stored row is observably wrong.
+        await db.update_session(session_ids[1], name="edited")
+        first, middle, last = await db.get_sessions_for_run(run_id)
+        assert middle["id"] == session_ids[1]
+        assert middle["updated_at"] > max(first["updated_at"], last["updated_at"])
+
+    detail = (await job_status_async(run_id, detail=True))["detail"]
+    assert set(detail) == {"nodes", "artifact_contract", "stalls"}
+    assert [node["id"] for node in detail["nodes"]] == ["review"]
+    by_session_id = await job_status_async(session_ids[1], detail=True)
+    assert by_session_id["detail"] == {"detail_unavailable": "no_session_recorded_for_run"}
 
 
 async def test_detail_true_carries_nodes_for_a_planned_graph(isolated_state):
