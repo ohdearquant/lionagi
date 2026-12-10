@@ -54,6 +54,11 @@ class FakeRunHost:
     bodies: list[dict] = field(default_factory=list)
     uploads: list[tuple[str, bytes, str | None]] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        # Reading a status consumes it, so keep a copy: a list the caller shares or
+        # parametrizes stays as it was passed.
+        self.statuses = {inv: list(queue) for inv, queue in self.statuses.items()}
+
     def answer(
         self,
         method: str,

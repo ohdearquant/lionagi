@@ -29,7 +29,7 @@ from lionhub.serve.cli import remote as remote_cli
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
 
-from ._fake_run_host import HEAD, INV, TOKEN, install_call
+from ._fake_run_host import HEAD, INV, TOKEN, FakeRunHost, install_call
 
 
 @pytest.fixture
@@ -717,3 +717,12 @@ def test_a_request_opens_its_connection_with_the_timeout_it_was_given(
         with pytest.raises(remote_cli.RemoteError, match="cannot reach"):
             remote_cli._call(remote, "GET", f"/api/invocations/{INV}", **kwargs)
     assert opened == [2.5, remote_cli._TIMEOUT_SECONDS]
+
+
+def test_the_fake_host_reads_its_own_copy_of_the_statuses_it_was_given() -> None:
+    shared = ["running", "completed"]
+    for _ in range(2):
+        host = FakeRunHost(statuses={INV: shared})
+        reported = [host.answer("GET", f"/api/invocations/{INV}")[1]["status"] for _ in range(3)]
+        assert reported == ["running", "completed", "completed"]
+    assert shared == ["running", "completed"]
