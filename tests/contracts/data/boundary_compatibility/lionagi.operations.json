@@ -161,16 +161,6 @@
     "lionagi/operations/schema/structure.py": [
       "Structure"
     ],
-    "lionagi/operations/select/select.py": [
-      "select",
-      "select_v1"
-    ],
-    "lionagi/operations/select/utils.py": [
-      "SelectionModel",
-      "get_choice_representation",
-      "parse_selection",
-      "parse_to_representation"
-    ],
     "lionagi/operations/types.py": [
       "ActionParam",
       "ChatParam",
