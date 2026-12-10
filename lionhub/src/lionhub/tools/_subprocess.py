@@ -145,17 +145,21 @@ def _subprocess_sync(
     except BaseException:
         launch.close()
         raise
-    launch.started()
-    # The wait for the exec report counts against the command's own deadline.
-    deadline = time.monotonic() + timeout_sec
+    leader_created: float | None = None
     try:
-        # Bound before the exec report is read, while the launcher still holds the pid and its
-        # environment carries the marker, so a launch given up on can still be ended with its group.
-        leader_created = observe_process_group_leader(
-            getattr(proc, "pid", None),
-            expected_marker=group_marker,
-        )
+        # Everything from the spawn to the exec report is one interval: whatever ends it early,
+        # an interrupt included, ends the launch it leaves behind.
         try:
+            launch.started()
+            # The wait for the exec report counts against the command's own deadline.
+            deadline = time.monotonic() + timeout_sec
+            # Bound before the exec report is read, while the launcher still holds the pid and
+            # its environment carries the marker, so a launch given up on can still be ended
+            # with its group.
+            leader_created = observe_process_group_leader(
+                getattr(proc, "pid", None),
+                expected_marker=group_marker,
+            )
             exec_error = launch.wait_exec_error(timeout=max(0.0, deadline - time.monotonic()))
         except BaseException as exc:
             _end_launch(proc, leader_created, group_marker)

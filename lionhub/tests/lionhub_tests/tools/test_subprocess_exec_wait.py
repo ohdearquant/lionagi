@@ -133,6 +133,36 @@ def test_an_interrupted_exec_wait_collects_the_launch_and_closes_its_pipes(
         _kill_if_left(pid_file)
 
 
+def test_an_interrupt_while_the_group_leader_is_observed_ends_the_launch(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The interval between the spawn and the exec wait is covered as the wait is."""
+    pid_file = _stalling_launcher(tmp_path, monkeypatch)
+    spawned = []
+    real_popen = subprocess_mod.subprocess.Popen
+
+    def recording_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    def interrupted(pid, *, expected_marker):
+        _launcher_pid(pid_file)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess_mod.subprocess, "Popen", recording_popen)
+    monkeypatch.setattr(subprocess_mod, "observe_process_group_leader", interrupted)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            subprocess_mod._subprocess_sync(["/bin/echo", "x"], False, 30.0, None)
+        (proc,) = spawned
+        assert proc.returncode is not None, "the launch was left uncollected"
+        assert proc.stdout.closed and proc.stderr.closed
+        assert _gone(_launcher_pid(pid_file))
+    finally:
+        _kill_if_left(pid_file)
+
+
 def test_the_launch_is_closed_when_the_spawn_raises_a_base_exception(monkeypatch) -> None:
     launches = []
 
