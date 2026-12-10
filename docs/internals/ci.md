@@ -328,8 +328,10 @@ directory. The last stops the project-settings search at that directory, so a
 `.lionagi/settings.yaml` in a folder above it is not read (see
 [Where a terminal callback comes from](../cli-reference.md#where-a-terminal-callback-comes-from)).
 The suite does not set `LIONAGI_PROJECT_SEARCH_ROOT`: a test that walks for project
-settings from a temporary directory reaches that directory's parents unless it sets
-the variable itself.
+settings from a temporary directory stops at the nearest directory above it that
+holds `.git` or is the account home, and outside both reads only its own directory,
+so a test that needs a parent's settings marks that parent with a `.git` entry or
+sets the variable itself.
 
 `LIONAGI_STATE_DB_URL` is removed from the environment at the same point, in
 every spelling: the settings loader matches environment names without regard to

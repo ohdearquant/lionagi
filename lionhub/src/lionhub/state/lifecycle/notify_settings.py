@@ -335,9 +335,17 @@ _MCP_COMMAND_NOTE = (
     "server starts"
 )
 _UNBOUNDED_NOTE = (
-    "LIONAGI_PROJECT_SEARCH_ROOT is unset or empty, so the project-settings search is "
-    "unbounded: any parent directory's .lionagi/settings.yaml can supply this value"
+    "LIONAGI_PROJECT_SEARCH_ROOT is /, so the project-settings search is unbounded: any "
+    "parent directory's .lionagi/settings.yaml can supply this value"
 )
+
+
+def _default_bound_note(last: Path) -> str:
+    return (
+        "LIONAGI_PROJECT_SEARCH_ROOT is unset or empty, so the project-settings search stops "
+        f"at {last}: the nearest directory holding .git, else the account home, else the "
+        "run's own directory"
+    )
 
 
 def _flatten_sources(sources: Any, prefix: str = "") -> list[NotifySettingsSource]:
@@ -386,6 +394,7 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
     try:
         search_root = project_search_root()
         layers = _settings_layers(project_dir, include_project=True)
+        searched = _project_search_dirs(project_dir)
     except Exception as exc:  # noqa: BLE001
         # Reported, not raised: the read names what it could not read.
         return NotifySettingsExplanation(
@@ -402,10 +411,12 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
         )
     if search_root is None:
         inside = None
-        base["notes"] = (*base["notes"], _UNBOUNDED_NOTE)
+        base["notes"] = (*base["notes"], _default_bound_note(searched[-1]))
     else:
         # The walk examines nothing when the run's directory is outside the root.
-        inside = bool(_project_search_dirs(project_dir))
+        inside = bool(searched)
+        if search_root == Path(search_root.anchor):
+            base["notes"] = (*base["notes"], _UNBOUNDED_NOTE)
 
     # The raw layers as read, for the durable classification: the merge below takes
     # mappings from the layers and merges into them.

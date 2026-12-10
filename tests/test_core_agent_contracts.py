@@ -146,6 +146,7 @@ def test_core_reader_merges_only_the_nearest_project(tmp_path, monkeypatch, expl
     for directory in (home, project, nested):
         (directory / ".lionagi").mkdir(parents=True)
     work.mkdir()
+    (project / ".git").mkdir()
     (home / ".lionagi" / "settings.yaml").write_text("items: [global]\nmode: global\n")
     (project / ".lionagi" / "settings.yaml").write_text("items: [farther]\nfarther: true\n")
     (nested / ".lionagi" / "settings.yaml").write_text("items: [nearest]\nmode: project\n")
