@@ -1,4 +1,4 @@
-# tests/libs/test_dir_to_files.py
+# lionhub/tests/lionhub_tests/tools/chunking/test_dir_to_files.py
 import importlib
 
 import pytest

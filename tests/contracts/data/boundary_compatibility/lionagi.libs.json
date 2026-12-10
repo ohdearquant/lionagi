@@ -22,15 +22,6 @@
       "fold_field_name",
       "is_secret_field_name"
     ],
-    "lionagi/libs/file/chunk.py": [
-      "chunk_by_chars",
-      "chunk_by_tokens",
-      "chunk_content"
-    ],
-    "lionagi/libs/file/process.py": [
-      "chunk",
-      "dir_to_files"
-    ],
     "lionagi/libs/nested.py": [
       "deep_merge",
       "deep_update",
