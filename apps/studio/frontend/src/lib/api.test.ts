@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, expectTypeOf, beforeEach, afterEach, vi } from "vitest";
 import { normalizeSignalEvent, resolveAuthToken } from "./api";
 import type { SignalEvent } from "./api";
+import type { RunSummary } from "./types";
 
 // A new module load selects the destination for the current page configuration.
 async function loadApiBase(): Promise<string> {
@@ -1796,4 +1797,18 @@ it("lists later workflow pages and preserves the structured compiler reason", as
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("pins the current Studio RunSummary identity and status fields", () => {
+  type IdentityAndStatus = Pick<
+    RunSummary,
+    "id" | "session_id" | "run_id" | "invocation_id" | "status"
+  >;
+  expectTypeOf<IdentityAndStatus>().toEqualTypeOf<{
+    id: string;
+    session_id?: string;
+    run_id: string | null;
+    invocation_id?: string | null;
+    status: string;
+  }>();
 });

@@ -86,6 +86,7 @@ import ast
 import builtins
 import json
 import sys
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -1637,7 +1638,8 @@ def _scope_suites(node: ast.stmt, module: str) -> Iterator[list[ast.stmt]]:
 
 
 def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
-    result = _Scan({}, {}, set(), [], [], {}, set(), set(), [], set(), {}, 0, {})
+    declaration_counts: Counter[str] = Counter()
+    result = _Scan({}, {}, set(), [], [], {}, set(), set(), [], set(), declaration_counts, 0, {})
     calls: list[tuple[str, frozenset[str], str, str]] = []
     setattr_calls: list[
         tuple[
@@ -1700,6 +1702,7 @@ def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
             body: list[ast.stmt],
             bindings: dict[str, str],
             scope: str,
+            declarations: Counter[str],
             class_name: str | None = None,
             closure: dict[str, str] | None = None,
             evaluation: str | None = None,
@@ -1712,8 +1715,7 @@ def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
                 result.aliases.setdefault(key, set()).add(target)
                 if not counted and result.declarations is not None:
                     result.declarations.add(key)
-                    if result.declaration_counts is not None:
-                        result.declaration_counts[key] = result.declaration_counts.get(key, 0) + 1
+                    declarations[key] += 1
                 if result.alias_first is not None:
                     result.alias_first.setdefault((key, target), result.order)
                 if counted and result.binds is not None:
@@ -2209,7 +2211,7 @@ def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
                     # while the bases just recorded were read in the scope that evaluates
                     # the class statement.
                     outer = closure if class_name and closure is not None else bindings
-                    walk(node.body, outer.copy(), fqn, fqn, outer.copy())
+                    walk(node.body, outer.copy(), fqn, declarations, fqn, outer.copy())
                 elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     fqn = f"{scope}.{node.name}"
                     result.symbols.add(fqn)
@@ -2225,7 +2227,7 @@ def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
                         # rebinds it adds a value to the parameter rather than replacing
                         # it, and a base the parameter supplies stays unreadable.
                         result.aliases.setdefault(local[arg.arg], set()).add(_PARAMETER)
-                    walk(node.body, local, f"{fqn}.<locals>")
+                    walk(node.body, local, f"{fqn}.<locals>", declarations)
                 elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                     if node.value is not None:
@@ -2290,12 +2292,11 @@ def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
                     # either path, so the declaration counts keep the largest number one
                     # alternative adds rather than the sum across alternatives; a
                     # declaration made twice inside one alternative still counts twice.
-                    base_declarations = dict(result.declaration_counts or {})
-                    alternative_added: dict[str, int] = {}
+                    alternative_counts: Counter[str] = Counter()
                     for statements in _suite_bodies(node, module):
-                        before_suite = dict(result.declaration_counts or {})
+                        suite_counts: Counter[str] = Counter()
                         inner = bindings.copy()
-                        walk(statements, inner, scope, class_name, closure)
+                        walk(statements, inner, scope, suite_counts, class_name, closure)
                         for name, value in inner.items():
                             prior = bindings.get(name)
                             if value == prior:
@@ -2305,13 +2306,8 @@ def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
                             if before and before != key:
                                 result.aliases.setdefault(key, set()).add(before)
                             bindings[name] = key
-                        for key, total in (result.declaration_counts or {}).items():
-                            added = total - before_suite.get(key, 0)
-                            if added > 0:
-                                alternative_added[key] = max(alternative_added.get(key, 0), added)
-                    if result.declaration_counts is not None:
-                        for key, added in alternative_added.items():
-                            result.declaration_counts[key] = base_declarations.get(key, 0) + added
+                        alternative_counts |= suite_counts
+                    declarations.update(alternative_counts)
 
         def inspect_calls(
             expressions: list[ast.expr], bindings: dict[str, str], scope: str
@@ -2606,7 +2602,7 @@ def _scan_sources(sources: dict[str, tuple[str, str]]) -> _Scan:
                                 "a decorator call the scan cannot read",
                             )
 
-        walk(tree.body, {}, module)
+        walk(tree.body, {}, module, declaration_counts)
     for call_site, key in super_calls:
         if key in result.aliases or (result.binds or {}).get(key):
             # A local ``super`` shadows the builtin for every reference in its scope,

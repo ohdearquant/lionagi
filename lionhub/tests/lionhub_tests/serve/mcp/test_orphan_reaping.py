@@ -92,6 +92,31 @@ _CONCLUSIVE = {
 # --- verify-by 1: each positive finding writes exactly one transition ----------
 
 
+def test_current_job_exit_is_an_observation_with_an_indeterminate_outcome(sandbox, no_delivery):
+    """Gate 0 row 14 and F6. The job writer and reaper are real; the absent-PID finding is a stub."""
+    job_id = _stranded(submitted_at=jobs._now_iso(), pid_create_time=None)
+    observed_at = jobs._now_iso()
+    result = jobs.reap_orphan(job_id, finding=jobs.FINDING_PID_ABSENT, observed_at=observed_at)
+
+    assert result.won_transition
+    stored = jobs._read_job(job_id)
+    assert stored == result.record
+    assert stored["run_id"] == job_id
+    assert (stored["status"], stored["outcome"]) == ("exited", "indeterminate")
+    assert stored["terminal_source"] == "mcp_orphan_reaper"
+    assert stored["terminal_evidence"] == {
+        "kind": "process_identity_conclusively_gone",
+        "finding": "pid_absent",
+    }
+    assert (stored["finished_at"], stored["finished_at_precision"]) == (observed_at, "upper_bound")
+    assert (stored["reason_code"], stored["reason_detail"]) == (
+        "process_gone_without_outcome",
+        None,
+    )
+    assert stored["notify_delivery"] == {"attempted": False}
+    assert no_delivery == []
+
+
 @pytest.mark.parametrize("finding", sorted(_CONCLUSIVE))
 def test_each_conclusive_finding_writes_one_terminal_transition(
     sandbox, monkeypatch, no_delivery, finding

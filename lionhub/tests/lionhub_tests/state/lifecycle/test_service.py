@@ -106,6 +106,71 @@ async def test_transition_applied_shape(db: StateDB) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["session", "invocation", "schedule_run"])
+async def test_current_terminal_event_preserves_transition_id_and_leaves_run_correlation_null(
+    db: StateDB, kind: str
+) -> None:
+    """Gate 0 row 15 and F6. The service records a cancellation requested by the test actor."""
+    from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
+    from lionhub.state.lifecycle.policy import DEFAULT_REGISTRY
+
+    assert "run" not in DEFAULT_REGISTRY
+    if kind == "session":
+        entity_id, progression_id, cli_run_id = _uid(), _uid(), _uid()
+        await db.create_progression(progression_id)
+        await db.create_session(
+            {
+                "id": entity_id,
+                "progression_id": progression_id,
+                "run_id": cli_run_id,
+                "status": "running",
+            }
+        )
+        assert (await db.get_session(entity_id))["run_id"] == cli_run_id
+    elif kind == "invocation":
+        entity_id = _uid()
+        await db.create_invocation({"id": entity_id, "skill": "control", "started_at": time.time()})
+    else:
+        entity_id = await _make_schedule_run(db, status="running")
+
+    received = []
+    callbacks = TerminalCallbackRegistry()
+    callbacks.register("gate-zero", received.append)
+    service = SQLAlchemyLifecycleService(db, terminal_callbacks=callbacks)
+    outcome = await service.transition(
+        _command(
+            entity_type=kind,
+            entity_id=entity_id,
+            to_status="cancelled",
+            reason=ReasonRecord(code=RunReasons.CANCELLED_SYSTEM),
+        )
+    )
+    assert outcome.result == "applied"
+    initial, terminal = await db.fetch_all(
+        "SELECT id, previous_status, status, reason_code, created_at FROM status_transitions "
+        "WHERE entity_type = ? AND entity_id = ? ORDER BY (previous_status IS NOT NULL)",
+        (kind, entity_id),
+    )
+    assert (initial["previous_status"], initial["status"]) == (None, "running")
+    assert terminal["id"] != initial["id"]
+    assert terminal["id"] != entity_id
+    assert (terminal["previous_status"], terminal["status"]) == ("running", "cancelled")
+    (event,) = received
+    assert event.event_id == terminal["id"] == outcome.transition_id
+    assert (event.schema, event.schema_version) == ("lionagi.run-terminal", 1)
+    assert event.entity.to_dict() == {"kind": kind, "id": entity_id}
+    assert (event.previous_status, event.terminal_status) == ("running", "cancelled")
+    assert event.reason_code == terminal["reason_code"] == "run.cancelled.system"
+    assert event.occurred_at == terminal["created_at"]
+    assert event.correlation.to_dict() == {
+        "session_id": entity_id if kind == "session" else None,
+        "invocation_id": entity_id if kind == "invocation" else None,
+        "schedule_run_id": entity_id if kind == "schedule_run" else None,
+        "run_id": None,
+    }
+
+
+@pytest.mark.asyncio
 async def test_guarded_terminal_session_transition_still_stamps_end_and_duration(
     db: StateDB, monkeypatch
 ) -> None:
