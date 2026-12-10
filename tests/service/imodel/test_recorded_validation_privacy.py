@@ -981,6 +981,67 @@ async def test_no_backport_cycle_without_validation_keeps_its_identity():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("shape", ["chained", "grouped", "accumulated", "ordinary"])
+async def test_recorded_frames_follow_the_validation_graph_without_changing_its_shape(shape):
+    from lionagi.ln.concurrency._compat import ExceptionGroup
+
+    def raised_with_input(request):
+        try:
+            if shape == "chained":
+                raise RuntimeError("ordinary parent") from _private_error()
+            raise KeyError("ordinary sibling")
+        except (RuntimeError, KeyError) as exc:
+            return exc
+
+    marker = object()
+    ordinary = raised_with_input(marker)
+    original_trace = ordinary.__traceback__
+    assert original_trace.tb_frame.f_locals["request"] is marker
+    context = LookupError("secondary context")
+    ordinary.__context__ = context
+    original_diagnostic = (
+        type(ordinary),
+        ordinary.args,
+        str(ordinary),
+        ordinary.__suppress_context__,
+    )
+    raw = ExceptionGroup("group", [ordinary, _private_error()]) if shape == "grouped" else ordinary
+
+    model = iModel(provider="openai", model="gpt-4.1-mini", api_key="test-key")
+    try:
+        call = model.create_api_calling(messages=[{"role": "user", "content": "hello"}])
+        grouped = shape in {"grouped", "accumulated"}
+        if grouped:
+            call.execution.error = _private_error()
+            safe_validation = call.execution.error
+        call.execution.error = raw
+        if shape == "accumulated":
+            call.execution.add_error(_private_error())
+        stored = call.execution.error
+        if grouped:
+            assert type(stored) is ExceptionGroup
+            assert stored.message == ("group" if shape == "grouped" else "multiple errors")
+            first, safe = stored.exceptions
+            assert first is ordinary
+            assert (type(safe), safe.args) == (type(safe_validation), safe_validation.args)
+            assert stored.__cause__ is stored.__context__ is None
+        else:
+            assert stored is ordinary
+        assert (
+            type(ordinary),
+            ordinary.args,
+            str(ordinary),
+            ordinary.__suppress_context__,
+        ) == original_diagnostic
+        assert ordinary.__cause__ is None
+        assert ordinary.__context__ is context
+        assert ordinary.__traceback__ is (original_trace if shape == "ordinary" else None)
+        _assert_safe_error_graph(stored)
+    finally:
+        await model.close()
+
+
+@pytest.mark.asyncio
 async def test_unrelated_error_and_group_keep_their_identity():
     from lionagi.ln.concurrency._compat import ExceptionGroup
 

@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.libs.file.chunk import chunk_by_chars, chunk_by_tokens, chunk_content
-from lionagi.libs.file.process import chunk, dir_to_files
 from lionagi.libs.schema.load_pydantic_model_from_schema import (
     load_pydantic_model_from_schema,
 )
+from lionhub.tools.chunking.chunk import chunk_by_chars, chunk_by_tokens, chunk_content
+from lionhub.tools.chunking.process import chunk, dir_to_files
 
 
 def test_chunk_by_chars_basic():
