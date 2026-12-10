@@ -652,7 +652,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# orquestração ativa} other {# orquestrações ativas}}",
       "agents": "{count, plural, one {# agente ao vivo} other {# agentes ao vivo}}",
-      "attention": "{count, plural, one {# precisa de atenção} other {# precisam de atenção}}"
+      "attention": "{count, plural, one {# precisa de atenção} other {# precisam de atenção}}",
+      "partial": "Apenas parte do trabalho em andamento é exibida"
     },
     "group": {
       "direct": "direto",

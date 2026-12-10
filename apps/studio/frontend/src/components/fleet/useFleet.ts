@@ -174,6 +174,8 @@ export function useFleet(filters?: FleetFilters): FleetState {
             runsHasNext: runsResp.has_next,
             activeRuns: activeRunsKnown ? activeRunsResp.runs : undefined,
             activeRunsHasNext: activeRunsKnown ? activeRunsResp.has_next : undefined,
+            activeInvocationsHasNext:
+              activeInvsResp.active_only === true ? activeInvsResp.has_next : undefined,
             nowSec,
             project,
             projectNull,

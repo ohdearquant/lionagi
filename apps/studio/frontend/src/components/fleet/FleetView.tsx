@@ -193,14 +193,17 @@ function OrgUnitGroup({
 
 // ─── Counts strip ─────────────────────────────────────────────────────────────
 
-function CountsStrip({
+export function CountsStrip({
   orchestrations,
   agents,
   attention,
+  partial,
 }: {
   orchestrations: number;
   agents: number;
   attention: number;
+  /** The live reads stopped at their page bound, so the counts are a floor. */
+  partial: boolean;
 }) {
   const t = useTranslations("fleet");
   return (
@@ -217,6 +220,17 @@ function CountsStrip({
           <span className="text-edge">·</span>
           <span className="font-data tabular-nums text-[length:var(--t-xs)] font-semibold text-accent">
             {t("counts.attention", { count: attention })}
+          </span>
+        </>
+      )}
+      {partial && (
+        <>
+          <span className="text-edge">·</span>
+          <span
+            data-testid="fleet-counts-partial"
+            className="font-data text-[length:var(--t-xs)] text-content-muted"
+          >
+            {t("counts.partial")}
           </span>
         </>
       )}
@@ -987,6 +1001,7 @@ export default function FleetView() {
           orchestrations={state.counts.orchestrations}
           agents={state.counts.agents}
           attention={state.counts.attention}
+          partial={state.activeSetCut}
         />
       )}
 
