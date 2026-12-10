@@ -590,9 +590,19 @@ Teardown then closes the lifeline itself and waits briefly for the sentinel
 to leave before it reads the group, so the group is judged as it was
 without one.
 
-The same launcher starts a declared secret lookup, a flow's command step and
-a scheduled command. It adds about 10 ms to each spawn: the launcher is a
-second Python interpreter started before the command.
+The same launcher starts a declared secret lookup, a flow's command step, a
+scheduled command, the bash tool's command, an external hook and both
+terminal-notice commands. It adds about 10 ms to each spawn: the launcher is
+a second Python interpreter started before the command.
+
+The sentinel signals nothing. When the call is over, whether the command
+finished or was ended, the lifeline is closed and the sentinel leaves the
+group by itself. A process the command started in the background on purpose
+is therefore left as it was before the launcher existed. The bash tool, a
+hook or a notifier that exits and leaves such a process running, with its
+output sent elsewhere, returns normally, and that process keeps running. The
+group is signalled only where it was before: at a deadline, a failed
+exchange or a cancellation, and that ends the background process too.
 
 The retained spawn task keeps ownership across caller cancellation while
 creation and registration finish. A caller that unwinds after the create call

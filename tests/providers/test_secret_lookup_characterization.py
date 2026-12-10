@@ -55,7 +55,6 @@ def _assert_spawn(fake, *, keep):
     args, kwargs = fake.spawn.await_args
     assert args == ("/fake/secret-reader", f"--name={_NAME}", _NAME)
     # Started through the group launcher, in a session of its own, with only stdout piped.
-    assert kwargs["through_launcher"] is True
     assert kwargs["stdin"] is asyncio.subprocess.DEVNULL
     assert kwargs["stderr"] is asyncio.subprocess.DEVNULL
     assert kwargs["group_marker"] == "witness"

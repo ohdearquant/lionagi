@@ -111,8 +111,8 @@ def test_delivery_timeout_passes_spawn_bound_witnesses(monkeypatch):
         ),
     )
 
-    def _capture(child, *, expected_leader_created=None):
-        seen["capture"] = (child, expected_leader_created)
+    def _capture(child, *, expected_leader_created=None, expected_marker=None):
+        seen["capture"] = (child, expected_leader_created, expected_marker)
         return witnesses
 
     def _terminate(child, **kwargs):
@@ -125,11 +125,16 @@ def test_delivery_timeout_passes_spawn_bound_witnesses(monkeypatch):
 
     assert outcome["error"] == "TimeoutExpired"
     assert seen["env"] == {"MARKED": "notify-hook"}
-    assert seen["capture"] == (proc, 18.0)
+    assert seen["capture"] == (proc, 18.0, "notify-hook-token")
     assert seen["terminate"] == (
         proc,
         {"grace": None, "group_witnesses": witnesses},
     )
+
+
+def _command(argv):
+    """The command a spawn starts, without the group launcher in front of it."""
+    return list(argv[argv.index("--") + 1 :]) if "--" in argv else argv
 
 
 def _no_settings_notifier(monkeypatch):
@@ -227,7 +232,7 @@ def test_flow_terminal_reason_reaches_mcp_status_and_delivery(job, monkeypatch):
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -268,7 +273,7 @@ def test_command_override_substitutes_and_delivers(job, monkeypatch, label_field
     monkeypatch.delenv("LIONAGI_NOTIFY_PAYLOAD", raising=False)
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -327,7 +332,7 @@ def test_reason_detail_reaches_the_notifier_on_stdin_only(job, monkeypatch):
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -363,7 +368,7 @@ def test_a_hook_reporting_after_the_reaper_names_the_reaper_s_reason_detail(monk
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -597,7 +602,7 @@ def test_settings_notifier_resolves_and_delivers(job, monkeypatch):
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         return _FakeCompleted(0)
 
     monkeypatch.setattr(_notify_hook.subprocess, "Popen", fake_popen)
@@ -782,7 +787,7 @@ def test_the_named_program_is_the_configured_token_not_the_substituted_one(job, 
     monkeypatch.setattr(
         _notify_hook.subprocess,
         "Popen",
-        lambda argv, **_k: spawned.append(argv) or _FakeCompleted(1),
+        lambda argv, **_k: spawned.append(_command(argv)) or _FakeCompleted(1),
     )
 
     command = json.dumps(["notify-{status}"])
@@ -1365,7 +1370,7 @@ def test_both_callers_deliver_from_the_same_directory(monkeypatch, tmp_path, exp
 
     def fake_popen(argv, **kwargs):
         proc = _FakeCompleted(0)
-        seen.append((argv, kwargs, proc))
+        seen.append((_command(argv), kwargs, proc))
         return proc
 
     monkeypatch.setattr(_notify_hook.subprocess, "Popen", fake_popen)

@@ -22,6 +22,11 @@ pytestmark = pytest.mark.unit
 CONSUMER = "settings-integration"
 
 
+def _command(argv):
+    """The command a spawn starts, without the group launcher in front of it."""
+    return argv[argv.index("--") + 1 :] if "--" in argv else argv
+
+
 async def _seed(db):
     session_id, progression_id = uuid.uuid4().hex, uuid.uuid4().hex
     await db.create_progression(progression_id)
@@ -78,7 +83,7 @@ async def test_exec_replay_of_historical_transition_uses_null_run_context(tmp_pa
             return b"", b""
 
     async def launch(*argv, **kwargs):
-        launches.append(argv)
+        launches.append(_command(argv))
         return FakeProcess()
 
     monkeypatch.setattr(notify_settings.asyncio, "create_subprocess_exec", launch)
@@ -177,7 +182,7 @@ async def test_exec_failure_is_not_acked_and_successful_retry_is_acked(
             return self.returncode
 
     async def launch(*argv, **kwargs):
-        launches.append(argv)
+        launches.append(_command(argv))
         if len(launches) == 1 and failure == "spawn":
             raise OSError("injected spawn failure")
         return FakeProcess(failure if len(launches) == 1 else None)

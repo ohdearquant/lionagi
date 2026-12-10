@@ -43,6 +43,12 @@ from lionhub.state.lifecycle.notify_settings import (
 _NOTIFY_DEADMAN = 10
 
 
+def _command(argv):
+    """The command a spawn starts, without the group launcher in front of it."""
+    argv = tuple(argv)
+    return argv[argv.index("--") + 1 :] if "--" in argv else argv
+
+
 def _envelope() -> RunTerminalEnvelope:
     return RunTerminalEnvelope(
         event_id="ev-1",
@@ -542,7 +548,7 @@ async def test_exec_handler_never_constructs_a_shell(monkeypatch):
     handler = build_handler(ResolvedNotifyHandler(argv=("notify-hook", "--x")))
     await handler(_envelope())
 
-    assert called["argv"] == ("notify-hook", "--x")
+    assert _command(called["argv"]) == ("notify-hook", "--x")
     payload = json.loads(called["stdin_payload"])
     assert payload["schema"] == "lionagi.run-terminal"
     assert payload["entity"] == {"kind": "invocation", "id": "inv-1"}
@@ -618,9 +624,10 @@ async def test_exec_adapters_share_lifecycle_across_outcomes(
             raise OSError(cause)
         return process, 10.0
 
-    def witness(proc, *, expected_leader_created):
+    def witness(proc, *, expected_leader_created, expected_marker):
         phases.append("witness")
         assert proc is process and expected_leader_created == 10.0
+        assert isinstance(expected_marker, str) and expected_marker
         return witnesses
 
     async def terminate(proc, *, grace, group_witnesses):
@@ -1256,12 +1263,12 @@ async def test_cancelled_exec_handler_reaps_the_child_leader(
     class RecordingPopen(subprocess.Popen):
         def __init__(self, args, *popen_args, **popen_kwargs):
             super().__init__(args, *popen_args, **popen_kwargs)
-            if isinstance(args, (list, tuple)) and tuple(args) == argv:
+            if isinstance(args, (list, tuple)) and _command(args) == argv:
                 started.append(self)
 
     async def track_spawn(*args, **kwargs):
         process = await real_spawn(*args, **kwargs)
-        if args == argv:
+        if _command(args) == argv:
             handles.append(process)
             spawn_ready.set()
             if park_spawn:
@@ -1379,7 +1386,7 @@ class _NotifyProcessGroup:
 
         async def start(*argv, **kwargs):
             proc = await real_spawn(*argv, **kwargs)
-            if argv != self.argv:
+            if _command(argv) != self.argv:
                 return proc
             self.proc = proc
             self.leader = psutil.Process(proc.pid)
@@ -1715,7 +1722,7 @@ async def test_exec_handler_argv_fn_and_env_fn_are_applied_per_call(monkeypatch)
     )
     await handler(_envelope())
 
-    assert called["argv"] == ("hook", "completed")
+    assert _command(called["argv"]) == ("hook", "completed")
     assert called["env"]["MY_STATUS"] == "completed"
     # Parent environment is still inherited alongside the extra var.
     assert "PATH" in called["env"] or called["env"] is not None
