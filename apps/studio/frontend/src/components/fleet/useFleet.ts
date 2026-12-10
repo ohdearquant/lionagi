@@ -2,7 +2,7 @@
  * Data-source hook for Fleet view.
  *
  * Polls the active invocations, the active runs and the newest runs every 3s
- * via Promise.all. Client-side watchdog
+ * via Promise.all, following every page of the two active reads. Client-side watchdog
  * transitions to "stale" after >5s silence. Stale clears only after
  * ≥2 consecutive successful fetches (hysteresis). SSE can replace polling
  * later by changing only this file — reducer and components are unchanged.
@@ -10,6 +10,7 @@
 
 import { useEffect, useReducer, useRef } from "react";
 import { listInvocations, listRuns } from "@/lib/api";
+import type { InvocationListResponse, RunListParams, RunListResponse } from "@/lib/api";
 import { fleetReducer, initialFleetState } from "./fleetReducer";
 import type { FleetState } from "./fleetReducer";
 
@@ -19,6 +20,62 @@ const PAGE_SIZE = 200;
 const ACTIVE_STATUS = "active";
 const STALE_THRESHOLD_MS = 5_000;
 const STABLE_RESUMPTION_COUNT = 2;
+/** Most pages one poll follows on an active read, so a server that never
+ * ends its pages cannot hold the poll open. */
+const MAX_ACTIVE_PAGES = 25;
+
+type RunScope = Omit<RunListParams, "page" | "per_page" | "status">;
+
+/**
+ * Every page of the active-filtered run list. One page holds at most
+ * PAGE_SIZE runs, so live counts built from the first page alone stop there.
+ * A response without active_only is returned as it came: that server did not
+ * apply the filter and its pages are not the in-flight set.
+ */
+async function listActiveRuns(scope: RunScope): Promise<RunListResponse> {
+  const first = await listRuns({ per_page: PAGE_SIZE, status: [ACTIVE_STATUS], ...scope });
+  if (first.active_only !== true) return first;
+  const runs = [...first.runs];
+  const seen = new Set(runs.map((r) => r.id));
+  let last = first;
+  for (let page = 2; last.has_next && last.runs.length > 0 && page <= MAX_ACTIVE_PAGES; page++) {
+    last = await listRuns({ page, per_page: PAGE_SIZE, status: [ACTIVE_STATUS], ...scope });
+    // Rows move between pages while the poll reads them; a run seen twice
+    // is listed once.
+    for (const r of last.runs) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      runs.push(r);
+    }
+  }
+  // has_next stays true when the page bound stopped the read, so the reducer
+  // still treats the active set as incomplete.
+  return { ...first, runs, has_next: last.has_next };
+}
+
+/** Every page of the active-filtered invocation list; see listActiveRuns. */
+async function listActiveInvocations(): Promise<InvocationListResponse> {
+  const first = await listInvocations({ status: ACTIVE_STATUS, limit: PAGE_SIZE });
+  if (first.active_only !== true) return first;
+  const invocations = [...first.invocations];
+  const seen = new Set(invocations.map((inv) => inv.id));
+  let last = first;
+  let offset = first.invocations.length;
+  for (
+    let page = 2;
+    last.has_next && last.invocations.length > 0 && page <= MAX_ACTIVE_PAGES;
+    page++
+  ) {
+    last = await listInvocations({ status: ACTIVE_STATUS, limit: PAGE_SIZE, offset });
+    offset += last.invocations.length;
+    for (const inv of last.invocations) {
+      if (seen.has(inv.id)) continue;
+      seen.add(inv.id);
+      invocations.push(inv);
+    }
+  }
+  return { ...first, invocations, has_next: last.has_next };
+}
 
 export interface FleetFilters {
   project?: string;
@@ -91,9 +148,9 @@ export function useFleet(filters?: FleetFilters): FleetState {
         // The active reads select the in-flight set on the server before the
         // page limit; the unfiltered page still feeds the recent list.
         const [activeInvsResp, runsResp, activeRunsResp] = await Promise.all([
-          listInvocations({ status: ACTIVE_STATUS, limit: PAGE_SIZE }),
+          listActiveInvocations(),
           listRuns({ per_page: PAGE_SIZE, ...scope }),
-          listRuns({ per_page: PAGE_SIZE, status: [ACTIVE_STATUS], ...scope }),
+          listActiveRuns(scope),
         ]);
         // A server without the filter answers an empty page for "active";
         // only active_only says the page is the in-flight set.

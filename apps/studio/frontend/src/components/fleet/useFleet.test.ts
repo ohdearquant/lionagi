@@ -71,12 +71,12 @@ function runsPage(runs: RunSummary[], hasNext: boolean, activeOnly?: boolean) {
   };
 }
 
-function invocationsPage(invocations: InvocationSummary[], activeOnly?: boolean) {
+function invocationsPage(invocations: InvocationSummary[], activeOnly?: boolean, hasNext = false) {
   return {
     invocations,
     limit: 200,
     offset: 0,
-    has_next: false,
+    has_next: hasNext,
     total: invocations.length,
     completed_total: 0,
     ...(activeOnly === undefined ? {} : { active_only: activeOnly }),
@@ -162,5 +162,50 @@ describe("useFleet — active reads", () => {
     expect(latest?.orgUnits.map((u) => u.id)).toEqual(["inv-live", "__direct__"]);
     expect(latest?.orgUnits.flatMap((u) => u.agents.map((a) => a.id))).toEqual(["live-1"]);
     expect(latest?.recent.map((r) => r.id)).toEqual(["done-1"]);
+  });
+
+  it("follows every active page so work past the first page stays in view", async () => {
+    vi.mocked(listInvocations).mockImplementation(async (params?: InvocationListParams) => {
+      if (params?.status !== "active") return invocationsPage([]);
+      return params.offset === undefined
+        ? invocationsPage([invocation("inv-1", "running")], true, true)
+        : invocationsPage([invocation("inv-2", "running")], true, false);
+    });
+    vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) => {
+      if (!params?.status?.includes("active")) return runsPage([], false, false);
+      return (params.page ?? 1) === 1
+        ? runsPage([run("live-1", "running")], true, true)
+        : runsPage([run("live-1", "running"), run("live-2", "running")], false, true);
+    });
+
+    await mount();
+
+    expect(listInvocations).toHaveBeenCalledWith({ status: "active", limit: 200, offset: 1 });
+    expect(listRuns).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 2, per_page: 200, status: ["active"] }),
+    );
+    expect(latest?.orgUnits.map((u) => u.id).sort()).toEqual(["__direct__", "inv-1", "inv-2"]);
+    // live-1 moved onto the second page while it was read and is listed once.
+    expect(latest?.orgUnits.flatMap((u) => u.agents.map((a) => a.id))).toEqual([
+      "live-1",
+      "live-2",
+    ]);
+  });
+
+  it("stops following active pages at the bound when the server never ends them", async () => {
+    vi.mocked(listInvocations).mockImplementation(async () => invocationsPage([], true));
+    vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) => {
+      if (!params?.status?.includes("active")) return runsPage([], false, false);
+      const page = params.page ?? 1;
+      return runsPage([run(`live-${page}`, "running")], true, true);
+    });
+
+    await mount();
+
+    const activeCalls = vi
+      .mocked(listRuns)
+      .mock.calls.filter(([params]) => params?.status?.includes("active"));
+    expect(activeCalls).toHaveLength(25);
+    expect(latest?.orgUnits.flatMap((u) => u.agents.map((a) => a.id))).toHaveLength(25);
   });
 });
