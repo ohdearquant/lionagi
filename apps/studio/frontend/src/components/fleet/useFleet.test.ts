@@ -207,5 +207,44 @@ describe("useFleet — active reads", () => {
       .mock.calls.filter(([params]) => params?.status?.includes("active"));
     expect(activeCalls).toHaveLength(25);
     expect(latest?.orgUnits.flatMap((u) => u.agents.map((a) => a.id))).toHaveLength(25);
+    expect(latest?.activeSetCut).toBe(true);
+  });
+
+  it("carries the invocation read's has_next to the view when its bound stops it", async () => {
+    vi.mocked(listInvocations).mockImplementation(async (params?: InvocationListParams) => {
+      if (params?.status !== "active") return invocationsPage([]);
+      return invocationsPage([invocation(`inv-${params.offset ?? 0}`, "running")], true, true);
+    });
+    vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) =>
+      runsPage([], false, params?.status?.includes("active") === true),
+    );
+
+    await mount();
+
+    const activeCalls = vi
+      .mocked(listInvocations)
+      .mock.calls.filter(([params]) => params?.status === "active");
+    expect(activeCalls).toHaveLength(25);
+    expect(latest?.orgUnits.filter((u) => u.id.startsWith("inv-"))).toHaveLength(25);
+    expect(latest?.activeSetCut).toBe(true);
+  });
+
+  it("reports the active set whole once every active read reaches its last page", async () => {
+    vi.mocked(listInvocations).mockImplementation(async (params?: InvocationListParams) =>
+      invocationsPage(
+        [invocation("inv-1", "running")],
+        params?.status === "active" ? true : undefined,
+      ),
+    );
+    vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) =>
+      params?.status?.includes("active")
+        ? runsPage([run("live-1", "running")], false, true)
+        : runsPage([run("done-1", "completed")], true, false),
+    );
+
+    await mount();
+
+    expect(latest?.runsHasNext).toBe(true);
+    expect(latest?.activeSetCut).toBe(false);
   });
 });

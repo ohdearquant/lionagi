@@ -650,7 +650,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# ऑर्केस्ट्रेशन सक्रिय} other {# ऑर्केस्ट्रेशन सक्रिय}}",
       "agents": "{count, plural, one {# एजेंट लाइव} other {# एजेंट लाइव}}",
-      "attention": "{count, plural, one {# को ध्यान चाहिए} other {# को ध्यान चाहिए}}"
+      "attention": "{count, plural, one {# को ध्यान चाहिए} other {# को ध्यान चाहिए}}",
+      "partial": "चल रहे काम का केवल एक हिस्सा दिखाया गया है"
     },
     "group": {
       "direct": "सीधा",

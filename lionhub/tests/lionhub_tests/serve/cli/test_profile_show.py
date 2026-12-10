@@ -178,11 +178,19 @@ def test_a_listing_refused_unread_leaves_no_process_of_its_group(
     checked = checked_profile(capfd)
     assert (checked["availability"], reason in checked["reason"]) == ("unknown", True)
     helper = int((agy / "helper").read_text())
-    # The helper is no child of this process, so its end is seen once its new parent reaps it.
+
+    def ended() -> bool:
+        # The helper is no child of this process: once stopped it stays a zombie until its
+        # new parent reaps it, which a loaded machine can delay, so a zombie counts as ended.
+        try:
+            return psutil.Process(helper).status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return True
+
     deadline = time.monotonic() + 5
-    while psutil.pid_exists(helper) and time.monotonic() < deadline:
+    while not ended() and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert not psutil.pid_exists(helper)
+    assert ended()
 
 
 def test_plain_profile_does_not_start_cli(profile, agy, capfd):

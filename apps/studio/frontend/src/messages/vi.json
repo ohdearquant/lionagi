@@ -639,7 +639,8 @@
     "counts": {
       "orchestrations": "{count, plural, other {# điều phối đang hoạt động}}",
       "agents": "{count, plural, other {# tác nhân live}}",
-      "attention": "{count, plural, other {# cần chú ý}}"
+      "attention": "{count, plural, other {# cần chú ý}}",
+      "partial": "Chỉ hiển thị một phần công việc đang chạy"
     },
     "group": {
       "direct": "trực tiếp",

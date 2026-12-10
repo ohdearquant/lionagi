@@ -809,3 +809,56 @@ describe("fleetReducer — active page from the server's active filter", () => {
     expect(partial.orgUnits.map((u) => u.id)).toEqual(["inv-1"]);
   });
 });
+
+describe("fleetReducer — an active read cut at its page bound", () => {
+  const running = makeRun({ run_id: "live-1", status: "running", started_at: 999_900 });
+  const base = {
+    type: "DATA_OK" as const,
+    invocations: [] as InvocationSummary[],
+    runs: [running],
+    // A long history: the newest page always has more rows.
+    runsHasNext: true,
+    nowSec: 1_000_000,
+  };
+
+  it("is cut when the invocation read stopped before the server's last page", () => {
+    const s = fleetReducer(initialFleetState(), {
+      ...base,
+      activeRuns: [running],
+      activeRunsHasNext: false,
+      activeInvocationsHasNext: true,
+    });
+    expect(s.activeSetCut).toBe(true);
+  });
+
+  it("is cut when the active run read stopped before the server's last page", () => {
+    const s = fleetReducer(initialFleetState(), {
+      ...base,
+      activeRuns: [running],
+      activeRunsHasNext: true,
+      activeInvocationsHasNext: false,
+    });
+    expect(s.activeSetCut).toBe(true);
+  });
+
+  it("is whole when both active reads reached the last page, however long the history", () => {
+    const s = fleetReducer(initialFleetState(), {
+      ...base,
+      activeRuns: [running],
+      activeRunsHasNext: false,
+      activeInvocationsHasNext: false,
+    });
+    expect(s.activeSetCut).toBe(false);
+    expect(s.runsHasNext).toBe(true);
+  });
+
+  it("does not read the newest page's has_next as a cut on a server without the active filter", () => {
+    expect(fleetReducer(initialFleetState(), base).activeSetCut).toBe(false);
+  });
+
+  it("clears once a later poll reads the whole active set", () => {
+    const cut = fleetReducer(initialFleetState(), { ...base, activeInvocationsHasNext: true });
+    const whole = fleetReducer(cut, { ...base, activeInvocationsHasNext: false });
+    expect([cut.activeSetCut, whole.activeSetCut]).toEqual([true, false]);
+  });
+});
