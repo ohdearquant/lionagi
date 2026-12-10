@@ -799,6 +799,37 @@ async def test_a_helper_holding_the_output_is_ended_when_the_command_exits(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
+async def test_a_helper_that_cannot_be_ended_leaves_the_lookup_to_its_timeout(
+    tmp_path, monkeypatch, one_name
+):
+    import shlex
+
+    monkeypatch.setattr(_secret_resolution, "_LOOKUP_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(_secret_resolution, "_REAP_TIMEOUT_SECONDS", 1.0)
+    # With no witnesses nothing proves the group is still this lookup's, so it is not signalled.
+    monkeypatch.setattr(_secret_resolution, "capture_group_witnesses", lambda *_a, **_k: ())
+    pid_file = tmp_path / "helper.pid"
+    # The helper keeps the command's stdout and survives, so the output never reaches its end.
+    # The lookup gives no value rather than one it did not read to its end.
+    script = f"/bin/sleep 30 & echo $! > {shlex.quote(str(pid_file))}; echo value"
+    lookup = resolve_secret_lookup_config(
+        settings=_block(["/bin/sh", "-c", script, "{name}"])
+    ).lookup
+    try:
+        if one_name:
+            result = await _secret_resolution.lookup_one_name(lookup, NAME, env={}, max_bytes=64)
+            outcome = (result.value, result.failure)
+        else:
+            outcome = await _secret_resolution._run_lookup(lookup, NAME)
+        state = _helper_state(pid_file)
+    finally:
+        _kill_helper(pid_file)
+    assert outcome == ((None, "timeout") if one_name else None)
+    assert state == "running", "a group nothing proved to be the lookup's was signalled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
 async def test_a_helper_in_a_session_of_its_own_keeps_running_after_the_lookup(tmp_path, one_name):
     import psutil
 

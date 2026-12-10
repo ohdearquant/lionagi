@@ -407,6 +407,11 @@ async def _read_ending_what_is_left(
     command's own exit is watched beside the read: when it comes first, the rest of the group
     is ended there, which closes the output and lets the read finish with what the command
     wrote. Returns the read's result and whether the group has been ended.
+
+    When the group cannot be ended, because nothing proves its members are still this
+    lookup's or the signal fails, the read keeps waiting for the output's end under the
+    lookup's timeout, as it did before the exit was watched: a value whose end was never
+    read is not known to be whole, and a helper that exits on its own still closes it.
     """
     reading = asyncio.ensure_future(read())
     exited = asyncio.ensure_future(_await_child_exit(proc))
