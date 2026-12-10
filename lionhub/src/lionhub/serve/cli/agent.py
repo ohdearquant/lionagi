@@ -8,7 +8,6 @@ import argparse
 import dataclasses
 import functools
 import json
-import math
 import os
 import re
 import sys
@@ -50,6 +49,7 @@ from lionagi.ln.concurrency import (
 from lionagi.protocols.generic.log import DataLoggerConfig
 from lionagi.protocols.messages import ActionRequest, AssistantResponse
 from lionagi.service._api_telemetry import collect_api_turn
+from lionagi.service._output_limit import _anthropic_output_settings
 from lionagi.service.imodel import _endpoint_routing_enabled
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
 from lionhub.orchestration import _profile_mcp
@@ -327,14 +327,6 @@ _API_LNDL_CALLS_GUIDANCE = (
 # price-tier boundary, none for a model priced flat) or "none". Unset reads as "auto".
 _API_INPUT_CAP_WORDS = ("auto", "none")
 _API_DEFAULT_INPUT_CAP = "auto"
-_API_POLICY_KEYS = (
-    "tool_result_max_chars",
-    "context_fold_at",
-    "context_fold_target",
-    "context_fold_tail_margin",
-    "prompt_caching",
-    "max_output_tokens",
-)
 # How many times one turn (the task, or one queued message) folds and continues after the
 # input cap refused a request.
 _API_FOLD_RESUMES = 2
@@ -390,8 +382,7 @@ _API_INSTALLED_OUTPUT_KEY = "api_installed_output"
 
 def _api_default_output_limit(kwargs: dict) -> int:
     """The output limit an Anthropic leg sends when neither its model nor its profile names one."""
-    output_config = kwargs.get("output_config")
-    effort = output_config.get("effort") if isinstance(output_config, dict) else None
+    _, effort = _anthropic_output_settings(kwargs)
     if effort in _API_HIGH_EFFORTS:
         return _API_HIGH_EFFORT_MAX_OUTPUT_TOKENS
     return _API_MAX_OUTPUT_TOKENS
@@ -526,10 +517,12 @@ def _profile_api_launch(profile) -> dict | None:
     the write set on a host without sandbox-exec, is refused here before a run exists.
     Additional controls remain in the profile's extra mapping.
     """
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
+
     extra = (getattr(profile, "extra", None) or {}) if profile is not None else {}
     name = getattr(profile, "name", "<unknown>")
     if "api_tools" not in extra:
-        for key in ("api_loop", "max_input_tokens", "api_network", *_API_POLICY_KEYS):
+        for key in ("api_loop", "max_input_tokens", "api_network", *API_LAUNCH_SETTINGS):
             if key in extra:
                 raise ConfigurationError(
                     f"agent profile {name!r} sets {key} but no api_tools; it applies only "
@@ -589,46 +582,21 @@ def _profile_api_launch(profile) -> dict | None:
 
 def _api_requested_settings(values: dict, *, label: str, stored: bool = False) -> dict:
     """Validate requested settings, preserving unset values separately from defaults."""
-    from lionhub.agent.context_fold import _FOLD_AT, _FOLD_TARGET, _TAIL_MARGIN
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, _fold_settings
 
-    settings = {key: values.get(key) for key in _API_POLICY_KEYS}
-    for key, value in settings.items():
-        if key not in values or (stored and value is None):
-            continue
-        if key == "tool_result_max_chars":
-            valid = isinstance(value, int) and not isinstance(value, bool) and value >= 1024
-        elif key == "max_output_tokens":
-            valid = isinstance(value, int) and not isinstance(value, bool) and value >= 1
-        elif key == "prompt_caching":
-            valid = isinstance(value, bool)
-        elif key == "context_fold_tail_margin":
-            # 0 is a value here: it turns the end-of-turn skip before a fold off.
-            valid = (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and 0 <= value < 1
-                and math.isfinite(value)
-            )
-        else:
-            valid = (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and 0 < value <= 1
-                and math.isfinite(value)
-            )
-        if not valid:
+    settings = {key: values.get(key) for key in API_LAUNCH_SETTINGS}
+    for key, rule in API_LAUNCH_SETTINGS.items():
+        value = settings[key]
+        if key in values and not (stored and value is None) and not rule.accepts(value):
             raise ConfigurationError(f"{label} sets invalid {key}: {value!r}")
-    fold_at = settings["context_fold_at"]
-    target = settings["context_fold_target"]
-    fold_at = _FOLD_AT if fold_at is None else fold_at
-    target = _FOLD_TARGET if target is None else target
+    effective = _fold_settings(settings)
+    target, fold_at = effective["target"], effective["fold_at"]
     if not 0 < target < fold_at <= 1:
         raise ConfigurationError(
             f"{label} needs 0 < context_fold_target < context_fold_at <= 1; "
             f"the effective pair is {target!r}, {fold_at!r}."
         )
-    margin = settings["context_fold_tail_margin"]
-    margin = _TAIL_MARGIN if margin is None else margin
+    margin = effective["tail_margin"]
     if not margin < fold_at:
         raise ConfigurationError(
             f"{label} needs 0 <= context_fold_tail_margin < context_fold_at; "
@@ -835,17 +803,7 @@ def _first_input_cap_refusal(branch) -> Exception | None:
     return None
 
 
-def _install_api_input_cap(
-    branch,
-    policy: object,
-    *,
-    tool_result_max_chars: int | None = None,
-    context_fold_at: float | None = None,
-    context_fold_target: float | None = None,
-    context_fold_tail_margin: float | None = None,
-    prompt_caching: bool | None = None,
-    max_output_tokens: int | None = None,
-):
+def _install_api_input_cap(branch, policy: object, **requested):
     """Put the leg's input cap on its models and fold its context under it.
 
     An Anthropic model is given *max_output_tokens* when the profile names it; otherwise a
@@ -859,26 +817,16 @@ def _install_api_input_cap(
     Returns the branch's ContextFold, or None when the leg runs without a cap.
     """
     from lionagi.ln import copy
-    from lionhub.agent.context_fold import (
-        _FOLD_AT,
-        _FOLD_TARGET,
-        _TAIL_MARGIN,
-        install_context_fold,
-    )
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, _fold_settings
+    from lionhub.agent.context_fold import install_context_fold
 
-    # Profile nulls have already been refused. Here None is an unset requested value.
-    _api_requested_settings(
-        {
-            "tool_result_max_chars": tool_result_max_chars,
-            "context_fold_at": context_fold_at,
-            "context_fold_target": context_fold_target,
-            "context_fold_tail_margin": context_fold_tail_margin,
-            "prompt_caching": prompt_caching,
-            "max_output_tokens": max_output_tokens,
-        },
-        label="API launch policy",
-        stored=True,
-    )
+    for key in requested:
+        if key not in API_LAUNCH_SETTINGS:
+            raise TypeError(f"_install_api_input_cap() got an unexpected keyword argument {key!r}")
+    settings = _api_requested_settings(requested, label="API launch policy", stored=True)
+    max_output_tokens = settings["max_output_tokens"]
+    tool_result_max_chars = settings["tool_result_max_chars"]
+    prompt_caching = settings["prompt_caching"]
     if max_output_tokens is not None:
         for api_model in _api_models(branch):
             provider = getattr(api_model.endpoint.config, "provider", None)
@@ -887,16 +835,11 @@ def _install_api_input_cap(
                     f"max_output_tokens sets an Anthropic model's output limit; this leg's "
                     f"model {api_model.model_name!r} runs on {provider!r}."
                 )
-    fold_at = _FOLD_AT if context_fold_at is None else context_fold_at
-    target = _FOLD_TARGET if context_fold_target is None else context_fold_target
-    tail_margin = _TAIL_MARGIN if context_fold_tail_margin is None else context_fold_tail_margin
     cap, source = _resolve_api_input_cap(policy, branch.chat_model)
     # Check an existing fold before changing models. A rejected pair must leave its
     # model policy and pending pre/post-call state intact.
     fold = (
-        install_context_fold(
-            branch, cap=cap, fold_at=fold_at, target=target, tail_margin=tail_margin, log=hint
-        )
+        install_context_fold(branch, cap=cap, log=hint, **_fold_settings(settings))
         if cap is not None
         else None
     )
@@ -975,6 +918,12 @@ def _install_api_input_cap(
                     if k != "max_tokens"
                 }
             selected.endpoint.config.timeout = new_timeout
+        if getattr(config, "provider", None) == "anthropic":
+            limit, effort = _anthropic_output_settings(selected.endpoint.config.kwargs or {})
+            if limit is not None:
+                hint(
+                    f"[api] output limit ({role}) {limit:,} tokens, effort {effort or 'unspecified'}"
+                )
         models[id(api_model)] = selected
     if installed:
         branch.metadata[_API_INSTALLED_OUTPUT_KEY] = installed
@@ -1126,7 +1075,7 @@ async def _run_api_turn(
         raise refusal
     if failed is not None:
         details: dict[str, Any] = {"continued": round_resumes}
-        refused = _first_refusal(_pass_responses(branch, before))
+        refused = _first_refusal(_new_assistant_replies(branch, before)[-2:])
         if refused is not None:
             details["stop_reason"] = refused[0]
             details.update(_refusal_details(refused[1]))
@@ -1159,7 +1108,7 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
     """
     from lionagi.operations.types import UnparsedResponse
 
-    window = _pass_responses(branch, before)
+    window = _new_assistant_replies(branch, before)[-2:]
     refused = _first_refusal(window)
     if refused is not None:
         marker, response = refused
@@ -1172,11 +1121,16 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
             _API_REFUSED_RESUME_PROMPT,
             f"the provider refused the response (stop reason: {marker})",
         )
-    if any(_stopped_at_output_limit_with_nothing(response) for response in window):
-        return (
-            _API_CAPPED_RESUME_PROMPT,
-            "a response stopped at its output token limit with no text and no tool call",
-        )
+    for reply in window:
+        if _stopped_at_output_limit_with_nothing(reply.model_response):
+            settings = reply.metadata.get("output_settings")
+            detail = ""
+            if settings:
+                detail = f" (max_tokens {settings['max_tokens']}, effort {settings['effort'] or 'unspecified'})"
+            return (
+                _API_CAPPED_RESUME_PROMPT,
+                f"a response stopped at its output token limit{detail} with no text and no tool call",
+            )
     last_round = rounds[-2] if len(rounds) > 1 else None
     if isinstance(last_round, UnparsedResponse):
         if last_round.validation_error is not None:
@@ -1188,7 +1142,7 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
             from lionagi.service._output_limit import read_output_limit_stop
 
             reason = "no JSON object could be read from it"
-            if len(window) > 1 and read_output_limit_stop(window[-2])[0]:
+            if len(window) > 1 and read_output_limit_stop(window[-2].model_response)[0]:
                 reason = "the response stopped at its output token limit, so its text is incomplete"
         return _API_UNPARSED_RESUME_PROMPT.format(reason=reason), f"a reply did not parse: {reason}"
     # An answer turn whose reply had no text, cut off or not, ends ReAct with that empty text.
@@ -1266,17 +1220,10 @@ def _newest_input_incomplete(branch: Branch, started_at: float) -> str | None:
     return newest
 
 
-def _pass_responses(branch, before: set) -> list:
-    """The raw provider responses a pass ended on: the last two it added, the round that ended
-    the loop and the answer turn after it. ``before`` holds the ids of the branch's messages
-    before the pass."""
-    return [m.model_response for m in _new_assistant_replies(branch, before)[-2:]]
-
-
-def _first_refusal(responses: list) -> tuple[str, Any] | None:
-    """The refusal marker and the raw response of the first refused response in ``responses``,
-    or None when none was refused."""
-    for response in responses:
+def _first_refusal(replies: list[AssistantResponse]) -> tuple[str, Any] | None:
+    """The stop marker and raw response for the first refused reply in the pass window."""
+    for reply in replies:
+        response = reply.model_response
         marker = _provider_refusal(response)
         if marker is not None:
             return marker, response
@@ -2975,6 +2922,8 @@ async def _run_agent(
     maps ``file``, ``text`` and ``max_continuations`` to the values the caller gave, None for
     one not given; each given value wins over the profile's (ADR-0108 Amendment 3).
     """
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
+
     async with AsyncExitStack() as _worker_spawn_bindings:
         # The run's deadline is counted from here, so the setup below is spent from it.
         _entered_at = time.monotonic()
@@ -3157,7 +3106,7 @@ async def _run_agent(
         # it runs before any run is allocated.
         profile_api_extra = getattr(profile, "extra", None) or {}
         if "api_tools" not in profile_api_extra or any(
-            key in profile_api_extra for key in _API_POLICY_KEYS
+            key in profile_api_extra for key in API_LAUNCH_SETTINGS
         ):
             _profile_api_launch(profile)
 
@@ -3908,10 +3857,10 @@ async def _run_agent(
         api_launch = None
         stored_api_launch = branch.metadata.get(_API_LAUNCH_KEY)
         if getattr(branch.chat_model, "is_cli", False) and (
-            any(key in profile_api_extra for key in _API_POLICY_KEYS)
+            any(key in profile_api_extra for key in API_LAUNCH_SETTINGS)
             or (
                 isinstance(stored_api_launch, dict)
-                and any(stored_api_launch.get(key) is not None for key in _API_POLICY_KEYS)
+                and any(stored_api_launch.get(key) is not None for key in API_LAUNCH_SETTINGS)
             )
         ):
             raise ConfigurationError(
@@ -3931,11 +3880,11 @@ async def _run_agent(
             if declared is not None:
                 api_launch["max_extensions"] = declared["max_extensions"]
                 api_launch["max_input_tokens"] = declared["max_input_tokens"]
-                for key in _API_POLICY_KEYS:
+                for key in API_LAUNCH_SETTINGS:
                     api_launch[key] = declared[key]
                 branch.metadata[_API_LAUNCH_KEY]["max_input_tokens"] = declared["max_input_tokens"]
             branch.metadata[_API_LAUNCH_KEY].update(
-                {key: api_launch[key] for key in _API_POLICY_KEYS}
+                {key: api_launch[key] for key in API_LAUNCH_SETTINGS}
             )
             if is_resumed_branch and images:
                 raise ConfigurationError("--image is not supported for an API model yet.")
@@ -4434,7 +4383,7 @@ async def _run_agent(
         _api_turn = None
         _api_fold = None
         if api_launch is not None:
-            from lionhub.providers.anthropic.accounts._pricing import estimate_response_cost
+            from lionhub.providers._usage_pricing import _estimate_api_usage_cost
 
             _api_turn_index = 0
 
@@ -4443,7 +4392,7 @@ async def _run_agent(
                 _api_turn_index += 1
                 try:
                     with collect_api_turn(
-                        _api_usage, _api_turn_index, estimate_cost=estimate_response_cost
+                        _api_usage, _api_turn_index, estimate_cost=_estimate_api_usage_cost
                     ):
                         return await _run_api_turn(
                             branch,
@@ -4478,7 +4427,7 @@ async def _run_agent(
                 _api_fold = _install_api_input_cap(
                     branch,
                     api_launch["max_input_tokens"],
-                    **{key: api_launch[key] for key in _API_POLICY_KEYS},
+                    **{key: api_launch[key] for key in API_LAUNCH_SETTINGS},
                 )
                 run_manifest.update(
                     {
@@ -4486,9 +4435,9 @@ async def _run_agent(
                         "tool_result_max_chars": branch.chat_model.tool_result_max_chars,
                         "context_fold": (
                             {
-                                "fold_at": _api_fold.fold_at,
-                                "target": _api_fold.target,
-                                "tail_margin": _api_fold.tail_margin,
+                                rule.fold_field: getattr(_api_fold, rule.fold_field)
+                                for rule in API_LAUNCH_SETTINGS.values()
+                                if rule.fold_field is not None
                             }
                             if _api_fold is not None
                             else None
