@@ -710,6 +710,7 @@
     },
     "attention": {
       "incomplete": "Dữ liệu về các mục cần chú ý chưa đầy đủ.",
+      "daemonTooOld": "Daemon này cũ hơn 1.2.0 và không báo các mục cần chú ý. Hãy nâng cấp daemon để xem chúng.",
       "title": "cần chú ý",
       "viewAll": "xem tất cả →",
       "open": "mở →",

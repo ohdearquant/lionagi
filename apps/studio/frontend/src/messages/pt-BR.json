@@ -721,6 +721,7 @@
     },
     "attention": {
       "incomplete": "Os dados dos itens que precisam de atenção estão incompletos.",
+      "daemonTooOld": "Este daemon é anterior à versão 1.2.0 e não informa os itens que precisam de atenção. Atualize o daemon para vê-los.",
       "title": "Precisa de atenção",
       "viewAll": "Ver todos →",
       "open": "Abrir →",
