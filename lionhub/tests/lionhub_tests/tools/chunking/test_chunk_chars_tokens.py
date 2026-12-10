@@ -1,4 +1,4 @@
-# tests/libs/test_chunk_chars_tokens.py
+# lionhub/tests/lionhub_tests/tools/chunking/test_chunk_chars_tokens.py
 import importlib
 
 import pytest
