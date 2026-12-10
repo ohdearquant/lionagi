@@ -83,6 +83,23 @@ async def test_a_platform_binary_left_by_a_hook_is_ended_at_its_timeout(tmp_path
         _kill(pid_file)
 
 
+async def test_a_hook_cancelled_while_it_runs_has_its_group_ended(tmp_path: Path) -> None:
+    pid_file = tmp_path / "descendant.pid"
+    argv = _hook_leaving([sys.executable, "-c", "import time; time.sleep(120)"], pid_file)
+    task = asyncio.ensure_future(_run_hook_process(argv, None, str(tmp_path), b"{}", 60.0))
+    try:
+        for _ in range(500):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await _gone_within(int(pid_file.read_text()), 2.0)
+    finally:
+        _kill(pid_file)
+
+
 async def test_a_hook_timeout_signals_no_group_whose_number_now_names_another_spawn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -639,6 +639,11 @@ async def _run_hook_process(
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(proc.wait(), timeout=_TERMINATE_GRACE)
             raise _HookTimeoutError(f"hook timed out after {timeout}s: {argv[0]!r}") from err
+        except BaseException:
+            # A cancellation while the hook runs ends its group as a timeout does, so neither
+            # the hook nor what it started outlives the call.
+            await _end_spawned_group(proc, leader_created, group_marker)
+            raise
     finally:
         _close_group_launch(proc)
 
