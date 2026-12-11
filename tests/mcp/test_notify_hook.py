@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -1169,13 +1170,34 @@ def test_a_delivery_that_outlives_the_timeout_is_recorded_not_left_unknown(job, 
 
 
 def _alive(pid: int) -> bool:
+    """Running, as opposed to exited. A zombie still answers ``kill(pid, 0)`` but has exited.
+
+    A process whose status cannot be read counts as alive, so the descendant check below
+    can only fail on an unreadable process, never pass on one.
+    """
+    import psutil
+
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
         return False
-    except PermissionError:
+    except psutil.AccessDenied:
         return True
-    return True
+
+
+def test_alive_reads_an_exited_unreaped_child_as_gone():
+    assert _alive(os.getpid())
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    try:
+        deadline = time.monotonic() + 10.0
+        while _alive(child.pid) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # Not reaped yet, so signal 0 still reaches the pid; _alive reads it as exited.
+        os.kill(child.pid, 0)
+        assert not _alive(child.pid)
+    finally:
+        child.wait()
+    assert not _alive(child.pid)
 
 
 @pytest.mark.timeout(60)
