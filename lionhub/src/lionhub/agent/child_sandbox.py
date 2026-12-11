@@ -44,6 +44,7 @@ __all__ = (
     "ChildSandboxPolicy",
     "admit_claude_read_roots",
     "agy_keychain_allowed",
+    "bind_resumed_profile",
     "check_claude_cli_floor",
     "check_sandbox_backend",
     "claude_settings_argument",
@@ -1434,6 +1435,38 @@ def policy_from_dict(data: dict) -> ChildSandboxPolicy:
         deny_edit=tuple(_path_list("deny_edit", data.get("deny_edit", []))),
         profile=profile,
     )
+
+
+def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
+    """Hold each resumed model's stored policy to the profile the resume is launched for.
+
+    A resumed branch brings its policy back from the run's own files, so the profile name in
+    it does not choose the ``allow_read`` exemption ``effective_policy`` applies: only
+    ``profile``, the agent profile the resume names, can. A stored policy naming another
+    profile, or naming one when the resume names none, keeps its own lists and loses the name,
+    so the resume runs without that exemption, and a warning names the flag that keeps it.
+    A model without a stored policy is left as it is.
+
+    Raises:
+        ConfigurationError: a stored policy is malformed.
+    """
+    for model in models:
+        kwargs = model.endpoint.config.kwargs
+        data = kwargs.get("child_sandbox")
+        if data is None:
+            continue
+        stored = policy_from_dict(data)
+        if stored.profile is None or stored.profile == profile:
+            continue
+        logger.warning(
+            "child_sandbox: this branch was launched under agent profile %r and is resumed "
+            "under %s, so it runs without that profile's read exemption; resume it with "
+            "-a %s to keep the exemption",
+            stored.profile,
+            "no profile" if profile is None else repr(profile),
+            stored.profile,
+        )
+        kwargs["child_sandbox"] = dataclasses.replace(stored, profile=None).to_dict()
 
 
 def effective_policy(stored: ChildSandboxPolicy) -> ChildSandboxPolicy:
