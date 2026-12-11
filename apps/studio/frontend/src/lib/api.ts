@@ -1003,6 +1003,9 @@ export interface RunListParams {
   search?: string;
   /** "recent" (default) or "cost" — highest reported spend first, server-side. */
   sort?: RunSort;
+  /** The previous page's next_cursor; replaces page on the "active" list in its
+   * default order. */
+  cursor?: string;
 }
 
 export interface RunListResponse {
@@ -1017,6 +1020,10 @@ export interface RunListResponse {
    * than that filter reads "active" as a stored status and answers an empty
    * page, so only this flag says the page is the in-flight set. */
   active_only?: boolean;
+  /** Continues the "active" list after this page's last run; null on its last
+   * page and on every other list. Older servers omit it and page that list by
+   * page number. */
+  next_cursor?: string | null;
 }
 
 export async function listRuns(params?: RunListParams): Promise<RunListResponse> {
@@ -1031,6 +1038,7 @@ export async function listRuns(params?: RunListParams): Promise<RunListResponse>
   }
   if (params?.search) query.set("search", params.search);
   if (params?.sort) query.set("sort", params.sort);
+  if (params?.cursor) query.set("cursor", params.cursor);
   for (const value of params?.status ?? []) query.append("status", value);
   for (const value of params?.kind ?? []) query.append("kind", value);
   const suffix = query.toString() ? `?${query.toString()}` : "";

@@ -218,6 +218,32 @@ describe("useFleet — active reads", () => {
     expect(latest?.orgUnits.map((u) => u.id).sort()).toEqual(["inv-1", "inv-2"]);
   });
 
+  it("follows the server's cursor on the active run list when it gives one", async () => {
+    vi.mocked(listInvocations).mockImplementation(async (params?: InvocationListParams) =>
+      invocationsPage([], params?.status === "active"),
+    );
+    vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) => {
+      if (!params?.status?.includes("active")) return runsPage([], false, false);
+      return params.cursor === undefined
+        ? { ...runsPage([run("live-1", "running")], true, true), next_cursor: "after-live-1" }
+        : { ...runsPage([run("live-2", "running")], false, true), next_cursor: null };
+    });
+
+    await mount();
+
+    expect(listRuns).toHaveBeenCalledWith(
+      expect.objectContaining({ per_page: 200, status: ["active"], cursor: "after-live-1" }),
+    );
+    const byPage = vi
+      .mocked(listRuns)
+      .mock.calls.filter(([p]) => p?.status?.includes("active") && p.page !== undefined);
+    expect(byPage).toEqual([]);
+    expect(latest?.orgUnits.flatMap((u) => u.agents.map((a) => a.id))).toEqual([
+      "live-1",
+      "live-2",
+    ]);
+  });
+
   it("stops following active pages at the bound when the server never ends them", async () => {
     vi.mocked(listInvocations).mockImplementation(async () => invocationsPage([], true));
     vi.mocked(listRuns).mockImplementation(async (params?: RunListParams) => {

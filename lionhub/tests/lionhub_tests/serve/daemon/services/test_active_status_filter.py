@@ -21,6 +21,7 @@ pytest.importorskip("fastapi", reason="studio extra not installed")
 import lionhub.orchestration.scheduler.liveness as liveness_mod  # noqa: E402
 from lionhub.serve.daemon.services import invocations as invocations_svc  # noqa: E402
 from lionhub.serve.daemon.services import runs as runs_svc  # noqa: E402
+from lionhub.serve.daemon.services import sessions as sessions_svc  # noqa: E402
 from lionhub.state import db as db_module  # noqa: E402
 from lionhub.state.db import (  # noqa: E402
     ACTIVE_INVOCATION_STATUSES,
@@ -80,6 +81,9 @@ async def store(tmp_path, monkeypatch):
                     "status": run_status,
                     "name": run_id,
                     "updated_at": stamp,
+                    # Creation runs the other way from the last update, so a page
+                    # ordered by one cannot pass for a page ordered by the other.
+                    "created_at": newest - (FINISHED_ROWS + ACTIVE_ROWS) + i,
                 }
             )
             await db.execute(
@@ -120,6 +124,7 @@ async def test_unfiltered_run_page_is_all_finished(store):
     assert len(body["runs"]) == PAGE
     assert not {row["id"] for row in body["runs"]} & active_runs
     assert body["active_only"] is False
+    assert body["next_cursor"] is None
 
 
 async def test_active_run_filter_reaches_every_active_run(store):
@@ -281,6 +286,19 @@ async def test_active_invocation_cursor_refuses_a_list_it_does_not_continue(
         await _active_route(cursor=cursor, **overrides)
 
 
+def _cursor(filters: str, anchor: str, position: str, row_id: str) -> str:
+    """A hand-written cursor payload, for anchors the server never writes."""
+    raw = f'{{"filters":{filters},"id":"{row_id}","{anchor}":{position},"v":1}}'
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+_INVOCATION_FILTERS = '[null,null,"active"]'
+# A position past the float range, one JSON reads as infinity, and NaN: none
+# is a time a row can hold.
+_NON_FINITE = ["1" + "0" * 400, "1e999", "NaN"]
+_NON_FINITE_IDS = ["integer-past-float-range", "overflowing-float", "nan"]
+
+
 @pytest.mark.parametrize(
     "cursor",
     [
@@ -291,8 +309,10 @@ async def test_active_invocation_cursor_refuses_a_list_it_does_not_continue(
         base64.urlsafe_b64encode(
             b'{"filters":[null,null,"active"],"id":"inv-0400","started_at":true,"v":1}'
         ).decode(),
+        *(_cursor(_INVOCATION_FILTERS, "started_at", p, "inv-0400") for p in _NON_FINITE),
     ],
-    ids=["not-base64-json", "empty-object", "no-filters", "no-anchor", "boolean-start"],
+    ids=["not-base64-json", "empty-object", "no-filters", "no-anchor", "boolean-start"]
+    + _NON_FINITE_IDS,
 )
 async def test_active_invocation_cursor_refuses_a_malformed_cursor(store, cursor):
     with pytest.raises(ValidationError, match="Invalid invocation cursor"):
@@ -303,3 +323,135 @@ async def test_invocation_cursor_is_refused_on_the_update_ordered_list(store):
     async with StateDB(readonly=True) as db:
         with pytest.raises(ValueError, match="start-ordered"):
             await db.list_invocations(status="active", before_started_at=1.0, before_id="inv-0001")
+
+
+async def test_a_hand_written_invocation_cursor_is_read_like_the_servers(store):
+    """The control for the malformed cases: their payload shape, with a real
+    anchor, continues the list exactly as the server's own cursor does."""
+    first = await _active_route()
+    last = first["invocations"][-1]
+    by_hand = await _active_route(
+        cursor=_cursor(_INVOCATION_FILTERS, "started_at", repr(last["started_at"]), last["id"])
+    )
+    by_server = await _active_route(cursor=first["next_cursor"])
+    assert [row["id"] for row in by_hand["invocations"]] == [
+        row["id"] for row in by_server["invocations"]
+    ]
+
+
+async def _active_runs(**overrides):
+    args = {"status": ["active"], "per_page": PAGE, "page": 1}
+    args.update(overrides)
+    return await runs_svc.list_runs_route(query=_run_query(**args))
+
+
+async def test_active_run_cursor_reads_every_active_run_newest_created_first(store):
+    active_runs, _ = store
+    first = await _active_runs()
+    assert first["has_next"] is True
+    assert isinstance(first["next_cursor"], str)
+    second = await _active_runs(cursor=first["next_cursor"])
+    assert second["has_next"] is False
+    assert second["next_cursor"] is None
+    rows = first["runs"] + second["runs"]
+    ids = [row["id"] for row in rows]
+    assert len(ids) == len(set(ids))
+    assert set(ids) == active_runs
+    keys = [(row["created_at"], row["id"]) for row in rows]
+    assert keys == sorted(keys, reverse=True)
+
+
+async def test_active_run_cursor_misses_no_run_that_changes_during_the_read(store):
+    """Between two pages a run already read finishes and an unread one is
+    updated. Continuing by page number skips a run; the cursor reads every
+    unread active run once, in order."""
+    active_runs, _ = store
+    first = await _active_runs()
+    read = [row["id"] for row in first["runs"]]
+    # Fixture runs are created one second apart in id order, so newest created
+    # first is descending id order.
+    unread = sorted(active_runs - set(read), reverse=True)
+    finished, touched = read[0], unread[len(unread) // 2]
+    async with StateDB() as db:
+        await db.execute(
+            "UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?",
+            ("completed", time.time() + 10, finished),
+        )
+        await db.execute(
+            "UPDATE sessions SET updated_at = ? WHERE id = ?", (time.time() + 20, touched)
+        )
+
+    by_page = await _active_runs(page=2)
+    by_cursor = await _active_runs(cursor=first["next_cursor"])
+
+    # The control: the finished run left the set ahead of the second page, every
+    # later run moved up one place, and the first unread run fell behind it.
+    assert set(unread) - {row["id"] for row in by_page["runs"]} == {unread[0]}
+    assert [row["id"] for row in by_cursor["runs"]] == unread
+    assert by_cursor["has_next"] is False
+    assert by_cursor["next_cursor"] is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"status": None}, "only the 'active'"),
+        ({"status": ["active", "failed"]}, "only the 'active'"),
+        ({"sort": "cost"}, "only the 'active'"),
+        ({"page": 2}, "not both"),
+        ({"project": "other"}, "Invalid run cursor"),
+        ({"kind": ["play"]}, "Invalid run cursor"),
+        ({"tag": ["x"]}, "Invalid run cursor"),
+    ],
+    ids=[
+        "unfiltered",
+        "with-another-status",
+        "cost-order",
+        "with-page",
+        "other-project",
+        "other-kind",
+        "other-tag",
+    ],
+)
+async def test_active_run_cursor_refuses_a_list_it_does_not_continue(store, overrides, message):
+    cursor = (await _active_runs())["next_cursor"]
+    with pytest.raises(ValidationError, match=message):
+        await _active_runs(cursor=cursor, **overrides)
+
+
+_RUN_FILTERS = '[null,null,false,null,null,null,"active"]'
+
+
+async def test_a_hand_written_run_cursor_is_read_like_the_servers(store):
+    """The control for the malformed cases below; see the invocation one."""
+    first = await _active_runs()
+    last = first["runs"][-1]
+    by_hand = await _active_runs(
+        cursor=_cursor(_RUN_FILTERS, "created_at", repr(last["created_at"]), last["id"])
+    )
+    by_server = await _active_runs(cursor=first["next_cursor"])
+    assert [row["id"] for row in by_hand["runs"]] == [row["id"] for row in by_server["runs"]]
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "not-a-cursor",
+        base64.urlsafe_b64encode(b"[]").decode(),
+        _cursor(_RUN_FILTERS, "created_at", "true", "run-0400"),
+        _cursor(_RUN_FILTERS, "created_at", "1.0", ""),
+        # The invocation list's anchor does not continue the run list.
+        _cursor(_RUN_FILTERS, "started_at", "1.0", "run-0400"),
+        *(_cursor(_RUN_FILTERS, "created_at", p, "run-0400") for p in _NON_FINITE),
+    ],
+    ids=["not-base64-json", "array", "boolean-created", "empty-id", "start-anchor"]
+    + _NON_FINITE_IDS,
+)
+async def test_active_run_cursor_refuses_a_malformed_cursor(store, cursor):
+    with pytest.raises(ValidationError, match="Invalid run cursor"):
+        await _active_runs(cursor=cursor)
+
+
+async def test_a_keyset_position_is_refused_on_the_update_ordered_listing(store):
+    with pytest.raises(ValueError, match="creation-ordered"):
+        await sessions_svc.list_sessions(before=(1.0, "run-0001"))

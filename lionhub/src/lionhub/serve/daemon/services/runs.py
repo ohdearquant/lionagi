@@ -10,8 +10,10 @@ from typing import Annotated, Any
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from lionagi._errors import ValidationError
 from lionagi.libs.path_safety import resolve_workspace_path
 from lionhub.serve.daemon.routes import studio_route
+from lionhub.serve.daemon.services._keyset_cursor import decode_cursor, encode_cursor
 from lionhub.serve.daemon.services._path_safety import public_path
 from lionhub.state.db import ACTIVE_SESSION_STATUSES, ACTIVE_STATUS_FILTER
 
@@ -74,6 +76,27 @@ class _RunListQuery(BaseModel):
         default="recent",
         description="Sort order: 'recent' (default) or 'cost' (highest reported spend first)",
     )
+    cursor: str | None = Field(
+        default=None,
+        description=(
+            "The next_cursor of the previous page of the 'active' list in its default order. "
+            "That list is ordered by creation time, newest first, so a run updated while it is "
+            "read keeps its place."
+        ),
+    )
+
+
+def _run_cursor_filters(query: _RunListQuery) -> list[Any]:
+    """The filters a run cursor is bound to; a page read under others refuses it."""
+    return [
+        query.playbook,
+        query.project,
+        query.project_null,
+        sorted(set(query.tag)) if query.tag else None,
+        query.search,
+        sorted(set(query.kind)) if query.kind else None,
+        ACTIVE_STATUS_FILTER,
+    ]
 
 
 def _normalize_status_filter(status: str | list[str] | None) -> set[str] | None:
@@ -216,10 +239,15 @@ async def list_runs(
     limit: int = _sessions_svc.MAX_SESSION_PAGE,
     offset: int = 0,
     sort: str = "recent",
+    by_created: bool = False,
+    before: tuple[float, str] | None = None,
 ) -> list[dict[str, Any]]:
     """One page of runs. Filters are applied in SQL so the page is selected
     rather than sieved out of a whole-store read; per-row liveness and tag
-    hydration then touch only the rows actually being returned."""
+    hydration then touch only the rows actually being returned.
+
+    ``by_created`` and ``before`` select the creation-ordered keyset page; see
+    :func:`sessions.list_sessions`."""
     from lionhub.serve.daemon.services import run_tags_store as run_tags
 
     where = _sessions_svc.SessionFilter(
@@ -231,7 +259,9 @@ async def list_runs(
         search=search,
         kinds=_normalize_kind_filter(kind),
     )
-    sessions = await _sessions_svc.list_sessions(limit=limit, offset=offset, where=where, sort=sort)
+    sessions = await _sessions_svc.list_sessions(
+        limit=limit, offset=offset, where=where, sort=sort, by_created=by_created, before=before
+    )
     now = time.time()
     out = []
     for s in sessions:
@@ -445,6 +475,21 @@ async def list_runs_route(
     sort = query.sort
     if sort not in _sessions_svc._SESSION_SORTS:
         raise HTTPException(status_code=422, detail="sort must be one of: recent, cost")
+    # The active list in its default order pages on (created_at, id), which never
+    # changes: a run updated or finished during the read cannot push an unread run
+    # past the cursor or onto a page already read.
+    by_created = status == [ACTIVE_STATUS_FILTER] and sort == "recent"
+    before: tuple[float, str] | None = None
+    if query.cursor:
+        if not by_created:
+            raise ValidationError(
+                "A cursor continues only the 'active' run list in its default order"
+            )
+        if page != 1:
+            raise ValidationError("Send a cursor or a page, not both")
+        before = decode_cursor(
+            query.cursor, anchor="created_at", filters=_run_cursor_filters(query), what="run"
+        )
     where = _sessions_svc.SessionFilter(
         playbook=playbook,
         statuses=_normalize_status_filter(status),
@@ -465,9 +510,26 @@ async def list_runs_route(
         limit=per_page,
         offset=(page - 1) * per_page,
         sort=sort,
+        by_created=by_created,
+        before=before,
     )
     total = await _sessions_svc.count_sessions(where)
     envelope = paginate_runs(runs, page=page, per_page=per_page, total=total)
+    if before is not None:
+        # total counts the whole active set, the pages already read included, so
+        # a page continued from a cursor is the last one when it comes back short.
+        envelope["has_next"] = len(runs) == per_page
+    # next_cursor continues the active list after this page's last run.
+    envelope["next_cursor"] = (
+        encode_cursor(
+            anchor="created_at",
+            position=runs[-1]["created_at"],
+            row_id=runs[-1]["id"],
+            filters=_run_cursor_filters(query),
+        )
+        if by_created and envelope["has_next"] and runs
+        else None
+    )
     # Tells a client this server understood the active filter: a server older
     # than it reads 'active' as a stored status and answers an empty page,
     # which must not be shown as "nothing running".
