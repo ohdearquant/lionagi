@@ -3154,6 +3154,15 @@ async def _run_agent(
         # Capture before the new-branch block below reassigns `branch`: the only
         # reliable "reopened existing" vs "minting new" signal once that block runs.
         is_resumed_branch = branch is not None
+        if is_resumed_branch:
+            from lionhub.agent.child_sandbox import bind_resumed_profile
+
+            # The stored sandbox policy came back from the run's own files: the profile this
+            # resume names, not the one recorded there, decides its read exemption.
+            resumed_models = [branch.chat_model]
+            if branch.parse_model is not None and branch.parse_model is not branch.chat_model:
+                resumed_models.append(branch.parse_model)
+            bind_resumed_profile(resumed_models, agent_name or None)
 
         if branch is not None and (
             reason := _subscription_fallback_resume_refusal(branch.metadata)

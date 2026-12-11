@@ -30,6 +30,7 @@ from lionhub.agent.child_sandbox import (
     DEFAULT_DENY_READ,
     PROJECT_CONFIG_NAMES,
     ChildSandboxPolicy,
+    bind_resumed_profile,
     check_claude_cli_floor,
     check_sandbox_backend,
     claude_settings_argument,
@@ -1062,6 +1063,62 @@ def test_a_stored_policy_without_a_profile_gets_no_exemption(monkeypatch):
         lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
     )
     assert "~/.npmrc" in effective_policy(policy_from_dict(old)).deny_read
+
+
+def _resumed_model(policy):
+    from types import SimpleNamespace
+
+    kwargs = {} if policy is None else {"child_sandbox": policy.to_dict()}
+    return SimpleNamespace(endpoint=SimpleNamespace(config=SimpleNamespace(kwargs=kwargs)))
+
+
+def _resumed_policy(model):
+    return policy_from_dict(model.endpoint.config.kwargs["child_sandbox"])
+
+
+@pytest.mark.parametrize("resumed_as", [None, "other"], ids=["no-profile", "other-profile"])
+def test_a_resume_under_another_profile_gets_no_stored_exemption(monkeypatch, caplog, resumed_as):
+    # The stored policy names an exempted profile the resume does not name: only the profile
+    # the resume is launched for may choose the exemption, not the run's own files.
+    stored = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
+    monkeypatch.setattr(
+        child_sandbox,
+        "_global_settings",
+        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
+    )
+    model = _resumed_model(stored)
+
+    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
+        bind_resumed_profile([model], resumed_as)
+
+    resumed = _resumed_policy(model)
+    assert resumed.profile is None
+    assert resumed.deny_read == stored.deny_read
+    assert "~/.npmrc" in effective_policy(resumed).deny_read
+    assert any("-a builder" in record.getMessage() for record in caplog.records)
+
+
+def test_a_resume_under_the_stored_profile_keeps_its_exemption(monkeypatch, caplog):
+    stored = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
+    monkeypatch.setattr(
+        child_sandbox,
+        "_global_settings",
+        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
+    )
+    model = _resumed_model(stored)
+
+    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
+        bind_resumed_profile([model], "builder")
+
+    assert _resumed_policy(model) == stored
+    assert "~/.npmrc" not in effective_policy(_resumed_policy(model)).deny_read
+    assert not caplog.records
+
+
+def test_a_resume_leaves_a_model_without_a_stored_policy_as_it_is():
+    model = _resumed_model(None)
+    bind_resumed_profile([model], None)
+    assert model.endpoint.config.kwargs == {}
 
 
 def test_a_stored_policy_keeps_its_own_extra_denials_and_only_allowed_writes(monkeypatch):
