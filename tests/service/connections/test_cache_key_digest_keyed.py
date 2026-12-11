@@ -9,7 +9,9 @@ import hmac
 import os
 import subprocess
 import sys
+import warnings
 
+import pytest
 from pydantic import SecretStr
 
 from lionagi.service.connections import endpoint as endpoint_mod
@@ -66,6 +68,32 @@ def test_each_process_draws_its_own_key():
     assert [size for size, _ in outputs] == ["32", "32"]
     assert outputs[0][1] != outputs[1][1]
     assert outputs[0][1] != _cache_key_digest("hunter2")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_a_forked_child_draws_its_own_key():
+    parent = _cache_key_digest("hunter2")
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        # Python 3.12 and later warn when a process with threads forks; the child below
+        # runs no thread and exits at once.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(read_fd)
+            os.write(write_fd, _cache_key_digest("hunter2").encode())
+        finally:
+            os._exit(0)
+    os.close(write_fd)
+    try:
+        child = os.read(read_fd, 256).decode()
+    finally:
+        os.close(read_fd)
+        os.waitpid(pid, 0)
+    assert child.startswith("hmac-sha256:")
+    assert child != parent
+    assert _cache_key_digest("hunter2") == parent
 
 
 def test_credential_header_keys_hold_no_secret_text_and_no_plain_hash():
