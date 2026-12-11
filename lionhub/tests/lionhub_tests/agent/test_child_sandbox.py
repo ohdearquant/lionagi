@@ -415,6 +415,25 @@ def test_every_link_in_a_lionagi_home_configuration_chain_is_denied(tmp_path, mo
         assert f"Edit(/{path})" in rules
 
 
+def test_an_extends_entry_with_dot_dot_after_a_link_names_the_links_on_the_path_read(tmp_path):
+    real = tmp_path / "real" / "a"
+    (real / "b").mkdir(parents=True)
+    (real / "final.yaml").write_text("deny_read: []\n", encoding="utf-8")
+    # real/a/policy.yaml -> middle.yaml -> final.yaml
+    (real / "middle.yaml").symlink_to("final.yaml")
+    (real / "policy.yaml").symlink_to("middle.yaml")
+    linked = tmp_path / "linked"
+    linked.symlink_to(real / "b", target_is_directory=True)
+    # Read, '..' is taken where the link leads: real/a/policy.yaml. Spelled out, it would
+    # remove the link and name tmp_path/policy.yaml, which does not exist.
+    entry = f"{linked}/../policy.yaml"
+    rules = claude_settings_for(resolve_child_sandbox(None, _settings(extends=[entry])))[
+        "permissions"
+    ]["deny"]
+    for name in ("policy.yaml", "middle.yaml", "final.yaml"):
+        assert f"Edit(/{real.resolve() / name})" in rules
+
+
 def test_a_link_loop_in_the_lionagi_home_configuration_ends(tmp_path, monkeypatch):
     home = tmp_path / "lionagi-home"
     home.mkdir()

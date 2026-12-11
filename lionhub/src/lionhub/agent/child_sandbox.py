@@ -441,14 +441,26 @@ _MAX_LINK_HOPS = 40
 
 
 def _link_hops(path: str) -> list[str]:
-    """Every link ``path`` passes through, then the path it finally resolves to.
+    """Each link the last component of ``path`` leads through, then the path it resolves to.
 
-    Each hop is named, not only the last, because replacing any link in a chain redirects
-    what the first one loads. Resolution is not strict, so a link whose target is missing
-    still names that target.
+    The walk starts in the real directory holding the last component, so a ``..`` is taken
+    where a preceding link leads, as it is when the file is read, and the last component is
+    named there when it is a link. Each later hop is named, not only the last, because
+    replacing any link in a chain redirects what the first one loads. A link that is a
+    directory component of the path or of a hop is followed but not named. Resolution is not
+    strict, so a link whose target is missing still names that target.
     """
     hops: list[str] = []
-    current = os.path.abspath(os.path.expanduser(path))
+    expanded = os.path.expanduser(path)
+    while len(expanded) > 1 and expanded.endswith(("/", "/.")):
+        expanded = expanded[:-1] if expanded.endswith("/") else expanded[:-2]
+    parent, name = os.path.split(expanded)
+    if name in ("", ".", ".."):
+        current = os.path.realpath(expanded)
+    else:
+        current = os.path.join(os.path.realpath(parent or os.curdir), name)
+    if os.path.islink(current):
+        hops.append(current)
     for _ in range(_MAX_LINK_HOPS):
         if not os.path.islink(current):
             break
