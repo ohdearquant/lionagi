@@ -7,11 +7,6 @@ import inspect
 from collections import OrderedDict
 from typing import Any
 
-# The ``items`` implementations that read a mapping's stored entries. A subclass that
-# keeps one of them is copied through it, so an ``OrderedDict`` keeps its own order;
-# any other is copied through ``dict.items``.
-_STORED_ITEMS = (dict.items, OrderedDict.items)
-
 
 def _structural_copy(value: Any, memo: dict[int, Any] | None = None) -> Any:
     """Copy dicts, lists and tuples, subclasses included, into the exact built-in types.
@@ -31,9 +26,9 @@ def _structural_copy(value: Any, memo: dict[int, Any] | None = None) -> Any:
     if isinstance(value, dict):
         result: Any = {}
         memo[key] = result
-        items = type(value).items
-        if not any(items is stored for stored in _STORED_ITEMS):
-            items = dict.items
+        # ``OrderedDict.items`` reads the entries in the mapping's current order, which
+        # ``move_to_end`` can make differ from the insertion order ``dict.items`` reads.
+        items = OrderedDict.items if isinstance(value, OrderedDict) else dict.items
         for item_key, item_value in items(value):
             result[item_key] = _structural_copy(item_value, memo)
         return result

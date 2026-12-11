@@ -801,6 +801,19 @@ def test_gate_view_copies_what_a_subclass_stores_not_what_its_iteration_claims()
     assert [type(view[name]) for name in original] == [dict, dict, list, tuple]
 
 
+def test_an_ordered_subclass_that_overrides_items_is_copied_in_its_current_order():
+    ordered = _ClaimsSafeOrdered([("a", 1), ("b", 2)])
+    ordered.move_to_end("a")
+    # Read as a plain dict, the mapping still gives its insertion order.
+    assert list(dict.items(ordered)) == [("a", 1), ("b", 2)]
+
+    invocation, view = gate_arguments(Branch()._action_manager, "unknown", {"ordered": ordered})
+
+    assert list(view["ordered"].items()) == [("b", 2), ("a", 1)]
+    assert list(invocation["ordered"].items()) == [("b", 2), ("a", 1)]
+    assert type(invocation["ordered"]) is dict
+
+
 @pytest.mark.asyncio
 async def test_gate_is_shown_the_value_a_subclass_stores_and_the_tool_reads():
     calls, authorized = [], []
