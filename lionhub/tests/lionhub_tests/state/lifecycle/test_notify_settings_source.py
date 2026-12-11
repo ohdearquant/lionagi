@@ -19,11 +19,11 @@ import yaml
 
 from lionagi._errors import ConfigurationError
 from lionagi._settings import (
-    _merge_settings_layers,
-    _settings_layers,
     find_project_settings_file,
     load_project_settings_layer,
     load_settings,
+    merge_settings_layers,
+    settings_layers,
 )
 from lionagi.libs.nested import deep_merge
 from lionhub.serve.cli.doctor import add_doctor_subparser, run_doctor
@@ -178,7 +178,7 @@ def test_in_the_isolated_mode_the_global_file_is_not_read_again_as_the_project_l
     _write(global_file, _notifier(MARKER))
 
     assert find_project_settings_file(work) is None
-    assert [path for path, _layer in _settings_layers(work, include_project=True)] == [global_file]
+    assert [path for path, _layer in settings_layers(work, include_project=True)] == [global_file]
     assert load_settings(work)["notify"]["on_terminal"]["adapter"]["argv"] == [
         MARKER,
         "{run_id}",
@@ -393,11 +393,11 @@ def test_the_read_shows_the_value_the_run_uses_under_each_merge_rule(box, monkey
         str(_settings_file(project)),
     }
     # The shared merge gives what the library's own merge gives for the same layers.
-    layers = _settings_layers(work, include_project=True)
+    layers = settings_layers(work, include_project=True)
     expected: dict = {}
     for _path, layer in copy.deepcopy(layers):
         deep_merge(expected, layer, mutate=True)
-    assert _merge_settings_layers(layers)[0] == expected
+    assert merge_settings_layers(layers)[0] == expected
 
 
 # Verify 8

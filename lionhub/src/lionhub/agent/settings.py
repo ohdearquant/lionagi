@@ -19,7 +19,7 @@ __all__ = (
     "parse_external_hooks",
 )
 
-from lionagi._settings import load_settings
+from lionagi.settings import load_settings
 
 from .spec import AgentSpec
 

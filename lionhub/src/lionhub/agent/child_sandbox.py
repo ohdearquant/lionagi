@@ -220,7 +220,7 @@ _warned_project_files: set[str] = set()
 
 def _settings_file() -> Path:
     """The user settings file lionagi reads, for a message that names it."""
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     return user_settings_path(check=False)
 
@@ -516,7 +516,7 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
             named relative to the working directory.
     """
     from lionagi._paths import checked_lionagi_home
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     home = str(checked_lionagi_home("the configuration later runs load"))
     paths: list[str] = []
@@ -1092,7 +1092,7 @@ def _global_settings() -> dict:
 
     A global file that cannot be read or parsed refuses the launch.
     """
-    from lionagi._settings import load_settings
+    from lionagi.settings import load_settings
 
     try:
         return load_settings(include_project=False)
@@ -1111,7 +1111,7 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
     report; this check never raises.
     """
     from lionagi._lionagi_dir_trust import UntrustedLionagiDirError
-    from lionagi._settings import find_project_settings_file, load_project_settings_layer
+    from lionagi.settings import find_project_settings_file, load_project_settings_layer
 
     try:
         path = find_project_settings_file(project_dir)
