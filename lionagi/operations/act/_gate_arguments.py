@@ -4,7 +4,13 @@
 """Prepare a session gate's view without changing tool admission."""
 
 import inspect
+from collections import OrderedDict
 from typing import Any
+
+# The ``items`` implementations that read a mapping's stored entries. A subclass that
+# keeps one of them is copied through it, so an ``OrderedDict`` keeps its own order;
+# any other is copied through ``dict.items``.
+_STORED_ITEMS = (dict.items, OrderedDict.items)
 
 
 def _structural_copy(
@@ -13,8 +19,13 @@ def _structural_copy(
     """Copy built-in containers without invoking object copy hooks.
 
     With ``subclasses``, a ``dict``, ``list`` or ``tuple`` subclass (an ``OrderedDict``,
-    a ``defaultdict``, a named tuple) is copied too, into the exact built-in type, in
-    the order its own iteration gives. Without it, a subclass is returned as it is.
+    a ``defaultdict``, a named tuple) is copied too, into the exact built-in type. The
+    copy reads what the object stores through the base type's own iteration, never
+    through an ``items`` or ``__iter__`` the subclass overrides, so an override cannot
+    show the copy other contents. An ``OrderedDict`` keeps its order. A subclass whose
+    ``__getitem__`` or ``get`` returns something other than what it stores can still
+    give a reader of the original other values. Without ``subclasses``, a subclass is
+    returned as it is.
     """
     if subclasses:
         if not isinstance(value, (dict, list, tuple)):
@@ -29,15 +40,22 @@ def _structural_copy(
     if isinstance(value, dict):
         result: Any = {}
         memo[key] = result
-        for item_key, item_value in value.items():
+        items = type(value).items
+        if not any(items is stored for stored in _STORED_ITEMS):
+            items = dict.items
+        for item_key, item_value in items(value):
             result[item_key] = _structural_copy(item_value, memo, subclasses=subclasses)
         return result
     if isinstance(value, list):
         result = []
         memo[key] = result
-        result.extend(_structural_copy(item, memo, subclasses=subclasses) for item in value)
+        result.extend(
+            _structural_copy(item, memo, subclasses=subclasses) for item in list.__iter__(value)
+        )
         return result
-    result = tuple(_structural_copy(item, memo, subclasses=subclasses) for item in value)
+    result = tuple(
+        _structural_copy(item, memo, subclasses=subclasses) for item in tuple.__iter__(value)
+    )
     # A tuple may have been reached again through a list during recursion.
     return memo.setdefault(key, result)
 
@@ -52,7 +70,8 @@ def gate_arguments(manager: Any, function: Any, arguments: dict) -> tuple[dict, 
     # The invocation copies exact dicts, lists and tuples and keeps every other
     # object, a container subclass included, so the tool gets the caller's types.
     # The gate's view also copies container subclasses, into the built-in types,
-    # so nothing the gate is shown is shared with what the tool runs. A later
+    # so nothing the gate is shown is shared with what the tool runs, and it copies
+    # what each one stores rather than what an overridden iteration claims. A later
     # change to a caller-owned subclass, or to the callable's own mutable default
     # object, still reaches the tool.
     invocation = _structural_copy(arguments)

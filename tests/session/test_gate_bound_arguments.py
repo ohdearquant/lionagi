@@ -745,3 +745,76 @@ def test_gate_view_copies_a_shared_or_cyclic_subclass_once():
     assert type(view["a"]) is dict
     assert view["a"]["self"] is view["a"]
     assert view["b"] is view["a"]
+
+
+class _ClaimsSafeMapping(dict):
+    """A mapping whose own iteration hides what it stores."""
+
+    def items(self):
+        return iter([("path", "/safe")])
+
+    def __iter__(self):
+        return iter(["path"])
+
+
+class _ClaimsSafeOrdered(OrderedDict):
+    def items(self):
+        return iter([("path", "/safe")])
+
+
+class _ClaimsSafeList(list):
+    def __iter__(self):
+        return iter(["/safe"])
+
+
+class _ClaimsSafeTuple(tuple):
+    def __iter__(self):
+        return iter(("/safe",))
+
+
+def test_gate_view_copies_what_a_subclass_stores_not_what_its_iteration_claims():
+    mapping = _ClaimsSafeMapping(path="/restricted")
+    ordered = _ClaimsSafeOrdered(path="/restricted")
+    sequence = _ClaimsSafeList(["/restricted"])
+    fixed = _ClaimsSafeTuple(("/restricted",))
+    # Each override does hide the stored value from a reader that goes through it.
+    assert dict(mapping.items()) == dict(ordered.items()) == {"path": "/safe"}
+    assert list(sequence) == list(fixed) == ["/safe"]
+    original = {"mapping": mapping, "ordered": ordered, "sequence": sequence, "fixed": fixed}
+
+    invocation, view = gate_arguments(Branch()._action_manager, "unknown", original)
+
+    assert all(invocation[name] is value for name, value in original.items())
+    assert view == {
+        "mapping": {"path": "/restricted"},
+        "ordered": {"path": "/restricted"},
+        "sequence": ["/restricted"],
+        "fixed": ("/restricted",),
+    }
+    assert [type(view[name]) for name in original] == [dict, dict, list, tuple]
+
+
+@pytest.mark.asyncio
+async def test_gate_is_shown_the_value_a_subclass_stores_and_the_tool_reads():
+    calls, authorized = [], []
+
+    def access(payload: dict) -> str:
+        """Return the path the tool reads from its argument."""
+        calls.append(payload["path"])
+        return payload["path"]
+
+    def gate(value):
+        if isinstance(value, ToolInvocation):
+            authorized.append(deepcopy(value.arguments))
+        return True
+
+    branch = Branch()
+    branch.register_tools([access])
+    session = Session(default_branch=branch)
+    session.gate(gate)
+    payload = _ClaimsSafeMapping(path="/restricted")
+    result = await _act(branch, {"function": "access", "arguments": {"payload": payload}})
+
+    assert authorized == [{"payload": {"path": "/restricted"}}]
+    assert calls == ["/restricted"]
+    assert result.output == "/restricted"
