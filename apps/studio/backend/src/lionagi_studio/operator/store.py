@@ -12,9 +12,12 @@ retention contract enforced on the write path -- see
 ``MAX_FRAME_PAYLOAD_BYTES``, ``MAX_FRAMES_PER_TURN`` and
 ``MAX_TURN_PAYLOAD_BYTES``. Nothing is ever dropped silently: an oversized
 payload is stored truncated and says so, and frames refused past a turn's
-budget are counted into a single ``truncation`` summary frame naming what
-was elided and how much. Terminal ``done`` frames are exempt so a turn can
-always be closed.
+budget are counted, never stored. The first refusal stores a ``truncation``
+frame with ``final: false`` naming the limit reached; later refusals update
+running counts on the turn without rewriting any stored frame, and the turn's
+end writes a second ``truncation`` frame with ``final: true`` carrying the
+totals immediately before ``done``. Terminal ``done`` frames are exempt so a
+turn can always be closed.
 """
 
 from __future__ import annotations
@@ -102,6 +105,10 @@ CREATE TABLE IF NOT EXISTS studio_operator_turns (
   -- Effort is per-turn (unlike provider/model, it never invalidates a
   -- resumed provider session), so it lives on the turn, not the conversation.
   effort              TEXT,
+  -- Running counts of the frames refused past this turn's retention budget.
+  -- Kept on the turn so stored frames stay immutable; finish_turn writes the
+  -- totals as a new truncation frame with final=true immediately before done.
+  truncation_json     TEXT,
   error_code          TEXT,
   created_at          REAL NOT NULL,
   started_at          REAL,
@@ -313,7 +320,7 @@ class OperatorStore:
                 await self._add_missing_columns(
                     db,
                     "studio_operator_turns",
-                    {"effort": "TEXT"},
+                    {"effort": "TEXT", "truncation_json": "TEXT"},
                 )
                 # Operator store schema 2 adds the decision principal columns.
                 # A pre-existing proposal table gains them as NULL, which is
@@ -1681,19 +1688,27 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
         reason: str,
         now: float,
     ) -> dict[str, Any] | None:
-        """Fold one refused frame into the turn's single truncation summary frame.
+        """Count one refused frame against the turn's truncation totals.
 
-        The caller owns the already-open transaction and commits or rolls it back.
+        The first refusal stores a ``truncation`` frame with ``final: false``
+        whose counts cover that one frame, and seeds the turn's running counts
+        in ``studio_operator_turns.truncation_json``. Later refusals update only
+        those running counts, so no stored frame is rewritten; ``finish_turn``
+        writes the totals in a new ``final: true`` frame immediately before
+        ``done``. The caller owns the already-open transaction and commits or
+        rolls it back.
         """
-        existing = await (
+        turn = await (
             await db.execute(
-                "SELECT sequence, payload_json FROM studio_operator_frames "
-                "WHERE request_id=? AND frame_type=? LIMIT 1",
-                (request_id, TRUNCATION_FRAME_TYPE),
+                "SELECT truncation_json FROM studio_operator_turns WHERE request_id=?",
+                (request_id,),
             )
         ).fetchone()
-        if existing is not None:
-            summary = json.loads(existing["payload_json"])
+        existing_json = turn["truncation_json"] if turn is not None else None
+        if existing_json is None:
+            existing_json = await self._stored_truncation_json(db, request_id)
+        if existing_json is not None:
+            summary = json.loads(existing_json)
             summary["elidedFrames"] = int(summary.get("elidedFrames", 0)) + 1
             summary["elidedBytes"] = int(summary.get("elidedBytes", 0)) + payload_bytes
             by_type = dict(summary.get("elidedFrameTypes") or {})
@@ -1701,13 +1716,13 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
             summary["elidedFrameTypes"] = by_type
             summary["lastElidedAt"] = now
             await db.execute(
-                "UPDATE studio_operator_frames SET payload_json=? "
-                "WHERE request_id=? AND sequence=?",
-                (self._json(summary), request_id, existing["sequence"]),
+                "UPDATE studio_operator_turns SET truncation_json=? WHERE request_id=?",
+                (self._json(summary), request_id),
             )
             return None
         summary = {
             "reason": reason,
+            "final": False,
             "limits": {
                 "maxFramesPerTurn": MAX_FRAMES_PER_TURN,
                 "maxTurnPayloadBytes": MAX_TURN_PAYLOAD_BYTES,
@@ -1723,6 +1738,11 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                 "point were not stored and are counted here."
             ),
         }
+        summary_json = self._json(summary)
+        await db.execute(
+            "UPDATE studio_operator_turns SET truncation_json=? WHERE request_id=?",
+            (summary_json, request_id),
+        )
         await db.execute(
             "UPDATE studio_operator_conversations SET next_sequence=?, updated_at=? WHERE id=?",
             (sequence + 1, now, conversation_id),
@@ -1736,7 +1756,7 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                 sequence,
                 request_id,
                 TRUNCATION_FRAME_TYPE,
-                self._json(summary),
+                summary_json,
                 now,
             ),
         )
@@ -1749,6 +1769,22 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
             "payload": summary,
             "createdAt": now,
         }
+
+    async def _stored_truncation_json(self, db: Any, request_id: str) -> str | None:
+        """Return the payload of a turn's stored truncation frame, if it has one.
+
+        A turn truncated before running counts were kept on the turn row holds
+        its counts only in that frame, so counting and the final frame start
+        from it.
+        """
+        row = await (
+            await db.execute(
+                "SELECT payload_json FROM studio_operator_frames "
+                "WHERE request_id=? AND frame_type=? ORDER BY sequence LIMIT 1",
+                (request_id, TRUNCATION_FRAME_TYPE),
+            )
+        ).fetchone()
+        return row["payload_json"] if row is not None else None
 
     async def append_frame(
         self,
@@ -1857,7 +1893,12 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
         outcome: str,
         error: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """Append optional error + exactly one done and clear the active CAS."""
+        """Append the turn's terminal frames and clear the active CAS.
+
+        In order: a failed ``tool_result`` for each confirmed proposal with no
+        result, the optional ``error``, the final ``truncation`` frame when the
+        turn refused frames past its budget, and exactly one ``done``.
+        """
         await self.ensure_schema()
         now = time.time()
         inserted: list[dict[str, Any]] = []
@@ -1865,7 +1906,8 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
             await db.execute("BEGIN IMMEDIATE")
             turn = await (
                 await db.execute(
-                    "SELECT conversation_id FROM studio_operator_turns WHERE request_id=?",
+                    "SELECT conversation_id, truncation_json FROM studio_operator_turns "
+                    "WHERE request_id=?",
                     (request_id,),
                 )
             ).fetchone()
@@ -1980,6 +2022,36 @@ WHERE request_id IN ({placeholders}) ORDER BY sequence ASC
                         "sequence": sequence,
                         "type": "error",
                         "payload": error_payload,
+                        "createdAt": now,
+                    }
+                )
+                sequence += 1
+            truncation_json = turn["truncation_json"]
+            if truncation_json is None:
+                truncation_json = await self._stored_truncation_json(db, request_id)
+            if truncation_json is not None:
+                final_truncation = {**json.loads(truncation_json), "final": True}
+                await db.execute(
+                    "INSERT INTO studio_operator_frames "
+                    "(conversation_id, sequence, request_id, frame_type, payload_json, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        conversation_id,
+                        sequence,
+                        request_id,
+                        TRUNCATION_FRAME_TYPE,
+                        self._json(final_truncation),
+                        now,
+                    ),
+                )
+                inserted.append(
+                    {
+                        "version": 1,
+                        "conversationId": conversation_id,
+                        "requestId": request_id,
+                        "sequence": sequence,
+                        "type": TRUNCATION_FRAME_TYPE,
+                        "payload": final_truncation,
                         "createdAt": now,
                     }
                 )
