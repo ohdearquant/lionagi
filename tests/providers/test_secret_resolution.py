@@ -749,9 +749,62 @@ async def _lookup_value(lookup, one_name: bool) -> str | None:
     return await _secret_resolution._run_lookup(lookup, NAME)
 
 
+@pytest.fixture
+def cleanup_trace(monkeypatch, caplog):
+    """Record what the group teardown after a lookup did, for an assertion's message.
+
+    A helper can outlive a lookup because no member proved the group was the lookup's (no
+    witnesses), because a group signal found nothing or was refused, or because the teardown
+    raised and was logged. The trace names which, so a failure on a busy runner says which
+    branch it took. It records only; what the tests assert is unchanged.
+    """
+    import signal
+
+    from lionagi.ln import _proc
+
+    trace: list[str] = []
+    capture = _secret_resolution.capture_group_witnesses
+    terminate = _secret_resolution.aterminate_process_group
+    outcome = _proc._signal_group_outcome
+
+    def traced_capture(*args, **kwargs):
+        witnesses = capture(*args, **kwargs)
+        anchor = " (leader anchor)" if getattr(witnesses, "group_anchor", False) else ""
+        trace.append(f"witnesses={len(witnesses)}{anchor}")
+        return witnesses
+
+    async def traced_terminate(*args, **kwargs):
+        try:
+            await terminate(*args, **kwargs)
+        except BaseException as exc:
+            trace.append(f"teardown raised {type(exc).__name__}")
+            raise
+        trace.append("teardown returned")
+
+    def traced_outcome(pgid, witnesses, sig):
+        result = outcome(pgid, witnesses, sig)
+        trace.append(f"{signal.Signals(sig).name}={result}")
+        return result
+
+    monkeypatch.setattr(_secret_resolution, "capture_group_witnesses", traced_capture)
+    monkeypatch.setattr(_secret_resolution, "aterminate_process_group", traced_terminate)
+    monkeypatch.setattr(_proc, "_signal_group_outcome", traced_outcome)
+    loggers = {_secret_resolution.logger.name, _proc.logger.name}
+    for name in loggers:
+        caplog.set_level(logging.WARNING, logger=name)
+
+    def report() -> str:
+        warnings = [record.getMessage() for record in caplog.records if record.name in loggers]
+        return f"teardown: {', '.join(trace) or 'nothing ran'}; warnings: {warnings or 'none'}"
+
+    return report
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
-async def test_a_helper_left_in_the_group_is_ended_when_the_lookup_completes(tmp_path, one_name):
+async def test_a_helper_left_in_the_group_is_ended_when_the_lookup_completes(
+    tmp_path, one_name, cleanup_trace
+):
     import shlex
 
     pid_file = tmp_path / "helper.pid"
@@ -766,13 +819,15 @@ async def test_a_helper_left_in_the_group_is_ended_when_the_lookup_completes(tmp
         state = _helper_state(pid_file)
     finally:
         _kill_helper(pid_file)
-    assert state == "ended", "the helper left in the lookup's group outlived the lookup"
+    assert state == "ended", (
+        f"the helper left in the lookup's group outlived the lookup ({cleanup_trace()})"
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("one_name", [True, False], ids=["one-name", "cli-fill"])
 async def test_a_helper_holding_the_output_is_ended_when_the_command_exits(
-    tmp_path, monkeypatch, one_name
+    tmp_path, monkeypatch, one_name, cleanup_trace
 ):
     import shlex
     import time
@@ -793,7 +848,9 @@ async def test_a_helper_holding_the_output_is_ended_when_the_command_exits(
     finally:
         _kill_helper(pid_file)
     assert value == "value"
-    assert state == "ended", "the helper holding the output outlived the lookup"
+    assert state == "ended", (
+        f"the helper holding the output outlived the lookup ({cleanup_trace()})"
+    )
     assert elapsed < 4.0, f"the lookup waited {elapsed:.1f}s on the helper holding its output"
 
 

@@ -4,30 +4,40 @@
 """Prepare a session gate's view without changing tool admission."""
 
 import inspect
+from collections import OrderedDict
 from typing import Any
 
 
 def _structural_copy(value: Any, memo: dict[int, Any] | None = None) -> Any:
-    """Copy built-in containers without invoking object copy hooks."""
-    if type(value) not in (dict, list, tuple):
+    """Copy dicts, lists and tuples, subclasses included, into the exact built-in types.
+
+    The copy reads what each container stores through the base type's own iteration,
+    never through an ``items``, ``__iter__`` or ``__getitem__`` a subclass overrides, and it
+    invokes no copy hook. An ``OrderedDict`` keeps its order. Any other object is returned
+    as it is.
+    """
+    if not isinstance(value, (dict, list, tuple)):
         return value
     if memo is None:
         memo = {}
     key = id(value)
     if key in memo:
         return memo[key]
-    if type(value) is dict:
+    if isinstance(value, dict):
         result: Any = {}
         memo[key] = result
-        for item_key, item_value in value.items():
+        # ``OrderedDict.items`` reads the entries in the mapping's current order, which
+        # ``move_to_end`` can make differ from the insertion order ``dict.items`` reads.
+        items = OrderedDict.items if isinstance(value, OrderedDict) else dict.items
+        for item_key, item_value in items(value):
             result[item_key] = _structural_copy(item_value, memo)
         return result
-    if type(value) is list:
+    if isinstance(value, list):
         result = []
         memo[key] = result
-        result.extend(_structural_copy(item, memo) for item in value)
+        result.extend(_structural_copy(item, memo) for item in list.__iter__(value))
         return result
-    result = tuple(_structural_copy(item, memo) for item in value)
+    result = tuple(_structural_copy(item, memo) for item in tuple.__iter__(value))
     # A tuple may have been reached again through a list during recursion.
     return memo.setdefault(key, result)
 
@@ -39,8 +49,12 @@ def gate_arguments(manager: Any, function: Any, arguments: dict) -> tuple[dict, 
     action manager, after the session gate. Failed inspection or binding leaves
     the gate with the supplied arguments, as before.
     """
-    # Isolation covers JSON-shaped values. Other objects are shared, and a
-    # later hook can still mutate the callable's own mutable default object.
+    # The tool and the gate each get their own copy of every dict, list and tuple,
+    # container subclasses included, built from what each container stores. A subclass
+    # reaches the tool as the exact built-in type, so the tool reads the values the
+    # gate was shown whatever the subclass overrides, and nothing the gate is shown is
+    # shared with what the tool runs. Other objects are shared. A later change to the
+    # callable's own mutable default object still reaches the tool.
     invocation = _structural_copy(arguments)
 
     view = invocation

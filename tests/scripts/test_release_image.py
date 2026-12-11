@@ -52,15 +52,24 @@ TAG_GUARD_RUN = (
     "  exit 1\n"
     "fi\n"
 )
-RELEASE_TEST_RUN = (
-    'case "${GITHUB_EVENT_NAME-}" in\n'
-    "  release)\n"
-    "    MAXFAIL=0 exec scripts/ci.sh test-python\n"
-    "    ;;\n"
-    "  workflow_dispatch)\n"
+RELEASE_CASE = "  release)"
+DISPATCH_CASE = "  workflow_dispatch)"
+# Some historical tags predate scripts/test_roots.py. Manual dispatch validates the configured
+# roots when that helper exists and can still run the tagged pytest suite when it does not.
+DISPATCH_ROOT_CHECK = (
     "    if [ -f scripts/test_roots.py ]; then\n"
     "      uv run python scripts/test_roots.py > /dev/null\n"
     "    fi\n"
+)
+# The contract ignores blank lines, standalone comments and trailing whitespace. All executable
+# text, including redirections, shell options and arm order, must be edited here and in release.yml.
+RELEASE_TEST_RUN = (
+    'case "${GITHUB_EVENT_NAME-}" in\n'
+    f"{RELEASE_CASE}\n"
+    "    MAXFAIL=0 exec scripts/ci.sh test-python\n"
+    "    ;;\n"
+    f"{DISPATCH_CASE}\n"
+    f"{DISPATCH_ROOT_CHECK}"
     "    exec uv run pytest --maxfail=1 --disable-warnings\n"
     "    ;;\n"
     "  *)\n"
@@ -72,6 +81,8 @@ RELEASE_TEST_RUN = (
 UV_INSTALL_RUN = (
     'curl -LsSf https://astral.sh/uv/install.sh | sh\necho "$HOME/.cargo/bin" >> $GITHUB_PATH\n'
 )
+HISTORICAL_RELEASE_PYTHONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+CURRENT_RELEASE_PYTHONS = HISTORICAL_RELEASE_PYTHONS[1:]
 TEST_MATRIX_VERSION = "${{ matrix.python-version }}"
 TEST_MATRIX = "${{ fromJSON(needs.source.outputs.python_versions) }}"
 VERIFY_RUN = (
@@ -199,26 +210,32 @@ def as_release_event(env):
     )
 
 
-@pytest.mark.parametrize("prepare_image", [False, True], ids=["source", "image"])
-def test_manual_repair_uses_the_release_commit_not_the_workflow_commit(metadata, prepare_image):
-    result = resolve_fixture(metadata, prepare_image=prepare_image)
-    assert json.loads(result.pop("python_versions")) == ["3.11", "3.12", "3.13", "3.14"]
-    if prepare_image:
-        assert result.pop("publish_latest") == "true"
+def test_manual_source_returns_the_release_commit_and_test_matrix(metadata):
+    result = resolve_fixture(metadata)
+    assert json.loads(result.pop("python_versions")) == CURRENT_RELEASE_PYTHONS
     assert result == {"version": "1.2.3", "sha": SHA}
+
+
+def test_manual_image_returns_the_release_commit_and_latest_tag_decision(metadata):
+    assert resolve_fixture(metadata, prepare_image=True) == {
+        "version": "1.2.3",
+        "sha": SHA,
+        "publish_latest": "true",
+    }
 
 
 @pytest.mark.parametrize(
     ("version", "event", "expected"),
     [
-        ("1.0.0", "release", ["3.11", "3.12", "3.13", "3.14"]),
-        ("1.0.0", "workflow_dispatch", ["3.11", "3.12", "3.13", "3.14"]),
-        ("0.38.0", "release", ["3.10", "3.11", "3.12", "3.13", "3.14"]),
-        ("0.38.0", "workflow_dispatch", ["3.10", "3.11", "3.12", "3.13"]),
+        ("1.0.0", "release", CURRENT_RELEASE_PYTHONS),
+        ("1.0.0rc1", "release", CURRENT_RELEASE_PYTHONS),
+        ("2.0.0", "workflow_dispatch", CURRENT_RELEASE_PYTHONS),
+        ("1.0.0", "workflow_dispatch", CURRENT_RELEASE_PYTHONS),
+        ("0.38.0", "release", HISTORICAL_RELEASE_PYTHONS),
+        ("0.38.0", "workflow_dispatch", HISTORICAL_RELEASE_PYTHONS[:-1]),
     ],
 )
 def test_release_python_versions_follow_the_released_version(version, event, expected):
-    """A 0.x tag keeps the matrix it was released with; 1.0.0 and later start at 3.11."""
     assert release.release_python_versions(version, event) == expected
 
 
@@ -388,7 +405,7 @@ def test_release_event_can_precede_pypi_and_publish_history(metadata):
     metadata[2].clear()
     del metadata[1][RUNS]
     result = resolve_fixture(metadata)
-    assert json.loads(result.pop("python_versions")) == ["3.11", "3.12", "3.13", "3.14"]
+    assert json.loads(result.pop("python_versions")) == CURRENT_RELEASE_PYTHONS
     assert result == {"version": "1.2.3", "sha": SHA}
     assert not any(service == "pypi" for service, _ in metadata[-1])
 
@@ -403,7 +420,6 @@ def test_release_image_accepts_a_published_wheel_after_upload_client_failure(met
         "version": "1.2.3",
         "sha": SHA,
         "publish_latest": "true",
-        "python_versions": json.dumps(["3.11", "3.12", "3.13", "3.14"]),
     }
     assert not any("/actions/" in path for service, path in metadata[-1] if service == "github")
 
@@ -926,9 +942,11 @@ def test_workflow_tests_builds_and_verifies_one_resolved_source():
         "test-run-removed",
         "test-run-release-exec-removed",
         "test-run-release-event-renamed",
-        "test-run-repair-roots-check-removed",
+        "test-run-event-arm-labels-swapped",
+        "test-run-workflow-dispatch-roots-check-removed",
         "test-timeout-removed",
-        "test-timeout-changed",
+        "test-timeout-above-pinned-value",
+        "test-timeout-below-pinned-value",
         "test-matrix-reduced",
         "test-uv-python-pin-removed",
         "test-step-release-mode-env-added",
@@ -1086,21 +1104,21 @@ def test_workflow_contract_rejects_publication_wiring_mutations(mutation):
             "MAXFAIL=0 exec scripts/ci.sh test-python", "MAXFAIL=0 scripts/ci.sh test-python", 1
         )
     elif mutation == "test-run-release-event-renamed":
-        test["steps"][-1]["run"] = test["steps"][-1]["run"].replace(
-            "  release)\n", "  published)\n", 1
+        test["steps"][-1]["run"] = RELEASE_TEST_RUN.replace(RELEASE_CASE, "  published)", 1)
+    elif mutation == "test-run-event-arm-labels-swapped":
+        swapped = {RELEASE_CASE: DISPATCH_CASE, DISPATCH_CASE: RELEASE_CASE}
+        test["steps"][-1]["run"] = "\n".join(
+            swapped.get(line, line) for line in RELEASE_TEST_RUN.splitlines()
         )
-    elif mutation == "test-run-repair-roots-check-removed":
-        test["steps"][-1]["run"] = test["steps"][-1]["run"].replace(
-            "    if [ -f scripts/test_roots.py ]; then\n"
-            "      uv run python scripts/test_roots.py > /dev/null\n"
-            "    fi\n",
-            "",
-            1,
-        )
+    elif mutation == "test-run-workflow-dispatch-roots-check-removed":
+        # Dropping the guard and probe skips configured-root validation on tags that ship it.
+        test["steps"][-1]["run"] = RELEASE_TEST_RUN.replace(DISPATCH_ROOT_CHECK, "", 1)
     elif mutation == "test-timeout-removed":
         test.pop("timeout-minutes")
-    elif mutation == "test-timeout-changed":
-        test["timeout-minutes"] = 180
+    elif mutation == "test-timeout-above-pinned-value":
+        test["timeout-minutes"] += 1
+    elif mutation == "test-timeout-below-pinned-value":
+        test["timeout-minutes"] -= 1
     elif mutation == "test-matrix-reduced":
         jobs["test"]["strategy"]["matrix"]["python-version"] = ["3.12"]
     elif mutation == "test-uv-python-pin-removed":

@@ -73,26 +73,32 @@ async def test_frame_count_cap_bounds_rows_and_records_what_it_elided(tmp_path, 
         )
 
     rows, _ = await _stored(store, request_id)
-    # The refused frames collapse into one summary row, so the turn stays bounded.
+    # The refused frames are counted, not stored: one notice row, so the turn stays bounded.
     assert rows <= frame_limit + 1
 
     frames = await store.list_frames(conversation_id, limit=10_000)
-    summaries = [f for f in frames if f["type"] == store_mod.TRUNCATION_FRAME_TYPE]
-    assert len(summaries) == 1
-    summary = summaries[0]["payload"]
-    assert summary["reason"] == "frames_per_turn"
-    assert summary["limits"]["maxFramesPerTurn"] == frame_limit
+    notices = [f for f in frames if f["type"] == store_mod.TRUNCATION_FRAME_TYPE]
+    assert len(notices) == 1
+    notice = notices[0]["payload"]
+    assert notice["reason"] == "frames_per_turn"
+    assert notice["final"] is False
+    assert notice["limits"]["maxFramesPerTurn"] == frame_limit
+    # The first notice counts only the frame stored in its place.
+    assert notice["elidedFrames"] == 1
+    assert notice["message"]
     stored_text = len([f for f in frames if f["type"] == "text"])
-    # 200 appended + the submit frame, minus what actually survived.
-    assert summary["elidedFrames"] == 201 - stored_text
-    assert summary["elidedFrameTypes"] == {"text": summary["elidedFrames"]}
-    assert summary["elidedBytes"] > 0
-    assert summary["message"]
 
-    # A terminal frame is never refused: the turn can always be closed.
+    # A terminal frame is never refused: the turn can always be closed, and its end
+    # carries the totals in a second notice immediately before done.
     await store.finish_turn(request_id, outcome="completed")
     frames = await store.list_frames(conversation_id, limit=10_000)
-    assert frames[-1]["type"] == "done"
+    assert [f["type"] for f in frames[-2:]] == [store_mod.TRUNCATION_FRAME_TYPE, "done"]
+    totals = frames[-2]["payload"]
+    assert totals["final"] is True
+    # 200 appended + the submit frame, minus what actually survived.
+    assert totals["elidedFrames"] == 201 - stored_text
+    assert totals["elidedFrameTypes"] == {"text": totals["elidedFrames"]}
+    assert totals["elidedBytes"] > 0
 
 
 @pytest.mark.asyncio
@@ -343,12 +349,15 @@ async def test_turn_budget_refuses_proposals_and_keeps_the_notice(
     error = {"code": "service_failure", "message": "Turn failed", "retryable": False}
     await store.finish_turn(rid, outcome="failed", error=error)
     frames = await store.list_frames(cid)
-    assert [f["type"] for f in frames] == ["text", "truncation", "error", "done"]
-    assert [f["sequence"] for f in frames] == [1, 2, 3, 4]
+    assert [f["type"] for f in frames] == ["text", "truncation", "error", "truncation", "done"]
+    assert [f["sequence"] for f in frames] == [1, 2, 3, 4, 5]
     assert frames[1]["payload"]["reason"] == reason
-    assert frames[1]["payload"]["elidedFrameTypes"] == {"proposal": 2}
+    assert frames[1]["payload"]["final"] is False
+    assert frames[1]["payload"]["elidedFrameTypes"] == {"proposal": 1}
     assert frames[2]["payload"] == {"error": error}
-    assert frames[3]["payload"] == {"outcome": "failed", "lastSequence": 4}
+    assert frames[3]["payload"]["final"] is True
+    assert frames[3]["payload"]["elidedFrameTypes"] == {"proposal": 2}
+    assert frames[4]["payload"] == {"outcome": "failed", "lastSequence": 5}
     assert (await store.get_conversation(cid))["activeRequestId"] is None
 
 

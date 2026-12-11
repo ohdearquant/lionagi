@@ -23,8 +23,9 @@ test jobs must still succeed. A missing or yanked wheel prevents image publicati
 A failed upload job still leaves the overall workflow failed even if its image
 is subsequently published.
 
-New releases run `scripts/ci.sh test-python` at the resolved tag on Python
-3.10 through 3.14, using the same selection as CI's non-coverage lane.
+Release events run `scripts/ci.sh test-python` at the resolved tag using the
+same selection as CI's non-coverage lane. Tags with major version 1 or higher
+test Python 3.11 through 3.14. Historical 0.x tags test Python 3.10 through 3.14.
 That selection excludes tests from the dedicated performance and quarantine
 lanes. Each leg pins uv to its matrix interpreter.
 

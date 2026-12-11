@@ -586,6 +586,31 @@ PLAY_ACTIVE_STATUSES = frozenset(
 PLAY_TERMINAL_STATUSES = TERMINAL_STATUSES_BY_ENTITY_TYPE["play"]
 TEAM_TERMINAL_STATUSES = TERMINAL_STATUSES_BY_ENTITY_TYPE["team"]
 
+# The list filter value that selects every row still in flight. A listing reads newest first and
+# caps its page, so without it the active rows sit behind however many newer finished rows exist
+# and fall off the page. It names no stored status, and expands to the statuses the record schema
+# accepts minus the terminal ones, so it follows the vocabulary rather than a second copy of it and
+# keeps the status index seek a NOT IN over the terminal set would lose.
+ACTIVE_STATUS_FILTER = "active"
+ACTIVE_SESSION_STATUSES = VALID_SESSION_STATUSES - SESSION_TERMINAL_STATUSES
+ACTIVE_INVOCATION_STATUSES = _INVOCATION_STATUSES - INVOCATION_TERMINAL_STATUSES
+
+
+def invocation_status_clause(status: str, column: str) -> tuple[str, dict[str, str]]:
+    """SQL condition and bound values for one invocation ``status`` filter value.
+
+    ``column`` is a fixed column reference chosen by the caller, never request text.
+    """
+    if status != ACTIVE_STATUS_FILTER:
+        return f"{column} = :status", {"status": status}
+    params = {
+        f"active_status{index}": value
+        for index, value in enumerate(sorted(ACTIVE_INVOCATION_STATUSES))
+    }
+    placeholders = ", ".join(f":{name}" for name in params)
+    return f"{column} IN ({placeholders})", params
+
+
 # Same-row columns update_status() may set in the same transaction as the status write, so a crash
 # cannot leave a status change and a dependent column split across two. node_metadata is here
 # because it carries the process markers the liveness sweeps read.
@@ -7486,8 +7511,16 @@ class StateDB:
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        by_start: bool = False,
+        before_started_at: float | None = None,
+        before_id: str | None = None,
         connection: AsyncConnection | None = None,
     ) -> list[dict[str, Any]]:
+        # ``by_start`` orders newest start first on ``(started_at, id)``, the key the lifecycle
+        # reaper pages on because rows change while it scans: an update moves a row in
+        # ``updated_at`` order but never in this one. ``before_started_at``/``before_id`` continue
+        # such a list after the last row a caller read.
+        #
         # Per invocation, take project/project_source from its latest-updated session; ROW_NUMBER()
         # is portable where the old SQLite idiom is rejected by PostgreSQL. The schedule_run that
         # fired the invocation is surfaced alongside so the UI can show why a scheduled run failed
@@ -7534,11 +7567,23 @@ class StateDB:
             conds.append("inv.plugin = :plugin")
             params["plugin"] = plugin
         if status:
-            conds.append("inv.status = :status")
-            params["status"] = status
+            clause, status_params = invocation_status_clause(status, "inv.status")
+            conds.append(clause)
+            params.update(status_params)
+        if before_started_at is not None or before_id is not None:
+            if before_started_at is None or before_id is None:
+                raise ValueError("invocation cursor requires both started_at and id")
+            if not by_start:
+                raise ValueError("an invocation cursor continues only the start-ordered list")
+            conds.append("(inv.started_at, inv.id) < (:before_started_at, :before_id)")
+            params["before_started_at"] = before_started_at
+            params["before_id"] = before_id
         if conds:
             query += " WHERE " + " AND ".join(conds)
-        query += " ORDER BY inv.updated_at DESC LIMIT :limit OFFSET :offset"
+        if by_start:
+            query += " ORDER BY inv.started_at DESC, inv.id DESC LIMIT :limit OFFSET :offset"
+        else:
+            query += " ORDER BY inv.updated_at DESC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
         return await self._read_rows(query, params, connection=connection)
@@ -7600,8 +7645,9 @@ class StateDB:
             conds.append("plugin = :plugin")
             params["plugin"] = plugin
         if status:
-            conds.append("status = :status")
-            params["status"] = status
+            clause, status_params = invocation_status_clause(status, "status")
+            conds.append(clause)
+            params.update(status_params)
         query = "SELECT COUNT(*) AS n FROM invocations"
         if conds:
             query += " WHERE " + " AND ".join(conds)

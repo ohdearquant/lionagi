@@ -1629,7 +1629,7 @@ def _max_seed_total_bytes() -> int:
     import yaml
 
     from lionagi._errors import ConfigurationError
-    from lionagi._settings import load_global_settings_layer
+    from lionagi.settings import load_global_settings_layer
 
     where = _settings_label()
     try:

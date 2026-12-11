@@ -664,7 +664,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# orquestación activa} other {# orquestaciones activas}}",
       "agents": "{count, plural, one {# agente en vivo} other {# agentes en vivo}}",
-      "attention": "{count, plural, one {# requiere atención} other {# requieren atención}}"
+      "attention": "{count, plural, one {# requiere atención} other {# requieren atención}}",
+      "partial": "Se muestra solo parte del trabajo en curso"
     },
     "group": {
       "direct": "directo",

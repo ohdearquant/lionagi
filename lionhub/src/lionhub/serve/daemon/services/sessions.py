@@ -593,19 +593,32 @@ async def list_sessions(
     offset: int = 0,
     where: SessionFilter | None = None,
     sort: str = "recent",
+    by_created: bool = False,
+    before: tuple[float, str] | None = None,
 ) -> list[dict[str, Any]]:
     """One page of sessions, newest first (or highest-cost first).
 
     Branch and progression aggregates read only selected sessions. Filtering,
     cost sorting, and OFFSET pagination may require work beyond the page.
+
+    ``by_created`` orders by creation time and id instead of ``sort``. Neither
+    changes once a session is written, so ``before`` (the ``(created_at, id)``
+    of the previous page's last row) continues that order where it left off
+    even while the rows already read are updated or finish.
     """
+    if before is not None and not by_created:
+        raise ValueError("A keyset position continues only the creation-ordered listing")
     require_file_store()
     if not store_exists():
         return []
 
     limit = max(1, min(int(limit), MAX_SESSION_PAGE))
     offset = max(0, int(offset))
-    order_by = _SESSION_SORTS.get(sort, _SESSION_SORTS["recent"])
+    order_by = (
+        "s.created_at DESC, s.id DESC"
+        if by_created
+        else _SESSION_SORTS.get(sort, _SESSION_SORTS["recent"])
+    )
 
     async with _open_db(store_path()) as db:
         # run_tags is created lazily on first tag write, so a tag filter would
@@ -619,6 +632,9 @@ async def list_sessions(
         clause, params = (where or SessionFilter()).where(
             user_label_available=user_label != "NULL AS user_label"
         )
+        if before is not None:
+            clause += " AND (s.created_at, s.id) < (?, ?)"
+            params = [*params, *before]
         recent_unfiltered = sort == "recent" and (
             where is None
             or (
@@ -636,6 +652,9 @@ async def list_sessions(
                 )
             )
         )
+        if by_created:
+            # That path reads the update-time index, which is not this order.
+            recent_unfiltered = False
         page_cte = f"""
             WITH page AS (
                 SELECT s.id AS page_id

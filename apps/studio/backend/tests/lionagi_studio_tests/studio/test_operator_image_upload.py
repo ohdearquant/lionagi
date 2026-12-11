@@ -14,6 +14,7 @@ import zlib
 
 import pytest
 
+from lionagi_studio.operator import _image_upload
 from lionagi_studio.operator._image_upload import stage_image
 from lionagi_studio.operator.store import OperatorValidationError
 
@@ -195,6 +196,30 @@ async def test_edge_limit_has_its_own_reason(tmp_path, data):
         async with stage_image(chunks(data), tmp_path):
             pytest.fail("over-limit image staged")
     assert exc.value.details == {"reason": "image_dimensions_exceeded"}
+    assert not tuple(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("unit", "admitted"),
+    [
+        pytest.param(b"\xff", _image_upload._JPEG_MAX_FILL_BYTES, id="fill-bytes"),
+        pytest.param(
+            b"\xff\xff\xff\xe0\0\x02",
+            _image_upload._JPEG_MAX_FILL_BYTES // 2,
+            id="fill-bytes-across-markers",
+        ),
+        pytest.param(b"\xff\x01", _image_upload._JPEG_MAX_MARKERS - 1, id="tem-markers"),
+        pytest.param(b"\xff\xe0\0\x02", _image_upload._JPEG_MAX_MARKERS - 1, id="empty-segments"),
+    ],
+)
+async def test_jpeg_header_scan_is_bounded(tmp_path, unit, admitted):
+    async with stage_image(chunks(b"\xff\xd8" + unit * admitted + jpeg(4, 3)), tmp_path) as staged:
+        assert (staged.media_type, staged.width, staged.height) == ("image/jpeg", 4, 3)
+    with pytest.raises(OperatorValidationError) as exc:
+        async with stage_image(chunks(b"\xff\xd8" + unit * (admitted + 1) + jpeg(4, 3)), tmp_path):
+            pytest.fail("header past the scan bound staged")
+    assert exc.value.code == "validation"
+    assert not getattr(exc.value, "details", {})
     assert not tuple(tmp_path.iterdir())
 
 
