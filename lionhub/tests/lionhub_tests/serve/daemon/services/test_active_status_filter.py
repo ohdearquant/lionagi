@@ -392,6 +392,24 @@ async def test_active_run_cursor_misses_no_run_that_changes_during_the_read(stor
     assert by_cursor["next_cursor"] is None
 
 
+async def test_active_run_continuation_comes_from_the_page_not_the_count(store, monkeypatch):
+    """The total is counted in a read of its own. A run that finishes between
+    the page and the count can bring it down to the page size while unread
+    active runs remain; the page still says the list goes on."""
+    active_runs, _ = store
+
+    async def count_after_a_run_finished(_where):
+        return PAGE
+
+    monkeypatch.setattr(runs_svc._sessions_svc, "count_sessions", count_after_a_run_finished)
+    first = await _active_runs()
+    assert first["total"] == PAGE
+    assert first["has_next"] is True
+    assert isinstance(first["next_cursor"], str)
+    second = await _active_runs(cursor=first["next_cursor"])
+    assert {row["id"] for row in first["runs"] + second["runs"]} == active_runs
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [

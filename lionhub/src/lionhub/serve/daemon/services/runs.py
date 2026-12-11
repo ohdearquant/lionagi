@@ -515,9 +515,11 @@ async def list_runs_route(
     )
     total = await _sessions_svc.count_sessions(where)
     envelope = paginate_runs(runs, page=page, per_page=per_page, total=total)
-    if before is not None:
-        # total counts the whole active set, the pages already read included, so
-        # a page continued from a cursor is the last one when it comes back short.
+    if by_created:
+        # Whether the list goes on is read from the page, never from total: total
+        # is counted in a separate read, so a run finishing in between can bring it
+        # down to the page size while an unread run remains, and on a continued
+        # page it still counts the runs already read. A full page continues.
         envelope["has_next"] = len(runs) == per_page
     # next_cursor continues the active list after this page's last run.
     envelope["next_cursor"] = (
