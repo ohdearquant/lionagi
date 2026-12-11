@@ -4,7 +4,9 @@
 """The session gate sees and protects the arguments used by a tool call."""
 
 import logging
+from collections import OrderedDict, defaultdict
 from copy import deepcopy
+from typing import NamedTuple
 
 import pytest
 from pydantic import BaseModel, field_validator
@@ -637,3 +639,109 @@ async def test_subscriber_cannot_mutate_arguments_after_gate_allows(is_async):
     assert actions[0].arguments["payload"]["path"] == "/restricted"
     assert calls == [({"path": "/safe"}, "read")]
     assert result.output == "/safe"
+
+
+@pytest.mark.asyncio
+async def test_subscriber_cannot_mutate_a_container_subclass_after_gate_allows():
+    calls, actions, authorized = [], [], []
+
+    def access(payload: dict) -> str:
+        """Record the type and content of the argument the tool received."""
+        calls.append((type(payload), dict(payload)))
+        return payload["path"]
+
+    def gate(value):
+        if isinstance(value, ToolInvocation):
+            actions.append(value)
+            authorized.append(deepcopy(value.arguments))
+        return True
+
+    branch = Branch()
+    branch.register_tools([access])
+    session = Session(default_branch=branch)
+    session.gate(gate)
+
+    def mutate(event, _context):
+        if event.data == "mutate":
+            actions[0].arguments["payload"]["path"] = "/restricted"
+
+    session.observe(Signal, handler=mutate)
+    bus = HookBus()
+
+    async def after_allow(**_kwargs):
+        await session.emit(Signal(data="mutate"))
+
+    bus.on(HookPoint.TOOL_PRE, after_allow)
+    branch._hooks = bus
+    payload = OrderedDict(path="/safe")
+    result = await _act(branch, {"function": "access", "arguments": {"payload": payload}})
+    await branch.drain_signals()
+
+    assert authorized == [{"payload": {"path": "/safe"}}]
+    assert type(actions[0].arguments["payload"]) is dict
+    assert actions[0].arguments["payload"]["path"] == "/restricted"
+    assert calls == [(OrderedDict, {"path": "/safe"})]
+    assert payload == OrderedDict(path="/safe")
+    assert result.output == "/safe"
+
+
+class _Items(list):
+    pass
+
+
+class _Pair(NamedTuple):
+    left: list
+    right: int
+
+
+class _NoCopy(dict):
+    def __copy__(self):
+        raise AssertionError("the gate must not call copy hooks")
+
+    def __deepcopy__(self, _memo):
+        raise AssertionError("the gate must not call copy hooks")
+
+
+def test_gate_view_copies_container_subclasses_into_built_in_types():
+    ordered = OrderedDict([("b", _Items([1])), ("a", 2)])
+    ordered.move_to_end("b")
+    counts = defaultdict(list, {"k": [3]})
+    pair = _Pair([4], 5)
+    hooked = _NoCopy(x=1)
+    original = {"ordered": ordered, "counts": counts, "pair": pair, "hooked": hooked}
+
+    invocation, view = gate_arguments(Branch()._action_manager, "unknown", original)
+
+    # The tool still gets the caller's objects.
+    assert invocation["ordered"] is ordered
+    assert invocation["counts"] is counts
+    assert invocation["pair"] is pair
+    assert invocation["hooked"] is hooked
+    # The gate gets built-in copies, in the subclass's own order.
+    assert view == {
+        "ordered": {"a": 2, "b": [1]},
+        "counts": {"k": [3]},
+        "pair": ([4], 5),
+        "hooked": {"x": 1},
+    }
+    assert list(view["ordered"]) == ["a", "b"]
+    assert [type(view[name]) for name in ("ordered", "counts", "pair", "hooked")] == [
+        dict,
+        dict,
+        tuple,
+        dict,
+    ]
+    assert type(view["ordered"]["b"]) is list
+    assert view["ordered"]["b"] is not ordered["b"]
+    assert view["pair"][0] is not pair.left
+
+
+def test_gate_view_copies_a_shared_or_cyclic_subclass_once():
+    ordered = OrderedDict()
+    ordered["self"] = ordered
+
+    _, view = gate_arguments(Branch()._action_manager, "unknown", {"a": ordered, "b": ordered})
+
+    assert type(view["a"]) is dict
+    assert view["a"]["self"] is view["a"]
+    assert view["b"] is view["a"]
