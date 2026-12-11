@@ -5,7 +5,7 @@
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
-  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Proposed
+  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -13,7 +13,7 @@
 
 ## Amendment 17 (2026-12-10): coding commands do not inherit well-known third-party tokens
 
-**Status: Proposed.**
+**Status: Accepted (2026-12-10).**
 
 Amendment 3 removes a variable from a coding command's environment when lionagi declares it or
 when its name matches a sensitive-name pattern, and it ruled out a second catalog of names. A token
