@@ -18,11 +18,14 @@ class TestClampClaudeEffort:
     def test_xhigh_preserved_on_bare_opus(self):
         assert _clamp_claude_effort("xhigh", "opus") == "xhigh"
 
-    def test_xhigh_clamped_on_sonnet(self):
-        assert _clamp_claude_effort("xhigh", "claude/claude-sonnet-4-6") == "high"
+    def test_xhigh_sent_as_written_on_sonnet_4_6(self):
+        assert _clamp_claude_effort("xhigh", "claude/claude-sonnet-4-6") == "xhigh"
 
-    def test_xhigh_clamped_on_haiku(self):
-        assert _clamp_claude_effort("xhigh", "claude/claude-haiku-4-5") == "high"
+    def test_xhigh_sent_as_written_on_haiku_4_5(self):
+        assert _clamp_claude_effort("xhigh", "claude/claude-haiku-4-5") == "xhigh"
+
+    def test_ultra_becomes_max(self):
+        assert _clamp_claude_effort("ultra", "claude/claude-sonnet-4-6") == "max"
 
     def test_non_xhigh_untouched_on_any_model(self):
         for effort in ("none", "minimal", "low", "medium", "high", "max"):

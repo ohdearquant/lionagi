@@ -5,6 +5,7 @@ from enum import Enum
 
 from lionagi.service.connections.provider_config import LazyType, ProviderConfig
 from lionagi.service.connections.registry import EndpointType
+from lionhub.providers._model_data import provider_models
 
 
 class PiConfigs(ProviderConfig, Enum):
@@ -20,8 +21,7 @@ PiConfigs._PROVIDER = "pi"
 PiConfigs._PROVIDER_ALIASES = ["pi-code", "pi_code"]
 
 
-CONTEXT_WINDOWS: dict[str, int] = {
-    "pi": 128_000,
-}
+# The windows are data in this package's models.yaml.
+CONTEXT_WINDOWS: dict[str, int] = provider_models(__package__, "pi").context_windows()
 
 __all__ = ("PiConfigs", "CONTEXT_WINDOWS")

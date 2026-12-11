@@ -1477,23 +1477,28 @@ headless print mode (`--output-format json`), which emits exactly one terminal J
 The public names/aliases `gemini-code` / `gemini-cli` / `gemini_cli` are kept for backward
 compat even though the underlying binary is `agy`.
 
-- **`resolve_agy_model` resolution/precedence rules.** Effort is expressed via a
-  Low/Medium/High suffix baked into the model display name, plus XHigh for the Gemini 4 Neon
-  and Hydrogen families. lionagi's effort scale (`none|minimal|low|medium|high|xhigh|max`) is
-  clamped onto those tiers, and onto Gemini 3.1 Pro's Low/High-only range, via
-  `_clamp_gemini_effort`: `xhigh`, `max` and `ultra` are XHigh on a family that has it and
-  High elsewhere. The Gemini 4 families are Argon, Neon, Carbon and Hydrogen;
-  `gemini-4-<family>` and `<family>` resolve to the family's High tier, and `-low`, `-medium`,
-  `-high` (and `-xhigh` for Neon and Hydrogen) to that tier. An exact, already-`(...)`-qualified
+- **`resolve_agy_model` resolution/precedence rules.** The names agy serves are data, in
+  `google/models.yaml` under `gemini_code`, read by `google/_agy_models.py`: `families` (each
+  display name without its tier, with the tiers agy serves for it), `untiered_models`,
+  `aliases` (short names) and `default_model`.
+  Effort is expressed via a tier suffix baked into the model display name: Low/Medium/High,
+  plus XHigh for the Gemini 4 Neon and Hydrogen families. lionagi's effort scale
+  (`none|minimal|low|medium|high|xhigh|max|ultra`) maps onto a family's tiers through
+  `effort_tiers`: `xhigh`, `max` and `ultra` are XHigh on a family that has it and High
+  elsewhere, and `medium` is High on Gemini 3.1 Pro, which has only Low and High. The Gemini 4
+  families are Argon, Neon, Carbon and Hydrogen; `gemini-4-<family>` and `<family>` resolve to
+  the family's High tier, and a tier suffix to that tier. An exact, already-`(...)`-qualified
   `model` (a concrete agy display name) wins over `effort` by default. `reapply_effort=True`
   exists specifically to let a new `effort` replace the suffix baked into a *persisted* prior
   resolution (e.g. `li agent -r ... --effort ...`), while a `model` the caller explicitly typed
-  in the current turn still wins regardless. Known aliases also accept release qualifiers such as `preview` and
-  supported tier words. A new version, unknown family, custom model or unfamiliar display name
-  passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix, and so
-  does a family word followed by anything other than a tier or release qualifier
-  (`hydrogen-7b`). Every Gemini 4 display name reads its family's 1,048,576-token context
-  window. `li agent` records the
+  in the current turn still wins regardless. A retired id, a release qualifier such as
+  `-preview`, another spelling or a tier the family does not have is not read as a listed name:
+  it is sent as written. A new version, unknown family, custom model or unfamiliar display name
+  passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix, and
+  so does a family word followed by anything other than a tier (`hydrogen-7b`). An effort given
+  with such a name is not applied to it: a warning on the `antigravity-cli` logger says so. A
+  model agy starts serving needs an entry in `models.yaml`, not a code change. Every Gemini 4
+  display name reads its family's 1,048,576-token context window. `li agent` records the
   resolved name in run.json as `resolved_model`, beside `model`.
 - **No per-tool stdout events.** `stream_gemini_cli`'s `on_tool_use`/`on_tool_result`
   callbacks are accepted for interface parity with other CLI providers but never fire in this
@@ -1681,8 +1686,9 @@ codex CLI's live model list: `gpt-5.6-sol`/`gpt-5.6-terra` accept `max`/`ultra`,
 never silently degraded. For agy (the Antigravity CLI), lionagi expresses effort only as a
 Low/Medium/High suffix baked into the resolved `--model` name, plus XHigh on the Gemini 4 Neon
 and Hydrogen families, and Gemini 3.1 Pro has no Medium tier, so lionagi's 8-level
-`none|minimal|low|medium|high|xhigh|max|ultra` vocabulary collapses onto this scale via
-`_GEMINI_EFFORT_CLAMP`, with `xhigh`, `max` and `ultra` taking XHigh where it exists.
+`none|minimal|low|medium|high|xhigh|max|ultra` vocabulary collapses onto this scale through
+`effort_tiers` in `google/models.yaml`, with `xhigh`, `max` and `ultra` taking XHigh where it
+exists.
 
 An agy invalid-model refusal records `run.failed.provider_invalid_model`. A failed sign-in
 records `run.failed.provider_auth`. An exhausted individual quota records

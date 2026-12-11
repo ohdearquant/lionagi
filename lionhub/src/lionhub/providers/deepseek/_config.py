@@ -5,6 +5,7 @@ from enum import Enum
 
 from lionagi.service.connections.provider_config import LazyType, ProviderConfig
 from lionagi.service.connections.registry import EndpointType
+from lionhub.providers._model_data import provider_models
 
 
 class DeepSeekConfigs(ProviderConfig, Enum):
@@ -23,15 +24,7 @@ DeepSeekConfigs._PROVIDER_ALIASES = []
 DeepSeekConfigs._API_KEY_ENV = "DEEPSEEK_API_KEY"
 
 
-CONTEXT_WINDOWS: dict[str, int] = {
-    "deepseek-v4-pro": 1_000_000,
-    "deepseek-v4-flash": 1_000_000,
-    "deepseek-v4": 1_000_000,
-    "deepseek-coder-v2": 128_000,
-    "deepseek-chat": 1_000_000,
-    "deepseek-reasoner": 1_000_000,
-    "deepseek-v3": 128_000,
-    "deepseek-r1": 64_000,
-}
+# The windows are data in this package's models.yaml.
+CONTEXT_WINDOWS: dict[str, int] = provider_models(__package__, "deepseek").context_windows()
 
 __all__ = ("DeepSeekConfigs", "CONTEXT_WINDOWS")

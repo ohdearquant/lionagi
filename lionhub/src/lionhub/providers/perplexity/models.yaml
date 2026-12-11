@@ -1,0 +1,11 @@
+# What lionagi knows about Perplexity's models. Nothing here limits which model
+# a request may name: a model this file does not list is sent to the provider
+# as written, and the provider says whether it exists.
+
+perplexity:
+  # Input tokens a model accepts. A model name is matched against the longest
+  # entry it contains. A model no entry matches is budgeted at the 128000-token
+  # estimate.
+  context_windows:
+    sonar-pro: 200000
+    sonar: 128000
