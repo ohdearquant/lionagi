@@ -685,7 +685,8 @@
     "counts": {
       "orchestrations": "{count, plural, other {# 件のオーケストレーションがアクティブ}}",
       "agents": "{count, plural, other {# 件のエージェントがライブ}}",
-      "attention": "{count, plural, other {# 件が要対応}}"
+      "attention": "{count, plural, other {# 件が要対応}}",
+      "partial": "実行中の作業の一部のみを表示しています"
     },
     "group": {
       "direct": "直接",

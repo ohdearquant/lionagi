@@ -897,6 +897,10 @@
       "layer": "sdk",
       "owner": "session"
     },
+    "lionagi.settings": {
+      "layer": "sdk",
+      "owner": "configuration"
+    },
     "lionagi.studio": {
       "layer": "root",
       "owner": "studio"

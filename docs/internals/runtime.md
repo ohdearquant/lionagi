@@ -1495,9 +1495,10 @@ compat even though the underlying binary is `agy`.
   `-preview`, another spelling or a tier the family does not have is not read as a listed name:
   it is sent as written. A new version, unknown family, custom model or unfamiliar display name
   passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix, and
-  an effort given with such a name is not applied to it: a warning on the `antigravity-cli`
-  logger says so. A model agy starts serving needs an entry in `models.yaml`, not a code
-  change. `li agent` records the
+  so does a family word followed by anything other than a tier (`hydrogen-7b`). An effort given
+  with such a name is not applied to it: a warning on the `antigravity-cli` logger says so. A
+  model agy starts serving needs an entry in `models.yaml`, not a code change. Every Gemini 4
+  display name reads its family's 1,048,576-token context window. `li agent` records the
   resolved name in run.json as `resolved_model`, beside `model`.
 - **No per-tool stdout events.** `stream_gemini_cli`'s `on_tool_use`/`on_tool_result`
   callbacks are accepted for interface parity with other CLI providers but never fire in this

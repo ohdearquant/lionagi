@@ -621,7 +621,8 @@
     "counts": {
       "orchestrations": "{count, plural, other {# orkestrasi aktif}}",
       "agents": "{count, plural, other {# agen live}}",
-      "attention": "{count, plural, other {# perlu perhatian}}"
+      "attention": "{count, plural, other {# perlu perhatian}}",
+      "partial": "Hanya sebagian pekerjaan aktif yang ditampilkan"
     },
     "group": {
       "direct": "langsung",

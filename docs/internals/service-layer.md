@@ -47,7 +47,11 @@ file only when one of its facts matters, never a code change.
 - **Claude** (`_clamp_claude_effort`): Claude has no `ultra` tier, so
   `ultra` is sent as `max` (`effort_aliases`). Every other level, `xhigh`
   included, is sent as asked on every model, listed or not; a model that does
-  not take a level is refused by the CLI rather than run one tier lower.
+  not take a level is refused by the CLI rather than run one tier lower. On the
+  Messages API route no CLI answers for the level, so an `xhigh` a resumed run
+  inherits is sent as `high` to a model `anthropic.no_xhigh_effort` lists, or a
+  dated release of one (`_clamp_claude_api_effort`); an effort the caller asks
+  for is sent as asked there too.
 - **Codex** (`_clamp_codex_effort`): reasoning-effort ceilings are
   model-dependent, from `effort_ceilings` (read into `_CODEX_ULTRA_MODELS`,
   `_CODEX_MAX_ONLY_MODELS`, `_CODEX_XHIGH_CEILING_MODELS`). Unlisted models

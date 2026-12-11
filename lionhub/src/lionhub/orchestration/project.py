@@ -68,7 +68,7 @@ def _read_project_from_toml(path: Path) -> str | None:
 
 def _from_global_overrides(cwd: Path, remote_slug: str | None) -> tuple[str | None, str | None]:
     """Check project_overrides in the user settings file (settings.yaml in LIONAGI_HOME)."""
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     global_path = user_settings_path()
     if not global_path.is_file():

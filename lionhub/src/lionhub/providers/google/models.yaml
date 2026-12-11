@@ -96,6 +96,13 @@ gemini_code:
     gemini-4-argon: 1048576
     gemini-4: 1048576
     argon: 1048576
+    # The other Gemini 4 families by the display names the resolver writes
+    # ("Gemini 4 Neon (XHigh)"); their short names already read the
+    # "gemini-4" entry. Their family words are not entries of their own, so
+    # another model whose name contains neon, carbon or hydrogen keeps its own window.
+    gemini 4 neon: 1048576
+    gemini 4 carbon: 1048576
+    gemini 4 hydrogen: 1048576
     gemini-3.8-flash: 1048576
     gemini-3.6-flash: 1048576
     gemini-3.5-flash: 1048576

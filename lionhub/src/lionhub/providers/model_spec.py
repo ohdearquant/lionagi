@@ -242,6 +242,39 @@ def _clamp_claude_effort(effort: str, model: str) -> str:
     return _CLAUDE_EFFORT_ALIASES.get(effort, effort)
 
 
+# The Messages API route's model data is in lionhub/providers/anthropic/models.yaml under
+# anthropic: the models served without an xhigh tier, for which an inherited xhigh is sent
+# as high because no CLI answers for the level on that route.
+def _anthropic_no_xhigh_models() -> tuple[str, ...]:
+    section = provider_models(_ANTHROPIC_PACKAGE, "anthropic")
+    models = section.strings("no_xhigh_effort")
+    for model in models:
+        if model != _clamp_name(model):
+            raise section.invalid("no_xhigh_effort", f"{model!r} is not a lowercase model name")
+    return models
+
+
+_ANTHROPIC_NO_XHIGH_MODELS = _anthropic_no_xhigh_models()
+
+
+def _clamp_claude_api_effort(effort: str, model: str) -> str:
+    """The level the Messages API is sent for an effort a resumed run inherited.
+
+    A level Claude has no tier for becomes the tier ``effort_aliases`` names, as on the
+    CLI. ``xhigh`` becomes ``high`` when ``model`` is one ``no_xhigh_effort`` lists, or a
+    dated release of one (the listed name followed by ``-``). Any other level, and
+    ``xhigh`` on any other model, is sent as asked.
+    """
+    effort = _clamp_claude_effort(effort, model)
+    if effort != "xhigh":
+        return effort
+    name = _clamp_name((model or "").split("/", 1)[-1])
+    for listed in _ANTHROPIC_NO_XHIGH_MODELS:
+        if name == listed or name.startswith(listed + "-"):
+            return "high"
+    return effort
+
+
 # agy has no effort kwarg: effort is baked into the --model name as a tier. The tiers each
 # lionagi effort level asks for, in order of preference, are data in
 # lionhub/providers/google/models.yaml under gemini_code.effort_tiers. See

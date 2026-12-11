@@ -308,9 +308,11 @@ async def test_exact_resume_id_does_not_emit_prefix_hint(monkeypatch, tmp_path, 
         ("codex", "gpt-5.4", "max", "reasoning_effort", "xhigh"),
         # an alias is clamped as the provider it names
         ("openai-codex", "gpt-5.4", "max", "reasoning_effort", "xhigh"),
-        # a Claude model with no xhigh tier clamps to high
-        ("claude_code", "claude-sonnet-4-5", "xhigh", "effort", "high"),
-        # bare `sonnet` is on the xhigh list
+        # a Claude model with no xhigh tier is sent xhigh as asked; the CLI answers for it
+        ("claude_code", "claude-sonnet-4-5", "xhigh", "effort", "xhigh"),
+        # ultra, which Claude does not have, is sent as max
+        ("claude_code", "claude-sonnet-4-5", "ultra", "effort", "max"),
+        # and so is bare `sonnet`
         ("claude_code", "sonnet", "xhigh", "effort", "xhigh"),
     ],
 )

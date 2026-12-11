@@ -23,6 +23,21 @@ anthropic:
     claude-3-5-haiku: 200000
     claude-3-opus: 200000
 
+  # Models the Messages API serves without an xhigh effort tier. On this route no
+  # CLI stands between lionagi and the model to answer for a level, so when a
+  # resumed run inherits xhigh and its model is one of these, or a dated release
+  # of one ("claude-sonnet-4-5-20250929"), the request carries high in its place.
+  # An effort the caller asks for is sent as asked, max is never changed, and a
+  # model not listed here is sent xhigh. Names are lowercase.
+  no_xhigh_effort:
+    - claude-opus-4-6
+    - claude-sonnet-4-6
+    - claude-sonnet-4-5
+    - claude-haiku-4-5
+    - claude-3-5-sonnet
+    - claude-3-5-haiku
+    - claude-3-opus
+
 claude_code:
   # The model a spec naming only the provider runs, and the specs that do so.
   default_model: sonnet

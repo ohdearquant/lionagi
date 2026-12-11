@@ -117,7 +117,7 @@ class CommandApprovalError(ValueError):
 
 def settings_label() -> str:
     """The global settings file, as a refusal names it."""
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     return str(user_settings_path(check=False))
 
@@ -138,7 +138,7 @@ def read_flow_commands() -> list[dict[str, Any]]:
     import yaml
 
     from lionagi._errors import ConfigurationError
-    from lionagi._settings import load_global_settings_layer
+    from lionagi.settings import load_global_settings_layer
 
     where = settings_label()
     try:

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from lionagi._settings import _merge_settings_layers
+from lionagi._settings import merge_settings_layers
 from lionagi.libs.nested import deep_merge
 
 _CASES: dict[str, list[dict[str, Any]]] = {
@@ -60,7 +60,7 @@ def test_the_layer_merge_gives_what_deep_merge_gives(case: str) -> None:
     for layer in copy.deepcopy(_CASES[case]):
         deep_merge(expected, layer, mutate=True)
 
-    merged, _sources = _merge_settings_layers(_layers(case))
+    merged, _sources = merge_settings_layers(_layers(case))
 
     assert merged == expected
 
@@ -69,13 +69,13 @@ def test_the_layer_merge_gives_what_deep_merge_gives(case: str) -> None:
 def test_the_layer_merge_records_a_source_for_every_part(case: str) -> None:
     layers = _layers(case)
 
-    merged, sources = _merge_settings_layers(layers)
+    merged, sources = merge_settings_layers(layers)
 
     _assert_sources_fit(merged, sources, {str(path) for path, _layer in layers})
 
 
 def test_each_list_element_names_the_layer_it_came_from() -> None:
-    merged, sources = _merge_settings_layers(_layers("three-layers"))
+    merged, sources = merge_settings_layers(_layers("three-layers"))
 
     assert merged["a"]["b"] == [1, 2, 3]
     assert sources["a"]["b"] == ["layer-0.yaml", "layer-1.yaml", "layer-2.yaml"]

@@ -213,9 +213,9 @@ def _select_agent_effort(
     if requested is not None or stored is None:
         return requested, origin
     if provider == "anthropic":
-        from lionhub.providers.model_spec import _clamp_claude_effort
+        from lionhub.providers.model_spec import _clamp_claude_api_effort
 
-        return _clamp_claude_effort(stored, model), "explicit"
+        return _clamp_claude_api_effort(stored, model), "explicit"
     return stored, "stored" if provider == "openai" else "explicit"
 
 

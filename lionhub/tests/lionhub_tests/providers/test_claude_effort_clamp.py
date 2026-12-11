@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 from lionhub.providers.model_spec import (
+    _clamp_claude_api_effort,
     _clamp_claude_effort,
     _normalize_model,
 )
@@ -91,6 +92,40 @@ def test_ultra_is_not_a_claude_tier_and_becomes_max(model):
 @pytest.mark.parametrize("model", ["opus", "claude-opus-5", "claude-sonnet-5"])
 def test_ordinary_tiers_pass_through_untouched(effort, model):
     assert _clamp_claude_effort(effort, model) == effort
+
+
+# The Messages API route has no CLI to answer for a level, so an inherited xhigh is
+# sent as high to the models anthropic/models.yaml lists under no_xhigh_effort.
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-sonnet-4-6",
+        "anthropic/claude-sonnet-4-6",
+        "claude-sonnet-4-5-20250929",
+        "CLAUDE-HAIKU-4-5",
+        "claude-opus-4-6",
+    ],
+)
+def test_the_api_route_sends_xhigh_as_high_to_a_listed_model(model):
+    assert _clamp_claude_api_effort("xhigh", model) == "high"
+
+
+# A model the list does not name, including one whose name only begins with a
+# listed name's characters, is sent xhigh as asked.
+@pytest.mark.parametrize(
+    "model",
+    ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-9-9", "claude-sonnet-4-60"],
+)
+def test_the_api_route_sends_xhigh_to_a_model_the_list_does_not_name(model):
+    assert _clamp_claude_api_effort("xhigh", model) == "xhigh"
+
+
+@pytest.mark.parametrize(
+    ("effort", "expected"),
+    [("max", "max"), ("ultra", "max"), ("high", "high"), ("low", "low")],
+)
+def test_the_api_route_changes_no_other_level_on_a_listed_model(effort, expected):
+    assert _clamp_claude_api_effort(effort, "claude-sonnet-4-6") == expected
 
 
 @pytest.mark.parametrize("provider", ["claude", "claude_code"])

@@ -653,7 +653,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# orchestration active} other {# orchestrations actives}}",
       "agents": "{count, plural, one {# agent actif} other {# agents actifs}}",
-      "attention": "{count, plural, one {# nécessite une attention} other {# nécessitent une attention}}"
+      "attention": "{count, plural, one {# nécessite une attention} other {# nécessitent une attention}}",
+      "partial": "Seule une partie du travail en cours est affichée"
     },
     "group": {
       "direct": "direct",
