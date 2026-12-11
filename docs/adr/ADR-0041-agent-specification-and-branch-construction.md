@@ -5,11 +5,96 @@
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
-  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted
+  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Proposed
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 17 (2026-12-10): coding commands do not inherit well-known third-party tokens
+
+**Status: Proposed.**
+
+Amendment 3 removes a variable from a coding command's environment when lionagi declares it or
+when its name matches a sensitive-name pattern, and it ruled out a second catalog of names. A token
+that a common tool reads, such as `GH_TOKEN`, `HF_TOKEN` or `NPM_TOKEN`, is neither declared nor
+matched by a pattern, so it reaches every command an agent runs whenever it is set in the parent
+shell. This amendment adds a fixed catalog of such names as a third deny check.
+
+Decision:
+
+- **A third deny check.** A coding command's environment also loses every variable whose
+  upper-cased name equals a member of the third-party token catalog below. The match is on the
+  whole name, case-insensitive, like a declared name; it is not a substring or a pattern, so
+  `MY_GH_TOKEN_PATH` is kept. The check applies wherever Amendment 3's environment policy applies:
+  bash and search, the Seatbelt writer and its cache location discovery, automatic formatting,
+  static tools, coding-tool Git helpers, and configured worktree test gates and auto-repair
+  commands. Configured hooks, notifications, scheduled commands, secret resolvers, provider
+  processes and MCP servers keep their existing environment policies.
+- **The grant is unchanged.** `AgentSpec.command_env_allowlist` (and the matching `CodingToolkit` and
+  `CodingEngine` option) restores a catalog name exactly as it restores a declared or pattern-matched
+  name: the exact spelling named, from the parent environment, and nothing else. A coding agent that
+  runs `gh` names `GH_TOKEN` there. No tool-call argument can grant it.
+- **What a catalog entry is.** A name enters the catalog only when a tool's own documentation says
+  that tool reads the variable as a credential, or, for a name that is a widely used convention
+  rather than one a tool reads by itself, when a tool's documentation shows the name used that way.
+  Each entry carries that source in the table below. A name already matched by a sensitive-name
+  pattern does not enter the catalog, because the pattern already removes it.
+- **One definition.** The catalog is defined once, beside the sensitive-name patterns in the shared
+  catalog that #5545 introduces, and the coding command environment reads it from there. #5545
+  lands first or in the same pull request as this check; the catalog is not added to
+  `lionhub/src/lionhub/tools/command_env.py` as a separate list. `GITHUB_TOKEN`, today one of the explicit
+  authentication names in that module, moves into the catalog; its removal is unchanged.
+- **The pinned behaviour changes.** `tests/test_command_env.py::test_gh_token_is_denied_only_when_declared`
+  pins that an undeclared `GH_TOKEN` passes through. It changes to show `GH_TOKEN` removed by default
+  and restored only by the grant.
+
+The catalog:
+
+| Name | Read by | Source |
+| --- | --- | --- |
+| `GH_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GITHUB_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GH_ENTERPRISE_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GITHUB_ENTERPRISE_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GITLAB_TOKEN` | GitLab CLI | <https://docs.gitlab.com/cli/configuration/> |
+| `HF_TOKEN` | `huggingface_hub` | <https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables> |
+| `HUGGING_FACE_HUB_TOKEN` | `huggingface_hub` (deprecated alias of `HF_TOKEN`) | <https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables> |
+| `UV_PUBLISH_TOKEN` | uv | <https://docs.astral.sh/uv/reference/environment/> |
+| `CARGO_REGISTRY_TOKEN` | Cargo | <https://doc.rust-lang.org/cargo/reference/environment-variables.html> |
+| `NPM_TOKEN` | convention, substituted into `.npmrc` | <https://docs.npmjs.com/using-private-packages-in-a-ci-cd-workflow> |
+| `VAULT_TOKEN` | Vault CLI | <https://developer.hashicorp.com/vault/docs/commands> |
+| `VERCEL_TOKEN` | Vercel CLI | <https://vercel.com/docs/cli/global-options> |
+| `CODECOV_TOKEN` | Codecov uploader | <https://docs.codecov.com/docs/codecov-tokens> |
+| `SNYK_TOKEN` | Snyk CLI | <https://docs.snyk.io/developer-tools/snyk-cli/authenticate-to-use-the-cli> |
+| `SONAR_TOKEN` | SonarScanner | <https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/scanners/sonarscanner> |
+| `DOPPLER_TOKEN` | Doppler CLI | <https://docs.doppler.com/docs/service-tokens> |
+| `SLACK_BOT_TOKEN` | convention, used by Slack Bolt for Python | <https://docs.slack.dev/tools/bolt-python/creating-an-app/> |
+
+Required checks use isolated settings and synthetic values:
+
+- Every catalog name, set in the parent environment, is absent from `bash env`, with and without
+  confinement, and so is its lower-case spelling.
+- No catalog member is matched by any sensitive-name pattern, so the catalog holds only names the
+  patterns miss.
+- A name that contains a catalog name but is not equal to it, such as `MY_GH_TOKEN_PATH`, survives.
+- `command_env_allowlist=("GH_TOKEN",)` restores exactly `GH_TOKEN`; the other catalog names, the
+  declared names and the state-store URL stay absent.
+- The checks Amendment 3 requires still pass unchanged.
+
+Limits:
+
+- A token whose name is in no declaration, matches no pattern and is not in the catalog still
+  reaches a coding command. The catalog covers the tools listed above and grows only by adding a
+  row with its source.
+- MCP servers lionagi starts are outside this check: a stdio server still inherits the parent
+  environment minus the state-store settings and the sensitive-name patterns, so a catalog token
+  reaches it (#5556).
+- A variable named only in an MCP server's `bearer_token_env_var` or `env_http_headers` is removed
+  from coding commands only when the agent's provider forwards MCP to its CLI (#5557).
+- As in Amendment 3, this closes automatic inheritance only. A command can still read files the
+  user can read, including a tool's own credential store such as `gh`'s configuration directory or
+  `~/.npmrc`. It is not a credential confidentiality boundary for arbitrary code.
 
 ## Amendment 16 (2026-12-07): what a Claude Code binary must pass before a read-confined profile runs on it
 
