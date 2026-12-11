@@ -729,6 +729,10 @@ def test_resolve_agy_model(spec, expected):
         "argon.3.5",
         "gemini-4-flash.3.8",
         "gemini-4-flash.3.6-x",
+        "argon-7b",
+        "neon-7b",
+        "carbon-7b",
+        "hydrogen-7b",
     ],
 )
 def test_unlisted_versions_qualifiers_and_families_are_literal(name):
@@ -918,6 +922,37 @@ def test_resolve_agy_model_reapplies_effort_onto_each_gemini_4_family(model, eff
 )
 def test_an_argon_name_has_the_argon_context_window(spec):
     assert lookup_context_window(spec, "gemini_code") == 1_048_576
+
+
+_GEMINI_4_DISPLAY_NAMES = sorted(
+    resolve_agy_model(f"gemini-4-{family}-{tier}")
+    for family in ("argon", "neon", "carbon", "hydrogen")
+    for tier in ("low", "medium", "high", "xhigh")
+)
+
+
+def test_the_display_names_cover_every_gemini_4_tier():
+    assert len(set(_GEMINI_4_DISPLAY_NAMES)) == 14
+    assert "Gemini 4 Neon (XHigh)" in _GEMINI_4_DISPLAY_NAMES
+    assert "Gemini 4 Hydrogen (XHigh)" in _GEMINI_4_DISPLAY_NAMES
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *sorted(set(_GEMINI_4_DISPLAY_NAMES)),
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+    ],
+)
+def test_every_gemini_4_name_reads_its_family_window(name):
+    assert lookup_context_window(name, "gemini_code") == 1_048_576
+
+
+@pytest.mark.parametrize("name", ["neon-7b", "carbon-7b", "hydrogen-7b"])
+def test_a_family_word_in_another_name_reads_no_gemini_window(name):
+    assert lookup_context_window(name) == 128_000
 
 
 def test_resolve_agy_model_38_flash_defaults_medium_and_stays_on_family():

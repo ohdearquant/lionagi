@@ -54,9 +54,17 @@ GEMINI_CODE_CONTEXT_WINDOWS: dict[str, int] = {
     # `gemini-4.5-flash` on `gemini`; `gemini-2.5-pro-argon` keeps its provider's 2.5 Pro
     # window.
     # The windows follow these substrings, not resolve_agy_model's token rules, so
-    # `gemini-4k-flash` reads the `gemini-4` row while it resolves to 3.5 Flash.
+    # `gemini-4k-flash` reads the `gemini-4` row while resolve_agy_model passes it to agy
+    # unchanged.
     "gemini-4": 1_048_576,
     "argon": 1_048_576,
+    # The other Gemini 4 families by the display names the resolver writes into the
+    # endpoint ("Gemini 4 Neon (XHigh)"); their spec names already read the `gemini-4`
+    # row. Their family words are not rows of their own, so another model whose name
+    # contains `neon`, `carbon` or `hydrogen` keeps its own window.
+    "gemini 4 neon": 1_048_576,
+    "gemini 4 carbon": 1_048_576,
+    "gemini 4 hydrogen": 1_048_576,
     "gemini-3.8-flash": 1_048_576,
     "gemini-3.6-flash": 1_048_576,
     "gemini-3.5-flash": 1_048_576,
