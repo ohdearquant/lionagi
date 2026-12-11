@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 from lionhub_tests.orchestration._test_support_state_store import _configure, _seed
 
-from lionagi.ln.concurrency import Event, create_task_group
+from lionagi.ln.concurrency import Event, create_task_group, sleep
 from lionagi_studio.app import create_app
 from lionagi_studio.services import attention_board, shows
 
@@ -31,6 +31,13 @@ def _client():
 @pytest.fixture(autouse=True)
 def _token(monkeypatch):
     monkeypatch.setenv("LIONAGI_STUDIO_AUTH_TOKEN", "board-fixture")
+
+
+@pytest.fixture(autouse=True)
+def _read_every_request(monkeypatch):
+    # These tests read every source on each request. The gated-plays window
+    # has its own tests at the end of this module, which set it back.
+    monkeypatch.setattr(attention_board, "_GATED_PLAYS_FRESH_SEC", 0.0)
 
 
 @pytest.fixture
@@ -426,3 +433,111 @@ async def test_recent_failure_window_retains_the_browser_integer_clock(readers, 
         assert {row["id"] for row in edge["active"]} == {"run:r", "inv:i"}
         clock.return_value = 86_501.0
         assert (await _board(client))["active"] == []
+
+
+@pytest.fixture
+def window(monkeypatch, clock):
+    monotonic = Mock(return_value=10.0)
+    monkeypatch.setattr(attention_board, "_GATED_PLAYS_FRESH_SEC", 5.0)
+    monkeypatch.setattr(attention_board, "time", SimpleNamespace(time=clock, monotonic=monotonic))
+    return monotonic
+
+
+async def test_gated_plays_are_read_once_per_window(readers, clock, window):
+    readers["gated_plays"].return_value = [_play(1)]
+    async with _client() as client:
+        first = await _board(client)
+        clock.return_value = 101.25
+        window.return_value = 14.9
+        reused = await _board(client)
+        readers["gated_plays"].assert_awaited_once_with(limit=1025)
+        assert readers["runs"].await_count == 2
+        assert (
+            reused["sources"]["gated_plays"]
+            == first["sources"]["gated_plays"]
+            == {
+                "state": "fresh",
+                "sampled_at": 100.25,
+                "error_class": None,
+                "truncated": False,
+            }
+        )
+        assert reused["sources"]["runs"]["sampled_at"] == 101.25
+        assert {row["id"] for row in reused["active"]} == {"play:review:1"}
+
+        readers["gated_plays"].return_value = [_play(1), _play(2)]
+        clock.return_value = 102.25
+        window.return_value = 15.0
+        expired = await _board(client)
+        assert readers["gated_plays"].await_count == 2
+        assert expired["sources"]["gated_plays"]["sampled_at"] == 102.25
+        assert {row["id"] for row in expired["active"]} == {"play:review:1", "play:review:2"}
+
+
+async def test_concurrent_requests_share_one_gated_plays_read(readers, clock, window):
+    entered = 0
+    all_entered = Event()
+    release = Event()
+
+    async def read_runs(*, limit):
+        nonlocal entered
+        entered += 1
+        if entered == 3:
+            all_entered.set()
+        return []
+
+    async def read_plays(*, limit):
+        await release.wait()
+        return [_play(1)]
+
+    readers["runs"].side_effect = read_runs
+    readers["gated_plays"].side_effect = read_plays
+    boards = []
+    async with _client() as client:
+
+        async def fetch():
+            boards.append(await _board(client))
+
+        async with create_task_group() as group:
+            for _ in range(3):
+                group.start_soon(fetch)
+            await all_entered.wait()
+            # Let every request reach the gated-plays sample before the first read ends.
+            await sleep(0.05)
+            release.set()
+
+    assert readers["gated_plays"].await_count == 1
+    assert [board["sources"]["gated_plays"]["sampled_at"] for board in boards] == [100.25] * 3
+    assert all({row["id"] for row in board["active"]} == {"play:review:1"} for board in boards)
+
+
+async def test_a_failed_gated_plays_read_is_not_reused(readers, clock, window):
+    readers["gated_plays"].side_effect = OSError()
+    async with _client() as client:
+        cold = await _board(client)
+        assert cold["sources"]["gated_plays"] == {
+            "state": "never_loaded",
+            "sampled_at": None,
+            "error_class": "unavailable",
+            "truncated": False,
+        }
+        readers["gated_plays"].side_effect = None
+        readers["gated_plays"].return_value = [_play(1)]
+        clock.return_value = 101.25
+        loaded = await _board(client)
+        assert readers["gated_plays"].await_count == 2
+        assert loaded["sources"]["gated_plays"]["sampled_at"] == 101.25
+
+        readers["gated_plays"].side_effect = TimeoutError()
+        clock.return_value = 102.25
+        window.return_value = 15.0
+        for _ in range(2):
+            stale = await _board(client)
+            assert stale["sources"]["gated_plays"] == {
+                "state": "stale",
+                "sampled_at": 101.25,
+                "error_class": "timeout",
+                "truncated": False,
+            }
+            assert {row["id"] for row in stale["active"]} == {"play:review:1"}
+        assert readers["gated_plays"].await_count == 4

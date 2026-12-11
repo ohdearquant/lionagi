@@ -44,6 +44,7 @@ __all__ = (
     "ChildSandboxPolicy",
     "admit_claude_read_roots",
     "agy_keychain_allowed",
+    "bind_resumed_profile",
     "check_claude_cli_floor",
     "check_sandbox_backend",
     "claude_settings_argument",
@@ -441,14 +442,26 @@ _MAX_LINK_HOPS = 40
 
 
 def _link_hops(path: str) -> list[str]:
-    """Every link ``path`` passes through, then the path it finally resolves to.
+    """Each link the last component of ``path`` leads through, then the path it resolves to.
 
-    Each hop is named, not only the last, because replacing any link in a chain redirects
-    what the first one loads. Resolution is not strict, so a link whose target is missing
-    still names that target.
+    The walk starts in the real directory holding the last component, so a ``..`` is taken
+    where a preceding link leads, as it is when the file is read, and the last component is
+    named there when it is a link. Each later hop is named, not only the last, because
+    replacing any link in a chain redirects what the first one loads. A link that is a
+    directory component of the path or of a hop is followed but not named. Resolution is not
+    strict, so a link whose target is missing still names that target.
     """
     hops: list[str] = []
-    current = os.path.abspath(os.path.expanduser(path))
+    expanded = os.path.expanduser(path)
+    while len(expanded) > 1 and expanded.endswith(("/", "/.")):
+        expanded = expanded[:-1] if expanded.endswith("/") else expanded[:-2]
+    parent, name = os.path.split(expanded)
+    if name in ("", ".", ".."):
+        current = os.path.realpath(expanded)
+    else:
+        current = os.path.join(os.path.realpath(parent or os.curdir), name)
+    if os.path.islink(current):
+        hops.append(current)
     for _ in range(_MAX_LINK_HOPS):
         if not os.path.islink(current):
             break
@@ -1422,6 +1435,38 @@ def policy_from_dict(data: dict) -> ChildSandboxPolicy:
         deny_edit=tuple(_path_list("deny_edit", data.get("deny_edit", []))),
         profile=profile,
     )
+
+
+def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
+    """Hold each resumed model's stored policy to the profile the resume is launched for.
+
+    A resumed branch brings its policy back from the run's own files, so the profile name in
+    it does not choose the ``allow_read`` exemption ``effective_policy`` applies: only
+    ``profile``, the agent profile the resume names, can. A stored policy naming another
+    profile, or naming one when the resume names none, keeps its own lists and loses the name,
+    so the resume runs without that exemption, and a warning names the flag that keeps it.
+    A model without a stored policy is left as it is.
+
+    Raises:
+        ConfigurationError: a stored policy is malformed.
+    """
+    for model in models:
+        kwargs = model.endpoint.config.kwargs
+        data = kwargs.get("child_sandbox")
+        if data is None:
+            continue
+        stored = policy_from_dict(data)
+        if stored.profile is None or stored.profile == profile:
+            continue
+        logger.warning(
+            "child_sandbox: this branch was launched under agent profile %r and is resumed "
+            "under %s, so it runs without that profile's read exemption; resume it with "
+            "-a %s to keep the exemption",
+            stored.profile,
+            "no profile" if profile is None else repr(profile),
+            stored.profile,
+        )
+        kwargs["child_sandbox"] = dataclasses.replace(stored, profile=None).to_dict()
 
 
 def effective_policy(stored: ChildSandboxPolicy) -> ChildSandboxPolicy:
