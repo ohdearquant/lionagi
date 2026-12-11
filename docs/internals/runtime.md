@@ -1490,7 +1490,10 @@ compat even though the underlying binary is `agy`.
   resolution (e.g. `li agent -r ... --effort ...`), while a `model` the caller explicitly typed
   in the current turn still wins regardless. Known aliases also accept release qualifiers such as `preview` and
   supported tier words. A new version, unknown family, custom model or unfamiliar display name
-  passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix. `li agent` records the
+  passes verbatim to agy, even when its name contains `pro`, `flash` or an effort suffix, and so
+  does a family word followed by anything other than a tier or release qualifier
+  (`hydrogen-7b`). Every Gemini 4 display name reads its family's 1,048,576-token context
+  window. `li agent` records the
   resolved name in run.json as `resolved_model`, beside `model`.
 - **No per-tool stdout events.** `stream_gemini_cli`'s `on_tool_use`/`on_tool_result`
   callbacks are accepted for interface parity with other CLI providers but never fire in this

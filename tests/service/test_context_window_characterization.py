@@ -64,7 +64,7 @@ _LEGACY_TABLES = [
 # Lookups the parity check compares: every distinct model string built from the window keys,
 # times every distinct hint (none, the empty string, each catalog key, every alias a provider
 # declares, each key in upper case and padded with spaces, and an unknown name).
-_PARITY_COMPARISONS = 28000
+_PARITY_COMPARISONS = 28840
 
 # Number of entries in each provider's CONTEXT_WINDOWS table.
 _TABLE_SIZES = {
@@ -75,7 +75,7 @@ _TABLE_SIZES = {
     "deepseek": 8,
     "nvidia_nim": 5,
     "perplexity": 2,
-    "gemini_code": 11,
+    "gemini_code": 14,
     "pi": 1,
     "groq": 4,
     "gemini": 4,
