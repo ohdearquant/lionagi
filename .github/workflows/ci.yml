@@ -626,7 +626,6 @@ jobs:
             - 'lionagi/_moved.py'
             - 'lionagi/_paths.py'
             - 'lionagi/_provider_errors.py'
-            - 'lionagi/_settings.py'
             - 'lionagi/_state_refusal.py'
             - 'lionagi/config.py'
             - 'lionagi/hooks/**'
@@ -637,6 +636,7 @@ jobs:
             - 'lionagi/protocols/**'
             - 'lionagi/service/**'
             - 'lionagi/session/**'
+            - 'lionagi/settings.py'
             - 'lionagi/testing/**'
             - 'lionagi/version.py'
             # The filter test follows module-load imports from the LionHub modules
