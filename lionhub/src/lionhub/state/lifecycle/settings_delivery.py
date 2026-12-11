@@ -9,7 +9,7 @@ import logging
 from contextvars import ContextVar
 from typing import Any
 
-from lionagi._settings import load_global_settings_layer
+from lionagi.settings import load_global_settings_layer
 
 from .callbacks import RunTerminalEnvelope
 from .notify_settings import (

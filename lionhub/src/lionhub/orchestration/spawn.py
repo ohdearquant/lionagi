@@ -220,7 +220,7 @@ def refuse_require_hooks(
 def _declared_lionagi_hooks(profile: Any) -> list[str]:
     """The lionagi hooks declared for a leg of *profile*, one label each: the global settings'
     ``hooks_external`` and ``hooks`` blocks, and the profile's own ``hooks``."""
-    from lionagi._settings import load_settings, user_settings_path
+    from lionagi.settings import load_settings, user_settings_path
 
     settings = load_settings(include_project=False)
     declared: list[str] = []

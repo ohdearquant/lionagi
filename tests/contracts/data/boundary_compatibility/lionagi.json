@@ -39,7 +39,7 @@
       "__all__ = (\n    \"AmbiguousProfileNameError\",\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"checked_lionagi_home\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_home\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/_settings.py": [
-      "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"project_search_root\",\n    \"user_settings_path\",\n)"
+      "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"check_project_settings_file\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"merge_settings_layers\",\n    \"project_search_dirs\",\n    \"project_search_root\",\n    \"settings_layers\",\n    \"user_settings_path\",\n)"
     ],
     "lionagi/_state_refusal.py": [
       "__all__ = (\n    \"StateCompatibilityRefused\",\n    \"refusal_in\",\n)"
@@ -47,6 +47,10 @@
     "lionagi/_types.py": [
       "_lazy_type_cache: dict[str, object] = {}",
       "def __getattr__(name: str):\n    if name in _lazy_type_cache:\n        return _lazy_type_cache[name]\n\n    from lionagi.ln import import_module\n\n    for mod_path in _SOURCE_MODULES:\n        try:\n            mod = import_module(f\".{mod_path}\", package=__name__.rpartition(\".\")[0])\n            if hasattr(mod, name):\n                obj = getattr(mod, name)\n                _lazy_type_cache[name] = obj\n                return obj\n        except (ImportError, AttributeError):\n            continue\n\n    raise AttributeError(f\"module '{__name__}' has no attribute '{name}'\")"
+    ],
+    "lionagi/settings.py": [
+      "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"check_project_settings_file\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"merge_settings_layers\",\n    \"project_search_dirs\",\n    \"project_search_root\",\n    \"settings_layers\",\n    \"user_settings_path\",\n)",
+      "def __getattr__(name: str) -> Any:\n    if name in __all__:\n        from lionagi import _settings\n\n        return getattr(_settings, name)\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
     ],
     "lionagi/utils.py": [
       "__all__ = (\n    \"UndefinedType\",\n    \"KeysDict\",\n    \"Params\",\n    \"DataClass\",\n    \"UNDEFINED\",\n    \"copy\",\n    \"is_same_dtype\",\n    \"is_coro_func\",\n    \"to_list\",\n    \"create_path\",\n    \"get_bins\",\n    \"logger\",\n    \"Enum\",\n    \"hash_dict\",\n    \"is_union_type\",\n    \"union_members\",\n    \"Unset\",\n    \"UnsetType\",\n    \"Undefined\",\n    \"MaybeSentinel\",\n    \"MaybeUndefined\",\n    \"MaybeUnset\",\n    \"is_import_installed\",\n    \"import_module\",\n    \"to_dict\",\n    \"LIONAGI_HOME\",\n)"
@@ -138,11 +142,15 @@
     "lionagi/_settings.py": [
       "LionagiHomeNotAbsoluteError",
       "SettingsLocationError",
+      "check_project_settings_file",
       "find_project_settings_file",
       "load_global_settings_layer",
       "load_project_settings_layer",
       "load_settings",
+      "merge_settings_layers",
+      "project_search_dirs",
       "project_search_root",
+      "settings_layers",
       "user_settings_path"
     ],
     "lionagi/_state_refusal.py": [

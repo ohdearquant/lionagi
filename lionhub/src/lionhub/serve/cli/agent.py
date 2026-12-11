@@ -1553,7 +1553,7 @@ def _report_mcp_resolution(
         return
 
     if resolution.reason == "no_mcp_config_found":
-        from lionagi._settings import load_global_settings_layer
+        from lionagi.settings import load_global_settings_layer
 
         try:
             settings = load_global_settings_layer()

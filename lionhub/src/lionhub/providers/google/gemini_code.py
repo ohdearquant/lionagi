@@ -27,7 +27,6 @@ from lionagi._provider_errors import (
     ProviderTeardownError,
     classify_provider_error,
 )
-from lionagi._settings import user_settings_path
 from lionagi.libs.path_safety import check_paths_safe, contain_paths_in_root
 from lionagi.ln.concurrency import current_time
 from lionagi.ln.concurrency.utils import maybe_await
@@ -35,6 +34,7 @@ from lionagi.service.connections.agentic_endpoint import AgenticEndpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
 from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
+from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
 from lionhub.providers._cli_runtime_fields import ChildEnvironment
