@@ -976,9 +976,10 @@ This section records what the tree holds against each decision. It changes no de
   `done` per accepted request, and the per-frame `truncation` field are built. Not built: an
   `OperatorFrame` model, so `extra="forbid"` and `frozen` are not enforced on the envelope or
   its payloads; the store also writes fields D2 does not declare, `role` on text frames and
-  the confirmation state `cancelled` on a denial. Defect: the store rewrites a turn's
-  `truncation` frame in place with later counts, which breaks frame immutability; the
-  `final` field and the final `truncation` frame are not built.
+  the confirmation state `cancelled` on a denial. The D7 `truncation` frames are built:
+  the first refusal stores a frame with `final: false`, later refusals are counted on the
+  turn without rewriting it, and the turn's end writes the `final: true` totals before
+  `done`.
 - **D3**: built: a closed tool table with `extra="forbid"` inputs, typed `navigate` and
   schedule `prefill` effects validated before emission, and `update_conversation`. Not
   built: a schema generated from ADR-0080's registry (the space set and the space/parameter
