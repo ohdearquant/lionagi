@@ -9887,6 +9887,24 @@
           "summary": "List Runs",
           "parameters": [
             {
+              "name": "cursor",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The next_cursor of the previous page of the 'active' list in its default order. That list is ordered by creation time, newest first, so a run updated while it is read keeps its place.",
+                "title": "Cursor"
+              },
+              "description": "The next_cursor of the previous page of the 'active' list in its default order. That list is ordered by creation time, newest first, so a run updated while it is read keeps its place."
+            },
+            {
               "name": "kind",
               "in": "query",
               "required": false,

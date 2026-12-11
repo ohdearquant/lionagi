@@ -24,13 +24,16 @@ const STABLE_RESUMPTION_COUNT = 2;
  * ends its pages cannot hold the poll open. */
 const MAX_ACTIVE_PAGES = 25;
 
-type RunScope = Omit<RunListParams, "page" | "per_page" | "status">;
+type RunScope = Omit<RunListParams, "page" | "per_page" | "status" | "cursor">;
 
 /**
  * Every page of the active-filtered run list. One page holds at most
  * PAGE_SIZE runs, so live counts built from the first page alone stop there.
  * A response without active_only is returned as it came: that server did not
- * apply the filter and its pages are not the in-flight set.
+ * apply the filter and its pages are not the in-flight set. Pages follow the
+ * server's cursor, which is keyed on creation time and id, so a run updated or
+ * finished during the read cannot push an unread one past it. A server without
+ * the cursor is paged by page number.
  */
 async function listActiveRuns(scope: RunScope): Promise<RunListResponse> {
   const first = await listRuns({ per_page: PAGE_SIZE, status: [ACTIVE_STATUS], ...scope });
@@ -39,7 +42,12 @@ async function listActiveRuns(scope: RunScope): Promise<RunListResponse> {
   const seen = new Set(runs.map((r) => r.id));
   let last = first;
   for (let page = 2; last.has_next && last.runs.length > 0 && page <= MAX_ACTIVE_PAGES; page++) {
-    last = await listRuns({ page, per_page: PAGE_SIZE, status: [ACTIVE_STATUS], ...scope });
+    const cursor = last.next_cursor;
+    last = await listRuns(
+      cursor
+        ? { per_page: PAGE_SIZE, status: [ACTIVE_STATUS], cursor, ...scope }
+        : { page, per_page: PAGE_SIZE, status: [ACTIVE_STATUS], ...scope },
+    );
     // Rows move between pages while the poll reads them; a run seen twice
     // is listed once.
     for (const r of last.runs) {

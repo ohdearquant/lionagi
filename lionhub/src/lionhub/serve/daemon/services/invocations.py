@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import time
 from functools import partial as _partial
@@ -17,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from lionagi._errors import NotFoundError, ValidationError
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services._io import parse_json_col as _parse_json_col
+from lionhub.serve.daemon.services._keyset_cursor import decode_cursor, encode_cursor
 from lionhub.state.db import (
     ACTIVE_STATUS_FILTER,
     INVOCATION_TERMINAL_STATUSES,
@@ -67,45 +67,26 @@ async def _invocation_health(
     return worst_health(healths).value, last_activity
 
 
-_CURSOR_VERSION = 1
-
-
 def _cursor_filters(*, skill: str | None, plugin: str | None) -> list[str | None]:
     return [skill, plugin, ACTIVE_STATUS_FILTER]
 
 
 def _encode_cursor(row: dict[str, Any], *, skill: str | None, plugin: str | None) -> str:
-    payload = {
-        "v": _CURSOR_VERSION,
-        "started_at": row["started_at"],
-        "id": row["id"],
-        "filters": _cursor_filters(skill=skill, plugin=plugin),
-    }
-    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return encode_cursor(
+        anchor="started_at",
+        position=row["started_at"],
+        row_id=row["id"],
+        filters=_cursor_filters(skill=skill, plugin=plugin),
+    )
 
 
 def _decode_cursor(cursor: str, *, skill: str | None, plugin: str | None) -> tuple[float, str]:
-    try:
-        padded = cursor + "=" * (-len(cursor) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
-        if not isinstance(payload, dict) or payload.get("v") != _CURSOR_VERSION:
-            raise ValueError("unsupported version")
-        if payload.get("filters") != _cursor_filters(skill=skill, plugin=plugin):
-            raise ValueError("filters changed")
-        started_at = payload["started_at"]
-        invocation_id = payload["id"]
-        if (
-            isinstance(started_at, bool)
-            or not isinstance(started_at, int | float)
-            or not isinstance(invocation_id, str)
-            or not invocation_id
-        ):
-            raise ValueError("invalid anchor")
-        return float(started_at), invocation_id
-    except (KeyError, TypeError, ValueError) as exc:
-        # json.JSONDecodeError, binascii.Error and UnicodeDecodeError are ValueErrors.
-        raise ValidationError("Invalid invocation cursor") from exc
+    return decode_cursor(
+        cursor,
+        anchor="started_at",
+        filters=_cursor_filters(skill=skill, plugin=plugin),
+        what="invocation",
+    )
 
 
 async def _load_invocations_from_db(
