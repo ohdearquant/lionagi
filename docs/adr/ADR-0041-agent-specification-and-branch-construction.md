@@ -1465,6 +1465,10 @@ Decision:
   tool set or a bound this version does not run, is refused before a run exists. A non-CLI
   branch without the record keeps the earlier path. Queued operator
   messages drain at turn end as further turns of the loop.
+- A resumed Claude Code child keeps an agent profile's `allow_read` exemption only when the
+  resume names that profile with `-a`: the profile named in the sandbox policy stored with the
+  branch does not choose it, and a resume under another profile or none keeps the stored deny
+  lists without the exemption.
 - An API model is built from its model spec alone; the CLI display options (`-v`, `--theme`)
   are not put on its request, on a new leg or a resume.
 
