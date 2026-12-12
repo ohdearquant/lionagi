@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import tempfile
 import tomllib
 
 import pytest
@@ -346,3 +347,78 @@ def test_a_copies_directory_others_can_open_or_that_is_a_link_is_refused(
 
     with pytest.raises(ConfigurationError, match="only this user"):
         private_khive_config(parent)
+
+
+def test_the_copies_are_outside_every_root_a_seatbelt_child_may_write(
+    monkeypatch, tmp_path, _clean_env
+):
+    """The default layout: the lionagi home under the home directory, the temporary directory
+    elsewhere. The API agent's policy and the Antigravity CLI's, with a run output root."""
+    from lionhub.providers.google.gemini_code import _AGY_STATE_DIRS
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    home = _clean_env / ".lionagi"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    run_output = home / "runs" / "run-1"
+    run_output.mkdir(parents=True)
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    copies = os.path.realpath(home / PRIVATE_CONFIG_DIRECTORY)
+
+    api = SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True)
+    gemini = SeatbeltPolicy.for_workspace(
+        workspace,
+        network=True,
+        extra_roots=[*(os.path.expanduser(d) for d in _AGY_STATE_DIRS), run_output],
+        pty=True,
+        per_leg_uv_cache=True,
+    )
+
+    for policy in (api, gemini):
+        assert str(temp.resolve()) in policy.writable_roots
+        for root in policy.writable_roots:
+            assert not (copies + "/").startswith(root.rstrip("/") + "/"), root
+            assert not (root + "/").startswith(copies + "/"), root
+
+
+@pytest.mark.parametrize("where", ["workspace", "extra-root", "inside-copies"])
+def test_a_writable_root_holding_the_copies_or_inside_them_is_refused(monkeypatch, tmp_path, where):
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    project = tmp_path / "project"
+    home = project / ".lionagi"
+    inner = home / PRIVATE_CONFIG_DIRECTORY / "sub"
+    inner.mkdir(parents=True)
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    roots = {
+        "workspace": {"workspace_root": project},
+        "extra-root": {"workspace_root": workspace, "extra_roots": [home]},
+        "inside-copies": {"workspace_root": workspace, "extra_roots": [inner]},
+    }[where]
+
+    with pytest.raises(ConfigurationError, match="private khive configs"):
+        SeatbeltPolicy.for_workspace(**roots, per_leg_uv_cache=True)
+
+
+def test_the_temporary_directory_is_passed_over_unless_it_is_the_workspace(monkeypatch, tmp_path):
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    temp = tmp_path / "tmp"
+    home = temp / "lionagi-home"
+    home.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+
+    SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True)
+    with pytest.raises(ConfigurationError, match="private khive configs"):
+        SeatbeltPolicy.for_workspace(temp, per_leg_uv_cache=True)

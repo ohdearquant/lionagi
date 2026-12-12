@@ -87,6 +87,7 @@ __all__ = (
     "is_khive_server",
     "minted_child_actor",
     "minted_child_actor_config",
+    "private_config_directory",
     "private_khive_config",
     "run_khive_actor",
 )
@@ -364,6 +365,20 @@ def _set_require_attributed(text: str, parsed: Mapping[str, Any], source: str | 
     return edited
 
 
+def private_config_directory() -> str:
+    """The path of the directory under the lionagi home that holds private khive configs.
+
+    Only the path: nothing is created or checked. A child's sandbox refuses a writable root
+    that holds it (``lionhub.tools._seatbelt``).
+
+    Raises:
+        LionagiHomeRelativeError: the lionagi home is a relative path.
+    """
+    from lionagi._paths import checked_lionagi_home
+
+    return os.path.join(checked_lionagi_home("private khive configs"), PRIVATE_CONFIG_DIRECTORY)
+
+
 def _private_directory() -> str:
     """The 0700 directory under the lionagi home that holds private configs, created on first use.
 
@@ -375,9 +390,7 @@ def _private_directory() -> str:
         ConfigurationError: the lionagi home is a relative path, or the directory cannot be
             created, or is a link, belongs to another user or is open to others.
     """
-    from lionagi._paths import checked_lionagi_home
-
-    path = os.path.join(checked_lionagi_home("private khive configs"), PRIVATE_CONFIG_DIRECTORY)
+    path = private_config_directory()
     try:
         os.makedirs(path, mode=0o700, exist_ok=True)
         info = os.lstat(path)
@@ -432,7 +445,9 @@ def private_khive_config(directory: str | os.PathLike[str]) -> str:
     set it and another file the server would read does, the copy sets it. The copy is a 0400
     file named by its SHA-256 digest, in the 0700 directory ``PRIVATE_CONFIG_DIRECTORY`` under
     the lionagi home, which is never removed; the same content is written once, and a copy whose
-    bytes changed is written again.
+    bytes changed is written again. The server still starts in ``directory``: khive resolves a
+    relative path the config declares against the server's working directory, not against the
+    config file's, so the copy relies on that directory being unchanged.
 
     Raises:
         ConfigurationError: an inherited ``KHIVE_CONFIG`` names no file, a file the server would

@@ -667,11 +667,21 @@ def test_a_record_of_the_policy_the_probe_measured_passes_the_launch_check(
 
 
 @pytest.mark.parametrize("where", ["holds", "inside"])
-def test_a_writable_root_overlapping_the_record_directory_is_refused(home, one_volume, where):
+def test_a_writable_root_overlapping_the_record_directory_is_refused(
+    home, one_volume, where, monkeypatch
+):
     _record(home)
     records = seatbelt_read_probe.read_record_dir()
     work = home / "home" if where == "holds" else records / "ws"
     work.mkdir(exist_ok=True)
+    if where == "holds":
+        # A workspace at the lionagi home also holds its private khive configs, so the policy
+        # itself is refused first; the record check is then read with that refusal set aside.
+        with pytest.raises(ConfigurationError, match="private khive configs"):
+            SeatbeltPolicy.for_workspace(work, per_leg_uv_cache=True, read_roots=())
+        monkeypatch.setattr(
+            _seatbelt, "_refuse_roots_holding_private_configs", lambda roots, *, exempt: None
+        )
     policy = SeatbeltPolicy.for_workspace(work, per_leg_uv_cache=True, read_roots=())
     with pytest.raises(ConfigurationError, match="read probe record directory"):
         seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())

@@ -159,6 +159,11 @@ class _Staging:
 # never charged for a newer upload that is still staging, so of two uploads that each fit while
 # both are staging, the newer one is the one refused. The registration's own check inside the
 # writer transaction stays the final word.
+#
+# This count lives in one process. Uploads staging in another server process on the same
+# database are not in it, so across processes only the registration check limits them: each may
+# stage a body that fits on its own, and the one that registers second is refused after its
+# bytes have arrived.
 _STAGING: dict[str, list[_Staging]] = {}
 
 

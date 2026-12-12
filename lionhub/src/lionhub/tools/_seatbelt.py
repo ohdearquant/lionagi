@@ -304,6 +304,34 @@ def _unreadable_paths(
     return tuple(unreadable)
 
 
+def _refuse_roots_holding_private_configs(roots: Sequence[str], *, exempt: str | None) -> None:
+    """Refuse writable *roots* when one holds the private khive configs' directory or lies in it.
+
+    A child agent's khive server starts on a copy kept in that directory
+    (``lionhub.agent.khive_actor.private_config_directory``), so a child that could write
+    there could choose its own server's config. *exempt*, the temporary directory unless it is
+    the workspace, is passed over as ``_unreadable_paths`` passes over it: test harnesses keep a
+    lionagi home there. A relative lionagi home holds no copies, since none is written to it.
+    """
+    from lionagi._paths import LionagiHomeRelativeError
+    from lionhub.agent.khive_actor import private_config_directory
+
+    try:
+        copies = Path(private_config_directory()).expanduser().resolve()
+    except LionagiHomeRelativeError:
+        return
+    for root in roots:
+        if root == exempt:
+            continue
+        if _within(copies, Path(root)) or _within(Path(root), copies):
+            raise ConfigurationError(
+                f"the writable root {root!r} holds or lies inside {str(copies)!r}, where the "
+                "private khive configs a child agent's khive server starts on are kept, so the "
+                "child could change them; set LIONAGI_HOME outside the directories the child "
+                "may write"
+            )
+
+
 @dataclass(frozen=True)
 class SeatbeltPolicy:
     """The resolved writable roots, the read-only paths inside them, the network switch, the
@@ -367,7 +395,9 @@ class SeatbeltPolicy:
         the roots. A read root that is the home directory or holds it is refused, since every
         read would then pass. ``keychain`` allows the lookup of the keychain service, so a
         command can read any keychain item whose access list admits the program asking; the
-        caller decides it, and only the Antigravity CLI's policy passes it."""
+        caller decides it, and only the Antigravity CLI's policy passes it. A writable root
+        that holds the directory of private khive configs under the lionagi home, or lies in
+        it, is refused; the temporary directory is passed over unless it is the workspace."""
         from lionhub.agent.child_sandbox import _refuse_a_home_workspace
 
         _refuse_a_home_workspace(workspace_root)
@@ -395,6 +425,9 @@ class SeatbeltPolicy:
         # location the user keeps under it stays unreadable to commands but could be moved and
         # then read.
         temp = str(Path(tempfile.gettempdir()).expanduser().resolve())
+        _refuse_roots_holding_private_configs(
+            roots, exempt=temp if temp != str(workspace) else None
+        )
         unreadable = _unreadable_paths(
             deny_read,
             roots,
