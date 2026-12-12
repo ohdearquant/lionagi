@@ -232,6 +232,7 @@ def test_all_shared_python_setup_callers_provision_local_postgres():
     assert sorted(_postgres_setup_problems(workflows, broken)) == [
         "ci.yml:test lacks guarded local PostgreSQL provisioning",
         "dev-full-matrix.yml:test lacks guarded local PostgreSQL provisioning",
+        "release.yml:test lacks guarded local PostgreSQL provisioning",
     ]
 
     unguarded = copy.deepcopy(action)
@@ -240,6 +241,7 @@ def test_all_shared_python_setup_callers_provision_local_postgres():
     assert sorted(_postgres_setup_problems(workflows, unguarded)) == [
         "ci.yml:test lacks guarded local PostgreSQL provisioning",
         "dev-full-matrix.yml:test lacks guarded local PostgreSQL provisioning",
+        "release.yml:test lacks guarded local PostgreSQL provisioning",
     ]
 
 
