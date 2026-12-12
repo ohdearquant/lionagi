@@ -134,10 +134,16 @@ network setting is never a default for its commands.
 #### Provider entry, discovery and login
 
 Each provider starts with the provider environment. Test a newly generated
-`LIONAGI_AGENT_DEPTH` where the launcher sets depth. A grouped process gets
-its own `LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN` from the group launcher.
-Never accept either marker from a profile. The admission inputs
+`LIONAGI_AGENT_DEPTH` where the launcher sets depth. Never accept depth or
+`LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN` from a profile. The admission inputs
 `LIONAGI_SUBAGENT_ACCOUNT` and `LIONAGI_SUBAGENT_ACCOUNT_CAP` stay upstream.
+
+The group launcher uses a fresh private marker for each trusted worker group.
+It contributes to [process identity checks](../internals/ln-primitives.md)
+during cleanup. Possession alone grants no authority. Keep the marker within
+that trusted group. Never expose it to an untrusted provider, command,
+server or descendant, even on a grouped launch. If a route requires that
+exposure for cleanup, refuse it under A2. Keep the cleanup checks intact.
 
 | Route | Additional fixture names and required distinctions |
 |---|---|
@@ -156,7 +162,12 @@ refuses under D1 even when the tool's copy of the environment is empty.
 #### Commands and services
 
 Start each external command with the command environment unless D2 specifies
-the server environment. Apply the group marker only on grouped launches.
+the server environment. Seed a parent marker and check for the absence of
+both inherited and newly generated group markers inside each untrusted
+child and its descendants. Include grouped and ungrouped launches. For
+a refused route, verify that no child starts. As a positive control, check
+that two trusted worker groups receive distinct fresh markers and neither
+receives the parent's value. Record no marker values.
 
 | Route | Additional fixture names and checks |
 |---|---|
