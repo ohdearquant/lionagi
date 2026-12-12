@@ -1886,6 +1886,22 @@ unused.
 
 ### `coding.py`
 
+Coding commands drop declared credentials, sensitive name patterns and the exact
+third-party token names listed in ADR-0041 Amendment 17.
+For example, a command that needs GitHub CLI authentication can use a profile
+with `command_env_allowlist: [GH_TOKEN]`. Only that spelling is restored, from
+the parent environment. A command cannot grant itself access. Store selection
+and migration settings stay excluded. A longer name such as `MY_GH_TOKEN_PATH`
+passes the exact-name check. This limits automatic inheritance. It does not
+restrict files the command can read.
+
+`lionagi.ln._env` owns the shared name patterns. Coding commands and stdio MCP
+use the same filter with their own grants and denials. CLI providers additionally
+recognize credential word endings and keep required login names. Diagnostic
+redaction also recognizes punctuation variants, short values and free text.
+API hook identifiers and Studio URLs are values, so they retain their own
+checks for credential prefixes and embedded credentials.
+
 `CodingToolkit.__init__`'s `sandbox_allow_protected` — whether the bound sandbox tool's
 `merge` action may target a protected branch name (`main`/`master`/`release*`) is an
 operator-level trust decision, not something the agent can request per call. It's deliberately

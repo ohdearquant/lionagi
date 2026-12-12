@@ -18,7 +18,7 @@ from lionhub.tools._seatbelt import _uv_cache_dir as _real_uv_cache_dir
 
 _CANARY = "SOMEVENDOR_API_KEY"
 _ALIAS = "somevendor_api_key"
-_BEARER = "GH_TOKEN"
+_BEARER = "MCP_BEARER_NAME"
 _HEADER = "MCP_HEADER_NAME"
 _BENIGN = "MY_TOKENIZER_PATH"
 
@@ -102,9 +102,24 @@ async def test_real_bound_bash_environment(command_scope, confined, grant):
         "coding bash must honor default sensitive-name denial and exact grants"
     )
     assert _ALIAS not in observed, "an exact grant must not release a case alias"
-    assert observed[_BEARER] == before[_BEARER], "undeclared GH_TOKEN is an intentional limit"
+    assert observed[_BEARER] == before[_BEARER], "unselected references stay available"
     assert observed[_BENIGN] == before[_BENIGN]
     assert "LIONAGI_STATE_DB_URL" not in observed
+    assert command_scope.environment == before
+
+
+@pytest.mark.parametrize("confined", [False, True], ids=["unconfined", "confined"])
+async def test_catalog_is_denied_in_real_bash(command_scope, confined):
+    from lionagi.ln import _env
+
+    names = {s for name in _env._THIRD_PARTY_TOKEN_NAMES for s in (name, name.lower())}
+    command_scope.environment.update(dict.fromkeys(names, "synthetic"))
+    command_scope.environment["MY_GH_TOKEN_PATH"] = "visible"
+    before = dict(command_scope.environment)
+    bash = _bound_tools(command_scope, confined=confined)["bash"]
+    observed = _env_output(await bash.func_callable(command="/usr/bin/env"))
+    assert names.isdisjoint(observed)
+    assert observed["MY_GH_TOKEN_PATH"] == "visible"
     assert command_scope.environment == before
 
 
