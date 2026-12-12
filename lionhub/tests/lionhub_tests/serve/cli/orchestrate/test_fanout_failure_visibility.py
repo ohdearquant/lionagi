@@ -32,6 +32,7 @@ from lionhub.serve.cli.orchestrate.fanout import (
 )
 from tests._fanout_test_support import _completed as _completed
 from tests._fanout_test_support import _failed as _failed
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 
 def _fanout_env(tmp_path) -> tuple[OrchestrationEnv, RunDir, Session]:
@@ -72,6 +73,8 @@ def _wire_fanout(monkeypatch, env, assignments, run_dag, warnings=None, progress
     async def build_worker(env, *, explicit_name, **kwargs):
         branch = Branch(name=explicit_name)
         env.session.include_branches(branch)
+        if env._live_persist is not None:
+            fanout_module.register_branch_hook(env._live_persist, branch)
         return branch, "codex/model", None, False
 
     engine_run = type("EngineRunStub", (), {"run_dag": staticmethod(run_dag)})()
@@ -156,6 +159,72 @@ def _workers_then_synthesis(session, synthesis_response: str, *, assistant_text:
 
     run_dag.passes = passes
     return run_dag
+
+
+@pytest.mark.parametrize("run_status", ["failed", "cancelled"])
+async def test_fanout_keeps_each_workers_observed_times(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, temp_db_path_without_url, run_status
+):
+    from lionagi.protocols.messages.manager import MessageManager
+    from lionagi.session.signal import NodeCancelled, NodeStarted
+    from lionhub.serve.cli.orchestrate._orchestration import start_live_persist, stop_live_persist
+    from lionhub.state.db import StateDB
+
+    env, _, session = _fanout_env(tmp_path)
+    assignments = [TaskAssignment(task=str(i), assignee="worker") for i in range(6)]
+    ids: list[str] = []
+
+    async def run_dag(graph, **kwargs):
+        nodes = list(graph.internal_nodes.values())
+        ids.extend(str(node.branch_id) for node in nodes)
+        ctx = env._live_persist
+        handlers = {str(branch.id): handle for branch, handle in ctx["hooks"]}
+
+        async def emit(event, worker, at):
+            # An identical name on every event cannot identify its worker.
+            await session.emit(event(op_id=str(nodes[worker].id), name="worker", created_at=at))
+
+        await emit(NodeStarted, 0, 10.0)
+        await emit(NodeStarted, 1, 11.0)
+        await emit(NodeStarted, 0, 12.0)
+        await emit(NodeStarted, 2, 13.0)
+        await emit(NodeStarted, 3, 14.0)
+        assert await ctx["db"].get_branch(ids[0]) is None
+        await handlers[ids[0]](
+            MessageManager.create_instruction(instruction="work", sender="u", recipient=ids[0])
+        )
+        await emit(NodeFailed, 1, 15.0)  # No message ever arrives.
+        await emit(NodeCompleted, 0, 16.0)
+        await emit(NodeCancelled, 2, 17.0)
+        await emit(NodeCancelled, 4, 18.0)  # Never started.
+        await emit(NodeCancelled, 0, 19.0)
+        await emit(NodeStarted, 1, 20.0)
+        await session.emit(NodeStarted(op_id="unknown", name="worker", created_at=21.0))
+        return {"operation_results": {nodes[0].id: "saved"}}
+
+    _wire_fanout(monkeypatch, env, assignments, run_dag)
+    await start_live_persist(env, invocation_kind="fanout")
+    try:
+        await fanout_module._run_fanout_inner("codex/model", "work", env=env, num_workers=6)
+    finally:
+        await stop_live_persist(env, status=run_status)
+
+    async with StateDB(temp_db_path_without_url) as db:
+        assert not await db.finalize_branch(ids[0], status="failed", ended_at=22.0)
+        rows = {row["id"]: row for row in await db.list_branches(str(session.id))}
+    assert set(rows) == set(ids[:5])  # The sixth worker had no signal and no message.
+    first, second, cancelled, interrupted, queued = (rows[bid] for bid in ids[:5])
+
+    def window(row):
+        return row["started_at"], row["ended_at"], row["status"]
+
+    assert window(first) == (10.0, 16.0, "completed")
+    assert window(second) == (11.0, 15.0, "failed")
+    assert first["started_at"] < second["started_at"] < second["ended_at"] < first["ended_at"]
+    assert window(cancelled) == (13.0, 17.0, "cancelled")
+    assert window(queued) == (None, 18.0, "cancelled")
+    assert interrupted["status"] == run_status and interrupted["started_at"] == 14.0
+    assert interrupted["ended_at"] is not None
 
 
 async def test_a_failed_worker_flips_terminal_status_and_renders_its_marker(

@@ -387,7 +387,7 @@ leave, while explicit, attributed override preserves an operational repair path.
 
 ### Amendment 1 (2026-12-12) — Observed fanout worker times
 
-**Status**: Proposed.
+**Status**: Accepted.
 
 Fanout records worker times on the existing branch rows at teardown. A hard
 process exit before teardown can lose those times. They describe each
