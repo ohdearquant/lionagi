@@ -373,10 +373,12 @@ def khive_requires_attribution(
 
     True when a file of ``_attribution_tiers(directory)`` that exists sets
     ``[actor].require_attributed = true``: khive sets it when any of them does. The file at
-    ``already_read``, which the caller has read and judged itself, is not read again.
+    ``already_read``, which the caller has read and judged itself, is not read again. The files
+    are read in tier order and reading stops at the first that sets it.
 
     Raises:
-        ConfigurationError: one of the other files cannot be read or parsed.
+        ConfigurationError: one of the other files, read before any that sets it, cannot be
+            read or parsed.
     """
     directory = os.fspath(directory)
     skip = os.path.realpath(already_read) if already_read is not None else None
