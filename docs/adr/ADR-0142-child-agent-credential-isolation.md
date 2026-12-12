@@ -1,6 +1,7 @@
 # ADR-0142: Child-agent credential isolation from the OS keychain and credential helpers
 
 - **Status**: Proposed
+- **Amendment 1 (2026-12-12)** Proposed
 - **Kind**: Aspirational
 - **Implementation-status**: not-started. File containment for Claude Code children (the
   `child_sandbox` settings key) is delivered separately, by #4311, and is the starting point this
@@ -14,6 +15,95 @@
   process). The two meet in the child's environment: D2 keeps the account keys and dotenv values
   ADR-0126 holds in the launching process out of every child, and with that stated ADR-0126 itself
   is unchanged
+
+## Amendment 1 (2026-12-12) — Which launches may claim credential isolation
+
+**Proposed.** This specifies the environment checks in D2, D3 and D5. The parent decision
+remains proposed. No launch qualifies today.
+
+### A1. What the user requests
+
+Ordinary launches keep their existing login, environment, settings and file containment
+rules. A request for credential isolation adds a separate requirement. Check it before
+starting the provider, a turn, a hook, a tool or an MCP server. Use the exact provider,
+executable version and platform, including the distinction between Linux and WSL2. Check the
+version at the resolved executable path as specified under Consequences. An unreadable
+version, a missing backend or a combination without passing evidence refuses the request.
+Name the combination and missing qualification without reporting settings or values.
+Retry, fallback, resume and a remote host each make this decision where execution would
+occur. None can silently drop the requirement or switch to a different login.
+
+Observing a process at startup tells us what the launcher passed. The provider
+can read settings later, build a shell snapshot or start a tool with a different environment.
+Check the environment actually visible to each child after those steps. A clean launch
+environment, a private home or a successful login alone proves no isolation.
+
+### A2. Qualification matrix
+
+Each cell is the decision on a **requested** launch. Each row covers every version of the
+named provider unless a version is singled out. There is no minimum-version shortcut.
+The D4 observation used a partial profile and did not cover instruction loads, all tool
+paths or the full D2 policy.
+
+| Provider and version | macOS | Linux | WSL2 | Native Windows |
+|---|---|---|---|---|
+| Claude Code 2.1.323, including the D4 observation | Refused | Refused | Refused | Refused |
+| Claude Code, all other versions | Refused | Refused | Refused | Refused |
+| Codex CLI | Refused | Refused | Refused | Refused |
+| Gemini CLI | Refused | Refused | Refused | Refused |
+| Antigravity CLI | Refused | Refused | Refused | Refused |
+| Pi | Refused | Refused | Refused | Refused |
+| Unlisted provider or version | Refused | Refused | Refused | Refused |
+
+Unlisted platforms are refused. Direct, account-selected, interactive and resumed launches
+need evidence for their own routes. An API tool, local server or helper has no independent
+grant from its caller's row. A route missing from the evidence must be disabled and shown
+to be off, or the launch is refused. A configuration that requires an environment-carried
+provider login cannot qualify under D1.
+
+### A3. Construct and measure each environment
+
+Use a synthetic fixture with a controlled search path, home and temporary directory.
+For the POSIX compatibility check start with `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`,
+`LC_ALL`, `LC_CTYPE`, `TERM` and `TMPDIR`. Record which names the provider requires.
+Test additional temporary, proxy and trust-root settings individually under D2, and
+exercise the shell and update controls of D4 where applicable. These are test inputs.
+A qualifying row must state its own exact list and the origin of each generated value.
+Never copy an arbitrary provider prefix or the whole launcher environment.
+
+Seed a distinct inert marker per source. Include the shared third-party catalog from
+ADR-0041 Amendment 17, case variants, a similarly named ordinary variable, an arbitrary
+name, a declared account credential, a dotenv value and a provider login variable.
+Test each positive control separately. Check one explicit noncredential addition, an
+absent name and a conflicting setting. D2 exclusions always win, even through an alias.
+Keep the state-store and Studio settings of trusted workers out of external descendants.
+A coding-command or server grant in ordinary mode cannot relax D2 or D3.
+
+| Boundary | Evidence required in addition to the existing acceptance rows |
+|---|---|
+| Provider entry and login | Capture the selected test identity and names present. Verify the same supported identity through renewal and resume. Check account selection separately from machine login. |
+| User, project and local settings | Give each source its own marker. Verify the fixture loads in the control. Check what reaches a tool, hook and shell snapshot after settings load. |
+| Shell, background work and descendants | Observe an actual command on each enabled path and verify the expected harmless settings still work. Check again in the descendant. |
+| Provider tools and extensions | Observe every enabled in-process and external path after initialization. Prove excluded paths never ran. Retain the instruction-file checks in row 13. |
+| Stdio server | Observe the server process after its configuration is applied, including reconnect. Verify a server-specific addition is absent from a sibling, tool and hook. Enforce D3's URL refusal. |
+| Trusted run worker | Verify attribution and state selection in the worker. Repeat the provider and tool checks for every external launch it starts. |
+
+### A4. Evidence needed to change a refusal
+
+Use only test fixtures and accounts under the acceptance controls below. Each negative
+observation needs a working outside control in the same run. A simulated provider can
+check the launcher's map, but cannot qualify the provider. A missing control, unobserved
+path, unsupported test or ambiguous result leaves the cell refused.
+
+Record the build, provider version, platform, launch route, login method, enabled tools,
+backend, case identifiers and result for each boundary. Keep expected and observed counts,
+fixture indices and whether a process started. Never save values, environment dumps,
+credential identifiers or user paths. Preserve a reference to the test evidence with the
+decision. To permit one combination, add an exact row covering that configuration after
+all applicable acceptance rows 1–15 and A3 pass. Verify refusal for adjacent unqualified
+versions and for the same version with an unsupported backend or route. Recheck after a
+change to the provider, launcher or policy that affects the evidence. Ordinary launches
+must still pass the existing login, tool, callback and configuration checks.
 
 ## Context
 
