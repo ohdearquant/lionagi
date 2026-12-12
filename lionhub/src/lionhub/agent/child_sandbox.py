@@ -625,6 +625,11 @@ _UNNAMED_DIRECTORY_LINKS: set[tuple[str, str]] = set()
 
 
 def _within(path: str, root: str) -> bool:
+    """Whether ``path`` is ``root`` or lies under it.
+
+    Both arguments must be real absolute paths: ``os.path.commonpath`` raises on a mix of
+    absolute and relative paths, and an unresolved link would compare by its name.
+    """
     return os.path.commonpath([path, root]) == root
 
 
