@@ -416,6 +416,28 @@ def test_every_link_in_a_lionagi_home_configuration_chain_is_denied(tmp_path, mo
         assert f"Edit(/{path})" in rules
 
 
+def test_a_directory_link_in_a_lionagi_home_configuration_chain_is_followed_but_not_named(
+    tmp_path, monkeypatch
+):
+    home = tmp_path / "lionagi-home"
+    repo = tmp_path / "repo"
+    (repo / "shared" / "hooks").mkdir(parents=True)
+    (repo / "shared" / "hooks" / "pre.sh").write_text("true\n", encoding="utf-8")
+    # home/hooks/pre.sh -> repo/hooks/pre.sh, where repo/hooks -> repo/shared/hooks
+    (repo / "hooks").symlink_to(repo / "shared" / "hooks", target_is_directory=True)
+    (home / "hooks").mkdir(parents=True)
+    (home / "hooks" / "pre.sh").symlink_to(repo / "hooks" / "pre.sh")
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    rules = claude_settings_for(resolve_child_sandbox(None, {}))["permissions"]["deny"]
+    real = repo.resolve()
+    assert f"Edit(/{real / 'shared' / 'hooks' / 'pre.sh'})" in rules
+    # Naming the directory link would deny its whole tree, so it is not named.
+    for spelling in {repo, real}:
+        for path in (spelling / "hooks", spelling / "hooks" / "pre.sh"):
+            assert f"Edit(/{path})" not in rules
+            assert f"Edit(/{path}/**)" not in rules
+
+
 def test_an_extends_entry_with_dot_dot_after_a_link_names_the_links_on_the_path_read(tmp_path):
     real = tmp_path / "real" / "a"
     (real / "b").mkdir(parents=True)

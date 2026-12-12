@@ -452,8 +452,13 @@ def _link_hops(path: str) -> list[str]:
     where a preceding link leads, as it is when the file is read, and the last component is
     named there when it is a link. Each later hop is named, not only the last, because
     replacing any link in a chain redirects what the first one loads. A link that is a
-    directory component of the path or of a hop is followed but not named. Resolution is not
-    strict, so a link whose target is missing still names that target.
+    directory component of the path or of a hop is followed but not named: each name becomes a
+    denial of the path and of everything under it, so naming a linked directory would deny its
+    whole tree, which can hold the child's own working directory, and might still not cover the
+    link itself, an entry of its parent directory. Outside the working directory a child cannot
+    replace such a link or write through it, because the file-tool scope hook and the sandbox's
+    write limit both refuse it; inside the working directory that has not been measured.
+    Resolution is not strict, so a link whose target is missing still names that target.
     """
     hops: list[str] = []
     expanded = os.path.expanduser(path)
