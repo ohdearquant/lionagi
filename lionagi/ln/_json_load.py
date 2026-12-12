@@ -53,6 +53,14 @@ _MAX_DEPTH = 512
 # What the depth scan reads: brackets, and the quotes and escapes that tell whether one is inside
 # a string.
 _DEPTH_TOKENS = re.compile(r'[\[\]{}"\\]')
+# A run of 19 digits, or an exponent of 3 digits. Without either, every integer in the document
+# has at most 18 digits, so it lies inside the 64-bit bounds, and every number is below 1e117,
+# so it is finite: the parser's own conversions then keep the contract, and the document is
+# parsed without a Python call per number. The search runs over the UTF-8 bytes with every digit
+# made "0", both exponent marks "e" and both signs "+", so it is a substring search. A match
+# inside a string only sends the document down the checked path.
+_NUMBER_MASK = bytes.maketrans(b"0123456789eE+-", b"0000000000ee++")
+_LONG_DIGIT_RUN = b"0" * 19
 
 
 class _RefusedTokenError(Exception):
@@ -131,6 +139,15 @@ def _too_deep_at(doc: str) -> int | None:
     return None
 
 
+# Built once: ``json.loads`` given any of these arguments builds a new decoder on every call.
+_PLAIN_DECODER = json.JSONDecoder(parse_constant=_refuse_constant)
+_CHECKED_DECODER = json.JSONDecoder(
+    parse_constant=_refuse_constant,
+    parse_float=_finite_float,
+    parse_int=_bounded_int,
+)
+
+
 def _holds_surrogate(value: Any) -> bool:
     """Whether any string in the decoded ``value``, key or value, holds a surrogate."""
     stack = [value]
@@ -158,6 +175,7 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     separate fuzzy helpers when repaired model output is intended.
     """
     if isinstance(data, bytes | bytearray):
+        raw = data
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -167,7 +185,7 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     elif isinstance(data, str):
         text = data
         try:
-            text.encode("utf-8")
+            raw = text.encode("utf-8")
         except UnicodeEncodeError as exc:
             raise JSONDecodeError(
                 "str is not valid UTF-8: surrogates not allowed", text, exc.start
@@ -175,16 +193,19 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     else:
         raise TypeError(f"json_loads takes str, bytes or bytearray, not {type(data).__name__}")
 
+    if text.startswith("\ufeff"):
+        # The refusal ``json.loads`` makes before it reaches a decoder.
+        raise JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", text, 0)
     deep = _too_deep_at(text)
     if deep is not None:
         raise JSONDecodeError("array and object recursion depth exceeded", text, deep)
+    masked = raw.translate(_NUMBER_MASK)
+    if _LONG_DIGIT_RUN in masked or b"e000" in masked or b"e+000" in masked:
+        decoder = _CHECKED_DECODER
+    else:
+        decoder = _PLAIN_DECODER
     try:
-        result = json.loads(
-            text,
-            parse_constant=_refuse_constant,
-            parse_float=_finite_float,
-            parse_int=_bounded_int,
-        )
+        result = decoder.decode(text)
     except _RefusedTokenError as exc:
         raise JSONDecodeError(exc.msg, text, _token_position(text, exc.token)) from None
     except json.JSONDecodeError as exc:

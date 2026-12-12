@@ -80,6 +80,15 @@ def test_json_loads_reports_the_native_error_position(data):
         "0.1",
         "-0.0",
         "123456789012345678901234567890",
+        "999999999999999999",
+        "-999999999999999999",
+        "9223372036854775807",
+        "1e99",
+        "-1.5E+99",
+        "123456789012345678e99",
+        "1e308",
+        "1.7976931348623157e308",
+        "1e-400",
     ),
 )
 def test_json_loads_keeps_native_numeric_results(data):
@@ -97,6 +106,41 @@ def test_json_loads_keeps_native_numeric_results(data):
     assert shared == native
     if isinstance(native, float):
         assert math.copysign(1.0, shared) == math.copysign(1.0, native)
+
+
+class _RecordingDecoder:
+    def __init__(self, decoder, name, used):
+        self._decoder = decoder
+        self._name = name
+        self._used = used
+
+    def decode(self, text):
+        self._used.append(self._name)
+        return self._decoder.decode(text)
+
+
+@pytest.mark.parametrize(
+    ("data", "checked"),
+    (
+        (json.dumps({"a": 1, "b": list(range(100)), "s": "hello"}), False),
+        ("[999999999999999999, -1.5e99, 0.5, 1e-99]", False),
+        ("[1000000000000000000]", True),
+        ("[1e100]", True),
+        ("[1E-100]", True),
+        ('["1234567890123456789"]', True),
+    ),
+    ids=("short-numbers", "edge-short", "19-digits", "3-digit-exponent", "negative", "in-a-string"),
+)
+def test_numbers_are_converted_in_python_only_where_one_could_leave_the_contract(
+    monkeypatch, data, checked
+):
+    used = []
+    for name in ("_PLAIN_DECODER", "_CHECKED_DECODER"):
+        decoder = _RecordingDecoder(getattr(_json_load, name), name, used)
+        monkeypatch.setattr(_json_load, name, decoder)
+
+    assert ln.json_loads(data) == json.loads(data)
+    assert used == ["_CHECKED_DECODER" if checked else "_PLAIN_DECODER"]
 
 
 def test_json_loads_argument_is_positional_only():
@@ -246,6 +290,12 @@ def test_the_fuzzy_parsers_apply_the_same_bound():
 def test_json_loads_refuses_a_utf8_byte_order_mark():
     with pytest.raises(ln.JSONDecodeError):
         ln.json_loads(b"\xef\xbb\xbf{}")
+
+
+def test_json_loads_refuses_a_str_that_starts_with_a_byte_order_mark():
+    with pytest.raises(ln.JSONDecodeError, match="BOM") as refused:
+        ln.json_loads("\ufeff{}")
+    assert refused.value.pos == 0
 
 
 @pytest.mark.parametrize("token", ("NaN", "Infinity", "-Infinity", "1e999"))
