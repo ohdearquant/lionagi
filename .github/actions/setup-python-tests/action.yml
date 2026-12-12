@@ -24,6 +24,13 @@ runs:
       run: |
         uv venv
         uv sync --all-extras
+    # tests/scripts/test_ci_hygiene.py runs the publication-hygiene scanner, which
+    # shells out to ripgrep, and skips the whole module when `rg` is missing. The
+    # lint job installs ripgrep for the scanner itself; without this step the
+    # scanner's own tests ran in no job.
+    - name: Install ripgrep
+      shell: bash
+      run: sudo apt-get install -y ripgrep
     # pytest-xdist resolves `-n auto` to the number of physical cores when psutil
     # is installed, and psutil is a dependency. A hosted runner reports two
     # physical cores for its four logical CPUs, so every leg ran the suite on two
