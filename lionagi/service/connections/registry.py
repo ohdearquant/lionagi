@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -22,6 +23,8 @@ from lionagi.ln import (
 from lionagi.ln.types import Enum
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from lionagi._feature_errors import MissingFeatureError
     from lionagi._provider_errors import ProviderActivationError
 
@@ -150,6 +153,13 @@ class _RegistryEntry:
         self._validated_digest: _ContentDigest | None = None
 
 
+@dataclass(slots=True)
+class _ProviderRegistration:
+    source: tuple[str, str]
+    entries: list[_RegistryEntry]
+    owners: dict[str, str]
+
+
 class EndpointRegistry:
     _entries: ClassVar[list[_RegistryEntry]] = []
     _loaded: ClassVar[bool] = False
@@ -192,7 +202,9 @@ class EndpointRegistry:
         )
 
         def decorator(endpoint_cls: type) -> type:
-            provenance = getattr(cls._plugin_registration, "provenance", None)
+            active = getattr(cls._plugin_registration, "active", ())
+            pending = active[-1] if active else None
+            provenance = pending.source if pending else None
             try:
                 cls._refuse_declared_provider(
                     endpoint_cls, canonical_provider, canonical_provider_aliases
@@ -226,13 +238,13 @@ class EndpointRegistry:
             entry = _RegistryEntry(meta=meta, cls=endpoint_cls)
             if provenance is not None:
                 entry.plugin_name, entry.plugin_target = provenance
-            # Alias-ownership check and the claim itself run as one atomic
-            # transaction under the lock (a split check-then-claim lets two
-            # concurrent registrations both pass), with entry publication
-            # folded into the same critical section.
+            # Claim and append together. A provider module must finish before anyone
+            # can see even its first declaration.
             with cls._lock:
-                cls._claim_provider_identity(canonical_provider, canonical_provider_aliases)
-                cls._entries.append(entry)
+                owners = pending.owners if pending else cls._alias_owners
+                entries = pending.entries if pending else cls._entries
+                cls._claim_provider_identity(owners, meta)
+                entries.append(entry)
             return endpoint_cls
 
         return decorator
@@ -258,41 +270,38 @@ class EndpointRegistry:
                 f"under it"
             )
 
-    @classmethod
-    def _claim_provider_identity(cls, provider: str, provider_aliases: tuple[str, ...]) -> None:
-        """Reject a provider/alias string already owned by a *different* canonical
-        provider; re-registering the same provider's own endpoints is always allowed.
-        Callers must hold ``cls._lock`` — check-then-claim, atomic only under the lock."""
+    @staticmethod
+    def _claim_provider_identity(owners: dict[str, str], meta: EndpointMeta) -> None:
+        """Check every key before claiming any. Multiple endpoints can share one provider."""
+        provider, provider_aliases = meta.provider, meta.provider_aliases
         for key in (provider, *provider_aliases):
-            owner = cls._alias_owners.get(key)
+            owner = owners.get(key)
             if owner is not None and owner != provider:
                 raise ProviderAliasCollisionError(
                     f"provider alias {key!r} is already registered to provider "
                     f"{owner!r}; cannot also register it for provider {provider!r}"
                 )
         for key in (provider, *provider_aliases):
-            cls._alias_owners.setdefault(key, provider)
+            owners.setdefault(key, provider)
 
     @classmethod
     def _remove_entries(cls, entries: list[_RegistryEntry]) -> None:
         """Drop ``entries`` from ``_entries`` and rebuild ``_alias_owners``. Must run
-        under ``cls._lock``; the sole removal path, so the alias ledger never drifts."""
+        under ``cls._lock``; every alias must still have a registration."""
         if not entries:
             return
         drop = {id(e) for e in entries}
         cls._entries[:] = [e for e in cls._entries if id(e) not in drop]
-        cls._rebuild_alias_owners()
+        cls._alias_owners = cls._owners_for(cls._entries)
 
-    @classmethod
-    def _rebuild_alias_owners(cls) -> None:
-        """Recompute ``_alias_owners`` from the surviving ``_entries``. Must run under
-        ``cls._lock`` after any entry removal, else a removed entry's alias keeps
-        naming an owner with no remaining registration. First-registration-wins."""
+    @staticmethod
+    def _owners_for(entries: list[_RegistryEntry]) -> dict[str, str]:
+        """Keep the first owner of each surviving provider name and alias."""
         owners: dict[str, str] = {}
-        for entry in cls._entries:
+        for entry in entries:
             for key in (entry.meta.provider, *entry.meta.provider_aliases):
                 owners.setdefault(key, entry.meta.provider)
-        cls._alias_owners = owners
+        return owners
 
     @classmethod
     def match(
@@ -711,12 +720,25 @@ class EndpointRegistry:
             if digest is not None and entry._validated_digest == digest:
                 return True
 
-        try:
-            PluginRegistry.activate_target(entry.plugin_name, entry.plugin_target)
-        except PluginActivationError:
-            with cls._lock:
-                cls._remove_entries([entry])
-            return False
+        with cls._lock:
+            if entry not in cls._entries:
+                return False
+            try:
+                PluginRegistry.activate_target(entry.plugin_name, entry.plugin_target)
+            except PluginActivationError:
+                # Failure belongs to the target, including siblings not looked up yet.
+                cls._remove_entries(
+                    [
+                        e
+                        for e in cls._entries
+                        if e.plugin_name == entry.plugin_name
+                        and e.plugin_target == entry.plugin_target
+                    ]
+                )
+                return False
+            if entry not in cls._entries:
+                # Re-execution installed the new classes. The next scan selects them.
+                return False
 
         entry._validated_generation = generation
         entry._validated_stat = cls._plugin_entry_stat(entry.plugin_name, entry.plugin_target)
@@ -809,6 +831,43 @@ class EndpointRegistry:
         )
 
     @classmethod
+    @contextmanager
+    def _registering_provider(cls, plugin_name: str, module: str) -> Iterator[None]:
+        """Publish a completed module as a unit. The caller holds the registry lock."""
+        source = (plugin_name, module)
+        old = {e for e in cls._entries if (e.plugin_name, e.plugin_target) == source}
+        owners = (
+            cls._owners_for([e for e in cls._entries if e not in old])
+            if old
+            else cls._alias_owners.copy()
+        )
+        pending = _ProviderRegistration(source, [], owners)
+        local = cls._plugin_registration
+        previous = getattr(local, "active", ())
+        local.active = (*previous, pending)
+        try:
+            yield
+        finally:
+            if previous:
+                local.active = previous
+            else:
+                del local.active
+
+        if not pending.entries and not old:
+            return
+        cls._reject_builtin_collisions(plugin_name, module, pending.entries)
+        # Keep nested successes. Recheck against the current owners before publishing
+        # any row, and keep the target's old position on revalidation.
+        entries = [e for e in cls._entries if e not in old]
+        position = next((i for i, e in enumerate(cls._entries) if e in old), len(entries))
+        owners = cls._owners_for(entries)
+        for entry in pending.entries:
+            cls._claim_provider_identity(owners, entry.meta)
+        entries[position:position] = pending.entries
+        cls._entries[:] = entries
+        cls._alias_owners = owners
+
+    @classmethod
     def _consult_plugin_providers(cls) -> bool:
         """Import every ACTIVE plugin's declared provider module, lazily, only
         from ``match()`` after a registered-entry miss -- never at import time.
@@ -826,6 +885,13 @@ class EndpointRegistry:
         imported = False
         for plugin_name, module in targets:
             with cls._lock:
+                # A nested lookup used to find the unfinished target's first entry.
+                # Skip that target without making its private rows visible.
+                if any(
+                    item.source == (plugin_name, module) and item.entries
+                    for item in getattr(cls._plugin_registration, "active", ())
+                ):
+                    continue
                 if any(
                     entry.plugin_name == plugin_name and entry.plugin_target == module
                     for entry in cls._entries
@@ -833,16 +899,9 @@ class EndpointRegistry:
                     imported = True
                     continue
 
-                previous = getattr(cls._plugin_registration, "provenance", None)
-                cls._plugin_registration.provenance = (plugin_name, module)
                 try:
-                    activated = PluginRegistry.activate_target(plugin_name, module)
-                    module_name = getattr(activated, "__name__", None)
-                    for entry in cls._entries:
-                        if module_name is not None and entry.cls.__module__ == module_name:
-                            entry.plugin_name = plugin_name
-                            entry.plugin_target = module
-                    cls._reject_builtin_collisions(plugin_name, module)
+                    with cls._registering_provider(plugin_name, module):
+                        PluginRegistry.activate_target(plugin_name, module)
                     imported = True
                 except PluginActivationError as exc:
                     # A provider module that registers a name another provider owns fails
@@ -865,15 +924,12 @@ class EndpointRegistry:
                         exc,
                     )
                     continue
-                finally:
-                    if previous is None:
-                        del cls._plugin_registration.provenance
-                    else:
-                        cls._plugin_registration.provenance = previous
         return imported
 
     @classmethod
-    def _reject_builtin_collisions(cls, plugin_name: str, module: str) -> None:
+    def _reject_builtin_collisions(
+        cls, plugin_name: str, module: str, pending: list[_RegistryEntry] | None = None
+    ) -> None:
         """A plugin provider must never silently take over a provider name a
         built-in already serves. Drop (and log) any entry this activation just
         added whose provider name/alias matches an already-registered built-in;
@@ -889,7 +945,7 @@ class EndpointRegistry:
             return
 
         rejected: list[_RegistryEntry] = []
-        for entry in cls._entries:
+        for entry in cls._entries if pending is None else pending:
             is_this_activation = entry.plugin_name == plugin_name and entry.plugin_target == module
             collides = entry.meta.provider in builtin_names or any(
                 alias in builtin_names for alias in entry.meta.provider_aliases
@@ -904,7 +960,11 @@ class EndpointRegistry:
                     entry.meta.provider,
                 )
                 rejected.append(entry)
-        cls._remove_entries(rejected)
+        if pending is None:
+            cls._remove_entries(rejected)
+        else:
+            for entry in rejected:
+                pending.remove(entry)
 
     @classmethod
     def _ensure_loaded(cls):

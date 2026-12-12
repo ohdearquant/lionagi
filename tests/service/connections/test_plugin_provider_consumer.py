@@ -150,6 +150,280 @@ def test_repeated_plugin_alias_collision_keeps_its_diagnostic(write_plugin, capl
         assert type(match_endpoint("local-owner", "chat")) is LocalEndpoint
 
 
+@pytest.mark.parametrize("conflict", [False, True], ids=["module-error", "alias-conflict"])
+@pytest.mark.parametrize("check", ["listing", "ownership", "reuse"])
+@pytest.mark.parametrize("direct", [False, True], ids=["miss", "direct"])
+def test_failed_provider_module_publishes_nothing(write_plugin, caplog, conflict, check, direct):
+    """A loader failure must not publish a prefix of the failed module. Looking up a
+    failed endpoint first would let revalidation remove the very entry under test."""
+    from lionagi.service.connections.endpoint import Endpoint
+    from lionagi.service.connections.registry import register_endpoint
+
+    @register_endpoint(
+        provider="retained-owner", endpoint="chat", provider_aliases=["retained-alias"]
+    )
+    class Retained(Endpoint):
+        pass
+
+    source = """\
+import warnings
+from lionagi.service.connections.endpoint import Endpoint
+from lionagi.service.connections.registry import register_endpoint
+
+
+@register_endpoint(provider="failed-first", endpoint="chat", provider_aliases=["first-alias"])
+class First(Endpoint):
+    pass
+
+
+@register_endpoint(provider="failed-second", endpoint="chat", provider_aliases=["second-alias"])
+class Second(Endpoint):
+    pass
+
+
+warnings.warn("reached the end of the two registrations", UserWarning)
+"""
+    if conflict:
+        source += """\
+@register_endpoint(provider="third", endpoint="chat", provider_aliases=["retained-alias"])
+class Third(Endpoint):
+    pass
+"""
+    else:
+        source += 'raise RuntimeError("module initialization failed")\n'
+    write_plugin(
+        "fails-late",
+        MANIFEST.format(name="fails-late"),
+        files={"providers/endpoint.py": source},
+    )
+    _trust("fails-late")
+    original = EndpointRegistry.list_providers()
+    with pytest.warns(UserWarning, match="end of the two registrations"):
+        if direct:
+            with pytest.raises(PluginActivationError):
+                PluginRegistry.activate_target("fails-late", "providers/endpoint.py")
+        else:
+            with pytest.raises(ProviderNotFoundError):
+                match_endpoint("unrelated-provider", "chat")
+
+    assert EndpointRegistry.canonical_provider("retained-alias") == "retained-owner"
+    assert type(match_endpoint("retained-owner", "chat")) is Retained
+    if check == "listing":
+        assert EndpointRegistry.list_providers() == original
+    elif check == "ownership":
+        for alias in ("first-alias", "second-alias"):
+            assert EndpointRegistry.canonical_provider(alias) == alias
+    else:
+        # A different provider can claim both aliases and both canonical names.
+        @register_endpoint(
+            provider="replacement",
+            endpoint="chat",
+            provider_aliases=["first-alias", "failed-first", "second-alias", "failed-second"],
+        )
+        class Replacement(Endpoint):
+            pass
+
+        assert type(match_endpoint("second-alias", "chat")) is Replacement
+
+    if conflict:
+        caplog.clear()
+        with pytest.raises(ProviderNotFoundError):
+            match_endpoint("another-miss", "chat")
+        assert any(
+            "fails-late" in r.message and "retained-alias" in r.message for r in caplog.records
+        )
+
+
+def test_failed_outer_provider_keeps_success_of_nested_target(monkeypatch):
+    """A nested activation owns its own rows even if both use the same helper module."""
+    targets = [("outer", "providers/outer.py")]
+
+    def activate(cls, name, target):
+        if name == "inner":
+            EndpointRegistry.register(
+                provider="nested-owner", endpoint="chat", provider_aliases=["nested-alias"]
+            )(type("Inner", (), {}))
+            return SimpleNamespace(__name__="inner_module")
+        EndpointRegistry.register(
+            provider="outer-before", endpoint="chat", provider_aliases=["before-alias"]
+        )(type("Before", (), {}))
+        targets[:] = [("inner", "providers/inner.py")]
+        assert EndpointRegistry._consult_plugin_providers()
+        EndpointRegistry.register(
+            provider="outer-after", endpoint="chat", provider_aliases=["after-alias"]
+        )(type("After", (), {}))
+        raise PluginActivationError(name, target, "outer failed")
+
+    monkeypatch.setattr(
+        PluginRegistry, "active_provider_targets", classmethod(lambda cls: targets[:])
+    )
+    monkeypatch.setattr(PluginRegistry, "activate_target", classmethod(activate))
+    assert not EndpointRegistry._consult_plugin_providers()
+    assert EndpointRegistry.canonical_provider("nested-alias") == "nested-owner"
+    assert EndpointRegistry.canonical_provider("before-alias") == "before-alias"
+    assert EndpointRegistry.canonical_provider("after-alias") == "after-alias"
+    published = [
+        (entry.meta.provider, entry.plugin_name, entry.plugin_target)
+        for entry in EndpointRegistry._entries
+        if entry.meta.provider in {"outer-before", "outer-after", "nested-owner"}
+    ]
+    assert published == [("nested-owner", "inner", "providers/inner.py")]
+
+
+def test_interrupted_provider_discards_its_declarations_and_propagates(monkeypatch):
+    class Interrupted(BaseException):
+        pass
+
+    def activate(cls, name, target):
+        EndpointRegistry.register(
+            provider="interrupted", endpoint="chat", provider_aliases=["unfinished"]
+        )(type("InterruptedEndpoint", (), {}))
+        raise Interrupted
+
+    monkeypatch.setattr(
+        PluginRegistry,
+        "active_provider_targets",
+        classmethod(lambda cls: [("interrupted", "providers/endpoint.py")]),
+    )
+    monkeypatch.setattr(PluginRegistry, "activate_target", classmethod(activate))
+    before = EndpointRegistry.list_providers()
+    with pytest.raises(Interrupted):
+        EndpointRegistry._consult_plugin_providers()
+    assert EndpointRegistry.list_providers() == before
+    assert EndpointRegistry.canonical_provider("unfinished") == "unfinished"
+
+
+@pytest.mark.parametrize("succeed", [False, True])
+def test_provider_prefix_is_invisible_during_activation(monkeypatch, succeed):
+    """A callback reading the registry before activation ends sees no partial module."""
+    during = []
+    original = EndpointRegistry.list_providers()
+
+    def activate(cls, name, target):
+        EndpointRegistry.register(
+            provider="not-ready", endpoint="chat", provider_aliases=["pending-alias"]
+        )(type("Pending", (), {}))
+        during.append(
+            (
+                EndpointRegistry.canonical_provider("pending-alias"),
+                EndpointRegistry.list_providers(),
+            )
+        )
+        if not succeed:
+            raise PluginActivationError(name, target, "initialization failed")
+        return SimpleNamespace(__name__="finished_module")
+
+    monkeypatch.setattr(
+        PluginRegistry,
+        "active_provider_targets",
+        classmethod(lambda cls: [("activation", "providers/endpoint.py")]),
+    )
+    monkeypatch.setattr(PluginRegistry, "activate_target", classmethod(activate))
+    assert EndpointRegistry._consult_plugin_providers() is succeed
+    assert during == [("pending-alias", original)]
+    if succeed:
+        assert EndpointRegistry.canonical_provider("pending-alias") == "not-ready"
+        assert [r["provider"] for r in EndpointRegistry.list_providers()].count("not-ready") == 1
+    else:
+        assert EndpointRegistry.canonical_provider("pending-alias") == "pending-alias"
+        assert EndpointRegistry.list_providers() == original
+
+
+def test_direct_provider_activation_keeps_ownership_through_cached_hits(write_plugin):
+    bundle = _write_provider_plugin(write_plugin, "direct-only", provider="direct-owned")
+    module = PluginRegistry.activate_target("direct-only", "providers/endpoint.py")
+    assert PluginRegistry.activate_target("direct-only", "providers/endpoint.py") is module
+    selected = match_endpoint("direct-owned", "chat")
+    assert type(selected) is module.PluginProviderEndpoint
+    rows = [r for r in EndpointRegistry.list_providers() if r["provider"] == "direct-owned"]
+    assert len(rows) == 1
+
+    path = bundle / "providers" / "endpoint.py"
+    path.write_text(path.read_text() + "\n# changed since approval\n")
+    with pytest.raises(ProviderNotFoundError):
+        match_endpoint("direct-owned", "chat")
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
+def test_revalidation_after_reset_replaces_or_withdraws_the_whole_target(
+    write_plugin, monkeypatch, fails
+):
+    """Re-execution must not register the same rows as unowned endpoints."""
+    monkeypatch.delenv("TEST_PROVIDER_FAIL_ON_RELOAD", raising=False)
+    source = """\
+import os
+from lionagi.service.connections.endpoint import Endpoint
+from lionagi.service.connections.registry import register_endpoint
+
+
+@register_endpoint(provider="reload-one", endpoint="chat", provider_aliases=["reload-alias"])
+class Primary(Endpoint):
+    pass
+
+
+@register_endpoint(provider="reload-two", endpoint="chat", provider_aliases=["sibling-alias"])
+class Sibling(Endpoint):
+    pass
+
+
+if os.environ.get("TEST_PROVIDER_FAIL_ON_RELOAD"):
+    @register_endpoint(provider="reload-extra", endpoint="chat", provider_aliases=["extra-alias"])
+    class Extra(Endpoint):
+        pass
+
+    raise RuntimeError("provider failed on reload")
+"""
+    write_plugin(
+        "reload-plugin",
+        MANIFEST.format(name="reload-plugin"),
+        files={"providers/endpoint.py": source},
+    )
+    _trust("reload-plugin")
+    before = EndpointRegistry.list_providers()
+    assert match_endpoint("reload-one", "chat").config.provider == "reload-one"
+    active = EndpointRegistry.list_providers()
+    assert [row["provider"] for row in active[len(before) :]] == ["reload-one", "reload-two"]
+    PluginRegistry.reset()
+    if fails:
+        monkeypatch.setenv("TEST_PROVIDER_FAIL_ON_RELOAD", "1")
+        with pytest.raises(ProviderNotFoundError):
+            match_endpoint("reload-one", "chat")
+        assert EndpointRegistry.list_providers() == before
+        for alias in ("reload-alias", "sibling-alias", "extra-alias"):
+            assert EndpointRegistry.canonical_provider(alias) == alias
+    else:
+        selected = match_endpoint("reload-one", "chat")
+        current = PluginRegistry.activate_target("reload-plugin", "providers/endpoint.py")
+        assert type(selected) is current.Primary
+        assert type(match_endpoint("sibling-alias", "chat")) is current.Sibling
+        assert EndpointRegistry.list_providers() == active
+
+
+def test_nested_alias_claim_is_rechecked_before_outer_publication(monkeypatch):
+    targets = [("outer-owner", "providers/outer.py")]
+
+    def activate(cls, name, target):
+        EndpointRegistry.register(
+            provider=name, endpoint="chat", provider_aliases=["shared-claim"]
+        )(type("Registered", (), {}))
+        if name == "outer-owner":
+            targets[:] = [("inner-owner", "providers/inner.py")]
+            assert EndpointRegistry._consult_plugin_providers()
+        return SimpleNamespace(__name__=name)
+
+    monkeypatch.setattr(
+        PluginRegistry, "active_provider_targets", classmethod(lambda cls: targets[:])
+    )
+    monkeypatch.setattr(PluginRegistry, "activate_target", classmethod(activate))
+    assert not EndpointRegistry._consult_plugin_providers()
+    assert EndpointRegistry.canonical_provider("shared-claim") == "inner-owner"
+    assert [
+        row["provider"]
+        for row in EndpointRegistry.list_providers()
+        if row["provider"] in {"inner-owner", "outer-owner"}
+    ] == ["inner-owner"]
+
+
 class TestPluginProviderHit:
     def test_active_plugin_supplies_the_missing_provider(self, write_plugin):
         _write_provider_plugin(write_plugin, "wr", name="web-research", provider="acme-llm")
