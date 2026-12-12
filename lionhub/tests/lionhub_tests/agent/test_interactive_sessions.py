@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -237,6 +238,42 @@ def test_the_account_flag_overrides_the_profile(env):
     (launch,) = env.launches()
     assert launch["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == OTHER_TOKEN
     assert _run(_rows(env))[0]["account"] == "beta"
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_keychain_refusal_off_the_loop_starts_no_program(env, monkeypatch, resume):
+    caller = threading.get_ident()
+
+    def refuse(account):
+        assert threading.get_ident() != caller
+        raise accounts.SubscriptionAccountError("simulated locked keychain")
+
+    monkeypatch.setattr(accounts, "_read_keychain", refuse)
+    (env.logins / accounts.ACCOUNTS_FILE).write_text(
+        '[claude_code.prompt]\nkeychain = { service = "test", account = "fixture" }\n'
+    )
+    if resume:
+        _run(sessions_ensure_table(env))
+        _run(
+            _insert(
+                env,
+                account="prompt",
+                provider_session_id="recorded",
+                pid=42,
+                ended_at=time.time(),
+                end_reason="exited",
+            )
+        )
+        launch = sessions.resume_session("work", terminal="/dev/ttys001", store=env.store)
+    else:
+        env.profile("worker", model="claude_code/sonnet", account="prompt")
+        launch = _start(env)
+
+    with pytest.raises(InteractiveSessionError, match="simulated locked keychain") as caught:
+        _run(launch)
+    assert caught.value.kind == "invalid_input"
+    assert not (env.tmp / "launches.jsonl").exists()
+    assert [row["launch"] for row in _run(_rows(env))] == ([1] if resume else [])
 
 
 def test_an_account_that_does_not_resolve_refuses_and_records_nothing(env):

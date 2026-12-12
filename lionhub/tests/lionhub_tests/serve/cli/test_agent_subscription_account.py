@@ -9,7 +9,9 @@ change."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -835,6 +837,34 @@ def test_the_worker_check_reads_the_workers_own_codex_home(
     assert orch.worker_is_cli(env, "reader") is True
 
 
+@pytest.mark.parametrize("has_profile", [False, True], ids=["no-profile", "own-account"])
+def test_worker_model_override(tmp_path, logins, has_profile):
+    """A model override keeps the worker's own account and never borrows the orchestrator's."""
+    (logins / "claude-two").write_text(TOKEN_TWO)
+    orchestrator = _parse_profile("lead", _role(model="claude_code/sonnet", account="two"))
+    profile = (
+        _parse_profile("reader", _role(model="claude_code/sonnet", account="alpha"))
+        if has_profile
+        else None
+    )
+    override = "claude_code/opus"
+    _, model, built = _build_worker(
+        tmp_path,
+        agent_id="reader",
+        role="reader",
+        bare=False,
+        profile=profile,
+        orc_profile=orchestrator,
+        model_override=override,
+    )
+
+    assert built["model"] == override
+    env = model.endpoint._runtime_state.get("env") or {}
+    assert env.get("CLAUDE_CODE_OAUTH_TOKEN") == (TOKEN if has_profile else None)
+    record = built["branch"].metadata.get("subscription_account")
+    assert record == (_claude("alpha") if has_profile else None)
+
+
 @pytest.mark.parametrize(("bare", "expected"), [(False, TOKEN), (True, None)])
 def test_a_worker_runs_on_its_roles_account_and_a_bare_worker_on_none(
     tmp_path, logins, bare, expected
@@ -920,12 +950,13 @@ def test_a_codex_requests_skip_set_reaches_the_spawn(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_resume_through_a_link_to_the_recorded_home_runs(
-    monkeypatch, tmp_path, logins, codex_homes
+    monkeypatch, tmp_path, logins, codex_homes, caplog
 ):
     """The record holds the home's real path; an account naming it through a link is the same
     home."""
     import lionhub.serve.cli.agent as agent_mod
     from lionhub.serve.cli.agent import _run_agent
+    from lionhub.state.log_channels import WARN_LOGGER_NAME
 
     link = tmp_path / "codex-link"
     link.symlink_to(codex_homes["one"])
@@ -936,10 +967,15 @@ async def test_a_resume_through_a_link_to_the_recorded_home_runs(
     monkeypatch.setattr(agent_mod, "find_branch", lambda bid: ("run-x", path))
     seen = _capture(monkeypatch, tmp_path)
 
-    await _run_agent(None, "continue", resume=branch_id, account="linked")
+    with caplog.at_level("WARNING", logger=WARN_LOGGER_NAME):
+        await _run_agent(None, "continue", resume=branch_id, account="linked")
 
     assert seen["env"][-1]["CODEX_HOME"] == str(codex_homes["one"])
     assert seen["metadata"][-1]["subscription_account_switches"][-1]["account"] == "linked"
+    assert json.loads(seen["manifest"][-1])["account_history"] == [None, "linked"]
+    messages = [r.getMessage() for r in caplog.records]
+    assert "resuming on the same Codex home, now named linked" in messages
+    assert not any("account changed on resume" in message for message in messages)
 
 
 # ---- the orchestrator -------------------------------------------------------------------
@@ -1059,3 +1095,93 @@ def test_the_orchestrator_clone_check_reads_the_orchestrators_home(tmp_path, cod
     )
     with pytest.raises(ConfigurationError, match="cloned from the codex orchestrator"):
         _check_orchestrator_clone_profile(env)
+
+
+# ---- keychain reads and event loop progress -----------------------------------------------
+
+
+def _keychain_account(monkeypatch, logins, *, loop=None):
+    """A synthetic read. Only a callback on the waiting loop can release the prompt."""
+    caller = threading.get_ident()
+
+    def read(account):
+        assert account.name == "prompt"
+        assert threading.get_ident() != caller
+        if loop is not None:
+            answered = threading.Event()
+            loop.call_soon_threadsafe(answered.set)
+            assert answered.wait(timeout=5), "event loop stalled during the prompt"
+        return TOKEN_TWO
+
+    monkeypatch.setattr(accounts, "_read_keychain", read)
+    (logins / accounts.ACCOUNTS_FILE).write_text(
+        '[claude_code.prompt]\nkeychain = { service = "test", account = "fixture" }\n'
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resume", [False, True])
+async def test_agent_keeps_serving_the_loop_during_a_keychain_read(
+    monkeypatch, tmp_path, logins, resume
+):
+    import lionhub.serve.cli.agent as agent_mod
+
+    _keychain_account(monkeypatch, logins, loop=asyncio.get_running_loop())
+    seen = _capture(monkeypatch, tmp_path)
+    if resume:
+        branch_id, path = _stored_branch(
+            tmp_path, _claude("prompt"), provider="claude_code", model="sonnet"
+        )
+        monkeypatch.setattr(agent_mod, "find_branch", lambda bid: ("run-x", path))
+        await agent_mod._run_agent(None, "continue", resume=branch_id)
+    else:
+        await agent_mod._run_agent("claude_code/sonnet", "do it", account="prompt")
+    assert seen["env"][-1]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+    assert seen["metadata"][-1]["subscription_account"] == _claude("prompt")
+    assert all(TOKEN_TWO not in written for written in seen["manifest"])
+
+
+def test_worker_resolves_a_keychain_account_off_the_loop(tmp_path, monkeypatch, logins):
+    _keychain_account(monkeypatch, logins)
+    profile = SimpleNamespace(
+        raw_body=True,
+        system_prompt="You are a reader.",
+        effort=None,
+        yolo=False,
+        fast_mode=False,
+        khive_injection=None,
+        account="prompt",
+        codex_home=None,
+    )
+    _, _, built = _build_worker(
+        tmp_path, agent_id="reader", role="reader", bare=False, profile=profile
+    )
+    assert built["imodel_kwargs"]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_keeps_serving_the_loop_during_a_keychain_read(monkeypatch, logins):
+    from lionhub.serve.cli.orchestrate import _orchestration as orch
+
+    _keychain_account(monkeypatch, logins, loop=asyncio.get_running_loop())
+    profile = _parse_profile("orc", _role(model="claude_code/sonnet", account="prompt"))
+
+    def build(*args, **kw):
+        assert kw["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+        raise _Built
+
+    monkeypatch.setattr(orch, "load_agent_profile", lambda *a, **kw: profile)
+    monkeypatch.setattr(orch, "build_imodel_from_spec", build)
+    with pytest.raises(_Built):
+        await orch.setup_orchestration(
+            pattern_name="Fanout",
+            model_spec=None,
+            agent_name="orc",
+            save_dir=None,
+            cwd=None,
+            yolo=False,
+            verbose=False,
+            effort=None,
+            theme=None,
+            no_mcp_config=True,
+        )

@@ -7,6 +7,7 @@ moves it; the saved branch holds the prompt once; every attempt is in the run re
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -250,6 +251,23 @@ async def test_a_listed_name_that_does_not_resolve_is_refused_at_launch(
 
 
 # ---- the move ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_quota_fallback_keeps_serving_the_loop_during_a_keychain_read(
+    monkeypatch, tmp_path, logins, agents_dir
+):
+    from lionhub.serve.cli.agent import _run_agent
+
+    from .test_agent_subscription_account import _keychain_account
+
+    _keychain_account(monkeypatch, logins, loop=asyncio.get_running_loop())
+    _write_role(
+        agents_dir, model="claude_code/sonnet", account="alpha", account_fallback="[prompt]"
+    )
+    seen = _harness(monkeypatch, tmp_path, {TOKEN: _quota})
+    await _run_agent(None, PROMPT, agent_name="role")
+    assert [env["CLAUDE_CODE_OAUTH_TOKEN"] for env in seen["env"]] == [TOKEN, TOKEN_TWO]
 
 
 @pytest.mark.asyncio
