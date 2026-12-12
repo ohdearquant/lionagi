@@ -358,6 +358,14 @@ The reply carries the allocated `run_id`. Poll it, or read what it wrote:
 {"ops": [{"op": "job.output", "args": {"run_id": "<run_id>"}}]}
 ```
 
+For a new `agent.submit`, a profile's `read_roots` applies even when the list is empty.
+Submission refuses a known unsupported route before recording a job. This includes Codex,
+Antigravity, Pi and bundled API providers without `api_tools: write`. An explicit model takes
+precedence over the profile's model. Claude Code and API write tools still need their launch
+checks. A resumed or continued branch uses its recorded model, so that decision also waits
+until launch. Launch checks the actual route in every case, including providers whose
+capabilities could not be determined at submission.
+
 An `agent.submit` handle has a nullable `resume_id`. A fresh submit returns
 immediately with `resume_id: null`. Agent `job.status` and terminal notices
 report the branch ID when the job has an owned, readable snapshot with the
