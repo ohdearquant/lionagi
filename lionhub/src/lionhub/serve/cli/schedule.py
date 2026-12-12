@@ -11,6 +11,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -291,21 +292,42 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+# Control and format characters (terminal escape sequences among them), surrogates and
+# line and paragraph separators: written as their escapes when a stored value is printed.
+_ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def _printable(value: object) -> str:
+    """*value* as text safe to print to a terminal: each control or format character is
+    written as its escape (``\\x1b``), so stored text cannot move the cursor or recolour
+    the output."""
+    text = value if isinstance(value, str) else str(value)
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii")
+        if unicodedata.category(ch) in _ESCAPED_CATEGORIES
+        else ch
+        for ch in text
+    )
+
+
 def _fmt_lifecycle_event(event: dict[str, Any]) -> str:
     """One line for a schedule's newest history event: what it became, who changed it,
-    and why, with the actor labelled by how it was known (``client-reported``)."""
+    and why, with the actor labelled by how it was known (``client-reported``).
+
+    The actor and reason are whatever a client sent, so every stored value is printed
+    through :func:`_printable`."""
     provenance = (event.get("metadata") or {}).get("provenance") or {}
     actor = event.get("actor")
     assurance = provenance.get("assurance")
     if not actor:
         who = "(not recorded)"
     elif isinstance(assurance, str) and assurance != "unavailable":
-        who = f"{actor} ({assurance.replace('_', '-')})"
+        who = f"{_printable(actor)} ({_printable(assurance.replace('_', '-'))})"
     else:
-        who = actor
-    line = f"{event.get('status') or '?'} by {who}"
+        who = _printable(actor)
+    line = f"{_printable(event.get('status') or '?')} by {who}"
     if event.get("reason_summary"):
-        line += f" — {event['reason_summary']}"
+        line += f" — {_printable(event['reason_summary'])}"
     return line
 
 

@@ -380,6 +380,10 @@ command runs from (or `KHIVE_ACTOR` when that names none) and that directory.
 The daemon cannot check either, so the history entry records them as
 client-reported, and `li schedule status` shows the last change as, for example,
 `changed:     disabled by agent:ops (client-reported) — upstream outage`.
+The MCP `schedule.enable` and `schedule.disable` verbs send the same claims with
+`mcp` as the origin. An actor or directory that is blank, or that holds a control
+or format character, is refused, and `li schedule status` prints any control
+character in a stored actor or reason as its escape.
 
 The HTTP routes themselves still accept an enable or disable with no body, as
 older clients send it. Such a disable is recorded without a reason, and such a

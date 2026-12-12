@@ -105,6 +105,7 @@ def _in_an_actor_directory(monkeypatch, tmp_path, actor: str = "agent:ops"):
     (tmp_path / ".khive" / "config.toml").write_text(f'[actor]\nid = "{actor}"\n')
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("KHIVE_ACTOR", raising=False)
+    monkeypatch.delenv("LIONAGI_MCP_MACHINE_CHILD", raising=False)
     return {"origin": "cli", "cwd": str(tmp_path.resolve()), "actor": actor}
 
 
@@ -171,6 +172,18 @@ def test_schedule_disable_sends_its_reason_and_rejects_a_blank_one(monkeypatch, 
             {"status": "enabled", "actor": None, "metadata": {"provenance": {}}},
             "enabled by (not recorded)",
         ),
+        # A client wrote the actor and reason, so their control characters are printed as
+        # escapes: they cannot erase the line or forge another one.
+        (
+            {
+                "status": "disabled",
+                "actor": "agent:ops\x1b[2K\rforged",
+                "reason_summary": "one\nchanged:     enabled by root\u202e",
+                "metadata": {"provenance": {"assurance": "client_reported"}},
+            },
+            "disabled by agent:ops\\x1b[2K\\rforged (client-reported)"
+            " — one\\nchanged:     enabled by root\\u202e",
+        ),
     ],
 )
 def test_schedule_status_says_who_last_changed_the_schedule(monkeypatch, capsys, event, line):
@@ -215,6 +228,7 @@ def test_the_claimed_actor_falls_back_to_khive_actor_and_is_left_out_without_one
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("KHIVE_ACTOR", raising=False)
+    monkeypatch.delenv("LIONAGI_MCP_MACHINE_CHILD", raising=False)
     cwd = str(tmp_path.resolve())
     assert _schedule_change_claims() == {"origin": "cli", "cwd": cwd}
 
@@ -230,6 +244,34 @@ def test_the_claimed_actor_falls_back_to_khive_actor_and_is_left_out_without_one
     (tmp_path / ".khive" / "config.toml").write_text(f'[actor]\nid = "{"a" * 257}"\n')
     monkeypatch.delenv("KHIVE_ACTOR")
     assert "actor" not in _schedule_change_claims()
+
+
+def test_a_change_made_through_the_mcp_server_says_so(monkeypatch, tmp_path):
+    from lionhub.orchestration.schedule import parsing
+    from lionhub.serve.mcp import config as mcp_config
+
+    # The parser does not import the MCP server's config, so the two spellings are pinned here.
+    assert parsing._MCP_MACHINE_CHILD_ENV == mcp_config.MACHINE_CHILD_ENV_VAR
+    claims = _in_an_actor_directory(monkeypatch, tmp_path)
+
+    monkeypatch.setenv(mcp_config.MACHINE_CHILD_ENV_VAR, "1")
+    assert parsing._schedule_change_claims() == {**claims, "origin": "mcp"}
+
+    monkeypatch.setenv(mcp_config.MACHINE_CHILD_ENV_VAR, "0")
+    assert parsing._schedule_change_claims() == claims
+
+
+def test_the_cli_claims_no_longer_an_actor_than_studio_accepts():
+    from lionhub.orchestration.schedule.parsing import _CLAIMED_ACTOR_MAX
+    from lionhub.serve.daemon.services.schedules import (
+        DisableScheduleRequest,
+        EnableScheduleRequest,
+    )
+
+    for request in (EnableScheduleRequest, DisableScheduleRequest):
+        actor = request.model_json_schema()["properties"]["actor"]
+        limits = [branch["maxLength"] for branch in actor["anyOf"] if "maxLength" in branch]
+        assert limits == [_CLAIMED_ACTOR_MAX]
 
 
 def test_a_fifo_where_the_actor_config_would_be_is_skipped_without_blocking(monkeypatch, tmp_path):

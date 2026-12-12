@@ -10,6 +10,7 @@ import math
 import re
 import sqlite3
 import time
+import unicodedata
 from datetime import datetime
 from functools import partial as _partial
 from pathlib import Path
@@ -64,6 +65,12 @@ class NameConflictError(Exception):
     """Raised when a schedule name already exists."""
 
 
+# Control and format characters (terminal escape sequences among them), surrogates and
+# line and paragraph separators. A claim holding one is refused: it is printed back to
+# operators by `li schedule status`.
+_UNPRINTABLE_CLAIM_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
 class _ScheduleChangeClaims(BaseModel):
     """What a client says about who is enabling or disabling a schedule.
 
@@ -71,7 +78,8 @@ class _ScheduleChangeClaims(BaseModel):
     a supplied actor or cwd is recorded on the history row as client-reported. A
     request that names neither records that nothing was supplied. ``origin`` is the
     client's entry point, ``cli`` or ``mcp``; without it the change is recorded as
-    arriving over ``http``.
+    arriving over ``http``. An actor or cwd that is blank or holds a control or
+    format character is refused.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -88,6 +96,8 @@ class _ScheduleChangeClaims(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("must not be blank")
+        if any(unicodedata.category(ch) in _UNPRINTABLE_CLAIM_CATEGORIES for ch in value):
+            raise ValueError("must not contain control or format characters")
         return value
 
     @field_validator("cwd")

@@ -156,6 +156,10 @@ def _normalize_schedule_reason(value: str | None) -> str:
 # The longest actor id sent as a claim; Studio refuses a longer one.
 _CLAIMED_ACTOR_MAX = 256
 
+# Set to "1" by the MCP server in each machine-verb child it starts. The same name
+# as lionhub.serve.mcp.config.MACHINE_CHILD_ENV_VAR, which this module does not import.
+_MCP_MACHINE_CHILD_ENV = "LIONAGI_MCP_MACHINE_CHILD"
+
 
 def _directory_actor(cwd: Path) -> str | None:
     """The ``[actor].id`` of ``<cwd>/.khive/config.toml``, or None.
@@ -187,15 +191,17 @@ def _directory_actor(cwd: Path) -> str | None:
 def _schedule_change_claims() -> dict[str, str]:
     """Who this process says is enabling or disabling a schedule.
 
-    ``origin`` is ``cli``. ``cwd`` is this process's working directory, resolved.
-    ``actor`` is the ``[actor].id`` of ``<cwd>/.khive/config.toml``, else the
-    ``KHIVE_ACTOR`` environment variable, and is left out when neither names one
-    of at most 256 characters. Studio records the actor and cwd as
-    client-reported: it cannot check them.
+    ``origin`` is ``mcp`` when the MCP server started this process (it sets
+    ``LIONAGI_MCP_MACHINE_CHILD=1`` in each machine-verb child), otherwise ``cli``.
+    ``cwd`` is this process's working directory, resolved. ``actor`` is the
+    ``[actor].id`` of ``<cwd>/.khive/config.toml``, else the ``KHIVE_ACTOR``
+    environment variable, and is left out when neither names one of at most 256
+    characters. Studio records all three as client-reported: it cannot check them.
     """
     from lionhub.agent.khive_actor import KHIVE_ACTOR_ENV
 
-    claims: dict[str, str] = {"origin": "cli"}
+    origin = "mcp" if os.environ.get(_MCP_MACHINE_CHILD_ENV) == "1" else "cli"
+    claims: dict[str, str] = {"origin": origin}
     try:
         cwd = Path.cwd().resolve()
     except OSError:

@@ -341,7 +341,8 @@ def test_enable_and_disable_report_the_state_that_was_committed(studio):
     }
     assert studio.recorded[-1]["content_type"] == "application/json"
     enabled = studio.recorded[-1]["body"]
-    assert enabled["origin"] == "cli"
+    # The change went through the MCP server, and the child it started says so.
+    assert enabled["origin"] == "mcp"
     assert Path(enabled["cwd"]).is_absolute()
     assert result_of("schedule.disable", {"id": "sched-1", "reason": "planned maintenance"}) == {
         "schedule_id": "sched-1",
