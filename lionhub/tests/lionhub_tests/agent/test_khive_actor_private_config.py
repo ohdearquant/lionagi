@@ -21,6 +21,7 @@ from lionhub.agent.khive_actor import (
     MINTED_CHILD_ACTOR_CONFIG_ENV,
     MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV,
     MINTED_CHILD_ACTOR_ENV,
+    PRIVATE_CONFIG_DIRECTORY,
     attribute_khive_servers,
     private_khive_config,
     run_khive_actor,
@@ -54,6 +55,13 @@ def parent(tmp_path, monkeypatch):
     (directory / ".khive" / "config.toml").write_text(_PARENT)
     monkeypatch.chdir(directory)
     return directory
+
+
+def _copies():
+    """The directory the copies are kept in: under this session's lionagi home."""
+    from lionagi import _paths
+
+    return os.path.join(str(_paths.LIONAGI_HOME), PRIVATE_CONFIG_DIRECTORY)
 
 
 def _khive():
@@ -268,6 +276,7 @@ def test_the_copy_is_read_only_in_a_private_directory_and_written_once(parent, t
     second = private_khive_config(parent)
 
     assert first == second
+    assert os.path.dirname(first) == _copies()
     assert stat.S_IMODE(os.stat(first).st_mode) == 0o400
     assert stat.S_IMODE(os.stat(os.path.dirname(first)).st_mode) == 0o700
     other = tmp_path / "other"
@@ -288,3 +297,52 @@ def test_a_copy_edited_in_place_is_written_again(parent):
     with open(copy, "rb") as fh:
         assert fh.read() == original
     assert stat.S_IMODE(os.stat(copy).st_mode) == 0o400
+
+
+# --- where the copies live ----------------------------------------------------------------
+
+
+def test_a_claude_child_is_denied_edit_on_the_copies(monkeypatch, tmp_path, parent):
+    from lionhub.agent import child_sandbox
+
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": {}})
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    copy = private_khive_config(parent)
+
+    policy = child_sandbox.resolve_child_sandbox(None)
+    settings = child_sandbox.claude_settings_for(policy, workspace=workspace)
+
+    assert _copies() in child_sandbox.run_state_paths()
+    assert f"Edit(/{_copies()}/**)" in settings["permissions"]["deny"]
+    # Nor is it under a root a Claude child's Bash may write.
+    roots = [str(workspace), *(os.path.expanduser(root) for root in policy.allow_write)]
+    assert not any(copy.startswith(root.rstrip("/") + "/") for root in roots)
+
+
+def test_copies_kept_inside_the_servers_directory_are_refused(monkeypatch, parent):
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", parent / ".lionagi")
+
+    with pytest.raises(ConfigurationError, match="LIONAGI_HOME"):
+        private_khive_config(parent)
+    with pytest.raises(ConfigurationError, match="LIONAGI_HOME"):
+        attribute_khive_servers({"khive": _khive()}, "agent:x", cwd=str(parent))
+
+
+@pytest.mark.parametrize("kind", ["open-to-others", "link"])
+def test_a_copies_directory_others_can_open_or_that_is_a_link_is_refused(
+    monkeypatch, tmp_path, parent, kind
+):
+    home = tmp_path / "lionagi-home"
+    home.mkdir()
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    if kind == "link":
+        target = tmp_path / "elsewhere"
+        target.mkdir(mode=0o700)
+        (home / PRIVATE_CONFIG_DIRECTORY).symlink_to(target)
+    else:
+        (home / PRIVATE_CONFIG_DIRECTORY).mkdir()
+        os.chmod(home / PRIVATE_CONFIG_DIRECTORY, 0o755)
+
+    with pytest.raises(ConfigurationError, match="only this user"):
+        private_khive_config(parent)

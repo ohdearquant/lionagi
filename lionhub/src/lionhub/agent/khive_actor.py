@@ -37,7 +37,12 @@ and of a child started by a server that keeps no copy, is started with
 ``--config <private copy> --actor <actor>`` as well. The private copy is the
 config file the server would have read in its own working directory, copied
 when the server is configured, before the child starts, into a 0700 directory
-this process owns (``private_khive_config``). ``--actor`` sets only the actor
+under the lionagi home (``private_khive_config``). That directory is outside every
+root a sandboxed child may write, and Claude Code children are denied edits to
+it. It is never removed, so a server a provider starts or restarts after the
+configuring process has exited still finds its copy. A child running unsandboxed
+as the same OS account can still rewrite a copy, as it can the job copy above;
+the next server configured from the same config rewrites it back. ``--actor`` sets only the actor
 id, and khive reads the namespaces an actor may see from the config file alone,
 so without ``--config`` a child could widen them by editing the config in its
 working directory before its server starts. The copy keeps every byte of that
@@ -55,13 +60,11 @@ authentication.
 
 from __future__ import annotations
 
-import atexit
 import contextlib
 import hashlib
 import logging
 import os
 import re
-import shutil
 import stat
 import tempfile
 import threading
@@ -77,6 +80,7 @@ __all__ = (
     "MINTED_CHILD_ACTOR_CONFIG_ENV",
     "MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV",
     "MINTED_CHILD_ACTOR_ENV",
+    "PRIVATE_CONFIG_DIRECTORY",
     "attribute_khive_servers",
     "child_khive_actor",
     "config_actor_id",
@@ -127,9 +131,8 @@ _REQUIRE_ATTRIBUTED = "require_attributed"
 _ACTOR_HEADER = re.compile(r"^\[actor\]\s*(?:#.*)?$")
 _TABLE_HEADER = re.compile(r"^\s*\[")
 _REQUIRE_LINE = re.compile(r"^\s*require_attributed\s*=")
-# The directory this process keeps its private copies in, and the process that made it.
-_private_dir: str | None = None
-_private_dir_pid: int | None = None
+# The directory under the lionagi home that holds the private copies of khive configs.
+PRIVATE_CONFIG_DIRECTORY = "khive-configs"
 _private_lock = threading.Lock()
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -361,32 +364,44 @@ def _set_require_attributed(text: str, parsed: Mapping[str, Any], source: str | 
     return edited
 
 
-def _remove_private_directory(path: str, pid: int) -> None:
-    if os.getpid() == pid:
-        shutil.rmtree(path, ignore_errors=True)
-
-
 def _private_directory() -> str:
-    """This process's 0700 directory for private configs, created on first use."""
-    global _private_dir, _private_dir_pid
-    current = _private_dir
-    if current is not None and _private_dir_pid == os.getpid():
-        try:
-            if stat.S_ISDIR(os.lstat(current).st_mode):
-                return current
-        except OSError:
-            pass
-    current = tempfile.mkdtemp(prefix="lionagi-khive-config-")
-    _private_dir, _private_dir_pid = current, os.getpid()
-    atexit.register(_remove_private_directory, current, _private_dir_pid)
-    return current
+    """The 0700 directory under the lionagi home that holds private configs, created on first use.
+
+    Nothing removes it: a provider may start or restart a khive server after the process that
+    wrote the server's copy has exited, and each copy is named by its digest, so one config
+    keeps one file.
+
+    Raises:
+        ConfigurationError: the lionagi home is a relative path, or the directory cannot be
+            created, or is a link, belongs to another user or is open to others.
+    """
+    from lionagi._paths import checked_lionagi_home
+
+    path = os.path.join(checked_lionagi_home("private khive configs"), PRIVATE_CONFIG_DIRECTORY)
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        info = os.lstat(path)
+    except OSError as exc:
+        raise ConfigurationError(
+            f"the directory {path!r} for private khive configs cannot be created: {exc}"
+        ) from exc
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) & 0o077
+    ):
+        raise ConfigurationError(
+            f"{path!r} is not a directory of this user's that only this user can open, so no "
+            "private khive config is written there"
+        )
+    return path
 
 
-def _write_private(content: bytes) -> str:
-    """The path of a 0400 file holding ``content`` in this process's private directory."""
+def _write_private(content: bytes, directory: str) -> str:
+    """The path of a 0400 file holding ``content`` in ``directory``, named by its digest."""
     digest = hashlib.sha256(content).hexdigest()
     with _private_lock:
-        path = os.path.join(_private_directory(), f"{digest}.toml")
+        path = os.path.join(directory, f"{digest}.toml")
         if _pinned_bytes(path, digest) is not None:
             return path
         tmp = None
@@ -415,15 +430,25 @@ def private_khive_config(directory: str | os.PathLike[str]) -> str:
     config a child writes in ``directory`` later is still not read. khive reads
     ``[actor].require_attributed`` from the ``--config`` file alone, so when the source does not
     set it and another file the server would read does, the copy sets it. The copy is a 0400
-    file named by its SHA-256 digest, in a 0700 directory this process creates in the system
-    temporary directory and removes when it exits; the same content is written once.
+    file named by its SHA-256 digest, in the 0700 directory ``PRIVATE_CONFIG_DIRECTORY`` under
+    the lionagi home, which is never removed; the same content is written once, and a copy whose
+    bytes changed is written again.
 
     Raises:
         ConfigurationError: an inherited ``KHIVE_CONFIG`` names no file, a file the server would
-            read cannot be read or parsed, or its actor table cannot take
-            ``require_attributed``.
+            read cannot be read or parsed, its actor table cannot take ``require_attributed``,
+            the copies' directory is unusable (see ``_private_directory``) or lies inside
+            ``directory``.
     """
     directory = os.fspath(directory)
+    copies = _private_directory()
+    inside = os.path.realpath(directory)
+    if os.path.commonpath([os.path.realpath(copies), inside]) == inside:
+        raise ConfigurationError(
+            f"the private khive configs are kept in {copies!r}, inside {directory!r}, the "
+            "working directory of a child agent's khive server, where the child could change "
+            "them; set LIONAGI_HOME outside it"
+        )
     tiers = _server_config_tiers(directory)
     source = next((path for path in tiers if os.path.exists(path)), None)
     if source is None and os.environ.get("KHIVE_CONFIG"):
@@ -449,7 +474,7 @@ def private_khive_config(directory: str | os.PathLike[str]) -> str:
         raise ConfigurationError(
             f"the private copy of {source!r} does not parse back to the same config"
         )
-    return _write_private(content.encode("utf-8"))
+    return _write_private(content.encode("utf-8"), copies)
 
 
 def is_khive_server(spec: Any) -> bool:
