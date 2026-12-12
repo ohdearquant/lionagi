@@ -1310,9 +1310,14 @@ config and rewrites only its `[actor]` table; it refuses when the run has no
 own directory, when the submitting directory has no actor config, or when the
 run directory already holds a config other than exactly the one it would mint;
 a config that is exactly that one is reused as it is, and one minted before the
-submitting config changed is refused until it is removed. `job.status`
-reports the result as `child_actor`, `child_actor_config` and
-`submitting_actor`.
+submitting config changed is refused until it is removed. The server also
+keeps a copy of that config in the run's own job directory, and the run's khive
+servers start on the copy with the actor pinned, so a child that rewrites the
+config in its tree through a shell command does not change who its later
+writes are signed as. `job.status` reports the result as `child_actor`,
+`child_actor_config`, `child_actor_config_copy` and `submitting_actor`, and once
+the run ends, `child_actor_config_check` says whether either file differs from
+what was minted.
 
 ---
 

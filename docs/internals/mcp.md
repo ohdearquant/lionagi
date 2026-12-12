@@ -489,6 +489,18 @@ is surfaced rather than left for a reader to notice two fields disagree.
   `LIONAGI_MCP_CHILD_ACTOR_SUFFIX`. They name the run's own actor (the
   submitting actor plus that suffix), the config holding it, and the actor it
   derives from. All three are null otherwise.
+- `child_actor_config_copy` is the copy of that config the server keeps in the
+  run's own job directory. The run starts its khive servers with
+  `--config <copy> --actor <child_actor>`, so a config the child writes into its
+  own tree (`.khive/config.toml` or `khive.toml`) does not change the actor or
+  the namespaces of a server started later. Null for every other run.
+- `child_actor_config_check` compares both files with the bytes minted at
+  submit: `config` (the tree's file) and `copy` are each `unchanged`, `edited`,
+  `replaced` (no longer a regular file), `removed` or `unreadable`, and
+  `changed` is true unless both are `unchanged`. It is recorded when the run's
+  own hook or a kill records the end, with `checked_at`; an end recorded any
+  other way is compared when `status` is read. Null while the run is live and
+  for a run minted nothing.
 - `known` / `record_state`: only `"absent"` means the run is unknown;
   `"unreadable"`/`"wrong_shape"` mean a file is on disk and damaged — reporting
   either as unknown would send an operator away from a file that exists.

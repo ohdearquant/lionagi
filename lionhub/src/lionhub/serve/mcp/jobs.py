@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import errno
+import hashlib
 import json
 import locale
 import logging
@@ -43,7 +45,11 @@ from lionagi.ln._proc import (
     start_time_matches,
 )
 from lionagi.ln.concurrency import current_time, sleep
-from lionhub.agent.khive_actor import ACTOR_CONFIG_PATH, MINTED_CHILD_ACTOR_ENV
+from lionhub.agent.khive_actor import (
+    ACTOR_CONFIG_PATH,
+    MINTED_CHILD_ACTOR_CONFIG_ENV,
+    MINTED_CHILD_ACTOR_ENV,
+)
 from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.runs import (
     _MCP_AGENT_RUN_ID,
@@ -324,11 +330,15 @@ _HOOKS_FROM_SNAPSHOT_FILENAME = "hooks-from.json"
 # The copy of a written graph a flow submission accepted (ADR-0069 Amendment 4); the same
 # name the run gives its own copy.
 _GRAPH_SNAPSHOT_FILENAME = "graph.json"
+# A write-capable run's per-run actor config, copied out of its tree. Its khive servers read this
+# copy, so a child that rewrites the copy in its tree does not move them.
+_CHILD_ACTOR_CONFIG_COPY_FILENAME = "khive-actor-config.toml"
 _RESERVATION_CONTENTS = (
     _PROMPT_FILENAME,
     _MCP_SNAPSHOT_FILENAME,
     _HOOKS_FROM_SNAPSHOT_FILENAME,
     _GRAPH_SNAPSHOT_FILENAME,
+    _CHILD_ACTOR_CONFIG_COPY_FILENAME,
 )
 # Written into a reservation directory only when its giveback could not remove
 # it, never as part of a submission's own state — kept out of
@@ -1197,6 +1207,80 @@ def _withdraw_fresh_mint(fresh: tuple[str, os.stat_result, bool] | None) -> None
                 os.rmdir(os.path.dirname(path))
 
 
+_CHILD_ACTOR_CONFIG_CHECK_FIELD = "child_actor_config_check"
+
+
+def _child_actor_config_pin(content: bytes) -> dict[str, Any]:
+    """The digest and size of a per-run actor config, kept on the record at submit."""
+    return {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
+
+
+def _write_new_private_file(path: Path, data: bytes) -> None:
+    """Create *path* readable by its owner only and write *data*; an existing path is refused."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
+def _config_file_state(path: Any, pin: dict[str, Any]) -> str:
+    """How the file at *path* compares with the bytes *pin* describes.
+
+    ``unchanged``, ``edited``, ``replaced`` (no longer a regular file, a
+    symbolic link included), ``removed`` or ``unreadable``. The file is opened
+    without following a link or waiting on a FIFO, and no more than the pinned
+    size plus one byte is read.
+    """
+    if not isinstance(path, str) or not path:
+        return "unreadable"
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return "removed"
+    except OSError as exc:
+        return "replaced" if exc.errno == errno.ELOOP else "unreadable"
+    try:
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return "replaced"
+            if info.st_size != pin.get("size"):
+                return "edited"
+            data = f.read(info.st_size + 1)
+    except OSError:
+        return "unreadable"
+    return "unchanged" if hashlib.sha256(data).hexdigest() == pin.get("sha256") else "edited"
+
+
+def _child_actor_config_check(job: dict[str, Any]) -> dict[str, Any] | None:
+    """Compare a write-capable run's per-run actor config, in its tree and in the job
+    directory, with the bytes the server minted; None for a run minted nothing.
+
+    ``changed`` is true unless both files read back unchanged.
+    """
+    pin = job.get("child_actor_config_pin")
+    if not isinstance(pin, dict):
+        return None
+    tree = _config_file_state(job.get("child_actor_config"), pin)
+    copy = _config_file_state(job.get("child_actor_config_copy"), pin)
+    return {
+        "checked_at": _now_iso(),
+        "config": tree,
+        "copy": copy,
+        "changed": tree != "unchanged" or copy != "unchanged",
+    }
+
+
+def _latch_child_actor_config_check(job: dict[str, Any]) -> None:
+    """Record the config comparison on a record that has just ended, once."""
+    if job.get(_CHILD_ACTOR_CONFIG_CHECK_FIELD) is not None:
+        return
+    check = _child_actor_config_check(job)
+    if check is not None:
+        job[_CHILD_ACTOR_CONFIG_CHECK_FIELD] = check
+
+
 def _sender_anchor(run_cwd: str | None, submit_cwd: str | None) -> tuple[str | None, bool]:
     """The directory a declared sender is judged against, and where its notice is signed.
 
@@ -1633,6 +1717,7 @@ def submit(
         _withdraw_fresh_mint(fresh_mint)
         raise
     log_path = d / "console.log"
+    actor_config_copy = d / _CHILD_ACTOR_CONFIG_COPY_FILENAME if minted is not None else None
 
     # Any failure before the record exists (below) gives the reservation back
     # via _discard_reservation — every directory under the jobs root is listed
@@ -1800,13 +1885,16 @@ def submit(
         # the terminal hook can record a cause instead of leaving the reason to
         # be read out of console prose.
         env[config.CAUSE_FILE_ENV_VAR] = str(d / config.CAUSE_FILENAME)
-        # Names the actor minted into the child's directory, so the child hands its khive
-        # servers no --actor flag and that config decides (an --actor flag outranks it).
-        # Cleared otherwise, so a value inherited from this server's own environment never
-        # reaches a child it minted nothing for.
+        # Names the actor minted into the child's directory and the job directory's copy of
+        # its config, so the child starts its khive servers on that copy with the actor
+        # pinned, and an edit to its own tree does not move them. Both are cleared otherwise,
+        # so a value inherited from this server's own environment never reaches a child it
+        # minted nothing for.
         env.pop(MINTED_CHILD_ACTOR_ENV, None)
-        if minted is not None:
+        env.pop(MINTED_CHILD_ACTOR_CONFIG_ENV, None)
+        if minted is not None and actor_config_copy is not None:
             env[MINTED_CHILD_ACTOR_ENV] = minted.actor
+            env[MINTED_CHILD_ACTOR_CONFIG_ENV] = str(actor_config_copy)
         if lionagi_dir_gate:
             from lionagi._lionagi_dir_trust import GATE_ENV_VAR
 
@@ -1818,6 +1906,8 @@ def submit(
 
         if prompt_path is not None:
             prompt_path.write_text(prompt)
+        if minted is not None and actor_config_copy is not None:
+            _write_new_private_file(actor_config_copy, minted.content)
         if hooks_from_path is not None:
             from lionhub.hooks.hooks_from import write_snapshot
 
@@ -1895,6 +1985,10 @@ def submit(
         "child_actor": minted.actor if minted else None,
         "child_actor_config": minted.config_path if minted else None,
         "submitting_actor": minted.submitting_actor if minted else None,
+        # The job directory's copy of that config, which the run's khive servers read, and
+        # the digest of the bytes minted, which the end of the run compares both against.
+        "child_actor_config_copy": str(actor_config_copy) if actor_config_copy else None,
+        "child_actor_config_pin": _child_actor_config_pin(minted.content) if minted else None,
         # The account the submission asked for, names only; null when it named none. What
         # the run resolved is in its run.json.
         "account": account,
@@ -1996,6 +2090,7 @@ def submit(
         **({"notify_warning": notify_warning} if notify_warning else {}),
         "child_actor": minted.actor if minted else None,
         "child_actor_config": minted.config_path if minted else None,
+        "child_actor_config_copy": str(actor_config_copy) if actor_config_copy else None,
         "submitting_actor": minted.submitting_actor if minted else None,
         "account": account,
         "account_provider": account_provider,
@@ -2821,6 +2916,11 @@ def status(run_id: str) -> dict[str, Any]:
     signal_persistence_degraded_at = run_json.get(_SIGNAL_PERSISTENCE_DEGRADED_AT_FIELD)
     if not _is_plain_number(signal_persistence_degraded_at):
         signal_persistence_degraded_at = None
+    # Latched when the hook or a kill records the end; an end recorded any other way is
+    # compared here, as the files stand now.
+    child_actor_config_check = (job or {}).get(_CHILD_ACTOR_CONFIG_CHECK_FIELD)
+    if child_actor_config_check is None and job is not None and derived["terminal"]:
+        child_actor_config_check = _child_actor_config_check(job)
 
     return {
         "run_id": run_id,
@@ -2856,6 +2956,8 @@ def status(run_id: str) -> dict[str, Any]:
         "notify_warning": (job or {}).get("notify_warning"),
         "child_actor": (job or {}).get("child_actor"),
         "child_actor_config": (job or {}).get("child_actor_config"),
+        "child_actor_config_copy": (job or {}).get("child_actor_config_copy"),
+        "child_actor_config_check": child_actor_config_check,
         "submitting_actor": (job or {}).get("submitting_actor"),
         # Null on records written before these fields existed, as on a submission that
         # named no account.
@@ -3057,6 +3159,7 @@ def _mark_killed(job: dict[str, Any]) -> WriteResult:
             # The kill happened here, so the end is observed rather than noticed.
             current["finished_at_precision"] = FINISHED_AT_OBSERVED
             current["terminal_source"] = TERMINAL_SOURCE_KILL
+            _latch_child_actor_config_check(current)
         return WriteResult(current, guard.state)
 
 
@@ -3719,6 +3822,7 @@ def mark_terminal(run_id: str, cli_status: str, *, reason_code: str | None = Non
         # The hook fires as the run ends, so this is the end as it happened.
         job["finished_at_precision"] = FINISHED_AT_OBSERVED
         job["terminal_source"] = TERMINAL_SOURCE_HOOK
+        _latch_child_actor_config_check(job)
         return WriteResult(job, guard.state)
 
 
