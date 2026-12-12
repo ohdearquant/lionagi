@@ -9,7 +9,9 @@ change."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -149,6 +151,63 @@ def test_the_global_profile_chooses_the_account(profile_dirs, keys):
     (profile_dirs.global_agents / "r.md").write_text(_role(model="codex/gpt-5.5", **keys))
     profile = load_agent_profile("r", cwd=profile_dirs.checkout)
     assert getattr(profile, key) == keys[key]
+
+
+@pytest.mark.parametrize("plugin", [False, True], ids=["checkout", "plugin"])
+@pytest.mark.parametrize(
+    ("keys", "key"),
+    [
+        ({"account_connectors": "[calendar]"}, "account_connectors"),
+        (
+            {"contain_account_integrations": "true", "account_connectors": "[calendar]"},
+            "account_connectors",
+        ),
+        ({"contain_account_integrations": "false"}, "contain_account_integrations"),
+    ],
+)
+def test_integration_grants_require_a_user_profile(profile_dirs, monkeypatch, plugin, keys, key):
+    from lionhub.orchestration import spawn
+    from lionhub.serve.mcp import roster
+
+    outside = (
+        profile_dirs.checkout / "bundled.md" if plugin else profile_dirs.checkout_agents / "r.md"
+    )
+    name = "plug/r" if plugin else "r"
+    plugins = {name: ("plug", outside)} if plugin else {}
+    monkeypatch.setattr(spawn, "_plugin_agent_profiles", lambda: plugins)
+    text = _role(model="codex/gpt-5.5", **keys)
+    outside.write_text(text)
+    (profile_dirs.global_agents / "personal.md").write_text(text)
+    with pytest.raises(SubscriptionAccountError, match=key) as caught:
+        spawn.load_agent_profile(name, cwd=profile_dirs.checkout)
+    assert str(outside) in str(caught.value)
+    assert "calendar" not in str(caught.value)
+
+    listed = roster.profile_list(cwd=str(profile_dirs.checkout))
+    assert [item["name"] for item in listed["profiles"]] == ["personal"]
+    assert [item["name"] for item in listed["refused"]] == [name]
+    assert key in listed["refused"][0]["reason"]
+    personal = spawn.load_agent_profile("personal", cwd=profile_dirs.checkout)
+    if "account_connectors" in keys:
+        assert personal.account_connectors == ("calendar",)
+    else:
+        assert personal.contain_account_integrations is False
+
+
+@pytest.mark.parametrize(
+    "keys", [{}, {"account_connectors": "[]"}, {"contain_account_integrations": "true"}]
+)
+def test_a_contained_profile_loads_from_a_checkout_or_plugin(profile_dirs, monkeypatch, keys):
+    from lionhub.orchestration import spawn
+
+    text = _role(model="codex/gpt-5.5", **keys)
+    (profile_dirs.checkout_agents / "local.md").write_text(text)
+    bundled = profile_dirs.checkout / "bundled.md"
+    bundled.write_text(text)
+    monkeypatch.setattr(spawn, "_plugin_agent_profiles", lambda: {"plug/r": ("plug", bundled)})
+    for name in ("local", "plug/r", "r"):
+        profile = spawn.load_agent_profile(name, cwd=profile_dirs.checkout)
+        assert spawn.resolve_account_integrations(profile) == ((), True)
 
 
 def test_a_checkout_profile_without_the_keys_still_loads(profile_dirs):
@@ -1059,3 +1118,93 @@ def test_the_orchestrator_clone_check_reads_the_orchestrators_home(tmp_path, cod
     )
     with pytest.raises(ConfigurationError, match="cloned from the codex orchestrator"):
         _check_orchestrator_clone_profile(env)
+
+
+# ---- keychain reads and event loop progress -----------------------------------------------
+
+
+def _keychain_account(monkeypatch, logins, *, loop=None):
+    """A synthetic read. Only a callback on the waiting loop can release the prompt."""
+    caller = threading.get_ident()
+
+    def read(account):
+        assert account.name == "prompt"
+        assert threading.get_ident() != caller
+        if loop is not None:
+            answered = threading.Event()
+            loop.call_soon_threadsafe(answered.set)
+            assert answered.wait(timeout=5), "event loop stalled during the prompt"
+        return TOKEN_TWO
+
+    monkeypatch.setattr(accounts, "_read_keychain", read)
+    (logins / accounts.ACCOUNTS_FILE).write_text(
+        '[claude_code.prompt]\nkeychain = { service = "test", account = "fixture" }\n'
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resume", [False, True])
+async def test_agent_keeps_serving_the_loop_during_a_keychain_read(
+    monkeypatch, tmp_path, logins, resume
+):
+    import lionhub.serve.cli.agent as agent_mod
+
+    _keychain_account(monkeypatch, logins, loop=asyncio.get_running_loop())
+    seen = _capture(monkeypatch, tmp_path)
+    if resume:
+        branch_id, path = _stored_branch(
+            tmp_path, _claude("prompt"), provider="claude_code", model="sonnet"
+        )
+        monkeypatch.setattr(agent_mod, "find_branch", lambda bid: ("run-x", path))
+        await agent_mod._run_agent(None, "continue", resume=branch_id)
+    else:
+        await agent_mod._run_agent("claude_code/sonnet", "do it", account="prompt")
+    assert seen["env"][-1]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+    assert seen["metadata"][-1]["subscription_account"] == _claude("prompt")
+    assert all(TOKEN_TWO not in written for written in seen["manifest"])
+
+
+def test_worker_resolves_a_keychain_account_off_the_loop(tmp_path, monkeypatch, logins):
+    _keychain_account(monkeypatch, logins)
+    profile = SimpleNamespace(
+        raw_body=True,
+        system_prompt="You are a reader.",
+        effort=None,
+        yolo=False,
+        fast_mode=False,
+        khive_injection=None,
+        account="prompt",
+        codex_home=None,
+    )
+    _, _, built = _build_worker(
+        tmp_path, agent_id="reader", role="reader", bare=False, profile=profile
+    )
+    assert built["imodel_kwargs"]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_keeps_serving_the_loop_during_a_keychain_read(monkeypatch, logins):
+    from lionhub.serve.cli.orchestrate import _orchestration as orch
+
+    _keychain_account(monkeypatch, logins, loop=asyncio.get_running_loop())
+    profile = _parse_profile("orc", _role(model="claude_code/sonnet", account="prompt"))
+
+    def build(*args, **kw):
+        assert kw["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+        raise _Built
+
+    monkeypatch.setattr(orch, "load_agent_profile", lambda *a, **kw: profile)
+    monkeypatch.setattr(orch, "build_imodel_from_spec", build)
+    with pytest.raises(_Built):
+        await orch.setup_orchestration(
+            pattern_name="Fanout",
+            model_spec=None,
+            agent_name="orc",
+            save_dir=None,
+            cwd=None,
+            yolo=False,
+            verbose=False,
+            effort=None,
+            theme=None,
+            no_mcp_config=True,
+        )

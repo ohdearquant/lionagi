@@ -399,6 +399,23 @@ async def _finalize_warmup(task: asyncio.Task | None) -> None:
         _log.warning("Startup warmup task failed (non-fatal)", exc_info=task.exception())
 
 
+async def _warn_about_mirrored_sessions(log: logging.Logger) -> None:
+    """An older daemon may have copied other sessions into the leg host's store."""
+    try:
+        from lionhub.state._mirror_common import _count_mirrored_sessions
+
+        async with asyncio.timeout(5):
+            count = await _count_mirrored_sessions()
+    except Exception:
+        # Store errors can include connection details. Never log the exception here.
+        log.warning("Leg host could not check for mirrored sessions")
+        return
+    if count:
+        log.warning(
+            "Leg host found mirrored sessions (%d). Check the store before sharing it.", count
+        )
+
+
 async def _refuse_or_prepare_leg_host() -> None:
     """In leg-host mode, refuse an unsafe start, then remove worktrees a previous run left."""
     from lionhub.serve.daemon import leg_host
@@ -539,9 +556,9 @@ async def lifespan(app_instance):
             if reconnect is not None:
                 _reconnect_keys[app_instance] = reconnect.key
             if quiet_host:
-                logging.getLogger(SCHEDULER_LOGGER).info(
-                    "Leg host: the transcript mirror is not started"
-                )
+                log = logging.getLogger(SCHEDULER_LOGGER)
+                log.info("Leg host: the transcript mirror is not started")
+                await _warn_about_mirrored_sessions(log)
             else:
                 mirror_stop, mirror_task = _start_claude_mirror()
             # Pure maintenance; deferred so readiness isn't gated on it.

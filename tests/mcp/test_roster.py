@@ -473,7 +473,7 @@ def test_fields_returns_only_what_was_asked_for_plus_the_name(roots):
 
 def test_fields_can_ask_for_account_integration_settings(roots):
     write_profile(
-        roots.proj,
+        roots.glob,
         "builder",
         "---\nmodel: m\ncontain_account_integrations: true\n"
         "account_connectors: [github]\n---\nbody\n",

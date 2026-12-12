@@ -8,14 +8,15 @@ import logging
 from contextlib import nullcontext
 from importlib import import_module
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from lionhub.serve.daemon.daemon_log import SCHEDULER_LOGGER
 
 
-def _quiet_lifespan(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[str]]:
-    """The app with every startup step but the two under test replaced by a no-op."""
+def _quiet_lifespan(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[str], AsyncMock]:
+    """Observe the host's startup choices without touching its store or starting services."""
     app = import_module("lionhub.serve.daemon.app")
     identity = import_module("lionhub.serve.diagnostics")
     daemon_log = import_module("lionhub.serve.daemon.daemon_log")
@@ -53,7 +54,14 @@ def _quiet_lifespan(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[str]]
     monkeypatch.setattr(app, "_start_reconnect_channel", lambda: None)
     monkeypatch.setattr(app, "_start_claude_mirror", mirror_start)
     monkeypatch.setattr(app, "_startup_warmup", noop)
-    return app, started
+    count = AsyncMock(return_value=0)
+    monkeypatch.setattr(
+        import_module("lionhub.state._mirror_common"),
+        "_count_mirrored_sessions",
+        count,
+        raising=False,
+    )
+    return app, started, count
 
 
 async def _serve_once(app) -> None:
@@ -66,13 +74,14 @@ async def _serve_once(app) -> None:
 async def test_a_leg_host_starts_neither_the_scheduler_nor_the_mirror(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    app, started = _quiet_lifespan(monkeypatch)
+    app, started, count = _quiet_lifespan(monkeypatch)
     monkeypatch.setenv("LIONAGI_STUDIO_LEG_HOST", "1")
     caplog.set_level(logging.INFO, logger=SCHEDULER_LOGGER)
 
     await _serve_once(app)
 
     assert started == []
+    count.assert_awaited_once_with()
     lines = [r.getMessage() for r in caplog.records if r.name == SCHEDULER_LOGGER]
     assert lines == [
         "Leg host: the scheduler engine is not started",
@@ -81,15 +90,45 @@ async def test_a_leg_host_starts_neither_the_scheduler_nor_the_mirror(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_leg_host_warns_once_without_disclosing_store_details(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, fails: bool
+) -> None:
+    app, started, count = _quiet_lifespan(monkeypatch)
+    monkeypatch.setenv("LIONAGI_STUDIO_LEG_HOST", "1")
+    count.return_value = 7
+    if fails:
+        count.side_effect = OSError("private store detail")
+    caplog.set_level(logging.WARNING, logger=SCHEDULER_LOGGER)
+
+    await _serve_once(app)
+
+    assert started == []
+    count.assert_awaited_once_with()
+    warnings = [
+        r for r in caplog.records if r.name == SCHEDULER_LOGGER and r.levelno >= logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert warnings[0].getMessage() == (
+        "Leg host could not check for mirrored sessions"
+        if fails
+        else "Leg host found mirrored sessions (7). Check the store before sharing it."
+    )
+    assert warnings[0].exc_info is None
+    assert "private store detail" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_a_daemon_that_is_not_a_leg_host_starts_both(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The control: the same lifespan, outside leg-host mode, starts both."""
-    app, started = _quiet_lifespan(monkeypatch)
+    app, started, count = _quiet_lifespan(monkeypatch)
     monkeypatch.delenv("LIONAGI_STUDIO_LEG_HOST", raising=False)
     caplog.set_level(logging.INFO, logger=SCHEDULER_LOGGER)
 
     await _serve_once(app)
 
     assert started == ["scheduler", "mirror"]
+    count.assert_not_awaited()
     assert not [r for r in caplog.records if r.getMessage().startswith("Leg host:")]

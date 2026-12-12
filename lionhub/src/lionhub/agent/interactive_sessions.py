@@ -861,13 +861,16 @@ async def start_session(
     holds the name or the terminal; the profile does not run Claude Code or Codex; the account
     does not resolve; the account's slot is taken.
     """
+    from lionagi.ln.concurrency import run_sync
+
     validate_session_name(name)
     store = _store_factory(store)
     work = Path(cwd if cwd is not None else os.getcwd()).resolve()
     if not work.is_dir():
         raise InteractiveSessionError("invalid_input", f"{str(work)!r} is not a directory.")
     provider, model, effort, loaded = _profile_model(profile, work)
-    launch = plan_launch(
+    launch = await run_sync(
+        plan_launch,
         provider,
         model=model,
         effort=effort,
@@ -956,6 +959,8 @@ async def resume_session(
     to another Codex home, where ``codex resume`` cannot find the thread; the account does not
     resolve or its slot is taken; another live session holds the terminal.
     """
+    from lionagi.ln.concurrency import run_sync
+
     validate_session_name(name)
     store = _store_factory(store)
     async with store() as db:
@@ -987,7 +992,8 @@ async def resume_session(
             "conflict", f"session {name!r} ran in {cwd!r}, which is no longer a directory."
         )
     target = account if account is not None else row.get("account")
-    launch = plan_launch(
+    launch = await run_sync(
+        plan_launch,
         row["provider"],
         model=row.get("model"),
         effort=row.get("effort"),

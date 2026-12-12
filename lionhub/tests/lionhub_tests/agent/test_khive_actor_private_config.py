@@ -390,6 +390,61 @@ def test_an_actor_table_written_as_dotted_keys_cannot_take_require_attributed(pa
 # --- the file itself ----------------------------------------------------------------------
 
 
+def test_private_copy_count_warns_at_the_threshold_without_removing_or_refusing(
+    parent, tmp_path, monkeypatch, caplog
+):
+    from lionhub.agent import khive_actor
+
+    home = tmp_path / "home"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    monkeypatch.setattr(khive_actor, "_PRIVATE_COPY_WARNING", 2, raising=False)
+    copies = home / PRIVATE_CONFIG_DIRECTORY
+    copies.mkdir(mode=0o700, parents=True)
+    (copies / "unrelated.toml").write_text("unrelated")
+    (copies / "staging.tmp").touch()
+    (copies / ("a" * 64 + ".toml")).symlink_to(copies / "unrelated.toml")
+    (copies / ("b" * 64 + ".toml")).mkdir()
+    source = parent / ".khive" / "config.toml"
+
+    first = private_khive_config(parent)
+    assert private_khive_config(parent) == first
+    assert not [r for r in caplog.records if r.name == khive_actor.__name__]
+    source.write_text(_PARENT + "# private variation\n")
+    second = private_khive_config(parent)
+    assert second != first
+    assert private_khive_config(parent) == second
+    source.write_text(_PARENT + "# another variation\n")
+    third = private_khive_config(parent)
+    assert len({first, second, third}) == 3
+    assert all(stat.S_IMODE(os.stat(path).st_mode) == 0o400 for path in (first, second, third))
+    warnings = [r.getMessage() for r in caplog.records if r.name == khive_actor.__name__]
+    assert warnings == [
+        "Private khive config count is 2 (warning threshold 2). "
+        "Keep copies available for servers that may restart."
+    ]
+    assert str(home) not in caplog.text and "private variation" not in caplog.text
+
+
+def test_private_copy_count_on_reuse_retries_a_failed_scan(parent, tmp_path, monkeypatch, caplog):
+    from lionhub.agent import khive_actor
+
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", tmp_path / "home")
+    monkeypatch.setattr(khive_actor, "_PRIVATE_COPY_WARNING", 1, raising=False)
+
+    def unreadable(_directory):
+        raise PermissionError("private directory detail")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", unreadable)
+        first = private_khive_config(parent)
+    assert "private directory detail" not in caplog.text
+    assert private_khive_config(parent) == first
+    assert "Private khive config count is 1" in caplog.text
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", tmp_path / "another-home")
+    assert private_khive_config(parent) != first
+    assert caplog.text.count("Private khive config count is 1") == 2
+
+
 def test_the_copy_is_read_only_in_a_private_directory_and_written_once(parent, tmp_path):
     first = private_khive_config(parent)
     second = private_khive_config(parent)

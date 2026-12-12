@@ -1047,8 +1047,8 @@ def _run_may_clear_current_phase(db: StateDB) -> bool:
 def _branch_end_is_this_runs(db: StateDB, branch_id: str) -> bool:
     """Whether a BRANCH_END write for *branch_id* is this run's to make.
 
-    Orchestration registers each worker lazily, so a registered worker that produced no message
-    has no branch row. Natively every branch is the run's, as before; in compatibility mode a
+    Orchestration registers each worker lazily. A registered worker with no message or observed
+    fanout activity may have no row. Natively every branch is the run's. In compatibility mode a
     branch row another run created is not written, and emitting for a row this run did not create
     would refuse the whole teardown (ADR-0128 D5).
     """
@@ -1604,6 +1604,31 @@ def _resolve_project(project: str | None) -> tuple[str | None, str | None]:
     return detect_project()
 
 
+async def _flush_fanout_windows(ctx: dict, committed: list[str]) -> None:
+    """Persist first starts and guarded terminal outcomes before the run-wide fallback."""
+    db = ctx["db"]
+    for window in ctx.pop("fanout_windows", {}).values():
+        if "started_at" not in window and "ended_at" not in window:
+            continue
+        if "ensure" not in window or "branch_id" not in window:
+            _log.debug("Skipping observed fanout worker times without branch registration")
+            continue
+        branch_id = window["branch_id"]
+        await window["ensure"](committed)
+        if "started_at" in window:
+            await _teardown_write(
+                committed,
+                "update_branch",
+                db.update_branch(branch_id, started_at=window["started_at"]),
+            )
+        if "ended_at" in window:
+            await _teardown_write(
+                committed,
+                "finalize_branch",
+                db.finalize_branch(branch_id, status=window["status"], ended_at=window["ended_at"]),
+            )
+
+
 async def teardown_persist(
     ctx: dict | None,
     *,
@@ -1650,6 +1675,7 @@ async def teardown_persist(
         signal_refusal = _signal_persist_refusal(ctx)
         if signal_refusal is not None:
             raise signal_refusal
+        await _flush_fanout_windows(ctx, committed)
         decision: list[_TerminalStatus] = []
         final_status = await _teardown_common(
             db,
@@ -2036,14 +2062,16 @@ def register_branch_hook(ctx: dict[str, Any], branch: Any) -> None:
     initialized = {"done": False}
     init_lock = Lock()
 
-    async def _ensure_branch_row():
+    async def _ensure_branch_row(committed: list[str] | None = None):
         if initialized["done"]:
             return
         async with init_lock:
             if initialized["done"]:
                 return
 
-            await db.create_progression(branch_prog_id)
+            await _teardown_write(
+                committed, "create_progression", db.create_progression(branch_prog_id)
+            )
 
             branch_dict = branch.to_dict(mode="db")
             node_meta = branch_dict.get("node_metadata") or {}
@@ -2057,7 +2085,7 @@ def register_branch_hook(ctx: dict[str, Any], branch: Any) -> None:
             if branch.system:
                 sys_dict = branch.system.to_dict(mode="db")
                 system_msg_id = sys_dict["id"]
-                await db.insert_message(sys_dict)
+                await _teardown_write(committed, "insert_message", db.insert_message(sys_dict))
 
             br_model: str | None = None
             br_provider: str | None = None
@@ -2071,22 +2099,24 @@ def register_branch_hook(ctx: dict[str, Any], branch: Any) -> None:
             except Exception as _prov_exc:
                 _log.debug("branch provenance lookup failed for %s: %s", branch_id, _prov_exc)
 
-            await db.create_branch(
-                {
-                    "id": branch_id,
-                    "created_at": branch_dict["created_at"],
-                    "node_metadata": node_meta,
-                    "user": branch_dict.get("user"),
-                    "name": branch_dict.get("name"),
-                    "session_id": session_id,
-                    "progression_id": branch_prog_id,
-                    "system_msg_id": system_msg_id,
-                    "model": br_model,
-                    "provider": br_provider,
-                    "agent_name": branch_dict.get("name"),
-                }
-            )
+            row = {
+                "id": branch_id,
+                "created_at": branch_dict["created_at"],
+                "node_metadata": node_meta,
+                "user": branch_dict.get("user"),
+                "name": branch_dict.get("name"),
+                "session_id": session_id,
+                "progression_id": branch_prog_id,
+                "system_msg_id": system_msg_id,
+                "model": br_model,
+                "provider": br_provider,
+                "agent_name": branch_dict.get("name"),
+            }
+            await _teardown_write(committed, "create_branch", db.create_branch(row))
             initialized["done"] = True
+
+    if (worker := ctx.get("building_fanout_worker")) is not None:
+        worker.update(branch_id=branch_id, ensure=_ensure_branch_row)
 
     _on_message = _make_message_handler(
         db,

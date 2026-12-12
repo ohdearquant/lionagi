@@ -5,7 +5,8 @@
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
-  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted
+  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted;
+  the private-copy amendment (2026-12-12) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -917,6 +918,18 @@ Limits:
 - A copy that cannot be written fails the launch after its run directory exists. No branch is
   persisted, and the run's `run.json` keeps the `running` entry it was allocated with, as for any
   other failure between allocating the run and starting the leg.
+
+**Amendment (2026-12-12) — measuring private khive copies.**
+
+**Status: Accepted (2026-12-12).**
+
+A server can restart after the writer exits, so it keeps its private copy. On first successful use
+of a `khive-configs` directory, count regular files named by 64 lowercase hexadecimal digits and
+`.toml`, without following links or reading contents. At 4,096 or more, `lionhub.agent.khive_actor`
+logs one warning with the observed count and threshold. Below that, check again once this process
+publishes enough copies to reach the threshold. Switching directories starts a fresh count. Other
+processes may add files between counts. Counting failures leave launches unchanged. This
+observation neither removes files nor limits writes. The job and resume copies are separate.
 
 ## Amendment 7 (2026-11-23) — an agent profile adds paths its child may not read
 

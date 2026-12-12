@@ -136,6 +136,9 @@ _REQUIRE_LINE = re.compile(r"^\s*require_attributed\s*=")
 # The directory under the lionagi home that holds the private copies of khive configs.
 PRIVATE_CONFIG_DIRECTORY = "khive-configs"
 _private_lock = threading.Lock()
+_PRIVATE_COPY_WARNING = 4096
+# Keep only the current directory and the number of publications until its next count.
+_private_copy_check: tuple[str, int] | None = None
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -441,28 +444,65 @@ def _private_directory() -> str:
     return path
 
 
+def _private_copy_warning(directory: str, *, published: bool) -> int | None:
+    """Under the writer lock, count on first use and at the next possible local crossing."""
+    global _private_copy_check
+    if _private_copy_check is not None and _private_copy_check[0] == directory:
+        remaining = _private_copy_check[1]
+        if not published or remaining == 0:  # Zero means we already warned.
+            return None
+        if remaining > 1:
+            _private_copy_check = directory, remaining - 1
+            return None
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            with os.scandir(fd) as entries:
+                count = sum(
+                    1
+                    for entry in entries
+                    if re.fullmatch(r"[0-9a-f]{64}\.toml", entry.name)
+                    and entry.is_file(follow_symlinks=False)
+                )
+        finally:
+            os.close(fd)
+    except (OSError, AttributeError, NotImplementedError):
+        # An observation must never prevent a server from using its copy.
+        return None
+    _private_copy_check = directory, max(0, _PRIVATE_COPY_WARNING - count)
+    return count if count >= _PRIVATE_COPY_WARNING else None
+
+
 def _write_private(content: bytes, directory: str) -> str:
     """The path of a 0400 file holding ``content`` in ``directory``, named by its digest."""
     digest = hashlib.sha256(content).hexdigest()
     with _private_lock:
         path = os.path.join(directory, f"{digest}.toml")
-        if _pinned_bytes(path, digest) is not None:
-            return path
-        tmp = None
-        try:
-            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(content)
-            os.chmod(tmp, 0o400)
-            os.replace(tmp, path)
-        except OSError as exc:
-            if tmp is not None:
-                with contextlib.suppress(OSError):
-                    os.unlink(tmp)
-            raise ConfigurationError(
-                f"the private khive config for a child agent's khive server could not be "
-                f"written: {exc}"
-            ) from exc
+        published = _pinned_bytes(path, digest) is None
+        if published:
+            tmp = None
+            try:
+                fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(content)
+                os.chmod(tmp, 0o400)
+                os.replace(tmp, path)
+            except OSError as exc:
+                if tmp is not None:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
+                raise ConfigurationError(
+                    f"the private khive config for a child agent's khive server could not be "
+                    f"written: {exc}"
+                ) from exc
+        count = _private_copy_warning(directory, published=published)
+    if count is not None:
+        logger.warning(
+            "Private khive config count is %d (warning threshold %d). "
+            "Keep copies available for servers that may restart.",
+            count,
+            _PRIVATE_COPY_WARNING,
+        )
     return path
 
 

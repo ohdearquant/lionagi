@@ -248,6 +248,15 @@ Leg host: the transcript mirror is not started
 Without the scheduler engine its periodic sweeps do not run either. A leg records its own end
 when it exits, fails or is cancelled.
 
+An older daemon may have copied transcripts into the store before mirroring was disabled.
+On startup a leg host counts sessions with matching Claude Code or Codex mirror identities.
+Look on standard error after the two lines above. A positive count produces one warning,
+for example `Leg host found mirrored sessions (7). Check the store before sharing it.`
+Zero produces no extra line. If the check fails or times out, the warning reads
+`Leg host could not check for mirrored sessions`. The check reads only identity fields,
+leaves all records in place and allows startup to continue. Incomplete records can escape
+the count. Use a separate store if the current one may contain private sessions.
+
 ## What a leg hands back
 
 - **Its result**: the last 1 MiB of its standard output, served by
