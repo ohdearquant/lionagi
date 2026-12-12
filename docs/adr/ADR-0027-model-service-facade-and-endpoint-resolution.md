@@ -701,14 +701,17 @@ from request headers, or from response headers outside the table, including auth
 cookie, set-cookie and key headers. Exclude raw header collections, bodies, URLs, exception
 text and request fields from these observations.
 
-Before recording a projected field, drop it if its value contains any credential sent
-on that request. Match exact, case-sensitive byte substrings. Compare every nonempty
-credential, even one byte. Include each `Authorization` and `Proxy-Authorization` header
-value and its credential without the scheme, every provider or custom API key header
-value, each `Cookie` header value and each individual cookie value without its name
-or surrounding quotes. Include repeated fields and the individual secret components
-known to the client. Compare in process against the headers actually sent. Never store
-or log the comparison material. If the comparison cannot be made, omit the projection
+Drop a projected field if its value contains any credential the client sent on that
+request, wherever it appeared. Compare every nonempty credential, even one byte, as an
+exact, case-sensitive byte substring. Include credentials in headers, URL user information,
+path segments, query parameters and request body fields. Include repeated values, individual
+secret components and both the credential and its encoding as sent. For headers include
+each `Authorization` and `Proxy-Authorization` value and its credential without the scheme,
+every provider or custom API key value, each `Cookie` value and each individual cookie
+value without its name or surrounding quotes.
+
+Compare in process. Never store or log the comparison material. If the client cannot
+enumerate all credentials sent or the comparison cannot be made, omit the projection
 for that send.
 
 This check cannot identify a credential the client did not send or reliably detect
@@ -738,7 +741,8 @@ set-cookie and key headers. Verify that the serialized observation contains none
 names or markers. Echo a synthetic key sent on the request as the entire request ID,
 then inside an otherwise valid ID. In both cases drop the ID and retain unrelated allowed
 fields. Repeat with the token from an authorization header and a single value from a
-multi-cookie header, including a one-byte value. Check that a later send with different
+multi-cookie header, including a one-byte value. Send a key only in a URL query parameter
+and echo it inside a valid request ID. Drop that ID. Check that a later send with different
 credentials uses its own comparison. Include unknown names, wrong providers, duplicate
 case variants, oversized and malformed values.
 For OpenAI resets retain `1s`, `6m0s`, `250ms` and `1h2m3s4ms`.
