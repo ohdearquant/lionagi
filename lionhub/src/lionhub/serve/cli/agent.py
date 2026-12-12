@@ -1872,13 +1872,11 @@ def _check_account_fallback(agent_name: str, profile: Any, provider: str) -> tup
         account_provider,
         resolve_account,
     )
-    from lionhub.orchestration.spawn import _resolve_profile_path
+    from lionhub.orchestration.spawn import _resolve_profile_path, _user_agents_dir
 
     # account_fallback needs account, and account is honoured only in a profile under
     # ~/.lionagi/agents, so that is where this profile was read.
-    path = _resolve_profile_path(
-        Path.home() / ".lionagi" / "agents", agent_name, unreadable_symlinks=[]
-    )
+    path = _resolve_profile_path(_user_agents_dir(), agent_name, unreadable_symlinks=[])
     where = f"agent profile {agent_name!r} at {path}"
     if account_provider(provider) not in ("claude_code", "codex"):
         raise SubscriptionAccountError(

@@ -31,7 +31,7 @@
       "__all__ = (\n    \"SearchAction\",\n    \"SearchRequest\",\n    \"SearchResponse\",\n    \"SearchTool\",\n)"
     ],
     "lionhub/src/lionhub/tools/command_env.py": [
-      "__all__ = (\n    \"credential_env_names\",\n    \"normalize_command_env_allowlist\",\n    \"scrub_command_env\",\n)"
+      "__all__ = (\n    \"credential_env_names\",\n    \"normalize_command_env_allowlist\",\n    \"scrub_command_env\",\n    \"withhold_studio_credentials\",\n)"
     ],
     "lionhub/src/lionhub/tools/command_env_metadata.py": [
       "__all__ = (\"configured_command_env_names\", \"command_environment\")"
@@ -122,7 +122,8 @@
     "lionhub/src/lionhub/tools/command_env.py": [
       "credential_env_names",
       "normalize_command_env_allowlist",
-      "scrub_command_env"
+      "scrub_command_env",
+      "withhold_studio_credentials"
     ],
     "lionhub/src/lionhub/tools/command_env_metadata.py": [
       "command_environment",
