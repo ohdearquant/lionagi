@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import tomllib
 
 import pytest
 
@@ -23,8 +24,27 @@ from lionhub.agent.khive_actor import (
     config_actor_id,
     minted_child_actor,
     minted_child_actor_config,
+    private_khive_config,
     run_khive_actor,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_khive_config(monkeypatch, tmp_path_factory):
+    monkeypatch.delenv("KHIVE_CONFIG", raising=False)
+    monkeypatch.delenv("KHIVE_DB", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
+def _pin(directory=None):
+    """The ``--config`` pair a server started in ``directory`` (default: here) is given."""
+    return ["--config", private_khive_config(directory if directory is not None else os.getcwd())]
+
+
+def _config_of(server) -> dict:
+    args = server["args"]
+    with open(args[args.index("--config") + 1], "rb") as fh:
+        return tomllib.load(fh)
 
 
 def _khive(env=None, *, command="/usr/local/bin/kkernel", **extra):
@@ -83,7 +103,7 @@ def test_pack_flags_in_the_arguments_are_kept():
     args = ["mcp", "--pack", "kg", "--pack", "comm", "--pack=comm"]
     servers = {"khive": _khive({"KHIVE_PACKS": "kg"}, args=args)}
     result = attribute_khive_servers(servers, "agent:x")
-    assert result["khive"]["args"] == ["mcp", "--actor", "agent:x", *args[1:]]
+    assert result["khive"]["args"] == ["mcp", *_pin(), "--actor", "agent:x", *args[1:]]
 
 
 @pytest.mark.parametrize(
@@ -101,7 +121,7 @@ def test_pack_flags_in_the_arguments_are_kept():
 def test_argument_actor_and_namespace_are_replaced(overrides):
     servers = {"khive": _khive(args=["mcp", *overrides, "--pack=kg"])}
     result = attribute_khive_servers(servers, "agent:x")
-    assert result["khive"]["args"] == ["mcp", "--actor", "agent:x", "--pack=kg"]
+    assert result["khive"]["args"] == ["mcp", *_pin(), "--actor", "agent:x", "--pack=kg"]
     assert result["khive"]["env"] == {"KHIVE_ACTOR": "agent:x"}
     assert attribute_khive_servers(result, "agent:x") == result
 
@@ -109,13 +129,13 @@ def test_argument_actor_and_namespace_are_replaced(overrides):
 def test_non_mcp_command_appends_the_actor():
     servers = {"khive": _khive(args=["exec", "whoami()", "--namespace=old"])}
     result = attribute_khive_servers(servers, "agent:x")
-    assert result["khive"]["args"] == ["exec", "whoami()", "--actor", "agent:x"]
+    assert result["khive"]["args"] == ["exec", "whoami()", *_pin(), "--actor", "agent:x"]
 
 
 def test_kkernel_entry_without_arguments_gets_the_actor():
     servers = {"khive": {"command": "kkernel"}}
     result = attribute_khive_servers(servers, "agent:x")
-    assert result["khive"]["args"] == ["--actor", "agent:x"]
+    assert result["khive"]["args"] == [*_pin(), "--actor", "agent:x"]
 
 
 def test_an_existing_actor_is_replaced():
@@ -200,7 +220,7 @@ def test_other_keys_of_the_server_pass_through():
     result = attribute_khive_servers(servers, "agent:x")
     server = result["khive"]
     assert server["command"] == "/usr/local/bin/kkernel"
-    assert server["args"] == ["mcp", "--actor", "agent:x"]
+    assert server["args"] == ["mcp", *_pin("/work"), "--actor", "agent:x"]
     assert server["cwd"] == "/work"
     assert server["timeout"] == 30
 
@@ -290,16 +310,17 @@ def test_a_codex_run_that_ignores_the_user_config_gets_the_actor_on_the_command_
 
     assert apply_forwarded_mcp_servers(kwargs, servers, provider="codex", env=codex_env)
 
+    expected = ["mcp", *_pin(), "--actor", "agent:x"]
     assert kwargs["config_overrides"] == {
         "mcp_servers.khive.command": "kkernel",
-        "mcp_servers.khive.args": ["mcp", "--actor", "agent:x"],
+        "mcp_servers.khive.args": expected,
         "mcp_servers.khive.env.KHIVE_ACTOR": "agent:x",
     }
     assert "profile" not in kwargs
     request = CodexCodeRequest(prompt="hi", **kwargs)
     args = request._cmd_args(_plain_request(request), request.cwd())
     rendered = [arg for flag, arg in zip(args, args[1:], strict=False) if flag == "-c"]
-    assert 'mcp_servers.khive.args=["mcp", "--actor", "agent:x"]' in rendered
+    assert f"mcp_servers.khive.args={json.dumps(expected)}" in rendered
 
 
 def test_claude_mcp_config_json_contains_the_actor_flag(monkeypatch):
@@ -312,7 +333,7 @@ def test_claude_mcp_config_json_contains_the_actor_flag(monkeypatch):
     assert apply_forwarded_mcp_servers(kwargs, servers, provider="claude_code", exclusive=True)
     args = ClaudeCodeRequest(prompt="hi", **kwargs).as_cmd_args()
     config = json.loads(args[args.index("--mcp-config") + 1])
-    assert config["mcpServers"]["khive"]["args"] == ["mcp", "--actor", "agent:x"]
+    assert config["mcpServers"]["khive"]["args"] == ["mcp", *_pin(), "--actor", "agent:x"]
 
 
 def test_the_rest_of_a_khive_servers_env_stays_off_the_command_line(codex_env):
@@ -396,7 +417,9 @@ def test_a_variable_the_directory_config_does_not_confirm_is_ignored(
     assert run_khive_actor("implementer") == "agent:implementer"
 
 
-def test_the_minted_actor_gets_no_flag_so_the_directory_config_decides(minted_dir, monkeypatch):
+def test_a_minted_actor_with_no_job_copy_starts_on_a_copy_of_its_directory_config(
+    minted_dir, monkeypatch
+):
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
     server = _khive(
         {"KHIVE_NAMESPACE": "x", "KHIVE_CONFIG": "/other/config.toml", "KHIVE_DB": "/other.db"},
@@ -405,13 +428,17 @@ def test_the_minted_actor_gets_no_flag_so_the_directory_config_decides(minted_di
 
     result = attribute_khive_servers({"khive": server}, run_khive_actor("implementer"))["khive"]
 
-    assert result["args"] == ["mcp"]
+    assert result["args"] == ["mcp", *_pin(), "--actor", "agent:lead:worker"]
     # No store-selecting variable of the entry's env reaches the server.
     assert result["env"] == {"KHIVE_ACTOR": "agent:lead:worker"}
+    assert _config_of(result)["actor"] == {
+        "id": "agent:lead:worker",
+        "visible_namespaces": ["agent:lead"],
+    }
 
 
 @pytest.mark.parametrize("provider_config", ["other", "missing", "minted"])
-def test_minted_server_checks_the_provider_working_directory(
+def test_a_minted_server_starts_on_a_copy_of_the_provider_directory_config(
     minted_dir, monkeypatch, provider_config
 ):
     actor = "agent:minted-run"
@@ -430,42 +457,44 @@ def test_minted_server_checks_the_provider_working_directory(
         {"khive": _khive()}, run_khive_actor("implementer"), cwd=provider_cwd
     )["khive"]
 
-    assert result["args"] == (["mcp"] if provider_config == "minted" else ["mcp", "--actor", actor])
+    assert result["args"] == ["mcp", *_pin(provider_cwd), "--actor", actor]
     assert result["env"] == {"KHIVE_ACTOR": actor}
+    expected = {"minted": actor, "other": "agent:other-dir", "missing": None}[provider_config]
+    assert config_actor_id(_config_of(result)) == expected
 
 
-def test_the_minted_actor_server_cannot_move_to_another_directory(
+def test_a_server_with_a_directory_of_its_own_starts_on_a_copy_of_that_directory_config(
     minted_dir, monkeypatch, tmp_path_factory
 ):
-    # Without the flag the directory config decides, so an entry naming another
-    # directory could otherwise read whichever actor that directory's config names.
     other = tmp_path_factory.mktemp("other")
+    (other / ".khive").mkdir()
+    (other / ".khive" / "config.toml").write_text('[actor]\nid = "agent:other-dir"\n')
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
     server = _khive(cwd=str(other))
 
     result = attribute_khive_servers({"khive": server}, run_khive_actor("implementer"))["khive"]
 
-    assert "cwd" not in result
-    assert result["args"] == ["mcp"]
+    assert result["cwd"] == str(other)
+    assert result["args"] == ["mcp", *_pin(other), "--actor", "agent:lead:worker"]
+    assert config_actor_id(_config_of(result)) == "agent:other-dir"
     assert server["cwd"] == str(other)
 
 
-def test_a_flagged_server_keeps_its_cwd(minted_dir, monkeypatch, tmp_path_factory):
-    other = str(tmp_path_factory.mktemp("other"))
-    monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
+def test_a_relative_server_directory_is_read_under_the_provider_directory(minted_dir, monkeypatch):
+    (minted_dir / "sub").mkdir()
+    (minted_dir / "sub" / "khive.toml").write_text('[actor]\nid = "agent:sub"\n')
 
-    result = attribute_khive_servers({"khive": _khive(cwd=other)}, "agent:implementer")["khive"]
+    result = attribute_khive_servers({"khive": _khive(cwd="sub")}, "agent:x", cwd=minted_dir)
 
-    assert result["cwd"] == other
-    assert result["args"] == ["mcp", "--actor", "agent:implementer"]
+    assert config_actor_id(_config_of(result["khive"])) == "agent:sub"
 
 
-def test_another_actor_still_gets_the_flag_in_a_minted_directory(minted_dir, monkeypatch):
+def test_another_actor_in_a_minted_directory_starts_on_a_copy_too(minted_dir, monkeypatch):
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
 
     result = attribute_khive_servers({"khive": _khive()}, "agent:implementer")["khive"]
 
-    assert result["args"] == ["mcp", "--actor", "agent:implementer"]
+    assert result["args"] == ["mcp", *_pin(), "--actor", "agent:implementer"]
 
 
 # --- the job directory's copy of the per-run config -----------------------
@@ -550,10 +579,12 @@ def test_a_profile_server_naming_its_own_store_keeps_it_and_pins_the_actor(rewri
     assert result["khive"]["args"] == ["mcp", "--actor", _MINTED, "--db", "/own.db"]
 
 
-def test_another_actor_in_a_minted_run_gets_no_copy(rewritten_tree):
+def test_another_actor_in_a_minted_run_gets_a_private_copy_not_the_job_copy(rewritten_tree):
+    _tree, copy_path = rewritten_tree
     result = attribute_khive_servers({"khive": _khive()}, "agent:implementer")["khive"]
 
-    assert result["args"] == ["mcp", "--actor", "agent:implementer"]
+    assert result["args"] == ["mcp", *_pin(), "--actor", "agent:implementer"]
+    assert copy_path not in result["args"]
 
 
 @pytest.mark.parametrize("copy_text", [None, '[actor]\nid = "agent:other"\n', "[actor\nid = x"])
@@ -577,7 +608,7 @@ def test_a_copy_that_does_not_name_the_actor_confirms_nothing(tmp_path, monkeypa
     assert minted_child_actor() is None
     assert run_khive_actor("implementer") == "agent:implementer"
     result = attribute_khive_servers({"khive": _khive()}, run_khive_actor("implementer"))
-    assert result["khive"]["args"] == ["mcp", "--actor", "agent:implementer"]
+    assert result["khive"]["args"] == ["mcp", *_pin(), "--actor", "agent:implementer"]
 
 
 def test_a_relative_copy_path_confirms_nothing(rewritten_tree, monkeypatch):
@@ -601,7 +632,7 @@ def test_a_copy_rewritten_to_keep_the_actor_and_widen_its_namespaces_is_refused(
     assert minted_child_actor() is None
     assert run_khive_actor("implementer") == "agent:implementer"
     result = attribute_khive_servers({"khive": _khive()}, run_khive_actor("implementer"))
-    assert result["khive"]["args"] == ["mcp", "--actor", "agent:implementer"]
+    assert result["khive"]["args"] == ["mcp", *_pin(), "--actor", "agent:implementer"]
 
 
 def test_a_copy_without_its_digest_confirms_nothing(rewritten_tree, monkeypatch):
@@ -643,7 +674,7 @@ def test_a_dropped_namespace_pin_is_logged_with_the_server_name(caplog, pin):
     servers = {"store": _khive(args=["mcp", *pin])}
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
         result = attribute_khive_servers(servers, "agent:x")
-    assert result["store"]["args"] == ["mcp", "--actor", "agent:x"]
+    assert result["store"]["args"] == ["mcp", *_pin(), "--actor", "agent:x"]
     warnings = [r.getMessage() for r in caplog.records if r.name == _LOGGER]
     assert len(warnings) == 1
     assert "'store'" in warnings[0] and "--namespace" in warnings[0]
@@ -651,12 +682,12 @@ def test_a_dropped_namespace_pin_is_logged_with_the_server_name(caplog, pin):
     assert "team" not in warnings[0]
 
 
-def test_a_dropped_namespace_pin_is_logged_when_no_flag_is_added(minted_dir, monkeypatch, caplog):
+def test_a_dropped_namespace_pin_is_logged_for_a_minted_actor(minted_dir, monkeypatch, caplog):
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
     server = _khive(args=["mcp", "--namespace", "team"])
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
         result = attribute_khive_servers({"khive": server}, run_khive_actor("implementer"))
-    assert result["khive"]["args"] == ["mcp"]
+    assert result["khive"]["args"] == ["mcp", *_pin(), "--actor", "agent:lead:worker"]
     assert any("--namespace" in r.getMessage() for r in caplog.records if r.name == _LOGGER)
 
 
@@ -664,7 +695,7 @@ def test_a_dropped_namespace_pin_is_logged_when_no_flag_is_added(minted_dir, mon
 def test_args_that_are_not_a_list_are_logged_as_dropped(caplog, args):
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
         result = attribute_khive_servers({"khive": _khive(args=args)}, "agent:x")
-    assert result["khive"]["args"] == ["--actor", "agent:x"]
+    assert result["khive"]["args"] == [*_pin(), "--actor", "agent:x"]
     warnings = [r.getMessage() for r in caplog.records if r.name == _LOGGER]
     assert len(warnings) == 1
     assert "'khive'" in warnings[0] and type(args).__name__ in warnings[0]

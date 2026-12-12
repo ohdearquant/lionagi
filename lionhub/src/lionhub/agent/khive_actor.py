@@ -32,12 +32,23 @@ starts gets whatever environment the child gives it. Neither the check nor the
 file mode stops a child that sets out to do that; the end-of-run comparison is
 what reports it.
 
-A child started by a server that keeps no copy has only the directory config.
-The process directory then verifies the per-run actor. When the provider's
-working directory also names it, the servers get no ``--actor`` flag or ``cwd``
-of their own, so that config decides, namespaces included. Otherwise the flag
-pins the verified actor. ``KHIVE_ACTOR`` carries the same name for every worker
-in the run.
+Every other khive server, including those of a child whose copy was refused
+and of a child started by a server that keeps no copy, is started with
+``--config <private copy> --actor <actor>`` as well. The private copy is the
+config file the server would have read in its own working directory, copied
+when the server is configured, before the child starts, into a 0700 directory
+under the lionagi home (``private_khive_config``). That directory is outside every
+root a sandboxed child may write, and Claude Code children are denied edits to
+it. It is never removed, so a server a provider starts or restarts after the
+configuring process has exited still finds its copy. A child running unsandboxed
+as the same OS account can still rewrite a copy, as it can the job copy above;
+the next server configured from the same config rewrites it back. ``--actor`` sets only the actor
+id, and khive reads the namespaces an actor may see from the config file alone,
+so without ``--config`` a child could widen them by editing the config in its
+working directory before its server starts. The copy keeps every byte of that
+file, so the namespaces, the database and the settings a running khive daemon
+matches on stay what the server would have read. ``KHIVE_ACTOR`` carries the
+same name for every worker in the run.
 
 Both variables are inherited by every process the child starts. A nested
 orchestrator started from a per-run child therefore resolves each of its
@@ -49,11 +60,14 @@ authentication.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
 import re
 import stat
+import tempfile
+import threading
 import tomllib as _toml
 from collections.abc import Mapping
 from typing import Any
@@ -66,12 +80,15 @@ __all__ = (
     "MINTED_CHILD_ACTOR_CONFIG_ENV",
     "MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV",
     "MINTED_CHILD_ACTOR_ENV",
+    "PRIVATE_CONFIG_DIRECTORY",
     "attribute_khive_servers",
     "child_khive_actor",
     "config_actor_id",
     "is_khive_server",
     "minted_child_actor",
     "minted_child_actor_config",
+    "private_config_directory",
+    "private_khive_config",
     "run_khive_actor",
 )
 
@@ -108,6 +125,16 @@ STORE_SELECTING_ENV = (
 # refused rather than corrected. ``--config`` also names the namespaces its actor may read.
 STORE_SELECTING_ARGS = ("--config", "--db")
 _KHIVE_COMMAND = "kkernel"
+# The other config files a khive server started without --config reads: the project file in its
+# working directory and the user's own, under HOME.
+_PROJECT_CONFIG = "khive.toml"
+_REQUIRE_ATTRIBUTED = "require_attributed"
+_ACTOR_HEADER = re.compile(r"^\[actor\]\s*(?:#.*)?$")
+_TABLE_HEADER = re.compile(r"^\s*\[")
+_REQUIRE_LINE = re.compile(r"^\s*require_attributed\s*=")
+# The directory under the lionagi home that holds the private copies of khive configs.
+PRIVATE_CONFIG_DIRECTORY = "khive-configs"
+_private_lock = threading.Lock()
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -221,10 +248,248 @@ def run_khive_actor(profile: str | None) -> str:
     """The khive actor this process's child runs as.
 
     The per-run actor verified in the process directory, otherwise
-    ``child_khive_actor(profile)``. A provider's directory only decides whether
-    its server needs the actor flag.
+    ``child_khive_actor(profile)``.
     """
     return minted_child_actor() or child_khive_actor(profile)
+
+
+def _server_config_tiers(directory: str) -> list[str]:
+    """The config files a khive server started in ``directory`` without ``--config`` reads.
+
+    In khive's order; the server reads the first that exists. An inherited ``KHIVE_CONFIG`` is
+    the only one when it is set. Otherwise ``<directory>/khive.toml``, then
+    ``<database directory>/config.toml`` when ``KHIVE_DB`` is inherited or
+    ``<directory>/.khive/config.toml`` when it is not, then ``$HOME/.khive/config.toml``. The
+    server inherits these names from this process: attribution removes them from a server
+    entry's own env.
+    """
+    explicit = os.environ.get("KHIVE_CONFIG")
+    if explicit:
+        return [os.path.join(directory, explicit)]
+    tiers = [os.path.join(directory, _PROJECT_CONFIG)]
+    database = os.environ.get("KHIVE_DB")
+    if database:
+        tiers.append(
+            os.path.join(os.path.dirname(os.path.join(directory, database)), "config.toml")
+        )
+    else:
+        tiers.append(os.path.join(directory, ACTOR_CONFIG_PATH))
+    home = os.environ.get("HOME")
+    if home:
+        tiers.append(os.path.join(home, ACTOR_CONFIG_PATH))
+    return tiers
+
+
+def _attribution_tiers(directory: str) -> list[str]:
+    """Every config file a khive server started in ``directory`` without ``--config`` reads
+    ``[actor].require_attributed`` from: khive sets it when any of them does."""
+    tiers = _server_config_tiers(directory)
+    own = os.path.join(directory, ACTOR_CONFIG_PATH)
+    if not os.environ.get("KHIVE_CONFIG") and own not in tiers:
+        tiers.append(own)
+    return tiers
+
+
+def _read_config(path: str) -> tuple[str, dict[str, Any]]:
+    """The text of the khive config at ``path`` and its parsed tables.
+
+    Raises ConfigurationError when it is not a regular file, is larger than
+    ``_MAX_CONFIG_COPY_BYTES``, or cannot be read, decoded or parsed.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                raise OSError("it is not a regular file")
+            data = fh.read(_MAX_CONFIG_COPY_BYTES + 1)
+        if len(data) > _MAX_CONFIG_COPY_BYTES:
+            raise OSError(f"it is larger than {_MAX_CONFIG_COPY_BYTES} bytes")
+        text = data.decode("utf-8")
+        return text, _toml.loads(text)
+    except (OSError, ValueError) as exc:
+        raise ConfigurationError(
+            f"the khive config {path!r}, which a child agent's khive server would read, cannot be "
+            f"copied: {exc}"
+        ) from exc
+
+
+def _requires_attribution(parsed: Mapping[str, Any]) -> bool:
+    table = parsed.get("actor")
+    return isinstance(table, dict) and table.get(_REQUIRE_ATTRIBUTED) is True
+
+
+def _with_required_attribution(parsed: Mapping[str, Any]) -> dict[str, Any]:
+    table = parsed.get("actor")
+    return {
+        **parsed,
+        "actor": {**(table if isinstance(table, dict) else {}), _REQUIRE_ATTRIBUTED: True},
+    }
+
+
+def _set_require_attributed(text: str, parsed: Mapping[str, Any], source: str | None) -> str:
+    """``text`` with ``require_attributed = true`` in its one ``[actor]`` table.
+
+    The key is set in place or added under the header, or a new ``[actor]`` table is appended to
+    a file that has none. Raises ConfigurationError when the file writes its actor table in a form
+    this cannot edit (dotted keys, an inline table, more than one header) or the edited text does
+    not parse back to the same tables with only that key set.
+    """
+    lines = text.split("\n")
+    headers = [i for i, line in enumerate(lines) if _ACTOR_HEADER.match(line)]
+    edited: str | None = None
+    if "actor" not in parsed and not headers:
+        joint = "" if not text or text.endswith("\n") else "\n"
+        edited = f"{text}{joint}\n[actor]\nrequire_attributed = true\n"
+    elif len(headers) == 1:
+        start = headers[0]
+        end = next(
+            (i for i in range(start + 1, len(lines)) if _TABLE_HEADER.match(lines[i])), len(lines)
+        )
+        found = [i for i in range(start + 1, end) if _REQUIRE_LINE.match(lines[i])]
+        if len(found) == 1:
+            lines[found[0]] = "require_attributed = true"
+            edited = "\n".join(lines)
+        elif not found:
+            lines.insert(start + 1, "require_attributed = true")
+            edited = "\n".join(lines)
+    try:
+        verified = edited is not None and _toml.loads(edited) == _with_required_attribution(parsed)
+    except ValueError:
+        verified = False
+    if not verified:
+        raise ConfigurationError(
+            f"a khive config the server would read sets [actor].require_attributed, and the "
+            f"actor table of {source!r} cannot be given that key in a copy; write that config's "
+            "actor table as one [actor] header with its keys under it"
+        )
+    return edited
+
+
+def private_config_directory() -> str:
+    """The path of the directory under the lionagi home that holds private khive configs.
+
+    Only the path: nothing is created or checked. A child's sandbox refuses a writable root
+    that holds it (``lionhub.tools._seatbelt``).
+
+    Raises:
+        LionagiHomeRelativeError: the lionagi home is a relative path.
+    """
+    from lionagi._paths import checked_lionagi_home
+
+    return os.path.join(checked_lionagi_home("private khive configs"), PRIVATE_CONFIG_DIRECTORY)
+
+
+def _private_directory() -> str:
+    """The 0700 directory under the lionagi home that holds private configs, created on first use.
+
+    Nothing removes it: a provider may start or restart a khive server after the process that
+    wrote the server's copy has exited, and each copy is named by its digest, so one config
+    keeps one file.
+
+    Raises:
+        ConfigurationError: the lionagi home is a relative path, or the directory cannot be
+            created, or is a link, belongs to another user or is open to others.
+    """
+    path = private_config_directory()
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        info = os.lstat(path)
+    except OSError as exc:
+        raise ConfigurationError(
+            f"the directory {path!r} for private khive configs cannot be created: {exc}"
+        ) from exc
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) & 0o077
+    ):
+        raise ConfigurationError(
+            f"{path!r} is not a directory of this user's that only this user can open, so no "
+            "private khive config is written there"
+        )
+    return path
+
+
+def _write_private(content: bytes, directory: str) -> str:
+    """The path of a 0400 file holding ``content`` in ``directory``, named by its digest."""
+    digest = hashlib.sha256(content).hexdigest()
+    with _private_lock:
+        path = os.path.join(directory, f"{digest}.toml")
+        if _pinned_bytes(path, digest) is not None:
+            return path
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(content)
+            os.chmod(tmp, 0o400)
+            os.replace(tmp, path)
+        except OSError as exc:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+            raise ConfigurationError(
+                f"the private khive config for a child agent's khive server could not be "
+                f"written: {exc}"
+            ) from exc
+    return path
+
+
+def private_khive_config(directory: str | os.PathLike[str]) -> str:
+    """A private copy of the khive config a server started in ``directory`` would read.
+
+    The source is the first file of ``_server_config_tiers(directory)`` that exists, copied byte
+    for byte behind one comment line. With none, the copy holds only that line, so a
+    config a child writes in ``directory`` later is still not read. khive reads
+    ``[actor].require_attributed`` from the ``--config`` file alone, so when the source does not
+    set it and another file the server would read does, the copy sets it. The copy is a 0400
+    file named by its SHA-256 digest, in the 0700 directory ``PRIVATE_CONFIG_DIRECTORY`` under
+    the lionagi home, which is never removed; the same content is written once, and a copy whose
+    bytes changed is written again. The server still starts in ``directory``: khive resolves a
+    relative path the config declares against the server's working directory, not against the
+    config file's, so the copy relies on that directory being unchanged.
+
+    Raises:
+        ConfigurationError: an inherited ``KHIVE_CONFIG`` names no file, a file the server would
+            read cannot be read or parsed, its actor table cannot take ``require_attributed``,
+            the copies' directory is unusable (see ``_private_directory``) or lies inside
+            ``directory``.
+    """
+    directory = os.fspath(directory)
+    copies = _private_directory()
+    inside = os.path.realpath(directory)
+    if os.path.commonpath([os.path.realpath(copies), inside]) == inside:
+        raise ConfigurationError(
+            f"the private khive configs are kept in {copies!r}, inside {directory!r}, the "
+            "working directory of a child agent's khive server, where the child could change "
+            "them; set LIONAGI_HOME outside it"
+        )
+    tiers = _server_config_tiers(directory)
+    source = next((path for path in tiers if os.path.exists(path)), None)
+    if source is None and os.environ.get("KHIVE_CONFIG"):
+        raise ConfigurationError(
+            f"KHIVE_CONFIG names {tiers[0]!r}, which does not exist, so a child agent's khive "
+            "server has no config to start on"
+        )
+    text, parsed = _read_config(source) if source is not None else ("", {})
+    expected: dict[str, Any] = dict(parsed)
+    if not _requires_attribution(parsed) and any(
+        _requires_attribution(_read_config(path)[1])
+        for path in _attribution_tiers(directory)
+        if path != source and os.path.exists(path)
+    ):
+        text = _set_require_attributed(text, parsed, source)
+        expected = _with_required_attribution(parsed)
+    content = "# khive config for a child agent's khive server, copied by lionagi\n" + text
+    try:
+        same = _toml.loads(content) == expected
+    except ValueError:
+        same = False
+    if not same:
+        raise ConfigurationError(
+            f"the private copy of {source!r} does not parse back to the same config"
+        )
+    return _write_private(content.encode("utf-8"), copies)
 
 
 def is_khive_server(spec: Any) -> bool:
@@ -240,7 +505,6 @@ def _actor_args(
     actor: str,
     *,
     name: Any,
-    pass_actor_flag: bool = True,
     config: str | None = None,
 ) -> list[Any]:
     """Copy a server's args without any actor or namespace option, then add ``--actor``.
@@ -248,8 +512,7 @@ def _actor_args(
     ``--actor`` goes right after a leading ``mcp`` subcommand, otherwise at the
     end. With ``config``, ``--config <config>`` goes in front of it, and any
     ``--config <config>`` already in the args is dropped first, so attributing
-    an attributed entry again does not repeat it. With ``pass_actor_flag=False``
-    nothing is added, so the server's directory config decides its actor. Args
+    an attributed entry again does not repeat it. Args
     that are not a list or tuple are dropped. A dropped ``--namespace`` option
     and dropped args are each logged as a warning naming the server ``name``,
     since either can undo a pin its operator wrote.
@@ -292,10 +555,9 @@ def _actor_args(
             "its namespaces from its actor",
             name,
         )
-    if pass_actor_flag:
-        offset = 1 if original and original[0] == "mcp" else len(args)
-        pinned = ["--config", config] if config is not None else []
-        args[offset:offset] = [*pinned, "--actor", actor]
+    offset = 1 if original and original[0] == "mcp" else len(args)
+    pinned = ["--config", config] if config is not None else []
+    args[offset:offset] = [*pinned, "--actor", actor]
     return args
 
 
@@ -346,15 +608,13 @@ def _attributed(
     spec: Mapping[str, Any],
     actor: str,
     *,
-    pass_actor_flag: bool,
     config: str | None = None,
 ) -> dict[str, Any]:
-    """Copy khive server ``name`` with ``actor`` in its environment and, with
-    ``pass_actor_flag``, in its arguments, behind ``--config <config>`` when given.
+    """Copy khive server ``name`` with ``actor`` in its environment and its arguments,
+    behind ``--config <config>`` when given.
 
     The copy's environment keeps none of the names in ``STORE_SELECTING_ENV`` from the
-    entry. Without ``pass_actor_flag``, any server-specific ``cwd`` is removed as well, so
-    the server inherits the provider directory whose config qualified for flag omission.
+    entry.
     """
     existing = spec.get("env")
     env: dict[str, Any] = (
@@ -364,12 +624,8 @@ def _attributed(
     )
     env[KHIVE_ACTOR_ENV] = actor
     server = dict(spec)
-    server["args"] = _actor_args(
-        spec.get("args"), actor, name=name, pass_actor_flag=pass_actor_flag, config=config
-    )
+    server["args"] = _actor_args(spec.get("args"), actor, name=name, config=config)
     server["env"] = env
-    if not pass_actor_flag:
-        server.pop("cwd", None)
     return server
 
 
@@ -388,27 +644,25 @@ def attribute_khive_servers(
     ``STORE_SELECTING_ENV`` are removed from the entry's own env (the environment
     the server inherits is not changed), and ``KHIVE_ACTOR`` carries ``actor``.
 
-    When ``actor`` is the minted actor and the job directory holds its config
-    (``minted_child_actor_config``), every khive server gets
-    ``--config <that copy> --actor <actor>``, so no config in its working
-    directory is read. A server that keeps its own ``--config`` or ``--db``
-    under ``keep_store_args`` gets only ``--actor``.
-
-    Otherwise, omit ``--actor <actor>`` only when both the process and the
-    provider's ``cwd`` name the minted actor. The provider's directory defaults
-    to the process directory. When the flag is omitted, each khive server's own
-    ``cwd`` is removed too, so the server starts in the provider's directory,
-    whose config decides its actor. A dropped ``--namespace`` option, and args
-    that are not a list, are logged as a warning. Other entries are passed
-    through.
+    Every khive server gets ``--config <file> --actor <actor>``, so no config in
+    its working directory is read once it starts. When ``actor`` is the minted
+    actor and the job directory holds its config (``minted_child_actor_config``),
+    the file is that copy. Otherwise it is ``private_khive_config`` of the
+    directory the server starts in: the entry's own ``cwd``, joined to ``cwd``
+    when relative, else ``cwd``, the provider's directory, which defaults to
+    the process directory. A server that keeps its own ``--config`` or ``--db``
+    under ``keep_store_args`` gets only ``--actor``. A dropped ``--namespace``
+    option, and args that are not a list, are logged as a warning. Other
+    entries are passed through.
 
     Raises:
         ConfigurationError: the args of a server whose command is ``kkernel`` pass
             ``--config`` or ``--db`` (or their ``=`` forms), which would choose its store, and
             ``keep_store_args`` is false. ``KhiveInjectionProvider`` passes
             ``keep_store_args=True`` only for the server an agent profile names in
-            ``khive_injection.mcp_config``. The ``--config`` this function adds
-            for the minted actor is not counted.
+            ``khive_injection.mcp_config``. The ``--config`` this function adds is not
+            counted. Also raised when ``private_khive_config`` cannot copy the config a
+            server would read.
     """
     if servers is None:
         return None
@@ -418,34 +672,34 @@ def attribute_khive_servers(
         if run_config is not None and actor == os.environ.get(MINTED_CHILD_ACTOR_ENV)
         else None
     )
-    if not keep_store_args:
-        for name, spec in servers.items():
-            option = (
-                _store_selecting_arg(spec.get("args"), allowed_config=pinned)
-                if is_khive_server(spec)
-                else None
+    base = os.fspath(cwd) if cwd is not None else os.getcwd()
+    configs: dict[Any, str | None] = {}
+    for name, spec in servers.items():
+        if not is_khive_server(spec):
+            continue
+        config: str | None = pinned
+        unreadable: ConfigurationError | None = None
+        if config is None:
+            own = spec.get("cwd")
+            directory = (
+                os.path.join(base, os.fspath(own))
+                if isinstance(own, (str, os.PathLike)) and os.fspath(own)
+                else base
             )
-            if option is not None:
+            try:
+                config = private_khive_config(directory)
+            except ConfigurationError as exc:
+                unreadable = exc
+        option = _store_selecting_arg(spec.get("args"), allowed_config=config)
+        if option is not None:
+            if not keep_store_args:
                 raise _store_args_refusal(name, option)
-    pass_actor_flag = (
-        pinned is not None
-        or actor != minted_child_actor()
-        or (cwd is not None and actor != minted_child_actor(cwd))
-    )
-
-    def _config_for(spec: Mapping[str, Any]) -> str | None:
-        # A server that names its own store keeps it; only the actor is pinned there.
-        if pinned is None or _store_selecting_arg(spec.get("args"), allowed_config=pinned):
-            return None
-        return pinned
-
+            # A server that names its own store keeps it; only the actor is pinned there.
+            config = None
+        elif unreadable is not None:
+            raise unreadable
+        configs[name] = config
     return {
-        name: (
-            _attributed(
-                name, spec, actor, pass_actor_flag=pass_actor_flag, config=_config_for(spec)
-            )
-            if is_khive_server(spec)
-            else spec
-        )
+        name: (_attributed(name, spec, actor, config=configs[name]) if name in configs else spec)
         for name, spec in servers.items()
     }

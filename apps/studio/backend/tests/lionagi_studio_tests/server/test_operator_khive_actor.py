@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 import json
+import os
+
+from lionhub.agent.khive_actor import private_khive_config
 
 
 def _turn(tmp_path):
@@ -69,7 +72,8 @@ def test_operator_khive_servers_act_as_the_operator(tmp_path, monkeypatch):
         "OTHER": "kept",
     }
     assert servers["kernel"]["env"] == {"KHIVE_ACTOR": "studio:operator"}
-    assert servers["khive"]["args"] == ["mcp", "--actor", "studio:operator"]
-    assert servers["kernel"]["args"] == ["mcp", "--actor", "studio:operator"]
+    pin = ["--config", private_khive_config(os.getcwd())]
+    assert servers["khive"]["args"] == ["mcp", *pin, "--actor", "studio:operator"]
+    assert servers["kernel"]["args"] == ["mcp", *pin, "--actor", "studio:operator"]
     assert servers["notes"]["env"] == {"KHIVE_ACTOR": "someone-else", "KHIVE_PACKS": "kg,comm"}
     assert servers["notes"]["args"] == ["serve"]
