@@ -1282,14 +1282,14 @@ def test_a_stored_policy_follows_the_global_switch_off(monkeypatch):
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"enabled": False}}
     )
-    assert effective_policy(_stored(["~/.ssh"])).enabled is False
+    assert effective_policy(_stored(["~/.ssh"]), launch_profile=None).enabled is False
 
 
 def test_a_stored_policy_regains_a_denial_whose_exemption_was_removed(monkeypatch):
     # Launched as builder while ~/.npmrc was exempt; the exemption is gone when it resumes.
     launched = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-    assert "~/.npmrc" in effective_policy(launched).deny_read
+    assert "~/.npmrc" in effective_policy(launched, launch_profile="builder").deny_read
 
 
 def test_a_stored_exemption_holds_while_it_is_still_configured(monkeypatch):
@@ -1299,7 +1299,33 @@ def test_a_stored_exemption_holds_while_it_is_still_configured(monkeypatch):
         "_global_settings",
         lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
     )
-    assert "~/.npmrc" not in effective_policy(launched).deny_read
+    assert "~/.npmrc" not in effective_policy(launched, launch_profile="builder").deny_read
+
+
+@pytest.mark.parametrize("launch_profile", [None, "other"], ids=["no-profile", "other-profile"])
+def test_a_stored_profile_chooses_no_exemption_for_a_launch_not_bound_to_it(
+    monkeypatch, caplog, launch_profile
+):
+    # The stored name came back from saved data; only the profile the launcher bound counts.
+    launched = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
+    monkeypatch.setattr(
+        child_sandbox,
+        "_global_settings",
+        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
+    )
+    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
+        policy = effective_policy(launched, launch_profile=launch_profile)
+    assert "~/.npmrc" in policy.deny_read
+    assert policy.profile is None
+    assert any("'builder'" in record.getMessage() for record in caplog.records)
+
+
+def test_the_launch_profile_is_a_required_keyword():
+    import inspect
+
+    param = inspect.signature(effective_policy).parameters["launch_profile"]
+    assert param.kind is inspect.Parameter.KEYWORD_ONLY
+    assert param.default is inspect.Parameter.empty
 
 
 def test_a_stored_policy_without_a_profile_gets_no_exemption(monkeypatch):
@@ -1310,7 +1336,7 @@ def test_a_stored_policy_without_a_profile_gets_no_exemption(monkeypatch):
         "_global_settings",
         lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
     )
-    assert "~/.npmrc" in effective_policy(policy_from_dict(old)).deny_read
+    assert "~/.npmrc" in effective_policy(policy_from_dict(old), launch_profile=None).deny_read
 
 
 def _resumed_model(policy):
@@ -1342,7 +1368,7 @@ def test_a_resume_under_another_profile_gets_no_stored_exemption(monkeypatch, ca
     resumed = _resumed_policy(model)
     assert resumed.profile is None
     assert resumed.deny_read == stored.deny_read
-    assert "~/.npmrc" in effective_policy(resumed).deny_read
+    assert "~/.npmrc" in effective_policy(resumed, launch_profile=resumed_as).deny_read
     assert any("-a builder" in record.getMessage() for record in caplog.records)
 
 
@@ -1359,7 +1385,10 @@ def test_a_resume_under_the_stored_profile_keeps_its_exemption(monkeypatch, capl
         bind_resumed_profile([model], "builder")
 
     assert _resumed_policy(model) == stored
-    assert "~/.npmrc" not in effective_policy(_resumed_policy(model)).deny_read
+    assert (
+        "~/.npmrc"
+        not in effective_policy(_resumed_policy(model), launch_profile="builder").deny_read
+    )
     assert not caplog.records
 
 
@@ -1371,7 +1400,9 @@ def test_a_resume_leaves_a_model_without_a_stored_policy_as_it_is():
 
 def test_a_stored_policy_keeps_its_own_extra_denials_and_only_allowed_writes(monkeypatch):
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-    policy = effective_policy(_stored(["/opt/keys"], allow_write=["~/.cache/uv", "/tmp/anything"]))
+    policy = effective_policy(
+        _stored(["/opt/keys"], allow_write=["~/.cache/uv", "/tmp/anything"]), launch_profile=None
+    )
     assert policy.deny_read == ("/opt/keys", *RESOLVED_DENY_READ)
     assert policy.allow_write == ("~/.cache/uv",)
 
