@@ -70,6 +70,18 @@ class TestTheLibraryEntryPoint:
         assert req.model == "deepseek/deepseek-v4-flash-0731"
         assert req.config_overrides == {}
 
+    def test_profile_effort_uses_the_codex_cli_key(self, codex_home):
+        _write(codex_home, "focused", 'model = "gpt-5.3-codex"\n')
+        req = CodexCodeRequest(model="focused", prompt="work", reasoning_effort="high")
+        assert req.model == "gpt-5.3-codex"
+        args = req.as_cmd_args()
+        head = args[: args.index("--")] if "--" in args else args
+        overrides = [head[i + 1] for i, arg in enumerate(head[:-1]) if arg == "-c"]
+        assert [v for v in overrides if v.startswith("model_reasoning_effort=")] == [
+            'model_reasoning_effort="high"'
+        ]
+        assert not any(v.startswith("reasoning_effort=") for v in head)
+
     def test_a_bare_name_with_no_profile_file_is_left_alone(self, codex_home):
         req = CodexCodeRequest(model="no-such-profile", prompt="x")
         assert req.model == "no-such-profile"

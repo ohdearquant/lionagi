@@ -6,7 +6,7 @@
 codex reaches models other than OpenAI's through the ``model_providers``
 tables in ``~/.codex/config.toml``. Those models carry their own effort
 vocabularies, and the value here is emitted verbatim as
-``-c reasoning_effort=<val>`` for the CLI to interpret, so codex and the
+``-c model_reasoning_effort=<val>`` for the CLI to interpret, so codex and the
 provider behind it are the authority on what is valid. A closed set in this
 layer would reject a working configuration before the CLI ever saw it.
 
@@ -74,7 +74,7 @@ class TestAnUnrecognisedEffortReachesTheCLI:
         """Acceptance without emission would pass a looser type check and still
         drop the caller's setting on the floor."""
         req = CodexCodeRequest(prompt="hello", reasoning_effort=VENDOR_EFFORT)
-        assert _c_value(req.as_cmd_args(), "reasoning_effort") == VENDOR_EFFORT
+        assert _c_value(req.as_cmd_args(), "model_reasoning_effort") == VENDOR_EFFORT
 
     def test_plan_mode_effort_is_open_the_same_way(self):
         req = CodexCodeRequest(prompt="hello", plan_mode_reasoning_effort=VENDOR_EFFORT)
@@ -98,14 +98,14 @@ class TestLionagisOwnVocabularyStillWorks:
         # clamps max/ultra down to xhigh, so using it here would test the
         # clamp table rather than whether the value is carried.
         req = CodexCodeRequest(prompt="hello", model="gpt-5.6-sol", reasoning_effort=effort)
-        assert _c_value(req.as_cmd_args(), "reasoning_effort") == effort
+        assert _c_value(req.as_cmd_args(), "model_reasoning_effort") == effort
 
     @pytest.mark.parametrize("effort", ["max", "ultra"])
     def test_a_known_models_ceiling_still_clamps(self, effort):
         """The counterpart to the arm above: opening the type did not disable
         the clamp, which is a separate mechanism keyed on the model."""
         req = CodexCodeRequest(prompt="hello", model="gpt-5.3-codex", reasoning_effort=effort)
-        assert _c_value(req.as_cmd_args(), "reasoning_effort") == "xhigh"
+        assert _c_value(req.as_cmd_args(), "model_reasoning_effort") == "xhigh"
 
     def test_a_configured_model_is_not_clamped_against_openais_ceilings(self):
         """A model reached through codex's own provider tables is unknown to
@@ -116,10 +116,11 @@ class TestLionagisOwnVocabularyStillWorks:
             model="deepseek/deepseek-v4-flash-0731",
             reasoning_effort="max",
         )
-        assert _c_value(req.as_cmd_args(), "reasoning_effort") == "max"
+        assert _c_value(req.as_cmd_args(), "model_reasoning_effort") == "max"
 
     def test_no_effort_emits_no_override(self):
         args = CodexCodeRequest(prompt="hello").as_cmd_args()
+        assert _c_values(args, "model_reasoning_effort") == []
         assert _c_values(args, "reasoning_effort") == []
 
     def test_no_plan_mode_effort_emits_no_plan_mode_override(self):
@@ -150,10 +151,12 @@ class TestTheEffortIsEncodedLikeEveryOtherOverride:
     )
     def test_a_crafted_value_stays_inside_its_own_override(self, value):
         req = CodexCodeRequest(prompt="hello", model="gpt-5.6-sol", reasoning_effort=value)
-        pair = next(p for p in _c_overrides(req.as_cmd_args()) if p.startswith("reasoning_effort="))
+        pair = next(
+            p for p in _c_overrides(req.as_cmd_args()) if p.startswith("model_reasoning_effort=")
+        )
         # Read the whole pair the way a TOML document would: it must define the
         # one key, carrying exactly the string given, and nothing else.
-        assert toml.loads(pair) == {"reasoning_effort": value}
+        assert toml.loads(pair) == {"model_reasoning_effort": value}
 
     @pytest.mark.parametrize(
         "effort,model",
@@ -170,19 +173,21 @@ class TestTheEffortIsEncodedLikeEveryOtherOverride:
         """The clamp reads the name without control characters, format characters or
         surrounding whitespace, so they cannot carry an effort past the model's ceiling."""
         req = CodexCodeRequest(prompt="hello", model=model, reasoning_effort=effort)
-        assert 'reasoning_effort="xhigh"' in _c_overrides(req.as_cmd_args())
+        assert 'model_reasoning_effort="xhigh"' in _c_overrides(req.as_cmd_args())
 
     def test_an_unclamped_name_is_sent_as_given(self):
         """Only a clamped name is replaced: an effort the model takes keeps its text."""
         req = CodexCodeRequest(prompt="hello", model="gpt-5.6-sol", reasoning_effort="ultra\t")
-        pair = next(p for p in _c_overrides(req.as_cmd_args()) if p.startswith("reasoning_effort="))
-        assert toml.loads(pair) == {"reasoning_effort": "ultra\t"}
+        pair = next(
+            p for p in _c_overrides(req.as_cmd_args()) if p.startswith("model_reasoning_effort=")
+        )
+        assert toml.loads(pair) == {"model_reasoning_effort": "ultra\t"}
 
     def test_the_ordinary_case_is_a_quoted_string(self):
         """Pins the wire form, so the encoding cannot be dropped while the
         decoded assertions above keep passing on a raw value."""
         req = CodexCodeRequest(prompt="hello", model="gpt-5.6-sol", reasoning_effort="high")
-        assert 'reasoning_effort="high"' in _c_overrides(req.as_cmd_args())
+        assert 'model_reasoning_effort="high"' in _c_overrides(req.as_cmd_args())
 
 
 class TestTheDocumentedVocabularyStaysInStepWithLionagis:

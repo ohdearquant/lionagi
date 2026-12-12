@@ -191,7 +191,7 @@ CodexColorMode = Literal["always", "never", "auto"]
 # The effort words lionagi itself produces. Deliberately a tuple, not a
 # Literal on the request fields: codex reaches non-OpenAI models through
 # `model_providers` in ~/.codex/config.toml, each with its own effort
-# vocabulary, and the value is emitted verbatim as `-c reasoning_effort=<val>`
+# vocabulary, and the value is emitted verbatim as `-c model_reasoning_effort=<val>`
 # for codex to interpret — a closed set here would reject valid configs.
 CODEX_REASONING_EFFORTS: tuple[str, ...] = (
     "none",
@@ -2073,7 +2073,7 @@ class CodexCodeRequest(BaseModel):
     reasoning_effort: str | None = Field(
         default=None,
         description=(
-            "Reasoning effort level (emitted as -c reasoning_effort=<val>). "
+            "Reasoning effort level (emitted as -c model_reasoning_effort=<val>). "
             f"lionagi produces one of {', '.join(CODEX_REASONING_EFFORTS)}, but any "
             "string is accepted so that a model configured behind codex can be "
             "given the effort vocabulary it expects."
@@ -2640,7 +2640,7 @@ class CodexCodeRequest(BaseModel):
         # the right-hand side, which is not a contract lionagi owns.
         if plain.reasoning_effort:
             rendered = _rendered_override_value(plain.reasoning_effort, "reasoning_effort")
-            args.extend(["-c", f"reasoning_effort={rendered}"])
+            args.extend(["-c", f"model_reasoning_effort={rendered}"])
         if plain.plan_mode_reasoning_effort:
             rendered = _rendered_override_value(
                 plain.plan_mode_reasoning_effort, "plan_mode_reasoning_effort"
