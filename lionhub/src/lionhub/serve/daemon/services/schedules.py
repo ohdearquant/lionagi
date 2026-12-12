@@ -75,11 +75,12 @@ class _ScheduleChangeClaims(BaseModel):
     """What a client says about who is enabling or disabling a schedule.
 
     Nothing here is authenticated: access to the route does not prove any of it, so
-    a supplied actor or cwd is recorded on the history row as client-reported. A
-    request that names neither records that nothing was supplied. ``origin`` is the
-    client's entry point, ``cli`` or ``mcp``; without it the change is recorded as
-    arriving over ``http``. An actor or cwd that is blank or holds a control or
-    format character is refused.
+    a supplied origin, actor or cwd is recorded on the history row as client-reported.
+    A request that names none of them records that nothing was supplied. ``origin`` is
+    the entry point the client names, ``cli`` or ``mcp``; without it the origin is
+    ``http``. The row's ``source`` is always ``http``, the route the change arrived
+    through, since that is the only part the daemon observes. An actor or cwd that is
+    blank or holds a control or format character is refused.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -109,13 +110,12 @@ class _ScheduleChangeClaims(BaseModel):
 
     def audit_context(self) -> ScheduleAuditContext:
         """The provenance a change made through this request records."""
-        origin = self.origin or "http"
-        claimed = self.actor is not None or self.cwd is not None
+        claimed = self.origin is not None or self.actor is not None or self.cwd is not None
         return ScheduleAuditContext(
             actor=self.actor,
             submitting_cwd=self.cwd,
-            origin=origin,
-            source=origin,
+            origin=self.origin or "http",
+            source="http",
             assurance="client_reported" if claimed else "unavailable",
             actor_status="available" if self.actor is not None else "unavailable",
             cwd_status="available" if self.cwd is not None else "unavailable",

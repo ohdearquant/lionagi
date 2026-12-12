@@ -381,7 +381,8 @@ The daemon cannot check either, so the history entry records them as
 client-reported, and `li schedule status` shows the last change as, for example,
 `changed:     disabled by agent:ops (client-reported) — upstream outage`.
 The MCP `schedule.enable` and `schedule.disable` verbs send the same claims with
-`mcp` as the origin. An actor or directory that is blank, or that holds a control
+`mcp` as the origin. The origin is client-reported too; the entry's source is
+always `http`, the daemon route the change arrived through. An actor or directory that is blank, or that holds a control
 or format character, is refused, and `li schedule status` prints any control
 character in a stored actor or reason as its escape.
 

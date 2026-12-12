@@ -1073,7 +1073,7 @@ def test_a_change_records_what_the_client_says_about_who_made_it(tmp_path, monke
     assert (disabled["status"], disabled["actor"], disabled["source"]) == (
         "disabled",
         "agent:ops",
-        "cli",
+        "http",
     )
     assert disabled["reason_code"] == "schedule_definition.disabled.manual"
     assert disabled["reason_summary"] == "planned maintenance"
@@ -1130,6 +1130,27 @@ def test_a_change_that_says_nothing_records_that_nothing_was_said(tmp_path, monk
         "actor_status": "unavailable",
         "cwd_status": "unavailable",
         "assurance": "unavailable",
+        "failure_category": "not_provided",
+    }
+
+
+def test_a_stated_origin_is_client_reported_and_the_source_stays_the_route(tmp_path, monkeypatch):
+    db_path = tmp_path / "state.db"
+    _patch_db(monkeypatch, db_path)
+    schedule_id = _create_gate_schedule(db_path)
+    client = _make_client()
+
+    r = client.post(f"/api/schedules/{schedule_id}/disable", json={"origin": "mcp"})
+    assert r.status_code == 200
+
+    disabled = _latest_change(client, schedule_id)
+    assert (disabled["actor"], disabled["source"]) == (None, "http")
+    assert disabled["metadata"]["provenance"] == {
+        "origin": "mcp",
+        "submitting_cwd": None,
+        "actor_status": "unavailable",
+        "cwd_status": "unavailable",
+        "assurance": "client_reported",
         "failure_category": "not_provided",
     }
 
