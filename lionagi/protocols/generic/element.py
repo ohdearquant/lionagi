@@ -8,7 +8,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Generic, Literal, TypeAlias, TypeVar
 from uuid import UUID, uuid4
 
-import orjson
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from lionagi._class_registry import _cut, _quoted, get_class
@@ -162,12 +161,10 @@ class Element(BaseModel):
         """Serialize to dict; mode='db' renames metadata to db_meta_key."""
         if mode == "python":
             return self._to_dict(**kw)
-        # Both modes re-read bytes ``to_json`` just wrote, so they stay on orjson's
-        # parser; ``from_json`` takes text from elsewhere and uses ``json_loads``.
         if mode == "json":
-            return orjson.loads(self.to_json(decode=False, **kw))
+            return json_loads(self.to_json(decode=False, **kw))
         if mode == "db":
-            dict_ = orjson.loads(self.to_json(decode=False, **kw))
+            dict_ = json_loads(self.to_json(decode=False, **kw))
             dict_[db_meta_key or "node_metadata"] = dict_.pop("metadata", {})
             return dict_
         raise ValueError(f"Unsupported mode: {mode}")
