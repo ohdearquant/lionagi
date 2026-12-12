@@ -97,7 +97,7 @@ def load_daemon_token() -> None:
     _loaded = None
     descriptor = os.environ.get(TOKEN_FD_ENV) or None
     path = os.environ.get(TOKEN_FILE_ENV) or None
-    in_environment = bool(os.environ.get(TOKEN_ENV))
+    in_environment = os.environ.get(TOKEN_ENV)
     if descriptor and path:
         raise ConfigurationError(
             f"Both {TOKEN_FD_ENV} and {TOKEN_FILE_ENV} are set: give the daemon its bearer one way"
@@ -112,6 +112,7 @@ def load_daemon_token() -> None:
     elif path:
         _loaded = _token_text(_read_file(path), TOKEN_FILE_ENV)
     elif in_environment:
+        _token_text(in_environment, TOKEN_ENV)
         _log.warning(
             "The bearer token was read from %s in the daemon's environment. %s (an open "
             "descriptor) or %s (a file only this user can read) keeps it out of the "
@@ -225,16 +226,20 @@ def _read_bounded(fd: int, source: str) -> bytes:
             )
 
 
-def _token_text(data: bytes, source: str) -> str:
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise ConfigurationError(f"The bearer {source} names is not UTF-8 text") from None
-    # One line ending, as `echo` and most editors leave one, is not part of the token.
-    if text.endswith("\r\n"):
-        text = text[:-2]
-    elif text.endswith("\n"):
-        text = text[:-1]
+def _token_text(data: bytes | str, source: str) -> str:
+    if isinstance(data, str):
+        # Requests use the environment value verbatim, including any final newline.
+        text = data
+    else:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ConfigurationError(f"The bearer {source} names is not UTF-8 text") from None
+        # An editor or pipe writer may leave one line ending after the token.
+        if text.endswith("\r\n"):
+            text = text[:-2]
+        elif text.endswith("\n"):
+            text = text[:-1]
     if not text:
         raise ConfigurationError(f"The bearer {source} names is empty")
     if any(ch.isspace() or unicodedata.category(ch).startswith("C") for ch in text):
