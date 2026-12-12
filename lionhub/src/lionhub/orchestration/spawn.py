@@ -21,7 +21,6 @@ from lionagi._paths import (
     AmbiguousProfileNameError,
     _name_spellings,
     _resolve_profile_path,
-    _unreadable_symlink_target,
     is_user_lionagi_dir,
 )
 from lionagi._paths import find_lionagi_dirs as _find_lionagi_dirs
@@ -1150,28 +1149,66 @@ def _plugin_agent_profiles() -> dict[str, tuple[str, Path]]:
 def list_agents() -> list[str]:
     """List available agent profile names, merged across .lionagi/ dirs and active plugins.
 
-    Plugin-declared profiles are namespaced as ``<plugin>/<name>``.
+    Plugin-declared profiles are namespaced as ``<plugin>/<name>``. A directory's names come
+    from ``_profile_names``, as for the global profile scan, so a file no profile can load (a
+    name ``validate_bare_name`` refuses, such as a ``._`` resource-fork file) is not listed.
     """
     seen: set[str] = set()
     for d in _find_lionagi_dirs():
         agents_dir = d / "agents"
         if not agents_dir.is_dir():
             continue
-        # Directory layout
-        for child in agents_dir.iterdir():
-            profile_path = child / f"{child.name}.md"
-            if _unreadable_symlink_target(profile_path) is not None:
+        for name in _profile_names(agents_dir):
+            try:
+                path = _resolve_profile_path(agents_dir, name)
+            except AmbiguousProfileNameError:
+                # Reached only when the name's own file is a link that cannot be read; each
+                # other spelling is listed under its own name.
                 continue
-            if child.is_dir() and profile_path.is_file():
-                seen.add(child.name)
-        # Flat legacy layout
-        for p in agents_dir.glob("*.md"):
-            if _unreadable_symlink_target(p) is not None:
-                continue
-            if p.is_file():
-                seen.add(p.stem)
+            # A name whose own file cannot be read is not listed under another spelling's file.
+            if path is not None and path.stem == name:
+                seen.add(name)
     seen.update(_plugin_agent_profiles().keys())
     return sorted(seen)
+
+
+def _user_agents_dir() -> Path:
+    """The global agent profile directory, ``~/.lionagi/agents``.
+
+    It is the only directory whose profiles may set ``account`` or ``codex_home``.
+    """
+    return Path.home() / ".lionagi" / "agents"
+
+
+def _profile_names(agents_dir: Path) -> set[str]:
+    """The profile names *agents_dir* declares, in either layout.
+
+    A name is a ``<name>/<name>.md`` entry or a flat ``<name>.md`` file, its ``.md`` suffix in any
+    capitalisation. A name the profile loader refuses (``validate_bare_name``), such as the
+    ``._<name>.md`` file a copy through a volume without extended attributes leaves, is left out:
+    no role can load it. Whether a name resolves to a file a role of that name loads is the
+    caller's question, answered by ``_resolve_profile_path``.
+
+    Raises:
+        OSError: the directory or one of its entries cannot be read.
+    """
+    names: set[str] = set()
+    for child in agents_dir.iterdir():
+        if child.is_dir():
+            nested = child / f"{child.name}.md"
+            if not (nested.is_file() or nested.is_symlink()):
+                continue
+            name = child.name
+        elif child.suffix.lower() == ".md":
+            name = child.stem
+        else:
+            continue
+        try:
+            validate_bare_name(name, label="agent profile name")
+        except ValueError:
+            continue
+        names.add(name)
+    return names
 
 
 def profile_config(profile: AgentProfile) -> dict[str, Any]:
@@ -1581,22 +1618,26 @@ def global_profile_codex_homes() -> tuple[str, ...]:
     to no file, as it does for a leg, and adds nothing. A profile that cannot be read otherwise,
     or that the profile loader refuses, raises: the homes could not all be named.
 
+    A name no profile can load (``_profile_names``) is not read. Each file is read on every call
+    and parsed again only when its contents change, so the warnings its parse prints come once
+    per content, not on every launch.
+
     Raises:
-        SubscriptionAccountError: a profile cannot be read or is refused by the loader.
+        SubscriptionAccountError: the directory or a profile cannot be read, or a profile is
+            refused by the loader.
     """
     from lionhub.agent.subscription_accounts import SubscriptionAccountError
 
-    agents_dir = Path.home() / ".lionagi" / "agents"
-    if not agents_dir.is_dir():
-        return ()
-    names: set[str] = set()
-    for child in agents_dir.iterdir():
-        if child.is_dir():
-            nested = child / f"{child.name}.md"
-            if nested.is_file() or nested.is_symlink():
-                names.add(child.name)
-        elif child.suffix.lower() == ".md":
-            names.add(child.stem)
+    agents_dir = _user_agents_dir()
+    consequence = "the Codex homes they may name cannot be denied to a sandboxed child"
+    try:
+        if not agents_dir.is_dir():
+            return ()
+        names = _profile_names(agents_dir)
+    except OSError as exc:
+        raise SubscriptionAccountError(
+            f"the agent profiles in {agents_dir} cannot be listed, so {consequence}: {exc}"
+        ) from None
     homes: list[str] = []
     for name in sorted(names):
         try:
@@ -1606,19 +1647,58 @@ def global_profile_codex_homes() -> tuple[str, ...]:
                 f"the Codex home a profile named {name!r} may name cannot be denied to a "
                 f"sandboxed child: {exc}"
             ) from None
+        except OSError as exc:
+            raise SubscriptionAccountError(
+                f"agent profile {name!r} in {agents_dir} cannot be read, so the Codex home it "
+                f"may name cannot be denied to a sandboxed child: {exc}"
+            ) from None
         if path is None:
             continue
-        profile = _parse_global_profile(
-            name, path, "the Codex home it may name cannot be denied to a sandboxed child"
-        )
-        if profile.codex_home is not None:
-            homes.append(profile.codex_home)
+        home = _global_profile_codex_home(name, path)
+        if home is not None:
+            homes.append(home)
     return tuple(dict.fromkeys(homes))
 
 
-def _parse_global_profile(name: str, path: Path, consequence: str) -> AgentProfile:
+#: Per global profile path, the SHA-256 of the contents last parsed and the ``codex_home`` they
+#: name. One entry per path, replaced when the contents change.
+_GLOBAL_CODEX_HOMES: dict[str, tuple[str, str | None]] = {}
+
+
+def _global_profile_codex_home(name: str, path: Path) -> str | None:
+    """The ``codex_home`` the global profile at *path* names, parsed once per content of the file.
+
+    The file is read and hashed on every call, so a change to its contents is parsed again
+    whatever its size, inode and modification time say; a stale value would leave the newly
+    named home off the paths denied to a sandboxed child.
+
+    Raises:
+        SubscriptionAccountError: the file cannot be read, or the loader refuses it.
+    """
+    from lionhub.agent.subscription_accounts import SubscriptionAccountError
+
+    consequence = "the Codex home it may name cannot be denied to a sandboxed child"
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise SubscriptionAccountError(
+            f"agent profile {name!r} at {path} cannot be read, so {consequence}: {exc}"
+        ) from None
+    digest = sha256(data).hexdigest()
+    cached = _GLOBAL_CODEX_HOMES.get(str(path))
+    if cached is not None and cached[0] == digest:
+        return cached[1]
+    home = _parse_global_profile(name, path, consequence, data=data).codex_home
+    _GLOBAL_CODEX_HOMES[str(path)] = (digest, home)
+    return home
+
+
+def _parse_global_profile(
+    name: str, path: Path, consequence: str, *, data: bytes | None = None
+) -> AgentProfile:
     """Read and parse a profile under ``~/.lionagi/agents`` that a check depends on.
 
+    *data*, when given, is the file's contents already read, parsed instead of reading it again.
     Any read or parse failure, whatever key it is about, comes out as one
     ``SubscriptionAccountError`` naming the file and what could not be checked, so it leaves
     through the same refusal as the check itself instead of as an unrelated error about a role
@@ -1627,7 +1707,13 @@ def _parse_global_profile(name: str, path: Path, consequence: str) -> AgentProfi
     from lionhub.agent.subscription_accounts import SubscriptionAccountError
 
     try:
-        return _parse_profile(name, path.read_text())
+        if data is None:
+            text = path.read_text()
+        else:
+            # Path.read_text's default decoding and universal newline handling.
+            with TextIOWrapper(BytesIO(data)) as stream:
+                text = stream.read()
+        return _parse_profile(name, text)
     except (OSError, UnicodeDecodeError, ConfigurationError) as exc:
         raise SubscriptionAccountError(
             f"agent profile {name!r} at {path} cannot be read or parsed, so {consequence}: {exc}"
@@ -1649,7 +1735,7 @@ def _refuse_profile_account(name: str, path: Path, profile: AgentProfile) -> Non
         if getattr(profile, key) is not None:
             raise SubscriptionAccountError(
                 f"agent profile {name!r} at {path} sets {key}; {key} is honoured only in a "
-                f"profile under {Path.home() / '.lionagi' / 'agents'}. Move it to a profile "
+                f"profile under {_user_agents_dir()}. Move it to a profile "
                 "there, or remove it from this one."
             )
 
@@ -1668,13 +1754,15 @@ def _refuse_shadowing_an_account(name: str, path: Path) -> None:
     unreadable: list[tuple[Path, str]] = []
     try:
         global_path = _resolve_profile_path(
-            Path.home() / ".lionagi" / "agents", name, unreadable_symlinks=unreadable
+            _user_agents_dir(), name, unreadable_symlinks=unreadable
         )
-    except AmbiguousProfileNameError:
-        # The global root refuses this name outright, so a request reaching it fails: the
-        # project profile displaces nothing there, and each global spelling still loads under
-        # its own name, which the project profile does not intercept.
-        return
+    except AmbiguousProfileNameError as exc:
+        # Which global spelling the name would have reached is not known, so whether the
+        # profile it hides names an account cannot be checked.
+        raise SubscriptionAccountError(
+            f"agent profile {name!r} at {path} hides a global profile of an ambiguous name, "
+            f"so whether it names an account cannot be checked: {exc}"
+        ) from None
     if global_path is None:
         if unreadable:
             link, target = unreadable[0]
@@ -2219,6 +2307,26 @@ def _model_keys(block: str) -> set[str]:
     return {key for match in _MODEL_KEY_LINE.finditer(block) for key in match.groups() if key}
 
 
+# The profile keys that choose the sign-in a leg runs on; a profile that names one and cannot be
+# read is refused, since running it without them would put the leg on this machine's own login.
+_ACCOUNT_KEYS = ("account", "codex_home")
+# A line that sets account or codex_home as a key, in the same shapes as model and effort.
+_ACCOUNT_KEY_LINE = re.compile(
+    rf"^[ \t]*(?:-[ \t]+)*{_KEY_PROPERTIES}[\"']?(account|codex_home)[\"']?[ \t]*:"
+    rf"|^[ \t]*(?:-[ \t]+)*\?[ \t]+{_KEY_PROPERTIES}[\"']?(account|codex_home)\b"
+    rf"|\{{(?:[^{{}}\n]*,)?[ \t]*(?:\?[ \t]+)?{_KEY_PROPERTIES}[\"']?(account|codex_home)[\"']?[ \t]*:",
+    re.M,
+)
+# A mention of either key as a word of its own, so ``account_connectors`` and
+# ``contain_account_integrations`` do not count.
+_ACCOUNT_KEY_WORD = re.compile(r"\b(account|codex_home)\b")
+
+
+def _account_keys(block: str) -> set[str]:
+    """Return the account and codex_home keys that lines of ``block`` set."""
+    return {key for match in _ACCOUNT_KEY_LINE.finditer(block) for key in match.groups() if key}
+
+
 _READ_LIMIT_KEY = "(" + "|".join(_READ_LIMIT_KEYS) + ")"
 # A line that sets a read limit as a key, in the same shapes as a tool field: a mapping or a
 # list item, quoted or not, with an anchor or tag, as an explicit ``?`` key, or as a key of a
@@ -2619,6 +2727,24 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
                 "worker would run on the defaults; fix the frontmatter to proceed"
             )
 
+    def refuse_unread_account_settings(block: str, *, key_lines_only: bool = False) -> None:
+        """Refuse a frontmatter whose account or codex_home cannot be read.
+
+        Ignoring it would run the worker on this machine's own login rather than the account
+        the profile names, so a block that opens the file refuses on any mention of either as a
+        word, and a hidden one on a line that sets either as a key, as for model and effort.
+        """
+        block = _with_unescaped_scalars(block)
+        if key_lines_only:
+            found = _account_keys(block)
+        else:
+            found = set(_ACCOUNT_KEY_WORD.findall(block))
+        if named := [key for key in _ACCOUNT_KEYS if key in found]:
+            raise ConfigurationError(
+                f"agent profile {name!r}: {' and '.join(named)} could not be read, and the "
+                "worker would run on this machine's own login; fix the frontmatter to proceed"
+            )
+
     def refuse_misplaced_tools(block: str, reads: bool, document: Any, opening: int) -> None:
         if reads:
             _refuse_readable_tool_settings(
@@ -2644,6 +2770,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             set(_FLAG_KEY_LINE.findall(unescaped))
             | set(_read_limit_keys(unescaped))
             | _model_keys(unescaped)
+            | _account_keys(unescaped)
         )
         refuse_misplaced_tools(block, reads, document, opening)
         if not reads or isinstance(document, dict):
@@ -2682,6 +2809,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         refuse_unread_tool_settings(block)
         refuse_unread_deny_read(block)
         refuse_unread_model_settings(block)
+        refuse_unread_account_settings(block)
         settings = containment_settings(block, document)
         if _mentions_unread_profile_key(block, _CONTAIN_KEY):
             # Keep containment for mentions in an unclosed user-settings block.
@@ -2710,6 +2838,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         refuse_misplaced_tools(block, reads, document, 0)
         refuse_unread_deny_read(block, key_lines_only=True)
         refuse_unread_model_settings(block, key_lines_only=True)
+        refuse_unread_account_settings(block, key_lines_only=True)
         if closing is not None and closing != delimiters[-1]:
             # The closing rule opens a later span only if another rule bounds it.
             # The final fence has already been checked.

@@ -14,11 +14,34 @@ __all__ = (
     "credential_env_names",
     "normalize_command_env_allowlist",
     "scrub_command_env",
+    "withhold_studio_credentials",
 )
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _EXPLICIT_AUTH_NAMES = frozenset({"GITHUB_TOKEN", "LIONAGI_STUDIO_AUTH_TOKEN"})
 _SHELL_STARTUP_NAMES = frozenset({"BASH_ENV", "ENV"})
+
+#: The Studio daemon's bearer, and the prefix of every remote Studio's token variable. With
+#: either, a child could ask a daemon to launch further runs, here or on another machine.
+_STUDIO_TOKEN_ENV = "LIONAGI_STUDIO_AUTH_TOKEN"  # noqa: S105 — a variable name, not a value
+_REMOTE_STUDIO_ENV_PREFIX = "LIONAGI_REMOTE_"
+
+
+def withhold_studio_credentials(env: dict[str, str]) -> dict[str, str]:
+    """Remove the Studio credential variables from *env* in place and return what was removed.
+
+    The daemon's bearer and every ``LIONAGI_REMOTE_*`` variable are removed, so the child cannot
+    call a daemon's write routes. Names compare without regard to case, as
+    :func:`scrub_command_env` compares them.
+    """
+    withheld = {
+        name: value
+        for name, value in env.items()
+        if name.upper() == _STUDIO_TOKEN_ENV or name.upper().startswith(_REMOTE_STUDIO_ENV_PREFIX)
+    }
+    for name in withheld:
+        del env[name]
+    return withheld
 
 
 def _literal_names(names: Iterable[str], *, label: str) -> tuple[str, ...]:
