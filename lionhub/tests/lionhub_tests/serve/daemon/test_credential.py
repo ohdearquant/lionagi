@@ -252,6 +252,27 @@ def test_two_sources_are_refused(monkeypatch, tmp_path):
         os.close(fd)
 
 
+@pytest.mark.parametrize("suffix", [" ", "\n", "\r\n", "\tsecond", "\x1f", "\u200b"])
+def test_an_invalid_environment_token_is_refused_without_its_value(
+    monkeypatch, caplog, marked, suffix
+):
+    monkeypatch.setenv(credential.TOKEN_ENV, TOKEN + suffix)
+    with pytest.raises(ConfigurationError, match=credential.TOKEN_ENV) as refused:
+        credential.load_daemon_token()
+    assert "whitespace or a control character" in str(refused.value)
+    assert TOKEN not in str(refused.value)
+    assert TOKEN not in caplog.text
+    assert marked == []
+
+
+def test_an_empty_environment_value_still_means_no_token(monkeypatch, caplog, marked):
+    monkeypatch.setenv(credential.TOKEN_ENV, "")
+    credential.load_daemon_token()
+    assert credential.daemon_token() is None
+    assert credential.TOKEN_ENV not in caplog.text
+    assert marked == []
+
+
 def test_the_environment_token_is_read_live_and_warned_about(monkeypatch, caplog, marked):
     monkeypatch.setenv(credential.TOKEN_ENV, TOKEN)
     with caplog.at_level(logging.WARNING, logger=credential.__name__):

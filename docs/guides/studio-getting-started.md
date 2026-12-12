@@ -142,11 +142,12 @@ The daemon can take the same token without it ever being in its environment:
   A platform that cannot check a file's owner and permissions, such as Windows,
   refuses this source; use the descriptor there.
 
-Set one source only: the daemon refuses to start with two of them set, or with
-a source it cannot use. One trailing line ending is dropped; a token with other
-whitespace or control characters is refused. A daemon started with
-`LIONAGI_STUDIO_AUTH_TOKEN` logs a warning naming the other two. On Linux a
-daemon that read its token from a descriptor or a file marks itself
+Set one source only. The daemon refuses to start with two sources or a token
+containing whitespace or control characters. When reading a descriptor or a
+file it first drops one trailing line ending. It checks the environment value
+exactly as supplied, including any final newline. A daemon started with
+`LIONAGI_STUDIO_AUTH_TOKEN` logs a warning naming the other two sources. On
+Linux a daemon that read its token from a descriptor or a file marks itself
 non-dumpable.
 
 Authentication, Host validation, and browser origins are defined in
