@@ -30,7 +30,11 @@ import pytest
 
 from lionagi._errors import ConfigurationError
 from lionhub.agent.factory import apply_forwarded_mcp_servers
-from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_ENV, attribute_khive_servers
+from lionhub.agent.khive_actor import (
+    MINTED_CHILD_ACTOR_ENV,
+    attribute_khive_servers,
+    private_khive_config,
+)
 
 from .test_agent_preset_mcp_handover import _wire_agent_stubs
 
@@ -43,6 +47,12 @@ SECRET = "sk-live-do-not-put-me-on-argv"
 SECRET_SERVERS = {"khive": {"command": "kkernel", "env": {"KHIVE_API_KEY": SECRET}}}
 
 WARN_LOGGER = "lionagi.cli.warn"
+
+
+def _serve_args(directory=None) -> list[str]:
+    """The args the one server in SERVERS is handed: its private config, then its actor."""
+    config = private_khive_config(directory if directory is not None else os.getcwd())
+    return ["serve", "--config", config, "--actor", "agent:anonymous"]
 
 
 async def _cmd_args(imodel) -> list[str]:
@@ -1128,7 +1138,7 @@ def test_agent_cwd_controls_minted_khive_actor_flag(
 
     assert agent_mod.run_agent(parsed) == 0
     assert Path(seen[seen.index("-C") + 1]).resolve() == provider_cwd.resolve()
-    expected = ["mcp"] if provider_config == "minted" else ["mcp", "--actor", actor]
+    expected = ["mcp", "--config", private_khive_config(provider_cwd), "--actor", actor]
     [server_args] = [arg for arg in seen if arg.startswith("mcp_servers.khive.args=")]
     assert json.loads(server_args.partition("=")[2]) == expected
     assert f'mcp_servers.khive.env.KHIVE_ACTOR="{actor}"' in seen
@@ -1188,12 +1198,12 @@ async def test_resumed_leg_request_carries_the_codex_overrides(
 
     assert seen["kwargs"]["config_overrides"] == {
         "mcp_servers.khive.command": "kkernel",
-        "mcp_servers.khive.args": ["serve", "--actor", "agent:anonymous"],
+        "mcp_servers.khive.args": _serve_args(),
         "mcp_servers.khive.env.KHIVE_ACTOR": "agent:anonymous",
     }
     assert seen["config"]
     assert SERVERS_COMMAND_ARG in seen["config"]
-    assert 'mcp_servers.khive.args=["serve", "--actor", "agent:anonymous"]' in seen["config"]
+    assert f"mcp_servers.khive.args={json.dumps(_serve_args())}" in seen["config"]
 
 
 @pytest.mark.asyncio
@@ -1568,7 +1578,7 @@ async def test_a_set_resolved_on_resume_replaces_the_one_the_codex_leg_had(
     assert seen["kwargs"]["config_overrides"] == {
         "model_provider": "vendor",
         "mcp_servers.khive.command": "kkernel",
-        "mcp_servers.khive.args": ["serve", "--actor", "agent:anonymous"],
+        "mcp_servers.khive.args": _serve_args(),
         "mcp_servers.khive.env.KHIVE_ACTOR": "agent:anonymous",
     }
 
@@ -1855,7 +1865,7 @@ async def test_a_codex_worker_is_spawned_with_the_runs_server_set(flow_run, code
     args = request._cmd_args(_plain_request(request), request.cwd())
     forwarded = [args[i + 1] for i, a in enumerate(args) if a == "-c" and i + 1 < len(args)]
     assert 'mcp_servers.khive.command="kkernel"' in forwarded
-    assert 'mcp_servers.khive.args=["serve", "--actor", "agent:anonymous"]' in forwarded
+    assert f"mcp_servers.khive.args={json.dumps(_serve_args())}" in forwarded
 
 
 @pytest.mark.asyncio
