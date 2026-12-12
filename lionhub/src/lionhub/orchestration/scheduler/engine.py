@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import signal
 import sqlite3
 import time
 import uuid
@@ -21,6 +22,12 @@ from lionagi.ln import coerce_created_at, short_id
 from lionagi.ln.concurrency import ExceptionGroup, current_time
 from lionagi.ln.concurrency import sleep as _sleep
 from lionagi.ln.concurrency.errors import shield_quietly
+from lionhub.orchestration._invocation_terminal import (
+    OPERATOR_CANCEL_REASONS,
+    operator_cancel_evidence,
+    operator_cancel_mark_evidence,
+    row_ended_at,
+)
 from lionhub.orchestration.schedule.action_validation import validate_launch_fields
 from lionhub.orchestration.schedule.execution_root import (
     SchedulerCwdInheritRefusedError,
@@ -379,6 +386,51 @@ def _chain_selection(schedule: dict | None, success: bool, depth: int) -> tuple[
 
 def _chain_decision_ref(selection: str) -> dict[str, Any]:
     return {"kind": "chain_decision", "v": 1, "ref": selection}
+
+
+def _operator_cancelled(status: str, reason: str) -> bool:
+    """An operator's cancel selects no follow-up (ADR-0141 Amendment 3, rule 1)."""
+    return status in ("cancelled", "aborted") and reason in OPERATOR_CANCEL_REASONS
+
+
+def _fired_chain_selection(
+    schedule: dict | None, status: str, reason: str, depth: int
+) -> tuple[dict | None, str]:
+    if _operator_cancelled(status, reason):
+        return None, "none"
+    return _chain_selection(schedule, status == "completed", depth)
+
+
+#: Exit codes of a process ended by SIGTERM or SIGKILL: the negative signal number asyncio
+#: reports, or 128 plus it from a process that handled the signal by exiting.
+_SIGNAL_EXIT_CODES = frozenset(
+    {-signal.SIGTERM, -signal.SIGKILL, 128 + signal.SIGTERM, 128 + signal.SIGKILL}
+)
+
+
+def _with_recorded_cancel(
+    outcome: tuple[str, str, str, list[dict], dict],
+    recorded: tuple[str, str, str, list[dict], dict],
+) -> tuple[str, str, str, list[dict], dict]:
+    """Apply an operator's cancel read off the invocation row to a resolved outcome."""
+    status, reason, summary, _, recorded_metadata = recorded
+    metadata = dict(outcome[4])
+    metadata["operator_cancel_evidence"] = [
+        *(metadata.get("operator_cancel_evidence") or []),
+        *(recorded_metadata.get("operator_cancel_evidence") or []),
+    ]
+    return status, reason, summary, outcome[3], metadata
+
+
+def _operator_cancel_refs(metadata: dict, status: str, reason: str) -> list[dict]:
+    """The evidence that decided an operator's cancel, recorded beside the chain decision.
+
+    Each ref says whether a row's own reason code decided, or a ``li kill`` mark and the time
+    it was written (ADR-0141 Amendment 3). A run that is not an operator's cancel records none.
+    """
+    if not _operator_cancelled(status, reason):
+        return []
+    return [ref for ref in metadata.get("operator_cancel_evidence") or [] if ref]
 
 
 class SchedulerEngine:
@@ -1216,6 +1268,18 @@ class SchedulerEngine:
             inv_status, inv_rc, inv_rs, inv_ev, inv_meta = await resolve_invocation_terminal(
                 self._svc, inv_id, fallback_status="completed"
             )
+            if inv_status != "completed":
+                # The run ended when the last of its children did.
+                child_ends = [end for end in map(row_ended_at, sessions) if end is not None]
+                recorded = await self._recorded_operator_cancel(
+                    inv_id,
+                    ended_at=max(child_ends, default=None),
+                    stopped=inv_status in ("cancelled", "aborted"),
+                )
+                if recorded is not None:
+                    inv_status, inv_rc, inv_rs, inv_ev, inv_meta = _with_recorded_cancel(
+                        (inv_status, inv_rc, inv_rs, inv_ev, inv_meta), recorded
+                    )
             run_status = _SCHEDULE_RUN_STATUS_FROM_INVOCATION.get(inv_status)
             if run_status is None:
                 _log.warning(
@@ -1234,8 +1298,8 @@ class SchedulerEngine:
             if is_chain_child:
                 chain_action, selection = None, "none"
             else:
-                chain_action, selection = _chain_selection(
-                    schedule, run_status == "completed", chain_depth
+                chain_action, selection = _fired_chain_selection(
+                    schedule, inv_status, inv_rc, chain_depth
                 )
 
             # The guarded CAS below is the idempotency boundary against another finalizer; losing it
@@ -1251,7 +1315,11 @@ class SchedulerEngine:
                     "evidence; the scheduler that dispatched this run did not "
                     "record its outcome)."
                 ),
-                evidence_refs=[*inv_ev, _chain_decision_ref(selection)],
+                evidence_refs=[
+                    *inv_ev,
+                    *_operator_cancel_refs(inv_meta, inv_status, inv_rc),
+                    _chain_decision_ref(selection),
+                ],
                 source="system",
                 actor="scheduler_startup_reconciliation",
                 metadata={"invocation_id": inv_id, "invocation_status": inv_status},
@@ -3003,25 +3071,52 @@ class SchedulerEngine:
         )
         # Read the winner only after the invocation write loses the race.
         if observe_cli_winner and not written:
-            return False, await self._command_cli_cancellation(invocation_id)
+            return False, await self._recorded_operator_cancel(
+                invocation_id, ended_at=ended_at, stopped=False
+            )
         return written, None
 
-    async def _command_cli_cancellation(
-        self, invocation_id: str
+    async def _recorded_operator_cancel(
+        self, invocation_id: str, *, ended_at: float | None, stopped: bool
     ) -> tuple[str, str, str, list[dict], dict] | None:
-        """Read a command invocation that the CLI already finalized."""
+        """Read an operator's cancel that ``li kill`` recorded on the invocation row.
+
+        ``li kill`` marks the row before it signals the run's process and writes its reason
+        after the process is gone. The process can end, and this scheduler can finalize the row,
+        in between. The written reason counts when the row is cancelled with a kill reason. The
+        mark counts only when *stopped* says the run was stopped rather than failed or completed,
+        and only for a run that ended at *ended_at* inside the mark's bound
+        (:func:`operator_cancel_mark_evidence`). The outcome's metadata carries the evidence ref
+        that decided.
+        """
         try:
             invocation = await self._svc.get_invocation(invocation_id)
         except Exception:
             _log.warning("Could not read the terminal outcome for invocation %s", invocation_id)
             return None
-        if invocation is None or invocation.get("status") != "cancelled":
+        if invocation is None:
             return None
+        status = invocation.get("status")
         reason = invocation.get("status_reason_code")
-        if reason not in (RunReasons.CANCELLED_MANUAL_KILL, RunReasons.CANCELLED_FORCE_KILL):
+        if status == "cancelled" and reason in (
+            RunReasons.CANCELLED_MANUAL_KILL,
+            RunReasons.CANCELLED_FORCE_KILL,
+        ):
+            summary = invocation.get("status_reason_summary") or "Scheduled run was cancelled."
+            ref = operator_cancel_evidence(invocation, "invocation", ended_at=ended_at)
+            return "cancelled", reason, summary, [], {"operator_cancel_evidence": [ref]}
+        if not stopped:
             return None
-        summary = invocation.get("status_reason_summary") or "Scheduled command was cancelled."
-        return "cancelled", reason, summary, [], {}
+        ref = operator_cancel_mark_evidence(invocation, "invocation", ended_at=ended_at)
+        if ref is None:
+            return None
+        return (
+            "cancelled",
+            ref["reason_code"],
+            "Scheduled run was cancelled with `li kill`.",
+            [],
+            {"operator_cancel_evidence": [ref]},
+        )
 
     async def _dispatch_signal(self, signal: Any) -> None:
         """Emit *signal* on the scheduler's signal bus, recording handler failures."""
@@ -3618,16 +3713,33 @@ class SchedulerEngine:
             invocation_outcome = await resolve_invocation_terminal(
                 self._svc, inv_id, fallback_status=exit_status, exit_code=exit_code
             )
+            if invocation_outcome[0] != "completed":
+                # `li kill <invocation>` records its request on the invocation row, not on the
+                # children, so the row decides when it holds one. Its mark counts only for a run
+                # that was stopped: cancelled or aborted, or a process a signal ended while no
+                # child had failed on its own.
+                stopped = invocation_outcome[0] in ("cancelled", "aborted") or (
+                    invocation_outcome[1] == RunReasons.FAILED_EXIT_NONZERO
+                    and exit_code in _SIGNAL_EXIT_CODES
+                )
+                recorded = await self._recorded_operator_cancel(
+                    inv_id, ended_at=end_time, stopped=stopped
+                )
+                if recorded is not None:
+                    invocation_outcome = _with_recorded_cancel(invocation_outcome, recorded)
             inv_written = None
             cli_cancellation = None
             if action_kind == "command":
                 inv_written, cli_cancellation = await self._write_fired_invocation(
                     inv_id, invocation_outcome, ended_at=end_time, observe_cli_winner=True
                 )
-            inv_status, inv_rc, inv_rs, _, _ = cli_cancellation or invocation_outcome
+            inv_status, inv_rc, inv_rs, _, inv_meta = cli_cancellation or invocation_outcome
             success = inv_status == "completed"
             status = _SCHEDULE_RUN_STATUS_FROM_INVOCATION.get(inv_status, exit_status)
-            chain_action, selection = _chain_selection(schedule, success, chain_depth)
+            operator_cancel = _operator_cancelled(inv_status, inv_rc)
+            chain_action, selection = _fired_chain_selection(
+                schedule, inv_status, inv_rc, chain_depth
+            )
             if success:
                 reason_code = RunReasons.COMPLETED_OK
                 reason_summary = "Scheduled process completed successfully."
@@ -3643,6 +3755,7 @@ class SchedulerEngine:
                 reason_summary=reason_summary,
                 evidence_refs=[
                     {"kind": "invocation", "id": inv_id},
+                    *_operator_cancel_refs(inv_meta, inv_status, inv_rc),
                     _chain_decision_ref(selection),
                 ],
                 source="executor",
@@ -3652,7 +3765,7 @@ class SchedulerEngine:
                     "exit_code": exit_code,
                     "ended_at": end_time,
                     "error_detail": (
-                        stderr_tail if exit_code != 0 and cli_cancellation is None else None
+                        stderr_tail if exit_code != 0 and not operator_cancel else None
                     ),
                 },
                 record_chain_decision=True,
@@ -3669,7 +3782,7 @@ class SchedulerEngine:
                         chain_depth=chain_depth,
                         trigger_context=trigger_context,
                         error_detail=(
-                            stderr_tail if exit_code != 0 and cli_cancellation is None else ""
+                            stderr_tail if exit_code != 0 and not operator_cancel else ""
                         ),
                     )
                 )
