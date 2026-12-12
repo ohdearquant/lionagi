@@ -3,6 +3,7 @@
 
 """Tests for lionhub.serve.cli.main — _handle_play_shortcut."""
 
+import json
 import subprocess
 import sys
 
@@ -519,6 +520,70 @@ def test_command_registry_loaders_expose_parser_and_handler():
         assert build.registration is not None
         assert callable(build.registration.cli.parser_factory)
         assert callable(build.registration.handler)
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "Stop"])
+def test_hooks_run_handles_bad_arguments_at_the_li_entry_point(event, monkeypatch, capsys):
+    """The console script calls main() with argv on sys.argv, including its own name."""
+    from lionhub.hooks.dispatch import FAIL_OPEN_ENV
+
+    monkeypatch.delenv(FAIL_OPEN_ENV, raising=False)
+    monkeypatch.setattr(sys, "argv", ["li", "hooks", "run", event, "--harness", "unknown"])
+    code = main()
+    captured = capsys.readouterr()
+    assert "bad arguments" in captured.err
+    if event == "PreToolUse":
+        assert code == 0
+        assert json.loads(captured.out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    else:
+        assert (code, captured.out) == (1, "")
+
+
+def _hooks_process(module, home, *argv):
+    import os
+    from pathlib import Path
+
+    # Resolve the same source roots in a fresh interpreter with an empty project and user home.
+    root = Path(__file__).resolve().parents[5]
+    return subprocess.run(
+        [sys.executable, "-m", module, *argv],
+        cwd=home,
+        env={
+            "HOME": str(home),
+            "LIONAGI_HOME": str(home / ".lionagi"),
+            "LIONAGI_PROJECT_SEARCH_ROOT": str(home),
+            "PATH": os.defpath,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": os.pathsep.join([str(root), str(root / "lionhub/src")]),
+        },
+        input="{}",
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.parametrize("module", ["lionhub.serve.cli", "lionhub.serve.cli.main"])
+def test_hooks_run_uses_the_hook_exit_contract_at_module_entry_points(module, tmp_path):
+    result = _hooks_process(module, tmp_path, "hooks", "run", "PreToolUse", "--harness", "unknown")
+    assert result.returncode == 0, result.stderr
+    assert "bad arguments" in result.stderr
+    assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("prefix", ["--help", "--version", "--machine"])
+def test_leading_root_options_keep_their_own_output(prefix, tmp_path):
+    result = _hooks_process(
+        "lionhub.serve.cli", tmp_path, prefix, "hooks", "run", "PreToolUse", "--harness", "unknown"
+    )
+    assert result.returncode == 0, result.stderr
+    if prefix == "--machine":
+        envelope = json.loads(result.stdout)
+        assert not envelope["ok"] and envelope["error"]["kind"] == "unavailable"
+    else:
+        assert result.stdout.strip()
+        assert "hookSpecificOutput" not in result.stdout
+    assert "bad arguments" not in result.stderr
 
 
 def test_version_and_root_help_work_in_fresh_cli_processes():

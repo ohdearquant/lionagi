@@ -1028,6 +1028,14 @@ li hooks run PreToolUse --harness claude # answer a hook event read from stdin
 
 ### `li hooks run`
 
+Put `hooks run` first after `li`, `python -m lionhub.serve.cli` or
+`python -m lionhub.serve.cli.main`. For example, use
+`li hooks run PreToolUse --harness claude --deadline 5`. This prefix sends argument
+errors to the hook dispatcher so that a bad argument follows the event's exit rules.
+A leading `--help` or `--version` answers for the CLI itself. A leading `--machine`
+requests a separate machine response, which is unavailable for hooks. Keep all three
+out of a harness registration.
+
 `li hooks run` is the other direction of the same registry: a Claude Code or Codex session runs
 lionagi's `hooks_external` entries as its own hooks (ADR-0048 Amendment 3). Register it once in
 the harness's user settings, one command per event, for example in Claude Code:
