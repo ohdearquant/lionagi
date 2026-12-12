@@ -295,6 +295,19 @@ async def register_consumer(
     raise AssertionError("unreachable")
 
 
+async def _retire_active(conn: Any, consumer: str) -> float | None:
+    """Timestamp the active registration once, returning its new retirement time."""
+    now = time.time()
+    result = await conn.execute(
+        text(
+            "UPDATE terminal_consumers SET retired_at = :now "
+            "WHERE name = :consumer AND retired_at IS NULL"
+        ),
+        {"consumer": consumer, "now": now},
+    )
+    return now if result.rowcount == 1 else None
+
+
 async def change_consumer(
     db: StateDB,
     consumer: str,
@@ -304,6 +317,8 @@ async def change_consumer(
 ) -> ConsumerChange:
     """Change an existing registration and report its snapshot counts.
 
+    A repeated retirement raises ConsumerAlreadyRetiredError. The Boolean compatibility
+    entry point retire_consumer reports that same unchanged state as False.
     No missing identity is created. Counts describe the transaction's snapshot,
     not a reservation against subsequent commits or acknowledgements.
     """
@@ -328,25 +343,16 @@ async def change_consumer(
                 row = (await conn.execute(text(sql), {"consumer": consumer})).mappings().first()
                 if row is None:
                     raise ConsumerNotRegisteredError(f"consumer {consumer!r} is not registered")
-                candidate = await _unacknowledged_count(conn, consumer)
                 before = row["retired_at"]
-                if action == "retire" and before is not None:
-                    raise ConsumerAlreadyRetiredError(f"consumer {consumer!r} is already retired")
-                if action == "reactivate" and before is None:
-                    raise ConsumerAlreadyActiveError(f"consumer {consumer!r} is already active")
-                after = before
-                changed = False
-                baselined = 0
-                if action == "retire" and before is None:
-                    after = time.time()
-                    await conn.execute(
-                        text(
-                            "UPDATE terminal_consumers SET retired_at = :at WHERE name = :consumer"
-                        ),
-                        {"at": after, "consumer": consumer},
-                    )
-                    changed = True
-                elif action == "reactivate" and before is not None:
+                if action == "retire":
+                    after = await _retire_active(conn, consumer)
+                    if after is None:
+                        raise ConsumerAlreadyRetiredError(
+                            f"consumer {consumer!r} is already retired"
+                        )
+                else:
+                    if before is None:
+                        raise ConsumerAlreadyActiveError(f"consumer {consumer!r} is already active")
                     await conn.execute(
                         text(
                             "UPDATE terminal_consumers SET retired_at = NULL WHERE name = :consumer"
@@ -354,18 +360,20 @@ async def change_consumer(
                         {"consumer": consumer},
                     )
                     after = None
-                    changed = True
-                    if start == "now":
-                        await conn.execute(
-                            text(
-                                "INSERT INTO terminal_deliveries (transition_id, consumer, acked_at) "
-                                "SELECT st.id, :consumer, :acked_at FROM status_transitions st "
-                                "WHERE st.delivery_eligible IS TRUE "
-                                "ON CONFLICT (transition_id, consumer) DO NOTHING"
-                            ),
-                            {"consumer": consumer, "acked_at": time.time()},
-                        )
-                        baselined = candidate - await _unacknowledged_count(conn, consumer)
+                # Eligibility counts transitions and ACKs independently of registration state.
+                candidate = await _unacknowledged_count(conn, consumer)
+                baselined = 0
+                if start == "now":
+                    await conn.execute(
+                        text(
+                            "INSERT INTO terminal_deliveries (transition_id, consumer, acked_at) "
+                            "SELECT st.id, :consumer, :acked_at FROM status_transitions st "
+                            "WHERE st.delivery_eligible IS TRUE "
+                            "ON CONFLICT (transition_id, consumer) DO NOTHING"
+                        ),
+                        {"consumer": consumer, "acked_at": time.time()},
+                    )
+                    baselined = candidate - await _unacknowledged_count(conn, consumer)
                 return ConsumerChange(
                     name=row["name"],
                     registered_at=float(row["registered_at"]),
@@ -374,7 +382,7 @@ async def change_consumer(
                     owed_before=candidate if before is None else 0,
                     owed_after=(candidate - baselined) if after is None else 0,
                     candidate_before=candidate,
-                    changed=changed,
+                    changed=True,
                     baselined=baselined,
                 )
         except DBAPIError as exc:
@@ -384,18 +392,12 @@ async def change_consumer(
 
 
 async def retire_consumer(db: StateDB, consumer: str) -> bool:
-    """Retire in one statement; keep ACKs and permit in-flight late ACKs."""
+    """Boolean compatibility form of retirement. A missing or retired name returns False."""
     _consumer_name(consumer)
     _refuse_compatibility(db)
     async with db.transaction() as conn:
         await _check_schema(conn)
-        result = await conn.execute(
-            text(
-                "UPDATE terminal_consumers SET retired_at = :now WHERE name = :consumer AND retired_at IS NULL"
-            ),
-            {"consumer": consumer, "now": time.time()},
-        )
-        return result.rowcount == 1
+        return await _retire_active(conn, consumer) is not None
 
 
 async def ack_delivery(db: StateDB, transition_id: str, consumer: str) -> None:

@@ -12,6 +12,7 @@ usage/turns captured, and non-SUCCESS status flagged as an error.
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -618,8 +619,6 @@ async def test_on_text_loop_closed_error_propagates():
 @pytest.mark.parametrize(
     "spec,expected",
     [
-        ("gemini-3-flash-preview", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3-pro-preview", "Gemini 3.1 Pro (High)"),
         ("flash", "Gemini 3.8 Flash (Medium)"),
         ("pro", "Gemini 3.1 Pro (High)"),
         ("gemini-pro", "Gemini 3.1 Pro (High)"),
@@ -635,25 +634,15 @@ async def test_on_text_loop_closed_error_propagates():
         ("argon-low", "Gemini 4 Argon (Low)"),
         ("argon-medium", "Gemini 4 Argon (Medium)"),
         ("argon-high", "Gemini 4 Argon (High)"),
-        ("gemini-4-argon-preview", "Gemini 4 Argon (Medium)"),
-        ("gemini-argon-high", "Gemini 4 Argon (High)"),
-        ("argon high", "Gemini 4 Argon (High)"),
-        ("Argon High", "Gemini 4 Argon (High)"),
-        ("argon-max", "Gemini 4 Argon (High)"),
-        ("argon-4-high", "Gemini 4 Argon (High)"),
-        ("argon_high", "Gemini 4 Argon (High)"),
-        ("argon-xhigh", "Gemini 4 Argon (High)"),
-        ("Gemini 4 Argon", "Gemini 4 Argon (Medium)"),
-        ("gemini-v4", "Gemini 4 Argon (Medium)"),
+        ("  Gemini-4-Argon-High ", "Gemini 4 Argon (High)"),
+        ("gemini-4-low", "Gemini 4 Argon (Low)"),
         ("gemini-3.8-flash", "Gemini 3.8 Flash (Medium)"),
         ("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
         ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
-        ("gemini-3.8-flash-preview", "Gemini 3.8 Flash (Medium)"),
         ("gemini-3.6-flash", "Gemini 3.6 Flash (High)"),
         ("gemini-3.6", "Gemini 3.6 Flash (High)"),
         ("gemini-3.6-flash-medium", "Gemini 3.6 Flash (Medium)"),
         ("Gemini 3.6 Flash (Low)", "Gemini 3.6 Flash (Low)"),
-        ("gemini-3.6-flash-preview", "Gemini 3.6 Flash (Medium)"),
     ],
 )
 def test_resolve_agy_model(spec, expected):
@@ -663,6 +652,25 @@ def test_resolve_agy_model(spec, expected):
 @pytest.mark.parametrize(
     "name",
     [
+        # a retired id is not turned into a newer model
+        "gemini-3-flash-preview",
+        "gemini-3-pro-preview",
+        "gemini-2.5-flash",
+        "gemini-1.5-pro",
+        # a release qualifier is not dropped to reach the released model
+        "gemini-4-argon-preview",
+        "gemini-3.8-flash-preview",
+        "gemini-3.6-flash-preview",
+        # other spellings, separators and tier words are not read as a short name
+        "gemini-argon-high",
+        "argon high",
+        "Argon High",
+        "argon-max",
+        "argon-4-high",
+        "argon_high",
+        "argon-xhigh",
+        "Gemini 4 Argon",
+        "gemini-v4",
         "gemini-14-argon",
         "argon-highlights",
         "argon-maxim",
@@ -729,6 +737,10 @@ def test_resolve_agy_model(spec, expected):
         "argon.3.5",
         "gemini-4-flash.3.8",
         "gemini-4-flash.3.6-x",
+        "argon-7b",
+        "neon-7b",
+        "carbon-7b",
+        "hydrogen-7b",
     ],
 )
 def test_unlisted_versions_qualifiers_and_families_are_literal(name):
@@ -780,9 +792,10 @@ def test_unlisted_versions_qualifiers_and_families_are_literal(name):
         ("gemini-4-argon-high", "low", "Gemini 4 Argon (Low)"),
         ("argon", "medium", "Gemini 4 Argon (Medium)"),
         ("gemini-4", "xhigh", "Gemini 4 Argon (High)"),
-        ("gemini-argon-preview", "low", "Gemini 4 Argon (Low)"),
-        ("argon high", "low", "Gemini 4 Argon (Low)"),
-        ("argon 4", "high", "Gemini 4 Argon (High)"),
+        ("gemini-argon-preview", "low", "gemini-argon-preview"),
+        ("argon high", "low", "argon high"),
+        ("argon 4", "high", "argon 4"),
+        ("argon-high", "low", "Gemini 4 Argon (Low)"),
         ("argon-3.5", "high", "argon-3.5"),
         ("Gemini 4 Argon (Low)", "high", "Gemini 4 Argon (Low)"),
         # an effort is matched as a lowercase word, and a blank one is no effort
@@ -803,7 +816,7 @@ def test_resolve_agy_model_effort_folding(spec, effort, expected):
     [
         # each name's own tier differs from the one an unknown effort clamps to (Medium,
         # or High on Pro)
-        ("gemini-argon-high", "Gemini 4 Argon (High)"),
+        ("argon-high", "Gemini 4 Argon (High)"),
         ("gemini-4-argon-low", "Gemini 4 Argon (Low)"),
         ("gemini-4-argon", "Gemini 4 Argon (High)"),
         ("gemini-3.6-flash", "Gemini 3.6 Flash (High)"),
@@ -827,8 +840,8 @@ def test_resolve_agy_model_36_flash_defaults_high_never_downgrades():
     model id, so a bare 3.6 spec must land on the High variant, and no 3.6 spec
     may ever silently resolve to a 3.5 name."""
     assert resolve_agy_model("gemini-3.6-flash") == "Gemini 3.6 Flash (High)"
-    # every 3.6 form stays on the 3.6 family, aliased or free-form
-    for spec in ("gemini-3.6-flash", "gemini-3.6", "gemini-3.6-flash-preview"):
+    # every listed 3.6 name stays on the 3.6 family
+    for spec in ("gemini-3.6-flash", "gemini-3.6", "gemini-3.6-flash-medium"):
         got = resolve_agy_model(spec)
         assert got.startswith("Gemini 3.6 Flash"), (spec, got)
     # explicit effort folds onto the 3.6 family, not a 3.5 downgrade
@@ -841,7 +854,7 @@ def test_resolve_agy_model_36_flash_defaults_high_never_downgrades():
 def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
     assert resolve_agy_model(None) == "Gemini 4 Argon (High)"
     assert resolve_agy_model("gemini-4-argon", effort="low") == "Gemini 4 Argon (Low)"
-    for spec in ("gemini-4-argon", "gemini-4", "gemini-4-argon-preview"):
+    for spec in ("gemini-4-argon", "gemini-4", "gemini-4-argon-medium"):
         assert resolve_agy_model(spec).startswith("Gemini 4 Argon"), spec
     for spec in ("gemini-14-flash", "gemini-4.5-flash"):
         assert not resolve_agy_model(spec).startswith("Gemini 4 Argon"), spec
@@ -861,9 +874,9 @@ def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
         ("gemini-4-carbon-low", None, "Gemini 4 Carbon (Low)"),
         ("gemini-4-hydrogen", None, "Gemini 4 Hydrogen (High)"),
         ("gemini-4-hydrogen-xhigh", None, "Gemini 4 Hydrogen (XHigh)"),
-        # Carbon has no XHigh tier, so it has no xhigh id either; the free-form
-        # reading of the name keeps it on Carbon at its highest tier.
-        ("gemini-4-carbon-xhigh", None, "Gemini 4 Carbon (High)"),
+        # Carbon has no XHigh tier, so it has no xhigh id either: the name is sent
+        # as written, for agy to refuse.
+        ("gemini-4-carbon-xhigh", None, "gemini-4-carbon-xhigh"),
         # xhigh, max and ultra take XHigh where the family has it, and High elsewhere.
         ("gemini-4-neon", "xhigh", "Gemini 4 Neon (XHigh)"),
         ("gemini-4-neon", "max", "Gemini 4 Neon (XHigh)"),
@@ -873,12 +886,12 @@ def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
         ("gemini-4-argon", "xhigh", "Gemini 4 Argon (High)"),
         ("gemini-4-neon-xhigh", "low", "Gemini 4 Neon (Low)"),
         ("gemini-4-neon", "medium", "Gemini 4 Neon (Medium)"),
-        # Free-form names stay on the family they name.
-        ("neon xhigh", None, "Gemini 4 Neon (XHigh)"),
-        ("neon-max", None, "Gemini 4 Neon (XHigh)"),
-        ("gemini-4-neon-preview", None, "Gemini 4 Neon (Medium)"),
-        ("gemini-neon-preview", "high", "Gemini 4 Neon (High)"),
-        ("argon-xhigh", None, "Gemini 4 Argon (High)"),
+        # Other spellings, qualifiers and tier words are sent as written.
+        ("neon xhigh", None, "neon xhigh"),
+        ("neon-max", None, "neon-max"),
+        ("gemini-4-neon-preview", None, "gemini-4-neon-preview"),
+        ("gemini-neon-preview", "high", "gemini-neon-preview"),
+        ("argon-xhigh", None, "argon-xhigh"),
         # A Gemini 4 name for a family this table does not list goes to agy as given,
         # with or without an effort.
         ("gemini-4-xenon", None, "gemini-4-xenon"),
@@ -891,8 +904,9 @@ def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
         ("neonate", None, "neonate"),
         ("gemini-4-neonate", None, "gemini-4-neonate"),
         ("hydrogenated-flash", None, "hydrogenated-flash"),
-        ("gemini-4-neon_high", None, "Gemini 4 Neon (High)"),
-        ("Gemini-4-NEON xhigh", None, "Gemini 4 Neon (XHigh)"),
+        ("gemini-4-neon_high", None, "gemini-4-neon_high"),
+        ("Gemini-4-NEON xhigh", None, "Gemini-4-NEON xhigh"),
+        ("Gemini-4-NEON-xhigh", None, "Gemini 4 Neon (XHigh)"),
     ],
 )
 def test_resolve_agy_model_gemini_4_families(spec, effort, expected):
@@ -920,11 +934,47 @@ def test_an_argon_name_has_the_argon_context_window(spec):
     assert lookup_context_window(spec, "gemini_code") == 1_048_576
 
 
+_GEMINI_4_DISPLAY_NAMES = sorted(
+    resolve_agy_model(f"gemini-4-{family}-{tier}")
+    for family, tiers in (
+        ("argon", ("low", "medium", "high")),
+        ("neon", ("low", "medium", "high", "xhigh")),
+        ("carbon", ("low", "medium", "high")),
+        ("hydrogen", ("low", "medium", "high", "xhigh")),
+    )
+    for tier in tiers
+)
+
+
+def test_the_display_names_cover_every_gemini_4_tier():
+    assert len(set(_GEMINI_4_DISPLAY_NAMES)) == 14
+    assert "Gemini 4 Neon (XHigh)" in _GEMINI_4_DISPLAY_NAMES
+    assert "Gemini 4 Hydrogen (XHigh)" in _GEMINI_4_DISPLAY_NAMES
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *sorted(set(_GEMINI_4_DISPLAY_NAMES)),
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+    ],
+)
+def test_every_gemini_4_name_reads_its_family_window(name):
+    assert lookup_context_window(name, "gemini_code") == 1_048_576
+
+
+@pytest.mark.parametrize("name", ["neon-7b", "carbon-7b", "hydrogen-7b"])
+def test_a_family_word_in_another_name_reads_no_gemini_window(name):
+    assert lookup_context_window(name) == 128_000
+
+
 def test_resolve_agy_model_38_flash_defaults_medium_and_stays_on_family():
     assert resolve_agy_model("flash") == "Gemini 3.8 Flash (Medium)"
     assert resolve_agy_model("gemini-3.8-flash") == "Gemini 3.8 Flash (Medium)"
     assert resolve_agy_model("gemini-3.8-flash", effort="high") == "Gemini 3.8 Flash (High)"
-    for spec in ("gemini-3.8-flash", "gemini-3.8-flash-preview"):
+    for spec in ("gemini-3.8-flash", "gemini-3.8-flash-low"):
         assert resolve_agy_model(spec).startswith("Gemini 3.8 Flash"), spec
     for spec in ("gemini-13.8-flash", "gemini-3.80-flash"):
         assert not resolve_agy_model(spec).startswith("Gemini 3.8 Flash"), spec
@@ -1020,3 +1070,74 @@ async def test_account_quota_from_cli_event_reaches_the_provider_call():
         with pytest.raises(ProviderQuotaExhaustedError) as info:
             await GeminiCLIEndpoint()._call({"request": _make_request()}, {})
     assert info.value.retry_after_seconds == 3723 and info.value.retryable is False
+
+
+def test_every_short_name_in_models_yaml_resolves_to_its_display_name():
+    from lionhub.providers.google._agy_models import _AGY_DATA
+
+    aliases = _AGY_DATA.string_map("aliases")
+    assert aliases
+    for name, display in aliases.items():
+        assert resolve_agy_model(name) == display, name
+        assert resolve_agy_model(f"  {name.upper()} ") == display, name
+
+
+def test_a_family_added_to_the_data_resolves_without_a_code_change(monkeypatch):
+    import lionhub.providers.google._agy_models as agy
+    from lionhub.providers._model_data import ProviderModels
+
+    data = ProviderModels(
+        {
+            "families": {"Gemini 5 Krypton": ["Low", "High"]},
+            "aliases": {"krypton": "Gemini 5 Krypton (High)"},
+        },
+        "models.yaml.gemini_code",
+    )
+    monkeypatch.setattr(agy, "_AGY_DATA", data)
+    monkeypatch.setattr(agy, "_FAMILY_TIERS", agy._agy_families())
+    monkeypatch.setattr(
+        agy, "_AGY_MODELS", frozenset({"Gemini 5 Krypton (Low)", "Gemini 5 Krypton (High)"})
+    )
+    monkeypatch.setattr(agy, "_MODEL_ALIASES", agy._agy_aliases())
+    assert agy.resolve_agy_model("krypton") == "Gemini 5 Krypton (High)"
+    # medium asks for Medium, then High: the family has no Medium
+    assert agy.resolve_agy_model("krypton", effort="medium") == "Gemini 5 Krypton (High)"
+    assert agy.resolve_agy_model("krypton-low") == "Gemini 5 Krypton (Low)"
+    # a tier the family does not have is no suffix of it
+    assert agy.resolve_agy_model("krypton-medium") == "krypton-medium"
+    assert agy.resolve_agy_model("Gemini 5 Krypton (Low)", effort="high", reapply_effort=True) == (
+        "Gemini 5 Krypton (High)"
+    )
+
+
+@pytest.mark.parametrize(
+    "data,reader,message",
+    [
+        ({"aliases": {"x": "Gemini 9 Foo (High)"}}, "_agy_aliases", "not a display name"),
+        (
+            {"aliases": {"argon": "Gemini 4 Argon (High)", "ARGON ": "Gemini 4 Neon (High)"}},
+            "_agy_aliases",
+            "stands for both",
+        ),
+        ({"families": {"Gemini 9 Foo": []}}, "_agy_families", "at least one tier"),
+    ],
+)
+def test_models_yaml_entries_that_name_nothing_are_refused(monkeypatch, data, reader, message):
+    import lionhub.providers.google._agy_models as agy
+    from lionhub.providers._model_data import ModelDataError, ProviderModels
+
+    monkeypatch.setattr(agy, "_AGY_DATA", ProviderModels(data, "models.yaml.gemini_code"))
+    with pytest.raises(ModelDataError, match=message):
+        getattr(agy, reader)()
+
+
+def test_an_effort_is_not_folded_into_an_unlisted_name(caplog):
+    with caplog.at_level(logging.WARNING, logger="antigravity-cli"):
+        assert resolve_agy_model("gemini-5-foo", effort="high") == "gemini-5-foo"
+    assert "is not listed in models.yaml" in caplog.text
+
+
+def test_an_unlisted_name_without_an_effort_logs_nothing(caplog):
+    with caplog.at_level(logging.WARNING, logger="antigravity-cli"):
+        assert resolve_agy_model("gemini-5-foo") == "gemini-5-foo"
+    assert caplog.text == ""

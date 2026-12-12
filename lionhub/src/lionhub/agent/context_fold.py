@@ -26,6 +26,9 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lionagi.ln import copy
+from lionhub.agent._api_launch_policy import FOLD_AT as _FOLD_AT
+from lionhub.agent._api_launch_policy import FOLD_TARGET as _FOLD_TARGET
+from lionhub.agent._api_launch_policy import TAIL_MARGIN as _TAIL_MARGIN
 
 if TYPE_CHECKING:
     from lionagi.session.branch import Branch
@@ -41,11 +44,6 @@ class _CacheBounds(NamedTuple):
 
 logger = logging.getLogger("lionagi.agent.context_fold")
 
-_FOLD_AT = 0.8
-_FOLD_TARGET = 0.6
-# A request whose estimate is within this share of the cap below the fold line is likely the
-# last before a fold, so its end-of-turn cache entry would go unread (ADR-0127 Amendment 4).
-_TAIL_MARGIN = 0.045
 # Newest active messages a fold never touches: the latest round's instruction, answer and
 # tool records, then the last two messages when the first pass was not enough.
 _KEEP_TAILS = (6, 2)

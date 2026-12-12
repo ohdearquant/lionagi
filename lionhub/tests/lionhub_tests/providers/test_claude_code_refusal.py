@@ -17,6 +17,7 @@ from lionagi._provider_errors import (
     ProviderQuotaError,
     classify_provider_error,
 )
+from lionhub.providers._cli_subprocess import CLIExitError
 from lionhub.providers.anthropic import claude_code as cc
 from tests.providers._refusal_fixture import REFUSAL
 
@@ -49,7 +50,9 @@ async def test_a_session_limit_is_raised_as_a_quota_error_carrying_what_the_cli_
     assert "hit your session limit" in text
     assert "api_error_status 429" in text
     assert "exited with code 1" in text  # the exit stays beside what was said
-    assert type(info.value.__cause__) is RuntimeError
+    # The cause is the plain exit error, which carries the status.
+    assert type(info.value.__cause__) is CLIExitError
+    assert info.value.__cause__.returncode == 1
 
 
 @pytest.mark.asyncio

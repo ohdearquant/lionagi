@@ -17,7 +17,6 @@ import {
   listRuns,
   listInvocations,
   listSchedules,
-  listAttentionDispositions,
   listGatedPlays,
 } from "@/lib/api";
 import { boardReducer, initialBoardState } from "./boardReducer";
@@ -27,24 +26,22 @@ const POLL_INTERVAL_MS = 3_000;
 const STALE_THRESHOLD_MS = 5_000;
 const STABLE_RESUMPTION_COUNT = 2;
 
-async function readBoard(): Promise<BoardAction> {
-  try {
-    return { type: "DATA_SAMPLE", sample: await readAttentionBoard() };
-  } catch (error) {
-    // Keep the browser projection until the supported daemons all expose this route.
-    if (!(error instanceof ApiError) || error.status !== 404) throw error;
-  }
+// A daemon older than the board route answers it with 404. A mounted board remembers that answer
+// and asks the route again only after this long, so such a daemon is not sent a failing request on
+// every poll and a daemon upgraded in place is still picked up.
+const BOARD_ROUTE_RECHECK_MS = 60_000;
 
+// The reads a daemon without the board route serves. Such a daemon is older than 1.2.0: the board
+// shows its runs and invocations and says it must be upgraded to show what needs attention.
+async function readOlderEndpoints(): Promise<BoardAction> {
   const nowSec = Math.floor(Date.now() / 1000);
-  // Schedules, dispositions, and gated plays each feed one part of the
-  // board only — a failed fetch must not take down the whole board, so
-  // all three degrade to null (keep last-known) rather than rejecting
-  // the poll.
-  const [runsResp, invsResp, schedulesResp, dispositionsResp, gatedPlaysResp] = await Promise.all([
+  // Schedules and gated plays only decide whether the system is empty — a
+  // failed fetch must not take down the whole board, so both degrade to null
+  // (keep last-known) rather than rejecting the poll.
+  const [runsResp, invsResp, schedulesResp, gatedPlaysResp] = await Promise.all([
     listRuns({ per_page: 200 }),
     listInvocations({ limit: 100 }),
     listSchedules({ enabled: true }).catch(() => null),
-    listAttentionDispositions().catch(() => null),
     listGatedPlays().catch(() => null),
   ]);
   return {
@@ -52,7 +49,6 @@ async function readBoard(): Promise<BoardAction> {
     runs: runsResp.runs,
     invocations: invsResp.invocations,
     schedules: schedulesResp?.schedules ?? null,
-    dispositions: dispositionsResp,
     gatedPlays: gatedPlaysResp,
     nowSec,
   };
@@ -77,6 +73,26 @@ export function useLiveBoard(): BoardState {
     // already stale keeps a settled board committing forever; the reducer
     // absorbs it, but React still re-renders on each dispatch.
     let staleDispatched = false;
+
+    let boardRouteMissingAt: number | null = null;
+
+    async function readBoard(): Promise<BoardAction> {
+      if (
+        boardRouteMissingAt === null ||
+        Date.now() - boardRouteMissingAt >= BOARD_ROUTE_RECHECK_MS
+      ) {
+        try {
+          const sample = await readAttentionBoard();
+          boardRouteMissingAt = null;
+          return { type: "DATA_SAMPLE", sample };
+        } catch (error) {
+          // A daemon older than 1.2.0 has no board route; it still serves the reads below.
+          if (!(error instanceof ApiError) || error.status !== 404) throw error;
+          boardRouteMissingAt = Date.now();
+        }
+      }
+      return readOlderEndpoints();
+    }
     const watchdog = setInterval(() => {
       if (!active) return;
       if (staleDispatched) return;

@@ -245,6 +245,7 @@ async def execute_resume_command(command: dict[str, Any]) -> dict[str, Any]:
     surface instead of a stub is that the human sees the real reason a
     resume could not proceed.
     """
+    from lionhub.serve.daemon import leg_host
     from lionhub.serve.daemon.services import launches as _launches
     from lionhub.serve.daemon.services.run_resume import (
         RunBranchConflictError,
@@ -292,6 +293,6 @@ async def execute_resume_command(command: dict[str, Any]) -> dict[str, Any]:
         return {"error": "invalid_input", "message": scrub_text(str(exc))}
     except _launches.TooManyLaunchesError as exc:
         return {"error": "rate_limited", "message": scrub_text(str(exc))}
-    except _launches.LiExecutableUnavailableError as exc:
+    except (_launches.LiExecutableUnavailableError, leg_host.HoldLockError) as exc:
         return {"error": "unavailable", "message": scrub_text(str(exc))}
     return {k: v for k, v in result.items() if k != "run_id"}

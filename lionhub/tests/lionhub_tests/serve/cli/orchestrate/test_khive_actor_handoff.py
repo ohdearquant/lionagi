@@ -17,7 +17,7 @@ import pytest
 from lionagi import Branch
 from lionagi.operations.builder import OperationGraphBuilder
 from lionhub.agent.casts.emission import TaskAssignment
-from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_ENV
+from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_ENV, private_khive_config
 from lionhub.serve.cli.orchestrate import fanout as fanout_module
 from lionhub.serve.cli.orchestrate._orchestration import build_worker_branch
 from lionhub.serve.cli.orchestrate.flow import _DagState, _PlanResult, _reconstruct_spawned_nodes
@@ -202,7 +202,8 @@ async def test_flow_worker_pins_run_actor_when_workspace_has_no_config(
     workspace = env.run.agent_artifact_dir("w1")
     assert config.kwargs["repo"] == workspace
     assert not (workspace / ".khive" / "config.toml").exists()
-    assert _handed(branch.chat_model)["khive"]["args"] == ["mcp", "--actor", actor]
+    pin = ["--config", private_khive_config(workspace)]
+    assert _handed(branch.chat_model)["khive"]["args"] == ["mcp", *pin, "--actor", actor]
     _assert_acts_as(_handed(branch.chat_model), actor)
 
 

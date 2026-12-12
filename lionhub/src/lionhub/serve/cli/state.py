@@ -1532,8 +1532,13 @@ async def _doctor(
     stale_hours: int,
     dry_run: bool,
     new_status: str = "aborted",
+    victims_out: list[str] | None = None,
 ) -> dict[str, int]:
-    """Sweep sessions stuck at status='running' older than stale_hours."""
+    """Sweep sessions stuck at status='running' older than stale_hours.
+
+    *victims_out*, when given, receives the id of every session judged stuck, swept or (in a
+    dry run) not.
+    """
     import time as _time
 
     from lionhub.state.db import StateDB
@@ -1620,6 +1625,8 @@ async def _doctor(
                     skipped += 1
                     continue
             victims.append(row["id"])
+        if victims_out is not None:
+            victims_out.extend(victims)
 
         swept_count = 0
         if dry_run:
@@ -1645,6 +1652,169 @@ async def _doctor(
                     swept_count += 1
 
         return {"running": total, "swept": swept_count, "skipped": skipped}
+
+
+def _recorded_process_state(meta: Any) -> tuple[str, str | None]:
+    """Whether the process a session row recorded about itself has ended.
+
+    ``("gone", None)`` when it has, otherwise ``("alive", why)`` or ``("unverifiable", why)``.
+    A session records its own pid and that pid's start time, read from its own process in one
+    call, and a pid is not reissued while its holder lives. So the recorded process has ended when
+    nothing holds the pid, when only an unreaped exited process holds it, when it was recorded
+    before this machine last booted, or, outside Linux, when the pid's holder started at another
+    time. On Linux a start time read now can be anchored to a different boot epoch than the
+    recorded one, so a disagreement there shows nothing.
+    """
+    import math
+
+    import psutil
+
+    from lionagi.ln._proc import process_create_time, start_time_matches
+    from lionhub.orchestration.kill import _pid_addressability, unaddressable_pid_reason
+
+    if not isinstance(meta, dict):
+        return "unverifiable", "recorded no process"
+    try:
+        pid = int(meta["pid"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return "unverifiable", "recorded no process"
+    if not 0 < pid < 2**31:
+        return "unverifiable", "recorded no process"
+    reason, _ = _pid_addressability(unaddressable_pid_reason(meta), pid, observational=True)
+    if reason == "boot_mismatch":
+        return "gone", None
+    if reason is not None:
+        return "unverifiable", f"pid {pid} cannot be judged from this host ({reason})"
+    try:
+        recorded = float(meta["pid_create_time"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        recorded = math.nan
+    if not math.isfinite(recorded):
+        return "unverifiable", f"pid {pid} was recorded with no start time"
+    state, observed = process_create_time(pid)
+    if state == "gone":
+        return "gone", None
+    if state != "found" or observed is None:
+        return "unverifiable", f"pid {pid} could not be inspected"
+    if start_time_matches(observed, recorded):
+        return "alive", f"pid {pid} is still running"
+    if getattr(psutil, "LINUX", False) is True:
+        return "unverifiable", f"pid {pid} has a start time that cannot be compared reliably"
+    return "gone", None
+
+
+def _why_run_stays_running(rows: list[dict[str, Any]], ending: frozenset[str]) -> str | None:
+    """Why a run whose run.json says running must stay so, or None when it may be settled."""
+    from lionhub.state.db import SESSION_TERMINAL_STATUSES
+
+    if not rows:
+        return "no session in the store records this run"
+    for row in rows:
+        if row.get("status") not in SESSION_TERMINAL_STATUSES and row.get("id") not in ending:
+            return f"session {row.get('id')} is still {row.get('status')!r}"
+    for row in rows:
+        meta = row.get("node_metadata")
+        if isinstance(meta, str):
+            try:
+                meta = json.loads(meta)
+            except ValueError:
+                meta = None
+        state, why = _recorded_process_state(meta)
+        if state != "gone":
+            return f"session {row.get('id')}: {why}"
+    return None
+
+
+def _settle_dead_run_manifest(path: Path, judged: dict[str, Any]) -> bool:
+    """Write ``cancelled`` and ``ended_at`` on *path* if it still holds *judged*, under its lock.
+
+    Invocations that share a run id share its run.json, and one that joins rewrites it. Read again
+    under the run's manifest lock, a file that differs from the one judged is another record, and
+    is left as it is. So is one whose lock cannot be taken or that cannot be read or written.
+    """
+    import time as _time
+
+    from lionhub.orchestration.runs import _atomic_write_json, _run_manifest_lock
+
+    try:
+        with _run_manifest_lock(path.parent):
+            current = json.loads(path.read_text())
+            if current != judged:
+                return False
+            current["status"] = "cancelled"
+            current["ended_at"] = _time.time()
+            _atomic_write_json(path, current)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+async def _settle_run_manifests(
+    *, stale_hours: int, dry_run: bool, ending: frozenset[str] = frozenset()
+) -> dict[str, Any]:
+    """Settle each run.json that a process which died left at ``running``.
+
+    A run.json is settled, to ``cancelled`` with ``ended_at``, only when it was last written more
+    than *stale_hours* ago (by its ``started_at`` and by the file's modification time), the store
+    records at least one session for the run, every one of them has ended, and every process those
+    sessions recorded, and any process the run.json itself records, is gone
+    (`_recorded_process_state`). Any other run is left as it is and listed with the reason. The
+    age threshold is what covers an invocation that joined the run id (``LIONAGI_RUN_ID``) and
+    has recorded no process yet, in the store or on the run.json: joining rewrites the run.json
+    with a new ``started_at``. *ending* names sessions a dry-run sweep would end, so the preview counts
+    them as ended. Returns ``settled`` (would settle, in a dry run), ``recent`` and ``kept``, a
+    list of ``(run_id, reason)``.
+    """
+    import time as _time
+
+    from lionhub.orchestration import runs
+    from lionhub.orchestration.kill import _run_manifest_path
+    from lionhub.state.db import StateDB
+
+    from ._state_runs import _finite_time, _read_manifest
+
+    cutoff = _time.time() - stale_hours * 3600
+    settled = 0
+    recent = 0
+    kept: list[tuple[str, str]] = []
+    try:
+        run_dirs = sorted(runs.RUNS_ROOT.iterdir())
+    except FileNotFoundError:
+        run_dirs = []
+    async with StateDB() as db:
+        for run_dir in run_dirs:
+            run_id = run_dir.name
+            try:
+                path = _run_manifest_path(run_id)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if path is None or not run_dir.is_dir():
+                continue
+            manifest = _read_manifest(run_dir, run_id)
+            if manifest is None or manifest.get("status") != "running":
+                continue
+            try:
+                written = path.stat().st_mtime
+            except OSError:
+                continue
+            started = _finite_time(manifest.get("started_at"))
+            if max(written, started if started is not None else written) >= cutoff:
+                recent += 1
+                continue
+            reason = _why_run_stays_running(await db.get_sessions_for_run(run_id), ending)
+            if reason is None and manifest.get("pid") is not None:
+                # An invocation whose persistence setup failed records its own process on the
+                # run.json it shares, and no session: that process has to be gone too.
+                state, why = _recorded_process_state(manifest)
+                if state != "gone":
+                    reason = f"its run.json: {why}"
+            if reason is None and not dry_run and not _settle_dead_run_manifest(path, manifest):
+                reason = "its run.json changed, or could not be locked, read or written"
+            if reason is None:
+                settled += 1
+            else:
+                kept.append((run_id, reason))
+    return {"settled": settled, "recent": recent, "kept": kept}
 
 
 async def _import_runs() -> dict[str, int]:
@@ -1824,6 +1994,13 @@ async def _import_teams() -> dict[str, int]:
                     await conn.execute(msg_stmt, mrow)
 
     return counts
+
+
+def _non_negative_days(value: str) -> int:
+    days = int(value)
+    if days < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more days, not {days}")
+    return days
 
 
 def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
@@ -2048,10 +2225,60 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
         help="Perform the reclaim and roll it back, reporting what it measured.",
     )
 
+    # li state runs — run directories under RUNS_ROOT, which no other verb removes
+    runs = state_sub.add_parser(
+        "runs",
+        help="List run directories by age and remove a finished one.",
+        description=(
+            "A run's directory holds its manifest, checkpoint and artifacts, and for a "
+            "written graph every scope's workspace. `li state prune` removes store rows only; "
+            "these commands work on the directories and never touch the store."
+        ),
+    )
+    runs_sub = runs.add_subparsers(dest="runs_command", required=True)
+    runs_list = runs_sub.add_parser(
+        "list",
+        help="List run directories, with status, age and size.",
+        description=(
+            "Scan the runs directory and print, after a line saying how many run directories "
+            "were scanned and how many passed the bound, each run's status, where that status "
+            "was read (the store, the run's run.json, or both when the store's sessions have "
+            "ended and the run.json has not), its age and its size. Age is "
+            "measured from the recorded end, or from the directory's modification time when "
+            "no end is recorded, and says which. Nothing is removed."
+        ),
+    )
+    runs_list.add_argument(
+        "--older-than",
+        type=_non_negative_days,
+        default=None,
+        metavar="DAYS",
+        help="List only runs older than N days. Omit to list every run.",
+    )
+    runs_remove = runs_sub.add_parser(
+        "remove",
+        help="Remove one finished run's directory.",
+        description=(
+            "Remove the directory of the run with exactly this id. Refused, with nothing "
+            "removed, when the id is not a real directory under the runs directory, when the "
+            "run has not finished (every session the store records for it must have ended, "
+            "and a status its run.json records must be an end too; with no session there, "
+            "its run.json must record an end; with neither, it is refused as unknown), or "
+            "when its execution lease is held. Store rows stay.\n\n"
+            "Only flow runs and resumes take the execution lease, so for any other run the "
+            "recorded status is the only guard. A run whose process died leaves its run.json "
+            "at a live status, and such a run is refused until `li state doctor` settles it."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    runs_remove.add_argument(
+        "run_id", metavar="RUN_ID", help="The run's full id; a prefix is refused."
+    )
+
     # li state doctor — sweep stale 'running' sessions
     doctor = state_sub.add_parser(
         "doctor",
-        help="Sweep sessions stuck at status='running' after a crash.",
+        help="Sweep sessions and run.json files stuck at 'running' after a crash.",
         description=(
             "A SIGKILL or unclean exit between session-open and teardown "
             "leaves the session row at status='running' forever. This "
@@ -2060,7 +2287,16 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
             "session is swept only if its started_at is older than the "
             "threshold AND its recorded process is not running, so an "
             "actively-running CLI process is left alone even when the "
-            "session it resumed started long ago. Use --dry-run first."
+            "session it resumed started long ago. "
+            "It then settles run.json files left at 'running': one written more than "
+            "--stale-hours ago is marked 'cancelled' when the store records at least one "
+            "session for its run, every one of them has ended, and every process those "
+            "sessions recorded, and any the run.json itself records (its pid and start time), "
+            "is gone. A run with a session still "
+            "open, a recorded process that is alive or cannot be checked, or no session in the "
+            "store is left as it is, and printed with the reason. The age threshold is what "
+            "covers an invocation that joined the run id and has not written its session yet, "
+            "since joining rewrites the run.json. Use --dry-run first."
         ),
     )
     doctor.add_argument(
@@ -2078,7 +2314,7 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
     doctor.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print what WOULD be swept, but don't update rows.",
+        help="Print what WOULD be swept and settled, but write nothing.",
     )
 
 
@@ -2280,12 +2516,21 @@ def run_state(args: argparse.Namespace) -> int:
         print("  the file does not shrink until `li state vacuum`")
         return 0
 
+    if args.state_command == "runs":
+        from ._state_runs import run_runs_command
+
+        return run_runs_command(args)
+
     if args.state_command == "doctor":
+        # A dry run ends nothing, so the run.json pass is told which sessions the sweep would
+        # end; after a real sweep the store says so itself.
+        would_end: list[str] = []
         result = run_async(
             _doctor(
                 stale_hours=args.stale_hours,
                 dry_run=args.dry_run,
                 new_status=args.new_status,
+                victims_out=would_end if args.dry_run else None,
             )
         )
         prefix = "(dry-run) would sweep" if args.dry_run else "swept"
@@ -2295,6 +2540,22 @@ def run_state(args: argparse.Namespace) -> int:
             f"skipped_recent={result['skipped']} "
             f"(threshold: {args.stale_hours}h)"
         )
+        manifests = run_async(
+            _settle_run_manifests(
+                stale_hours=args.stale_hours,
+                dry_run=args.dry_run,
+                ending=frozenset(would_end),
+            )
+        )
+        prefix = "(dry-run) would settle" if args.dry_run else "settled"
+        print(
+            f"run.json: {prefix}={manifests['settled']} → cancelled, "
+            f"left_running={len(manifests['kept'])}, "
+            f"skipped_recent={manifests['recent']} "
+            f"(threshold: {args.stale_hours}h)"
+        )
+        for run_id, reason in manifests["kept"]:
+            print(f"  run {run_id} left running: {reason}")
         return 0
 
     return 1
@@ -2429,5 +2690,6 @@ def machine_result(argv: list[str]) -> dict[str, Any]:
             "prune": "it deletes rows",
             "null-content": "it destroys message bodies, which is an irreversible write",
             "doctor": "it sweeps stale rows to a new status, which is a write",
+            "runs": "it prints a listing for a person, and its remove deletes run files",
         },
     )

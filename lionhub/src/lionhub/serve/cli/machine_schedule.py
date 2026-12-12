@@ -506,22 +506,26 @@ def _trigger(argv: list[str]) -> dict[str, Any]:
 
 
 def _enable(argv: list[str]) -> dict[str, Any]:
+    from lionhub.orchestration.schedule.parsing import _schedule_change_claims
+
     _refuse_inside_an_agent()
     known = _parse("enable", argv, unhonoured={})
-    _studio(f"/{_quote(known.id)}/enable", method="POST")
+    _studio(f"/{_quote(known.id)}/enable", method="POST", body=_schedule_change_claims())
     return {"schedule_id": known.id, "enabled": True}
 
 
 def _disable(argv: list[str]) -> dict[str, Any]:
-    from lionhub.orchestration.schedule.parsing import _normalize_schedule_reason
+    from lionhub.orchestration.schedule.parsing import (
+        _normalize_schedule_reason,
+        _schedule_change_claims,
+    )
 
     known = _parse("disable", argv, unhonoured={})
-    body = None
-    if known.reason is not None:
-        try:
-            body = {"reason": _normalize_schedule_reason(known.reason)}
-        except ValueError as exc:
-            raise MachineError("invalid_input", str(exc)) from exc
+    try:
+        reason = _normalize_schedule_reason(known.reason)
+    except ValueError as exc:
+        raise MachineError("invalid_input", str(exc)) from exc
+    body = {"reason": reason, **_schedule_change_claims()}
     _studio(f"/{_quote(known.id)}/disable", method="POST", body=body)
     return {"schedule_id": known.id, "enabled": False}
 

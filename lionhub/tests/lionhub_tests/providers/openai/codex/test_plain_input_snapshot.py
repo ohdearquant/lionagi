@@ -311,6 +311,12 @@ FIELD_CASES: dict[str, tuple[object, object, object]] = {
         "light",
         lambda s: "sandbox_workspace_write.network_access=false",
     ),
+    # Neither is the sandbox class: a light confinement shows the same pinned override.
+    "confinement": (
+        _TextThatReadsAsSomethingElse("light"),
+        "light",
+        lambda s: "sandbox_workspace_write.network_access=false",
+    ),
 }
 
 # The reduced fields whose plain value cannot be compared the same way for a request built

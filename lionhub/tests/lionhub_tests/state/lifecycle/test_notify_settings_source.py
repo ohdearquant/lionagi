@@ -19,11 +19,11 @@ import yaml
 
 from lionagi._errors import ConfigurationError
 from lionagi._settings import (
-    _merge_settings_layers,
-    _settings_layers,
     find_project_settings_file,
     load_project_settings_layer,
     load_settings,
+    merge_settings_layers,
+    settings_layers,
 )
 from lionagi.libs.nested import deep_merge
 from lionhub.serve.cli.doctor import add_doctor_subparser, run_doctor
@@ -48,6 +48,11 @@ def _write(path, data) -> None:
 
 def _settings_file(directory):
     return directory / ".lionagi" / "settings.yaml"
+
+
+def _repo(directory):
+    """Mark *directory* as a repository root, where the default project search stops."""
+    (directory / ".git").mkdir(parents=True, exist_ok=True)
 
 
 def _home_in(directory, monkeypatch):
@@ -113,11 +118,10 @@ def test_a_search_root_keeps_a_parent_folders_callback_from_a_scratch_run(box, m
     assert not any("unbounded" in note for note in report.notes)
 
 
-def test_without_a_search_root_the_parent_folders_callback_reaches_the_run(
-    box, monkeypatch, capsys
-):
+def test_without_a_search_root_the_repositorys_callback_reaches_the_run(box, monkeypatch, capsys):
     parent = box / "parent"
     _write(_settings_file(parent), _notifier(MARKER))
+    _repo(parent)
     scratch = parent / "plain"
     work = scratch / "work"
     work.mkdir(parents=True)
@@ -128,9 +132,10 @@ def test_without_a_search_root_the_parent_folders_callback_reaches_the_run(
     assert report.project_file == str(_settings_file(parent))
     assert report.sources
     assert {source.file for source in report.sources} == {str(_settings_file(parent))}
-    assert any("unbounded" in note for note in report.notes)
+    assert any(f"stops at {parent}:" in note for note in report.notes)
+    assert not any("unbounded" in note for note in report.notes)
     assert _doctor(work) == 0
-    assert "unbounded" in capsys.readouterr().out
+    assert f"stops at {parent}:" in capsys.readouterr().out
 
 
 # Verify 12
@@ -142,6 +147,7 @@ def test_a_relative_run_directory_reaches_the_working_directorys_parents(
 ):
     parent = box / "parent"
     _write(_settings_file(parent), _notifier(MARKER))
+    _repo(parent)
     child = parent / "child"
     (child / "a" / "b").mkdir(parents=True)
     monkeypatch.chdir(child)
@@ -172,7 +178,7 @@ def test_in_the_isolated_mode_the_global_file_is_not_read_again_as_the_project_l
     _write(global_file, _notifier(MARKER))
 
     assert find_project_settings_file(work) is None
-    assert [path for path, _layer in _settings_layers(work, include_project=True)] == [global_file]
+    assert [path for path, _layer in settings_layers(work, include_project=True)] == [global_file]
     assert load_settings(work)["notify"]["on_terminal"]["adapter"]["argv"] == [
         MARKER,
         "{run_id}",
@@ -286,6 +292,7 @@ def test_a_root_that_cannot_be_applied_is_refused_by_every_reader(box, monkeypat
 def test_a_dangling_link_at_the_nearest_file_ends_the_search_for_every_reader(box, capsys):
     parent = box / "parent"
     _write(_settings_file(parent), _notifier(FARTHER))
+    _repo(parent)
     child = parent / "child"
     (child / ".lionagi").mkdir(parents=True)
     os.symlink(box / "nowhere.yaml", _settings_file(child))
@@ -316,6 +323,7 @@ def test_each_element_of_a_list_built_from_two_files_names_its_file(box, monkeyp
     _write(
         _settings_file(project), {"notify": {"on_terminal": {"adapter": {"argv": ["--project"]}}}}
     )
+    _repo(project)
     work = project / "work"
     work.mkdir()
 
@@ -371,6 +379,7 @@ def test_the_read_shows_the_value_the_run_uses_under_each_merge_rule(box, monkey
     _write(global_file, {"notify": {"on_terminal": global_value}})
     project = box / "project"
     _write(_settings_file(project), {"notify": {"on_terminal": project_value}})
+    _repo(project)
     work = project / "work"
     work.mkdir()
 
@@ -384,11 +393,11 @@ def test_the_read_shows_the_value_the_run_uses_under_each_merge_rule(box, monkey
         str(_settings_file(project)),
     }
     # The shared merge gives what the library's own merge gives for the same layers.
-    layers = _settings_layers(work, include_project=True)
+    layers = settings_layers(work, include_project=True)
     expected: dict = {}
     for _path, layer in copy.deepcopy(layers):
         deep_merge(expected, layer, mutate=True)
-    assert _merge_settings_layers(layers)[0] == expected
+    assert merge_settings_layers(layers)[0] == expected
 
 
 # Verify 8
@@ -401,6 +410,7 @@ def test_the_read_starts_no_process(box, monkeypatch):
     _write(global_file, {"notify": {"on_terminal": command}})
     project = box / "project"
     _write(_settings_file(project), {"notify": {"on_terminal": command}})
+    _repo(project)
     work = project / "work"
     work.mkdir()
 
@@ -420,13 +430,14 @@ def test_the_read_starts_no_process(box, monkeypatch):
 def test_a_run_directory_judged_by_where_it_resolves_not_by_its_name(box, monkeypatch):
     root = box / "root"
     _write(_settings_file(root), _notifier(MARKER))
+    _repo(root)
     outside = box / "outside" / "real" / "work"
     outside.mkdir(parents=True)
     (root / "sub").mkdir()
     named_inside = root / "sub" / "link"
     os.symlink(outside, named_inside)
 
-    # Today's lexical walk reaches the root's file through the name.
+    # Without a root the lexical walk reaches the repository's file through the name.
     assert find_project_settings_file(named_inside) == _settings_file(root)
 
     monkeypatch.setenv("LIONAGI_PROJECT_SEARCH_ROOT", str(root))
@@ -447,6 +458,7 @@ def test_a_run_directory_judged_by_where_it_resolves_not_by_its_name(box, monkey
 def test_a_dot_dot_after_a_link_is_taken_where_the_link_leads(box, monkeypatch):
     root = box / "root"
     _write(_settings_file(root), _notifier(MARKER))
+    _repo(root)
     (root / "sub").mkdir()
     target = box / "outside" / "real"
     target.mkdir(parents=True)
@@ -531,6 +543,7 @@ def test_a_link_above_the_project_directory_is_not_reported_as_the_files_own(box
     """The read names where the file resolves only when the file or its .lionagi is a link."""
     real = box / "real"
     _write(_settings_file(real / "project"), _notifier(MARKER))
+    _repo(real / "project")
     work = real / "project" / "work"
     work.mkdir()
     (box / "linked").symlink_to(real, target_is_directory=True)
@@ -547,6 +560,7 @@ def test_a_linked_settings_directory_is_reported_where_it_resolves(box):
     _write(shared / "settings.yaml", _notifier(MARKER))
     project = box / "project"
     project.mkdir()
+    _repo(project)
     os.symlink(shared, project / ".lionagi")
     work = project / "work"
     work.mkdir()

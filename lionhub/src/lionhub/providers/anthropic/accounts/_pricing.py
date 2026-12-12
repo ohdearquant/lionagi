@@ -700,7 +700,8 @@ def estimate_response_cost(
     if usage.get("service_tier") is None and payload.get("service_tier") != "standard_only":
         return None, None
 
-    # Read the submitted cache markers for any cache write lifetime.
+    # With an omitted request tier, only a reported standard tier can reach a price.
+    # Supply standard_only to read the request cache markers in that case.
     try:
         ttls = request_ttls({"service_tier": "standard_only", **payload})
     except AccountRoutingError:

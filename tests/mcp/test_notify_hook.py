@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -111,8 +112,8 @@ def test_delivery_timeout_passes_spawn_bound_witnesses(monkeypatch):
         ),
     )
 
-    def _capture(child, *, expected_leader_created=None):
-        seen["capture"] = (child, expected_leader_created)
+    def _capture(child, *, expected_leader_created=None, expected_marker=None):
+        seen["capture"] = (child, expected_leader_created, expected_marker)
         return witnesses
 
     def _terminate(child, **kwargs):
@@ -125,11 +126,16 @@ def test_delivery_timeout_passes_spawn_bound_witnesses(monkeypatch):
 
     assert outcome["error"] == "TimeoutExpired"
     assert seen["env"] == {"MARKED": "notify-hook"}
-    assert seen["capture"] == (proc, 18.0)
+    assert seen["capture"] == (proc, 18.0, "notify-hook-token")
     assert seen["terminate"] == (
         proc,
         {"grace": None, "group_witnesses": witnesses},
     )
+
+
+def _command(argv):
+    """The command a spawn starts, without the group launcher in front of it."""
+    return list(argv[argv.index("--") + 1 :]) if "--" in argv else argv
 
 
 def _no_settings_notifier(monkeypatch):
@@ -227,7 +233,7 @@ def test_flow_terminal_reason_reaches_mcp_status_and_delivery(job, monkeypatch):
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -268,7 +274,7 @@ def test_command_override_substitutes_and_delivers(job, monkeypatch, label_field
     monkeypatch.delenv("LIONAGI_NOTIFY_PAYLOAD", raising=False)
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -327,7 +333,7 @@ def test_reason_detail_reaches_the_notifier_on_stdin_only(job, monkeypatch):
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -363,7 +369,7 @@ def test_a_hook_reporting_after_the_reaper_names_the_reaper_s_reason_detail(monk
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         captured["proc"] = _FakeCompleted(0)
         return captured["proc"]
 
@@ -597,7 +603,7 @@ def test_settings_notifier_resolves_and_delivers(job, monkeypatch):
     captured: dict = {}
 
     def fake_popen(argv, **kw):
-        captured["argv"] = argv
+        captured["argv"] = _command(argv)
         return _FakeCompleted(0)
 
     monkeypatch.setattr(_notify_hook.subprocess, "Popen", fake_popen)
@@ -782,7 +788,7 @@ def test_the_named_program_is_the_configured_token_not_the_substituted_one(job, 
     monkeypatch.setattr(
         _notify_hook.subprocess,
         "Popen",
-        lambda argv, **_k: spawned.append(argv) or _FakeCompleted(1),
+        lambda argv, **_k: spawned.append(_command(argv)) or _FakeCompleted(1),
     )
 
     command = json.dumps(["notify-{status}"])
@@ -1164,13 +1170,34 @@ def test_a_delivery_that_outlives_the_timeout_is_recorded_not_left_unknown(job, 
 
 
 def _alive(pid: int) -> bool:
+    """Running, as opposed to exited. A zombie still answers ``kill(pid, 0)`` but has exited.
+
+    A process whose status cannot be read counts as alive, so the descendant check below
+    can only fail on an unreadable process, never pass on one.
+    """
+    import psutil
+
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
         return False
-    except PermissionError:
+    except psutil.AccessDenied:
         return True
-    return True
+
+
+def test_alive_reads_an_exited_unreaped_child_as_gone():
+    assert _alive(os.getpid())
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    try:
+        deadline = time.monotonic() + 10.0
+        while _alive(child.pid) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # Not reaped yet, so signal 0 still reaches the pid; _alive reads it as exited.
+        os.kill(child.pid, 0)
+        assert not _alive(child.pid)
+    finally:
+        child.wait()
+    assert not _alive(child.pid)
 
 
 @pytest.mark.timeout(60)
@@ -1365,7 +1392,7 @@ def test_both_callers_deliver_from_the_same_directory(monkeypatch, tmp_path, exp
 
     def fake_popen(argv, **kwargs):
         proc = _FakeCompleted(0)
-        seen.append((argv, kwargs, proc))
+        seen.append((_command(argv), kwargs, proc))
         return proc
 
     monkeypatch.setattr(_notify_hook.subprocess, "Popen", fake_popen)

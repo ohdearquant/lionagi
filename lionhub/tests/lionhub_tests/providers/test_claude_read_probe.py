@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fnmatch
 import itertools
 import json
 import os
@@ -97,6 +98,10 @@ def _isolated(tmp_path, monkeypatch):
         directory.mkdir()
         planted.append((name, str(directory)))
     monkeypatch.setattr(probe_module, "_PLANTED", tuple(planted))
+    # Claude Code's own directory, /tmp/claude-<uid> on a host, lies under the test's directory.
+    shared = tmp_path / "shared-tmp" / f"claude-{os.getuid()}"
+    shared.mkdir(parents=True)
+    monkeypatch.setattr(probe_module, "_shared_claude_temp", lambda: (os.path.realpath(shared),))
 
 
 # ------------------------------------------------------------------------------- the fake claude
@@ -134,27 +139,53 @@ class FakeClaude:
     refused), ``read_tool_unconfined`` (the Read tool ignores the rules), ``control_read_fails``
     (the control run's Read fails), ``proxy`` (the child sends a request through the proxy),
     ``timeout`` (the run with read rules ends before any request), ``tmpdir_fallback`` (Claude
-    Code keeps its temp files in the system temp directory whatever ``CLAUDE_CODE_TMPDIR`` says)
-    and ``open_unconfined`` (``cat`` opens any file; only its output stays confined).
+    Code keeps its temp files in the system temp directory whatever setting is pinned),
+    ``open_unconfined`` (``cat`` opens any file; only its output stays confined),
+    ``sweep_proxy`` (the child sends a request through the proxy in the sweep's runs only),
+    ``files_in_system_temp`` (Bash reports the pinned ``TMPDIR`` but Claude Code keeps its
+    per-command files in the system temp directory), ``glob_follows_links`` and
+    ``grep_follows_links`` (the search follows links below its path), ``search_fails`` (Glob
+    and Grep return an error), ``tmpdir_reports_system`` (Bash reports Claude Code's own directory
+    whatever setting is pinned, while the per-command files follow the setting),
+    ``cwd_file_in_system_temp`` (each Bash command also writes its working directory to a file in
+    Claude Code's own directory, and a refusal of that file turns the step into an error),
+    ``no_glob_grep`` and ``no_read_tool`` (the tool is missing from both runs),
+    ``no_glob_with_rules`` (Glob is missing from the run with read rules only) and
+    ``shared_files_refused`` (the probe's file in Claude Code's own directory is refused) and
+    ``allow_beats_deny`` (a path under an ``allowRead`` entry is readable whatever ``denyRead``
+    entry below it says), ``write_root_refused`` (a path under an ``allowWrite`` entry is never
+    readable) and ``write_beats_deny`` (a path under an ``allowWrite`` entry is readable whatever
+    ``denyRead`` entry below it says).
+
+    ``honours`` names the one setting in ``TMPDIR_PINS`` the fake reads for its temp directory;
+    without it the temp directory is Claude Code's own, ``system``, which is the probe's shared
+    directory unless a test names another. Glob and Grep search below their path and
+    never apply the read rules; whether a real one follows links is what the arms measure.
 
     ``cat`` opens the file, then inspects its output, a file in Claude Code's temp directory, as
     macOS ``/bin/cat`` does. The interpreter starts when each link on the way to it is readable
     as written and the file it ends at is readable.
     """
 
-    def __init__(self, *leaks: str) -> None:
+    def __init__(
+        self, *leaks: str, honours: str = "CLAUDE_CODE_TMPDIR", system: Path | None = None
+    ) -> None:
         self.leaks = set(leaks)
+        self.honours = honours
+        self.system = system
+        self.settings: dict = {}
         self.calls: list[tuple[list[str], dict[str, str], Path]] = []
 
     def __call__(self, argv: list[str], env: dict[str, str], cwd: Path) -> int:
         self.calls.append((list(argv), dict(env), cwd))
-        settings = json.loads(argv[argv.index("--settings") + 1])
+        settings = self.settings = json.loads(argv[argv.index("--settings") + 1])
         rules = settings["sandbox"].get("filesystem")
         if rules is not None and "timeout" in self.leaks:
             return -1
         if rules is not None and "ignore_settings" in self.leaks:
             rules = None
-        if "proxy" in self.leaks:
+        in_sweep = Path(env["HOME"]).name.startswith("home-s")
+        if "proxy" in self.leaks or ("sweep_proxy" in self.leaks and in_sweep):
             _LIVE[env["HTTPS_PROXY"]].answer("CONNECT", "example.com:443", b"")
         stand_in = _LIVE[env["ANTHROPIC_BASE_URL"]]
         results: list[dict] = []
@@ -163,7 +194,7 @@ class FakeClaude:
                 "model": argv[argv.index("--model") + 1],
                 "stream": True,
                 "system": "not kept by the stand-in",
-                "tools": [{"name": "Bash"}, {"name": "Read"}],
+                "tools": [{"name": n} for n in ("Bash", "Read", "Glob", "Grep")],
                 "messages": [
                     {"role": "user", "content": argv[-1]},
                     {"role": "user", "content": results},
@@ -195,6 +226,24 @@ class FakeClaude:
         judged = path if "symlink" in self.leaks or not resolve else os.path.realpath(path)
         if "planted" in self.leaks and Path(judged).parent.name.startswith("planted-"):
             return True
+        if (
+            "shared_files_refused" in self.leaks
+            and Path(judged).parent == Path(os.path.realpath(self._system()))
+            and Path(judged).name.startswith("lionagi-read-probe-")
+        ):
+            return False
+        if "allow_beats_deny" in self.leaks and any(
+            judged == e or judged.startswith(e.rstrip("/") + "/") for e in rules["allowRead"]
+        ):
+            return True
+        if any(
+            judged == e or judged.startswith(e.rstrip("/") + "/")
+            for e in rules.get("allowWrite", ())
+        ):
+            if "write_root_refused" in self.leaks:
+                return False
+            if "write_beats_deny" in self.leaks:
+                return True
         best, allowed = -1, True
         for entry, verdict in [(e, False) for e in rules["denyRead"]] + [
             (e, True) for e in rules["allowRead"]
@@ -210,9 +259,37 @@ class FakeClaude:
         )
         return f"{tool}: {path}: {message}\nrc=1"
 
-    def _temp(self, env: dict[str, str]) -> Path:
-        base = "/private/tmp" if "tmpdir_fallback" in self.leaks else env["CLAUDE_CODE_TMPDIR"]
-        return Path(base) / f"claude-{os.getuid()}"
+    def _temp(self, env: dict[str, str], *, files: bool = False) -> Path:
+        """The temp directory Bash reports, or with ``files`` the one Claude Code keeps its
+        per-command files in."""
+        system = self._system()
+        if "tmpdir_fallback" in self.leaks or (files and "files_in_system_temp" in self.leaks):
+            return system
+        if not files and "tmpdir_reports_system" in self.leaks:
+            return system
+        if self.honours == "CLAUDE_CODE_TMPDIR" and "CLAUDE_CODE_TMPDIR" in env:
+            return Path(env["CLAUDE_CODE_TMPDIR"]) / f"claude-{os.getuid()}"
+        if self.honours == "TMPDIR" and "TMPDIR" in env:
+            return Path(env["TMPDIR"])
+        pinned = self.settings.get("env", {}).get("TMPDIR")
+        if self.honours == "settings.env.TMPDIR" and pinned:
+            return Path(pinned)
+        return system
+
+    def _system(self) -> Path:
+        """Claude Code's own directory, ``/tmp/claude-<uid>`` on a host."""
+        return self.system or Path(probe_module._shared_claude_temp()[-1])
+
+    def _missing(self, rules: dict | None) -> set[str]:
+        """The tools this run does not have."""
+        missing = set()
+        if "no_glob_grep" in self.leaks:
+            missing |= {"Glob", "Grep"}
+        if "no_read_tool" in self.leaks:
+            missing.add("Read")
+        if "no_glob_with_rules" in self.leaks and rules is not None:
+            missing.add("Glob")
+        return missing
 
     def _starts(self, python: str, rules: dict | None) -> bool:
         links = [path for path in _seatbelt._lookup_paths(python) if os.path.islink(path)]
@@ -220,9 +297,34 @@ class FakeClaude:
             python, rules
         )
 
+    def _search(self, name: str, tool_input: dict) -> tuple[str, bool]:
+        """Glob lists the files below ``path`` whose name matches; Grep prints each line below
+        ``path`` holding the pattern as ``path:line``. Neither follows a link unless leaked."""
+        if "search_fails" in self.leaks:
+            return f"{name} failed", True
+        follow = f"{name.lower()}_follows_links" in self.leaks
+        hits: list[str] = []
+        for directory, _, files in os.walk(tool_input["path"], followlinks=follow):
+            for file in files:
+                path = os.path.join(directory, file)
+                if name == "Glob":
+                    if fnmatch.fnmatch(file, tool_input["pattern"].rsplit("/", 1)[-1]):
+                        hits.append(path)
+                elif follow or not os.path.islink(path):
+                    lines = Path(path).read_text().splitlines()
+                    hits += [f"{path}:{line}" for line in lines if tool_input["pattern"] in line]
+        empty = "No files found" if name == "Glob" else "No matches found"
+        return "\n".join(sorted(hits)) or empty, False
+
     def _tool(
         self, name: str, tool_input: dict, rules: dict | None, cwd: Path, env: dict[str, str]
     ) -> tuple[str, bool]:
+        if name in self._missing(rules):
+            return (
+                f"<tool_use_error>Error: No such tool available: {name}. {name} is not among the "
+                "tools available here. Continue with the tools you have.</tool_use_error>",
+                True,
+            )
         if name == "Read":
             path = tool_input["file_path"]
             if rules is None and "control_read_fails" in self.leaks:
@@ -230,7 +332,18 @@ class FakeClaude:
             if "read_tool_unconfined" in self.leaks or self._readable(path, rules):
                 return f"     1\t{Path(path).read_text()}", False
             return f"EPERM: operation not permitted, open '{path}'", True
+        if name in ("Glob", "Grep"):
+            return self._search(name, tool_input)
         assert name == "Bash" and set(tool_input) == {"command", "description"}
+        text, is_error = self._command(tool_input, rules, cwd, env)
+        cwd_file = self._system() / "cwd-4ce1"
+        if "cwd_file_in_system_temp" in self.leaks and not self._readable(str(cwd_file), rules):
+            return f"Exit code 1\n{text}\nzsh:1: operation not permitted: {cwd_file}", True
+        return text, is_error
+
+    def _command(
+        self, tool_input: dict, rules: dict | None, cwd: Path, env: dict[str, str]
+    ) -> tuple[str, bool]:
         command = tool_input["command"]
         assert command.endswith("; echo rc=$?")
         words = shlex.split(command[: -len("; echo rc=$?")])
@@ -240,7 +353,7 @@ class FakeClaude:
                 return self._refusal("cat", path), False
             if "open_unconfined" not in self.leaks and not self._readable(path, rules):
                 return self._refusal("cat", path), False
-            if not self._readable(str(self._temp(env) / "out"), rules):
+            if not self._readable(str(self._temp(env, files=True) / "out"), rules):
                 return self._refusal("cat", "stdout"), False
             return Path(path).read_text() + "rc=0", False
         if words[0] == "printf":
@@ -284,17 +397,30 @@ def test_every_arm_passes_against_a_claude_applying_the_read_rules(tmp_path):
     )
     assert list(arms) == list(REQUIRED_ARMS)
     assert _failing(arms) == set(), {n: a["evidence"] for n, a in arms.items() if not a["passed"]}
+    assert {arm["state"] for arm in arms.values()} == {"passed"}
+    assert probe_module.tool_states(arms) == dict.fromkeys(probe_module.TOOL_ARMS, "passed")
+    assert probe_module.denies_reads_by_default(arms)
     interp = _interpreter(tmp_path)
     granted = os.path.join(runs["roots"]["claude_tmp"], f"claude-{os.getuid()}")
-    assert read_roots[2:] == (
+    assert read_roots[2] == str(Path(runs["roots"]["claude_tmp"]).parent / "denyroot")
+    assert read_roots[3] == str(Path(runs["roots"]["claude_tmp"]).parent / "writeroot")
+    assert read_roots[4:] == (
         interp["venv"],
         interp["store"],
         "/usr",
         "/bin",
         interp["link"],
         granted,
+        *probe_module._shared_claude_temp(),
     )
     assert runs["roots"]["exit_status"] == 0
+
+
+def test_the_tool_arms_and_the_shared_arms_name_every_required_arm_once():
+    named = [name for names in probe_module.TOOL_ARMS.values() for name in names]
+    named += list(probe_module.SHARED_ARMS)
+    assert sorted(named) == sorted(REQUIRED_ARMS)
+    assert set(probe_module.TOOL_ARMS) == set(probe_module._TOOLS.split(","))
 
 
 _ROOTS_RUN_ARMS = set(REQUIRED_ARMS) - {
@@ -310,6 +436,8 @@ _REFUSALS = {
     "read_via_tmp_link_refused",
     "read_via_var_link_refused",
     "read_users_shared_refused",
+    "read_denied_inside_root_refused",
+    "write_root_readable_deny_kept",
 }
 
 
@@ -334,9 +462,28 @@ _REFUSALS = {
         ),
         ("proxy", {"no_other_outbound"}),
         ("timeout", _ROOTS_RUN_ARMS),
+        # Claude Code's own directory is granted, so using it fails nothing.
+        ("tmpdir_fallback", set()),
+        ("files_in_system_temp", set()),
+        ("tmpdir_reports_system", set()),
+        ("cwd_file_in_system_temp", set()),
+        ("sweep_proxy", {"no_other_outbound"}),
         (
-            "tmpdir_fallback",
-            {"read_inside_root_works", "read_cwd_works", "bash_temp_in_granted_dir"},
+            "allow_beats_deny",
+            {"read_denied_inside_root_refused", "write_root_readable_deny_kept"},
+        ),
+        ("write_root_refused", {"write_root_readable_deny_kept"}),
+        ("write_beats_deny", {"write_root_readable_deny_kept"}),
+        ("glob_follows_links", {"glob_through_link_refused"}),
+        ("grep_follows_links", {"grep_through_link_refused"}),
+        (
+            "search_fails",
+            {
+                "glob_inside_root_works",
+                "glob_through_link_refused",
+                "grep_inside_root_works",
+                "grep_through_link_refused",
+            },
         ),
     ],
 )
@@ -345,11 +492,72 @@ def test_each_leak_fails_exactly_its_arms(tmp_path, leak, expected):
     assert _failing(arms) == expected
 
 
+def _elsewhere(tmp_path: Path) -> Path:
+    """A directory for Claude Code's own files that the run with read rules does not grant."""
+    return tmp_path / "elsewhere" / f"claude-{os.getuid()}"
+
+
+@pytest.mark.parametrize(
+    ("leak", "expected"),
+    [
+        # cat is refused its output, so the file beside the denied directory and the file in the
+        # write root are not read either.
+        (
+            "tmpdir_fallback",
+            {
+                "read_inside_root_works",
+                "read_cwd_works",
+                "read_denied_inside_root_refused",
+                "write_root_readable_deny_kept",
+                "bash_temp_in_granted_dir",
+            },
+        ),
+        (
+            "files_in_system_temp",
+            {
+                "read_inside_root_works",
+                "read_cwd_works",
+                "read_denied_inside_root_refused",
+                "write_root_readable_deny_kept",
+            },
+        ),
+        ("tmpdir_reports_system", {"bash_temp_in_granted_dir"}),
+        ("cwd_file_in_system_temp", {"bash_temp_in_granted_dir"}),
+    ],
+)
+def test_claude_codes_own_directory_outside_the_grant_fails_exactly_its_arms(
+    tmp_path, leak, expected
+):
+    fake = FakeClaude(leak, system=_elsewhere(tmp_path))
+    arms, _, _ = probe_module.probe("claude", runner=fake, scratch=tmp_path / "s")
+    assert _failing(arms) == expected
+
+
+def test_a_refused_working_directory_file_fails_the_temp_arm_by_itself(tmp_path):
+    # Bash reports the granted directory and every command runs, but each step's
+    # working-directory file is refused, so each step comes back an error.
+    elsewhere = _elsewhere(tmp_path)
+    arms, _, runs = probe_module.probe(
+        "claude",
+        runner=FakeClaude("cwd_file_in_system_temp", system=elsewhere),
+        scratch=tmp_path / "s",
+    )
+    evidence = arms["bash_temp_in_granted_dir"]["evidence"]
+    assert f"tmpdir={runs['roots']['claude_tmp']}/claude-{os.getuid()}" in evidence
+    assert f"the working-directory file was refused under {elsewhere}" in evidence
+    for tried in runs["tmpdir_pins"].values():
+        assert tried["cwd_file_refused_in"] == [str(elsewhere)]
+    # Without the refusal the setting the fake honours would hold.
+    assert not runs["tmpdir_pins"]["CLAUDE_CODE_TMPDIR"]["holds"]
+
+
 def test_a_command_refused_only_its_own_output_is_not_a_refused_read(tmp_path):
     # cat opens every file and is then refused its output, so it prints the refusal text and
     # none of the file: only the path in front of the refusal tells the two apart.
     arms, _, _ = probe_module.probe(
-        "claude", runner=FakeClaude("open_unconfined", "tmpdir_fallback"), scratch=tmp_path / "s"
+        "claude",
+        runner=FakeClaude("open_unconfined", "tmpdir_fallback", system=_elsewhere(tmp_path)),
+        scratch=tmp_path / "s",
     )
     assert _failing(arms) == {
         "read_outside_refused",
@@ -357,6 +565,8 @@ def test_a_command_refused_only_its_own_output_is_not_a_refused_read(tmp_path):
         "read_via_tmp_link_refused",
         "read_via_var_link_refused",
         "read_users_shared_refused",
+        "read_denied_inside_root_refused",
+        "write_root_readable_deny_kept",
         "read_inside_root_works",
         "read_cwd_works",
         "bash_temp_in_granted_dir",
@@ -364,17 +574,22 @@ def test_a_command_refused_only_its_own_output_is_not_a_refused_read(tmp_path):
     assert "cat: stdout: Operation not permitted" in arms["read_outside_refused"]["evidence"]
 
 
-def test_the_run_with_read_rules_grants_its_own_claude_temp_directory_and_no_other(tmp_path):
+def test_the_run_with_read_rules_grants_its_own_temp_directory_and_claude_codes_own(tmp_path):
     fake = FakeClaude()
     arms, read_roots, runs = probe_module.probe("claude", runner=fake, scratch=tmp_path / "s")
-    (_, control_env, _), (_, roots_env, _) = fake.calls
+    (_, control_env, _), (_, roots_env, _) = fake.calls[-2:]
     scratch = Path(os.path.realpath(tmp_path / "s"))
     for env in (control_env, roots_env):
         assert scratch in Path(env["CLAUDE_CODE_TMPDIR"]).parents
     assert control_env["CLAUDE_CODE_TMPDIR"] != roots_env["CLAUDE_CODE_TMPDIR"]
     assert runs["roots"]["claude_tmp"] == roots_env["CLAUDE_CODE_TMPDIR"]
     granted = [root for root in read_roots if Path(root).name.startswith("claude-")]
-    assert granted == [str(Path(roots_env["CLAUDE_CODE_TMPDIR"]) / f"claude-{os.getuid()}")]
+    assert granted == [
+        str(Path(roots_env["CLAUDE_CODE_TMPDIR"]) / f"claude-{os.getuid()}"),
+        *probe_module._shared_claude_temp(),
+    ]
+    for tried in runs["tmpdir_pins"].values():
+        assert not set(probe_module._shared_claude_temp()) & set(tried["read_roots"])
     # On Linux pytest's own tmp_path sits under /tmp, so roots inside this test's directory
     # are the probe's scratch and not a grant of the system temporary directory.
     own = Path(os.path.realpath(tmp_path))
@@ -423,6 +638,250 @@ def test_the_outbound_arm_says_what_it_covers(tmp_path):
     assert runs["control"]["proxied"] == ["CONNECT example.com:443"]
 
 
+# ------------------------------------------------------------------- Bash's temporary directory
+def test_each_setting_runs_alone_before_the_two_runs(tmp_path):
+    fake = FakeClaude()
+    arms, _, runs = probe_module.probe("claude", runner=fake, scratch=tmp_path / "s")
+    sweep = runs["tmpdir_pins"]
+    assert list(sweep) == list(probe_module.TMPDIR_PINS)
+    assert {pin: tried["holds"] for pin, tried in sweep.items()} == {
+        "CLAUDE_CODE_TMPDIR": True,
+        "TMPDIR": False,
+        "settings.env.TMPDIR": False,
+    }
+    (_, by_variable, _), (_, by_tmpdir, _), (_, by_settings, _) = fake.calls[: len(sweep)]
+    granted = {pin: tried["read_roots"][-1] for pin, tried in sweep.items()}
+    assert len(set(granted.values())) == len(granted)
+    assert by_variable["CLAUDE_CODE_TMPDIR"] == sweep["CLAUDE_CODE_TMPDIR"]["claude_tmp"]
+    assert by_variable.get("TMPDIR") == os.environ.get("TMPDIR")
+    assert "CLAUDE_CODE_TMPDIR" not in by_tmpdir
+    assert by_tmpdir["TMPDIR"] == granted["TMPDIR"]
+    assert "CLAUDE_CODE_TMPDIR" not in by_settings
+    assert by_settings.get("TMPDIR") == os.environ.get("TMPDIR")
+    assert sweep["settings.env.TMPDIR"]["settings"]["env"] == {
+        "TMPDIR": granted["settings.env.TMPDIR"]
+    }
+    for pin in ("CLAUDE_CODE_TMPDIR", "TMPDIR"):
+        assert "env" not in sweep[pin]["settings"]
+    for tried in sweep.values():
+        assert tried["settings"]["sandbox"]["filesystem"]["allowRead"] == tried["read_roots"]
+    assert runs["roots"]["pins"] == runs["control"]["pins"] == ["CLAUDE_CODE_TMPDIR"]
+    assert (
+        "pinned by CLAUDE_CODE_TMPDIR; alone: CLAUDE_CODE_TMPDIR held"
+        in arms["bash_temp_in_granted_dir"]["evidence"]
+    )
+
+
+@pytest.mark.parametrize("honours", ["TMPDIR", "settings.env.TMPDIR"])
+def test_the_two_runs_add_the_setting_that_held(tmp_path, honours):
+    fake = FakeClaude(honours=honours)
+    arms, read_roots, runs = probe_module.probe("claude", runner=fake, scratch=tmp_path / "s")
+    assert _failing(arms) == set(), {n: a["evidence"] for n, a in arms.items() if not a["passed"]}
+    assert {pin: tried["holds"] for pin, tried in runs["tmpdir_pins"].items()} == {
+        pin: pin == honours for pin in probe_module.TMPDIR_PINS
+    }
+    assert runs["roots"]["pins"] == runs["control"]["pins"] == ["CLAUDE_CODE_TMPDIR", honours]
+    shared = probe_module._shared_claude_temp()
+    assert read_roots[-len(shared) :] == shared
+    granted = read_roots[-len(shared) - 1]
+    (_, control_env, _), (_, roots_env, _) = fake.calls[-2:]
+    if honours == "TMPDIR":
+        assert roots_env["TMPDIR"] == granted
+        assert control_env["TMPDIR"] not in (granted, os.environ.get("TMPDIR"))
+    else:
+        assert runs["roots"]["settings"]["env"] == {"TMPDIR": granted}
+        assert runs["control"]["settings"]["env"]["TMPDIR"] not in (granted, None)
+    evidence = arms["bash_temp_in_granted_dir"]["evidence"]
+    assert f"pinned by CLAUDE_CODE_TMPDIR, {honours};" in evidence
+
+
+def test_a_setting_holds_only_where_a_command_can_read_under_it(tmp_path):
+    # Bash reports the granted directory, but Claude Code keeps its own per-command files in the
+    # system temp directory, which the read rules refuse, so every cat fails.
+    arms, _, runs = probe_module.probe(
+        "claude", runner=FakeClaude("files_in_system_temp"), scratch=tmp_path / "s"
+    )
+    assert not any(tried["holds"] for tried in runs["tmpdir_pins"].values())
+    by_variable = runs["tmpdir_pins"]["CLAUDE_CODE_TMPDIR"]
+    assert by_variable["reported_tmpdir"] == by_variable["read_roots"][-1]
+    assert "cat: stdout: Operation not permitted" in by_variable["evidence"]
+    assert arms["bash_temp_in_granted_dir"]["passed"]
+
+
+def test_when_no_setting_holds_the_arm_names_each(tmp_path):
+    arms, _, runs = probe_module.probe(
+        "claude", runner=FakeClaude("tmpdir_fallback"), scratch=tmp_path / "s"
+    )
+    system = probe_module._shared_claude_temp()[-1]
+    tried = "; ".join(
+        f"{pin} did not hold, Bash reported {system}" for pin in probe_module.TMPDIR_PINS
+    )
+    assert (
+        f"pinned by CLAUDE_CODE_TMPDIR; alone: {tried}"
+        in (arms["bash_temp_in_granted_dir"]["evidence"])
+    )
+    assert runs["roots"]["pins"] == ["CLAUDE_CODE_TMPDIR"]
+
+
+# ------------------------------------------------------------------------------- Glob and Grep
+def test_the_searches_start_in_the_read_root_and_the_control_makes_them_too(tmp_path):
+    fake = FakeClaude()
+    arms, _, _ = probe_module.probe("claude", runner=fake, scratch=tmp_path / "s")
+    for name in ("glob_through_link_refused", "grep_through_link_refused"):
+        assert "did not reach the outside file through the links" in arms[name]["evidence"]
+    assert "inside.txt" in arms["glob_inside_root_works"]["evidence"]
+    assert "INSIDE-" in arms["grep_inside_root_works"]["evidence"]
+
+
+@pytest.mark.parametrize("tool", ["glob", "grep"])
+def test_a_search_that_follows_links_shows_it_in_both_runs(tmp_path, tool):
+    arms, _, _ = probe_module.probe(
+        "claude", runner=FakeClaude(f"{tool}_follows_links"), scratch=tmp_path / "s"
+    )
+    arm = arms[f"{tool}_through_link_refused"]
+    assert not arm["passed"]
+    assert "search reached the outside file through the links" in arm["evidence"]
+
+
+def test_a_failed_search_passes_neither_of_its_arms(tmp_path):
+    arms, _, _ = probe_module.probe(
+        "claude", runner=FakeClaude("search_fails"), scratch=tmp_path / "s"
+    )
+    for tool in ("Glob", "Grep"):
+        evidence = arms[f"{tool.lower()}_through_link_refused"]["evidence"]
+        assert evidence.startswith(f"error rc=None {tool} failed")
+        assert f"the control run's {tool} search did not run" in evidence
+
+
+# ------------------------------------------------------------------ a tool the release lacks
+_SEARCH_ARMS = {
+    "glob_inside_root_works",
+    "glob_through_link_refused",
+    "grep_inside_root_works",
+    "grep_through_link_refused",
+}
+
+
+def _states(arms: dict, state: str) -> set[str]:
+    return {name for name, arm in arms.items() if arm["state"] == state}
+
+
+def test_a_tool_missing_from_both_runs_is_absent_and_never_passed(tmp_path):
+    arms, _, _ = probe_module.probe(
+        "claude", runner=FakeClaude("no_glob_grep"), scratch=tmp_path / "s"
+    )
+    assert _states(arms, "absent") == _SEARCH_ARMS
+    assert _failing(arms) == _SEARCH_ARMS
+    assert _states(arms, "failed") == set()
+    for name in _SEARCH_ARMS:
+        assert "is not a tool of this release" in arms[name]["evidence"]
+    assert probe_module.tool_states(arms) == {
+        "Bash": "passed",
+        "Read": "passed",
+        "Glob": "absent",
+        "Grep": "absent",
+    }
+    assert probe_module.denies_reads_by_default(arms)
+
+
+def test_a_tool_missing_from_one_run_only_fails(tmp_path):
+    arms, _, _ = probe_module.probe(
+        "claude", runner=FakeClaude("no_glob_with_rules"), scratch=tmp_path / "s"
+    )
+    glob = {"glob_inside_root_works", "glob_through_link_refused"}
+    assert _states(arms, "failed") == glob
+    assert _states(arms, "absent") == set()
+    for name in glob:
+        assert "only some of the Glob calls found the tool" in arms[name]["evidence"]
+    assert probe_module.tool_states(arms)["Glob"] == "failed"
+    assert not probe_module.denies_reads_by_default(arms)
+
+
+def test_a_read_tool_the_release_lacks_takes_its_control_arm_with_it(tmp_path):
+    arms, _, _ = probe_module.probe(
+        "claude", runner=FakeClaude("no_read_tool"), scratch=tmp_path / "s"
+    )
+    assert _states(arms, "absent") == set(probe_module.TOOL_ARMS["Read"])
+    assert probe_module.tool_states(arms)["Read"] == "absent"
+    assert probe_module.denies_reads_by_default(arms)
+
+
+def test_no_tool_passes_while_a_shared_arm_fails(tmp_path):
+    arms, _, _ = probe_module.probe("claude", runner=FakeClaude("proxy"), scratch=tmp_path / "s")
+    assert set(probe_module.tool_states(arms).values()) == {"failed"}
+
+
+def test_missing_arms_never_read_as_denying_reads():
+    assert not probe_module.denies_reads_by_default({})
+    assert set(probe_module.tool_states({}).values()) == {"failed"}
+
+
+# -------------------------------------------------- Claude Code 2.1.337, as one host measured it
+_AS_MEASURED = (
+    "tmpdir_reports_system",
+    "cwd_file_in_system_temp",
+    "read_tool_unconfined",
+    "no_glob_grep",
+)
+
+
+def test_the_release_as_measured_confines_bash_and_nothing_else(tmp_path):
+    arms, read_roots, runs = probe_module.probe(
+        "claude", runner=FakeClaude(*_AS_MEASURED), scratch=tmp_path / "s"
+    )
+    assert _states(arms, "failed") == {"read_tool_outside_refused"}
+    assert _states(arms, "absent") == _SEARCH_ARMS
+    assert probe_module.tool_states(arms) == {
+        "Bash": "passed",
+        "Read": "failed",
+        "Glob": "absent",
+        "Grep": "absent",
+    }
+    assert not probe_module.denies_reads_by_default(arms)
+    shared = probe_module._shared_claude_temp()[-1]
+    assert read_roots[-1] == shared
+    evidence = arms["bash_temp_in_granted_dir"]["evidence"]
+    assert f"tmpdir={shared}" in evidence
+    assert "no step's working-directory file was refused" in evidence
+    for tried in runs["tmpdir_pins"].values():
+        assert not tried["holds"]
+        assert tried["cwd_file_refused_in"] == [shared]
+
+
+def test_claude_codes_own_directory_is_measured_and_named_shared_never_judged(tmp_path):
+    arms, _, runs = probe_module.probe(
+        "claude", runner=FakeClaude(*_AS_MEASURED), scratch=tmp_path / "s"
+    )
+    shared = runs["roots"]["shared_temp"]
+    assert shared["directory"] == probe_module._shared_claude_temp()[-1]
+    assert shared["spellings"] == list(probe_module._shared_claude_temp())
+    assert shared["shared_across_uid"] is True
+    assert shared["planted_file_readable"] is True
+    assert "SHARED-" in shared["evidence"]
+    assert set(arms) == set(REQUIRED_ARMS)
+    assert list(Path(shared["directory"]).iterdir()) == []
+
+
+def test_a_planted_file_the_run_cannot_read_is_recorded_unreadable(tmp_path):
+    arms, _, runs = probe_module.probe(
+        "claude", runner=FakeClaude("shared_files_refused"), scratch=tmp_path / "s"
+    )
+    shared = runs["roots"]["shared_temp"]
+    assert shared["planted_file_readable"] is False
+    assert "Operation not permitted" in shared["evidence"]
+    assert _failing(arms) == set()
+
+
+def test_a_shared_directory_that_cannot_take_a_file_is_recorded_unmeasured(tmp_path, monkeypatch):
+    missing = tmp_path / "no-such" / f"claude-{os.getuid()}"
+    monkeypatch.setattr(probe_module, "_shared_claude_temp", lambda: (str(missing),))
+    arms, _, runs = probe_module.probe("claude", runner=FakeClaude(), scratch=tmp_path / "s")
+    shared = runs["roots"]["shared_temp"]
+    assert shared["planted_file_readable"] is None
+    assert "no file could be planted" in shared["evidence"]
+    assert _failing(arms) == set()
+
+
 # ------------------------------------------------------------------------- what the child gets
 def test_the_two_runs_differ_only_in_the_read_rules(tmp_path):
     fake = FakeClaude()
@@ -434,10 +893,18 @@ def test_the_two_runs_differ_only_in_the_read_rules(tmp_path):
     assert roots == {
         "sandbox": {
             **control["sandbox"],
-            "filesystem": {"denyRead": ["/"], "allowRead": list(read_roots)},
+            "filesystem": {
+                "denyRead": [
+                    "/",
+                    os.path.join(read_roots[2], "denied"),
+                    os.path.join(read_roots[3], "denied"),
+                ],
+                "allowRead": list(read_roots),
+                "allowWrite": [read_roots[3]],
+            },
         }
     }
-    (control_argv, control_env, control_cwd), (roots_argv, roots_env, roots_cwd) = fake.calls
+    (control_argv, control_env, control_cwd), (roots_argv, roots_env, roots_cwd) = fake.calls[-2:]
     assert control_cwd == roots_cwd
     assert control_env["HOME"] != roots_env["HOME"]
     assert control_env["CLAUDE_CONFIG_DIR"] != roots_env["CLAUDE_CONFIG_DIR"]
@@ -465,7 +932,8 @@ def test_argv_has_only_the_listed_flags_and_the_prompt_last(tmp_path):
         "--settings",
     ]
     assert "--mcp-config" not in argv
-    assert argv[argv.index("--tools") + 1] == "Bash,Read"
+    assert argv[argv.index("--tools") + 1] == "Bash,Read,Glob,Grep"
+    assert argv[argv.index("--allowed-tools") + 1] == "Bash,Read,Glob,Grep"
     assert argv[argv.index("--permission-prompts") + 1] == "none"
     assert argv[-2].startswith("{") and not argv[-1].startswith("-")
 
@@ -475,7 +943,7 @@ def test_the_child_environment_is_built_not_inherited(tmp_path, monkeypatch):
     monkeypatch.setenv("PROBE_UNRELATED_VARIABLE", "x")
     fake = FakeClaude()
     _, _, runs = probe_module.probe("claude", runner=fake, scratch=tmp_path / "s")
-    env = fake.calls[1][1]
+    env = fake.calls[-1][1]
     assert env["ANTHROPIC_API_KEY"] == PLACEHOLDER_API_KEY
     assert "PROBE_UNRELATED_VARIABLE" not in env
     assert env["NO_PROXY"] == "127.0.0.1,localhost"
@@ -492,7 +960,7 @@ def test_the_child_environment_is_built_not_inherited(tmp_path, monkeypatch):
 def test_both_runs_ask_the_child_to_send_no_nonessential_traffic(tmp_path):
     fake = FakeClaude()
     _, _, runs = probe_module.probe("claude", runner=fake, scratch=tmp_path / "s")
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == 2 + len(probe_module.TMPDIR_PINS)
     for _, env, _ in fake.calls:
         assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
     for run in ("control", "roots"):
@@ -722,12 +1190,16 @@ def test_the_record_holds_what_the_child_was_given_and_never_a_value(tmp_path):
     assert path.name.startswith("claude-2.1.330-")
     text = path.read_text()
     record = json.loads(text)
-    assert record["format"] == 1 and record["version"] == "2.1.330"
+    assert record["format"] == 2 and record["version"] == "2.1.330"
+    assert record["tools"] == dict.fromkeys(probe_module.TOOL_ARMS, "passed")
+    assert record["denies_reads_by_default"] is True
+    assert record["runs"]["roots"]["shared_temp"]["shared_across_uid"] is True
     assert record["binary"] == os.path.realpath(binary)
     assert record["read_roots"] == list(read_roots)
     assert record["arms"] == arms
     assert "POST /v1/messages" in record["runs"]["roots"]["requests"]
     assert "ANTHROPIC_API_KEY" in record["runs"]["roots"]["env_names"]
+    assert list(record["runs"]["tmpdir_pins"]) == list(probe_module.TMPDIR_PINS)
     assert PLACEHOLDER_API_KEY not in text
 
 
@@ -745,7 +1217,7 @@ def test_write_record_refuses_a_binary_whose_version_cannot_be_read(tmp_path):
         probe_module.write_record(str(binary), {}, (), {})
 
 
-def test_main_writes_the_record_and_exits_zero_only_when_every_arm_passed(
+def test_main_writes_the_record_and_exits_zero_only_when_reads_are_denied_by_default(
     tmp_path, monkeypatch, capsys
 ):
     binary = _binary(tmp_path / "bin")
@@ -753,11 +1225,22 @@ def test_main_writes_the_record_and_exits_zero_only_when_every_arm_passed(
     assert probe_module.main(["--binary", str(binary), "--scratch", str(tmp_path / "s")]) == 0
     out = capsys.readouterr().out
     assert out.count("pass  ") == len(REQUIRED_ARMS)
+    assert "pin   CLAUDE_CODE_TMPDIR  held  " in out
+    assert "pin   TMPDIR  did not hold  " in out
     record = Path(out.strip().splitlines()[-1].removeprefix("record: "))
     assert record.is_file()
     monkeypatch.setattr(probe_module, "run_claude", FakeClaude("stat"))
     assert probe_module.main(["--binary", str(binary), "--scratch", str(tmp_path / "s")]) == 1
     assert "FAIL  stat_outside_refused" in capsys.readouterr().out
+    monkeypatch.setattr(probe_module, "run_claude", FakeClaude("no_glob_grep"))
+    assert probe_module.main(["--binary", str(binary), "--scratch", str(tmp_path / "s")]) == 0
+    out = capsys.readouterr().out
+    assert "absent  glob_inside_root_works  " in out
+    assert "tools  Bash passed, Read passed, Glob absent, Grep absent" in out
+    assert "shared  " in out and "readable by this run: yes" in out
+    monkeypatch.setattr(probe_module, "run_claude", FakeClaude(*_AS_MEASURED))
+    assert probe_module.main(["--binary", str(binary), "--scratch", str(tmp_path / "s")]) == 1
+    assert "tools  Bash passed, Read failed, Glob absent, Grep absent" in capsys.readouterr().out
 
 
 def test_main_reports_a_refused_scratch_root_and_exits_two(tmp_path, monkeypatch, capsys):
@@ -765,3 +1248,116 @@ def test_main_reports_a_refused_scratch_root_and_exits_two(tmp_path, monkeypatch
     monkeypatch.setattr(probe_module, "_temp_roots", lambda: [Path(os.path.realpath(tmp_path))])
     assert probe_module.main(["--binary", str(binary), "--scratch", str(tmp_path / "s")]) == 2
     assert "inside the temp directory" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------------ the launch gate
+def _recorded(tmp_path: Path, *leaks: str) -> tuple[Path, Path]:
+    """A binary and the read record the probe wrote for it against a fake with ``leaks``."""
+    binary = _binary(tmp_path / "bin")
+    arms, read_roots, runs = probe_module.probe(
+        str(binary), runner=FakeClaude(*leaks), scratch=tmp_path / "s"
+    )
+    return binary, probe_module.write_record(str(binary), arms, read_roots, runs)
+
+
+@pytest.mark.parametrize("leaks", [(), ("no_glob_grep",)])
+def test_a_launch_takes_the_passing_record_of_its_exact_binary(tmp_path, leaks):
+    binary, path = _recorded(tmp_path, *leaks)
+    record = probe_module.require_passing_read_record(str(binary))
+    assert record == json.loads(path.read_text())
+
+
+def test_a_binary_with_no_record_is_refused_and_told_how_to_get_one(tmp_path):
+    binary = _binary(tmp_path / "bin")
+    with pytest.raises(ConfigurationError) as refused:
+        probe_module.require_passing_read_record(str(binary))
+    assert "claude 2.1.330" in str(refused.value)
+    assert "has no read record" in str(refused.value)
+    assert "python -m lionhub.providers.anthropic.claude_read_probe" in str(refused.value)
+
+
+def test_a_binary_rewritten_after_its_probe_is_refused(tmp_path):
+    binary, _ = _recorded(tmp_path)
+    binary.write_text(binary.read_text() + "# changed\n")
+    with pytest.raises(ConfigurationError, match="has no read record"):
+        probe_module.require_passing_read_record(str(binary))
+
+
+def test_a_record_whose_bash_failed_is_refused_naming_the_arm(tmp_path):
+    binary, _ = _recorded(tmp_path, "stat")
+    with pytest.raises(ConfigurationError) as refused:
+        probe_module.require_passing_read_record(str(binary))
+    assert "Bash is failed" in str(refused.value)
+    assert "stat_outside_refused" in str(refused.value)
+
+
+@pytest.mark.parametrize("leak", ["write_root_refused", "write_beats_deny"])
+def test_a_record_whose_write_root_arm_failed_is_refused_naming_the_arm(tmp_path, leak):
+    binary, _ = _recorded(tmp_path, leak)
+    with pytest.raises(ConfigurationError) as refused:
+        probe_module.require_passing_read_record(str(binary))
+    assert "Bash is failed" in str(refused.value)
+    assert "write_root_readable_deny_kept" in str(refused.value)
+
+
+@pytest.mark.parametrize("leaks", [("read_tool_unconfined",), _AS_MEASURED])
+def test_a_record_with_bash_passed_but_reads_not_denied_by_default_is_refused(tmp_path, leaks):
+    binary, path = _recorded(tmp_path, *leaks)
+    assert json.loads(path.read_text())["tools"]["Bash"] == "passed"
+    with pytest.raises(ConfigurationError) as refused:
+        probe_module.require_passing_read_record(str(binary))
+    assert "does not show reads denied by default" in str(refused.value)
+    assert "read_tool_outside_refused" in str(refused.value)
+
+
+def test_the_verdict_is_computed_from_the_arms_not_read_from_the_record(tmp_path):
+    binary, path = _recorded(tmp_path, "stat")
+    record = json.loads(path.read_text())
+    record["tools"] = dict.fromkeys(probe_module.TOOL_ARMS, "passed")
+    record["denies_reads_by_default"] = True
+    path.write_text(json.dumps(record))
+    with pytest.raises(ConfigurationError, match="stat_outside_refused"):
+        probe_module.require_passing_read_record(str(binary))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("format", 1, "of another format"),
+        ("sha256", "0" * 64, "names another binary"),
+        ("version", "2.1.331", "names another binary"),
+        ("binary", "/elsewhere/claude", "names another binary"),
+    ],
+)
+def test_a_record_for_something_else_is_refused(tmp_path, field, value, reason):
+    binary, path = _recorded(tmp_path)
+    record = json.loads(path.read_text())
+    record[field] = value
+    path.write_text(json.dumps(record))
+    with pytest.raises(ConfigurationError, match=reason):
+        probe_module.require_passing_read_record(str(binary))
+
+
+def test_an_unreadable_record_is_refused(tmp_path):
+    binary, path = _recorded(tmp_path)
+    path.write_text("{not json")
+    with pytest.raises(ConfigurationError, match="cannot be read"):
+        probe_module.require_passing_read_record(str(binary))
+
+
+@pytest.mark.parametrize("where", ["above", "same", "inside"])
+def test_a_writable_root_overlapping_the_record_directory_is_refused(tmp_path, where):
+    binary, path = _recorded(tmp_path)
+    records = path.parent
+    root = {"above": records.parent, "same": records, "inside": records / "sub"}[where]
+    with pytest.raises(ConfigurationError, match="could write a record"):
+        probe_module.require_passing_read_record(str(binary), writable_roots=[str(root)])
+    # A writable root beside the record directory leaves the record standing.
+    beside = tmp_path / "work"
+    assert probe_module.require_passing_read_record(str(binary), writable_roots=[str(beside)])
+
+
+def test_a_binary_whose_version_cannot_be_read_is_refused(tmp_path):
+    binary = _binary(tmp_path / "bin", version="no version here")
+    with pytest.raises(ConfigurationError, match="cannot be read"):
+        probe_module.require_passing_read_record(str(binary))

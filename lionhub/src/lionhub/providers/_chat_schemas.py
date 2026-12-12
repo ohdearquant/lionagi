@@ -3,97 +3,64 @@
 
 from __future__ import annotations
 
+from importlib import resources
 from typing import Any, Literal, Union
 
+import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from lionagi.ln.types import Enum
 
-CHAT_MODELS = (
-    "gpt-5",
-    "gpt-5-mini",
-    "gpt-5-nano",
-    "gpt-5-2025-08-07",
-    "gpt-5-mini-2025-08-07",
-    "gpt-5-nano-2025-08-07",
-    "gpt-5-chat-latest",
-    "gpt-4.1",
-    "gpt-4.1-mini",
-    "gpt-4.1-nano",
-    "gpt-4.1-2025-04-14",
-    "gpt-4.1-mini-2025-04-14",
-    "gpt-4.1-nano-2025-04-14",
-    "o4-mini",
-    "o4-mini-2025-04-16",
-    "o3",
-    "o3-2025-04-16",
-    "o3-mini",
-    "o3-mini-2025-01-31",
-    "o1",
-    "o1-2024-12-17",
-    "o1-preview",
-    "o1-preview-2024-09-12",
-    "o1-mini",
-    "o1-mini-2024-09-12",
-    "gpt-4o",
-    "gpt-4o-2024-11-20",
-    "gpt-4o-2024-08-06",
-    "gpt-4o-2024-05-13",
-    "gpt-4o-audio-preview",
-    "gpt-4o-audio-preview-2024-10-01",
-    "gpt-4o-audio-preview-2024-12-17",
-    "gpt-4o-audio-preview-2025-06-03",
-    "gpt-4o-mini-audio-preview",
-    "gpt-4o-mini-audio-preview-2024-12-17",
-    "gpt-4o-search-preview",
-    "gpt-4o-mini-search-preview",
-    "gpt-4o-search-preview-2025-03-11",
-    "gpt-4o-mini-search-preview-2025-03-11",
-    "chatgpt-4o-latest",
-    "codex-mini-latest",
-    "gpt-4o-mini",
-    "gpt-4o-mini-2024-07-18",
-    "gpt-4-turbo",
-    "gpt-4-turbo-2024-04-09",
-    "gpt-4-0125-preview",
-    "gpt-4-turbo-preview",
-    "gpt-4-1106-preview",
-    "gpt-4-vision-preview",
-    "gpt-4",
-    "gpt-4-0314",
-    "gpt-4-0613",
-    "gpt-4-32k",
-    "gpt-4-32k-0314",
-    "gpt-4-32k-0613",
-    "gpt-3.5-turbo",
-    "gpt-3.5-turbo-16k",
-    "gpt-3.5-turbo-0301",
-    "gpt-3.5-turbo-0613",
-    "gpt-3.5-turbo-1106",
-    "gpt-3.5-turbo-0125",
-    "gpt-3.5-turbo-16k-0613",
-    "o1-pro",
-    "o1-pro-2025-03-19",
-    "o3-pro",
-    "o3-pro-2025-06-10",
-)
+# The OpenAI models lionagi knows by name are data, in openai_models.yaml beside this
+# module. A model it does not list is still sent; the provider validates it.
+_MODELS_FILE = "openai_models.yaml"
+
+
+def _load_openai_models() -> dict[str, Any]:
+    where = f"lionhub/src/lionhub/providers/{_MODELS_FILE}"
+    text = resources.files(__package__).joinpath(_MODELS_FILE).read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    if not isinstance(data, dict):
+        raise ValueError(f"{where}: the top level must be a mapping")
+
+    def names(value: object, key: str) -> tuple[str, ...]:
+        if not isinstance(value, list) or not all(
+            isinstance(name, str) and name.strip() for name in value
+        ):
+            raise ValueError(f"{where}: {key} must be a list of model names")
+        return tuple(value)
+
+    audio = data.get("audio_models")
+    if not isinstance(audio, dict):
+        raise ValueError(f"{where}: audio_models must map each audio kind to model names")
+    return {
+        "chat_models": names(data.get("chat_models"), "chat_models"),
+        "reasoning_model_prefixes": names(
+            data.get("reasoning_model_prefixes"), "reasoning_model_prefixes"
+        ),
+        "embedding_models": names(data.get("embedding_models"), "embedding_models"),
+        "image_models": names(data.get("image_models"), "image_models"),
+        "moderation_models": names(data.get("moderation_models"), "moderation_models"),
+        "audio_models": {
+            kind: list(names(models, f"audio_models.{kind}")) for kind, models in audio.items()
+        },
+    }
+
+
+_OPENAI_MODELS = _load_openai_models()
+
+CHAT_MODELS: tuple[str, ...] = _OPENAI_MODELS["chat_models"]
 
 REASONING_MODELS = tuple(
-    model
-    for model in CHAT_MODELS
-    if model.startswith(("o1", "o1-", "o3", "o3-", "o4", "o4-", "gpt-5"))
+    model for model in CHAT_MODELS if model.startswith(_OPENAI_MODELS["reasoning_model_prefixes"])
 )
 
 # Embedding models
-EMBEDDING_MODELS = (
-    "text-embedding-ada-002",
-    "text-embedding-3-small",
-    "text-embedding-3-large",
-)
+EMBEDDING_MODELS: tuple[str, ...] = _OPENAI_MODELS["embedding_models"]
 
-IMAGE_MODELS = ("dall-e-2", "dall-e-3", "gpt-image-1")
+IMAGE_MODELS: tuple[str, ...] = _OPENAI_MODELS["image_models"]
 
-MODERATION_MODELS = ("text-moderation-latest", "text-moderation-stable")
+MODERATION_MODELS: tuple[str, ...] = _OPENAI_MODELS["moderation_models"]
 
 
 ChatModels = Literal[CHAT_MODELS]
@@ -138,14 +105,7 @@ def classify_openai_chat_model(
 
 
 # Audio models
-AUDIO_MODELS = {
-    "tts": ["tts-1", "tts-1-hd", "gpt-4o-mini-tts"],
-    "transcription": [
-        "whisper-1",
-        "gpt-4o-transcribe",
-        "gpt-4o-mini-transcribe",
-    ],
-}
+AUDIO_MODELS: dict[str, list[str]] = _OPENAI_MODELS["audio_models"]
 
 
 # ---------- Roles & content parts ----------

@@ -428,7 +428,7 @@ async def test_the_response_cache_key_holds_no_credential(monkeypatch):
     keys = list(cache._cache)
     assert len(keys) == 2
     assert all(secret not in str(k) and other not in str(k) for k in keys)
-    assert all("sha256:" in str(k) for k in keys)
+    assert all("hmac-sha256:" in str(k) for k in keys)
 
 
 @pytest.mark.asyncio
@@ -596,14 +596,17 @@ async def test_keyword_values_holding_different_secrets_get_separate_cache_entri
 
 def test_the_cache_key_digest_reads_secrets_inside_containers():
     import hashlib
+    import hmac
     from collections import OrderedDict
 
     from pydantic import SecretStr
 
+    from lionagi.service.connections import endpoint as endpoint_mod
     from lionagi.service.connections.endpoint import _cache_key_digest
 
     def digest_of_repr(value):
-        return "sha256:" + hashlib.sha256(repr(value).encode()).hexdigest()[:16]
+        key = endpoint_mod._CACHE_KEY_HMAC_KEY
+        return "hmac-sha256:" + hmac.new(key, repr(value).encode(), hashlib.sha256).hexdigest()[:16]
 
     for wrap in (
         lambda s: {"token": s},

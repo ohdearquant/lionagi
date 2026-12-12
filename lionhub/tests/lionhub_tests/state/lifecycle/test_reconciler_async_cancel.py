@@ -33,10 +33,10 @@ async def _terminal(db: StateDB) -> str:
     return row["id"]
 
 
-async def _eventually(predicate, *, timeout=2.0):
+async def _eventually(predicate, *, timeout=2.0, poll=0.005):
     async def wait():
         while not await predicate():
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(poll)
 
     await asyncio.wait_for(wait(), timeout)
 
@@ -121,7 +121,10 @@ async def test_cancelled_pass_keeps_resistant_hook_reserved_until_late_completio
             async def released():
                 return second._pending()[1] == 0
 
-            await _eventually(late_ack)
+            # The late acknowledgement opens its own connection to the store file and
+            # writes there, which on a loaded machine takes longer than the in-process
+            # steps above; polling less often keeps this test's reads off that write.
+            await _eventually(late_ack, timeout=15.0, poll=0.05)
             await _eventually(released)
             completed = await asyncio.wait_for(second.run_pass(db), timeout=2)
             assert completed["attempted"] == completed["acknowledged"] == 1

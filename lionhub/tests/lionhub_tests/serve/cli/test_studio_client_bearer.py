@@ -180,8 +180,6 @@ def test_doctor_reports_what_a_reachable_daemon_answered(
 
 
 _SRC = Path(studio_client.__file__).resolve().parents[3]
-#: The one Studio route a client reads without the bearer: the daemon serves it to anyone.
-_PUBLIC_HEALTH_PROBE = "lionhub/serve/cli/studio.py"
 
 
 def _calls(tree: ast.AST) -> set[str]:
@@ -200,8 +198,7 @@ def _calls(tree: ast.AST) -> set[str]:
 
 
 def test_every_studio_request_is_built_by_the_shared_factory() -> None:
-    """A module that opens a URL builds its request with studio_request, so none forgets the
-    bearer; the only exception is the probe of the daemon's public health route."""
+    """Every client uses a Studio request builder before opening its URL."""
     openers, builders = [], []
     for path in sorted(_SRC.rglob("*.py")):
         calls = _calls(ast.parse(path.read_text(encoding="utf-8")))
@@ -210,15 +207,16 @@ def test_every_studio_request_is_built_by_the_shared_factory() -> None:
             builders.append(relative)
         if "open_url" in calls:
             openers.append(relative)
-            if relative != _PUBLIC_HEALTH_PROBE:
-                assert "studio_request" in calls, f"{relative} opens a URL it did not build"
+            assert calls & {"studio_request", "studio_health_request"}, (
+                f"{relative} opens a URL it did not build"
+            )
     assert builders == ["lionhub/serve/cli/studio_client.py"]
     # Positive control: the walk reached every client this test guards.
     assert {
         "lionhub/serve/cli/schedule.py",
         "lionhub/serve/cli/machine_schedule.py",
         "lionhub/serve/cli/doctor.py",
-        _PUBLIC_HEALTH_PROBE,
+        "lionhub/serve/cli/studio.py",
     } <= set(openers)
 
 

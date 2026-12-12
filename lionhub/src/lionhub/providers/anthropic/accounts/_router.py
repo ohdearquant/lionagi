@@ -167,7 +167,10 @@ class AccountRouter:
         ):
             label = None
         record_selected_attempt(
-            attempt_id=str(attempt.attempt_id), provider="anthropic", account_label=label
+            attempt_id=str(attempt.attempt_id),
+            provider="anthropic",
+            account_label=label,
+            sent_service_tier=final_payload["service_tier"],
         )
         # The prompt-cache entries this attempt writes or reads are evidenced on its account.
         note_attempt(label)

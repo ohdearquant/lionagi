@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from lionagi.protocols.action.tool_hooks import ToolPreDecision
 from lionagi.service._api_telemetry import record_guard_refusal
 from lionagi.service.connections.endpoint import Endpoint
+from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
 from lionhub.providers.anthropic.accounts._pricing import CURRENT_REVISION
 from lionhub.providers.anthropic.messages import AnthropicMessagesEndpoint
 from lionhub.serve.cli._api_usage import APIUsageCollector
@@ -41,6 +42,16 @@ def _chars(payload):
     keys = ("system", "instructions", "messages", "input", "prompt", "tools", "response_format")
     parts = [payload[key] for key in keys if payload.get(key) is not None]
     return len(json.dumps(parts, ensure_ascii=False, default=str)) if parts else 0
+
+
+@pytest.mark.asyncio
+async def test_anthropic_run_record_includes_the_output_limit_and_unset_effort(leg, tmp_path):
+    leg.replies = [provider._last_round(), provider._answer("done")]
+    await leg.run(provider._profile(api_tools="read", max_output_tokens=12345))
+    _, manifest = _only_record(tmp_path)
+    for row, payload in zip(manifest["api_usage"]["requests"], leg.payloads, strict=True):
+        assert row["max_tokens"] == payload["max_tokens"] == 12345
+        assert row["effort"] == (payload.get("output_config") or {}).get("effort")
 
 
 @pytest.mark.asyncio
@@ -80,6 +91,7 @@ async def test_openai_cache_counts_reach_real_run_manifest(leg, monkeypatch, tmp
     ]
     assert usage["account_labels"] == []
     assert all(row["selected_attempts"] == [] for row in usage["requests"])
+    assert all("max_tokens" not in row and "effort" not in row for row in usage["requests"])
     assert "test-openai-key" not in json.dumps(usage)
 
 
@@ -245,6 +257,7 @@ async def test_manifest_estimates_priced_usage_at_the_served_model_rate(
         assert request["model"] == requested_model
         return replies.pop(0)
 
+    # The leg fixture replaced call. Restore the inherited cache-aware path around our transport.
     monkeypatch.setattr(AnthropicMessagesEndpoint, "call", Endpoint.call)
     monkeypatch.setattr(AnthropicMessagesEndpoint, "_call", call)
     result = await leg.run(
@@ -327,19 +340,10 @@ async def test_real_manifest_retains_all_usage_fields_and_actual_selected_accoun
             "loop",
             "max_input_tokens",
             "spend",
-            "tool_result_max_chars",
-            "context_fold_at",
-            "context_fold_target",
-            "context_fold_tail_margin",
-            "prompt_caching",
-            "max_output_tokens",
+            *API_LAUNCH_SETTINGS,
         }
         assert launch["max_input_tokens"] == 50000
-        assert launch["tool_result_max_chars"] is None
-        assert launch["context_fold_at"] is None
-        assert launch["context_fold_target"] is None
-        assert launch["context_fold_tail_margin"] is None
-        assert launch["prompt_caching"] is None
+        assert all(launch[key] is None for key in API_LAUNCH_SETTINGS)
         assert set(launch["spend"]) == {"requests", "tool_calls", "wall_seconds"}
         assert launch["spend"]["requests"] == 3
         assert launch["spend"]["tool_calls"] == 1

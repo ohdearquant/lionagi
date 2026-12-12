@@ -6,13 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import math
-import os
 import re
 import sqlite3
 import time
 from functools import partial as _partial
 from itertools import accumulate
-from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Query
@@ -20,8 +18,6 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
 import lionhub.orchestration.engine_definitions as _engine_registry
-from lionagi._paths import LIONAGI_HOME
-from lionagi.libs.path_safety import contain_relative_path
 from lionagi.ln import short_id
 from lionhub.orchestration.schedule.validation import (
     _svc_validate_action_model,
@@ -51,11 +47,8 @@ class NameConflictError(Exception):
 
 _PRESET_BUDGET_BOUNDS = (1, 100)
 
-_ENGINE_EXPORT_ROOT = Path(
-    os.environ.get(
-        "LIONAGI_STUDIO_ENGINE_EXPORT_ROOT", (LIONAGI_HOME / "engine-exports").absolute()
-    )
-)
+# The root is defined once in the engine registry; Studio reads it through this name.
+_ENGINE_EXPORT_ROOT = _engine_registry.ENGINE_EXPORT_ROOT
 
 # Safe shell-token pattern: no leading '-', no shell metacharacters.
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_./:@\-\+= ]+$")
@@ -88,18 +81,7 @@ def _missing_preset_options(definitions: dict, options: dict) -> list[str]:
 
 def _resolve_engine_export_dir(value: str) -> str:
     """Resolve an export option inside the daemon's configured output directory."""
-    try:
-        root = _ENGINE_EXPORT_ROOT.expanduser()
-        if not root.is_absolute():
-            raise ValueError("the configured root must be absolute")
-        target = contain_relative_path(value, root, "options.export_dir")
-        if target.exists() and not target.is_dir():
-            raise ValueError("the export destination is not a directory")
-        return str(target)
-    except (ValueError, OSError, RuntimeError):
-        raise ValueError(
-            "options.export_dir must name a directory inside the Studio export root"
-        ) from None
+    return _engine_registry.resolve_engine_export_dir(value, _ENGINE_EXPORT_ROOT)
 
 
 def _validate_preset_options(kind: str, options: Any) -> None:

@@ -78,15 +78,15 @@ def _literal_call(node: ast.Call, call: str, package: str) -> str | None:
     return None
 
 
-def package_imports(
-    path: Path,
-    target: str,
-    source: str | None = None,
-    *,
-    root: Path = ROOT,
-    top: str = "lionagi",
-) -> list[str]:
-    """Find statements and literal dynamic calls importing one package under ``top``.
+def import_candidates(
+    path: Path, source: str | None = None, *, root: Path = ROOT
+) -> list[tuple[int, list[str]]]:
+    """Each import statement and literal dynamic import call in ``path``, with its names.
+
+    One entry per statement or call that names a module, in ``ast.walk`` order: its line
+    and the module names it reaches, the module first and then each imported member.
+    :func:`matching_imports` filters the result for one target, so a check against
+    several targets parses the file once.
 
     TYPE_CHECKING and function bodies count. Computed targets are not resolved;
     concrete catalogs and configurable loaders need their own census. Logger and
@@ -107,8 +107,7 @@ def package_imports(
             if alias.name == "import_module" and alias.asname
         }
     )
-    prefix = f"{top}.{target}"
-    hits = []
+    candidates = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
@@ -121,7 +120,45 @@ def package_imports(
             names = [name] if name else []
         else:
             continue
+        if names:
+            candidates.append((node.lineno, names))
+    return candidates
+
+
+def matching_imports(
+    path: Path,
+    candidates: list[tuple[int, list[str]]],
+    target: str,
+    *,
+    root: Path = ROOT,
+    top: str = "lionagi",
+) -> list[str]:
+    """The entries of ``candidates`` that import ``target`` under ``top``, as diagnostics.
+
+    Each diagnostic is ``path:line: name``, naming the first name of the statement that
+    matches, in the order of ``candidates``.
+    """
+    prefix = f"{top}.{target}"
+    hits = []
+    for lineno, names in candidates:
         matches = [name for name in names if name == prefix or name.startswith(prefix + ".")]
         if matches:
-            hits.append(f"{path.relative_to(root)}:{node.lineno}: {matches[0]}")
+            hits.append(f"{path.relative_to(root)}:{lineno}: {matches[0]}")
     return hits
+
+
+def package_imports(
+    path: Path,
+    target: str,
+    source: str | None = None,
+    *,
+    root: Path = ROOT,
+    top: str = "lionagi",
+) -> list[str]:
+    """Find statements and literal dynamic calls importing one package under ``top``.
+
+    What counts as an import is :func:`import_candidates`'s rule.
+    """
+    return matching_imports(
+        path, import_candidates(path, source, root=root), target, root=root, top=top
+    )

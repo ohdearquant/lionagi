@@ -910,9 +910,19 @@ def test_a_team_round_of_a_second_instance_is_rebuilt_on_that_instances_branch()
     assert child.branch_id == second.id
 
 
+@pytest.mark.parametrize(
+    ("recorded", "shown"),
+    [
+        ({"emitter_workload": "light"}, "light"),
+        # A worker whose node raised its workload past its profile's light class.
+        ({"emitter_confinement": "light"}, "light"),
+        ({"emitter_workload": "light", "emitter_confinement": "heavy"}, "heavy"),
+    ],
+    ids=["workload", "confinement", "both"],
+)
 @pytest.mark.parametrize("retry_failed", [False, True])
 def test_a_failed_unassigned_spawn_a_light_worker_asked_for_is_not_rerun_at_another_class(
-    retry_failed,
+    retry_failed, recorded, shown
 ):
     """Rebuilt with no assignee, the node would run again on the orchestrator's branch with
     the orchestrator's class, so --retry-failed refuses it, and a resume without the flag
@@ -940,7 +950,7 @@ def test_a_failed_unassigned_spawn_a_light_worker_asked_for_is_not_rerun_at_anot
             "instruction": "check the result",
             "parent_id": None,
             "spawn_id": "spawn-3",
-            "emitter_workload": "light",
+            **recorded,
         }
     ]
 
@@ -957,7 +967,7 @@ def test_a_failed_unassigned_spawn_a_light_worker_asked_for_is_not_rerun_at_anot
     assert UUID(child_id) not in builder.get_graph().internal_nodes
     message = str(refused.value)
     if retry_failed:
-        assert f"{child_id} (light)" in message
+        assert f"{child_id} ({shown})" in message
         assert message.endswith("Re-run the flow from scratch.")
     else:
         assert f"recorded [{child_id}] as failed" in message
@@ -1387,9 +1397,10 @@ async def test_checkpoint_spawned_node_name_collision_does_not_overwrite_planned
 
 
 @pytest.mark.parametrize("contained", [False, True])
+@pytest.mark.parametrize("emitter_confinement", [None, "light"])
 @pytest.mark.parametrize("emitter_workload", [None, "light"])
 async def test_checkpoint_record_captures_spawn_id_from_live_role_routed_graph_node(
-    tmp_path: Path, emitter_workload, contained
+    tmp_path: Path, emitter_workload, emitter_confinement, contained
 ):
     """Write-side counterpart: role_node_builder stamps spawn_id unconditionally on a spawned node's metadata, so _checkpoint_record must capture it off the live graph node the same way it captures assignee, for reconstruction's assignee-without-spawn_id check."""
     builder, parent_id, worker_branch = _real_planned_node("worker")
@@ -1424,6 +1435,8 @@ async def test_checkpoint_record_captures_spawn_id_from_live_role_routed_graph_n
     spawned_node.metadata["reference_id"] = "spawn-7"
     if emitter_workload is not None:
         spawned_node.metadata["emitter_workload"] = emitter_workload
+    if emitter_confinement is not None:
+        spawned_node.metadata["emitter_confinement"] = emitter_confinement
     if contained:
         spawned_node.metadata["emitter_contains_user_settings"] = True
     builder.get_graph().add_node(spawned_node)
@@ -1479,15 +1492,17 @@ async def test_checkpoint_record_captures_spawn_id_from_live_role_routed_graph_n
             "spawn_id": "spawn-7",
             "context": None,
             **({"emitter_workload": emitter_workload} if emitter_workload else {}),
+            **({"emitter_confinement": emitter_confinement} if emitter_confinement else {}),
             **({"emitter_contains_user_settings": True} if contained else {}),
         }
     ]
 
 
 @pytest.mark.parametrize("contained", [False, True])
+@pytest.mark.parametrize("confinement", [None, "light"])
 @pytest.mark.parametrize("workload", ["light", None])
 async def test_a_failed_escalation_retry_records_the_class_it_ran_at(
-    tmp_path: Path, workload, contained
+    tmp_path: Path, workload, confinement, contained
 ):
     """An escalation retry is built with no class of its own and runs on a clone of the branch
     of the node it retries. Its record carries the class that branch ran at, so --retry-failed,
@@ -1525,6 +1540,8 @@ async def test_a_failed_escalation_retry_records_the_class_it_ran_at(
     builder.get_graph().add_node(retry)
     retry_id = str(retry.id)
     ran_on_kwargs = {"workload": workload} if workload else {}
+    if confinement:
+        ran_on_kwargs["confinement"] = confinement
     if contained:
         ran_on_kwargs["setting_sources"] = ""
     ran_on = SimpleNamespace(
@@ -1572,8 +1589,10 @@ async def test_a_failed_escalation_retry_records_the_class_it_ran_at(
     assert entry["status"] == "failed"
     assert entry["assignee"] is None
     assert entry.get("emitter_workload") == workload
+    assert entry.get("emitter_confinement") == confinement
     assert entry.get("emitter_contains_user_settings") is (True if contained else None)
-    if workload is None and not contained:
+    shown = confinement or workload
+    if shown is None and not contained:
         return
 
     resume_builder, resume_parent, resume_branch = _real_planned_node("worker")
@@ -1597,8 +1616,8 @@ async def test_a_failed_escalation_retry_records_the_class_it_ran_at(
             retry_failed=True,
             checkpoint_spawned=[entry],
         )
-    if workload is not None:
-        assert f"{retry_id} (light)" in str(refused.value)
+    if shown is not None:
+        assert f"{retry_id} ({shown})" in str(refused.value)
     else:
         assert retry_id in str(refused.value)
         assert "contain_user_settings" in str(refused.value)

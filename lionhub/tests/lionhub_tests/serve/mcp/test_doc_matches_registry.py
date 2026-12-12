@@ -62,6 +62,11 @@ _NUMBER_WORDS = {
     "Twenty-eight": 28,
     "Twenty-nine": 29,
     "Thirty": 30,
+    "Thirty-one": 31,
+    "Thirty-two": 32,
+    "Thirty-three": 33,
+    "Thirty-four": 34,
+    "Thirty-five": 35,
 }
 
 

@@ -45,7 +45,7 @@ as `lionagi.models`), never the reverse.
 | `frontmatter.py` | `parse_frontmatter` | YAML frontmatter parser (yaml dep) |
 | `schema/` | `function_to_schema`, `FunctionSchema`, `extract_code_block`, `extract_docstring`, `as_readable`, `minimal_yaml`, `load_pydantic_model_from_schema`, `breakdown_pydantic_annotation` | reflection over callables and Pydantic models; LLM schema generation |
 | `validate/` | `validate_boolean`, `to_num`, `validate_model_to_type`, `validate_callable`, `validate_same_dtype_flat_list`, `validate_nullable_string_field`, `validate_list_dict_str_keys` | input coercion and field validators |
-| `file/` | `chunk_by_chars`, `chunk_by_tokens`, `chunk_content`, `dir_to_files`, `chunk` | text chunking and directory ingestion |
+| `file/` | moved to `lionhub.tools.chunking` (ADR-0136 Amendment 12) | text chunking and directory ingestion |
 
 Total import sites within the package: 62 (26 for `path_safety`, 16 for `schema`,
 9 for `validate`, 5 for `frontmatter`, 4 for `nested`, 2 for `file`).
@@ -67,7 +67,7 @@ higher layer. It could in principle be extracted as a standalone package.
 awareness of lionagi's specific domains: tool schema generation (knows about
 Pydantic and OpenAI function schema format), path safety for agent workspaces
 (knows about the workspace model), field validators for operation models (knows
-about `UNDEFINED` and `to_list`), and text chunking for document ingestion.
+about `UNDEFINED` and `to_list`).
 `libs` is allowed to import from `ln`, `lionagi.models`, and other package-level
 modules.
 
@@ -158,8 +158,9 @@ Priority: H = high value and low risk; M = medium value or non-trivial risk; L =
 create an upward import cycle: `ln` would then depend on `models`, which depends
 on `ln`.
 
-**`libs/file/` must stay in `libs`.** `chunk_content` optionally imports
-`lionagi.protocols.graph.node.Node`. The file layer is domain-aware.
+**`libs/file/` moved to the hub, not to `ln`.** It is `lionhub.tools.chunking` now
+(ADR-0136 Amendment 12): only the hub's tools called it. `chunk_content` and `chunk` build
+`Node` and `Pile` objects, so the package could never have joined the zero-domain `ln` layer.
 
 **`libs/path_safety.py` should stay in `libs`.** Its policy (blocking `.env`,
 `id_rsa`, glob chars, symlinks) is specific to the agent workspace model, not

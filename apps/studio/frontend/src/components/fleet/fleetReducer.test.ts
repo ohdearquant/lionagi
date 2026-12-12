@@ -760,3 +760,105 @@ describe("createHistoryPager", () => {
     expect(filteredPage2.map((r) => r.id)).toEqual(["cheap-failed"]);
   });
 });
+
+// ─── Active page ──────────────────────────────────────────────────────────────
+
+describe("fleetReducer — active page from the server's active filter", () => {
+  const finished = makeRun({ run_id: "done-1", status: "completed", ended_at: 999_000 });
+  const running = makeRun({ run_id: "live-1", status: "running", started_at: 999_900 });
+
+  it("builds org units and counts from the active page, and the recent list from the newest page", () => {
+    // The newest page holds only finished work, as it does on a store whose
+    // history outnumbers the page size; the running row is on the active page.
+    const s = fleetReducer(initialFleetState(), {
+      type: "DATA_OK",
+      invocations: [],
+      runs: [finished],
+      runsHasNext: true,
+      activeRuns: [running],
+      activeRunsHasNext: false,
+      nowSec: 1_000_000,
+    });
+    expect(s.orgUnits.flatMap((u) => u.agents.map((a) => a.id))).toEqual(["live-1"]);
+    expect(s.counts.agents).toBe(1);
+    expect(s.recent.map((r) => r.id)).toEqual(["done-1"]);
+    expect(s.runsHasNext).toBe(true);
+  });
+
+  it("falls back to the newest page when no active page was supplied", () => {
+    const s = dispatchOk(initialFleetState(), [], [finished], 1_000_000, undefined, true);
+    expect(s.orgUnits).toEqual([]);
+    expect(s.counts.agents).toBe(0);
+  });
+
+  it("judges a scoped invocation with no child by the active page's own has_next", () => {
+    const inv = makeInvocation({ id: "inv-1", status: "running", skill: "deploy" });
+    const base = {
+      type: "DATA_OK" as const,
+      invocations: [inv],
+      runs: [finished],
+      // The newest page has more rows; that says nothing about the active set.
+      runsHasNext: true,
+      activeRuns: [] as RunSummary[],
+      nowSec: 1_000_000,
+      project: "alpha",
+    };
+    const exhaustive = fleetReducer(initialFleetState(), { ...base, activeRunsHasNext: false });
+    expect(exhaustive.orgUnits.map((u) => u.id)).toEqual([]);
+    const partial = fleetReducer(initialFleetState(), { ...base, activeRunsHasNext: true });
+    expect(partial.orgUnits.map((u) => u.id)).toEqual(["inv-1"]);
+  });
+});
+
+describe("fleetReducer — an active read cut at its page bound", () => {
+  const running = makeRun({ run_id: "live-1", status: "running", started_at: 999_900 });
+  const base = {
+    type: "DATA_OK" as const,
+    invocations: [] as InvocationSummary[],
+    runs: [running],
+    // A long history: the newest page always has more rows.
+    runsHasNext: true,
+    nowSec: 1_000_000,
+  };
+
+  it("is cut when the invocation read stopped before the server's last page", () => {
+    const s = fleetReducer(initialFleetState(), {
+      ...base,
+      activeRuns: [running],
+      activeRunsHasNext: false,
+      activeInvocationsHasNext: true,
+    });
+    expect(s.activeSetCut).toBe(true);
+  });
+
+  it("is cut when the active run read stopped before the server's last page", () => {
+    const s = fleetReducer(initialFleetState(), {
+      ...base,
+      activeRuns: [running],
+      activeRunsHasNext: true,
+      activeInvocationsHasNext: false,
+    });
+    expect(s.activeSetCut).toBe(true);
+  });
+
+  it("is whole when both active reads reached the last page, however long the history", () => {
+    const s = fleetReducer(initialFleetState(), {
+      ...base,
+      activeRuns: [running],
+      activeRunsHasNext: false,
+      activeInvocationsHasNext: false,
+    });
+    expect(s.activeSetCut).toBe(false);
+    expect(s.runsHasNext).toBe(true);
+  });
+
+  it("does not read the newest page's has_next as a cut on a server without the active filter", () => {
+    expect(fleetReducer(initialFleetState(), base).activeSetCut).toBe(false);
+  });
+
+  it("clears once a later poll reads the whole active set", () => {
+    const cut = fleetReducer(initialFleetState(), { ...base, activeInvocationsHasNext: true });
+    const whole = fleetReducer(cut, { ...base, activeInvocationsHasNext: false });
+    expect([cut.activeSetCut, whole.activeSetCut]).toEqual([true, false]);
+  });
+});

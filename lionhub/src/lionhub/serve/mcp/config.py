@@ -63,6 +63,13 @@ SENDER_ROOTS_ENV_VAR = "LIONAGI_MCP_SENDER_ROOTS"
 # a submission that main accepted keeps its existing behaviour.
 CHILD_ACTOR_SUFFIX_ENV_VAR = "LIONAGI_MCP_CHILD_ACTOR_SUFFIX"
 
+# Set to "1" in the environment of every machine-verb child this server starts
+# (dispatch._run_machine), so the command can say it was called through this
+# server: `li schedule enable` and `disable` then record their origin as `mcp`.
+# lionhub.orchestration.schedule.parsing reads the same name without importing
+# this module; a test pins the two spellings together.
+MACHINE_CHILD_ENV_VAR = "LIONAGI_MCP_MACHINE_CHILD"
+
 
 def sender_roots() -> list[str]:
     """The configured roots, absolute and symlink-resolved, in declaration order.

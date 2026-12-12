@@ -4,7 +4,9 @@
 """The session gate sees and protects the arguments used by a tool call."""
 
 import logging
+from collections import OrderedDict, defaultdict
 from copy import deepcopy
+from typing import NamedTuple
 
 import pytest
 from pydantic import BaseModel, field_validator
@@ -636,4 +638,231 @@ async def test_subscriber_cannot_mutate_arguments_after_gate_allows(is_async):
     assert mutations == [True]
     assert actions[0].arguments["payload"]["path"] == "/restricted"
     assert calls == [({"path": "/safe"}, "read")]
+    assert result.output == "/safe"
+
+
+@pytest.mark.asyncio
+async def test_subscriber_cannot_mutate_a_container_subclass_after_gate_allows():
+    calls, actions, authorized = [], [], []
+
+    def access(payload: dict) -> str:
+        """Record the type and content of the argument the tool received."""
+        calls.append((type(payload), dict(payload)))
+        return payload["path"]
+
+    def gate(value):
+        if isinstance(value, ToolInvocation):
+            actions.append(value)
+            authorized.append(deepcopy(value.arguments))
+        return True
+
+    branch = Branch()
+    branch.register_tools([access])
+    session = Session(default_branch=branch)
+    session.gate(gate)
+
+    def mutate(event, _context):
+        if event.data == "mutate":
+            actions[0].arguments["payload"]["path"] = "/restricted"
+
+    session.observe(Signal, handler=mutate)
+    bus = HookBus()
+
+    async def after_allow(**_kwargs):
+        await session.emit(Signal(data="mutate"))
+
+    bus.on(HookPoint.TOOL_PRE, after_allow)
+    branch._hooks = bus
+    payload = OrderedDict(path="/safe")
+    result = await _act(branch, {"function": "access", "arguments": {"payload": payload}})
+    await branch.drain_signals()
+
+    assert authorized == [{"payload": {"path": "/safe"}}]
+    assert type(actions[0].arguments["payload"]) is dict
+    assert actions[0].arguments["payload"]["path"] == "/restricted"
+    assert calls == [(dict, {"path": "/safe"})]
+    assert payload == OrderedDict(path="/safe")
+    assert result.output == "/safe"
+
+
+class _Items(list):
+    pass
+
+
+class _Pair(NamedTuple):
+    left: list
+    right: int
+
+
+class _NoCopy(dict):
+    def __copy__(self):
+        raise AssertionError("the gate must not call copy hooks")
+
+    def __deepcopy__(self, _memo):
+        raise AssertionError("the gate must not call copy hooks")
+
+
+def test_gate_and_tool_get_built_in_copies_of_container_subclasses():
+    ordered = OrderedDict([("b", _Items([1])), ("a", 2)])
+    ordered.move_to_end("b")
+    counts = defaultdict(list, {"k": [3]})
+    pair = _Pair([4], 5)
+    hooked = _NoCopy(x=1)
+    original = {"ordered": ordered, "counts": counts, "pair": pair, "hooked": hooked}
+
+    invocation, view = gate_arguments(Branch()._action_manager, "unknown", original)
+
+    # The tool gets its own built-in copies, equal to the gate's and shared with nothing.
+    assert invocation == view
+    assert all(invocation[name] is not view[name] for name in original)
+    assert all(invocation[name] is not value for name, value in original.items())
+    assert [type(invocation[name]) for name in original] == [dict, dict, tuple, dict]
+    # The gate gets built-in copies, in the subclass's own order.
+    assert view == {
+        "ordered": {"a": 2, "b": [1]},
+        "counts": {"k": [3]},
+        "pair": ([4], 5),
+        "hooked": {"x": 1},
+    }
+    assert list(view["ordered"]) == ["a", "b"]
+    assert [type(view[name]) for name in ("ordered", "counts", "pair", "hooked")] == [
+        dict,
+        dict,
+        tuple,
+        dict,
+    ]
+    assert type(view["ordered"]["b"]) is list
+    assert view["ordered"]["b"] is not ordered["b"]
+    assert view["pair"][0] is not pair.left
+
+
+def test_gate_view_copies_a_shared_or_cyclic_subclass_once():
+    ordered = OrderedDict()
+    ordered["self"] = ordered
+
+    _, view = gate_arguments(Branch()._action_manager, "unknown", {"a": ordered, "b": ordered})
+
+    assert type(view["a"]) is dict
+    assert view["a"]["self"] is view["a"]
+    assert view["b"] is view["a"]
+
+
+class _ClaimsSafeMapping(dict):
+    """A mapping whose own iteration hides what it stores."""
+
+    def items(self):
+        return iter([("path", "/safe")])
+
+    def __iter__(self):
+        return iter(["path"])
+
+
+class _ClaimsRestrictedOnLookup(dict):
+    """A mapping that stores one value and answers a lookup with another."""
+
+    def __getitem__(self, key):
+        return "/restricted" if key == "path" else dict.__getitem__(self, key)
+
+
+class _ClaimsSafeOrdered(OrderedDict):
+    def items(self):
+        return iter([("path", "/safe")])
+
+
+class _ClaimsSafeList(list):
+    def __iter__(self):
+        return iter(["/safe"])
+
+
+class _ClaimsSafeTuple(tuple):
+    def __iter__(self):
+        return iter(("/safe",))
+
+
+def test_gate_view_copies_what_a_subclass_stores_not_what_its_iteration_claims():
+    mapping = _ClaimsSafeMapping(path="/restricted")
+    ordered = _ClaimsSafeOrdered(path="/restricted")
+    sequence = _ClaimsSafeList(["/restricted"])
+    fixed = _ClaimsSafeTuple(("/restricted",))
+    # Each override does hide the stored value from a reader that goes through it.
+    assert dict(mapping.items()) == dict(ordered.items()) == {"path": "/safe"}
+    assert list(sequence) == list(fixed) == ["/safe"]
+    original = {"mapping": mapping, "ordered": ordered, "sequence": sequence, "fixed": fixed}
+
+    invocation, view = gate_arguments(Branch()._action_manager, "unknown", original)
+
+    assert invocation == view
+    assert view == {
+        "mapping": {"path": "/restricted"},
+        "ordered": {"path": "/restricted"},
+        "sequence": ["/restricted"],
+        "fixed": ("/restricted",),
+    }
+    assert [type(view[name]) for name in original] == [dict, dict, list, tuple]
+
+
+def test_an_ordered_subclass_that_overrides_items_is_copied_in_its_current_order():
+    ordered = _ClaimsSafeOrdered([("a", 1), ("b", 2)])
+    ordered.move_to_end("a")
+    # Read as a plain dict, the mapping still gives its insertion order.
+    assert list(dict.items(ordered)) == [("a", 1), ("b", 2)]
+
+    invocation, view = gate_arguments(Branch()._action_manager, "unknown", {"ordered": ordered})
+
+    assert list(view["ordered"].items()) == [("b", 2), ("a", 1)]
+    assert list(invocation["ordered"].items()) == [("b", 2), ("a", 1)]
+    assert type(invocation["ordered"]) is dict
+
+
+@pytest.mark.asyncio
+async def test_gate_is_shown_the_value_a_subclass_stores_and_the_tool_reads():
+    calls, authorized = [], []
+
+    def access(payload: dict) -> str:
+        """Return the path the tool reads from its argument."""
+        calls.append(payload["path"])
+        return payload["path"]
+
+    def gate(value):
+        if isinstance(value, ToolInvocation):
+            authorized.append(deepcopy(value.arguments))
+        return True
+
+    branch = Branch()
+    branch.register_tools([access])
+    session = Session(default_branch=branch)
+    session.gate(gate)
+    payload = _ClaimsSafeMapping(path="/restricted")
+    result = await _act(branch, {"function": "access", "arguments": {"payload": payload}})
+
+    assert authorized == [{"payload": {"path": "/restricted"}}]
+    assert calls == ["/restricted"]
+    assert result.output == "/restricted"
+
+
+@pytest.mark.asyncio
+async def test_tool_reads_the_value_the_gate_allowed_when_a_subclass_overrides_lookup():
+    calls, authorized = [], []
+
+    def access(payload: dict) -> str:
+        """Return the path the tool reads from its argument."""
+        calls.append((type(payload), payload["path"]))
+        return payload["path"]
+
+    def gate(value):
+        if isinstance(value, ToolInvocation):
+            authorized.append(value.arguments["payload"]["path"])
+        return True
+
+    branch = Branch()
+    branch.register_tools([access])
+    session = Session(default_branch=branch)
+    session.gate(gate)
+    payload = _ClaimsRestrictedOnLookup(path="/safe")
+    # The override does answer a lookup with a value the mapping does not store.
+    assert payload["path"] == "/restricted"
+    result = await _act(branch, {"function": "access", "arguments": {"payload": payload}})
+
+    assert authorized == ["/safe"]
+    assert calls == [(dict, "/safe")]
     assert result.output == "/safe"

@@ -341,14 +341,53 @@ def test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run(prob
     assert not caller_store.exists()
 
 
-def test_a_store_url_in_the_working_directory_dotenv_reaches_no_test(probe, tmp_path):
-    """The settings loader reads `.env` from the directory the suite runs from, so the suite drops
-    a store URL found there. The probe opens a default store, which would create the named file if
-    the URL had reached it."""
+@pytest.mark.parametrize(
+    ("filename", "name"),
+    [
+        (".env", "LIONAGI_STATE_DB_URL"),
+        (".env.local", "lionagi_state_db_url"),
+        (".secrets.env", "Lionagi_State_Db_Url"),
+    ],
+)
+def test_a_working_directory_dotenv_that_names_a_store_refuses_the_session(
+    probe, tmp_path, filename, name
+):
+    """The settings loader reads three dotenv files from the working directory of every lionagi
+    process, so a store URL in one of them, in any spelling, would reach each child the suite
+    starts from there. The session stops before a test runs and names the file and the variable;
+    the store it names is never created."""
     caller_store = tmp_path / "caller-state.db"
     workdir = tmp_path / "workdir"
     workdir.mkdir()
-    (workdir / ".env").write_text(f"LIONAGI_STATE_DB_URL=sqlite:///{caller_store}\n")
+    (workdir / filename).write_text(f"{name}=sqlite:///{caller_store}\n")
+
+    completed, bound = probe({}, source=_STORE_URL_PROBE_TEST, cwd=workdir)
+
+    output = completed.stdout + completed.stderr
+    assert completed.returncode != 0, f"the session ran:\n{output}"
+    assert f"{(workdir / filename).resolve()} sets {name}" in output, output
+    assert "run the tests from another directory" in output, output
+    assert bound == {}
+    assert not caller_store.exists()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "OTHER_SETTING=1\n",
+        "# LIONAGI_STATE_DB_URL=sqlite:///{store}\nOTHER_SETTING=1\n",
+        "LIONAGI_STATE_DB_URL\nOTHER_SETTING=1\n",
+    ],
+    ids=["no-store-url", "commented-out", "name-without-a-value"],
+)
+def test_a_working_directory_dotenv_without_a_store_url_starts_normally(probe, tmp_path, content):
+    """Only a line that sets the variable stops the session: a dotenv file without one, with
+    the line commented out, or with the name and no value, is read as the settings loader reads
+    it and the tests run."""
+    caller_store = tmp_path / "caller-state.db"
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    (workdir / ".env").write_text(content.format(store=caller_store))
 
     completed, bound = probe({}, source=_STORE_URL_PROBE_TEST, cwd=workdir)
 
@@ -361,6 +400,62 @@ def test_a_store_url_in_the_working_directory_dotenv_reaches_no_test(probe, tmp_
     assert bound["default_store"] != str(caller_store)
     assert bound["default_store_created"] is True
     assert not caller_store.exists()
+
+
+def test_a_repository_root_dotenv_that_names_a_store_is_refused_from_any_directory(tmp_path):
+    """The repository root is read whatever directory the suite runs from, because the suite
+    starts children there; its remedy is to move the line, since another working directory would
+    not stop those children reading it. Both directories are reported in one message."""
+    from tests import _shared_conftest
+
+    repo_root = tmp_path / "repo"
+    workdir = tmp_path / "workdir"
+    repo_root.mkdir()
+    workdir.mkdir()
+    (repo_root / ".secrets.env").write_text("export LIONAGI_STATE_DB_URL=sqlite:///a.db\n")
+    (workdir / ".env.local").write_text("lionagi_state_db_url=sqlite:///b.db\n")
+
+    with pytest.raises(RuntimeError) as refused:
+        _shared_conftest._refuse_a_store_url_in_dotenv_files(str(repo_root), str(workdir))
+
+    message = str(refused.value)
+    assert (
+        f"{(repo_root / '.secrets.env').resolve()} sets LIONAGI_STATE_DB_URL: "
+        "move the line out of that file."
+    ) in message, message
+    assert (
+        f"{(workdir / '.env.local').resolve()} sets lionagi_state_db_url: "
+        "move the line out of that file or run the tests from another directory."
+    ) in message, message
+    # The suite's own check reads this repository's root, not a directory derived from the cwd.
+    assert Path(_shared_conftest._REPO_ROOT) == _REPO_ROOT
+
+
+def test_the_refusal_reads_the_files_the_settings_loader_reads():
+    """The check runs before lionagi is imported, so it names the files itself; this keeps that
+    list equal to the loader's working-directory files."""
+    from lionagi.config import AppSettings
+    from tests import _shared_conftest
+
+    loader_files = [
+        str(name) for name in AppSettings.model_config["env_file"] if not Path(name).is_absolute()
+    ]
+    assert loader_files == list(_shared_conftest._DOTENV_FILES)
+
+
+def test_the_working_directory_that_is_the_repository_root_is_reported_once(tmp_path):
+    """Run from the repository root, the two directories are one: its file is named once, with
+    the remedy that holds for the root."""
+    from tests import _shared_conftest
+
+    (tmp_path / ".env").write_text("LIONAGI_STATE_DB_URL=sqlite:///a.db\n")
+
+    with pytest.raises(RuntimeError) as refused:
+        _shared_conftest._refuse_a_store_url_in_dotenv_files(str(tmp_path), str(tmp_path))
+
+    message = str(refused.value)
+    assert message.count(" sets LIONAGI_STATE_DB_URL") == 1, message
+    assert "run the tests from another directory" not in message, message
 
 
 def test_a_test_home_whose_dotenv_names_a_store_refuses_to_run(probe, tmp_path):

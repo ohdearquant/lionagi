@@ -220,7 +220,7 @@ def refuse_require_hooks(
 def _declared_lionagi_hooks(profile: Any) -> list[str]:
     """The lionagi hooks declared for a leg of *profile*, one label each: the global settings'
     ``hooks_external`` and ``hooks`` blocks, and the profile's own ``hooks``."""
-    from lionagi._settings import load_settings, user_settings_path
+    from lionagi.settings import load_settings, user_settings_path
 
     settings = load_settings(include_project=False)
     declared: list[str] = []
@@ -323,6 +323,13 @@ def _add_workload_kwarg(extra: dict, endpoint: Any, workload: str) -> None:
         extra["workload"] = workload
 
 
+def _add_confinement_kwarg(extra: dict, endpoint: Any, workload: str, confinement: str) -> None:
+    # Left out where it equals the workload, which a request without it follows, so a worker
+    # whose two classes agree sends the request it sent before they were separated.
+    if confinement != workload and endpoint.is_cli:
+        extra["confinement"] = confinement
+
+
 # The tool-set fields a profile may declare for a Claude Code agent.
 _PROFILE_TOOL_FIELDS = ("tools", "allowed_tools", "disallowed_tools")
 _HYPHENATED_TOOL_FIELDS = {"allowed-tools": "allowed_tools", "disallowed-tools": "disallowed_tools"}
@@ -409,7 +416,7 @@ def _is_light_codex(imodel: iModel) -> bool:
     config = imodel.endpoint.config
     return (
         EndpointRegistry.canonical_provider(config.provider) == "codex"
-        and config.kwargs.get("workload") == "light"
+        and (config.kwargs.get("confinement") or config.kwargs.get("workload")) == "light"
     )
 
 
@@ -432,6 +439,7 @@ def build_imodel_from_spec(
     contain_account_integrations: bool = False,
     containment_profile: str | None = None,
     workload: str = DEFAULT_WORKLOAD,
+    confinement: str | None = None,
     ignore_user_config: bool = False,
     tool_settings: dict[str, Any] | None = None,
     env: Mapping[str, str] | None = None,
@@ -440,6 +448,11 @@ def build_imodel_from_spec(
     _prepared_spec: tuple[ModelSpec, str | None] | None = None,
 ) -> iModel:
     """Parse spec, build iModel. Effort in spec unless overridden.
+
+    ``workload`` is the admission class a CLI agent counts against; ``confinement`` is the
+    class its sandbox is built for, and None makes it the workload's. A flow sets the two
+    apart: a node's workload moves only the admission class, and the sandbox stays the one
+    the agent's profile declares.
 
     ``require_hooks`` is a profile's key (ADR-0048 Amendment 2): on a codex request it sets the
     request's own ``require_hooks``, whose check refuses the launch; other providers are refused
@@ -554,6 +567,9 @@ def build_imodel_from_spec(
     if workload != DEFAULT_WORKLOAD:
         endpoint = model_instance.endpoint
         _add_workload_kwarg(endpoint.config.kwargs, endpoint, workload)
+    if confinement is not None:
+        endpoint = model_instance.endpoint
+        _add_confinement_kwarg(endpoint.config.kwargs, endpoint, workload, confinement)
     return model_instance
 
 
@@ -2464,6 +2480,7 @@ def _check_readable_profile_settings(
     name: str, text: str, frontmatter: dict[str, Any], *, line_offset: int
 ) -> str:
     """Check the leading declaration names and the body, returning the leading source."""
+    from lionhub.agent.child_sandbox import _ProfileReadRuleError
     from lionhub.orchestration.frontmatter import _FM_SPLIT, _with_unescaped_scalars
 
     text = text.strip()
@@ -2483,7 +2500,7 @@ def _check_readable_profile_settings(
         if keys := _read_limit_keys(_with_unescaped_scalars(block)):
             # Read as prompt text, a deny_read here would deny nothing, read_roots would leave
             # reads unrestricted, and read_only would leave the working directory writable.
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: the --- block on line "
                 f"{body_line_offset + opening_line + 1} sets {keys[0]} outside the "
                 "leading frontmatter, where it would be ignored; move it to the top of the file"
@@ -2513,6 +2530,7 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
     """
     import yaml
 
+    from lionhub.agent.child_sandbox import _ProfileReadRuleError
     from lionhub.orchestration.console import warn
     from lionhub.orchestration.frontmatter import (
         _FM_SPLIT,
@@ -2568,17 +2586,17 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
         else:
             key = next((k for k in _READ_LIMIT_KEYS if k in block), None)
         if key == "deny_read":
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: deny_read could not be read, and the child would "
                 "read what it denies; fix the frontmatter to proceed"
             )
         if key == "read_only":
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: read_only could not be read, and the child would "
                 "write its working directory; fix the frontmatter to proceed"
             )
         if key is not None:
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"agent profile {name!r}: read_roots could not be read, and the child would "
                 "read outside its roots; fix the frontmatter to proceed"
             )
@@ -2632,7 +2650,13 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             declared.update(containment_settings(block, document))
         if declared:
             keys = ", ".join(sorted(declared))
-            raise ConfigurationError(
+            # A read limit among the keys makes this a refusal about it, whatever else is named.
+            refusal = (
+                _ProfileReadRuleError
+                if declared.intersection(_READ_LIMIT_KEYS)
+                else ConfigurationError
+            )
+            raise refusal(
                 f"agent profile {name!r}: the --- block on line {opening + 1} follows "
                 f"text on lines of its own, so its {keys} declaration "
                 "would be ignored; move the block to the top of the file"

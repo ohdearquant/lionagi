@@ -1024,6 +1024,47 @@ async def test_an_independent_spawn_a_heavy_worker_asks_for_runs_heavy(tmp_path,
 
 
 @pytest.mark.asyncio
+async def test_an_independent_spawn_a_worker_confined_light_asks_for_stays_confined_light(
+    tmp_path, monkeypatch
+):
+    """A worker whose node raised its admission class past its profile's light class is
+    still confined light, and so is the agent it asks for: the clone carries the worker's
+    confinement beside its workload."""
+    from lionhub.providers.openai.codex import CodexCodeRequest
+
+    kwargs = await _spawned_branch_kwargs(
+        tmp_path,
+        monkeypatch,
+        DEFAULT_WORKLOAD,
+        emitted_by=DEFAULT_WORKLOAD,
+        emitter_kwargs={"confinement": "light"},
+    )
+
+    assert kwargs.get("add_dir", []) == []
+    request = CodexCodeRequest(prompt="work", **kwargs)
+    assert (request.workload, request.confinement) == (DEFAULT_WORKLOAD, "light")
+
+
+@pytest.mark.asyncio
+async def test_an_independent_spawn_a_worker_confined_light_asks_for_on_another_engine_is_refused(
+    tmp_path, monkeypatch
+):
+    message = (
+        await _spawned_branch_kwargs(
+            tmp_path,
+            monkeypatch,
+            DEFAULT_WORKLOAD,
+            provider="claude_code",
+            emitted_by=DEFAULT_WORKLOAD,
+            emitter_provider="codex",
+            emitter_kwargs={"confinement": "light"},
+            refuses=True,
+        )
+    )["refusal"]
+    assert "the light worker that asked for it runs on codex" in message
+
+
+@pytest.mark.asyncio
 async def test_an_independent_spawn_a_light_worker_asks_for_on_another_engine_is_refused(
     tmp_path, monkeypatch
 ):

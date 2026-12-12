@@ -144,6 +144,23 @@ async def _turn_at_limit(tmp_path, monkeypatch, summary_exists):
     return store, conversation_id, request_id
 
 
+async def _running_counts(store, request_id):
+    """Return the turn's committed running truncation counts, or None."""
+    import json
+
+    from lionhub.orchestration.state_store import open_db
+
+    async with open_db(str(store.path())) as db:
+        row = await (
+            await db.execute(
+                "SELECT truncation_json FROM studio_operator_turns WHERE request_id=?",
+                (request_id,),
+            )
+        ).fetchone()
+    raw = row["truncation_json"]
+    return None if raw is None else json.loads(raw)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("summary_exists", [False, True], ids=["create-summary", "update-summary"])
 async def test_elision_helper_leaves_commit_with_the_transaction_owner(
@@ -154,6 +171,7 @@ async def test_elision_helper_leaves_commit_with_the_transaction_owner(
     store, conversation_id, request_id = await _turn_at_limit(tmp_path, monkeypatch, summary_exists)
     before_frames = await store.list_frames(conversation_id)
     before_conversation = await store.get_conversation(conversation_id)
+    before_counts = await _running_counts(store, request_id)
     async with open_db(str(store.path())) as db:
         await db.execute("BEGIN IMMEDIATE")
         await store._record_elided_frame(
@@ -171,6 +189,7 @@ async def test_elision_helper_leaves_commit_with_the_transaction_owner(
         "elision must not commit work owned by its surrounding transaction"
     )
     assert await store.get_conversation(conversation_id) == before_conversation
+    assert await _running_counts(store, request_id) == before_counts
 
 
 @pytest.mark.asyncio
@@ -183,6 +202,7 @@ async def test_frame_caller_keeps_elision_inside_its_transaction(
     store, conversation_id, request_id = await _turn_at_limit(tmp_path, monkeypatch, summary_exists)
     before_frames = await store.list_frames(conversation_id)
     before_conversation = await store.get_conversation(conversation_id)
+    before_counts = await _running_counts(store, request_id)
     async with open_db(str(store.path())) as db:
         await db.execute("BEGIN IMMEDIATE")
         await store._append_frame_in_tx(
@@ -198,6 +218,7 @@ async def test_frame_caller_keeps_elision_inside_its_transaction(
         "the frame caller must retain ownership of the elision transaction"
     )
     assert await store.get_conversation(conversation_id) == before_conversation
+    assert await _running_counts(store, request_id) == before_counts
 
 
 @pytest.mark.asyncio
@@ -212,5 +233,10 @@ async def test_public_frame_append_commits_the_elision_summary(
     frames = await store.list_frames(conversation_id)
     summaries = [frame for frame in frames if frame["type"] == TRUNCATION_FRAME_TYPE]
     assert len(summaries) == 1
-    assert summaries[0]["payload"]["elidedFrames"] == (2 if summary_exists else 1)
-    assert summaries[0]["payload"]["elidedFrameTypes"] == {"text": 2 if summary_exists else 1}
+    # The stored notice keeps the count it was written with; later refusals are
+    # committed to the turn's running counts.
+    assert summaries[0]["payload"]["elidedFrames"] == 1
+    assert summaries[0]["payload"]["final"] is False
+    counts = await _running_counts(store, request_id)
+    assert counts["elidedFrames"] == (2 if summary_exists else 1)
+    assert counts["elidedFrameTypes"] == {"text": 2 if summary_exists else 1}

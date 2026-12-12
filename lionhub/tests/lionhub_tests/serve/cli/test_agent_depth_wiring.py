@@ -300,7 +300,7 @@ def test_a_machine_schedule_disable_inside_an_agent_still_reaches_the_daemon(mon
         machine_schedule, "_studio", lambda path, method="GET", body=None: asked.append(path) or {}
     )
 
-    main(["schedule", "disable", "sched-1", "--machine"])
+    main(["schedule", "disable", "sched-1", "--reason", "stop it", "--machine"])
     envelope = json.loads(capfd.readouterr().out)
     assert envelope["ok"] is True
     assert asked == ["/sched-1/disable"]

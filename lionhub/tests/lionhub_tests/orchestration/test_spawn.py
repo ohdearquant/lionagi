@@ -334,10 +334,10 @@ def test_build_imodel_from_spec_mixed_case_max_clamps_codex_to_xhigh(monkeypatch
     assert captor.captures[0].get("reasoning_effort") == "xhigh"
 
 
-def test_build_imodel_from_spec_mixed_case_xhigh_clamps_claude_to_high(monkeypatch):
-    """--effort XHigh on a Claude model with no xhigh tier must clamp to
-    'high', matching the lowercase 'xhigh' behavior (case must not bypass the
-    clamp). This older Sonnet release has no xhigh tier."""
+def test_build_imodel_from_spec_mixed_case_xhigh_reaches_claude_as_xhigh(monkeypatch):
+    """--effort XHigh folds to 'xhigh' and reaches Claude as written, even on
+    this older Sonnet release with no xhigh tier: the provider answers for the
+    tier, not the clamp."""
     import lionhub.orchestration.spawn as pmod
     from lionagi.testing import IModelKwargCaptor
 
@@ -346,7 +346,7 @@ def test_build_imodel_from_spec_mixed_case_xhigh_clamps_claude_to_high(monkeypat
 
     build_imodel_from_spec("claude/claude-sonnet-4-6", effort_override="XHigh")
 
-    assert captor.captures[0].get("effort") == "high"
+    assert captor.captures[0].get("effort") == "xhigh"
 
 
 # model-dependent codex effort ceilings

@@ -28,6 +28,7 @@ from lionagi_studio.operator.cancel_run import (
 )
 from lionagi_studio.operator.coordinator import OperatorCoordinator
 from lionagi_studio.operator.store import OperatorStore
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 
 def _patch_state_db(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
@@ -1565,6 +1566,39 @@ async def test_cancel_run_ambiguous_reference_returns_candidates_not_a_guess(tmp
     assert result["run_untouched"] is True
     assert set(result["candidates"]) == {first, second}
     assert await store.list_proposals_for_request(request_id) == []
+
+
+async def test_current_cancel_resolves_owned_session_ids_and_reports_name_collisions(
+    temp_db_path_without_url,
+):
+    """ADR-0123 row 9. A shared CLI id alone is invisible to the project-scoped resolver."""
+    from lionagi_studio.operator.cancel_run import _resolve_reference
+    from lionhub.state.db import StateDB
+
+    provenance = "shared-cli-run"
+    async with StateDB() as db:
+        first = await _seed_session(db, name="paired draft")
+        second = await _seed_session(db, name="paired revision")
+        foreign = await _seed_session(db, name="paired draft", project="other-project")
+        for sid in (first, second, foreign):
+            await db.update_session(sid, run_id=provenance)
+        await db.set_session_user_label(second, "selected draft")
+
+    store = OperatorStore(temp_db_path_without_url)
+    _, request_id = await _make_running_turn(store)
+    assert await _resolve_reference(store, request_id, provenance) == {"found": False}
+    assert await _resolve_reference(store, request_id, foreign) == {"found": False}
+    resolved = await _resolve_reference(store, request_id, first)
+    assert resolved["run"]["id"] == first
+    assert resolved["run"]["run_id"] == provenance
+    by_prefix = await _resolve_reference(store, request_id, first[:-1])
+    assert by_prefix["run"]["id"] == first
+    by_label = await _resolve_reference(store, request_id, "selected")
+    assert by_label["run"]["id"] == second
+    by_name = await _resolve_reference(store, request_id, "paired")
+    assert by_name["found"] is True and by_name["ambiguous"] is True
+    assert set(by_name["candidates"]) == {first, second}
+    assert by_name["truncated"] is False
 
 
 # ── "current" reference resolution ────────────────────────────────────────

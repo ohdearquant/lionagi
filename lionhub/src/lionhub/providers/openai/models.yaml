@@ -1,0 +1,64 @@
+# What lionagi knows about OpenAI's models. Nothing here limits which model a
+# request may name: a model this file does not list is sent to the provider as
+# written, and the provider says whether it exists. A model OpenAI ships needs
+# an edit here, never a code change, and only when one of these facts matters for
+# it.
+
+openai:
+  # Input tokens a model accepts. A model name is matched against the longest
+  # entry it contains, so "gpt-4.1-2025-04-14" reads the gpt-4.1 row. A model no
+  # entry matches is budgeted at the 128000-token estimate.
+  context_windows:
+    gpt-6.1-sol: 1050000
+    gpt-6.1-terra: 1050000
+    gpt-6-astra: 1050000
+    gpt-6-sol: 1050000
+    gpt-6-luna: 1050000
+    gpt-5.5: 1000000
+    gpt-5.4-mini: 1000000
+    gpt-5.4: 1048576
+    gpt-5: 1000000
+    gpt-4.1-mini: 1000000
+    gpt-4.1-nano: 1000000
+    gpt-4.1: 1000000
+    gpt-4o-mini: 128000
+    gpt-4o: 128000
+    gpt-4-turbo: 128000
+    gpt-4: 128000
+    o4-mini: 200000
+    o3-mini: 200000
+    o3: 200000
+    o1-pro: 200000
+    o1-mini: 128000
+    o1: 200000
+
+codex:
+  # The model a spec naming only the provider runs, and the specs that do so.
+  default_model: gpt-5.3-codex-spark
+  bare_specs: [codex]
+
+  # Reasoning-effort ceilings, from the codex CLI's model list and the
+  # provider's model pages, by the highest level each model takes. A higher
+  # level asked of a listed model is sent as its ceiling: ultra as max on a max
+  # model, max and ultra as xhigh on an xhigh model. A model in none of these
+  # lists is sent the level the caller asked for, and the provider refuses a
+  # level the model does not take. Names are lowercase.
+  effort_ceilings:
+    ultra: [gpt-5.6-sol, gpt-5.6-terra]
+    max: [gpt-5.6-luna, gpt-6.1-sol, gpt-6.1-terra, gpt-6-astra, gpt-6-sol, gpt-6-luna]
+    xhigh: [gpt-5.5, gpt-5.4, gpt-5.4-mini, gpt-5.3-codex, gpt-5.3-codex-spark, codex-auto-review]
+
+  # Listed models that refuse "minimal". When a request sets no effort, codex's
+  # own configured effort is passed on clamped to the model's ceiling, except
+  # "minimal" for these models, which is left for codex's built-in default.
+  no_minimal_effort: [gpt-6.1-terra, gpt-6-sol, gpt-6-luna]
+
+  context_windows:
+    gpt-6.1-sol: 1050000
+    gpt-6.1-terra: 1050000
+    gpt-6-astra: 1050000
+    gpt-6-sol: 1050000
+    gpt-6-luna: 1050000
+    codex-mini: 200000
+    o4-mini: 200000
+    o3: 200000

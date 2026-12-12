@@ -1452,12 +1452,14 @@ order that #5412 set
 `_worker_effort_sources`): node, then the run's worker routing, the pack role, the profile and the
 orchestration default. An effort suffix on the node's model counts as the node's effort unless the
 node also sets `effort`. A node value never widens the profile's account, tool or sandbox limits,
-and a profile cannot refuse one (H11), except that a node cannot raise a profile whose workload is
-light, since light also sets that worker's sandbox.
+and a profile cannot refuse one (H11). A worker is confined light when its profile's workload
+or its node's is light, and heavy otherwise: a node that lowers a heavy profile to light counts
+as light and is confined light, and a node that raises a light profile to heavy counts as heavy
+and stays confined light. A node that sets `confinement` is refused.
 A model the node names and the account is known not to serve is refused at submit; one whose
 availability is unknown is recorded as unknown, and a node that names no model records that its
 model was not checked. The checkpoint and the node's status record the requested, resolved and sent
-model, effort and workload and which layer gave each.
+model, effort, workload and confinement and which layer gave each.
 
 ### H8. Notices and the manifest
 
@@ -1595,9 +1597,9 @@ and `dry_run` prints the same text.
    N selectors + 1 loop node: a one-node check and a one-node repair with N = 2, run once, count
    1 + (3 × 1 + 2 × 1 + 2 + 1) = 9.
 6. Agent nodes: a profile that resolves to nothing from the op's cwd; a model the node names and
-   the account is known not to serve; an effort or workload the provider does not take; a workload
-   that raises a profile whose workload is light; `read_roots` or `read_only`; a worker that can
-   write only its working directory (H6).
+   the account is known not to serve; an effort or workload the provider does not take; a
+   `confinement` key; `read_roots` or `read_only`; a worker that can write only its working
+   directory (H6).
 7. Command nodes: an argv no `flow_commands` entry equals; an executable that is not absolute or
    not a regular file; an entry whose `env` is not a map of strings or names a variable H3 reserves;
    a missing or out-of-range deadline; a host that cannot build the Seatbelt policy.
@@ -1637,9 +1639,9 @@ node; they cannot be refused before the record exists.
   approved name; approve a wrapper script instead.
 - Items are kept apart by their working directories. An agent node whose profile runs without a
   filesystem sandbox can write outside its workspace, into another item's included.
-- A profile cannot refuse a node's `model`, `effort` or `workload` (H7), except that a node cannot
-  raise a profile whose workload is light, since light also sets that worker's sandbox. A profile
-  that holds its model against a node is a separate decision.
+- A profile cannot refuse a node's `model`, `effort` or `workload` (H7). A node at light also
+  confines its worker light; a node at heavy moves only the admission class, so a light profile's
+  sandbox stays. A profile that holds its model against a node is a separate decision.
 
 ### H12. Tests the implementation carries
 

@@ -52,6 +52,10 @@ response. `provider_metadata["served_model"]` describes whichever call finished
 last; when several calls share one `iModel` concurrently, it says nothing about
 a particular call. Non-CLI session lookup reads `provider_metadata["session_id"]`.
 
+Branch snapshots and newly created database branch rows apply the run usage
+identifier filter to the model's stored `provider_metadata["served_model"]`.
+A filtered report becomes `null`. A model with no report keeps the field absent.
+
 A provider can accept a streamed HTTP call and then say, inside the stream, that the
 call failed (an `error` event, `response.failed`). The chunk that says so is marked
 `call_failed` in its metadata and still delivered; when the stream ends the call fails

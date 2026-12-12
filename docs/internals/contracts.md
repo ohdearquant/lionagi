@@ -104,7 +104,8 @@ Two mechanisms in `_capture.py` back the redaction:
 
 - `differential_capture_many()` runs each declared argv under the ambient
   environment, then under a deliberately different `HOME`/`TMPDIR`/`USER` and
-  working directory. After all cases finish those two captures, it crosses one
+  working directory, which sit in a temporary directory made for that call and
+  removed after it. After all cases finish those two captures, it crosses one
   shared wall-clock second boundary and captures every ambient case again.
   Output that reads anything from the environment, current directory, or clock
   necessarily differs across the three runs; genuinely static argparse text

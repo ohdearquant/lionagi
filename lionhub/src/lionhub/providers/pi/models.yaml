@@ -1,0 +1,25 @@
+# What lionagi knows about the models the pi CLI runs. Nothing here limits which
+# model a request may name: a model this file does not list is sent to pi as
+# written, and pi says whether it exists.
+
+pi:
+  # The model a spec naming only the provider runs, and the specs that do so.
+  default_model: gemini-2.5-flash
+  bare_specs: [pi, pi-code, pi_code]
+
+  # The --provider pi is started with when a request names a model and no
+  # provider: the first prefix the model starts with picks it, and
+  # strip_prefix: true sends the model without that prefix. Only prefixes that
+  # name one provider are here; for a name such as llama, gemma or mistral, set
+  # the provider on the request, or let pi choose.
+  provider_by_model_prefix:
+    - {prefix: openrouter/, provider: openrouter, strip_prefix: true}
+    - {prefix: deepseek-, provider: deepseek}
+    - {prefix: claude-, provider: anthropic}
+    - {prefix: gpt-, provider: openai}
+    - {prefix: o1, provider: openai}
+    - {prefix: o3, provider: openai}
+    - {prefix: o4, provider: openai}
+
+  context_windows:
+    pi: 128000

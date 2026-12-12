@@ -280,6 +280,7 @@ class CheckpointWriter:
         spawn_id: str | None = None,
         context: Any | None = None,
         emitter_workload: str | None = None,
+        emitter_confinement: str | None = None,
         emitter_contains_user_settings: bool = False,
         profile_mcp_disabled: bool = False,
     ) -> None:
@@ -298,6 +299,8 @@ class CheckpointWriter:
         `None` when there's no context payload. `emitter_workload` is the class of
         the worker that asked for a node naming no assignee, when that class is not
         the default; resume reads it to refuse re-running such a node at another.
+        `emitter_confinement` is that worker's sandbox class, recorded when it differs
+        from its workload, and read by resume the same way.
         `emitter_contains_user_settings` is recorded the same way, when that worker
         ran with no settings files read.
         """
@@ -315,6 +318,8 @@ class CheckpointWriter:
             }
             if emitter_workload is not None:
                 entry["emitter_workload"] = emitter_workload
+            if emitter_confinement is not None:
+                entry["emitter_confinement"] = emitter_confinement
             if emitter_contains_user_settings:
                 entry["emitter_contains_user_settings"] = True
             if profile_mcp_disabled:

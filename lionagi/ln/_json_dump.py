@@ -23,6 +23,8 @@ from uuid import UUID
 
 import orjson
 
+from ._json_load import json_loads
+
 __all__ = [
     "get_orjson_default",
     "make_options",
@@ -341,7 +343,7 @@ def _enter_json_projection(obj: Any, active: set[int]) -> int:
 
 
 def _to_json_value(obj: Any) -> Any:
-    """Return a JSON-compatible value through the internal orjson boundary."""
+    """Return a JSON-compatible value: serialized by orjson, read back by ``json_loads``."""
     from .types import DataClass, Params, Spec
 
     projected = _project_json_value(
@@ -355,7 +357,7 @@ def _to_json_value(obj: Any) -> Any:
         _json_projection_default,
         orjson.OPT_PASSTHROUGH_DATACLASS,
     )
-    return orjson.loads(output)
+    return json_loads(output)
 
 
 # defaults & options
@@ -668,7 +670,7 @@ def json_dumps(
     out = json_dumpb(obj, **kwargs)
     if not decode:
         return out
-    return orjson.loads(out) if as_loaded else out.decode("utf-8")
+    return json_loads(out) if as_loaded else out.decode("utf-8")
 
 
 # streaming for very large outputs

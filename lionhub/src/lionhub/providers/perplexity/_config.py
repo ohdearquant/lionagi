@@ -5,6 +5,7 @@ from enum import Enum
 
 from lionagi.service.connections.provider_config import LazyType, ProviderConfig
 from lionagi.service.connections.registry import EndpointType
+from lionhub.providers._model_data import provider_models
 
 
 class PerplexityConfigs(ProviderConfig, Enum):
@@ -23,9 +24,7 @@ PerplexityConfigs._PROVIDER_ALIASES = []
 PerplexityConfigs._API_KEY_ENV = "PERPLEXITY_API_KEY"
 
 
-CONTEXT_WINDOWS: dict[str, int] = {
-    "sonar-pro": 200_000,
-    "sonar": 128_000,
-}
+# The windows are data in this package's models.yaml.
+CONTEXT_WINDOWS: dict[str, int] = provider_models(__package__, "perplexity").context_windows()
 
 __all__ = ("PerplexityConfigs", "CONTEXT_WINDOWS")

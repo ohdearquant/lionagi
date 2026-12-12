@@ -760,3 +760,79 @@ def test_the_files_searched_are_the_ones_the_loader_reads(home):
         assert found.startswith(f"{agents / 'locked.md'} cannot be read")
     finally:
         (agents / "locked.md").chmod(0o644)
+
+
+# ------------------------------------------------- a refusal about a read rule carries its type
+
+#: Each way the loader refuses a profile over deny_read, read_roots or read_only, as the text of
+#: the profile's file.
+_READ_RULE_REFUSALS = [
+    pytest.param(f"---\ndeny_read: {VAULT}\n---\n", id="deny-read-not-a-list"),
+    pytest.param("---\ndeny_read:\n  - vault\n---\n", id="deny-read-relative"),
+    pytest.param("---\ndeny_read:\n  - ~/keys*\n---\n", id="deny-read-pattern"),
+    pytest.param("---\nread_roots:\n---\n", id="read-roots-no-value"),
+    pytest.param("---\nread_roots:\n  - ~/\n---\n", id="read-roots-home"),
+    pytest.param("---\nread_roots:\n  - /opt/../keys\n---\n", id="read-roots-dot-dot"),
+    pytest.param(
+        f"---\nname: [broken\ndeny_read:\n  - {VAULT}\n---\nReview.\n", id="unread-deny-read"
+    ),
+    pytest.param(
+        f"---\nname: [broken\nread_roots:\n  - {KEYS}\n---\nReview.\n", id="unread-read-roots"
+    ),
+    pytest.param("---\nname: [broken\nread_only: true\n---\nReview.\n", id="unread-read-only"),
+    pytest.param(f"\u3164---\n{{deny_read: [{KEYS}]}}\n---\n\nReview.\n", id="hidden-block"),
+    pytest.param(f"Review.\n---\n? read_roots\n: [{KEYS}]\n---\nMore.\n", id="misplaced-block"),
+    pytest.param("---\nname: late\n---\nReview.\n\n---\n{read_only: true}\n---\n", id="late-block"),
+]
+
+#: Loader refusals about other settings; the second names a read rule only in a value it quotes.
+_OTHER_REFUSALS = [
+    pytest.param("---\nmcp: everything\n---\n", id="mcp"),
+    pytest.param("---\nscratch: read_only\n---\n", id="value-naming-a-key"),
+    pytest.param("Review.\n---\nmodel: sonnet\n---\nMore.\n", id="misplaced-model"),
+]
+
+
+@pytest.mark.parametrize("text", _READ_RULE_REFUSALS)
+def test_every_loader_refusal_about_a_read_rule_has_its_own_type(home, text):
+    (home / ".lionagi" / "agents" / "rules.md").write_text(text)
+    with pytest.raises(child_sandbox._ProfileReadRuleError):
+        spawn.load_agent_profile("rules")
+
+
+@pytest.mark.parametrize("text", _OTHER_REFUSALS)
+def test_a_loader_refusal_about_another_setting_is_not_a_read_rule_refusal(home, text):
+    (home / ".lionagi" / "agents" / "other.md").write_text(text)
+    with pytest.raises(ConfigurationError) as refused:
+        spawn.load_agent_profile("other")
+    assert not isinstance(refused.value, child_sandbox._ProfileReadRuleError)
+
+
+def test_a_stage_raises_a_read_rule_refusal_whose_message_names_no_key(home, monkeypatch):
+    from lionhub.orchestration.engines import engine
+
+    refusal = child_sandbox._ProfileReadRuleError("agent profile 'critic': an entry is refused")
+
+    def load(name):
+        raise refusal
+
+    monkeypatch.setattr(spawn, "load_agent_profile", load)
+    # No file names a read rule, so only the refusal's type can say what it is about.
+    with pytest.raises(child_sandbox._ProfileReadRuleError) as refused:
+        engine._refuse_stage_deny_read("critic")
+    assert refused.value is refusal
+
+
+def test_a_stage_reads_another_refusal_naming_a_key_as_a_failed_load(home, monkeypatch):
+    from lionhub.orchestration.engines import engine
+
+    _stage_profile(home, "critic")
+
+    def load(name):
+        raise ConfigurationError(
+            "agent profile 'critic': scratch must be true, false or keep, not 'read_roots'"
+        )
+
+    monkeypatch.setattr(spawn, "load_agent_profile", load)
+    # The file names no read rule, so the stage runs on its other settings.
+    assert engine._refuse_stage_deny_read("critic") is None

@@ -129,11 +129,17 @@ async def test_a_hold_inside_the_lease_is_untouched(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_the_closure_names_a_later_settled_attempt_on_the_same_scope(tmp_path):
+@pytest.mark.parametrize("existing_v1", [False, True], ids=["fresh", "upgrade"])
+async def test_the_sweep_seeks_later_settlements_on_the_exact_scope(
+    tmp_path, monkeypatch, existing_v1
+):
     clock = Clock(T0)
     ledger = make_ledger(tmp_path, clock)
     shared = scope()
     held = await ledger.reserve(shared, uuid4(), quote(2), (spec(),))
+    other = await ledger.reserve(
+        Scope("endpoint", shared.id, shared.provider), uuid4(), quote(2), (spec(),)
+    )
     clock.now = T0 + timedelta(minutes=10)
     retry = await ledger.reserve(shared, uuid4(), quote(2), (spec(),))
     assert (
@@ -141,12 +147,36 @@ async def test_the_closure_names_a_later_settled_attempt_on_the_same_scope(tmp_p
         == "settled"
     )
 
+    if existing_v1:
+        with sqlite3.connect(ledger.path) as connection:
+            connection.execute("DROP INDEX IF EXISTS attempt_settled_by_scope")
+
+    statements = []
+    connect = ledger._connect
+
+    def traced_connect():
+        connection = connect()
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(ledger, "_connect", traced_connect)
     clock.now = T0 + LEASE + timedelta(minutes=1)
     await ledger.reserve(scope(), uuid4(), quote(1), (spec(),))
 
-    [(_, attempt_id, _, source_ref, _)] = adjustments(ledger.path)
-    assert attempt_id == str(held.attempt_id)
-    assert "later settled attempt on this scope: yes" in source_ref
+    records = adjustments(ledger.path)
+    assert len(records) == 2
+    evidence = {row[1]: row[3] for row in records}
+    assert "later settled attempt on this scope: yes" in evidence[str(held.attempt_id)]
+    assert "later settled attempt on this scope: no" in evidence[str(other.attempt_id)]
+
+    probe = next(sql for sql in statements if "AND created_at >" in sql)
+    with sqlite3.connect(ledger.path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (1,)
+        plan = connection.execute("EXPLAIN QUERY PLAN " + probe).fetchone()[3]
+    assert "attempt_settled_by_scope" in plan
+    assert all(
+        bound in plan for bound in ("provider=?", "scope_kind=?", "scope_id=?", "created_at>?")
+    )
 
 
 @pytest.mark.anyio

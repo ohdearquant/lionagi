@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import lionhub.state.db as state_db_mod
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
@@ -217,6 +218,56 @@ async def test_get_run_keeps_session_and_cli_run_identities_distinct(patched_run
     assert result["id"] == session_id
     assert result["session_id"] == session_id
     assert result["run_id"] == cli_run_id
+
+
+@pytest.mark.usefixtures("temp_db_path_without_url")
+async def test_current_run_detail_uses_session_key_and_emits_placeholders(
+    patched_runs_svc, monkeypatch
+):
+    """ADR-0123 row 6. Detail has its own placeholder fields and missing-count defaults."""
+    from unittest.mock import AsyncMock
+
+    from lionhub.serve.daemon.services import sessions
+
+    svc, db_path = patched_runs_svc
+    session_id, cli_run_id = str(uuid.uuid4()), "fixture-cli-run"
+    await seed_session(db_path, session_id=session_id, run_id=cli_run_id)
+    async with StateDB(db_path) as db:
+        await db.update_session(session_id, total_cost_usd=0.0)
+    assert await svc.get_run(cli_run_id) is None
+    observed = await svc.get_run(session_id)
+    assert observed["id"] == observed["session_id"] == session_id
+    assert observed["run_id"] == cli_run_id
+    assert (observed["branch_count"], observed["message_count"], observed["total_cost_usd"]) == (
+        0,
+        0,
+        0.0,
+    )
+
+    source = await sessions.get_session(session_id)
+    assert source["ended_at"] is not None
+    # An older reader can omit aggregate evidence. Add distinguishable values for the
+    # four placeholder fields to detect accidental pass-through.
+    for key in ("branches", "message_stats", "total_cost_usd"):
+        source.pop(key)
+    source.update(
+        task="provided task", manifest={"provided": True}, error="provided error", cwd="/provided"
+    )
+    monkeypatch.setattr(sessions, "get_session", AsyncMock(return_value=source))
+    projected = await svc.get_run(session_id)
+    assert projected["status"] == source["status"]
+    assert projected["finished_at"] == source["ended_at"]
+    assert (projected["task"], projected["manifest"], projected["error"], projected["cwd"]) == (
+        "",
+        {},
+        None,
+        None,
+    )
+    assert (projected["branch_count"], projected["message_count"], projected["total_cost_usd"]) == (
+        0,
+        0,
+        None,
+    )
 
 
 # Test 5 — step_count matches branch count; steps list is populated

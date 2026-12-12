@@ -1411,6 +1411,11 @@ A refused construction remains visible with no dispatch. An uncapped request has
 estimate and does not enable token calibration. Repeated fold estimates and rethrows of a
 latched refusal add no requests.
 
+For Anthropic, each request records its prepared `max_tokens` and `effort`.
+The effort is `null` when the request carries no recognized effort. The startup
+output shows the configured limit for each model role. When an empty response
+hits its output limit, the failure message gives that response's request settings.
+
 The request's `dispatch_started` marks entry into its API execution, while
 `selected_attempts` associates actual routed account selections and attempt IDs with that
 request. A retry can select another attempt without creating another request. A selection
@@ -1444,7 +1449,8 @@ cancelled calls and streams closed early have no observed token counts.
 A request's `estimated_cost_nusd` holds a list-price estimate in integer nanodollars
 when the current Anthropic price table can price the complete usage report. The
 response must report the `standard` service tier, or the recorded request must specify
-`standard_only` when the response omits the tier. The estimate uses the provider-reported
+`standard_only` when the response omits the tier. A routed request uses the tier put on
+the wire for its selected attempt, including the router’s default. The estimate uses the provider-reported
 `served_model`. The same row shows the requested `model`. Each estimate rounds up once
 from the table's exact rates. Missing or unpriceable usage leaves the estimate `null`.
 Billed spend is a separate accounting measure.

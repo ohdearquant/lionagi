@@ -20,6 +20,7 @@ import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -339,21 +340,26 @@ def test_enable_and_disable_report_the_state_that_was_committed(studio):
         "enabled": True,
     }
     assert studio.recorded[-1]["content_type"] == "application/json"
+    enabled = studio.recorded[-1]["body"]
+    # The change went through the MCP server, and the child it started says so.
+    assert enabled["origin"] == "mcp"
+    assert Path(enabled["cwd"]).is_absolute()
     assert result_of("schedule.disable", {"id": "sched-1", "reason": "planned maintenance"}) == {
         "schedule_id": "sched-1",
         "enabled": False,
     }
     assert studio.recorded[-1]["content_type"] == "application/json"
-    assert studio.recorded[-1]["body"] == {"reason": "planned maintenance"}
+    # The child says who it is with the reason; Studio records that as client-reported.
+    assert studio.recorded[-1]["body"] == {"reason": "planned maintenance", **enabled}
 
 
-def test_disable_without_a_reason_sends_no_body(studio):
-    assert result_of("schedule.disable", {"id": "sched-1"}) == {
-        "schedule_id": "sched-1",
-        "enabled": False,
-    }
-    assert studio.recorded[-1]["method"] == "POST"
-    assert studio.recorded[-1]["body"] is None
+def test_disable_without_a_reason_is_refused_before_calling_studio(studio):
+    entry = call("schedule.disable", {"id": "sched-1"})
+
+    assert entry["ok"] is False
+    assert entry["error"]["kind"] == "invalid_input"
+    assert "--reason is required" in entry["error"]["message"]
+    assert studio.recorded == []
 
 
 @pytest.mark.parametrize("reason", ["", " ", "\t\n"])

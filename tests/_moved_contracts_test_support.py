@@ -1503,6 +1503,7 @@ CONTRACTS: tuple[MoveContract, ...] = (
         kind="module",
         public_names=_CHAT_SCHEMA_NAMES,
     ),
+    MoveContract(old="lionagi.libs.file", new="lionhub.tools.chunking", kind="package"),
 )
 
 

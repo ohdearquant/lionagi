@@ -33,9 +33,14 @@ class TestCmdArgs:
         assert args[i + 1] == "Gemini 4 Argon (High)"
 
     def test_pro_model_resolves_to_high(self):
-        args = GeminiCodeRequest(prompt="hi", model="gemini-3-pro-preview").as_cmd_args()
+        args = GeminiCodeRequest(prompt="hi", model="gemini-3.1-pro").as_cmd_args()
         i = args.index("--model")
         assert args[i + 1] == "Gemini 3.1 Pro (High)"
+
+    def test_an_unlisted_model_reaches_agy_as_written(self):
+        args = GeminiCodeRequest(prompt="hi", model="gemini-5-pro").as_cmd_args()
+        i = args.index("--model")
+        assert args[i + 1] == "gemini-5-pro"
 
     def test_yolo_emits_skip_permissions(self):
         args = GeminiCodeRequest(prompt="hi", yolo=True).as_cmd_args()

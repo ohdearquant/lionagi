@@ -289,7 +289,9 @@ async def test_pre_spawn_argv_uses_filled_frozen_environment(scripted, monkeypat
     assert seen["prepare_env"] is seen["spawn_env"]
     assert seen["spawn_env"]["SNAPSHOT_PROBE"] == "before"
     assert seen["spawn_env"]["CODEX_HOME"] == str(tmp_path)
-    assert seen["argv"] == (state.program, "--prepared")
+    # The CLI starts through the group launcher, which execs the command after "--".
+    argv = seen["argv"]
+    assert argv[argv.index("--") + 1 :] == (state.program, "--prepared")
 
 
 @pytest.mark.asyncio(loop_scope="function")

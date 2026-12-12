@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
@@ -1580,10 +1582,35 @@ def _names_credential_header(name: Any) -> bool:
     )
 
 
-def _cache_key_digest(value: Any) -> str:
-    """``sha256:`` and the first 16 hex digits of the SHA-256 of *value*'s ``repr``.
+# The key of the response cache's digests, drawn when this module is imported and drawn
+# again in every child the process forks, so no two processes hold the same key. A plain
+# hash of a credential lets anyone who can read cache keys test candidate secrets offline,
+# and a short one, such as a proxy password, falls quickly; a keyed digest cannot be
+# reproduced without this key, which never leaves the process. The cache is aiocache's
+# in-memory backend unless configured otherwise, with a 300-second ttl, so its entries
+# never outlive the process and a new key after a restart only costs a miss; a forked
+# child likewise misses on the entries it inherited. A cache backend shared between
+# processes still works: requests keyed by a credential digest are then cached per process.
+_CACHE_KEY_HMAC_KEY = os.urandom(32)
 
-    The ``repr`` keeps values of different types apart where their text is the same
+
+def _draw_cache_key() -> None:
+    """Replace ``_CACHE_KEY_HMAC_KEY`` with a fresh random key for this process."""
+    global _CACHE_KEY_HMAC_KEY
+    _CACHE_KEY_HMAC_KEY = os.urandom(32)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_draw_cache_key)
+
+
+def _cache_key_digest(value: Any) -> str:
+    """``hmac-sha256:`` and the first 16 hex digits of a keyed digest of *value*'s ``repr``.
+
+    The digest is HMAC-SHA256 under ``_CACHE_KEY_HMAC_KEY``, so within one process the
+    same value always has the same digest and different values different ones, and no
+    one without the process's key can compute the digest of a guessed value. The ``repr``
+    keeps values of different types apart where their text is the same
     (``None`` and ``"None"``), as the cache key built from the values themselves did. A
     ``SecretStr`` is read as its text, whether it is *value* itself or sits inside a dict,
     list, tuple, set or frozenset: its ``repr`` masks the text, so two different secrets
@@ -1594,7 +1621,7 @@ def _cache_key_digest(value: Any) -> str:
         data = b"b" + bytes(value)
     else:
         data = repr(value).encode("utf-8", "surrogatepass")
-    return "sha256:" + hashlib.sha256(data).hexdigest()[:16]
+    return "hmac-sha256:" + hmac.new(_CACHE_KEY_HMAC_KEY, data, hashlib.sha256).hexdigest()[:16]
 
 
 def _secret_text_revealed(value: Any, open_ids: set[int]) -> Any:

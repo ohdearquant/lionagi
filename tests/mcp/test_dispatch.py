@@ -954,6 +954,29 @@ def machine_process_result(monkeypatch):
     return set_result
 
 
+def test_a_machine_child_is_told_it_was_started_by_this_server(monkeypatch):
+    import os
+
+    seen: dict = {}
+
+    def run(argv, **kwargs):
+        seen.update(kwargs["env"])
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setenv("LIONAGI_EXAMPLE_INHERITED", "kept")
+    monkeypatch.delenv(dispatch.config.MACHINE_CHILD_ENV_VAR, raising=False)
+    monkeypatch.setattr(dispatch.config, "li_command", lambda: ["fixture-li"])
+    monkeypatch.setattr(dispatch.subprocess, "run", run)
+
+    call(ops=[{"op": "handshake"}])
+
+    assert seen[dispatch.config.MACHINE_CHILD_ENV_VAR] == "1"
+    # The rest of the server's environment still reaches the child...
+    assert seen["LIONAGI_EXAMPLE_INHERITED"] == "kept"
+    # ...and the server's own environment is left as it was.
+    assert dispatch.config.MACHINE_CHILD_ENV_VAR not in os.environ
+
+
 @pytest.mark.parametrize(
     "stdout",
     [b"", b'{"ok": false,', b"null", b"\xff", b'{"ok": true, "contract_version": 1, "data": {}}'],

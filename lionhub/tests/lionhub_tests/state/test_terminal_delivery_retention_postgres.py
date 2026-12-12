@@ -38,6 +38,7 @@ from lionhub.state.lifecycle.deliveries import (
 from tests._state_seed import seed_progression_session
 
 from ._pg_cleanup import drop_test_database
+from .conftest import require_postgres_driver
 from .test_terminal_delivery_retention import CONSUMER, _mixed_session, _terminal
 from .test_terminal_delivery_retention import store as sqlite_store  # noqa: F401
 
@@ -112,7 +113,7 @@ def _assert_no_repeated_survivor_scans(plan, relations):
 
 @asynccontextmanager
 async def _fresh_store(pg_url, monkeypatch):
-    pytest.importorskip("asyncpg")
+    require_postgres_driver("asyncpg")
     url = make_url(pg_url)
     name = f"retention_{uuid.uuid4().hex[:12]}"
     admin = create_async_engine(
@@ -144,7 +145,7 @@ async def _fresh_store(pg_url, monkeypatch):
 
 @asynccontextmanager
 async def _pg_connection(raw_url):
-    asyncpg = pytest.importorskip("asyncpg")
+    asyncpg = require_postgres_driver("asyncpg")
     conn = await asyncpg.connect(raw_url, timeout=5, command_timeout=5)
     try:
         yield conn

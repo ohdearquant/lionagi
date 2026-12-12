@@ -176,6 +176,7 @@
       "close_shared_db",
       "default_db_path",
       "get_shared_db",
+      "invocation_status_clause",
       "read_only_open_supported",
       "register_shared_db",
       "state_db_file",

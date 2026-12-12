@@ -87,12 +87,14 @@ describe("AttentionQueue.tsx — source contract", () => {
     expect(src).toMatch(/ItemLink/);
   });
 
-  it("gated items only offer Acknowledge — a gate is resolved by the real approve/reject action, not a discharge", () => {
-    expect(src).toMatch(/isGated\s*=\s*item\.reason\s*===\s*"gated"/);
-    expect(src).toMatch(/\{!isGated\s*&&/);
-    // Acknowledge must sit outside the !isGated guard so it always renders.
+  it("gated and unreadable items only offer Acknowledge — a gate is resolved by the real approve/reject action, not a discharge", () => {
+    expect(src).toMatch(
+      /acknowledgeOnly\s*=\s*item\.reason\s*===\s*"gated"\s*\|\|\s*item\.reason\s*===\s*"unavailable"/,
+    );
+    expect(src).toMatch(/\{!acknowledgeOnly\s*&&/);
+    // Acknowledge must sit outside the !acknowledgeOnly guard so it always renders.
     const ackIndex = src.indexOf('save("acknowledged")');
-    const guardIndex = src.indexOf("{!isGated &&");
+    const guardIndex = src.indexOf("{!acknowledgeOnly &&");
     expect(ackIndex).toBeGreaterThan(-1);
     expect(guardIndex).toBeGreaterThan(-1);
     expect(ackIndex).toBeLessThan(guardIndex);

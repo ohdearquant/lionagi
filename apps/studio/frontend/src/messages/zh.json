@@ -793,7 +793,8 @@
     "counts": {
       "orchestrations": "{count} 个编排运行中",
       "agents": "{count} 个智能体运行中",
-      "attention": "{count} 个需关注"
+      "attention": "{count} 个需关注",
+      "partial": "仅显示部分运行中的工作"
     },
     "group": {
       "direct": "直接运行",
@@ -864,6 +865,7 @@
     },
     "attention": {
       "incomplete": "需要关注的项目数据不完整。",
+      "daemonTooOld": "此守护进程早于 1.2.0，无法提供需要关注的项目。请升级守护进程以查看。",
       "title": "需要关注",
       "viewAll": "查看全部 →",
       "open": "打开 →",

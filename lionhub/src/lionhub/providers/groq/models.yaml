@@ -1,0 +1,13 @@
+# What lionagi knows about the models Groq serves. Nothing here limits which
+# model a request may name: a model this file does not list is sent to the
+# provider as written, and the provider says whether it exists.
+
+groq:
+  # Input tokens a model accepts. A model name is matched against the longest
+  # entry it contains. A model no entry matches is budgeted at the 128000-token
+  # estimate.
+  context_windows:
+    llama-3.3-70b-versatile: 128000
+    llama-3.1-8b-instant: 128000
+    mixtral-8x7b-32768: 32768
+    gemma2-9b-it: 8192

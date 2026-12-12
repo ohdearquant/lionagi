@@ -638,7 +638,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# orkestrasyon aktif} other {# orkestrasyon aktif}}",
       "agents": "{count, plural, one {# ajan canlı} other {# ajan canlı}}",
-      "attention": "{count, plural, one {# dikkat gerektiriyor} other {# dikkat gerektiriyor}}"
+      "attention": "{count, plural, one {# dikkat gerektiriyor} other {# dikkat gerektiriyor}}",
+      "partial": "Devam eden işin yalnızca bir kısmı gösteriliyor"
     },
     "group": {
       "direct": "doğrudan",
@@ -709,6 +710,7 @@
     },
     "attention": {
       "incomplete": "İlgilenilmesi gereken öğelerin verileri eksik.",
+      "daemonTooOld": "Bu daemon 1.2.0'dan eski ve ilgilenilmesi gereken öğeleri bildirmiyor. Bunları görmek için daemon'u yükseltin.",
       "title": "dikkat gerekiyor",
       "viewAll": "tümünü gör →",
       "open": "aç →",

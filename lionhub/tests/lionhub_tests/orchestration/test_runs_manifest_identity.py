@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -123,6 +124,7 @@ def test_empty_run_ids_fall_through_and_consume_handoff(
 
 @pytest.mark.parametrize("source", ["explicit", "inherited", "generated"])
 def test_valid_allocation_uses_one_id_and_consumes_handoff(isolated_runs, monkeypatch, source):
+    """ADR-0123 A1 row 3. An allocated workspace starts running without a Session key."""
     if source == "explicit":
         # An ignored invalid inherited ID is consumed, not validated.
         monkeypatch.setenv("LIONAGI_RUN_ID", "invalid/parent")
@@ -134,10 +136,16 @@ def test_valid_allocation_uses_one_id_and_consumes_handoff(isolated_runs, monkey
         assert run.run_id == "handoff-run"
     else:
         run = runs_mod.allocate_run()
-        assert run.run_id
+        assert re.fullmatch(r"[0-9]{8}T[0-9]{6}-[0-9a-f]{6}", run.run_id)
     assert run.state_root == isolated_runs / run.run_id
     assert run.state_root.resolve().parent == isolated_runs.resolve()
-    assert run.read_manifest()["run_id"] == run.run_id
+    assert run.manifest_path == run.state_root / "run.json"
+    manifest = run.read_manifest()
+    assert manifest["run_id"] == run.run_id
+    assert manifest["status"] == "running"
+    assert isinstance(manifest["started_at"], float)
+    assert manifest["ended_at"] is None
+    assert "session_id" not in manifest
     assert "LIONAGI_RUN_ID" not in runs_mod.os.environ
 
 

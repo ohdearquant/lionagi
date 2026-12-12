@@ -44,6 +44,7 @@ from lionagi.libs.path_safety import (
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
+    GroupLaunch,
     SignalGate,
     _group_has_members,
     _pop_state_store_settings,
@@ -608,6 +609,140 @@ def redact_runtime_fields_in_place(data) -> None:
         ) from None
 
 
+class _KeptInput:
+    """A child's input pipe whose read end this process keeps open after the spawn.
+
+    A prompt that fits in the pipe is written in full whether or not the child reads it, so
+    the write cannot show that the child stopped reading. While this process holds the read
+    end, the bytes the child never read are still in the pipe when it exits, and
+    :meth:`unread` counts them.
+    """
+
+    def __init__(self, read_fd: int, write_fd: int) -> None:
+        self._read_fd: int | None = read_fd
+        self._write_fd: int | None = write_fd
+        self._transport: asyncio.WriteTransport | None = None
+
+    async def open_writer(self) -> asyncio.StreamWriter:
+        """A stream writer on the write end, which it then owns."""
+        fd, self._write_fd = self._write_fd, None
+        if fd is None:
+            raise RuntimeError("the input pipe's write end is already open or closed")
+        loop = asyncio.get_running_loop()
+        try:
+            pipe = os.fdopen(fd, "wb", buffering=0)
+        except BaseException:
+            os.close(fd)
+            raise
+        try:
+            transport, protocol = await loop.connect_write_pipe(
+                lambda: asyncio.streams.FlowControlMixin(loop=loop), pipe
+            )
+        except BaseException:
+            pipe.close()
+            raise
+        self._transport = transport
+        return asyncio.StreamWriter(transport, protocol, None, loop)
+
+    def unread(self) -> int | None:
+        """Bytes still in the pipe, or None when the count cannot be read."""
+        if self._read_fd is None:
+            return None
+        try:
+            import fcntl
+            import struct
+            import termios
+
+            raw = fcntl.ioctl(self._read_fd, termios.FIONREAD, bytes(4))
+        except (ImportError, OSError):
+            return None
+        return struct.unpack("i", raw)[0]
+
+    def close_read_end(self) -> None:
+        """Close the read end: with no reader left, a write waiting on a full pipe fails at once."""
+        fd, self._read_fd = self._read_fd, None
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    def close(self) -> None:
+        self.close_read_end()
+        fd, self._write_fd = self._write_fd, None
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        if self._transport is not None:
+            self._transport.close()
+
+
+def _close_group_launch(proc: Any) -> bool:
+    """Close the lifeline of *proc*'s group sentinel; whether *proc* was started with one.
+
+    The input pipe ends this process kept for *proc* (:class:`_KeptInput`) close here too.
+    """
+    kept = getattr(proc, "_lionagi_kept_input", None)
+    if isinstance(kept, _KeptInput):
+        kept.close()
+    launch = getattr(proc, "_lionagi_group_launch", None)
+    if not isinstance(launch, GroupLaunch):
+        return False
+    launch.close()
+    return True
+
+
+@dataclass
+class _PublishedChild:
+    """A spawned child, handed to its caller as soon as the create call returns it.
+
+    The spawn task still waits after that (for the exec, the start time, the worker record).
+    A caller that unwinds in that wait ends the child itself, in its own frame, through
+    :func:`_end_published_child`: a callback on the spawn task would wait for an event loop
+    that may never run again, as when the loop is closed or the process leaves with
+    ``os._exit``. The caller reads the group's identity there, as the spawn task would, and
+    ends the whole group by it, so a member the child has already started goes too; where
+    the identity cannot be read, only the child is signalled. Whatever the spawn task reads
+    of the group afterwards, the late-spawn cleanup and the failure path end what is left of
+    it by that, as for any abandoned spawn. ``ended`` tells the failure path that the child
+    itself was signalled already.
+    """
+
+    marker: str
+    proc: Any = None
+    ended: bool = False
+
+
+def _end_published_child(published: _PublishedChild) -> None:
+    """End a published child once, synchronously, with what can be read of its group now.
+
+    The spawn task has not read the group's identity yet, so it is read here the same way
+    (:func:`observe_spawned`, then the start-time witnesses). With it the whole group is
+    ended, a member the child already started included; without it only the child is
+    signalled, and its sentinel ends with the lifeline. The launch is left open, since the
+    spawn task may still be reading its exec status; whoever settles the child closes it.
+    """
+    if published.ended or published.proc is None:
+        return
+    published.ended = True
+    proc = published.proc
+    try:
+        witnesses = _witnesses_for_spawn(
+            proc, observe_spawned(proc.pid, expected_marker=published.marker)
+        )
+    except Exception:
+        witnesses = ()
+    _end_group_with_evidence(proc, witnesses)
+
+
+async def _settle_published_child(proc: Any, spawned: SpawnedProcess | None) -> _ChildGroupCleanup:
+    """Settle a child the caller already signalled: close its lifeline, give its group a
+    bounded moment to empty, and read the outcome. Nothing is signalled here."""
+    _close_group_launch(proc)
+    with CancelScope(shield=True), move_on_after(5.0):
+        await _wait_owned_child_exit(proc)
+        await _wait_group_empty(proc.pid)
+    return _group_cleanup_outcome(proc, spawned)
+
+
 def _kill_abandoned_spawn(task: asyncio.Future) -> _ChildGroupCleanup:
     """End the group of a child nobody is left to receive.
 
@@ -642,6 +777,7 @@ def _kill_abandoned_spawn(task: asyncio.Future) -> _ChildGroupCleanup:
             witnesses,
             expected_marker=spawned._group_marker,
         )
+    _close_group_launch(proc)
     return _group_cleanup_outcome(proc, spawned)
 
 
@@ -656,6 +792,9 @@ async def _cleanup_abandoned_spawn(
     try:
         await start_gate.wait()
         entered.set()
+        # Group-wide by the spawn's identity, also when the caller's unwind has signalled the
+        # child alone already (_end_published_child): a member the child started before that
+        # signal is still in the group.
         outcome = _kill_abandoned_spawn(task)
         if not task.cancelled() and task.exception() is None:
             proc, spawned = task.result()
@@ -664,6 +803,9 @@ async def _cleanup_abandoned_spawn(
                 # backstop. Reuse the bounded child-exit poll, not a pipe wait.
                 with move_on_after(5.0):
                     await _wait_owned_child_exit(proc)
+                    # A member the kill reached, and the sentinel whose lifeline it closed,
+                    # leave the group a moment later; the group is read once they have.
+                    await _wait_group_empty(proc.pid)
                 outcome = _group_cleanup_outcome(proc, spawned)
         if outcome is _ChildGroupCleanup.CONFIRMED_EMPTY:
             _finish_child_lease(lease, outcome)
@@ -738,6 +880,26 @@ def _end_group_with_evidence(
 
 
 _GROUP_EXIT_POLL_SECONDS = 0.02
+# How long teardown waits for a group's sentinel to leave once its lifeline is closed. The
+# sentinel is already blocked reading the lifeline, so it exits as soon as it sees end of file.
+_SENTINEL_EXIT_SECONDS = 1.0
+
+
+async def _wait_group_empty(pgid: int) -> None:
+    """Poll until group *pgid* has no member or cannot be read; the caller bounds the wait.
+
+    A number that is not a child's pid (not an int, or init's 1 and below) is never probed,
+    as everywhere else a group number reaches ``os.killpg``.
+    """
+    if type(pgid) is not int or pgid <= 1:
+        return
+    while True:
+        try:
+            if not _group_has_members(pgid):
+                return
+        except Exception:
+            return
+        await asyncio.sleep(_GROUP_EXIT_POLL_SECONDS)
 
 
 async def end_child_group(
@@ -849,6 +1011,16 @@ async def end_child_group(
                     expected_marker=expected_marker,
                     **sync_kwargs,
                 )
+    if (
+        not witnesses
+        and getattr(proc, "returncode", None) is not None
+        and _close_group_launch(proc)
+    ):
+        # No member could be signalled, so nothing has ended the group's sentinel, which
+        # leaves only when its lifeline closes. Close it here and give it a moment to go, so
+        # the group is read as it would be with no sentinel in it.
+        with move_on_after(min(grace, _SENTINEL_EXIT_SECONDS)):
+            await _wait_group_empty(proc.pid)
     return _group_cleanup_outcome(proc, spawned)
 
 
@@ -1058,6 +1230,9 @@ async def _bounded_cli_cleanup(
                 log.warning("CLI %s helper remains owned after cutoff (pid %s)", name, proc.pid)
             elif not task.cancelled():
                 task.exception()
+    # The group has been dealt with, so the sentinel's lifeline goes whatever the outcome: a
+    # sentinel the signal did not reach then ends by itself.
+    _close_group_launch(proc)
     if cancellations >= 2 or witness_error is not None or witness_unconfirmed:
         result.outcome = _ChildGroupCleanup.UNCONFIRMED
     if result.outcome is _ChildGroupCleanup.CONFIRMED_EMPTY:
@@ -1166,6 +1341,18 @@ async def _observe_running_child(
         delay = min(delay * 2, 0.05)
         observed = observe_spawned(child.pid, expected_marker=expected_marker)
     return observed
+
+
+class CLIExitError(RuntimeError):
+    """A CLI that exited with a nonzero status: the message is its redacted standard error.
+
+    ``returncode`` is the status, negative for a signal, so a caller can report the failure
+    without the message, which can name the account the CLI is signed in to.
+    """
+
+    def __init__(self, message: str, returncode: int | None = None) -> None:
+        super().__init__(message)
+        self.returncode = returncode
 
 
 def _no_stderr_reason(
@@ -1509,8 +1696,10 @@ async def ndjson_from_cli(
     read to its end); waiting for the stderr reader takes at most two seconds.
     ``on_input_incomplete``, when given, is called after such an exit and before
     ``on_clean_exit``, with a sentence saying the child closed its input before ``stdin_data``
-    was all written. The write waits until every byte is in the child's pipe, so a child that
-    stops reading is seen whenever what it left unread does not fit in the pipe. See
+    was all written, or with one saying how many bytes of it were still in the pipe when the
+    child exited. The write waits until every byte is in the child's pipe, and with this
+    callback the pipe's read end stays open here until the child has exited, so a child that
+    stops reading is seen whether or not what it left unread fits in the pipe. See
     docs/internals/providers.md#cli-subprocess-lifecycle. An internal plain-text consumer can
     accept stdout chunks directly and requires EOF, including after the child exits.
     """
@@ -1589,6 +1778,8 @@ async def ndjson_from_cli(
         stdin_payload = stdin_data.encode() if isinstance(stdin_data, str) else stdin_data
     elif stdin is not _INHERIT_STDIN:
         kwargs["stdin"] = stdin
+    # Only a caller told of an incomplete input needs what the child left unread counted.
+    keep_input = stdin_payload is not None and on_input_incomplete is not None
 
     # Admission is synchronous after capacity is acquired, before a task can
     # attempt an OS spawn. A waiter waking after owner close starts no child.
@@ -1603,6 +1794,7 @@ async def ndjson_from_cli(
         lease.release()
         raise
     spawn_permitted = asyncio.Event()
+    published = _PublishedChild(marker=spawn_marker)
 
     async def _spawn_and_register() -> tuple[asyncio.subprocess.Process, SpawnedProcess]:
         nonlocal redaction_env, opaque_env, bounded_env
@@ -1640,7 +1832,36 @@ async def ndjson_from_cli(
                 opaque_env = _opaque_env_values({**spawn_env, **withheld}, redaction_env)
                 bounded_env = _bounded_env_values({**spawn_env, **withheld}, redaction_env)
             attempted = True
-            child = await asyncio.create_subprocess_exec(*cmd, **kwargs)
+            # Started through the group launcher, so the group keeps a member teardown can
+            # read after the CLI itself has exited (GroupLaunch). The pid is the CLI's.
+            launch = GroupLaunch(cmd)
+            spawn_kwargs = kwargs
+            input_pipe: tuple[int, int] | None = None
+            if keep_input:
+                # A pipe of this process's own, so its read end can stay open here (_KeptInput).
+                input_pipe = os.pipe()
+                spawn_kwargs = {**kwargs, "stdin": input_pipe[0]}
+            try:
+                child = await asyncio.create_subprocess_exec(
+                    *launch.argv, pass_fds=launch.pass_fds, **spawn_kwargs
+                )
+            except BaseException:
+                launch.close()
+                for fd in input_pipe or ():
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                raise
+            launch.started()
+            # Held with the handle until the group has been ended (_close_group_launch).
+            child._lionagi_group_launch = launch
+            if input_pipe is not None:
+                child._lionagi_kept_input = _KeptInput(*input_pipe)
+            published.proc = child
+            if input_pipe is not None:
+                child.stdin = await child._lionagi_kept_input.open_writer()
+            exec_error = await launch.exec_error()
+            if exec_error is not None:
+                raise exec_error
             try:
                 observed = observe_spawned(child.pid, expected_marker=spawn_marker)
                 if (lease.slots or admission is not None) and observed.create_time is None:
@@ -1679,6 +1900,19 @@ async def ndjson_from_cli(
                 # An exception with no handle can occur after OS launch.
                 # Without positive provenance it proves no group absence.
                 _finish_child_lease(lease, _ChildGroupCleanup.UNCONFIRMED, launch_outcome=True)
+            elif published.ended:
+                # The caller's unwind signalled the child alone. When the group's identity was
+                # read before the failure, the rest of the group goes by it before the slot is
+                # settled; without one there is nothing more this path can signal.
+                try:
+                    witnesses = (
+                        _witnesses_for_spawn(child, observed) if observed is not None else ()
+                    )
+                    if witnesses:
+                        _end_group_with_evidence(child, witnesses)
+                    outcome = await _settle_published_child(child, observed)
+                finally:
+                    _finish_child_lease(lease, outcome)
             else:
                 # Shielded from this task's own cancellation and bounded by one
                 # budget, so a cancelled launch still ends the child's group.
@@ -1778,6 +2012,13 @@ async def ndjson_from_cli(
         if spawn.done():
             _end_late_spawn(spawn)
         else:
+            # Create has returned and the spawn task is still waiting: end the child here, in
+            # this frame, so the end does not depend on the loop running the callback below.
+            # Before create returns there is no child to end, and the callback stays the end.
+            try:
+                _end_published_child(published)
+            except BaseException:
+                log.warning("could not end a CLI child whose caller unwound during its spawn")
             spawn.add_done_callback(_end_late_spawn)
         raise
     if admission is not None:
@@ -2024,9 +2265,15 @@ async def ndjson_from_cli(
             if drain_truncated:
                 err += " [stderr drain timed out]"
             stderr_already_surfaced = True
-            raise RuntimeError(err)
+            raise CLIExitError(err, rc)
         if on_input_incomplete is not None and stdin_task is not None:
-            # The child has exited, so its end of the pipe is closed and the write ends at once.
+            kept = getattr(proc, "_lionagi_kept_input", None)
+            # Counted before the read end closes: what the CLI left in the pipe when it exited.
+            left = kept.unread() if isinstance(kept, _KeptInput) else None
+            if isinstance(kept, _KeptInput):
+                kept.close_read_end()
+            # The CLI has exited and this process no longer holds the read end, so the write
+            # ends at once.
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(shield_quietly(stdin_task), timeout=2.0)
             if stdin_unwritten is None and not stdin_task.done():
@@ -2038,6 +2285,14 @@ async def ndjson_from_cli(
                     f"The CLI closed its input before the whole {len(stdin_payload):,}-byte "
                     f"prompt was written to it ({stdin_unwritten}), so it did not receive the "
                     "whole prompt."
+                )
+            elif left:
+                # The whole prompt fit in the pipe, so the write finished although the CLI
+                # stopped reading.
+                on_input_incomplete(
+                    f"The CLI exited before it read the whole {len(stdin_payload):,}-byte "
+                    f"prompt ({left:,} bytes were still in its input), so it did not receive "
+                    "the whole prompt."
                 )
         if on_clean_exit is not None:
             unread: str | None = None

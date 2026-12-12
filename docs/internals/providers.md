@@ -570,8 +570,50 @@ cancellation cannot turn a stale number into authority. A process group is
 also not a containment boundary — a descendant that calls `setsid()` leaves
 it, and cleanup then says nothing about that descendant.
 
+A CLI can also exit cleanly and leave a descendant in its group. Once the
+leader is reaped, the group is signalled only if some member's environment
+carries the marker, and macOS discloses no environment for a platform binary
+such as `/bin/sleep`. A group left holding only such descendants would have
+no readable member, so nothing would be signalled. The spawn therefore goes
+through a small launcher (`lionagi/ln/_group_launcher.py`, described by
+`GroupLaunch`): it forks a sentinel into the new group, closes its own copy
+of a lifeline pipe, and execs the CLI in its own pid. The returned pid,
+start time and exit status are the CLI's, and the CLI holds neither pipe.
+The sentinel inherits the marker and keeps its standard streams on
+`/dev/null`, so it never delays stdout EOF. It stays readable for as long
+as the group lives, so teardown can still end the group, sentinel included.
+It also exits by itself once this process closes the lifeline. A failed exec
+is reported back through a status pipe as the same `OSError` a direct spawn
+raises, after the launcher has ended its group. Where `sys.executable` is
+itself a platform binary the sentinel's environment does not read either.
+Teardown then closes the lifeline itself and waits briefly for the sentinel
+to leave before it reads the group, so the group is judged as it was
+without one.
+
+The same launcher starts a declared secret lookup, a flow's command step, a
+scheduled command, the bash tool's command, an external hook and both
+terminal-notice commands. It adds about 10 ms to each spawn: the launcher is
+a second Python interpreter started before the command.
+
+The sentinel signals nothing. When the call is over, whether the command
+finished or was ended, the lifeline is closed and the sentinel leaves the
+group by itself. A process the command started in the background on purpose
+is therefore left as it was before the launcher existed. The bash tool, a
+hook or a notifier that exits and leaves such a process running, with its
+output sent elsewhere, returns normally, and that process keeps running. The
+group is signalled only where it was before: at a deadline, a failed
+exchange or a cancellation, and that ends the background process too.
+
 The retained spawn task keeps ownership across caller cancellation while
-creation and registration finish. An attempted spawn that returns no process
+creation and registration finish. A caller that unwinds after the create call
+has returned the child, while that task still waits, does not leave the end to
+a callback the event loop may never run (the loop can be closed, or the process
+can leave through `os._exit`): it ends the child in its own frame. It reads the
+group's identity there the way the spawn task does and, when that read holds,
+ends the whole group by it, so a member the CLI has already started goes too;
+when it does not, only the child is signalled. Whatever identity the spawn task
+reads afterwards, the late cleanup ends the rest of the group by it before the
+slot is released, as for any abandoned spawn. An attempted spawn that returns no process
 handle is an unconfirmed launch, even when it raises. The spawn path preserves
 the original exception or cancellation and adds a safe `launch outcome unconfirmed`
 diagnostic naming the admission pools still held. Their locks remain with the
@@ -600,8 +642,18 @@ like a quiet subprocess.
 
 A child can also close its stdin before the whole prompt is written to it
 and still exit cleanly. `ndjson_from_cli` then calls `on_input_incomplete`
-with one sentence naming the prompt's size and why the write stopped. Codex
-is the provider that passes this callback today. A Codex turn that produced
+with one sentence naming the prompt's size and why the write stopped. A
+prompt that fits in the pipe buffer is written in full whether or not the
+child reads it, so with this callback the spawn gives the child a pipe
+whose read end this process also keeps open. When the child has exited,
+the bytes it never read are still in that pipe; `ndjson_from_cli` counts
+them (`FIONREAD`) and names the count in the same kind of sentence. It
+then closes its read end, so a write still waiting on a full pipe fails
+at once rather than waiting for teardown. The count is taken when the CLI
+exits: a process the CLI started that still holds its input may read more
+afterwards, and on a platform where the count cannot be read only the
+write's own outcome is reported. Codex is the provider that passes this
+callback today. A Codex turn that produced
 nothing fails with that sentence in its failure; a turn that
 answered keeps its outcome and ends its stream with a `result` chunk carrying
 `{"input_incomplete": <sentence>}`, which `run()` stores on the reply's
@@ -819,6 +871,18 @@ success or failure. Lookups run on the spawn path with a 15s timeout; a
 keychain that wants to prompt interactively will exceed it by design — the
 prompt gets answered once, out of band, with the variable exported, rather
 than blocking every spawn on a UI it can't display.
+
+A lookup command starts in a process group of its own, through the group
+launcher. When the command exits, whatever it left running in that group is
+sent SIGTERM and, one second later, SIGKILL, the same rule a flow's command
+step and a scheduled command follow; a timeout or a cancellation ends the
+group at once. The command's own exit is what ends the group, so a helper
+left in it that still holds the command's output does not hold the lookup:
+the output is read to its end once the helper has gone. A helper that starts
+a session of its own is not in the group and keeps running: gpg-agent,
+rbw-agent and ssh-agent all do, so an unlocked agent survives from one lookup
+to the next. Such a helper that keeps the command's output open still holds
+the lookup until its timeout.
 
 ## Runtime-only endpoint state kept out of serialization
 

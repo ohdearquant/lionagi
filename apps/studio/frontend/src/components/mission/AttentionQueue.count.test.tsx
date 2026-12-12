@@ -22,7 +22,7 @@ import { resolve } from "node:path";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "use-intl";
-import type { AttentionDisposition, AttentionReadItem, GatedPlaySummary } from "@/lib/api";
+import type { AttentionReadItem } from "@/lib/api";
 import enMessages from "@/messages/en.json";
 import { attentionBoardSample } from "./attentionBoard.fixture";
 import { boardReducer, initialBoardState, type AttentionItem } from "./boardReducer";
@@ -82,15 +82,11 @@ function render(node: React.ReactElement) {
   return container;
 }
 
-it.each(["current GET", "404 fallback"])("%s shows an unreadable play without actions", (path) => {
-  // The shared fixture pins both the legacy source rows and the projected response.
+it("shows an unreadable play with Acknowledge only", () => {
+  // The shared fixture pins the server's projected response.
   const vectors: {
     shared: {
       id: string;
-      input: {
-        gated_plays: GatedPlaySummary[];
-        dispositions: Record<string, AttentionDisposition>;
-      };
       active: AttentionReadItem[];
       discharged: AttentionReadItem[];
     }[];
@@ -101,28 +97,15 @@ it.each(["current GET", "404 fallback"])("%s shows an unreadable play without ac
     ),
   );
   const sample = vectors.shared.find((entry) => entry.id === "unreadable-play-discharge")!;
-  const board = boardReducer(
-    initialBoardState(),
-    path === "current GET"
-      ? {
-          type: "DATA_SAMPLE",
-          sample: attentionBoardSample({
-            active: sample.active,
-            discharged: sample.discharged,
-            unacknowledged_count: 2,
-            system_empty: false,
-          }),
-        }
-      : {
-          type: "DATA_OK",
-          nowSec: 2000,
-          runs: [],
-          invocations: [],
-          schedules: [],
-          gatedPlays: sample.input.gated_plays,
-          dispositions: sample.input.dispositions,
-        },
-  );
+  const board = boardReducer(initialBoardState(), {
+    type: "DATA_SAMPLE",
+    sample: attentionBoardSample({
+      active: sample.active,
+      discharged: sample.discharged,
+      unacknowledged_count: 2,
+      system_empty: false,
+    }),
+  });
   expect(board.unacknowledgedAttentionCount).toBe(2);
   expect(board.attentionItems[0]).toMatchObject({
     id: "play:t:review",
@@ -142,7 +125,9 @@ it.each(["current GET", "404 fallback"])("%s shows an unreadable play without ac
   const unavailable = el.querySelector('[role="group"][aria-label="t / review"]');
   expect(unavailable?.textContent).toContain("Unavailable");
   expect(unavailable?.textContent).not.toContain("awaiting approval");
-  expect(unavailable?.querySelector("button")).toBeNull();
+  expect(
+    [...unavailable!.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["Acknowledge t / review"]);
   expect(unavailable?.querySelector("a")?.textContent).toBe("t / review");
   expect(unavailable?.querySelectorAll("a")).toHaveLength(1);
   expect(unavailable?.querySelector("a")?.getAttribute("href")).toBe("/fleet");

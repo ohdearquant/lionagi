@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Read the cache-write fields of an Anthropic usage report; no prices are involved."""
+"""Read provider-reported token counts and cache-write lifetimes without pricing."""
 
 from __future__ import annotations
 
@@ -12,6 +12,28 @@ __all__ = ("CACHE_WRITE_LIFETIMES", "cache_write_split")
 
 def _is_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _read_usage_count(usage: Any, *keys: str, missing: int | None = None) -> int | None:
+    """First valid provider count in alias order. Persisted counts fit a signed 64-bit integer."""
+    if not isinstance(usage, Mapping):
+        return missing
+    for key in keys:
+        if key in usage:
+            missing = None
+            value = usage[key]
+            # Scalar records accept plain JSON integers and fit their signed storage column.
+            if type(value) is int and _is_count(value) and value < 2**63:
+                return value
+    return missing
+
+
+def _usage_token_counts(usage: Any, *, missing: int | None = None) -> tuple[int | None, int | None]:
+    """Return provider input and output. Anthropic input excludes cache reads and writes."""
+    return (
+        _read_usage_count(usage, "input_tokens", "prompt_tokens", missing=missing),
+        _read_usage_count(usage, "output_tokens", "completion_tokens", missing=missing),
+    )
 
 
 # The two cache-write lifetimes a provider report may split by, in the order

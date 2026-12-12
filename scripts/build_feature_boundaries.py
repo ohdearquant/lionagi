@@ -62,6 +62,7 @@ ROOT_MODULES = {
     "lionagi._state_refusal": ("contracts", "errors"),
     "lionagi._types": ("foundation", "types"),
     "lionagi.config": ("sdk", "configuration"),
+    "lionagi.settings": ("sdk", "configuration"),
     "lionagi.utils": ("foundation", "serialization"),
     "lionagi.version": ("foundation", "version"),
 }

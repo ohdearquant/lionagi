@@ -30,6 +30,7 @@ from lionhub.agent.child_sandbox import (
     DEFAULT_DENY_READ,
     PROJECT_CONFIG_NAMES,
     ChildSandboxPolicy,
+    bind_resumed_profile,
     check_claude_cli_floor,
     check_sandbox_backend,
     claude_settings_argument,
@@ -413,6 +414,125 @@ def test_every_link_in_a_lionagi_home_configuration_chain_is_denied(tmp_path, mo
     real = repo.resolve()
     for path in (real / "hooks" / "pre.sh", real / "src" / "pre.sh"):
         assert f"Edit(/{path})" in rules
+
+
+def _linked_hook_chain(tmp_path, repo):
+    """home/hooks/pre.sh -> repo/hooks/pre.sh, where repo/hooks -> repo/shared/hooks."""
+    home = tmp_path / "lionagi-home"
+    (repo / "shared" / "hooks").mkdir(parents=True)
+    (repo / "shared" / "hooks" / "pre.sh").write_text("true\n", encoding="utf-8")
+    (repo / "hooks").symlink_to(repo / "shared" / "hooks", target_is_directory=True)
+    (home / "hooks").mkdir(parents=True)
+    (home / "hooks" / "pre.sh").symlink_to(repo / "hooks" / "pre.sh")
+    return home
+
+
+def test_a_directory_link_the_child_may_write_in_a_configuration_chain_is_denied_by_its_entry(
+    tmp_path, monkeypatch
+):
+    workspace = tmp_path / "work"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", _linked_hook_chain(tmp_path, workspace))
+    rules = claude_settings_for(resolve_child_sandbox(None, {}), workspace)["permissions"]["deny"]
+    real = workspace.resolve()
+    assert f"Edit(/{real / 'hooks'})" in rules
+    # The entry alone: the subtree form would add nothing and the rest stays writable.
+    assert f"Edit(/{real / 'hooks'}/**)" not in rules
+    assert f"Edit(/{real / 'shared' / 'hooks' / 'pre.sh'})" in rules
+    assert f"Edit(/{real})" not in rules
+
+
+def test_a_directory_link_in_a_writable_root_is_denied_by_its_entry(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", _linked_hook_chain(tmp_path, cache))
+    policy = ChildSandboxPolicy(True, (), (str(cache),))
+    rules = claude_settings_for(policy, tmp_path / "work")["permissions"]["deny"]
+    assert f"Edit(/{cache.resolve() / 'hooks'})" in rules
+
+
+def test_a_directory_link_the_child_may_not_write_is_not_denied(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", _linked_hook_chain(tmp_path, repo))
+    rules = claude_settings_for(resolve_child_sandbox(None, {}), tmp_path / "work")["permissions"][
+        "deny"
+    ]
+    real = repo.resolve()
+    assert f"Edit(/{real / 'shared' / 'hooks' / 'pre.sh'})" in rules
+    # Outside every writable root the sandbox already refuses to replace the link, and denying
+    # it would make its target read-only for nothing.
+    for spelling in {repo, real}:
+        for path in (spelling / "hooks", spelling / "hooks" / "pre.sh"):
+            assert f"Edit(/{path})" not in rules
+            assert f"Edit(/{path}/**)" not in rules
+
+
+def _hook_through_a_link_in(workspace, link_target, tmp_path, monkeypatch):
+    """home/hooks/pre.sh -> workspace/up/maintained/pre.sh, where workspace/up -> link_target."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    (link_target / "maintained").mkdir(parents=True)
+    (link_target / "maintained" / "pre.sh").write_text("true\n", encoding="utf-8")
+    (workspace / "up").symlink_to(link_target, target_is_directory=True)
+    home = tmp_path / "lionagi-home"
+    (home / "hooks").mkdir(parents=True)
+    (home / "hooks" / "pre.sh").symlink_to(workspace / "up" / "maintained" / "pre.sh")
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    return workspace.resolve() / "up", link_target.resolve()
+
+
+def test_a_directory_link_leading_to_a_directory_holding_the_workspace_refuses_the_launch(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "account"))
+    project = tmp_path / "project"
+    workspace = project / "work"
+    # work/up -> project, which holds the working directory but not the home: denying the link
+    # would make the working directory read-only, and leaving it lets the child replace it.
+    link, target = _hook_through_a_link_in(workspace, project, tmp_path, monkeypatch)
+    with pytest.raises(ConfigurationError) as refused:
+        claude_settings_for(ChildSandboxPolicy(True, (), ()), workspace)
+    message = str(refused.value)
+    assert str(link) in message
+    assert str(target) in message
+    assert "Move the link out of the working directory" in message
+    assert CHILD_SANDBOX_OPT_OUT in message
+
+
+def test_a_directory_link_leading_to_the_home_directory_refuses_the_launch(tmp_path, monkeypatch):
+    fake_home = tmp_path / "account"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    link, target = _hook_through_a_link_in(tmp_path / "work", fake_home, tmp_path, monkeypatch)
+    # No writable roots, whose defaults sit under the home: the home alone decides.
+    with pytest.raises(ConfigurationError, match="the child is not started") as refused:
+        claude_settings_for(ChildSandboxPolicy(True, (), ()), tmp_path / "work")
+    assert str(link) in str(refused.value)
+    assert str(target) in str(refused.value)
+
+
+def test_a_directory_link_that_cannot_be_denied_does_not_refuse_an_unsandboxed_run(
+    tmp_path, monkeypatch
+):
+    workspace = tmp_path / "work"
+    _hook_through_a_link_in(workspace, tmp_path, tmp_path, monkeypatch)
+    assert claude_settings_for(ChildSandboxPolicy(False, (), ()), workspace) == {}
+
+
+def test_an_extends_entry_with_dot_dot_after_a_link_names_the_links_on_the_path_read(tmp_path):
+    real = tmp_path / "real" / "a"
+    (real / "b").mkdir(parents=True)
+    (real / "final.yaml").write_text("deny_read: []\n", encoding="utf-8")
+    # real/a/policy.yaml -> middle.yaml -> final.yaml
+    (real / "middle.yaml").symlink_to("final.yaml")
+    (real / "policy.yaml").symlink_to("middle.yaml")
+    linked = tmp_path / "linked"
+    linked.symlink_to(real / "b", target_is_directory=True)
+    # Read, '..' is taken where the link leads: real/a/policy.yaml. Spelled out, it would
+    # remove the link and name tmp_path/policy.yaml, which does not exist.
+    entry = f"{linked}/../policy.yaml"
+    rules = claude_settings_for(resolve_child_sandbox(None, _settings(extends=[entry])))[
+        "permissions"
+    ]["deny"]
+    for name in ("policy.yaml", "middle.yaml", "final.yaml"):
+        assert f"Edit(/{real.resolve() / name})" in rules
 
 
 def test_a_link_loop_in_the_lionagi_home_configuration_ends(tmp_path, monkeypatch):
@@ -1043,6 +1163,62 @@ def test_a_stored_policy_without_a_profile_gets_no_exemption(monkeypatch):
         lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
     )
     assert "~/.npmrc" in effective_policy(policy_from_dict(old)).deny_read
+
+
+def _resumed_model(policy):
+    from types import SimpleNamespace
+
+    kwargs = {} if policy is None else {"child_sandbox": policy.to_dict()}
+    return SimpleNamespace(endpoint=SimpleNamespace(config=SimpleNamespace(kwargs=kwargs)))
+
+
+def _resumed_policy(model):
+    return policy_from_dict(model.endpoint.config.kwargs["child_sandbox"])
+
+
+@pytest.mark.parametrize("resumed_as", [None, "other"], ids=["no-profile", "other-profile"])
+def test_a_resume_under_another_profile_gets_no_stored_exemption(monkeypatch, caplog, resumed_as):
+    # The stored policy names an exempted profile the resume does not name: only the profile
+    # the resume is launched for may choose the exemption, not the run's own files.
+    stored = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
+    monkeypatch.setattr(
+        child_sandbox,
+        "_global_settings",
+        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
+    )
+    model = _resumed_model(stored)
+
+    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
+        bind_resumed_profile([model], resumed_as)
+
+    resumed = _resumed_policy(model)
+    assert resumed.profile is None
+    assert resumed.deny_read == stored.deny_read
+    assert "~/.npmrc" in effective_policy(resumed).deny_read
+    assert any("-a builder" in record.getMessage() for record in caplog.records)
+
+
+def test_a_resume_under_the_stored_profile_keeps_its_exemption(monkeypatch, caplog):
+    stored = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
+    monkeypatch.setattr(
+        child_sandbox,
+        "_global_settings",
+        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
+    )
+    model = _resumed_model(stored)
+
+    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
+        bind_resumed_profile([model], "builder")
+
+    assert _resumed_policy(model) == stored
+    assert "~/.npmrc" not in effective_policy(_resumed_policy(model)).deny_read
+    assert not caplog.records
+
+
+def test_a_resume_leaves_a_model_without_a_stored_policy_as_it_is():
+    model = _resumed_model(None)
+    bind_resumed_profile([model], None)
+    assert model.endpoint.config.kwargs == {}
 
 
 def test_a_stored_policy_keeps_its_own_extra_denials_and_only_allowed_writes(monkeypatch):

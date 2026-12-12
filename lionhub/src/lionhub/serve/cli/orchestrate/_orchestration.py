@@ -1328,6 +1328,8 @@ async def setup_orchestration(
     _orc_provider = orc_imodel.endpoint.config.provider
     orc_kwargs = orc_imodel.endpoint.config.kwargs
     if cwd:
+        # Set before attribute_khive_servers reads it below: the repo is the provider's
+        # directory, and its actor config decides whether the khive servers need --actor.
         orc_kwargs.setdefault("repo", Path(cwd))
     run_mcp_servers = attribute_khive_servers(
         run_mcp_servers, orc_khive_actor, cwd=orc_kwargs.get("repo")
@@ -1617,12 +1619,13 @@ def _worker_effort_sources(
 
 
 def _sent_worker_settings(model: Any) -> dict[str, str | None]:
-    """The model, effort and workload a built worker model's request carries.
+    """The model, effort, workload and confinement a built worker model's request carries.
 
     Read off the request settings after the provider's own clamps. The effort is None when
     the request carries no effort setting: a provider with none, or one that folds the
-    effort into the model name, which the model then shows. The workload is None for a
-    model that starts no agent process; a CLI request without one runs the default class.
+    effort into the model name, which the model then shows. The workload and confinement
+    are None for a model that starts no agent process; a CLI request without a workload
+    runs the default class, and one without a confinement is confined by its workload.
     """
     from lionagi.service.connections.registry import EndpointRegistry
     from lionhub.providers.model_spec import PROVIDER_EFFORT_KWARG
@@ -1632,10 +1635,12 @@ def _sent_worker_settings(model: Any) -> dict[str, str | None]:
     provider = EndpointRegistry.canonical_provider(config.provider)
     effort_key = PROVIDER_EFFORT_KWARG.get(provider) if is_cli else None
     effort = config.kwargs.get(effort_key) if effort_key else None
+    workload = config.kwargs.get("workload", DEFAULT_WORKLOAD) if is_cli else None
     return {
         "model": f"{provider}/{config.kwargs.get('model', '')}",
         "effort": effort if isinstance(effort, str) else None,
-        "workload": config.kwargs.get("workload", DEFAULT_WORKLOAD) if is_cli else None,
+        "workload": workload,
+        "confinement": config.kwargs.get("confinement", workload) if is_cli else None,
     }
 
 
@@ -1874,6 +1879,16 @@ async def build_worker_branch(
         w_workload, workload_layer = w_profile.workload, "profile"
     else:
         w_workload, workload_layer = DEFAULT_WORKLOAD, "default"
+    # The sandbox is light when the agent's profile or the node says light, and heavy
+    # otherwise: a node can narrow its worker's sandbox as before, and a node that raises a
+    # light profile's class moves only the admission class, so nothing below the profile
+    # loosens what the worker may write or reach.
+    if not env.bare and getattr(w_profile, "workload", None) == "light":
+        w_confinement, confinement_layer = "light", "profile"
+    elif node_settings.get("workload") == "light":
+        w_confinement, confinement_layer = "light", "node"
+    else:
+        w_confinement, confinement_layer = DEFAULT_WORKLOAD, "default"
     w_yolo = env.yolo
     if not env.bare and w_profile and w_profile.yolo:
         w_yolo = True
@@ -1939,6 +1954,7 @@ async def build_worker_branch(
         contain_account_integrations=contain_account_integrations,
         containment_profile=None if env.bare else getattr(w_profile, "name", None),
         workload=w_workload,
+        confinement=w_confinement,
         # Isolated below, so no effort is derived from the user config either.
         ignore_user_config=True,
         tool_settings=tool_settings,
@@ -1966,6 +1982,7 @@ async def build_worker_branch(
                 ("model", w_model, model_layer),
                 ("effort", w_effort, effort_layer),
                 ("workload", w_workload, workload_layer),
+                ("confinement", w_confinement, confinement_layer),
             )
         }
     if worker_account is not None:

@@ -10,6 +10,8 @@ from lionagi.service._api_telemetry import collect_api_turn
 from lionagi.service._prompt_cache import ledger_for, prompt_cache_call
 from lionagi.service.accounts._types import AccountRoutingError
 from lionagi.service.resilience import RetryConfig
+from lionhub.providers._usage_pricing import _estimate_api_usage_cost
+from lionhub.providers.anthropic.accounts._pricing import estimate_response_cost
 from lionhub.serve.cli._api_usage import APIUsageCollector
 from tests.service.accounts import test_routed_endpoint as routed
 
@@ -18,6 +20,33 @@ from tests.service.accounts import test_routed_endpoint as routed
 def reset_router():
     yield
     routed._cleanup_router()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True], ids=["invoke", "stream"])
+async def test_routed_cost_uses_the_tier_in_the_wire_request(monkeypatch, tmp_path, stream):
+    routed._install_accounts(monkeypatch, tmp_path)
+    response = routed.StubResponse(pieces=routed._stream_pieces()) if stream else routed._response()
+    model, transport = routed._model(monkeypatch, [response])
+    collector = APIUsageCollector(run_id="run-a", branch_id="branch-a")
+    with collect_api_turn(collector, 1, estimate_cost=_estimate_api_usage_cost):
+        if stream:
+            async for _ in model.stream(**routed.REQUEST):
+                pass
+        else:
+            await model.invoke(**routed.REQUEST)
+
+    (post,) = transport.calls
+    wire = json.loads(post["data"])
+    raw_usage = {"input_tokens": 100, "output_tokens": 5}
+    assert "service_tier" not in routed.REQUEST and wire["service_tier"] == "standard_only"
+    cost, revision = estimate_response_cost(routed.MODEL, raw_usage, wire)
+    assert cost is not None and revision is not None
+    usage = collector.close()
+    (row,) = usage["requests"]
+    assert (row["input_tokens"], row["output_tokens"]) == (100, 5)
+    assert row["estimated_cost_nusd"] == cost
+    assert usage["price_table_version"] == revision
 
 
 @pytest.mark.asyncio

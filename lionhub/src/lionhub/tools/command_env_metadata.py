@@ -23,10 +23,10 @@ def configured_command_env_names(
     lookup configuration is loaded separately from project-local hook settings.
     """
     from lionagi._errors import ConfigurationError
-    from lionagi._settings import SettingsLocationError, load_settings, user_settings_path
     from lionagi.config import settings
     from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
     from lionagi.service.connections.registry import EndpointRegistry
+    from lionagi.settings import SettingsLocationError, load_settings, user_settings_path
     from lionagi.version import __version__
     from lionhub.tools.command_env import credential_env_names
 

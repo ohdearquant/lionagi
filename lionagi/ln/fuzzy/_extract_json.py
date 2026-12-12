@@ -2,8 +2,7 @@ import logging
 import re
 from typing import Any
 
-import orjson
-
+from .._json_load import json_loads
 from ._fuzzy_json import MAX_JSON_INPUT_SIZE, fuzzy_json
 
 logger = logging.getLogger(__name__)
@@ -49,7 +48,7 @@ def extract_json(
     try:
         if fuzzy_parse:
             return fuzzy_json(input_str)
-        return orjson.loads(input_str)
+        return json_loads(input_str)
     except Exception:
         logger.debug("Direct JSON parse failed; falling back to markdown block extraction.")
 
@@ -80,7 +79,7 @@ def extract_json(
                 if fuzzy_parse:
                     results.append(fuzzy_json(m))
                 else:
-                    results.append(orjson.loads(m))
+                    results.append(json_loads(m))
             except Exception:  # noqa: S112  # intentional parser fallback: skip unparseable JSON blocks, not an error
                 if counts_unparsed:
                     found += 1

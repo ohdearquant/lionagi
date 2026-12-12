@@ -13,12 +13,15 @@ from fastapi import Query
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from lionagi._errors import NotFoundError
+from lionagi._errors import NotFoundError, ValidationError
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services._io import parse_json_col as _parse_json_col
+from lionhub.serve.daemon.services._keyset_cursor import decode_cursor, encode_cursor
 from lionhub.state.db import (
+    ACTIVE_STATUS_FILTER,
     INVOCATION_TERMINAL_STATUSES,
     StateDB,
+    invocation_status_clause,
     read_only_open_supported,
     state_db_known_absent,
 )
@@ -64,6 +67,28 @@ async def _invocation_health(
     return worst_health(healths).value, last_activity
 
 
+def _cursor_filters(*, skill: str | None, plugin: str | None) -> list[str | None]:
+    return [skill, plugin, ACTIVE_STATUS_FILTER]
+
+
+def _encode_cursor(row: dict[str, Any], *, skill: str | None, plugin: str | None) -> str:
+    return encode_cursor(
+        anchor="started_at",
+        position=row["started_at"],
+        row_id=row["id"],
+        filters=_cursor_filters(skill=skill, plugin=plugin),
+    )
+
+
+def _decode_cursor(cursor: str, *, skill: str | None, plugin: str | None) -> tuple[float, str]:
+    return decode_cursor(
+        cursor,
+        anchor="started_at",
+        filters=_cursor_filters(skill=skill, plugin=plugin),
+        what="invocation",
+    )
+
+
 async def _load_invocations_from_db(
     db: StateDB,
     *,
@@ -72,6 +97,8 @@ async def _load_invocations_from_db(
     status: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    by_start: bool = False,
+    before: tuple[float, str] | None = None,
     connection: AsyncConnection,
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
     rows = await db.list_invocations(
@@ -80,6 +107,9 @@ async def _load_invocations_from_db(
         status=status,
         limit=limit,
         offset=offset,
+        by_start=by_start,
+        before_started_at=before[0] if before else None,
+        before_id=before[1] if before else None,
         connection=connection,
     )
     children_by_invocation = await db.list_sessions_for_invocations(
@@ -203,15 +233,18 @@ async def _invocation_totals(
     status: str | None,
 ) -> tuple[int, float | None]:
     """Matching count and latest recorded start, independent of page order/limit."""
-    params = {
-        name: value
-        for name, value in (("skill", skill), ("plugin", plugin), ("status", status))
-        if value
+    params: dict[str, Any] = {
+        name: value for name, value in (("skill", skill), ("plugin", plugin)) if value
     }
+    # Column names come only from the fixed filter keys; values remain bound.
+    conds = [f"{name} = :{name}" for name in params]
+    if status:
+        clause, status_params = invocation_status_clause(status, "status")
+        conds.append(clause)
+        params.update(status_params)
     query = "SELECT COUNT(*) AS total, MAX(started_at) AS latest_started_at FROM invocations"
-    if params:
-        # Column names come only from the fixed filter keys; values remain bound.
-        query += " WHERE " + " AND ".join(f"{name} = :{name}" for name in params)
+    if conds:
+        query += " WHERE " + " AND ".join(conds)
     row = (await connection.execute(text(query), params)).mappings().one()
     latest = row["latest_started_at"]
     return row["total"], float(latest) if latest is not None else None
@@ -371,9 +404,22 @@ _get = _partial(studio_route, method="GET", area="invocations")
 async def list_invocations_route(
     skill: str | None = Query(default=None),
     plugin: str | None = Query(default=None),
-    status: str | None = Query(default=None),
+    status: str | None = Query(
+        default=None,
+        description=(
+            "Status filter. 'active' selects every invocation still in flight before the page "
+            "limit applies."
+        ),
+    ),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(
+        default=None,
+        description=(
+            "The next_cursor of the previous page of the 'active' list. That list is ordered by "
+            "start time, newest first, so a row updated while it is read keeps its place."
+        ),
+    ),
     # Off unless the caller asks. Requesting the aggregates scans every matching
     # row per distinct status expression, so a poll that renders only the recent
     # rows must not pay for them. Excluded from the schema: it is an internal
@@ -384,6 +430,18 @@ async def list_invocations_route(
     # only an explicit True turns the aggregates on.
     if not isinstance(include_usage, bool):
         include_usage = False
+    if not isinstance(cursor, str):
+        cursor = None
+    # The active list pages on (started_at, id), which never changes: a row updated or
+    # finished during the read cannot push an unread row past the cursor.
+    by_start = status == ACTIVE_STATUS_FILTER
+    before: tuple[float, str] | None = None
+    if cursor:
+        if not by_start:
+            raise ValidationError("A cursor continues only the 'active' invocation list")
+        if offset:
+            raise ValidationError("Send a cursor or an offset, not both")
+        before = _decode_cursor(cursor, skill=skill, plugin=plugin)
     if state_db_known_absent():
         rows: list[dict[str, Any]] = []
         total = 0
@@ -405,6 +463,8 @@ async def list_invocations_route(
                     status=status,
                     limit=limit,
                     offset=offset,
+                    by_start=by_start,
+                    before=before,
                     connection=connection,
                 )
                 if include_usage:
@@ -444,12 +504,20 @@ async def list_invocations_route(
     # (which scopes `total`/`rows`). finished_total shares that scope and counts
     # every terminal status, including completed_empty and cancelled; both it
     # and latest_started_at are null unless the caller asked for the usage
-    # aggregates.
+    # aggregates. active_only tells a client this server understood the active
+    # filter: a server older than it reads 'active' as a stored status and
+    # answers an empty page, which must not be shown as "nothing running".
+    # next_cursor continues the active list after this page's last row.
+    has_next = len(rows) == limit
     return {
         "invocations": rows,
         "limit": limit,
         "offset": offset,
-        "has_next": len(rows) == limit,
+        "has_next": has_next,
+        "next_cursor": (
+            _encode_cursor(rows[-1], skill=skill, plugin=plugin) if by_start and has_next else None
+        ),
+        "active_only": status == ACTIVE_STATUS_FILTER,
         "total": total,
         "completed_total": completed_total,
         "finished_total": finished_total,

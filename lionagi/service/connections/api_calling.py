@@ -21,6 +21,7 @@ from .._api_telemetry import (
     observe_cache_source,
     record_cache_usage,
 )
+from .._output_limit import _anthropic_output_settings
 from .._prompt_cache import PromptCacheCall, activate_call, note_attempt
 from .._prompt_cache import current_call as current_prompt_cache_call
 from ..hooks.hooked_event import HookedEvent
@@ -236,6 +237,11 @@ class APICalling(HookedEvent):
         try:
             provider = self.endpoint.config.provider
             model = self.payload.get("model")
+            limit, effort = (
+                _anthropic_output_settings(self.payload)
+                if provider == "anthropic"
+                else (None, None)
+            )
             self._telemetry_frame = capture_request(
                 InputDecision(
                     kind=kind,
@@ -246,6 +252,8 @@ class APICalling(HookedEvent):
                     prompt_chars=prompt_chars,
                     provider=provider if isinstance(provider, str) else None,
                     model=model if isinstance(model, str) else None,
+                    max_tokens=limit,
+                    effort=effort,
                 ),
                 api_call_id=None if kind == "refused" else str(self.id),
             )

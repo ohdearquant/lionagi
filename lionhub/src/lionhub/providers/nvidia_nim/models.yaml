@@ -1,0 +1,14 @@
+# What lionagi knows about the models NVIDIA NIM serves. Nothing here limits
+# which model a request may name: a model this file does not list is sent to
+# the provider as written, and the provider says whether it exists.
+
+nvidia_nim:
+  # Input tokens a model accepts. A model name is matched against the longest
+  # entry it contains. A model no entry matches is budgeted at the 128000-token
+  # estimate.
+  context_windows:
+    nemotron-ultra: 131072
+    nemotron-super: 131072
+    llama-4-scout: 10485760
+    llama-4-maverick: 1048576
+    llama-3: 128000

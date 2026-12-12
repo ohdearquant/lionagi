@@ -7,7 +7,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from lionagi.service.providers import EFFORT_LEVELS
+
 __all__ = ("read_output_limit_stop",)
+
+
+def _anthropic_output_settings(payload: dict) -> tuple[int | None, str | None]:
+    """Read the scalar output budget and recognized effort from Anthropic request settings."""
+    limit = payload.get("max_tokens")
+    config = payload.get("output_config")
+    effort = config.get("effort") if isinstance(config, dict) else None
+    return (
+        limit if type(limit) is int and limit > 0 else None,
+        effort if isinstance(effort, str) and effort in EFFORT_LEVELS else None,
+    )
 
 
 def read_output_limit_stop(response: Any) -> tuple[bool, bool]:

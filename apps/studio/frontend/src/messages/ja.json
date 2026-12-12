@@ -685,7 +685,8 @@
     "counts": {
       "orchestrations": "{count, plural, other {# 件のオーケストレーションがアクティブ}}",
       "agents": "{count, plural, other {# 件のエージェントがライブ}}",
-      "attention": "{count, plural, other {# 件が要対応}}"
+      "attention": "{count, plural, other {# 件が要対応}}",
+      "partial": "実行中の作業の一部のみを表示しています"
     },
     "group": {
       "direct": "直接",
@@ -756,6 +757,7 @@
     },
     "attention": {
       "incomplete": "対応が必要な項目のデータは一部取得できていません。",
+      "daemonTooOld": "このデーモンは 1.2.0 より古いため、対応が必要な項目を返しません。表示するにはデーモンをアップグレードしてください。",
       "title": "要対応",
       "viewAll": "すべて表示 →",
       "open": "開く →",

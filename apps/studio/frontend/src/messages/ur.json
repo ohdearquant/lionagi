@@ -638,7 +638,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# آرکیسٹریشن فعال} other {# آرکیسٹریشنز فعال}}",
       "agents": "{count, plural, one {# ایجنٹ لائیو} other {# ایجنٹس لائیو}}",
-      "attention": "{count, plural, one {# توجہ طلب} other {# توجہ طلب}}"
+      "attention": "{count, plural, one {# توجہ طلب} other {# توجہ طلب}}",
+      "partial": "جاری کام کا صرف ایک حصہ دکھایا گیا ہے"
     },
     "group": {
       "direct": "براہ راست",
@@ -709,6 +710,7 @@
     },
     "attention": {
       "incomplete": "توجہ طلب اشیا کا ڈیٹا نامکمل ہے۔",
+      "daemonTooOld": "یہ ڈیمن 1.2.0 سے پرانا ہے اور توجہ طلب اشیا نہیں دکھاتا۔ انہیں دیکھنے کے لیے ڈیمن کو اپ گریڈ کریں۔",
       "title": "توجہ درکار ہے",
       "viewAll": "سب دیکھیں →",
       "open": "کھولیں →",

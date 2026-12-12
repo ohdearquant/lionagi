@@ -664,7 +664,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# orquestación activa} other {# orquestaciones activas}}",
       "agents": "{count, plural, one {# agente en vivo} other {# agentes en vivo}}",
-      "attention": "{count, plural, one {# requiere atención} other {# requieren atención}}"
+      "attention": "{count, plural, one {# requiere atención} other {# requieren atención}}",
+      "partial": "Se muestra solo parte del trabajo en curso"
     },
     "group": {
       "direct": "directo",
@@ -735,6 +736,7 @@
     },
     "attention": {
       "incomplete": "Los datos de los elementos que requieren atención están incompletos.",
+      "daemonTooOld": "Este daemon es anterior a la 1.2.0 y no informa de los elementos que requieren atención. Actualiza el daemon para verlos.",
       "title": "Requiere atención",
       "viewAll": "Ver todo →",
       "open": "Abrir →",

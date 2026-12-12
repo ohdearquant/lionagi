@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import resource
+import stat
 import sys
 
 import pytest
@@ -196,6 +197,55 @@ sys.stdout.flush()
 # Larger than a pipe buffer by less than asyncio's default write-buffer high-water mark, so
 # under the default mark the remainder stays buffered and drain() returns as if all was sent.
 SHORT_OVER_ONE_PIPE = 72_000
+# Small enough to fit in the pipe buffer whole, so the write completes into the buffer and
+# only the bytes left in the pipe when the CLI exits show that it stopped reading.
+INSIDE_ONE_PIPE = 5_000
+
+
+def _open_pipes() -> set[tuple[int, int]]:
+    """Identify every pipe this process holds open, so a leaked one shows as a new member."""
+    pipes = set()
+    for name in os.listdir("/dev/fd"):
+        try:
+            st = os.fstat(int(name))
+        except OSError:
+            continue
+        if stat.S_ISFIFO(st.st_mode):
+            pipes.add((st.st_dev, st.st_ino))
+    return pipes
+
+
+async def _settled_pipes(expected: set[tuple[int, int]]) -> set[tuple[int, int]]:
+    """The open pipes once the loop has run the closes a transport schedules for its next pass.
+
+    A closed transport releases its pipe on a later pass of the loop, so a run that ends by
+    raising can reach the caller first. Waits up to a second for *expected*; a pipe that was
+    never closed is still open then.
+    """
+    pipes = _open_pipes()
+    for _ in range(100):
+        if pipes == expected:
+            break
+        await asyncio.sleep(0.01)
+        pipes = _open_pipes()
+    return pipes
+
+
+def _pipe_capacity() -> int:
+    """Count the bytes a fresh pipe accepts before a write would block."""
+    read_fd, write_fd = os.pipe()
+    try:
+        os.set_blocking(write_fd, False)
+        written = 0
+        chunk = b"x" * 1024
+        while True:
+            try:
+                written += os.write(write_fd, chunk)
+            except BlockingIOError:
+                return written
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
 
 
 class TestAPromptTheCliStoppedReading:
@@ -203,7 +253,7 @@ class TestAPromptTheCliStoppedReading:
     empty turn that follows names the delivery and not only the CLI's stderr."""
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("size", [SHORT_OVER_ONE_PIPE, PROMPT_SIZE])
+    @pytest.mark.parametrize("size", [INSIDE_ONE_PIPE, SHORT_OVER_ONE_PIPE, PROMPT_SIZE])
     async def test_the_unwritten_prompt_is_reported(self, tmp_path, size):
         script = tmp_path / "short_read_child.py"
         script.write_text(SHORT_READ_CHILD)
@@ -225,6 +275,77 @@ class TestAPromptTheCliStoppedReading:
         assert len(incomplete) == 1, incomplete
         assert f"the whole {size:,}-byte prompt" in incomplete[0]
         assert "did not receive the whole prompt" in incomplete[0]
+        # No other process holds the input, so a write still waiting ends when the CLI exits.
+        assert "still waiting" not in incomplete[0]
+
+    @pytest.mark.asyncio
+    async def test_a_tail_left_in_the_pipe_names_its_size(self, tmp_path):
+        if _pipe_capacity() < INSIDE_ONE_PIPE:
+            pytest.skip("this system's pipe buffer cannot hold the whole prompt")
+        script = tmp_path / "short_read_child.py"
+        script.write_text(SHORT_READ_CHILD)
+        incomplete: list[str] = []
+
+        async def run() -> list[dict]:
+            return [
+                obj
+                async for obj in ndjson_from_cli(
+                    [sys.executable, str(script)],
+                    stdin_data="x" * INSIDE_ONE_PIPE,
+                    on_input_incomplete=incomplete.append,
+                )
+            ]
+
+        await asyncio.wait_for(run(), timeout=60)
+
+        assert len(incomplete) == 1, incomplete
+        assert f"{INSIDE_ONE_PIPE - 1000:,} bytes were still in its input" in incomplete[0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("script_text", [SHORT_READ_CHILD, ECHO_CHILD])
+    async def test_the_kept_input_pipe_is_closed_when_the_run_ends(self, tmp_path, script_text):
+        script = tmp_path / "child.py"
+        script.write_text(script_text)
+        before = _open_pipes()
+
+        async def run() -> list[dict]:
+            return [
+                obj
+                async for obj in ndjson_from_cli(
+                    [sys.executable, str(script)],
+                    stdin_data="x" * INSIDE_ONE_PIPE,
+                    on_input_incomplete=lambda _sentence: None,
+                )
+            ]
+
+        await asyncio.wait_for(run(), timeout=60)
+
+        assert await _settled_pipes(before) == before
+
+    @pytest.mark.asyncio
+    async def test_the_kept_input_pipe_is_closed_when_the_spawn_callback_fails(self, tmp_path):
+        script = tmp_path / "echo_child.py"
+        script.write_text(ECHO_CHILD)
+        before = _open_pipes()
+
+        def refuse(_spawned) -> None:
+            raise RuntimeError("spawn callback refused")
+
+        async def run() -> list[dict]:
+            return [
+                obj
+                async for obj in ndjson_from_cli(
+                    [sys.executable, str(script)],
+                    stdin_data="x" * INSIDE_ONE_PIPE,
+                    on_input_incomplete=lambda _sentence: None,
+                    on_spawn=refuse,
+                )
+            ]
+
+        with pytest.raises(RuntimeError, match="spawn callback refused"):
+            await asyncio.wait_for(run(), timeout=60)
+
+        assert await _settled_pipes(before) == before
 
     @pytest.mark.asyncio
     async def test_a_write_still_waiting_after_the_cli_exits_is_reported(self, tmp_path):
@@ -273,7 +394,8 @@ class TestAPromptTheCliStoppedReading:
         assert incomplete == []
 
     @pytest.mark.asyncio
-    async def test_codex_names_it_in_the_empty_turn_failure(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("size", [INSIDE_ONE_PIPE, SHORT_OVER_ONE_PIPE])
+    async def test_codex_names_it_in_the_empty_turn_failure(self, tmp_path, monkeypatch, size):
         from lionagi.service.types.stream_chunk import StreamChunk
         from lionhub.providers.openai import codex as codex_mod
 
@@ -281,7 +403,7 @@ class TestAPromptTheCliStoppedReading:
         fake_cli.write_text(f"#!{sys.executable}\n{SHORT_READ_CHILD}")
         fake_cli.chmod(0o755)
         monkeypatch.setattr(codex_mod, "CODEX_CLI", str(fake_cli))
-        request = CodexCodeRequest(prompt="y" * SHORT_OVER_ONE_PIPE, repo=tmp_path)
+        request = CodexCodeRequest(prompt="y" * size, repo=tmp_path)
         chunks: list[StreamChunk] = []
 
         async def run() -> None:
@@ -293,7 +415,7 @@ class TestAPromptTheCliStoppedReading:
 
         failures = [c for c in chunks if c.metadata.get("empty_turn")]
         assert len(failures) == 1, chunks
-        assert f"the whole {SHORT_OVER_ONE_PIPE:,}-byte prompt" in failures[0].content
+        assert f"the whole {size:,}-byte prompt" in failures[0].content
         assert "did not receive the whole prompt" in failures[0].content
 
 

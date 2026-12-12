@@ -420,6 +420,14 @@ def test_to_dict_from_dict(branch_with_mock_imodel: Branch):
     assert nm.content.instruction == "hello user"
 
 
+def test_branch_snapshot_keeps_a_missing_model_report_absent():
+    branch = Branch()
+    saved = branch.to_dict()
+    branch.chat_model.provider_metadata["served_model"] = "fixture/next-call"
+    assert "served_model" not in saved["chat_model"]["provider_metadata"]
+    assert "parse_model" not in saved
+
+
 # Edge cases (P1)
 
 

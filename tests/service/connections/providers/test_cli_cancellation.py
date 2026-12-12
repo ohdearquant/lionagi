@@ -59,12 +59,17 @@ def _exited_group_probe(proc, signal_calls):
 def _spawn_call_for(mock_exec, executable: str):
     """Return the provider spawn, excluding credential-helper subprocesses.
 
-    A provider launched under the macOS sandbox has ``sandbox-exec`` as its first argument and
-    the provider binary later in the argv.
+    A provider spawn starts the group launcher, which execs the command after ``--``; a
+    credential helper is spawned directly. A provider launched under the macOS sandbox has
+    ``sandbox-exec`` as its command's first argument and the provider binary later in it.
     """
+    from lionagi.ln._proc import _GROUP_LAUNCHER
 
     def names(call):
-        return [str(arg).rsplit("/", 1)[-1] for arg in call.args]
+        args = [str(arg) for arg in call.args]
+        if len(args) > 3 and args[1:3] == ["-I", _GROUP_LAUNCHER] and "--" in args:
+            args = args[args.index("--") + 1 :]
+        return [arg.rsplit("/", 1)[-1] for arg in args]
 
     matches = [
         call

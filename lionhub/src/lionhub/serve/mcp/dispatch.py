@@ -82,7 +82,7 @@ _PRELOAD_MODULES = (
     "lionhub.state.message_retry",
     "lionagi.hooks.bus",
     "lionhub.hooks.dispatch",
-    "lionagi.libs.file.process",
+    "lionhub.tools.chunking.process",
     "lionhub.orchestration.frontmatter",
     "lionagi.libs.schema.load_pydantic_model_from_schema",
     "lionagi.libs.schema.minimal_yaml",
@@ -94,6 +94,7 @@ _PRELOAD_MODULES = (
     "lionagi.plugins",
     "lionagi.protocols.action.gate",
     "lionhub.providers.anthropic.accounts._router",
+    "lionhub.providers.anthropic.claude_read_probe",
     "lionagi.service.accounts._scope",
     "lionhub.providers._chat_schemas",
     "lionagi.service.connections.registry",
@@ -1245,7 +1246,7 @@ def _refuse_untrusted_settings_layer(cwd: str | None) -> None:
     Called only for a gated submission. Anything else wrong with the file is left to the run to
     report, as it is with the gate off.
     """
-    from lionagi._settings import load_settings
+    from lionagi.settings import load_settings
 
     try:
         load_settings(project_dir=cwd)
@@ -1552,7 +1553,9 @@ def _run_machine(verb: Verb, schema: dict[str, Any], args: dict[str, Any]) -> di
 
     Spawned rather than called in-process: an in-process route would carry its
     own parser defaults/settings/project resolution and drift from the CLI
-    without either one being wrong enough to notice.
+    without either one being wrong enough to notice. The child gets this
+    server's environment plus ``LIONAGI_MCP_MACHINE_CHILD=1``, so a command that
+    records where it was called from can say MCP rather than the command line.
     """
     assert verb.cli_path is not None
     argv = [*config.li_command(), *verb.cli_path.split(), "--machine", *render_argv(schema, args)]
@@ -1562,6 +1565,7 @@ def _run_machine(verb: Verb, schema: dict[str, Any], args: dict[str, Any]) -> di
             capture_output=True,
             timeout=MACHINE_TIMEOUT_SECONDS,
             check=False,
+            env={**os.environ, config.MACHINE_CHILD_ENV_VAR: "1"},
         )
     except subprocess.TimeoutExpired as exc:
         raise OpError(

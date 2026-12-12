@@ -42,7 +42,9 @@ __all__ = (
     "DEFAULT_DENY_READ",
     "PROJECT_CONFIG_NAMES",
     "ChildSandboxPolicy",
+    "admit_claude_read_roots",
     "agy_keychain_allowed",
+    "bind_resumed_profile",
     "check_claude_cli_floor",
     "check_sandbox_backend",
     "claude_settings_argument",
@@ -64,6 +66,7 @@ __all__ = (
     "refuse_unheld_read_roots",
     "resolve_child_sandbox",
     "run_state_paths",
+    "single_tenant_uid_declared",
     "warn_project_child_sandbox",
     "with_profile_deny_read",
 )
@@ -195,10 +198,20 @@ PROJECT_CONFIG_NAMES: tuple[str, ...] = (
 #: Programs Claude Code's sandbox needs on Linux and WSL2.
 _LINUX_BACKEND_PROGRAMS: tuple[str, ...] = ("bwrap", "socat")
 
-# ``enabled`` and ``agy_keychain`` are read from the global settings block only: an ``extends``
-# file holds the layer keys, and a ``profiles`` entry holds ``allow_read``, so either refuses them.
+# ``enabled``, ``agy_keychain`` and ``single_tenant_uid`` are read from the global settings block
+# only: an ``extends`` file holds the layer keys, and a ``profiles`` entry holds ``allow_read``,
+# so either refuses them.
 _ROOT_KEYS = frozenset(
-    {"enabled", "agy_keychain", "deny_read", "allow_write", "deny_edit", "profiles", "extends"}
+    {
+        "enabled",
+        "agy_keychain",
+        "single_tenant_uid",
+        "deny_read",
+        "allow_write",
+        "deny_edit",
+        "profiles",
+        "extends",
+    }
 )
 _LAYER_KEYS = frozenset({"deny_read", "allow_write", "deny_edit", "profiles"})
 
@@ -208,7 +221,7 @@ _warned_project_files: set[str] = set()
 
 def _settings_file() -> Path:
     """The user settings file lionagi reads, for a message that names it."""
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     return user_settings_path(check=False)
 
@@ -389,17 +402,21 @@ def run_state_paths() -> tuple[str, ...]:
     so a child that rewrote them could hand a later run a policy of its choosing. The copy of a
     named MCP config is among them for the same reason: a resume hands its servers to the next
     run. So is the server snapshot the MCP server writes for a submitted job, which an agent
-    resume reads through the branch record and a flow resume through its checkpoint. A run's
-    ``artifacts`` directory, where flow and fanout workers run, is not among them.
+    resume reads through the branch record and a flow resume through its checkpoint. So are the
+    private khive configs a child's khive servers start on, which a server started or restarted
+    later in the run reads again. A run's ``artifacts`` directory, where flow and fanout workers
+    run, is not among them.
 
     Raises:
         LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the files would be
             named relative to the working directory.
     """
     from lionagi._paths import checked_lionagi_home
+    from lionhub.agent.khive_actor import PRIVATE_CONFIG_DIRECTORY
 
     home = str(checked_lionagi_home("the run files"))
     return (
+        f"{home}/{PRIVATE_CONFIG_DIRECTORY}",
         *(
             f"{home}/runs/*/{name}"
             for name in ("run.json", "checkpoint.json", "branches", "stream", "mcp-config.json")
@@ -428,15 +445,52 @@ _HOME_CONFIG_DIRS = ("hooks", "playbooks", "skills")
 _MAX_LINK_HOPS = 40
 
 
-def _link_hops(path: str) -> list[str]:
-    """Every link ``path`` passes through, then the path it finally resolves to.
+def _directory_links_on(directory: str) -> list[str]:
+    """Each link met while ``directory`` is resolved one component at a time, as the kernel does.
 
-    Each hop is named, not only the last, because replacing any link in a chain redirects
-    what the first one loads. Resolution is not strict, so a link whose target is missing
-    still names that target.
+    A link is named in the real directory that holds it, and the links on the way to its target
+    are named too. A ``..`` is taken from the real directory reached so far.
+    """
+    found: dict[str, None] = {}
+
+    def walk(path: str, depth: int) -> None:
+        current = os.sep
+        for part in Path(path).parts[1:]:
+            if part == "..":
+                current = os.path.dirname(current)
+                continue
+            candidate = os.path.join(current, part)
+            if os.path.islink(candidate) and candidate not in found and depth < _MAX_LINK_HOPS:
+                found[candidate] = None
+                try:
+                    walk(os.path.join(current, os.readlink(candidate)), depth + 1)
+                except OSError:
+                    pass
+            current = os.path.realpath(candidate)
+
+    walk(directory if os.path.isabs(directory) else os.path.join(os.getcwd(), directory), 0)
+    return list(found)
+
+
+def _link_chain(path: str) -> tuple[list[str], list[str]]:
+    """The hops ``_link_hops`` names for ``path``, and the directory links on the way to each.
+
+    The directory links are those met in the directory part of ``path`` and of each hop as the
+    link that leads to it spells it, so a link a hop is reached through is found even though the
+    hop itself is named in its real directory.
     """
     hops: list[str] = []
-    current = os.path.abspath(os.path.expanduser(path))
+    expanded = os.path.expanduser(path)
+    while len(expanded) > 1 and expanded.endswith(("/", "/.")):
+        expanded = expanded[:-1] if expanded.endswith("/") else expanded[:-2]
+    parent, name = os.path.split(expanded)
+    directories = _directory_links_on(parent or os.curdir)
+    if name in ("", ".", ".."):
+        current = os.path.realpath(expanded)
+    else:
+        current = os.path.join(os.path.realpath(parent or os.curdir), name)
+    if os.path.islink(current):
+        hops.append(current)
     for _ in range(_MAX_LINK_HOPS):
         if not os.path.islink(current):
             break
@@ -446,6 +500,7 @@ def _link_hops(path: str) -> list[str]:
             break
         parent = os.path.realpath(os.path.dirname(current))
         nxt = os.path.join(parent, target)
+        directories += _directory_links_on(os.path.dirname(nxt))
         name = os.path.basename(nxt)
         if name in ("", ".", ".."):
             nxt = os.path.realpath(nxt)
@@ -459,7 +514,23 @@ def _link_hops(path: str) -> list[str]:
         hops.append(str(Path(path).expanduser().resolve()))
     except (OSError, RuntimeError):
         pass
-    return list(dict.fromkeys(hops))
+    return list(dict.fromkeys(hops)), list(dict.fromkeys(directories))
+
+
+def _link_hops(path: str) -> list[str]:
+    """Each link the last component of ``path`` leads through, then the path it resolves to.
+
+    The walk starts in the real directory holding the last component, so a ``..`` is taken
+    where a preceding link leads, as it is when the file is read, and the last component is
+    named there when it is a link. Each later hop is named, not only the last, because
+    replacing any link in a chain redirects what the first one loads. A link that is a
+    directory component of the path or of a hop is not among these names, because each of them
+    becomes a denial of the path and of everything under it; ``_link_chain`` reports those
+    links separately, and ``claude_settings_for`` denies each one the child could replace by its
+    entry alone. Resolution is not strict, so a link whose target is missing still names that
+    target.
+    """
+    return _link_chain(path)[0]
 
 
 def _written_and_resolved(path: str) -> list[str]:
@@ -468,9 +539,9 @@ def _written_and_resolved(path: str) -> list[str]:
     return list(dict.fromkeys([written, *_link_hops(path)]))
 
 
-def _link_targets_under(root: str) -> list[str]:
-    """Every hop and target of each link in the tree at ``root``, linked directories followed."""
-    targets: list[str] = []
+def _links_under(root: str) -> list[str]:
+    """Each link in the tree at ``root``, linked directories followed."""
+    links: list[str] = []
     seen: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
         real = os.path.realpath(dirpath)
@@ -481,7 +552,15 @@ def _link_targets_under(root: str) -> list[str]:
         for name in (*dirnames, *filenames):
             entry = os.path.join(dirpath, name)
             if os.path.islink(entry):
-                targets += _link_hops(entry)
+                links.append(entry)
+    return links
+
+
+def _link_targets_under(root: str) -> list[str]:
+    """Every hop and target of each link in the tree at ``root``, linked directories followed."""
+    targets: list[str] = []
+    for entry in _links_under(root):
+        targets += _link_hops(entry)
     return targets
 
 
@@ -504,7 +583,7 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
             named relative to the working directory.
     """
     from lionagi._paths import checked_lionagi_home
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     home = str(checked_lionagi_home("the configuration later runs load"))
     paths: list[str] = []
@@ -518,6 +597,75 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
     # when lionagi was imported. The file that would be read now is named as well.
     paths += _written_and_resolved(str(user_settings_path(check=False)))
     return tuple(dict.fromkeys(paths))
+
+
+def _lionagi_home_config_directory_links() -> tuple[str, ...]:
+    """Each directory link on the way to the configuration ``lionagi_home_config_paths`` names.
+
+    Replacing such a link redirects what a later run loads as surely as replacing the file it
+    leads to. Each is named in the real directory that holds it.
+    """
+    from lionagi._paths import checked_lionagi_home
+    from lionagi.settings import user_settings_path
+
+    home = str(checked_lionagi_home("the configuration later runs load"))
+    links: list[str] = []
+    for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
+        written = f"{home}/{name}"
+        links += _link_chain(written)[1]
+        if name in _HOME_CONFIG_DIRS and os.path.isdir(written):
+            for entry in _links_under(written):
+                links += _link_chain(entry)[1]
+    links += _link_chain(str(user_settings_path(check=False)))[1]
+    return tuple(dict.fromkeys(links))
+
+
+def _within(path: str, root: str) -> bool:
+    """Whether ``path`` is ``root`` or lies under it.
+
+    Both arguments must be real absolute paths: ``os.path.commonpath`` raises on a mix of
+    absolute and relative paths, and an unresolved link would compare by its name.
+    """
+    return os.path.commonpath([path, root]) == root
+
+
+def _directory_links_to_deny(
+    workspace: str | Path | None, allow_write: tuple[str, ...]
+) -> list[str]:
+    """The directory links on the way to the lionagi home configuration a child could replace.
+
+    A link is listed only when the child may write the directory holding it: the working
+    directory ``workspace`` or an ``allow_write`` root. Elsewhere the file-tool scope hook and
+    the sandbox's write limit already refuse to replace it, and denying it would make its
+    target read-only for nothing.
+
+    A link whose target is, or holds, the working directory, a writable root or the home
+    directory cannot be denied: that would make the directory read-only to the child. The child
+    could still replace such a link, so the launch is refused with an error that names the link
+    and its target.
+    """
+    roots = [os.path.realpath(os.path.expanduser(str(path))) for path in allow_write]
+    if workspace is not None:
+        roots.insert(0, os.path.realpath(os.path.expanduser(str(workspace))))
+    home = os.path.realpath(os.path.expanduser("~"))
+    listed: list[str] = []
+    for link in _lionagi_home_config_directory_links():
+        parent = os.path.realpath(os.path.dirname(link))
+        if not any(_within(parent, root) for root in roots):
+            continue
+        target = os.path.realpath(link)
+        if any(_within(root, target) for root in (*roots, home)):
+            raise _refusal(
+                f"child_sandbox: the directory link {link} leads to {target}, which is or holds "
+                "the working directory, a writable directory or the home directory. The link is "
+                "on the way to configuration later runs load from the lionagi home, and a "
+                "sandboxed child could replace it, while denying it would make that directory "
+                "read-only to the child, so the child is not started. Move the link out of the "
+                "working directory and the writable directories, or point it at a directory "
+                "that holds none of them"
+            )
+        listed.append(link)
+    return listed
 
 
 def _lionagi_home_credentials() -> tuple[str, ...]:
@@ -722,6 +870,17 @@ def _read_extends(raw: Any) -> list[tuple[list[str], dict]]:
     return layers
 
 
+class _ProfileReadRuleError(ConfigurationError):
+    """An agent profile refused over its ``deny_read``, ``read_roots`` or ``read_only``: a value
+    that is malformed, cannot be read, or sits outside the leading frontmatter.
+
+    A caller that runs a role on its other settings when the role's profile fails to load tells
+    this refusal from any other by its type, never by the words of its message.
+    """
+
+    __slots__ = ()
+
+
 #: Characters that make an entry a pattern on some route. An agent profile's ``deny_read`` entry
 #: may hold none of them, so every route reads it as the one path it names.
 _PATTERN_CHARACTERS = frozenset("*?[]{}")
@@ -739,7 +898,7 @@ def profile_deny_read(profile: str, raw: Any) -> tuple[str, ...]:
     exist is accepted and denies the path if it appears. ``None`` (the key absent) is ``()``.
 
     Raises:
-        ConfigurationError: the value is not a list of non-empty strings, or an entry breaks one
+        _ProfileReadRuleError: the value is not a list of non-empty strings, or an entry breaks one
             of the rules above; the message names the entry.
     """
     if raw is None:
@@ -760,7 +919,7 @@ def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
     value only when the key is present, so ``None`` (the key written with no value) is refused.
 
     Raises:
-        ConfigurationError: the value is not a list of non-empty strings, or an entry breaks one
+        _ProfileReadRuleError: the value is not a list of non-empty strings, or an entry breaks one
             of the rules above; the message names the entry.
     """
     label = f"agent profile {profile!r}: read_roots"
@@ -774,12 +933,12 @@ def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
             # refused here, before the shape rules would call them relative.
             if isinstance(raw_entry, str) and raw_entry.strip():
                 if re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/") in {"", "~"}:
-                    raise ConfigurationError(f"{label} entry {raw_entry!r} {home_refusal}")
+                    raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} {home_refusal}")
     entries = _profile_paths(label, raw, "name each directory the agent reads")
     for entry in entries:
         # By identity, not spelling: on a case-insensitive volume ``/users`` holds ``/Users/u``.
         if _reaches_home(entry):
-            raise ConfigurationError(f"{label} entry {entry!r} {home_refusal}")
+            raise _ProfileReadRuleError(f"{label} entry {entry!r} {home_refusal}")
     return entries
 
 
@@ -787,22 +946,22 @@ def _profile_paths(label: str, raw: Any, purpose: str) -> tuple[str, ...]:
     """An agent profile's list of paths under ``label``, checked by the rules
     :func:`profile_deny_read` states; ``purpose`` ends the refusal of a pattern entry."""
     if not isinstance(raw, list) or not all(isinstance(p, str) and p.strip() for p in raw):
-        raise ConfigurationError(f"{label} must be a list of non-empty paths")
+        raise _ProfileReadRuleError(f"{label} must be a list of non-empty paths")
     entries: list[str] = []
     for raw_entry in raw:
         if _PATTERN_CHARACTERS.intersection(raw_entry):
-            raise ConfigurationError(f"{label} entry {raw_entry!r} is a pattern; {purpose}")
+            raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} is a pattern; {purpose}")
         path = re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/")
         if not path.startswith(("~/", "/")):
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"{label} entry {raw_entry!r} must be an absolute path or start with '~/'"
             )
         if any(part in {".", ".."} for part in path.split("/")):
-            raise ConfigurationError(f"{label} entry {raw_entry!r} must not contain '.' or '..'")
+            raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} must not contain '.' or '..'")
         written = os.path.normpath(os.path.expanduser(path))
         resolved = os.path.realpath(written)
         if resolved != written:
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"{label} entry {raw_entry!r} passes through a symbolic link and resolves to "
                 f"{resolved!r}; write that path instead"
             )
@@ -1069,7 +1228,7 @@ def _global_settings() -> dict:
 
     A global file that cannot be read or parsed refuses the launch.
     """
-    from lionagi._settings import load_settings
+    from lionagi.settings import load_settings
 
     try:
         return load_settings(include_project=False)
@@ -1088,7 +1247,7 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
     report; this check never raises.
     """
     from lionagi._lionagi_dir_trust import UntrustedLionagiDirError
-    from lionagi._settings import find_project_settings_file, load_project_settings_layer
+    from lionagi.settings import find_project_settings_file, load_project_settings_layer
 
     try:
         path = find_project_settings_file(project_dir)
@@ -1159,6 +1318,7 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
     if not isinstance(enabled, bool):
         raise _refusal("child_sandbox: enabled must be true or false")
     _agy_keychain_value(raw)
+    _single_tenant_uid_value(raw)
 
     layers = [("child_sandbox", {k: v for k, v in raw.items() if k in _LAYER_KEYS})]
     extends = _read_extends(raw.get("extends", []))
@@ -1265,6 +1425,94 @@ def agy_keychain_allowed(settings: dict | None = None) -> bool:
     return _agy_keychain_value(_mapping("block", {} if raw is None else raw))
 
 
+def _single_tenant_uid_value(block: dict) -> bool:
+    value = block.get("single_tenant_uid", False)
+    if not isinstance(value, bool):
+        raise _refusal("child_sandbox: single_tenant_uid must be true or false")
+    return value
+
+
+def single_tenant_uid_declared(settings: dict | None = None) -> bool:
+    """Whether the user declares that this OS account runs no process outside the agents it
+    launches: ``child_sandbox.single_tenant_uid`` in the global settings, off by default
+    (ADR-0041 Amendment 16).
+
+    Claude Code gives Bash one temporary directory per OS user, ``/tmp/claude-<uid>``, whatever
+    its settings say, so a Claude Code child confined to an agent profile's ``read_roots`` is
+    granted that directory, and with it whatever any other process of the user leaves there. This
+    is a declaration, not a measurement: nothing the Claude Code read probe records can contradict
+    it. Only the global settings block is read, as for ``enabled``: the project layer is never
+    read, and an ``extends`` file or a ``profiles`` entry that carries the key is refused.
+
+    Raises:
+        ConfigurationError: the value is not true or false, or the global settings file cannot
+            be read.
+    """
+    if settings is None:
+        settings = _global_settings()
+    raw = (settings or {}).get("child_sandbox")
+    return _single_tenant_uid_value(_mapping("block", {} if raw is None else raw))
+
+
+def admit_claude_read_roots(
+    profile: str | None,
+    policy: ChildSandboxPolicy,
+    *,
+    binary: str | None,
+    workspace: str | Path,
+    settings: dict | None = None,
+) -> dict[str, Any]:
+    """Admit a Claude Code launch that holds the ``read_roots`` of the agent profile named
+    ``profile`` under ``policy`` (ADR-0041 Amendment 16), and return what its ``run.json``
+    records about it.
+
+    In this order: the sandbox must be on; the global settings (``settings`` when given) must
+    declare ``child_sandbox.single_tenant_uid`` (:func:`single_tenant_uid_declared`), since the
+    child is granted Claude Code's shared temporary directory; and ``binary`` must have a passing
+    read record (``claude_read_probe.require_passing_read_record``), no write root of the launch
+    (the working directory ``workspace`` and ``policy.allow_write``) holding the record directory.
+    The record returned names the declaration, the shared directory the launch opens under each
+    spelling, and the binary whose read record admitted it.
+
+    Raises:
+        ConfigurationError: a check fails. Every refusal after a switched-off sandbox reads as
+            every refusal of the roots does (:func:`read_roots_refusal`).
+    """
+    from lionhub.providers.anthropic import claude_read_probe
+
+    if not policy.enabled:
+        raise _sandbox_off_refusal(profile, "read_roots")
+    shared = claude_read_probe._shared_claude_temp()
+    if not single_tenant_uid_declared(settings):
+        spellings = f"{shared[0]} (resolved, {shared[1]})" if len(shared) > 1 else shared[0]
+        raise read_roots_refusal(
+            profile,
+            f"Claude Code gives Bash the directory {spellings}, which every process of this OS "
+            "user shares, and a read-confined child is granted it only when "
+            f"child_sandbox.single_tenant_uid is true in {_settings_file()}, declaring that this "
+            "account runs no process outside the agents it launches. Claude Code has no other "
+            "way to run a read-confined profile",
+        )
+    if not binary:
+        raise read_roots_refusal(
+            profile, "the Claude Code CLI cannot be found, so its read record cannot be checked"
+        )
+    try:
+        record = claude_read_probe.require_passing_read_record(
+            binary, writable_roots=(str(workspace), *policy.allow_write)
+        )
+    except ConfigurationError as exc:
+        raise read_roots_refusal(profile, str(exc).rstrip(". ")) from None
+    return {
+        "single_tenant_uid": True,
+        "shared_temp": list(shared),
+        "binary": record["binary"],
+        "version": record["version"],
+        "sha256": record["sha256"],
+        "probed_at": record.get("probed_at"),
+    }
+
+
 def _home_relative(path: str) -> str:
     """``path`` written with ``~`` when it lies under the home directory, as the deny entries
     are, and as given otherwise."""
@@ -1310,6 +1558,38 @@ def policy_from_dict(data: dict) -> ChildSandboxPolicy:
         deny_edit=tuple(_path_list("deny_edit", data.get("deny_edit", []))),
         profile=profile,
     )
+
+
+def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
+    """Hold each resumed model's stored policy to the profile the resume is launched for.
+
+    A resumed branch brings its policy back from the run's own files, so the profile name in
+    it does not choose the ``allow_read`` exemption ``effective_policy`` applies: only
+    ``profile``, the agent profile the resume names, can. A stored policy naming another
+    profile, or naming one when the resume names none, keeps its own lists and loses the name,
+    so the resume runs without that exemption, and a warning names the flag that keeps it.
+    A model without a stored policy is left as it is.
+
+    Raises:
+        ConfigurationError: a stored policy is malformed.
+    """
+    for model in models:
+        kwargs = model.endpoint.config.kwargs
+        data = kwargs.get("child_sandbox")
+        if data is None:
+            continue
+        stored = policy_from_dict(data)
+        if stored.profile is None or stored.profile == profile:
+            continue
+        logger.warning(
+            "child_sandbox: this branch was launched under agent profile %r and is resumed "
+            "under %s, so it runs without that profile's read exemption; resume it with "
+            "-a %s to keep the exemption",
+            stored.profile,
+            "no profile" if profile is None else repr(profile),
+            stored.profile,
+        )
+        kwargs["child_sandbox"] = dataclasses.replace(stored, profile=None).to_dict()
 
 
 def effective_policy(stored: ChildSandboxPolicy) -> ChildSandboxPolicy:
@@ -1439,7 +1719,11 @@ def claude_settings_for(
     ``allowWrite`` by the sandbox, which does not cover the file tools, so ``Edit`` rules deny
     them ``policy.deny_edit``, ``DEFAULT_DENY_EDIT``, the read list, the run files
     (``run_state_paths``), the configuration later runs load from the lionagi home
-    (``lionagi_home_config_paths``) and every ``PROJECT_CONFIG_NAMES`` entry at any depth. Every
+    (``lionagi_home_config_paths``) and every ``PROJECT_CONFIG_NAMES`` entry at any depth. A
+    directory link on the way to that configuration, in a directory the child may write, is
+    denied by its entry alone (``_directory_links_to_deny``), and one that cannot be denied
+    because it leads to a directory the child may write or to the home directory refuses the
+    launch. Every
     other path outside the working directory stays writable to the file tools unless
     ``workspace`` is given: then a ``PreToolUse`` hook also refuses Edit, Write, MultiEdit and
     NotebookEdit on any target outside ``workspace`` and ``allow_write``. Claude Code
@@ -1465,6 +1749,13 @@ def claude_settings_for(
     ]
     for path in dict.fromkeys(edit):
         rules += [f"Edit({rule_path(path)})", f"Edit({rule_path(path)}/**)"]
+    # A directory link on the way to that configuration, in a directory the child may write, is
+    # denied by its entry alone: that refuses replacing the link and writing under its target,
+    # and leaves the rest of the working directory writable.
+    for link in _directory_links_to_deny(workspace, policy.allow_write):
+        rule = f"Edit({rule_path(link)})"
+        if rule not in rules:
+            rules.append(rule)
     for name in PROJECT_CONFIG_NAMES:
         rules += [f"Edit(//**/{name})", f"Edit(//**/{name}/**)"]
     settings: dict[str, Any] = {

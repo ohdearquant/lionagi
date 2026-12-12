@@ -23,6 +23,11 @@ from .store import OperatorValidationError
 
 _WRITE_BLOCK = 64 * 1024
 _DEFAULT_ATTACHMENT_LIMITS = OperatorAttachmentLimits()
+# T.81 sets no limit on the markers or 0xFF fill bytes before a JPEG frame header,
+# so a body of empty segments or fill bytes would run the scan once per byte of the
+# upload. Past either bound the header is refused.
+_JPEG_MAX_MARKERS = 1024  # stand-alone TEM markers included
+_JPEG_MAX_FILL_BYTES = 1024  # over the whole scan
 
 
 @dataclass(frozen=True)
@@ -52,9 +57,15 @@ def _jpeg_dimensions(file: BinaryIO) -> tuple[int, int]:
     # T.81 B.2/B.3. APP/COM/table segments can be large and precede the frame.
     # A hierarchical sequence declares its final dimensions in DHP before its first SOF.
     file.seek(2)
-    while _read(file, 1) == b"\xff":
+    fill_bytes = 0
+    for _ in range(_JPEG_MAX_MARKERS):
+        if _read(file, 1) != b"\xff":
+            break
         marker = _read(file, 1)[0]
         while marker == 0xFF:
+            fill_bytes += 1
+            if fill_bytes > _JPEG_MAX_FILL_BYTES:
+                raise _bad_header()
             marker = _read(file, 1)[0]
         if marker == 0x01:  # stand-alone TEM marker
             continue

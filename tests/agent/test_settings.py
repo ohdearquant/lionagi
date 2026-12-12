@@ -86,6 +86,7 @@ def test_load_settings_discovers_parent_project_settings_from_cwd(tmp_path, monk
     project = tmp_path / "project"
     sub_dir = project / "sub" / "dir"
     sub_dir.mkdir(parents=True)
+    (project / ".git").mkdir()
     (project / ".lionagi").mkdir(parents=True)
     (project / ".lionagi" / "settings.yaml").write_text("x:\n  y: 1\n")
 
@@ -104,6 +105,7 @@ def test_load_settings_discovers_parent_of_explicit_project_dir(tmp_path, monkey
     project = tmp_path / "project"
     overridden_cwd = project / "nested" / "worktree"
     overridden_cwd.mkdir(parents=True)
+    (project / ".git").mkdir()
     (project / ".lionagi").mkdir(parents=True)
     (project / ".lionagi" / "settings.yaml").write_text("notifications:\n  enabled: true\n")
 

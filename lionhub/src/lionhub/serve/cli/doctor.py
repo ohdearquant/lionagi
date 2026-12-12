@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
+from lionhub.serve.cli.studio_client import studio_request, with_unauthorized_hint
 
 __all__ = (
     "add_doctor_subparser",
@@ -193,7 +194,6 @@ def _check_studio_daemon(url: str | None = None, timeout: float = 1.5) -> dict[s
     import urllib.request
 
     from lionagi.ln._ssrf import open_url
-    from lionhub.serve.cli.studio_client import studio_request, with_unauthorized_hint
 
     target = url or _STUDIO_READINESS_URL_DEFAULT
     try:

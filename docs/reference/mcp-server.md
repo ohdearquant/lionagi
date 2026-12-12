@@ -238,7 +238,9 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 <!-- mcp-catalog:available:end -->
 
 For an Antigravity (Gemini CLI) profile, `profile.show` adds `cli_model.name`, the display name
-passed to `agy --model`, and `cli_model.availability` set to `not_checked`. Run `li profile show NAME --check-availability` from the same working directory and login
+passed to `agy --model`, `cli_model.availability` set to `not_checked`, and
+`cli_model.check_command`, the agy arguments the availability check passes for the profile on
+this host. Run `li profile show NAME --check-availability` from the same working directory and login
 to ask the provider CLI about that account.
 
 There is deliberately **no parameter table here**. A verb's parameters are
@@ -249,7 +251,7 @@ against rather than a copy of it.
 
 ## Operations the surface does not offer
 
-Twenty-nine further names are catalogued as **unavailable**, each with its
+Thirty-one further names are catalogued as **unavailable**, each with its
 reason. They are not omissions: a caller that asks what exists gets the name and
 why it cannot be called, which is a different answer from the name never having
 been considered. The right-hand column below abbreviates the reason; `help=true`
@@ -269,6 +271,8 @@ returns each one in full.
 | `state.prune` | Writes against the lifecycle store. | invalidating write |
 | `state.vacuum` | Writes against the lifecycle store. | invalidating write |
 | `state.null-content` | Reclaiming the space held by old message bodies. | irreversible loss |
+| `state.runs.list` | Run directories by age, with each one's status and size. | no machine result |
+| `state.runs.remove` | Removing one finished run's directory. | irreversible loss |
 | `hooks.import` | Importing hook commands from another tool's config. | grants privilege |
 | `hooks.run` | Answering a Claude Code or Codex hook event from hooks_external. | stdin is this protocol |
 | `plugin.disable` | Plugin bundle enablement. | grants privilege |

@@ -1,0 +1,25 @@
+# What lionagi knows about the models OpenRouter serves. Nothing here limits
+# which model a request may name: a model this file does not list is sent to
+# the provider as written, and the provider says whether it exists.
+
+openrouter:
+  # Input tokens a model accepts. A model name is matched against the longest
+  # entry it contains. A model no entry matches is budgeted at the 128000-token
+  # estimate.
+  context_windows:
+    google/gemini-3.8-flash: 1048576
+    anthropic/claude-fable-5.1: 1000000
+    anthropic/claude-opus-5.5: 1000000
+    anthropic/claude-sonnet-5.5: 1000000
+    anthropic/claude-haiku-5.5: 1000000
+    openai/gpt-6.1-sol: 1050000
+    openai/gpt-6.1-terra: 1050000
+    openai/gpt-6-astra: 1050000
+    openai/gpt-6-sol: 1050000
+    openai/gpt-6-luna: 1050000
+    google/gemini-2.5-flash: 1048576
+    google/gemini-2.5-pro: 1048576
+    anthropic/claude-opus-4-5: 200000
+    anthropic/claude-sonnet-4-5: 200000
+    openai/gpt-4.1: 1000000
+    meta-llama/llama-3.3-70b-instruct: 128000

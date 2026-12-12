@@ -10,7 +10,7 @@ includes both `lionagi` and `lionhub`.
 | --- | --- |
 | `lionhub/src/lionhub/agent/` | Agent profiles, permissions, hooks, and construction. |
 | `lionhub/src/lionhub/agent/casts/` | Cast patterns, roles, modes, profiles, packs, and emission contracts. |
-| `lionhub/src/lionhub/tools/` | Built-in tool interfaces and implementations. |
+| `lionhub/src/lionhub/tools/` | Built-in tool interfaces and implementations, and text chunking and directory ingestion (`tools/chunking/`). |
 | `lionhub/src/lionhub/serve/cli/` | The `li` command-line interface: the entry point, the built-in command catalog, lazy command discovery, and every command module. |
 | `lionhub/src/lionhub/orchestration/` | Orchestration, engines, dispatch, work forms, and scheduler services and helpers. |
 | `lionhub/src/lionhub/orchestration/scheduler/` | Scheduler engine, state service, workers, signals, process execution, GitHub polling, admission, coordination, thresholds, maintenance, lifecycle, and dependency helpers. |
@@ -148,6 +148,14 @@ path below in 1.5.0 and is scheduled for removal in 2.0.0. The older
 | Old import | Current import |
 | --- | --- |
 | `lionagi.service.connections._chat_schemas` | `lionhub.providers._chat_schemas` |
+
+The text chunking and directory ingestion package below is deprecated at its old path in 1.5.0
+and is scheduled for removal in 2.0.0. The row maps the package, so its `chunk` and `process`
+modules follow it.
+
+| Old import | Current import |
+| --- | --- |
+| `lionagi.libs.file` | `lionhub.tools.chunking` |
 
 The prompt size bound below is deprecated at its old path in 1.0.0 and is scheduled for
 removal in 2.0.0.

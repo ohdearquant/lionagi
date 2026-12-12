@@ -6,12 +6,16 @@ from __future__ import annotations
 import asyncio
 import builtins
 import contextlib
+import errno
 import logging
 import math
 import os
 import secrets
+import selectors
 import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -130,6 +134,155 @@ def prepare_process_group_env(
     prepared = dict(os.environ if env is None else env)
     prepared[_PROCESS_GROUP_MARKER] = marker
     return prepared, marker
+
+
+def _settle(future: asyncio.Future) -> None:
+    if not future.done():
+        future.set_result(None)
+
+
+# Run by path, in isolated mode, by the interpreter running this process; see GroupLaunch.
+_GROUP_LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_group_launcher.py")
+# How the synchronous wait watches the status pipe: poll where the platform has it, since one
+# descriptor needs nothing more and select() refuses a descriptor above FD_SETSIZE.
+_EXEC_REPORT_SELECTOR = getattr(selectors, "PollSelector", selectors.SelectSelector)
+
+
+class GroupLaunch:
+    """The command line and pipes that start a command through the group launcher.
+
+    A child started in a session of its own can exit and leave a descendant in its group, and
+    teardown signals that group only on evidence that its number is still this spawn's: once
+    the leader is reaped, a member whose environment carries the spawn marker. macOS discloses
+    no environment for a platform binary such as ``/bin/sleep``, so a group left holding only
+    such a descendant has no such member, nothing is signalled and the descendant outlives the
+    teardown.
+
+    Spawned as :attr:`argv` with ``start_new_session=True`` and ``pass_fds=pass_fds``, the
+    launcher forks a sentinel into the new group and then execs the command in its own pid. The
+    pid the spawn returns is the command's, with the command's start time and exit status, and
+    the command holds neither pipe. The sentinel inherits the environment, so it is a member
+    teardown can read for as long as the group lives, and a group whose other members are all
+    platform binaries is still ended, the sentinel with it. The sentinel also ends by itself once
+    the lifeline's write end, held here, is closed: by :meth:`close`, or by this process ending.
+
+    Where ``sys.executable`` is itself a platform binary the sentinel's environment does not
+    read either. Teardown then closes the lifeline itself and gives the sentinel a moment to
+    leave before it reads the group, so the group is judged as it was without one.
+    """
+
+    def __init__(self, command: Sequence[str], *, executable: str | None = None) -> None:
+        """*executable*, when given, is the file exec'd with *command* as its argv, as
+        ``subprocess`` does with ``executable=``. An empty string is exec'd as given and fails
+        as it does there; only ``None`` means the command's first word."""
+        self._fds: dict[str, int] = {}
+        self._program = executable if executable is not None else (command[0] if command else "")
+        try:
+            self._fds["lifeline_end"], self._fds["lifeline"] = os.pipe()
+            self._fds["status"], self._fds["status_end"] = os.pipe()
+        except BaseException:
+            self.close()
+            raise
+        self.pass_fds = (self._fds["lifeline_end"], self._fds["status_end"])
+        self.argv = [
+            sys.executable,
+            "-I",
+            _GROUP_LAUNCHER,
+            *(str(fd) for fd in self.pass_fds),
+            *(("--executable", executable) if executable is not None else ()),
+            "--",
+            *command,
+        ]
+
+    def started(self) -> None:
+        """Close this process's copies of the ends the launcher was handed."""
+        self._close("lifeline_end", "status_end")
+
+    async def exec_error(self) -> OSError | None:
+        """Wait until the launcher has exec'd the command: the error that stopped it, or None.
+
+        A failed exec is reported as ``subprocess`` reports one, an :class:`OSError` with the
+        errno and the program; the launcher has then ended its group. Call after
+        :meth:`started`, which leaves the launcher holding the only write end.
+        """
+        fd = self._fds.get("status")
+        if fd is None:
+            return None
+        loop = asyncio.get_running_loop()
+        data = b""
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                try:
+                    chunk = os.read(fd, 64)
+                except BlockingIOError:
+                    ready = loop.create_future()
+                    loop.add_reader(fd, _settle, ready)
+                    try:
+                        await ready
+                    finally:
+                        loop.remove_reader(fd)
+                    continue
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            self._close("status")
+        return self._status_error(data)
+
+    def wait_exec_error(self, timeout: float | None = None) -> OSError | None:
+        """The answer of :meth:`exec_error`, waited for in this thread, for a caller with no
+        event loop. The launcher reaches its exec within one interpreter start.
+
+        *timeout* bounds the wait, in seconds. When it passes first, :class:`TimeoutError` is
+        raised with the status pipe closed; the launcher may still be running, and ending it,
+        its group and its pipes is the caller's.
+        """
+        fd = self._fds.get("status")
+        if fd is None:
+            return None
+        deadline = None if timeout is None else time.monotonic() + timeout
+        data = b""
+        try:
+            with _EXEC_REPORT_SELECTOR() as selector:
+                selector.register(fd, selectors.EVENT_READ)
+                while True:
+                    wait = None if deadline is None else max(0.0, deadline - time.monotonic())
+                    if not selector.select(wait):
+                        if deadline is not None and time.monotonic() >= deadline:
+                            raise TimeoutError(f"no exec report within {timeout} s")
+                        continue
+                    chunk = os.read(fd, 64)
+                    if not chunk:
+                        break
+                    data += chunk
+        finally:
+            self._close("status")
+        return self._status_error(data)
+
+    def _status_error(self, data: bytes) -> OSError | None:
+        if not data:
+            return None
+        try:
+            number = int(data)
+        except ValueError:
+            number = errno.EINVAL
+        return OSError(number, os.strerror(number), self._program)
+
+    def close(self) -> None:
+        """Close every end still open here, the lifeline with them. Safe to call again."""
+        self._close(*self._fds)
+
+    def _close(self, *names: str) -> None:
+        for name in names:
+            fd = self._fds.pop(name, None)
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.close()
 
 
 def _select_raw_create_time_reader():
@@ -1083,6 +1236,57 @@ def _safe_pgid(proc: Any) -> int | None:
     return pid
 
 
+_CHILD_SIGNALS = {"terminate": "SIGTERM", "kill": "SIGKILL"}
+# The handles signalled by pid, bound once: a name patched later (a test that forbids
+# process creation replaces ``subprocess.Popen``) leaves the check below working.
+_PID_SIGNALLED_HANDLES = (subprocess.Popen, asyncio.subprocess.Process)
+
+
+def _signal_child(
+    proc: Any,
+    action: Literal["terminate", "kill"],
+    witnesses: tuple[tuple[int, float], ...] = (),
+) -> None:
+    """Terminate or kill the direct child without collecting its exit status.
+
+    ``subprocess.Popen.send_signal`` polls the child before it signals, and
+    asyncio's ``Process.terminate`` and ``kill`` go through it. A poll that
+    finds the child already exited reaps it, so the event loop's child watcher
+    then finds no status and reports 255 for a child that may have exited 0. A
+    ``Popen`` or an asyncio ``Process`` is therefore signalled by pid with
+    ``os.kill`` and never polled here, and only while the pid still names the
+    child:
+
+    - When *witnesses* record the child's start time, the process at the pid
+      must still have that start time. Only the start time is read, never the
+      process group, so a child that does not lead its own group is reached
+      too. A zombie of the child reads as gone and is left alone: it
+      has already exited, so a signal would change nothing. A probe that could
+      not be read is not a mismatch and falls back to the guard below.
+    - Otherwise the guard is that ``returncode`` is still None. A watcher that
+      reaps on its own thread sets ``returncode`` a moment after it collects
+      the status, and the pid is free in between. Signalling another process
+      through it would need the kernel to issue that pid again within that
+      moment; Linux and macOS issue pids in increasing order, so that takes a
+      wrap of the whole pid space.
+
+    Any other handle, and every handle on Windows, is signalled through its own
+    ``terminate`` or ``kill`` as before.
+    """
+    if os.name == "nt" or not isinstance(proc, _PID_SIGNALLED_HANDLES):
+        getattr(proc, action)()
+        return
+    if proc.returncode is not None:
+        return
+    pid = proc.pid
+    recorded = next((created for member, created in witnesses if member == pid), None)
+    if recorded is not None:
+        state, created = process_create_time(pid)
+        if state == "gone" or (state == "found" and created != recorded):
+            return
+    os.kill(pid, getattr(signal, _CHILD_SIGNALS[action]))
+
+
 def terminate_process_group(
     proc: Any,
     *,
@@ -1114,14 +1318,14 @@ def terminate_process_group(
                 signal_group_if_witnessed(pgid, witnesses, signal.SIGKILL)
         finally:
             with contextlib.suppress(ProcessLookupError, OSError):
-                proc.kill()
+                _signal_child(proc, "kill", witnesses)
         return
     # sig_first only; caller drives the wait + SIGKILL escalation.
     try:
         signal_group_if_witnessed(pgid, witnesses, sig_first)
     finally:
         with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
+            _signal_child(proc, "terminate", witnesses)
 
 
 # How often the polls below re-read state. The first look is fast, so
@@ -1279,7 +1483,9 @@ async def aterminate_process_group(
                 )
         finally:
             with contextlib.suppress(ProcessLookupError, OSError):
-                _guard_signal(signal_gate, proc.kill, skipped=None)
+                _guard_signal(
+                    signal_gate, lambda: _signal_child(proc, "kill", witnesses), skipped=None
+                )
         return
     # A failed initial group signal does not remove the spawn-bound witnesses.
     # Keep the child cleanup independent and retry an unexpected failure only
@@ -1298,7 +1504,9 @@ async def aterminate_process_group(
         # A terminate that fails leaves the forced kill below to end the child.
         try:
             with contextlib.suppress(ProcessLookupError, OSError):
-                _guard_signal(signal_gate, proc.terminate, skipped=None)
+                _guard_signal(
+                    signal_gate, lambda: _signal_child(proc, "terminate", witnesses), skipped=None
+                )
         except BaseException as exc:
             if group_error is not None:
                 _attach_prior_group_error(exc, group_error)
@@ -1334,7 +1542,9 @@ async def aterminate_process_group(
                 group_error = exc
             finally:
                 with contextlib.suppress(ProcessLookupError, OSError):
-                    _guard_signal(signal_gate, proc.kill, skipped=None)
+                    _guard_signal(
+                        signal_gate, lambda: _signal_child(proc, "kill", witnesses), skipped=None
+                    )
             with move_on_after(grace), contextlib.suppress(Exception):
                 await _await_child_exit(proc)
     except BaseException as exc:
@@ -1379,24 +1589,62 @@ async def _end_spawned_group(proc: Any, leader_created: float | None, group_mark
     """
     group_witnesses = _spawn_witnesses(proc, leader_created, group_marker)
     await aterminate_process_group(proc, grace=None, group_witnesses=group_witnesses)
+    _close_group_launch(proc)
     await shield(_wait_proc, proc)
 
 
+def _close_group_launch(proc: Any) -> None:
+    """Close the lifeline of the sentinel in *proc*'s group, which then leaves the group.
+
+    Called once the group has been read and signalled, or once the command has returned:
+    the sentinel is the member that proves the group is this spawn's after the command exits.
+    """
+    launch = getattr(proc, "_lionagi_group_launch", None)
+    if isinstance(launch, GroupLaunch):
+        launch.close()
+
+
 async def _spawn_in_group(
-    argv: Sequence[str], env: dict[str, str], group_marker: str
+    argv: Sequence[str],
+    env: dict[str, str],
+    group_marker: str,
+    *,
+    stdin: int = asyncio.subprocess.PIPE,
+    stderr: int = asyncio.subprocess.PIPE,
 ) -> tuple[asyncio.subprocess.Process, float | None]:
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        env=env,
-    )
-    return proc, observe_process_group_leader(
+    # Started through the group launcher (GroupLaunch), so the group keeps a member teardown
+    # can read after the command has exited. The pid, start time and exit status are the
+    # command's own.
+    launch = GroupLaunch(argv)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *launch.argv,
+            pass_fds=launch.pass_fds,
+            stdin=stdin,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr,
+            start_new_session=True,
+            env=env,
+        )
+    except BaseException:
+        launch.close()
+        raise
+    launch.started()
+    proc._lionagi_group_launch = launch
+    # Bound before the exec report is read, while the launcher still holds the pid and its
+    # environment carries the marker. A command that exits at once can be collected by the event
+    # loop while the report is read, and a leader looked for after that is gone.
+    leader_created = observe_process_group_leader(
         getattr(proc, "pid", None),
         expected_marker=group_marker,
     )
+    exec_error = await launch.exec_error()
+    if exec_error is not None:
+        # The launcher ended the group it made, the sentinel with it; collect the launcher.
+        launch.close()
+        await _wait_proc(proc)
+        raise exec_error
+    return proc, leader_created
 
 
 def _end_abandoned_spawn(group_marker: str, spawn: asyncio.Future) -> None:
@@ -1413,6 +1661,7 @@ def _end_abandoned_spawn(group_marker: str, spawn: asyncio.Future) -> None:
         grace=None,
         group_witnesses=_spawn_witnesses(proc, leader_created, group_marker),
     )
+    _close_group_launch(proc)
 
 
 async def communicate_in_process_group(
@@ -1428,6 +1677,12 @@ async def communicate_in_process_group(
     child's whole process group before the exception leaves, so neither the command nor
     anything it started keeps running once it is given up on. The timeout raises the
     event loop's timeout error, ``asyncio.TimeoutError`` before Python 3.11.
+
+    The child is started through the group launcher (:class:`GroupLaunch`), so the group
+    can still be proven this call's after the command has exited and left only a platform
+    binary such as ``/bin/sleep`` behind, whose environment macOS does not disclose. That
+    costs one more interpreter start per call, about 10 ms. A command that cannot be
+    executed raises the :class:`OSError` the spawn would have raised.
     """
     child_env, group_marker = prepare_process_group_env(env_without_state_store_settings())
     proc = None
@@ -1452,4 +1707,5 @@ async def communicate_in_process_group(
             # not replaced by the error the caller turns this exception into.
             await checkpoint_if_cancelled()
         raise
+    _close_group_launch(proc)
     return proc.returncode, stdout_bytes, stderr_bytes

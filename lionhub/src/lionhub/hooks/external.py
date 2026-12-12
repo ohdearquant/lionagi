@@ -41,7 +41,12 @@ from lionagi.ln import (
     observe_process_group_leader,
     prepare_process_group_env,
 )
-from lionagi.ln._proc import env_without_state_db_url
+from lionagi.ln._proc import (
+    GroupLaunch,
+    _close_group_launch,
+    _end_spawned_group,
+    env_without_state_db_url,
+)
 from lionagi.protocols.action.tool_hooks import ToolPostDecision, ToolPreDecision
 
 logger = logging.getLogger("lionagi.hooks.external")
@@ -554,18 +559,29 @@ async def _spawn(
     the private hash-verified copy, never the configured/approved path.
     *bound* is ``None`` for a project/user-authored command; it still spawns
     in *cwd*, via the raw argv.
+
+    The hook is started through the group launcher (``GroupLaunch``), so its process
+    group keeps a member carrying the spawn marker after the hook has exited. The caller
+    reads the launcher's exec status and closes the launch.
     """
-    common = {
-        "stdin": asyncio.subprocess.PIPE,
-        "stdout": asyncio.subprocess.PIPE,
-        "stderr": asyncio.subprocess.PIPE,
-        "start_new_session": True,
-        "cwd": cwd,
-        "env": dict(env),
-    }
-    if bound is None:
-        return await asyncio.create_subprocess_exec(*argv, **common)
-    return await asyncio.create_subprocess_exec(*argv, executable=str(bound.path), **common)
+    launch = GroupLaunch(argv, executable=None if bound is None else str(bound.path))
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *launch.argv,
+            pass_fds=launch.pass_fds,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+            cwd=cwd,
+            env=dict(env),
+        )
+    except BaseException:
+        launch.close()
+        raise
+    launch.started()
+    proc._lionagi_group_launch = launch
+    return proc
 
 
 async def _run_hook_process(
@@ -586,29 +602,50 @@ async def _run_hook_process(
         expected_marker=group_marker,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(
-            _drain(proc, envelope_bytes),
-            timeout=timeout,
-        )
-    except TimeoutError as err:
-        # Kill the whole process group so a hung hook's children can't
-        # continue side effects after the timeout is declared.
-        group_witnesses = (
-            capture_group_witnesses(
-                proc,
-                expected_leader_created=leader_created,
+        launch = getattr(proc, "_lionagi_group_launch", None)
+        try:
+            exec_error = await launch.exec_error() if isinstance(launch, GroupLaunch) else None
+        except BaseException:
+            await _end_spawned_group(proc, leader_created, group_marker)
+            raise
+        if exec_error is not None:
+            # The launcher ended the group it made; collect it.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=_TERMINATE_GRACE)
+            raise exec_error
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                _drain(proc, envelope_bytes),
+                timeout=timeout,
             )
-            if leader_created is not None
-            else ()
-        )
-        await aterminate_process_group(
-            proc,
-            grace=None,
-            group_witnesses=group_witnesses,
-        )
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(proc.wait(), timeout=_TERMINATE_GRACE)
-        raise _HookTimeoutError(f"hook timed out after {timeout}s: {argv[0]!r}") from err
+        except TimeoutError as err:
+            # Kill the whole process group so a hung hook's children can't
+            # continue side effects after the timeout is declared. A member carrying the
+            # spawn marker proves the group is still this hook's after the hook has exited.
+            group_witnesses = (
+                capture_group_witnesses(
+                    proc,
+                    expected_leader_created=leader_created,
+                    expected_marker=group_marker,
+                )
+                if leader_created is not None
+                else ()
+            )
+            await aterminate_process_group(
+                proc,
+                grace=None,
+                group_witnesses=group_witnesses,
+            )
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=_TERMINATE_GRACE)
+            raise _HookTimeoutError(f"hook timed out after {timeout}s: {argv[0]!r}") from err
+        except BaseException:
+            # A cancellation while the hook runs ends its group as a timeout does, so neither
+            # the hook nor what it started outlives the call.
+            await _end_spawned_group(proc, leader_created, group_marker)
+            raise
+    finally:
+        _close_group_launch(proc)
 
     return proc.returncode, stdout, stderr
 

@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 
 import pytest
 from sqlalchemy import text
 
+from lionagi.ln import short_id
 from lionhub.state.db import ScheduleOwnershipConflictError, StateDB
 
 
@@ -169,6 +171,36 @@ def occurrence(run_id="occurrence"):
         "action_args": {},
         "fired_at": 123,
     }
+
+
+@pytest.mark.parametrize(
+    ("submitted", "expected"),
+    [({}, "running"), ({"status": "skipped"}, "skipped"), ({"status": "retry_wait"}, "retry_wait")],
+)
+async def test_current_schedule_run_id_and_status_belong_to_one_occurrence(
+    tmp_path, submitted, expected
+):
+    """Gate 0 row 13. A stub scheduler supplies the occurrence key, firing time and input state."""
+    async with StateDB(tmp_path / "state.db") as db:
+        definition = schedule(short_id(12))
+        await db.create_schedule(definition)
+        row = {
+            **occurrence(short_id(12)),
+            "schedule_id": definition["id"],
+            "fired_at": time.time(),
+            **submitted,
+        }
+        await db.create_schedule_run(row)
+
+        stored = await db.get_schedule_run(row["id"])
+        assert stored["id"] == row["id"] != definition["id"]
+        assert stored["schedule_id"] == definition["id"]
+        assert stored["status"] == expected
+        assert stored["fired_at"] == row["fired_at"]
+        assert isinstance(stored["created_at"], float)
+        assert stored["invocation_id"] is None
+        assert "run_id" not in stored and "session_id" not in stored
+        assert (await db.get_schedule(definition["id"]))["enabled"]
 
 
 @pytest.mark.parametrize("disable", [False, True])

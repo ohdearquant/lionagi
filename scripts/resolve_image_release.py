@@ -233,24 +233,18 @@ def resolve(
         ):
             raise ReleaseError("PyPI did not report its current lionagi version")
         result["publish_latest"] = str(latest["version"] == version).lower()
-    result["python_versions"] = json.dumps(release_python_versions(version, event))
+    else:
+        # Only source resolution feeds the test job's matrix. Image preparation runs after tests.
+        result["python_versions"] = json.dumps(release_python_versions(version, event))
     return result
 
 
 def release_python_versions(version: str, event: str) -> list[str]:
-    """The Python versions a release of ``version``, or a manual repair of it, tests.
-
-    1.0.0 and later support Python 3.11 through 3.14, and every run for such a
-    version tests that set. A 0.x tag keeps the matrix it was released with:
-    3.10 through 3.14 on its release event, and the historical 3.10 through
-    3.13 pytest path on a manual repair.
-    """
-    if int(version.split(".", 1)[0]) >= 1:
-        return ["3.11", "3.12", "3.13", "3.14"]
-    versions = ["3.10", "3.11", "3.12", "3.13"]
-    if event == "release":
-        versions.append("3.14")
-    return versions
+    """Interpreter range for the tagged source. Only manual 0.x runs end at Python 3.13."""
+    legacy = int(version.split(".", 1)[0]) == 0
+    first_minor = 10 if legacy else 11
+    last_minor = 13 if legacy and event != "release" else 14
+    return [f"3.{minor}" for minor in range(first_minor, last_minor + 1)]
 
 
 def main() -> int:

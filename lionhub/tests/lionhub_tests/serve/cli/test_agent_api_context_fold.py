@@ -20,6 +20,7 @@ import pytest
 
 from lionagi._errors import ConfigurationError, InputTokenCapError
 from lionagi.service.imodel import iModel
+from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, FOLD_AT, FOLD_TARGET, TAIL_MARGIN
 from lionhub.providers.anthropic.messages import AnthropicMessagesEndpoint
 
 from . import test_agent_api_provider as _provider_tests
@@ -876,10 +877,10 @@ def test_a_second_install_returns_the_branch_s_fold():
         install_context_fold(branch, cap=2_000)
     with pytest.raises(ValueError, match="tail_margin"):
         install_context_fold(branch, cap=1_000, tail_margin=0)
-    assert first.tail_margin == 0.045
+    assert first.tail_margin == TAIL_MARGIN
 
 
-@pytest.mark.parametrize(("setting", "margin"), [(None, 0.045), (0, 0), (0.02, 0.02)])
+@pytest.mark.parametrize(("setting", "margin"), [(None, TAIL_MARGIN), (0, 0), (0.02, 0.02)])
 def test_the_launch_setting_is_the_margin_the_fold_runs_under(setting, margin):
     import lionhub.serve.cli.agent as agent_mod
     from lionagi import Branch
@@ -1762,14 +1763,6 @@ async def test_fold_pre_call_refusal_retains_the_group_and_its_sibling(monkeypat
 
 # Per-leg policy launch validation and persistence.
 
-_POLICY_KEYS = (
-    "tool_result_max_chars",
-    "context_fold_at",
-    "context_fold_target",
-    "context_fold_tail_margin",
-    "prompt_caching",
-)
-
 
 @pytest.mark.parametrize(
     "settings",
@@ -1793,15 +1786,15 @@ def test_leg_policy_preserves_requested_values_and_unset_sides(settings):
     assert launch is not None
     for key, value in settings.items():
         assert launch.get(key) == value
-    assert set(_POLICY_KEYS).issubset(launch)
-    assert {key: launch.get(key) for key in _POLICY_KEYS} == {
-        key: settings.get(key) for key in _POLICY_KEYS
+    assert set(API_LAUNCH_SETTINGS).issubset(launch)
+    assert {key: launch.get(key) for key in API_LAUNCH_SETTINGS} == {
+        key: settings.get(key) for key in API_LAUNCH_SETTINGS
     }
     assert agent_mod._recorded_api_launch(json.loads(json.dumps(launch))) == launch
 
 
 _BAD_POLICY_SETTINGS = (
-    [{key: None} for key in _POLICY_KEYS]
+    [{key: None} for key in API_LAUNCH_SETTINGS]
     + [
         {"tool_result_max_chars": value}
         for value in (True, False, 1023, 0, -1, 1024.0, 1024.5, "1024", "true", "yes")
@@ -1820,7 +1813,7 @@ _BAD_POLICY_SETTINGS = (
         {"context_fold_target": 0.8},
         {"context_fold_at": 0.9, "context_fold_target": 0.9},
         {"context_fold_at": 0.7, "context_fold_target": 0.8},
-        # The margin must stay under the effective fold line, 0.9 when unset.
+        # The margin must stay below the effective fold line.
         {"context_fold_tail_margin": 0.9},
         {"context_fold_at": 0.6, "context_fold_target": 0.3, "context_fold_tail_margin": 0.6},
     ]
@@ -1853,23 +1846,27 @@ async def test_invalid_leg_policy_is_refused_before_allocate_run(leg, monkeypatc
     assert leg.payloads == []
 
 
-@pytest.mark.parametrize("key", _POLICY_KEYS)
+_VALID_SETTINGS = {
+    "prompt_caching": False,
+    "tool_result_max_chars": 4000,
+    "context_fold_at": 0.9,
+    "context_fold_target": 0.5,
+    "context_fold_tail_margin": 0.02,
+    "max_output_tokens": 4096,
+}
+
+
+@pytest.mark.parametrize("key", API_LAUNCH_SETTINGS)
 def test_every_policy_declaration_requires_api_tools_even_false(key):
     import lionhub.serve.cli.agent as agent_mod
 
-    values = {
-        "prompt_caching": False,
-        "tool_result_max_chars": 4000,
-        "context_fold_at": 0.9,
-        "context_fold_target": 0.5,
-        "context_fold_tail_margin": 0.02,
-    }
-    value = values[key]
-    with pytest.raises(ConfigurationError, match="but no api_tools"):
+    assert API_LAUNCH_SETTINGS.keys() == _VALID_SETTINGS.keys()
+    value = _VALID_SETTINGS[key]
+    with pytest.raises(ConfigurationError, match=key):
         agent_mod._profile_api_launch(_profile(**{key: value}))
 
 
-@pytest.mark.parametrize("key", _POLICY_KEYS)
+@pytest.mark.parametrize("key", API_LAUNCH_SETTINGS)
 @pytest.mark.asyncio
 async def test_every_policy_declaration_on_cli_is_refused_before_run(leg, monkeypatch, key):
     import lionhub.serve.cli.agent as agent_mod
@@ -1889,16 +1886,9 @@ async def test_every_policy_declaration_on_cli_is_refused_before_run(leg, monkey
         raise AllocationObserved("allocation reached")
 
     monkeypatch.setattr(agent_mod, "allocate_run", allocation_probe)
-    values = {
-        "prompt_caching": False,
-        "tool_result_max_chars": 4000,
-        "context_fold_at": 0.9,
-        "context_fold_target": 0.5,
-        "context_fold_tail_margin": 0.02,
-    }
     error = None
     try:
-        await leg.run(_profile(api_tools="read", **{key: values[key]}))
+        await leg.run(_profile(api_tools="read", **{key: _VALID_SETTINGS[key]}))
     except (ConfigurationError, AllocationObserved) as exc:
         error = exc
     assert allocated == [], "CLI policy declaration reached the allocation boundary"
@@ -1912,8 +1902,8 @@ def test_older_launch_records_load_unset_and_non_null_malformed_settings_fail():
 
     old = {"tools": "read", "max_extensions": 3, "loop": "react"}
     loaded = agent_mod._recorded_api_launch(old)
-    assert {key: loaded[key] for key in _POLICY_KEYS} == dict.fromkeys(_POLICY_KEYS)
-    assert agent_mod._recorded_api_launch({**old, **dict.fromkeys(_POLICY_KEYS)}) == loaded
+    assert {key: loaded[key] for key in API_LAUNCH_SETTINGS} == dict.fromkeys(API_LAUNCH_SETTINGS)
+    assert agent_mod._recorded_api_launch({**old, **dict.fromkeys(API_LAUNCH_SETTINGS)}) == loaded
     for settings in _BAD_POLICY_SETTINGS:
         if all(value is None for value in settings.values()):
             continue  # Stored null is the representation of unset.
@@ -2019,18 +2009,18 @@ async def test_resume_policy_replays_then_clears_omissions_and_disables_cache(le
     assert seen[1][1:] == (4000, True, (0.9, 0.5, 0.02))
     leg.replies = [_last_round(), _answer("cleared")]
     await leg.run(_profile(api_tools="read", max_input_tokens=50000), model=None, resume=branch_id)
-    assert seen[2][1:] == (None, True, (0.8, 0.6, 0.045))
-    assert all(seen[2][0][key] is None for key in _POLICY_KEYS)
+    assert seen[2][1:] == (None, True, (FOLD_AT, FOLD_TARGET, TAIL_MARGIN))
+    assert all(seen[2][0][key] is None for key in API_LAUNCH_SETTINGS)
     leg.replies = [_last_round(), _answer("disabled")]
     await leg.run(
         _profile(api_tools="read", max_input_tokens=50000, prompt_caching=False),
         model=None,
         resume=branch_id,
     )
-    assert seen[3][1:] == (None, False, (0.8, 0.6, 0.045))
+    assert seen[3][1:] == (None, False, (FOLD_AT, FOLD_TARGET, TAIL_MARGIN))
     leg.replies = [_last_round(), _answer("still disabled")]
     await agent_mod._run_agent(None, "one more", resume=branch_id, cwd=str(leg.workspace))
-    assert seen[4][1:] == (None, False, (0.8, 0.6, 0.045))
+    assert seen[4][1:] == (None, False, (FOLD_AT, FOLD_TARGET, TAIL_MARGIN))
     assert seen[4][0]["prompt_caching"] is False
 
 

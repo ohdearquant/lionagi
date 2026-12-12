@@ -15,7 +15,7 @@
  * out of this list; letting it be snoozed/resolved here would hide a
  * pending approval without anyone having acted on it.
  *
- * These persist server-side (see boardReducer's dispositions join) — a
+ * These persist server-side (the board route joins them to each row) — a
  * discharged (resolved/expected/snoozed) item leaves this default view on
  * the next poll, but stays queryable via "Show discharged" below or the
  * full Attention tab. Acknowledged items stay visible here, only restyled:
@@ -312,7 +312,7 @@ const actionButtonClass =
 /** Acknowledge/Resolve/Snooze/Expected/Undo — persists via PUT/DELETE, no
  * optimistic row removal: the row only changes once the next poll (≤3s)
  * confirms the write landed. */
-function DispositionControls({ item }: { item: Extract<AttentionItem, { status: string }> }) {
+function DispositionControls({ item }: { item: AttentionItem }) {
   const t = useTranslations("mission");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -329,7 +329,9 @@ function DispositionControls({ item }: { item: Extract<AttentionItem, { status: 
     try {
       await putAttentionDisposition(item.id, {
         state,
-        sourceStatus: item.status,
+        // A recorded status can be empty, which the server refuses as the seen status; the
+        // row's reason then names what was seen.
+        sourceStatus: item.status || item.reason,
         note: extra?.note,
         expiresAt: extra?.expiresAt,
         revision: item.disposition?.revision,
@@ -449,7 +451,8 @@ function DispositionControls({ item }: { item: Extract<AttentionItem, { status: 
 
   // A gate is resolved by an actual approve/reject action on the run, not
   // by discharging it here — only Acknowledge ("seen, not fixed") applies.
-  const isGated = item.reason === "gated";
+  // An unreadable play has no state to resolve, so it takes the same control.
+  const acknowledgeOnly = item.reason === "gated" || item.reason === "unavailable";
 
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -462,7 +465,7 @@ function DispositionControls({ item }: { item: Extract<AttentionItem, { status: 
       >
         {t("attention.action.acknowledge")}
       </button>
-      {!isGated && (
+      {!acknowledgeOnly && (
         <>
           <button
             type="button"
@@ -575,22 +578,21 @@ export function AttentionRow({
         {elapsedLabel(item.startedAt, nowSec)}
       </span>
 
-      {item.reason !== "unavailable" && (
-        <>
-          <DispositionControls item={item} />
+      <DispositionControls item={item} />
 
-          <ItemLink
-            item={item}
-            className="shrink-0 rounded px-2 py-1 font-data text-[length:var(--t-xs)] font-semibold transition-colors duration-100"
-            style={{
-              background: "color-mix(in srgb, var(--accent) 12%, transparent)",
-              color: "var(--accent)",
-              border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
-            }}
-          >
-            {t("attention.open")}
-          </ItemLink>
-        </>
+      {/* An unreadable play has nothing to open; its name already links to Fleet. */}
+      {item.reason !== "unavailable" && (
+        <ItemLink
+          item={item}
+          className="shrink-0 rounded px-2 py-1 font-data text-[length:var(--t-xs)] font-semibold transition-colors duration-100"
+          style={{
+            background: "color-mix(in srgb, var(--accent) 12%, transparent)",
+            color: "var(--accent)",
+            border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
+          }}
+        >
+          {t("attention.open")}
+        </ItemLink>
       )}
     </div>
   );

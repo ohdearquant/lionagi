@@ -789,6 +789,7 @@ def validate_entry(kind: str, entry: FrozenObject) -> None:
             "parent_id",
             "spawn_id",
             "emitter_workload",
+            "emitter_confinement",
         ):
             if name in fields and fields[name] is not None and not isinstance(fields[name], str):
                 raise CodecError()

@@ -337,7 +337,9 @@ async def test_two_branches_with_different_hooks_do_not_observe_each_others_prom
     calls: list[str] = []
 
     async def fake_exec(*argv, **kwargs):
-        calls.append(argv[0] if argv else kwargs.get("executable"))
+        # The group launcher runs first; the hook command follows its "--".
+        command = argv[argv.index("--") + 1 :] if "--" in argv else argv
+        calls.append(command[0] if command else kwargs.get("executable"))
         return _mock_proc(0, stdout=b"")
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)

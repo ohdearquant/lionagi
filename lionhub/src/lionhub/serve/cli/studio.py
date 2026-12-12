@@ -26,6 +26,7 @@ from lionagi._paths import ensure_lionagi_dir
 from lionhub.orchestration.console import _refused_inside_an_agent
 from lionhub.orchestration.schedule.parsing import _url_authority
 from lionhub.serve.cli.registration import CliDeclaration, auto_register
+from lionhub.serve.cli.studio_client import studio_health_request
 from lionhub.serve.daemon._host import admitted_host_names, is_unspecified_host, normalize_host
 from lionhub.serve.daemon.settings import _SHUTDOWN_GRACE_SECONDS
 from lionhub.state.log_channels import log_error, warn
@@ -298,18 +299,15 @@ def _daemon_health(
     ends when that peer stops or closes.
     """
     import http.client
-    import urllib.parse
 
     from lionagi.ln._ssrf import open_url
 
-    url = f"http://{_url_authority(host)}:{port}/health"
-    if challenge is not None:
-        url += "?" + urllib.parse.urlencode({"challenge": challenge})
     outcome: list[object] = []
 
     def _probe() -> None:
         try:
-            with open_url(url, timeout=2) as resp:
+            request = studio_health_request(host, port, challenge)
+            with open_url(request, timeout=2) as resp:
                 outcome.append(json.loads(resp.read()))
         except (OSError, ValueError, http.client.HTTPException):
             outcome.append(None)

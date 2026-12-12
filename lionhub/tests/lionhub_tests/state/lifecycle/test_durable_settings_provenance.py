@@ -179,6 +179,7 @@ def test_raw_layers_find_nearest_without_merging_and_keep_legacy_merge(tmp_path,
     nested = project / "nested"
     (home / ".lionagi").mkdir(parents=True)
     (project / ".lionagi").mkdir(parents=True)
+    (project / ".git").mkdir()
     nested.mkdir()
     (home / ".lionagi" / "settings.yaml").write_text(
         "notify:\n  on_terminal:\n    adapter:\n      kind: exec\n      argv: [global]\n"

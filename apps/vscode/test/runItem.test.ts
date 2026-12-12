@@ -86,12 +86,16 @@ describe("hasRunTree", () => {
   });
 });
 
-describe("runId", () => {
-  it("returns the Session identity even when CLI-run provenance differs", () => {
-    expect(runId(run({ id: "session-1", run_id: "cli-run-1" }))).toBe(
-      "session-1",
-    );
-  });
+it("pins the current editor Session key and terminal spellings", () => {
+  const row = run({ id: "session-1", run_id: "cli-run-1" });
+  expect(runId(row)).toBe("session-1");
+  delete (row as Partial<Run>).id;
+  expect(runId(row)).toBe("");
+
+  for (const status of ["succeeded", "done", "canceled", "timeout"]) {
+    expect(isTerminal(run({ status })), status).toBe(true);
+  }
+  expect(isTerminal(run({ status: "running" }))).toBe(false);
 });
 
 describe("RunItem run-tree button gating (contextValue)", () => {

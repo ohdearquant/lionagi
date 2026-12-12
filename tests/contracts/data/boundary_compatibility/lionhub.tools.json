@@ -75,6 +75,15 @@
       "ResourceCategory",
       "ResourceMeta"
     ],
+    "lionhub/src/lionhub/tools/chunking/chunk.py": [
+      "chunk_by_chars",
+      "chunk_by_tokens",
+      "chunk_content"
+    ],
+    "lionhub/src/lionhub/tools/chunking/process.py": [
+      "chunk",
+      "dir_to_files"
+    ],
     "lionhub/src/lionhub/tools/code/ast_search.py": [
       "AstSearchMatch",
       "AstSearchRequest",

@@ -9,11 +9,13 @@ import argparse
 import asyncio
 import importlib
 import json
+import re
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 from tests._state_seed import seed_progression_session
 
 from ._import_guard import (
@@ -898,6 +900,52 @@ def test_engine_run_terminal_notice_uses_cli_sender(
 
 
 # Signal persistence integration: engine run → session_signals table
+
+
+async def test_current_cli_engine_events_use_a_separate_id_from_the_running_row(
+    temp_db_path_without_url, monkeypatch
+):
+    """ADR-0123 A1 row 2. Exercise both allocations through a controlled no-work engine."""
+    import lionhub.serve.cli.engine as engine_cli
+    from lionhub.orchestration.engines.engine import Engine
+    from lionhub.state.db import StateDB
+
+    events = []
+    running_rows = []
+    instance_ids = []
+
+    class LocalEngine(Engine):
+        async def _run(self, run, spec):
+            async with StateDB(temp_db_path_without_url) as reader:
+                running_rows.extend(await reader.list_engine_runs())
+            instance_ids.append(run.run_id)
+            callback = MagicMock(wraps=run.on_event)
+            monkeypatch.setattr(run, "on_event", callback)
+            run.notify("phase", step="one")
+            run.notify("phase", step="two")
+            events.extend(call.args[0] for call in callback.call_args_list)
+            return "done"
+
+    monkeypatch.setattr(engine_cli, "import_engine_class", lambda *_: LocalEngine)
+    args = _build_args(no_persist=False)
+    assert await engine_cli._do_engine_run(args) == 0
+
+    (row,) = running_rows
+    (instance_id,) = instance_ids
+    assert re.fullmatch(r"[0-9a-f]{12}", instance_id)
+    assert re.fullmatch(r"[0-9a-f]{32}", row["id"])
+    assert instance_id != row["id"]
+    assert (row["kind"], row["status"], row["session_id"]) == ("research", "running", None)
+    assert isinstance(row["started_at"], float) and row["ended_at"] is None
+    assert events == [
+        {"type": "phase", "engine_instance_id": instance_id, "step": "one"},
+        {"type": "phase", "engine_instance_id": instance_id, "step": "two"},
+    ]
+    async with StateDB(temp_db_path_without_url) as reader:
+        terminal = await reader.get_engine_run(row["id"])
+        assert terminal["status"] == "completed"
+        assert isinstance(terminal["ended_at"], float)
+        assert await reader.get_engine_run(instance_id) is None
 
 
 async def test_engine_run_signals_land_in_session_signals(tmp_path):

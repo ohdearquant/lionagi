@@ -2,7 +2,7 @@ import contextlib
 import re
 from typing import Any
 
-import orjson
+from .._json_load import JSONDecodeError, json_loads
 
 # Security limit: caps input size to avoid memory exhaustion during parsing/regex ops.
 MAX_JSON_INPUT_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -18,24 +18,24 @@ def fuzzy_json(
     _check_valid_str(str_to_parse, max_size=max_size)
 
     # 1. Direct attempt
-    with contextlib.suppress(orjson.JSONDecodeError):
-        return _validate_return_type(orjson.loads(str_to_parse))
+    with contextlib.suppress(JSONDecodeError):
+        return _validate_return_type(json_loads(str_to_parse))
 
     # 2. State-machine cleaning (preserves string content)
     cleaned = _clean_json_string_safe(str_to_parse)
-    with contextlib.suppress(orjson.JSONDecodeError):
-        return _validate_return_type(orjson.loads(cleaned))
+    with contextlib.suppress(JSONDecodeError):
+        return _validate_return_type(json_loads(cleaned))
 
     # 3. Regex-based cleaning fallback
     cleaned_regex = _clean_json_string(str_to_parse.replace("'", '"'))
-    with contextlib.suppress(orjson.JSONDecodeError):
-        return _validate_return_type(orjson.loads(cleaned_regex))
+    with contextlib.suppress(JSONDecodeError):
+        return _validate_return_type(json_loads(cleaned_regex))
 
     # 4. Try fixing brackets (on best cleaned result)
     for candidate in (cleaned, cleaned_regex):
         fixed = fix_json_string(candidate)
-        with contextlib.suppress(orjson.JSONDecodeError):
-            return _validate_return_type(orjson.loads(fixed))
+        with contextlib.suppress(JSONDecodeError):
+            return _validate_return_type(json_loads(fixed))
 
     # If all attempts fail
     raise ValueError("Invalid JSON string")

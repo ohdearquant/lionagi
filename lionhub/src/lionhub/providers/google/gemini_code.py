@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -27,7 +27,6 @@ from lionagi._provider_errors import (
     ProviderTeardownError,
     classify_provider_error,
 )
-from lionagi._settings import user_settings_path
 from lionagi.libs.path_safety import check_paths_safe, contain_paths_in_root
 from lionagi.ln.concurrency import current_time
 from lionagi.ln.concurrency.utils import maybe_await
@@ -35,11 +34,13 @@ from lionagi.service.connections.agentic_endpoint import AgenticEndpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
 from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
+from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
 from lionhub.providers._cli_runtime_fields import ChildEnvironment
 from lionhub.providers._cli_subprocess import (
     GEMINI_AUTH_ENV,
+    CLIExitError,
     _resolve_cli_path,
     discover_cli,
     message_entries,
@@ -49,12 +50,19 @@ from lionhub.providers._cli_subprocess import (
     resolve_cli_workspace,
     validate_message_prompt,
 )
-from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
+from lionhub.providers._subagent_admission import (
+    DEFAULT_WORKLOAD,
+    SubagentWorkload,
+    refuse_heavy_confinement_at_light,
+)
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
-from ._agy_models import resolve_agy_model
+from ._agy_models import _DEFAULT_MODEL, resolve_agy_model
 from ._config import GEMINI_CODE_CONTEXT_WINDOWS as CONTEXT_WINDOWS  # noqa: F401
 from ._config import GeminiCodeConfigs
+
+if TYPE_CHECKING:
+    from lionhub.providers.model_availability import ModelAvailability
 
 
 def _resolve_agy_binary() -> str | None:
@@ -456,17 +464,14 @@ class GeminiCodeRequest(BaseModel):
 
     # -- runtime & safety ----------------------------------------------------
     model: str | None = Field(
-        default="gemini-4-argon",
+        default=_DEFAULT_MODEL,
         description=(
             "Model spec; mapped onto an `agy --model` name by resolve_agy_model. "
-            "Accepts gemini-4-argon, gemini-4-neon, gemini-4-carbon and gemini-4-hydrogen "
-            "(default to the High tier; -low/-medium/-high suffixes, and -xhigh for neon and "
-            "hydrogen), "
-            "gemini-3.8-flash (defaults to the Medium tier), "
-            "gemini-3.6-flash (defaults to the High tier), gemini-3.5-flash, "
-            "gemini-3.1-pro, legacy Gemini CLI names (gemini-3-flash-preview, "
-            "gemini-3-pro-preview), bare family names (flash/pro), or an exact agy "
-            "display name."
+            "An agy display name is used as written. A short name listed in "
+            "lionhub/providers/google/models.yaml (gemini-4-argon, gemini-4-neon, "
+            "gemini-3.8-flash, flash, pro, ...) becomes its display name, and takes a "
+            "-low/-medium/-high/-xhigh suffix for each tier its family has. Any other "
+            "name is sent to agy as written."
         ),
     )
     yolo: bool = Field(
@@ -505,6 +510,21 @@ class GeminiCodeRequest(BaseModel):
             "caps; 'heavy' (the default) also counts against the heavy cap."
         ),
     )
+    confinement: SubagentWorkload | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The sandbox class when it is set apart from the admission class: 'light' runs "
+            "agy confined as that workload would, and `workload` then sets only the caps the "
+            "agent counts against. None (the default) follows `workload`."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _refuse_heavy_confinement_at_light(self):
+        refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
+
     profile_deny_read: list[str] = Field(
         default_factory=list,
         exclude=True,
@@ -599,7 +619,7 @@ class GeminiCodeRequest(BaseModel):
         ]
         for directory in self.include_directories:
             args += ["--add-dir", str(directory)]
-        if native_sandbox and (self.sandbox or self.workload == "light"):
+        if native_sandbox and (self.sandbox or (self.confinement or self.workload) == "light"):
             args.append("--sandbox")
         if self.yolo:
             args.append("--dangerously-skip-permissions")
@@ -658,24 +678,59 @@ def _listed_model_availability(output: bytes, model: str) -> str:
     return "available" if model in names else "unavailable"
 
 
-async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
-    """Check the selected run's model using its own CLI, account and child policy."""
+def _agy_models_args(native: bool, profile: Mapping[str, Any]) -> list[str]:
+    """The arguments the model-listing check hands agy for *profile*: JSON output and the
+    ``models`` command, with agy's own ``--sandbox`` where agy runs without the macOS sandbox
+    (*native*) and the profile is confined ``light``, as a run of it would be."""
+    confinement = profile.get("confinement") or profile.get("workload", DEFAULT_WORKLOAD)
+    return [
+        "--output-format=json",
+        *(["--sandbox"] if native and confinement == "light" else []),
+        "models",
+    ]
+
+
+class _ListingRefusedError(Exception):
+    """A model listing the check does not read; the message says why."""
+
+
+async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailability:
+    """Check the selected run's model using its own CLI, account and child policy.
+
+    An ``unknown`` answer says why: the CLI is not installed, the listing did not finish in
+    ``_MODEL_LIST_TIMEOUT`` seconds, it printed more than ``_MODEL_LIST_MAX_BYTES``, it wrote to
+    its standard error or that could not be read whole, the CLI failed, or what it printed is
+    not a complete, recognized model list. A configuration refusal is raised.
+    """
     from lionhub.agent.child_sandbox import resolve_child_sandbox, with_profile_deny_read
     from lionhub.agent.subscription_accounts import resolve_leg_account
+    from lionhub.providers.model_availability import ModelAvailability
+
+    def unknown(reason: str) -> ModelAvailability:
+        return ModelAvailability(model, "unknown", reason)
 
     if not AGY_CLI:
-        return "unknown"
+        return unknown("the Antigravity CLI 'agy' was not found")
     output = bytearray()
 
     def receive(chunk: bytes) -> None:
         if len(output) + len(chunk) > _MODEL_LIST_MAX_BYTES:
-            raise ValueError("Model list exceeded the output limit")
+            raise _ListingRefusedError(
+                f"the model listing printed more than {_MODEL_LIST_MAX_BYTES // 1024} KiB"
+            )
         output.extend(chunk)
 
     def clean_exit(stderr: str, incomplete: str | None) -> None:
-        if stderr or incomplete:
-            raise ValueError("Model listing reported a diagnostic or incomplete output")
+        if stderr:
+            raise _ListingRefusedError("the CLI wrote to its standard error while listing models")
+        if incomplete:
+            raise _ListingRefusedError(
+                f"the CLI's standard error could not be read whole ({incomplete})"
+            )
 
+    refuse_heavy_confinement_at_light(
+        profile.get("workload", DEFAULT_WORKLOAD), profile.get("confinement")
+    )
     try:
         async with asyncio.timeout(_MODEL_LIST_TIMEOUT):
             leg = resolve_leg_account(
@@ -692,11 +747,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
                 profile_deny_read=tuple(reads),
                 yolo=bool(profile.get("yolo") or profile.get("bypass")),
                 read_only=bool(profile.get("read_only")),
-                argv=lambda native: [
-                    "--output-format=json",
-                    *(["--sandbox"] if native and workload == "light" else []),
-                    "models",
-                ],
+                argv=lambda native: _agy_models_args(native, profile),
             )
             async with contextlib.aclosing(
                 ndjson_from_cli(
@@ -713,13 +764,32 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> str:
             ) as stream:
                 async for _ in stream:
                     pass
-            return _listed_model_availability(bytes(output), model)
     except ConfigurationError:
         # Profile inspection reports a configuration refusal to the caller.
         raise
-    except Exception:
-        # A timeout, child failure or unreadable listing leaves model availability unknown.
-        return "unknown"
+    except TimeoutError:
+        return unknown(f"the model listing did not finish within {_MODEL_LIST_TIMEOUT:g} seconds")
+    except _ListingRefusedError as exc:
+        return unknown(str(exc))
+    except CLIExitError as exc:
+        # The CLI's standard error can name the signed-in account, so only the status is given.
+        return unknown(f"the model listing failed (the CLI exited with status {exc.returncode})")
+    except Exception as exc:
+        # A CLI that cannot be started or read leaves model availability unknown. Only the
+        # exception's type is given: its text can carry the CLI's output or a path.
+        return unknown(f"the model listing failed ({type(exc).__name__})")
+    try:
+        answer = _listed_model_availability(bytes(output), model)
+    except (ValueError, RecursionError):
+        # Not JSON, or a field given twice.
+        answer = "unknown"
+    if answer == "available":
+        return ModelAvailability(model, "available", "the account's model list names it")
+    if answer == "unavailable":
+        return ModelAvailability(
+            model, "unavailable", "the account's model list, read now, does not name it"
+        )
+    return unknown("what the CLI printed is not a complete, recognized model list")
 
 
 async def _ndjson_from_cli(request: GeminiCodeRequest):

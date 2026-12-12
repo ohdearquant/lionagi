@@ -18,6 +18,7 @@ from lionagi.service._api_telemetry import (
     record_selected_attempt,
     record_served_model,
 )
+from lionhub.providers._usage_pricing import _estimate_api_usage_cost
 from lionhub.providers.anthropic.accounts._pricing import CURRENT_REVISION, estimate_response_cost
 from lionhub.serve.cli._api_usage import APIUsageCollector
 
@@ -91,7 +92,7 @@ def test_anthropic_usage_cost_accounts_for_service_tier(request_tier, response_t
         usage["service_tier"] = response_tier
 
     collector = APIUsageCollector(run_id="run-a", branch_id="branch-a")
-    with collect_api_turn(collector, 1, estimate_cost=estimate_response_cost):
+    with collect_api_turn(collector, 1, estimate_cost=_estimate_api_usage_cost):
         frame = capture_request(_decision(model=model), api_call_id="event-a")
     _record_response_usage(
         frame, usage, provider="anthropic", endpoint="messages", served_model=model, payload=payload
@@ -298,3 +299,72 @@ def test_failed_internal_sink_is_observational():
             record_selected_attempt(
                 attempt_id="attempt-a", provider="anthropic", account_label="primary"
             )
+
+
+@pytest.mark.parametrize("invalid", [True, -1, 2.0, 2.5, 2**63, "2"])
+def test_usage_consumers_use_the_same_real_integer_aliases(invalid):
+    from lionagi.operations._api_hooks import _typed_usage
+    from lionagi.service.imodel import reported_input_tokens
+    from lionagi.session.signal import _extract_usage_dims
+
+    usage = {"input_tokens": invalid, "prompt_tokens": 7, "output_tokens": invalid}
+    collector = APIUsageCollector(run_id="r", branch_id="b")
+    with collect_api_turn(collector, 1):
+        frame = capture_request(_decision(), api_call_id="a")
+    _record_response_usage(
+        frame, usage, provider="openai", endpoint="chat", served_model="example", payload={}
+    )
+    row = collector.close()["requests"][0]
+    assert (row["input_tokens"], row["output_tokens"]) == (7, None)
+    assert _typed_usage(usage) == {"input_tokens": 7, "output_tokens": 0}
+    assert reported_input_tokens(usage) == 7
+    assert _extract_usage_dims(usage) == (7, 0, 0, 0, False)
+
+
+def test_usage_diagnostics_omit_exception_contents(caplog, monkeypatch):
+    def broken(*args, **kwargs):
+        raise ValueError("private provider text")
+
+    collector = APIUsageCollector(run_id="r", branch_id="b")
+    with collect_api_turn(collector, 1, estimate_cost=broken):
+        frame = capture_request(_decision(), api_call_id="a")
+    fields = dict(provider="anthropic", endpoint="messages", served_model="example", payload={})
+    usage = {"input_tokens": 1, "output_tokens": 2}
+    with caplog.at_level("DEBUG", logger="lionagi.service._api_telemetry"):
+        _record_response_usage(frame, usage, **fields)
+        assert collector.snapshot()["requests"][0]["input_tokens"] == 1
+        monkeypatch.setattr(collector, "record_token_usage", broken)
+        _record_response_usage(frame, usage, **fields)
+    assert "API usage estimate failed (ValueError)" in caplog.text
+    assert "API usage observation failed (ValueError)" in caplog.text
+    assert "private provider text" not in caplog.text
+
+
+def test_unpriced_endpoints_skip_the_anthropic_price_table():
+    for provider, endpoint in (("openai", "messages"), ("anthropic", "other")):
+        assert _estimate_api_usage_cost(provider, endpoint, "example", {}, {}) == (None, None)
+
+
+def test_redispatch_clears_the_prior_routed_tier():
+    observed = []
+
+    def estimate(provider, endpoint, model, usage, payload, sent_tier):
+        observed.append(sent_tier)
+        return None, None
+
+    collector = APIUsageCollector(run_id="r", branch_id="b")
+    with collect_api_turn(collector, 1, estimate_cost=estimate):
+        frame = capture_request(_decision(), api_call_id="a")
+    with activate_request(frame):
+        record_selected_attempt(
+            attempt_id="first",
+            provider="anthropic",
+            account_label=None,
+            sent_service_tier="standard_only",
+        )
+    fields = dict(provider="anthropic", endpoint="messages", served_model="example", payload={})
+    usage = {"input_tokens": 1, "output_tokens": 2}
+    _record_response_usage(frame, usage, **fields)
+    mark_dispatch(frame)
+    _record_response_usage(frame, usage, **fields)
+    assert observed == ["standard_only", None]

@@ -5,14 +5,14 @@
 
 from __future__ import annotations
 
-import base64
 import json
 from typing import Any
 
 from fastapi import Query
 
-from lionagi._errors import NotFoundError, ValidationError
+from lionagi._errors import NotFoundError
 from lionhub.serve.daemon.routes import studio_route
+from lionhub.serve.daemon.services._keyset_cursor import decode_cursor, encode_cursor
 from lionhub.serve.daemon.services.redact import cap_payload_by_bytes, redact_arguments
 from lionhub.state.db import StateDB, state_db_known_absent
 
@@ -26,7 +26,6 @@ def _parse_spec_json(raw: Any) -> Any:
     return raw or {}
 
 
-_CURSOR_VERSION = 1
 _SPEC_PREVIEW_BYTE_CAP = 2 * 1024
 _SPEC_BYTE_CAP = 64 * 1024
 _OUTCOME_BYTE_CAP = 8 * 1024
@@ -41,14 +40,12 @@ def _cursor_filters(
 def _encode_cursor(
     row: dict[str, Any], *, kind: str | None, status: str | None, session_id: str | None
 ) -> str:
-    payload = {
-        "v": _CURSOR_VERSION,
-        "started_at": row["started_at"],
-        "id": row["id"],
-        "filters": _cursor_filters(kind=kind, status=status, session_id=session_id),
-    }
-    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return encode_cursor(
+        anchor="started_at",
+        position=row["started_at"],
+        row_id=row["id"],
+        filters=_cursor_filters(kind=kind, status=status, session_id=session_id),
+    )
 
 
 def _decode_cursor(
@@ -58,22 +55,12 @@ def _decode_cursor(
     status: str | None,
     session_id: str | None,
 ) -> tuple[float, str]:
-    try:
-        padded = cursor + "=" * (-len(cursor) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
-        if payload.get("v") != _CURSOR_VERSION:
-            raise ValueError("unsupported version")
-        if payload.get("filters") != _cursor_filters(
-            kind=kind, status=status, session_id=session_id
-        ):
-            raise ValueError("filters changed")
-        started_at = payload["started_at"]
-        run_id = payload["id"]
-        if not isinstance(started_at, int | float) or not isinstance(run_id, str) or not run_id:
-            raise ValueError("invalid anchor")
-        return float(started_at), run_id
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise ValidationError("Invalid engine-run cursor") from exc
+    return decode_cursor(
+        cursor,
+        anchor="started_at",
+        filters=_cursor_filters(kind=kind, status=status, session_id=session_id),
+        what="engine-run",
+    )
 
 
 def _bounded_payload(value: Any, *, limit: int) -> Any:

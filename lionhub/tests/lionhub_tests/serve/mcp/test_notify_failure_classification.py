@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -158,18 +159,30 @@ def test_the_child_output_never_appears_anywhere_in_the_recorded_outcome():
         assert token not in blob
 
 
-def test_a_timeout_is_classified_without_touching_the_exceptions_captured_output():
+def test_a_timeout_is_classified_without_touching_the_exceptions_captured_output(tmp_path):
     """subprocess.TimeoutExpired carries the child's output on the exception itself.
 
     Storing str(exc), or logging it, would put back exactly the free text this
     function exists to keep out.
+
+    The test passes a short timeout of its own; the production default is the
+    delivery implementation's. The child writes a marker after flushing its
+    diagnostic, so the case fails rather than passing vacuously if the timeout
+    fires before the child has written anything.
     """
+    flushed = tmp_path / "flushed"
+    started = time.monotonic()
     out = _deliver(
         _py(
-            "import sys,time; sys.stderr.write('password=hunter2'); sys.stderr.flush(); time.sleep(60)"
+            "import pathlib,sys,time; sys.stderr.write('password=hunter2'); sys.stderr.flush(); "
+            f"pathlib.Path({str(flushed)!r}).touch(); time.sleep(60)"
         ),
         {},
+        timeout=5.0,
     )
+    elapsed = time.monotonic() - started
+    assert flushed.exists(), "the child had not written its diagnostic when the timeout fired"
+    assert elapsed < 20, "the delivery did not stop at the test's own timeout"
     assert out["ok"] is False
     assert out["error"] == "TimeoutExpired"
     assert out["failure_class"] == "timeout"

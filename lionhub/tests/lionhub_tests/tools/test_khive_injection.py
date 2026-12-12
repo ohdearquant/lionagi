@@ -9,6 +9,7 @@ no live daemon required."""
 import asyncio
 import contextlib
 import json
+import os
 import re
 import sys
 from unittest.mock import AsyncMock, patch
@@ -18,6 +19,7 @@ import pytest
 from lionagi._errors import ConfigurationError
 from lionagi.operations.fields import ActionResponseModel
 from lionagi.protocols.context_providers import ContextProviderRegistry
+from lionhub.agent.khive_actor import private_khive_config
 from lionhub.tools.khive_injection import (
     ComposePolicy,
     KhiveInjectionPolicy,
@@ -169,7 +171,8 @@ async def test_actor_attributes_the_spawned_khive_server():
 
     assert config["command"] == "kkernel"
     assert config["env"] == {"KHIVE_ACTOR": "agent:implementer"}
-    assert config["args"] == ["mcp", "--actor", "agent:implementer"]
+    pin = ["--config", private_khive_config(os.getcwd())]
+    assert config["args"] == ["mcp", *pin, "--actor", "agent:implementer"]
 
 
 @pytest.mark.asyncio
@@ -195,7 +198,8 @@ async def test_actor_replaces_the_actor_in_a_supplied_khive_config_and_keeps_the
     config = await _config_sent_to_pool(provider)
 
     assert config["env"] == {"KEEP": "1", "KHIVE_ACTOR": "agent:worker"}
-    assert config["args"] == ["mcp", "--actor", "agent:worker", "--pack", "memory"]
+    pin = ["--config", private_khive_config(os.getcwd())]
+    assert config["args"] == ["mcp", *pin, "--actor", "agent:worker", "--pack", "memory"]
     assert supplied["env"]["KHIVE_ACTOR"] == "someone-else"
     assert supplied["args"] == ["mcp", "--pack", "memory"]
 
@@ -208,7 +212,8 @@ async def test_cwd_starts_the_spawned_server_in_the_agent_directory(tmp_path):
     config = await _config_sent_to_pool(provider)
 
     assert config["cwd"] == str(tmp_path)
-    assert config["args"] == ["mcp", "--actor", "agent:implementer"]
+    pin = ["--config", private_khive_config(tmp_path)]
+    assert config["args"] == ["mcp", *pin, "--actor", "agent:implementer"]
 
 
 @pytest.mark.asyncio
