@@ -553,6 +553,33 @@ def test_refusal_summary_redacts_headers_and_quoted_fields(template):
     assert "[redacted]" in summary
 
 
+@pytest.mark.parametrize("field", ["Authorization: ", "authorization=", "Proxy-Authorization: "])
+def test_refusal_summary_redacts_every_authorization_parameter(field):
+    sample = "sample-" + "value"
+    message = f'{field}Digest username="u", realm="r", nonce="n", uri="/", response="{sample}"'
+    summary = _first_op_error({"results": [{"error": {"message": message}}]})
+
+    assert sample not in summary
+    assert summary == f"{field.rstrip(': =')}=[redacted]"
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_refusal_summary_redacts_a_doubled_quote_inside_a_value(quote):
+    sample = "sample-" + "value"
+    message = f"token={quote}abc{quote}{quote}{sample}{quote} retry later"
+    summary = _first_op_error({"results": [{"error": {"message": message}}]})
+
+    assert sample not in summary
+    assert summary == "token=[redacted] retry later"
+
+
+def test_refusal_summary_preserves_text_after_quoted_authorization_parameters():
+    message = 'Authorization: Digest username="first, last", realm = "a, b", qop=auth, retry later'
+    summary = _first_op_error({"results": [{"error": {"message": message}}]})
+
+    assert summary == "Authorization=[redacted], retry later"
+
+
 def test_refusal_summary_keeps_the_reason_after_a_plain_token():
     error = {"message": "token=" + "abc retry later"}
     assert _first_op_error({"results": [{"error": error}]}) == "token=[redacted] retry later"

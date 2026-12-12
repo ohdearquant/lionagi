@@ -52,11 +52,17 @@ _ERROR_SCHEME_RE = re.compile(r"[A-Za-z][\w.+-]*\s+(?=[^,;\s])")
 _ERROR_AUTH_SCHEMES = frozenset(
     {"basic", "bearer", "token", "digest", "negotiate", "hmac", "apikey"}
 )
-# Consume a complete quoted value, including spaces, separators and escaped quotes.
+# Quoted values may contain separators, backslash escapes and doubled quotes.
 _ERROR_VALUE_RE = re.compile(
-    r'"(?:\\.|[^"\\])*(?:"|\\?$)|'
-    r"'(?:\\.|[^'\\])*(?:'|\\?$)|"
+    r'"(?:\\.|""|[^"\\])*(?:"|\\?$)|'
+    r"'(?:\\.|''|[^'\\])*(?:'|\\?$)|"
     r"[^,;\s]+"
+)
+# Authorization can carry a list of name=value parameters, each with its own quoting.
+_ERROR_AUTH_PARAM = r"[!#$%&'*+.^_`|~\w-]+\s*=\s*"
+_ERROR_AUTH_VALUE_RE = re.compile(
+    rf"(?:{_ERROR_AUTH_PARAM})?(?:{_ERROR_VALUE_RE.pattern})"
+    rf"(?:\s*,\s*{_ERROR_AUTH_PARAM}(?:{_ERROR_VALUE_RE.pattern}))*"
 )
 _ERROR_BEARER_RE = re.compile(r"(?i)\bBearer\s+\S+")
 _MAX_ERROR_SUMMARY_CHARS = 200
@@ -337,12 +343,14 @@ def _safe_error_summary(value: Any) -> str:
         if match.start() < start or not is_secret_field_name(match[1]):
             continue
         pos = match.end()
+        authorization = match[1].lower().endswith("authorization")
         if (scheme := _ERROR_SCHEME_RE.match(text, pos)) and (
-            match[1].lower().endswith("authorization")
-            or scheme[0].strip().lower() in _ERROR_AUTH_SCHEMES
+            authorization or scheme[0].strip().lower() in _ERROR_AUTH_SCHEMES
         ):
             pos = scheme.end()
-        if value_match := _ERROR_VALUE_RE.match(text, pos):
+            authorization = True
+        pattern = _ERROR_AUTH_VALUE_RE if authorization else _ERROR_VALUE_RE
+        if value_match := pattern.match(text, pos):
             parts.extend((text[start : match.start()], f"{match[1]}=[redacted]"))
             start = value_match.end()
     text = "".join((*parts, text[start:]))
