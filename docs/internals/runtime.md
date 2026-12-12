@@ -474,6 +474,13 @@ StateDB/legacy-transition compatibility mapping (`adapters`).
   schedule run. The pass summary reports optional context separately from the
   delivery outcome as `context_no_session`, `context_ambiguous_project`,
   `context_null_project`, `context_read_failure`, and `context_budget_exhausted`.
+  Other consumers can return the historical delivery outcomes `no_session` and
+  `ambiguous_project`. The global settings consumer omits these two counters when
+  zero. An unrecognized context label increments `context_unknown` and logs its name.
+  Each eligible orphan still reads global settings and invokes the configured adapter,
+  within the normal attempt and pass budgets. Associated project names only supply
+  post-ACK diagnostics. Their query seeks a first non-null project, a different project,
+  and a null project, stopping a search once it has its witness.
   A lookup that raises counts as a read failure. A lookup with no remaining
   budget or whose deadline expires counts as budget exhaustion. These diagnostics
   leave delivery and acknowledgement unchanged. Replay loads global settings
