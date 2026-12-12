@@ -401,11 +401,18 @@ def _fired_chain_selection(
     return _chain_selection(schedule, status == "completed", depth)
 
 
-#: Exit codes of a process ended by SIGTERM or SIGKILL: the negative signal number asyncio
-#: reports, or 128 plus it from a process that handled the signal by exiting.
-_SIGNAL_EXIT_CODES = frozenset(
-    {-signal.SIGTERM, -signal.SIGKILL, 128 + signal.SIGTERM, 128 + signal.SIGKILL}
-)
+def _signal_exit_codes(signals: Any) -> frozenset[int]:
+    """Exit codes of a process ended by SIGTERM or SIGKILL: the negative signal number asyncio
+    reports, or 128 plus it from a process that handled the signal by exiting.
+
+    ``signals`` is the ``signal`` module. A signal it does not define (Windows has no SIGKILL)
+    adds no code, so the engine still imports there.
+    """
+    numbers = (getattr(signals, name, None) for name in ("SIGTERM", "SIGKILL"))
+    return frozenset(code for n in numbers if n is not None for code in (-int(n), 128 + int(n)))
+
+
+_SIGNAL_EXIT_CODES = _signal_exit_codes(signal)
 
 
 def _with_recorded_cancel(

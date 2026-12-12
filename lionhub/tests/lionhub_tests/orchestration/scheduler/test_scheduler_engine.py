@@ -366,6 +366,20 @@ async def test_resolve_terminal_counts_a_kill_mark_only_inside_its_bound(ended_a
         assert "operator_cancel_evidence" not in metadata
 
 
+def test_the_signal_exit_codes_need_only_the_signals_the_platform_defines():
+    # Windows defines SIGTERM and no SIGKILL; the engine module computes these at import.
+    import signal
+    from types import SimpleNamespace
+
+    from lionhub.orchestration.scheduler.engine import _SIGNAL_EXIT_CODES, _signal_exit_codes
+
+    assert _signal_exit_codes(SimpleNamespace(SIGTERM=15)) == frozenset({-15, 143})
+    assert _signal_exit_codes(SimpleNamespace()) == frozenset()
+    assert _SIGNAL_EXIT_CODES == _signal_exit_codes(signal)
+    if hasattr(signal, "SIGKILL"):
+        assert {-9, 137} <= _SIGNAL_EXIT_CODES
+
+
 # SchedulerEngine._fire() — happy path (exit_code=0)
 
 

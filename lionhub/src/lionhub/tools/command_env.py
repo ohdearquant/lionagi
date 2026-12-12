@@ -30,9 +30,10 @@ _REMOTE_STUDIO_ENV_PREFIX = "LIONAGI_REMOTE_"
 def withhold_studio_credentials(env: dict[str, str]) -> dict[str, str]:
     """Remove the Studio credential variables from *env* in place and return what was removed.
 
-    The daemon's bearer and every ``LIONAGI_REMOTE_*`` variable are removed, so the child cannot
-    call a daemon's write routes. Names compare without regard to case, as
-    :func:`scrub_command_env` compares them.
+    The daemon's bearer and every ``LIONAGI_REMOTE_*`` variable are removed, so the child is not
+    handed a credential for a daemon's write routes. This closes inheritance only: it is no
+    boundary against a child running as the same user, which can read what that user can.
+    Names compare without regard to case, as :func:`scrub_command_env` compares them.
     """
     withheld = {
         name: value
