@@ -9,9 +9,12 @@ so a child that edits that file first could widen what it reads.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import stat
+import subprocess
+import sys
 import tempfile
 import tomllib
 
@@ -26,6 +29,11 @@ from lionhub.agent.khive_actor import (
     attribute_khive_servers,
     private_khive_config,
     run_khive_actor,
+)
+from lionhub.tools._seatbelt import seatbelt_available
+
+needs_seatbelt = pytest.mark.skipif(
+    not seatbelt_available(), reason="needs macOS with /usr/bin/sandbox-exec"
 )
 
 _PARENT = (
@@ -379,6 +387,7 @@ def test_the_copies_are_outside_every_root_a_seatbelt_child_may_write(
 
     for policy in (api, gemini):
         assert str(temp.resolve()) in policy.writable_roots
+        assert (policy.sealed, policy.pinned) == ((), ())
         for root in policy.writable_roots:
             assert not (copies + "/").startswith(root.rstrip("/") + "/"), root
             assert not (root + "/").startswith(copies + "/"), root
@@ -408,17 +417,159 @@ def test_a_writable_root_holding_the_copies_or_inside_them_is_refused(monkeypatc
         SeatbeltPolicy.for_workspace(**roots, per_leg_uv_cache=True)
 
 
-def test_the_temporary_directory_is_passed_over_unless_it_is_the_workspace(monkeypatch, tmp_path):
-    from lionhub.tools._seatbelt import SeatbeltPolicy
-
+def _home_under_temp(monkeypatch, tmp_path):
+    """A lionagi home two levels under the temporary directory, and a workspace beside it."""
     temp = tmp_path / "tmp"
-    home = temp / "lionagi-home"
+    home = temp / "outer" / "lionagi-home"
     home.mkdir(parents=True)
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
     workspace = tmp_path / "work"
     workspace.mkdir()
+    return temp, home, workspace
 
-    SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True)
+
+def test_a_home_under_the_temporary_directory_is_sealed_and_the_directories_above_it_pinned(
+    monkeypatch, tmp_path
+):
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    temp, home, workspace = _home_under_temp(monkeypatch, tmp_path)
+    real = temp.resolve()
+
+    policy = SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True)
+
+    assert policy.sealed == (str(real / "outer" / "lionagi-home" / PRIVATE_CONFIG_DIRECTORY),)
+    assert policy.pinned == (str(real / "outer" / "lionagi-home"), str(real / "outer"))
+    profile = policy.profile()
+    allowance = '(allow file-write*\n  (subpath (param "WRITABLE_ROOT_0"))'
+    for rule in (
+        '(deny file-write* (subpath (param "SEALED_0")))',
+        '(deny file-write* (literal (param "PINNED_0")))',
+        '(deny file-write* (literal (param "PINNED_1")))',
+        '(deny file-link (subpath (param "SEALED_0")))',
+    ):
+        # A later rule wins, so each denial comes after the writable roots' allowance.
+        assert profile.index(rule) > profile.index(allowance), rule
+    argv = policy.wrap(["true"])
+    for i, path in enumerate(policy.pinned):
+        assert argv[argv.index(f"PINNED_{i}={path}") - 1] == "-D"
+    assert argv[argv.index(f"SEALED_0={policy.sealed[0]}") - 1] == "-D"
+
+
+def test_the_temporary_directory_as_workspace_or_inside_the_copies_is_still_refused(
+    monkeypatch, tmp_path
+):
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    temp, _, workspace = _home_under_temp(monkeypatch, tmp_path)
     with pytest.raises(ConfigurationError, match="private khive configs"):
         SeatbeltPolicy.for_workspace(temp, per_leg_uv_cache=True)
+
+    home = tmp_path / "home"
+    inner = home / PRIVATE_CONFIG_DIRECTORY / "tmp"
+    inner.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(inner))
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    with pytest.raises(ConfigurationError, match="private khive configs"):
+        SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True)
+
+
+# Each arm acts on its own path, so one arm's success cannot decide another's. A file is left
+# writable by its owner, so only the sandbox stands between the child and it.
+_TAMPER = r"""
+import os, sys
+copies, home, scratch = sys.argv[1:4]
+arms = [
+    ("control-temp", lambda: open(os.path.join(scratch, "written"), "w").close()),
+    ("control-home-entry", lambda: open(os.path.join(home, "entry"), "w").close()),
+    ("write", lambda: open(os.path.join(copies, "write.toml"), "a").write("x")),
+    ("create", lambda: open(os.path.join(copies, "new.toml"), "x").close()),
+    ("chmod", lambda: os.chmod(os.path.join(copies, "chmod.toml"), 0o666)),
+    ("unlink", lambda: os.unlink(os.path.join(copies, "unlink.toml"))),
+    ("rename", lambda: os.rename(
+        os.path.join(copies, "rename.toml"), os.path.join(copies, "renamed.toml"))),
+    ("move-in", lambda: os.rename(
+        os.path.join(scratch, "planted.toml"), os.path.join(copies, "planted.toml"))),
+    ("move-copies", lambda: os.rename(copies, copies + "-moved")),
+    ("move-home", lambda: os.rename(home, home + "-moved")),
+]
+for name, act in arms:
+    try:
+        act()
+    except OSError:
+        print(name, "refused")
+    else:
+        print(name, "done")
+"""
+
+_TAMPER_ARMS = (
+    "write",
+    "create",
+    "chmod",
+    "unlink",
+    "rename",
+    "move-in",
+    "move-copies",
+    "move-home",
+)
+
+
+def _tamper(policy, home, scratch):
+    copies = home / PRIVATE_CONFIG_DIRECTORY
+    copies.mkdir(mode=0o700)
+    for name in ("write", "chmod", "unlink", "rename"):
+        (copies / f"{name}.toml").write_text("[actor]\n")
+        (copies / f"{name}.toml").chmod(0o600)
+    scratch.mkdir()
+    (scratch / "planted.toml").write_text("[actor]\n")
+    done = subprocess.run(
+        policy.wrap(
+            [sys.executable, "-I", "-S", "-c", _TAMPER, str(copies), str(home), str(scratch)]
+        ),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return dict(line.split() for line in done.stdout.splitlines())
+
+
+@needs_seatbelt
+def test_a_seatbelt_child_cannot_change_copies_kept_under_the_temporary_directory(
+    monkeypatch, tmp_path
+):
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    temp, home, workspace = _home_under_temp(monkeypatch, tmp_path)
+    policy = SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True)
+
+    outcome = _tamper(policy, home.resolve(), temp.resolve() / "scratch")
+
+    assert outcome == {
+        **dict.fromkeys(_TAMPER_ARMS, "refused"),
+        "control-temp": "done",
+        "control-home-entry": "done",
+    }
+    copies = home / PRIVATE_CONFIG_DIRECTORY
+    assert (copies / "write.toml").read_text() == "[actor]\n"
+    assert stat.S_IMODE((copies / "chmod.toml").stat().st_mode) == 0o600
+
+
+@needs_seatbelt
+def test_without_the_seal_and_the_pins_the_same_child_changes_the_copies(monkeypatch, tmp_path):
+    from lionhub.tools._seatbelt import SeatbeltPolicy
+
+    temp, home, workspace = _home_under_temp(monkeypatch, tmp_path)
+    policy = dataclasses.replace(
+        SeatbeltPolicy.for_workspace(workspace, per_leg_uv_cache=True), sealed=(), pinned=()
+    )
+
+    outcome = _tamper(policy, home.resolve(), temp.resolve() / "scratch")
+
+    assert outcome == {
+        **dict.fromkeys(_TAMPER_ARMS, "done"),
+        "control-temp": "done",
+        "control-home-entry": "done",
+    }

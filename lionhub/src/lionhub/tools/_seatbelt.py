@@ -304,14 +304,22 @@ def _unreadable_paths(
     return tuple(unreadable)
 
 
-def _refuse_roots_holding_private_configs(roots: Sequence[str], *, exempt: str | None) -> None:
-    """Refuse writable *roots* when one holds the private khive configs' directory or lies in it.
+def _guard_private_configs(
+    roots: Sequence[str], *, temp: str | None
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The directory to seal and the directories to pin so that a process writing *roots* cannot
+    change the private khive configs, after refusing *roots* that leave no way to protect them.
 
     A child agent's khive server starts on a copy kept in that directory
     (``lionhub.agent.khive_actor.private_config_directory``), so a child that could write
-    there could choose its own server's config. *exempt*, the temporary directory unless it is
-    the workspace, is passed over as ``_unreadable_paths`` passes over it: test harnesses keep a
-    lionagi home there. A relative lionagi home holds no copies, since none is written to it.
+    there could choose its own server's config. A writable root that holds the directory or
+    lies in it is refused, with one exception: *temp*, the temporary directory unless it is the
+    workspace, may hold it, since test harnesses keep a lionagi home there. The directory is
+    then returned to be sealed, so nothing in it can be written, removed, renamed or linked,
+    and so are the directories between it and *temp*, to be pinned, so none of them can be
+    renamed away and made again with a config of the child's own. A temporary directory inside
+    the copies' directory is still refused. A relative lionagi home holds no copies, since
+    none is written to it.
     """
     from lionagi._paths import LionagiHomeRelativeError
     from lionhub.agent.khive_actor import private_config_directory
@@ -319,17 +327,23 @@ def _refuse_roots_holding_private_configs(roots: Sequence[str], *, exempt: str |
     try:
         copies = Path(private_config_directory()).expanduser().resolve()
     except LionagiHomeRelativeError:
-        return
+        return (), ()
     for root in roots:
-        if root == exempt:
-            continue
-        if _within(copies, Path(root)) or _within(Path(root), copies):
+        if _within(Path(root), copies) or (root != temp and _within(copies, Path(root))):
             raise ConfigurationError(
                 f"the writable root {root!r} holds or lies inside {str(copies)!r}, where the "
                 "private khive configs a child agent's khive server starts on are kept, so the "
                 "child could change them; set LIONAGI_HOME outside the directories the child "
                 "may write"
             )
+    if temp is None or not _within(copies, Path(temp)):
+        return (), ()
+    pinned: list[str] = []
+    for parent in copies.parents:
+        if _within(Path(temp), parent):
+            break
+        pinned.append(str(parent))
+    return (str(copies),), tuple(pinned)
 
 
 @dataclass(frozen=True)
@@ -341,7 +355,10 @@ class SeatbeltPolicy:
     ``_SYSTEM_READ_LITERALS``. ``for_workspace`` adds the system directories to the read roots.
     ``read_metadata`` names paths whose metadata alone is readable under read roots:
     ``for_workspace`` puts there every path looked up on the way to the running interpreter.
-    ``keychain`` allows the lookup of the keychain service, ``_KEYCHAIN_POLICY``."""
+    ``keychain`` allows the lookup of the keychain service, ``_KEYCHAIN_POLICY``. ``sealed``
+    names directories inside a writable root in which nothing may be written, removed, renamed
+    or linked, and ``pinned`` directories that may not themselves be changed, removed or
+    renamed, though entries may be made in them."""
 
     writable_roots: tuple[str, ...]
     read_only: tuple[str, ...] = ()
@@ -352,6 +369,8 @@ class SeatbeltPolicy:
     read_roots: tuple[str, ...] | None = None
     read_metadata: tuple[str, ...] = ()
     keychain: bool = False
+    sealed: tuple[str, ...] = ()
+    pinned: tuple[str, ...] = ()
 
     @classmethod
     def for_workspace(
@@ -397,7 +416,10 @@ class SeatbeltPolicy:
         command can read any keychain item whose access list admits the program asking; the
         caller decides it, and only the Antigravity CLI's policy passes it. A writable root
         that holds the directory of private khive configs under the lionagi home, or lies in
-        it, is refused; the temporary directory is passed over unless it is the workspace."""
+        it, is refused. The temporary directory, unless it is the workspace, may hold it: the
+        directory is then sealed and the directories between it and the temporary directory
+        pinned, so the process can neither change a copy nor move the directory away and make
+        it again."""
         from lionhub.agent.child_sandbox import _refuse_a_home_workspace
 
         _refuse_a_home_workspace(workspace_root)
@@ -425,8 +447,8 @@ class SeatbeltPolicy:
         # location the user keeps under it stays unreadable to commands but could be moved and
         # then read.
         temp = str(Path(tempfile.gettempdir()).expanduser().resolve())
-        _refuse_roots_holding_private_configs(
-            roots, exempt=temp if temp != str(workspace) else None
+        sealed, pinned = _guard_private_configs(
+            roots, temp=temp if temp != str(workspace) else None
         )
         unreadable = _unreadable_paths(
             deny_read,
@@ -461,6 +483,8 @@ class SeatbeltPolicy:
             readable,
             metadata,
             keychain,
+            sealed,
+            pinned,
         )
 
     @classmethod
@@ -545,6 +569,14 @@ class SeatbeltPolicy:
             f'(deny file-write* (subpath (param "READ_ONLY_{i}")))\n'
             for i in range(len(self.read_only))
         ]
+        parts += [
+            f'(deny file-write* (subpath (param "SEALED_{i}")))\n' for i in range(len(self.sealed))
+        ]
+        # A pinned directory may not be renamed, removed or changed itself, so a sealed directory
+        # below it cannot be moved away and replaced; entries may still be made in it.
+        parts += [
+            f'(deny file-write* (literal (param "PINNED_{i}")))\n' for i in range(len(self.pinned))
+        ]
         # After the base's `(allow file-read*)` and the writable roots, so these win.
         parts += [
             f'(deny file-read* file-write* (subpath (param "DENY_READ_{i}")))\n'
@@ -579,7 +611,11 @@ class SeatbeltPolicy:
             parts.append("(deny file-link)\n")
         parts += [
             f'(deny file-link (subpath (param "{kind}_{i}")))\n'
-            for kind, paths in (("READ_ONLY", self.read_only), ("DENY_READ", self.deny_read))
+            for kind, paths in (
+                ("READ_ONLY", self.read_only),
+                ("SEALED", self.sealed),
+                ("DENY_READ", self.deny_read),
+            )
             for i in range(len(paths))
         ]
         return "".join(parts)
@@ -591,6 +627,10 @@ class SeatbeltPolicy:
             params += ["-D", f"WRITABLE_ROOT_{i}={root}"]
         for i, path in enumerate(self.read_only):
             params += ["-D", f"READ_ONLY_{i}={path}"]
+        for i, path in enumerate(self.sealed):
+            params += ["-D", f"SEALED_{i}={path}"]
+        for i, path in enumerate(self.pinned):
+            params += ["-D", f"PINNED_{i}={path}"]
         for i, path in enumerate(self.deny_read):
             params += ["-D", f"DENY_READ_{i}={path}"]
         if self.read_roots is not None:

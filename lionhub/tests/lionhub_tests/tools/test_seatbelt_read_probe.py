@@ -679,9 +679,7 @@ def test_a_writable_root_overlapping_the_record_directory_is_refused(
         # itself is refused first; the record check is then read with that refusal set aside.
         with pytest.raises(ConfigurationError, match="private khive configs"):
             SeatbeltPolicy.for_workspace(work, per_leg_uv_cache=True, read_roots=())
-        monkeypatch.setattr(
-            _seatbelt, "_refuse_roots_holding_private_configs", lambda roots, *, exempt: None
-        )
+        monkeypatch.setattr(_seatbelt, "_guard_private_configs", lambda roots, *, temp: ((), ()))
     policy = SeatbeltPolicy.for_workspace(work, per_leg_uv_cache=True, read_roots=())
     with pytest.raises(ConfigurationError, match="read probe record directory"):
         seatbelt_read_probe.require_passing_read_record(policy, workspace=work, read_roots=())
