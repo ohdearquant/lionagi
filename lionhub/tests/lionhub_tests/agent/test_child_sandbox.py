@@ -398,6 +398,154 @@ def test_links_inside_the_lionagi_home_configuration_directories_are_denied_at_t
     assert f"Edit(/{tmp_path.resolve() / 'missing' / 'gone.sh'})" in rules
 
 
+def _links_by_os_walk(root):
+    """Each link under ``root`` as ``os.walk`` finds them, linked directories followed and each
+    real directory read once."""
+    links, seen = [], set()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        real = os.path.realpath(dirpath)
+        if real in seen:
+            dirnames[:] = []
+            continue
+        seen.add(real)
+        links += [
+            os.path.join(dirpath, name)
+            for name in (*dirnames, *filenames)
+            if os.path.islink(os.path.join(dirpath, name))
+        ]
+    return links
+
+
+def test_the_links_in_a_configuration_directory_are_found_as_os_walk_finds_them(tmp_path):
+    root = tmp_path / "skills"
+    outside = tmp_path / "outside"
+    for base in (root, outside):
+        for sub in ("a", "b/c", "d"):
+            (base / sub).mkdir(parents=True)
+            (base / sub / "file.md").write_text("x", encoding="utf-8")
+    (root / "a" / "to-file.md").symlink_to("file.md")
+    # A directory holding both a directory link and a file link: the directory link comes first.
+    (root / "a" / "to-dir").symlink_to(Path("..") / "d", target_is_directory=True)
+    (root / "b" / "c" / "gone").symlink_to(tmp_path / "missing")
+    (root / "b" / "up").symlink_to("..", target_is_directory=True)
+    (root / "outside").symlink_to(outside, target_is_directory=True)
+    (outside / "d" / "back").symlink_to(root / "a", target_is_directory=True)
+    (outside / "b" / "c" / "to-file.md").symlink_to("file.md")
+    found = child_sandbox._links_under(str(root))
+    assert found == _links_by_os_walk(str(root))
+    # The control: every link is found once, under whichever name its directory was first
+    # reached by, in linked and unlinked directories alike.
+    assert sorted(os.path.basename(path) for path in found) == sorted(
+        ["to-file.md", "to-dir", "gone", "up", "outside", "back", "to-file.md"]
+    )
+
+
+def _home_config_read_twice():
+    """The configuration ``lionagi_home_config_paths`` names and the directory links on the way
+    to it, read as two separate passes over the lionagi home, each with ``os.walk``."""
+    from lionagi._paths import checked_lionagi_home
+
+    home = str(checked_lionagi_home("the configuration later runs load"))
+    paths: list[str] = []
+    links: list[str] = []
+    for name in (*child_sandbox._HOME_CONFIG_FILES, *child_sandbox._HOME_CONFIG_DIRS):
+        written = f"{home}/{name}"
+        paths += child_sandbox._written_and_resolved(written)
+        if name in child_sandbox._HOME_CONFIG_DIRS and os.path.isdir(written):
+            for entry in _links_by_os_walk(written):
+                paths += child_sandbox._link_hops(entry)
+    settings = str(user_settings_path(check=False))
+    paths += child_sandbox._written_and_resolved(settings)
+    for name in (*child_sandbox._HOME_CONFIG_FILES, *child_sandbox._HOME_CONFIG_DIRS):
+        written = f"{home}/{name}"
+        links += child_sandbox._link_chain(written)[1]
+        if name in child_sandbox._HOME_CONFIG_DIRS and os.path.isdir(written):
+            for entry in _links_by_os_walk(written):
+                links += child_sandbox._link_chain(entry)[1]
+    links += child_sandbox._link_chain(settings)[1]
+    return tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(links))
+
+
+def test_one_pass_over_the_lionagi_home_names_what_two_passes_named(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    home = _linked_hook_chain(tmp_path, repo)
+    # A chain of file links: home/operator_mcp.json -> repo/mcp.json -> shared/hooks/pre.sh.
+    (repo / "mcp.json").symlink_to(Path("shared") / "hooks" / "pre.sh")
+    (home / "operator_mcp.json").symlink_to(repo / "mcp.json")
+    # A link whose target is missing.
+    (home / "hooks" / "gone.sh").symlink_to(tmp_path / "missing" / "gone.sh")
+    # A linked skills tree holding links of its own: to a file, to a directory, back to itself.
+    shared = tmp_path / "shared-skills"
+    (shared / "skill-a" / "docs").mkdir(parents=True)
+    (shared / "skill-a" / "docs" / "guide.md").write_text("x", encoding="utf-8")
+    (shared / "skill-a" / "guide.md").symlink_to(Path("docs") / "guide.md")
+    (shared / "skill-b").symlink_to(repo / "hooks", target_is_directory=True)
+    (shared / "loop").symlink_to(shared, target_is_directory=True)
+    (home / "skills").symlink_to(shared, target_is_directory=True)
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    paths, links = child_sandbox._lionagi_home_config()
+    assert (paths, links) == _home_config_read_twice()
+    assert lionagi_home_config_paths() == paths
+    # The controls: the fixture reaches each kind of entry the two lists hold.
+    real = repo.resolve()
+    assert str(tmp_path.resolve() / "missing" / "gone.sh") in paths
+    assert str(real / "mcp.json") in paths
+    assert str(shared.resolve() / "skill-a" / "docs" / "guide.md") in paths
+    assert str(real / "hooks") in links
+
+
+def test_one_settings_build_walks_each_lionagi_home_configuration_directory_once(
+    tmp_path, monkeypatch
+):
+    home = tmp_path / "lionagi-home"
+    for name in ("hooks", "playbooks", "skills"):
+        (home / name / "sub").mkdir(parents=True)
+        (home / name / "sub" / "entry.md").write_text("x", encoding="utf-8")
+        (home / name / "link.md").symlink_to(home / name / "sub" / "entry.md")
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    walked = []
+    links_under = child_sandbox._links_under
+
+    def counted(root):
+        walked.append(root)
+        return links_under(root)
+
+    monkeypatch.setattr(child_sandbox, "_links_under", counted)
+    rules = claude_settings_for(resolve_child_sandbox(None, {}), tmp_path / "work")
+    assert sorted(walked) == sorted(str(home / name) for name in ("hooks", "playbooks", "skills"))
+    for name in ("hooks", "playbooks", "skills"):
+        target = (home / name / "sub" / "entry.md").resolve()
+        assert f"Edit(/{target})" in rules["permissions"]["deny"]
+
+
+def test_the_way_to_a_directory_is_read_once_for_all_the_links_it_holds(tmp_path, monkeypatch):
+    for name in ("real", "other"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "via").symlink_to(tmp_path / "real", target_is_directory=True)
+    (tmp_path / "via-other").symlink_to(tmp_path / "other", target_is_directory=True)
+    (tmp_path / "other" / "target.md").write_text("x", encoding="utf-8")
+    (tmp_path / "real" / "two.md").write_text("x", encoding="utf-8")
+    # via/one.md is itself a link, through another directory link: its chain meets both.
+    (tmp_path / "real" / "one.md").symlink_to(tmp_path / "via-other" / "target.md")
+    paths = [str(tmp_path / "via" / f"{name}.md") for name in ("one", "two")]
+    alone = [child_sandbox._link_chain(path) for path in paths]
+    reads = []
+    directory_links_on = child_sandbox._directory_links_on
+
+    def counted(directory):
+        reads.append(directory)
+        return directory_links_on(directory)
+
+    monkeypatch.setattr(child_sandbox, "_directory_links_on", counted)
+    known: dict[str, list[str]] = {}
+    shared = [child_sandbox._link_chain(path, known) for path in paths]
+    # Each directory is read once, and what one chain adds is not handed to the next.
+    assert reads == [str(tmp_path / "via"), str(tmp_path / "via-other")]
+    assert shared == alone
+    assert alone[0][1] == [str(tmp_path / "via"), str(tmp_path / "via-other")]
+    assert alone[1][1] == [str(tmp_path / "via")]
+
+
 def test_every_link_in_a_lionagi_home_configuration_chain_is_denied(tmp_path, monkeypatch):
     home = tmp_path / "lionagi-home"
     repo = tmp_path / "repo"

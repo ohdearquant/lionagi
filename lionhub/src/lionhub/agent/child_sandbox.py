@@ -472,19 +472,32 @@ def _directory_links_on(directory: str) -> list[str]:
     return list(found)
 
 
-def _link_chain(path: str) -> tuple[list[str], list[str]]:
+def _link_chain(
+    path: str, known: dict[str, list[str]] | None = None
+) -> tuple[list[str], list[str]]:
     """The hops ``_link_hops`` names for ``path``, and the directory links on the way to each.
 
     The directory links are those met in the directory part of ``path`` and of each hop as the
     link that leads to it spells it, so a link a hop is reached through is found even though the
     hop itself is named in its real directory.
+
+    ``known`` keeps the directory links found for each directory, by the directory as written,
+    so a caller that follows many paths reads each directory's way only once.
     """
+
+    def links_on(directory: str) -> list[str]:
+        if known is None:
+            return _directory_links_on(directory)
+        if directory not in known:
+            known[directory] = _directory_links_on(directory)
+        return list(known[directory])
+
     hops: list[str] = []
     expanded = os.path.expanduser(path)
     while len(expanded) > 1 and expanded.endswith(("/", "/.")):
         expanded = expanded[:-1] if expanded.endswith("/") else expanded[:-2]
     parent, name = os.path.split(expanded)
-    directories = _directory_links_on(parent or os.curdir)
+    directories = links_on(parent or os.curdir)
     if name in ("", ".", ".."):
         current = os.path.realpath(expanded)
     else:
@@ -500,7 +513,7 @@ def _link_chain(path: str) -> tuple[list[str], list[str]]:
             break
         parent = os.path.realpath(os.path.dirname(current))
         nxt = os.path.join(parent, target)
-        directories += _directory_links_on(os.path.dirname(nxt))
+        directories += links_on(os.path.dirname(nxt))
         name = os.path.basename(nxt)
         if name in ("", ".", ".."):
             nxt = os.path.realpath(nxt)
@@ -533,35 +546,54 @@ def _link_hops(path: str) -> list[str]:
     return _link_chain(path)[0]
 
 
+def _written_form(path: str) -> str:
+    """``path`` as written, with repeated slashes and a trailing slash removed."""
+    return re.sub(r"/{2,}", "/", path).rstrip("/")
+
+
 def _written_and_resolved(path: str) -> list[str]:
     """``path`` as written, then every link it passes through and the path it resolves to."""
-    written = re.sub(r"/{2,}", "/", path).rstrip("/")
-    return list(dict.fromkeys([written, *_link_hops(path)]))
+    return list(dict.fromkeys([_written_form(path), *_link_hops(path)]))
 
 
 def _links_under(root: str) -> list[str]:
-    """Each link in the tree at ``root``, linked directories followed."""
+    """Each link in the tree at ``root``, linked directories followed.
+
+    The tree is read top down, each directory's subdirectories before its files, in the order
+    ``os.walk`` reads it, and a directory already read under another name is not read again. A
+    directory that cannot be listed is passed over, as ``os.walk`` passes it over. Whether an
+    entry is a link is read from its directory's listing, so a file costs no call of its own.
+    """
     links: list[str] = []
     seen: set[str] = set()
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+    pending = [root]
+    while pending:
+        dirpath = pending.pop()
         real = os.path.realpath(dirpath)
         if real in seen:
-            dirnames[:] = []
+            continue
+        try:
+            with os.scandir(dirpath) as listing:
+                entries = list(listing)
+        except OSError:
             continue
         seen.add(real)
-        for name in (*dirnames, *filenames):
-            entry = os.path.join(dirpath, name)
-            if os.path.islink(entry):
-                links.append(entry)
+        dirs: list[os.DirEntry[str]] = []
+        files: list[os.DirEntry[str]] = []
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                is_dir = False
+            (dirs if is_dir else files).append(entry)
+        for entry in (*dirs, *files):
+            try:
+                if entry.is_symlink():
+                    links.append(entry.path)
+            except OSError:
+                pass
+        pending.extend(entry.path for entry in reversed(dirs))
     return links
-
-
-def _link_targets_under(root: str) -> list[str]:
-    """Every hop and target of each link in the tree at ``root``, linked directories followed."""
-    targets: list[str] = []
-    for entry in _links_under(root):
-        targets += _link_hops(entry)
-    return targets
 
 
 def lionagi_home_config_paths() -> tuple[str, ...]:
@@ -582,42 +614,48 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
         LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the entries would be
             named relative to the working directory.
     """
-    from lionagi._paths import checked_lionagi_home
-    from lionagi.settings import user_settings_path
-
-    home = str(checked_lionagi_home("the configuration later runs load"))
-    paths: list[str] = []
-    for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
-        written = f"{home}/{name}"
-        paths += _written_and_resolved(written)
-        if name in _HOME_CONFIG_DIRS and os.path.isdir(written):
-            paths += _link_targets_under(written)
-    # The settings file is read from LIONAGI_HOME as the environment names it when the file
-    # is read, and a child inherits that environment, which can differ from the home fixed
-    # when lionagi was imported. The file that would be read now is named as well.
-    paths += _written_and_resolved(str(user_settings_path(check=False)))
-    return tuple(dict.fromkeys(paths))
+    return _lionagi_home_config()[0]
 
 
-def _lionagi_home_config_directory_links() -> tuple[str, ...]:
-    """Each directory link on the way to the configuration ``lionagi_home_config_paths`` names.
+def _lionagi_home_config() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The configuration ``lionagi_home_config_paths`` names, and each directory link on the way
+    to it.
 
-    Replacing such a link redirects what a later run loads as surely as replacing the file it
-    leads to. Each is named in the real directory that holds it.
+    Replacing such a directory link redirects what a later run loads as surely as replacing the
+    file it leads to. Each is named in the real directory that holds it. Both come from one
+    reading of the lionagi home: the hook, playbook and skill directories are walked once, and
+    the way to a directory is read once for all the links it holds.
+
+    Raises:
+        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
     """
     from lionagi._paths import checked_lionagi_home
     from lionagi.settings import user_settings_path
 
     home = str(checked_lionagi_home("the configuration later runs load"))
+    known: dict[str, list[str]] = {}
+    paths: list[str] = []
     links: list[str] = []
+
+    def follow(path: str) -> list[str]:
+        hops, directories = _link_chain(path, known)
+        links.extend(directories)
+        return hops
+
+    def written_and_resolved(path: str) -> None:
+        paths.extend([_written_form(path), *follow(path)])
+
     for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
         written = f"{home}/{name}"
-        links += _link_chain(written)[1]
+        written_and_resolved(written)
         if name in _HOME_CONFIG_DIRS and os.path.isdir(written):
             for entry in _links_under(written):
-                links += _link_chain(entry)[1]
-    links += _link_chain(str(user_settings_path(check=False)))[1]
-    return tuple(dict.fromkeys(links))
+                paths.extend(follow(entry))
+    # The settings file is read from LIONAGI_HOME as the environment names it when the file
+    # is read, and a child inherits that environment, which can differ from the home fixed
+    # when lionagi was imported. The file that would be read now is named as well.
+    written_and_resolved(str(user_settings_path(check=False)))
+    return tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(links))
 
 
 def _within(path: str, root: str) -> bool:
@@ -630,9 +668,10 @@ def _within(path: str, root: str) -> bool:
 
 
 def _directory_links_to_deny(
-    workspace: str | Path | None, allow_write: tuple[str, ...]
+    links: tuple[str, ...], workspace: str | Path | None, allow_write: tuple[str, ...]
 ) -> list[str]:
-    """The directory links on the way to the lionagi home configuration a child could replace.
+    """Of ``links``, the directory links on the way to the lionagi home configuration
+    (``_lionagi_home_config``), those a child could replace.
 
     A link is listed only when the child may write the directory holding it: the working
     directory ``workspace`` or an ``allow_write`` root. Elsewhere the file-tool scope hook and
@@ -649,7 +688,7 @@ def _directory_links_to_deny(
         roots.insert(0, os.path.realpath(os.path.expanduser(str(workspace))))
     home = os.path.realpath(os.path.expanduser("~"))
     listed: list[str] = []
-    for link in _lionagi_home_config_directory_links():
+    for link in links:
         parent = os.path.realpath(os.path.dirname(link))
         if not any(_within(parent, root) for root in roots):
             continue
@@ -1740,19 +1779,15 @@ def claude_settings_for(
     rules: list[str] = []
     for path in policy.deny_read:
         rules += [f"Read({rule_path(path)})", f"Read({rule_path(path)}/**)"]
-    edit = [
-        *DEFAULT_DENY_EDIT,
-        *policy.deny_edit,
-        *policy.deny_read,
-        *run_state_paths(),
-        *lionagi_home_config_paths(),
-    ]
+    edit = [*DEFAULT_DENY_EDIT, *policy.deny_edit, *policy.deny_read, *run_state_paths()]
+    home_config, home_config_links = _lionagi_home_config()
+    edit += home_config
     for path in dict.fromkeys(edit):
         rules += [f"Edit({rule_path(path)})", f"Edit({rule_path(path)}/**)"]
     # A directory link on the way to that configuration, in a directory the child may write, is
     # denied by its entry alone: that refuses replacing the link and writing under its target,
     # and leaves the rest of the working directory writable.
-    for link in _directory_links_to_deny(workspace, policy.allow_write):
+    for link in _directory_links_to_deny(home_config_links, workspace, policy.allow_write):
         rule = f"Edit({rule_path(link)})"
         if rule not in rules:
             rules.append(rule)
