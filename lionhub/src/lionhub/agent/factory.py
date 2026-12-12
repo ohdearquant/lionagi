@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import unicodedata
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
@@ -198,12 +199,12 @@ def _api_effort_kwargs(provider: str, model: str, effort: str, *, origin: str = 
     )
 
 
-def _merge_effort_kwargs(config: dict, update: dict) -> None:
-    for key in ("output_config", "reasoning"):
-        existing = config.get(key)
-        if key in update and isinstance(existing, dict):
-            update[key] = {**existing, **update[key]}
-    config.update(update)
+def _merge_effort_kwargs(config: dict, update: Mapping[str, Any]) -> None:
+    """Apply the request fields in place, preserving the caller's update."""
+    for key, value in update.items():
+        if key in ("output_config", "reasoning") and isinstance(config.get(key), dict):
+            value = {**config[key], **value}
+        config[key] = value
 
 
 def _select_agent_effort(
@@ -248,12 +249,10 @@ def _apply_agent_api_effort(
     return None
 
 
-def _apply_resolved_model_effort(
-    model: iModel, effort: str | None, *, origin: str, copy_model: bool = False
-) -> iModel:
-    """Apply declared effort using the resolved endpoint's request fields."""
+def _resolved_model_effort_kwargs(model: iModel, effort: str | None, *, origin: str) -> dict:
+    """Resolve request fields without modifying the model."""
     if not effort or origin == "default":
-        return model
+        return {}
 
     from lionhub.providers.model_spec import (
         _CLAUDE_PROVIDER_NAMES,
@@ -272,33 +271,26 @@ def _apply_resolved_model_effort(
             effort = _clamp_codex_effort(effort, model_name)
         elif provider in _CLAUDE_PROVIDER_NAMES:
             effort = _clamp_claude_effort(effort, model_name)
-        update = {kwarg: effort}
-    elif model.is_cli and provider in PROVIDERS_EFFORT_VIA_MODEL_NAME:
+        return {kwarg: effort}
+    if model.is_cli and provider in PROVIDERS_EFFORT_VIA_MODEL_NAME:
         from lionhub.providers.google.gemini_code import resolve_agy_model
 
-        update = {"model": resolve_agy_model(model_name, effort=effort, reapply_effort=True)}
-    elif (provider, config.endpoint) in (
+        return {"model": resolve_agy_model(model_name, effort=effort, reapply_effort=True)}
+    if (provider, config.endpoint) in (
         ("anthropic", "messages"),
         ("openai", "chat/completions"),
         ("openai", "responses"),
     ):
         update = _api_effort_kwargs(provider, model_name, effort, origin=origin)
         if config.endpoint == "responses" and update:
-            update = {"reasoning": {"effort": update["reasoning_effort"]}}
-    elif origin in ("profile", "stored"):
-        return model
-    else:
-        raise _AgentSettingError(
-            f"provider {provider!r}, endpoint {config.endpoint!r}, model {model_name!r} "
-            f"cannot carry effort {effort!r}"
-        )
-
-    if not update:
-        return model
-    if copy_model:
-        model = model.copy(share_session=True, share_executor=True)
-    _merge_effort_kwargs(model.endpoint.config.kwargs, update)
-    return model
+            return {"reasoning": {"effort": update["reasoning_effort"]}}
+        return update
+    if origin in ("profile", "stored"):
+        return {}
+    raise _AgentSettingError(
+        f"provider {provider!r}, endpoint {config.endpoint!r}, model {model_name!r} "
+        f"cannot carry effort {effort!r}"
+    )
 
 
 def _parse_agent_model_spec(value: str, *, origin: str = "explicit"):
@@ -854,36 +846,34 @@ def _prepare_agent_models(
     Raises:
         ConfigurationError: a model here cannot hold what the profile declares.
     """
-    if (
-        spec.effort
-        and (supplied_model or not spec.model)
-        and not (supplied_model and spec._effort_in_supplied_model)
-    ):
-        original = branch.chat_model
-        origin = spec._effort_origin
-        resolved = _apply_resolved_model_effort(
-            original,
-            spec.effort,
-            origin=origin,
-            copy_model=supplied_model and original is chat_model,
-        )
-        if branch.parse_model is not original:
-            # Serialized model inputs construct independent chat and parse models.
-            _apply_resolved_model_effort(branch.parse_model, spec.effort, origin=origin)
-        elif resolved is not original:
-            branch.parse_model = resolved
-        if resolved is not original:
-            branch.chat_model = resolved
-    from lionhub.providers.anthropic.claude_code import ClaudeCodeCLIEndpoint
-
-    # Bind the sandbox after model deserialization and any effort copy, so the
-    # endpoints the branch runs keep the policy in their clone and restore config.
-    models = [branch.chat_model]
-    if branch.parse_model is not branch.chat_model:
+    original = branch.chat_model
+    models = [original]
+    if branch.parse_model is not original:
+        # A serialized input can produce independent chat and parse models.
         models.append(branch.parse_model)
-    claude_endpoints = [
-        model.endpoint for model in models if isinstance(model.endpoint, ClaudeCodeCLIEndpoint)
-    ]
+    if spec._needs_model_effort(supplied_model=supplied_model):
+        for index, model in enumerate(models):
+            update = _resolved_model_effort_kwargs(model, spec.effort, origin=spec._effort_origin)
+            if not update:
+                continue
+            if index == 0 and supplied_model and model is chat_model:
+                model = models[0] = model.copy(share_session=True, share_executor=True)
+            _merge_effort_kwargs(model.endpoint.config.kwargs, update)
+        if models[0] is not original:
+            if len(models) == 1:
+                branch.parse_model = models[0]
+            branch.chat_model = models[0]
+
+    # Bind after deserialization and copying so clones and restores retain the policy.
+    # Refuse invalid settings here, before installing the agent's prompt, hooks or tools.
+    # An instance (including a subclass) already has its provider module loaded.
+    claude_endpoints = []
+    if sys.modules.get("lionhub.providers.anthropic.claude_code") is not None:
+        from lionhub.providers.anthropic.claude_code import ClaudeCodeCLIEndpoint
+
+        claude_endpoints = [
+            model.endpoint for model in models if isinstance(model.endpoint, ClaudeCodeCLIEndpoint)
+        ]
     if claude_endpoints:
         from .child_sandbox import resolve_child_sandbox
 

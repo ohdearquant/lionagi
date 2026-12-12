@@ -599,13 +599,13 @@ async def test_an_effort_already_in_the_supplied_model_is_not_applied_after_a_tr
     path = tmp_path / "agent.yaml"
     spec.to_yaml(path)
     applied = []
-    apply_effort = factory._apply_resolved_model_effort
+    merge = factory._merge_effort_kwargs
 
-    def counted(model, effort, **kwargs):
-        applied.append(effort)
-        return apply_effort(model, effort, **kwargs)
+    def counted(config, update):
+        applied.append(update["output_config"]["effort"])
+        merge(config, update)
 
-    monkeypatch.setattr(factory, "_apply_resolved_model_effort", counted)
+    monkeypatch.setattr(factory, "_merge_effort_kwargs", counted)
 
     async def build(loaded: AgentSpec):
         applied.clear()
