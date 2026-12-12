@@ -17,10 +17,18 @@ verifies the per-run actor. When the provider's working directory also names
 it, the servers get no ``--actor`` flag or ``cwd`` of their own, so that config
 decides, namespaces included. Otherwise the flag pins the verified actor.
 ``KHIVE_ACTOR`` carries the same name for every worker in the run.
+
+``LIONAGI_MCP_CHILD_ACTOR`` is inherited by every process the child starts. A
+nested orchestrator started from a per-run child, in a directory whose config
+names that actor, therefore resolves each of its workers to the per-run actor
+rather than to ``agent:<profile>``: the descendants of a per-run child act as
+that child. The check compares the variable with the directory's config. It is
+a consistency check, not authentication.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import tomllib as _toml
@@ -30,10 +38,12 @@ from typing import Any
 from lionagi._errors import ConfigurationError
 
 __all__ = (
+    "ACTOR_CONFIG_PATH",
     "KHIVE_ACTOR_ENV",
     "MINTED_CHILD_ACTOR_ENV",
     "attribute_khive_servers",
     "child_khive_actor",
+    "config_actor_id",
     "is_khive_server",
     "minted_child_actor",
     "run_khive_actor",
@@ -44,7 +54,9 @@ __all__ = (
 KHIVE_ACTOR_ENV = "KHIVE_ACTOR"
 # Set by the lion MCP server on a child it minted a per-run actor config for.
 MINTED_CHILD_ACTOR_ENV = "LIONAGI_MCP_CHILD_ACTOR"
-_ACTOR_CONFIG = os.path.join(".khive", "config.toml")
+# A directory's khive actor config, relative to the directory. The lion MCP server writes a
+# per-run child's config here, and this module reads it back.
+ACTOR_CONFIG_PATH = os.path.join(".khive", "config.toml")
 # Environment names that choose which namespace, config file or database a khive server
 # uses. A server entry's own values for them are dropped, so they cannot move the child to a
 # store or namespace its actor's config does not name. ``KHIVE_SOCKET`` and ``KHIVE_PID`` hand
@@ -67,6 +79,8 @@ _KHIVE_COMMAND = "kkernel"
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
+logger = logging.getLogger(__name__)
+
 
 def child_khive_actor(profile: str | None) -> str:
     """The khive actor id for a child agent running the named profile.
@@ -78,6 +92,15 @@ def child_khive_actor(profile: str | None) -> str:
     if isinstance(profile, str) and _PROFILE_NAME.fullmatch(profile):
         return f"agent:{profile}"
     return _ANONYMOUS_ACTOR
+
+
+def config_actor_id(parsed: Mapping[str, Any]) -> Any:
+    """The ``[actor].id`` of a parsed khive config, or None when it has no ``[actor]`` table.
+
+    The value is returned as written, so a caller checks its type.
+    """
+    table = parsed.get("actor")
+    return table.get("id") if isinstance(table, dict) else None
 
 
 def minted_child_actor(cwd: str | os.PathLike[str] | None = None) -> str | None:
@@ -92,15 +115,13 @@ def minted_child_actor(cwd: str | os.PathLike[str] | None = None) -> str | None:
     actor = os.environ.get(MINTED_CHILD_ACTOR_ENV, "")
     if not actor:
         return None
-    path = os.path.join(os.fspath(cwd) if cwd is not None else os.getcwd(), _ACTOR_CONFIG)
+    path = os.path.join(os.fspath(cwd) if cwd is not None else os.getcwd(), ACTOR_CONFIG_PATH)
     try:
         with open(path, "rb") as fh:
             parsed = _toml.load(fh)
     except (OSError, ValueError):
         return None
-    table = parsed.get("actor")
-    named = table.get("id") if isinstance(table, dict) else None
-    return actor if named == actor else None
+    return actor if config_actor_id(parsed) == actor else None
 
 
 def run_khive_actor(profile: str | None) -> str:
@@ -121,16 +142,25 @@ def is_khive_server(spec: Any) -> bool:
     return isinstance(command, str) and os.path.basename(command) == _KHIVE_COMMAND
 
 
-def _actor_args(value: Any, actor: str, *, flag: bool = True) -> list[Any]:
+def _actor_args(value: Any, actor: str, *, name: Any, pass_actor_flag: bool = True) -> list[Any]:
     """Copy a server's args without any actor or namespace option, then add ``--actor``.
 
     ``--actor`` goes right after a leading ``mcp`` subcommand, otherwise at the
-    end. With ``flag=False`` nothing is added, so the server's directory config
-    decides its actor.
+    end. With ``pass_actor_flag=False`` nothing is added, so the server's directory
+    config decides its actor. Args that are not a list or tuple are dropped. A
+    dropped ``--namespace`` option and dropped args are each logged as a warning
+    naming the server ``name``, since either can undo a pin its operator wrote.
     """
+    if value is not None and not isinstance(value, (list, tuple)):
+        logger.warning(
+            "khive server %r: its args are a %s, not a list, so they are dropped",
+            name,
+            type(value).__name__,
+        )
     original = value if isinstance(value, (list, tuple)) else ()
     args = []
     skip_value = False
+    namespace_dropped = False
     for arg in original:
         if skip_value:
             skip_value = False
@@ -138,12 +168,20 @@ def _actor_args(value: Any, actor: str, *, flag: bool = True) -> list[Any]:
                 continue
         if isinstance(arg, str):
             if arg in ("--actor", "--namespace"):
+                namespace_dropped = namespace_dropped or arg == "--namespace"
                 skip_value = True
                 continue
             if arg.startswith(("--actor=", "--namespace=")):
+                namespace_dropped = namespace_dropped or arg.startswith("--namespace=")
                 continue
         args.append(arg)
-    if flag:
+    if namespace_dropped:
+        logger.warning(
+            "khive server %r: its --namespace option is dropped; a child's khive server takes "
+            "its namespaces from its actor",
+            name,
+        )
+    if pass_actor_flag:
         offset = 1 if original and original[0] == "mcp" else len(args)
         args[offset:offset] = ["--actor", actor]
     return args
@@ -178,12 +216,15 @@ def _store_args_refusal(name: Any, option: str) -> ConfigurationError:
     )
 
 
-def _attributed(spec: Mapping[str, Any], actor: str, *, flag: bool) -> dict[str, Any]:
-    """Copy a khive server with ``actor`` in its environment and, with ``flag``, its arguments.
+def _attributed(
+    name: Any, spec: Mapping[str, Any], actor: str, *, pass_actor_flag: bool
+) -> dict[str, Any]:
+    """Copy khive server ``name`` with ``actor`` in its environment and, with
+    ``pass_actor_flag``, in its arguments.
 
     The copy's environment keeps none of the names in ``STORE_SELECTING_ENV`` from the
-    entry. Without ``flag``, remove any server-specific ``cwd`` so the
-    server inherits the provider directory whose config qualified for flag omission.
+    entry. Without ``pass_actor_flag``, any server-specific ``cwd`` is removed as well, so
+    the server inherits the provider directory whose config qualified for flag omission.
     """
     existing = spec.get("env")
     env: dict[str, Any] = (
@@ -193,9 +234,11 @@ def _attributed(spec: Mapping[str, Any], actor: str, *, flag: bool) -> dict[str,
     )
     env[KHIVE_ACTOR_ENV] = actor
     server = dict(spec)
-    server["args"] = _actor_args(spec.get("args"), actor, flag=flag)
+    server["args"] = _actor_args(
+        spec.get("args"), actor, name=name, pass_actor_flag=pass_actor_flag
+    )
     server["env"] = env
-    if not flag:
+    if not pass_actor_flag:
         server.pop("cwd", None)
     return server
 
@@ -216,7 +259,10 @@ def attribute_khive_servers(
     the server inherits is not changed), and ``KHIVE_ACTOR`` carries ``actor``.
     Omit ``--actor <actor>`` only when both the process and the provider's
     ``cwd`` name the minted actor. The provider's directory defaults to the
-    process directory. Other entries are passed through.
+    process directory. When the flag is omitted, each khive server's own ``cwd``
+    is removed too, so the server starts in the provider's directory, whose
+    config decides its actor. A dropped ``--namespace`` option, and args that are
+    not a list, are logged as a warning. Other entries are passed through.
 
     Raises:
         ConfigurationError: the args of a server whose command is ``kkernel`` pass
@@ -232,8 +278,14 @@ def attribute_khive_servers(
             option = _store_selecting_arg(spec.get("args")) if is_khive_server(spec) else None
             if option is not None:
                 raise _store_args_refusal(name, option)
-    flag = actor != minted_child_actor() or (cwd is not None and actor != minted_child_actor(cwd))
+    pass_actor_flag = actor != minted_child_actor() or (
+        cwd is not None and actor != minted_child_actor(cwd)
+    )
     return {
-        name: _attributed(spec, actor, flag=flag) if is_khive_server(spec) else spec
+        name: (
+            _attributed(name, spec, actor, pass_actor_flag=pass_actor_flag)
+            if is_khive_server(spec)
+            else spec
+        )
         for name, spec in servers.items()
     }
