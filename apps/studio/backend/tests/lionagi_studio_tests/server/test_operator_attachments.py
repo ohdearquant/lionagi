@@ -206,6 +206,40 @@ async def test_staged_bytes_count_against_the_storage_limit(attachments, monkeyp
     assert attachment_storage._STAGING == {}
 
 
+async def test_an_upload_registered_while_another_stages_counts_against_it(
+    attachments, monkeypatch
+):
+    first, second = [(await attachments.store.create_conversation())["id"] for _ in range(2)]
+    # Both bodies fit while both are staging, but not once both are stored.
+    limit = 2 * len(_PIXEL) - 1
+    assert 11 + len(_PIXEL) <= limit
+    monkeypatch.setenv("LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_ROOT_BYTES", str(limit))
+    started, resume = asyncio.Event(), asyncio.Event()
+    drained = False
+
+    async def held():
+        nonlocal drained
+        yield _PIXEL[:11]
+        started.set()
+        await resume.wait()
+        yield _PIXEL[11:]
+        drained = True
+
+    older = asyncio.create_task(attachments.upload(first, held()))
+    await started.wait()
+    newer = await attachments.upload(second, _png())
+    assert (attachments.root / second / newer.id).read_bytes() == _PIXEL
+    resume.set()
+    # The older upload now counts the newer one's stored bytes, so it is refused while its
+    # body streams instead of staging all of it and failing only when it registers.
+    with pytest.raises(OperatorValidationError) as failure:
+        await older
+    assert failure.value.details == {"reason": "attachment_storage_full"}
+    assert not drained
+    assert list((attachments.root / first).iterdir()) == []
+    assert attachment_storage._STAGING == {}
+
+
 async def test_deleted_conversation_size_and_file_links_are_all_hidden(attachments, tmp_path):
     conversation = (await attachments.store.create_conversation())["id"]
     attachment = await attachments.upload(conversation, _png())
