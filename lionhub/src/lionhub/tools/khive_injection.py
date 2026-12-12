@@ -47,8 +47,23 @@ _VALID_CADENCE = ("first_turn", "every_turn")
 # into trusted context.
 _UNTRUSTED_CLOSE_RE = re.compile(r"</untrusted-context", re.IGNORECASE)
 _ERROR_PATH_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z]:\\|/)[^\s,;]+")
-_ERROR_ASSIGNMENT_RE = re.compile(r"(?<![\w.-])([\w.-]+)\s*[:=]\s*")
-_ERROR_VALUE_RE = re.compile(r"[^,;\s]+")
+_ERROR_ASSIGNMENT_RE = re.compile(r"""(?<![\w.-])["']?([\w.-]+)["']?\s*[:=]\s*""")
+_ERROR_SCHEME_RE = re.compile(r"[A-Za-z][\w.+-]*\s+(?=[^,;\s])")
+_ERROR_AUTH_SCHEMES = frozenset(
+    {"basic", "bearer", "token", "digest", "negotiate", "hmac", "apikey"}
+)
+# Quoted values may contain separators, backslash escapes and doubled quotes.
+_ERROR_VALUE_RE = re.compile(
+    r'"(?:\\.|""|[^"\\])*(?:"|\\?$)|'
+    r"'(?:\\.|''|[^'\\])*(?:'|\\?$)|"
+    r"[^,;\s]+"
+)
+# Authorization can carry a list of name=value parameters, each with its own quoting.
+_ERROR_AUTH_PARAM = r"[!#$%&'*+.^_`|~\w-]+\s*=\s*"
+_ERROR_AUTH_VALUE_RE = re.compile(
+    rf"(?:{_ERROR_AUTH_PARAM})?(?:{_ERROR_VALUE_RE.pattern})"
+    rf"(?:\s*,\s*{_ERROR_AUTH_PARAM}(?:{_ERROR_VALUE_RE.pattern}))*"
+)
 _ERROR_BEARER_RE = re.compile(r"(?i)\bBearer\s+\S+")
 _MAX_ERROR_SUMMARY_CHARS = 200
 # A khive request carries at most 100 ops. The graph read checks each candidate note with two
@@ -320,7 +335,6 @@ def _first_op_error(khive_response: Any) -> str:
 
 def _safe_error_summary(value: Any) -> str:
     text = " ".join(str(value).split())
-    text = _ERROR_BEARER_RE.sub("Bearer [redacted]", text)
     # Match names independently so an ordinary prefix like "error: " cannot
     # consume the sensitive assignment that follows it.
     parts = []
@@ -328,10 +342,19 @@ def _safe_error_summary(value: Any) -> str:
     for match in _ERROR_ASSIGNMENT_RE.finditer(text):
         if match.start() < start or not is_secret_field_name(match[1]):
             continue
-        if value_match := _ERROR_VALUE_RE.match(text, match.end()):
+        pos = match.end()
+        authorization = match[1].lower().endswith("authorization")
+        if (scheme := _ERROR_SCHEME_RE.match(text, pos)) and (
+            authorization or scheme[0].strip().lower() in _ERROR_AUTH_SCHEMES
+        ):
+            pos = scheme.end()
+            authorization = True
+        pattern = _ERROR_AUTH_VALUE_RE if authorization else _ERROR_VALUE_RE
+        if value_match := pattern.match(text, pos):
             parts.extend((text[start : match.start()], f"{match[1]}=[redacted]"))
             start = value_match.end()
     text = "".join((*parts, text[start:]))
+    text = _ERROR_BEARER_RE.sub("Bearer [redacted]", text)
     text = _ERROR_PATH_RE.sub("[path]", text)
     if len(text) > _MAX_ERROR_SUMMARY_CHARS:
         text = f"{text[: _MAX_ERROR_SUMMARY_CHARS - 3].rstrip()}..."

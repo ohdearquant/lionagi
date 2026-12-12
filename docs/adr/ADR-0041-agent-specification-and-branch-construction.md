@@ -6,10 +6,88 @@
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted
+  and Amendment 18 (2026-12-12) Proposed
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 18 (2026-12-12) — Environment grants for individual stdio MCP servers
+
+**Proposed.** This updates the stdio exception in Amendment 17 and the environment rule in
+ADR-0011 D4. Both the connection pool and Studio's connection check start stdio servers.
+Both must exclude the same inherited third-party credentials by default.
+
+A stdio server started by `MCPConnectionPool` may specify `pass_env`, a list of exact
+parent environment variable names. Omission means an empty list. Each element must be a
+string matching `[A-Za-z_][A-Za-z0-9_]*` in full. Reject a malformed list, pattern,
+assignment or value map before launch. Report the field and index of an invalid entry
+without quoting it. Repeated names count once. The field belongs to the server definition.
+It gives no permission to run a command, grant another server access or change a URL
+transport.
+
+Studio's separate check starts a temporary client without the pool. Its existing server
+registry, HTTP request fields, response masking and client remain unchanged. The check
+passes an empty grant list, including for stored configurations with an unrecognized key.
+An explicit `env` mapping remains available to that server.
+
+For each new stdio launch, apply these steps in order, once before any handshake retries.
+
+1. Both launchers use the same inherited-environment function. Take one copy of the parent
+   environment without the state-store settings using `env_without_state_db_url()`. From
+   the inherited environment remove every name whose uppercase spelling equals a name in
+   `lionagi.ln._env._THIRD_PARTY_TOKEN_NAMES`. This is the shared catalog of Amendment 17.
+   A longer name that contains a catalog name survives this step. The catalog check also
+   applies when pattern filtering is off.
+2. In that same function restore only names in the launcher's grant list from the copy
+   without state-store settings. Match the spelling exactly as it appears in that copy.
+   For each absent name, continue silently and emit one debug line naming the variable,
+   without a value. This includes names excluded from the copy. Each launcher then applies
+   the server's existing `env` mapping, so an explicit value wins. Only a pooled server's
+   `pass_env` can restore a catalog value from the parent. An explicit `env` entry
+   supplies its own value.
+3. The pool applies its existing `MCPSecurityConfig` pattern filter to the combined
+   environment. Neither grant overrides this final check. With the default patterns all
+   catalog names survive this step, including `GH_TOKEN` supplied by either grant. A
+   custom pattern matching the name removes it in both cases. A server declaration cannot
+   override a stricter policy set by the caller. Turning off `filter_sensitive_env` skips
+   only this step. `MCPSecurityConfig.trusted()` admits transports and keeps the default
+   patterns. It restores no catalog name. Studio's check has no such filter and keeps the
+   result of step 2. The check still masks explicit `env` values in its failure reports.
+
+Keep the pool's existing quiet defaults and transport checks. `pass_env` participates in
+the existing transport fingerprint like `args`. The parent values never enter the server
+configuration, cache key, proxy description or diagnostics through this field. A change in
+the parent's environment takes effect on the next launch. An already running server keeps
+the environment it started with. A coding tool's `command_env_allowlist` grants nothing
+here.
+
+Check the following cases with synthetic values at the pooled stdio boundary. The parent
+sets `GH_TOKEN` and `HF_TOKEN`. The policy admits the command. Each row names a single
+server.
+
+| Server configuration | Pattern policy | Expected result |
+|---|---|---|
+| No grant | Default, including `trusted()` | Neither name |
+| No grant | Disabled | Neither name |
+| `env` sets `GH_TOKEN` | Default | Only the configured value |
+| `pass_env` lists `GH_TOKEN` | Default | Only the parent's `GH_TOKEN` |
+| `env` sets `GH_TOKEN` | Custom `TOKEN` | Neither name |
+| `pass_env` lists `GH_TOKEN` | Custom `TOKEN` | Neither name |
+| Both grants name `GH_TOKEN` | Default | Only the configured value |
+| A second server with no grant | Default | Neither name |
+
+On the Studio path verify that both names are absent by default, even if an unrecognized
+`pass_env` is present. An `env` entry setting `GH_TOKEN` supplies only that configured
+value. Check the live validation and stored-server paths. Keep the one-shot connection,
+timeout, existing masking of error details and HTTP transport.
+
+On both paths also start a child that reports presence only. Cover all catalog names and
+lowercase spellings, case-distinct keys, a containing name, state-store settings, an
+ordinary pattern match under each path's existing policy and an explicit server setting.
+In the pool check malformed grants, repeated absent names, reconnects and a change of
+grant under the same server name. Verify the single debug line and absence of values. Keep
+the command permission checks and URL transports unchanged.
 
 ## Amendment 17 (2026-12-10): coding commands do not inherit well-known third-party tokens
 
