@@ -103,6 +103,7 @@ _PRELOAD_MODULES = (
     "lionhub.providers.model_spec",
     "lionagi.service.token_calculator",
     "lionagi.session.prompts",
+    "lionhub.state._dispatch_reads",
     "lionhub.state.cli_workers",
     "lionhub.state.compat",
     "lionhub.state.completion_evidence",
