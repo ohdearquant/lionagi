@@ -696,9 +696,15 @@ in descending order of size. The units are `h` (hours), `m` (minutes),
 value with no spaces, signs or fractions. Keep the original duration string.
 This projection accepts a subset of possible provider values.
 
-Authorization, cookie and key headers are forbidden in every provider list. Never retain
-request headers, raw header collections, bodies, URLs, exception text or request fields in
-these observations. Project response fields before error translation or body parsing.
+Project response fields before error translation or body parsing. Never copy any field
+from request headers, or from response headers outside the table, including authorization,
+cookie, set-cookie and key headers. Exclude raw header collections, bodies, URLs, exception
+text and request fields from these observations.
+
+The projection checks field names and value syntax. It cannot establish where the server
+obtained a value. A server or proxy could echo a credential in a syntactically valid
+request ID. Such a value would survive the projection. Treat the observations as sensitive
+when storing or sharing records.
 
 **Ownership.** The event owns one private observation for the invocation. Bind it to the
 actual call and endpoint, independently of whether a CLI usage collector exists. Scope stream
@@ -719,10 +725,12 @@ call and concurrent calls on one endpoint. Cover native and explicit retry, rout
 ordinary Messages, a cache hit and miss, a refusal and cancellation during sleep. Set a test
 clock so the requested wait, actual sleep and total gap between sends all differ. Verify only
 the measured sleep appears. Check the exact surviving rows and dropped counts at 32, 33 and
-65 sends. Feed authorization, cookie, set-cookie and key headers with distinctive values on
-each provider. Assert that neither their names nor their values reach the serialized
-observation. Include unknown names, wrong providers, duplicate case variants, oversized and
-malformed values. For OpenAI resets retain `1s`, `6m0s`, `250ms` and `1h2m3s4ms`.
+65 sends. On each provider put unique markers only in the excluded authorization, cookie,
+set-cookie and key headers. Verify that the serialized observation contains none of those
+names or markers. Separately use the same synthetic marker in an excluded header and a valid
+request ID. Only the allowed ID field survives. Include unknown names, wrong providers,
+duplicate case variants, oversized and malformed values.
+For OpenAI resets retain `1s`, `6m0s`, `250ms` and `1h2m3s4ms`.
 Drop `1`, `1.5s`, `-1s`, `1S`, `1 s`, `1s2s`, `1s1m` and `1s!` in full.
 Read a legacy record and round-trip a new one. Compare response, exception,
 retry count, usage, cache, cost and event count with observation disabled.
