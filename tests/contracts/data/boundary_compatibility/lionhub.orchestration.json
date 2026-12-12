@@ -16,7 +16,9 @@
     "lionhub/src/lionhub/orchestration/schedule/parsing.py": [
       "os.environ.get:\"LIONAGI_STUDIO_HOST\"",
       "os.environ.get:\"LIONAGI_STUDIO_PORT\"",
-      "os.environ.get:\"LIONAGI_STUDIO_URL\""
+      "os.environ.get:\"LIONAGI_STUDIO_URL\"",
+      "os.environ.get:KHIVE_ACTOR_ENV",
+      "os.environ.get:_MCP_MACHINE_CHILD_ENV"
     ],
     "lionhub/src/lionhub/orchestration/schedule/timing.py": [
       "os.environ.get:\"TZ\"",

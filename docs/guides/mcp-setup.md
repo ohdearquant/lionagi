@@ -89,6 +89,11 @@ starts. The server sets it per run, overwriting whatever the client environment
 held, so a value you export here is not inherited by spawned runs — it is
 replaced. Leave it alone.
 
+`LIONAGI_MCP_MACHINE_CHILD` is written the same way: the server sets it to `1` in
+each machine-verb child (the `li ... --machine` command behind a verb such as
+`schedule.disable`), and `li schedule enable` and `disable` then record `mcp` as
+the change's origin.
+
 Two further points about environment:
 
 - **Provider credentials are not read by the server.** The runs it spawns

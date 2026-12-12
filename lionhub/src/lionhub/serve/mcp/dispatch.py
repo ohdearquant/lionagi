@@ -1553,7 +1553,9 @@ def _run_machine(verb: Verb, schema: dict[str, Any], args: dict[str, Any]) -> di
 
     Spawned rather than called in-process: an in-process route would carry its
     own parser defaults/settings/project resolution and drift from the CLI
-    without either one being wrong enough to notice.
+    without either one being wrong enough to notice. The child gets this
+    server's environment plus ``LIONAGI_MCP_MACHINE_CHILD=1``, so a command that
+    records where it was called from can say MCP rather than the command line.
     """
     assert verb.cli_path is not None
     argv = [*config.li_command(), *verb.cli_path.split(), "--machine", *render_argv(schema, args)]
@@ -1563,6 +1565,7 @@ def _run_machine(verb: Verb, schema: dict[str, Any], args: dict[str, Any]) -> di
             capture_output=True,
             timeout=MACHINE_TIMEOUT_SECONDS,
             check=False,
+            env={**os.environ, config.MACHINE_CHILD_ENV_VAR: "1"},
         )
     except subprocess.TimeoutExpired as exc:
         raise OpError(
