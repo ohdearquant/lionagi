@@ -173,6 +173,14 @@ class AgentSpec(HooksMixin):
             self._effort_in_supplied_model = effort_in_model
         self._origin_values = (self.model, self.effort)
 
+    def _needs_model_effort(self, *, supplied_model: bool) -> bool:
+        """A factory-built model already took its effort during construction."""
+        if not self.effort:
+            return False
+        if supplied_model:
+            return not self._effort_in_supplied_model
+        return not self.model
+
     def __setattr__(self, name: str, value: Any) -> None:
         reassigned = name in ("model", "effort") and name in vars(self)
         super().__setattr__(name, value)

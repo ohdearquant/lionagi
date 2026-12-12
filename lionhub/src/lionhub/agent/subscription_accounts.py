@@ -140,7 +140,8 @@ def validate_account_name(name: object, *, where: str = "account") -> str:
         )
         raise SubscriptionAccountError(
             f"{where}: {shown} is not an account name (lowercase letters, digits, '_' and '-', "
-            "starting with a letter or digit)."
+            "starting with a letter or digit).",
+            details={"reason": "invalid_name"},
         )
     return name
 
@@ -379,7 +380,8 @@ def resolve_account(
     if has_file and name in table and not cap_only:
         raise SubscriptionAccountError(
             f"account {name!r} is defined twice for claude_code: {str(token_file)!r} and "
-            f"[claude_code.{name}] in {str(directory / ACCOUNTS_FILE)!r}."
+            f"[claude_code.{name}] in {str(directory / ACCOUNTS_FILE)!r}.",
+            details={"reason": "duplicate"},
         )
     if has_file:
         cap = (
@@ -394,7 +396,8 @@ def resolve_account(
         f"account {name!r} has no {kind} entry in {str(directory)!r}"
         + (f" (no file claude-{name}, " if kind == "claude_code" else " (")
         + f"no [{kind}.{name}] in {ACCOUNTS_FILE}). The spawn does not fall back to another "
-        "account or to this machine's own login."
+        "account or to this machine's own login.",
+        details={"reason": "missing"},
     )
 
 

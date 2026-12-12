@@ -12,6 +12,7 @@ import importlib
 import importlib.util
 import inspect
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -213,6 +214,42 @@ async def test_create_agent_leaves_a_caller_supplied_model_that_is_not_claude_co
         sandbox_profile="builder",
     )
     assert "child_sandbox" not in branch.chat_model.endpoint.config.kwargs
+
+
+@pytest.mark.asyncio
+async def test_an_api_agent_can_be_built_without_loading_the_claude_cli(monkeypatch):
+    from lionagi import iModel
+
+    model = iModel(provider="openai", model="gpt-4.1-mini", api_key="test-key")
+    monkeypatch.setitem(sys.modules, "lionhub.providers.anthropic.claude_code", None)
+    branch = await create_agent(
+        AgentSpec.compose("implementer"), load_settings=False, chat_model=model
+    )
+    assert branch.chat_model is model
+
+
+@pytest.mark.asyncio
+async def test_invalid_policy_refuses_before_installing_the_agent_prompt(monkeypatch):
+    from lionagi import iModel
+
+    def refuse(profile):
+        assert profile == "builder"
+        raise ConfigurationError("invalid test policy")
+
+    def unexpected(self):
+        pytest.fail("built a prompt before checking the policy")
+
+    model = iModel(provider="claude_code", model="sonnet", effort="low")
+    monkeypatch.setattr(child_sandbox, "resolve_child_sandbox", refuse)
+    monkeypatch.setattr(AgentSpec, "build_system_message", unexpected)
+    with pytest.raises(ConfigurationError, match="invalid test policy"):
+        await create_agent(
+            AgentSpec.compose("implementer", effort="high"),
+            load_settings=False,
+            chat_model=model,
+            sandbox_profile="builder",
+        )
+    assert model.endpoint.config.kwargs["effort"] == "low"
 
 
 # --------------------------------------------------------------------------- the call sites

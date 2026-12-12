@@ -128,12 +128,13 @@ If neither can be confirmed, the request fails before the provider process start
 - an `action_head` that is not exactly 40 lowercase hex characters. Branch names, tags and
   short hashes are refused;
 - an `action_repo` the host does not serve;
-- an `action_account` that is not a valid account name, or that has no entry for the profile's
-  provider in the host's accounts directory (see `docs/internals/subscription-accounts.md`). The
-  refusal names no path on the host. The credential is read only by the leg, so an entry whose
-  token cannot be read fails the leg rather than the launch. A launch that names no account runs
-  on the account its role names, if any. Any caller holding the bearer may name any account in
-  the host's accounts directory, including one no profile names.
+- an invalid `action_account` name, a missing entry for the profile's provider, a duplicate
+  definition or an invalid or unreadable registry. The refusal distinguishes these cases
+  without disclosing host paths. For a file-backed account the host checks the entry at
+  launch and the leg reads the token when it runs. An unreadable token fails the leg.
+  A launch that names no account runs on the account its role names, if any. Any caller
+  holding the bearer may name any account in the host's accounts directory, including one
+  no profile names.
 - an `action_inputs` that is not a list of at most 64 entries of the form
   `{"path": ..., "sha256": ...}`, or that names a digest the host does not hold, or inputs that
   together hold more than 256 MiB. Each `path` is relative, its parts separated by `/`. Each part
@@ -221,6 +222,18 @@ read and cancel, nothing more. A caller without it gets 401 from every route exc
   other locations listed under `child_sandbox` in the CLI reference) apply to every leg; a repository's settings cannot relax them, and no profile exemption
   is accepted.
 
+### Before the first named launch
+
+The file rules cover the configured locations. If you set `LIONAGI_HOME` or
+`LIONAGI_LOGINS_DIR`, check for old credentials in `~/.lionagi/.env` and
+`~/.lionagi/logins`. Remove unused copies from any former location before the
+first named launch. Moving the active location can leave those copies outside the
+default read restrictions.
+
+A keychain item is outside file-based read restrictions. A child may still have
+access to the item. See the [keychain limit](../internals/subscription-accounts.md)
+when choosing how to store a login.
+
 ## What a leg host does not run
 
 A leg-host daemon starts neither the scheduler engine nor the transcript mirror. The account's
@@ -275,6 +288,10 @@ when it exits, fails or is cancelled.
   like an upload. An output that could not be kept never changes the leg's status.
 
 ## Where a remote run is recorded
+
+On the leg host, the launch invocation records `repo` and `head` in `node_metadata`.
+When the caller names an account, `account` holds only the requested label. The host
+omits that key when no account was requested, even if the profile selects one.
 
 `li remote run` records each run it starts on the caller's machine twice: a local run, listed by
 `li runs`, whose `run.json` has kind `remote` and names the remote, repository, head, account,
