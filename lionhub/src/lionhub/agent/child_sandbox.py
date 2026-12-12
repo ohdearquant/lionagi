@@ -455,9 +455,11 @@ def _link_hops(path: str) -> list[str]:
     directory component of the path or of a hop is followed but not named: each name becomes a
     denial of the path and of everything under it, so naming a linked directory would deny its
     whole tree, which can hold the child's own working directory, and might still not cover the
-    link itself, an entry of its parent directory. Outside the working directory a child cannot
-    replace such a link or write through it, because the file-tool scope hook and the sandbox's
-    write limit both refuse it; inside the working directory that has not been measured.
+    link itself, an entry of its parent directory. Where the child may not write the link's
+    directory (outside its working directory, the writable caches and any added write
+    directory), it cannot replace such a link or write through it, because the file-tool scope
+    hook and the sandbox's write limit both refuse it; in a directory the child may write, that
+    has not been measured.
     Resolution is not strict, so a link whose target is missing still names that target.
     """
     hops: list[str] = []
