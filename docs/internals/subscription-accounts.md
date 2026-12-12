@@ -55,7 +55,14 @@ A sandboxed Claude Code child, an API-model leg's write set (`api_tools: write`)
 | Agent profile frontmatter | `codex_home: /abs/path` | Used when no flag is given. A Codex home named directly, with no entry in the directory. |
 | Agent profile frontmatter | `account_fallback: [name, ...]` | With `account`: the accounts a new run moves to when `account` refuses its first turn for quota (below). Not read when the flag is given. |
 
-The profile keys also apply to a flow or fan-out orchestrator started with that profile, to the workers it clones from itself, and to each worker spawned with a profile that sets them. A bare worker has no profile, so it gets no account.
+The orchestrator takes the account or Codex home of its own profile. A cloned
+worker keeps that selection. An independently built worker takes its selection
+only from its own profile.
+
+- A model override such as `--workers` keeps the worker's profile, including its
+  account or home. That selection must work with the chosen provider.
+- With no worker profile, a model override gets no account or home from the
+  orchestrator. A bare worker also has no profile.
 
 **(design choice)** The profile keys are honoured only in a profile under `~/.lionagi/agents`. A profile found in a project's own `.lionagi/agents`, which is searched first, or in a plugin, comes with that checkout or plugin, so one that sets `account` or `codex_home` is refused, naming the file and the key, and the leg does not start. It is refused rather than read without the key: read without it, the leg would run on the machine's own login, which hides the attempt and is the wrong account anyway. For the same reason, a project profile without either key is refused when it hides a global profile of the same name that sets one: found first, it would move the role off the operator's account. It is refused too when the global profile of that name is a symlink whose target cannot be read, or cannot itself be read or loaded, because whether it names an account cannot be checked. The profile list (`li agent --list-profiles` and the MCP roster) leaves a refused profile out and lists every other role; the refused profile is named with the reason in a warning on stderr, and the MCP roster also returns it in a `refused` list.
 
@@ -134,7 +141,13 @@ A resume runs on the account the branch last ran on.
 
 - **Codex. (design choice)** A codex session lives under the home it ran in, so a resume runs in that home. A resume may name another account only if that account's home is the same one; naming an account on another home is refused, and so is resuming on an account that has been pointed at another home since the branch ran on it. A branch that ran on no named account and no home is not moved onto one.
 - **Claude Code.** A resume may name a different account, because the transcript is kept on this machine, not under the login, so a session can move off an account that has run out.
-- **Either provider.** The saved branch keeps the account it started on and appends each account it moves to, so a later resume without `--account` stays on the latest. The run's `run.json` lists them in order as `account_history`, with `null` for this machine's own login. The run prints one warning line saying the account changed.
+- **Either provider.** The saved branch keeps its starting selection and appends
+  each new account name. A later resume without `--account` stays on the latest
+  selection. The run's `account_history` in `run.json` lists the names in order.
+  A `null` entry means there was no named account. It can denote the machine's
+  login or a Codex home set directly. Naming that same home on resume records
+  the new name and reports that the home stayed the same. Other moves report
+  the change of account.
 - A resume that names an account for a model that takes none, such as the Gemini CLI, is refused.
 
 ## Refusals
