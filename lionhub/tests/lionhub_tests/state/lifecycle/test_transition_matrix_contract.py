@@ -200,6 +200,57 @@ _TABLES = {
 }
 
 
+_EXPECTED_INITIAL = {
+    "session": {"running"},
+    "invocation": {"running"},
+    "show": {"active", "imported"},
+    "play": {"pending"},
+    "team": {"active"},
+    "schedule_run": {"queued", "running", "failed", "skipped"},
+    "dispatch": {"pending"},
+}
+
+_EXPECTED_PATCH_FIELDS: dict[str, set[str]] = {
+    "session": {
+        "ended_at",
+        "ended_at_is_approximate",
+        "input_tokens",
+        "output_tokens",
+        "total_cost_usd",
+        "num_turns",
+        "duration_ms",
+        "current_phase",
+        "node_metadata",
+        "cli_worker_generation",
+    },
+    "invocation": {"ended_at"},
+    "show": {"status_source"},
+    "play": {"ended_at", "exit_code", "merge_sha", "merged_at", "gate_passed", "gate_feedback"},
+    "team": set(),
+    "schedule_run": {
+        "ended_at",
+        "exit_code",
+        "error_detail",
+        "invocation_id",
+        "queued_at",
+        "leased_by",
+        "lease_expires_at",
+        "lease_attempts",
+    },
+    "dispatch": {"attempt", "next_attempt_at", "last_error"},
+}
+
+_EXPECTED_PREFIXES = {
+    "session": {"run", "session"},
+    "invocation": {"run"},
+    "show": {"show"},
+    "play": {"play"},
+    "team": {"team"},
+    "schedule_run": {"run", "schedule"},
+    "dispatch": {"dispatch"},
+}
+
+
 def _actual_edges(entity_type: str) -> tuple[_ExpectedEdge, ...]:
     policy = DEFAULT_REGISTRY.get(entity_type)
     return tuple(
@@ -364,9 +415,40 @@ def _command(
 def test_policy_declares_the_exact_independent_edge_golden(entity_type: str) -> None:
     policy = DEFAULT_REGISTRY.get(entity_type)
 
+    assert policy.entity_type == entity_type
+    assert policy.table == _TABLES[entity_type]
+    assert policy.initial_statuses == _EXPECTED_INITIAL[entity_type]
+    assert policy.same_status == "append"
+    assert policy.patch_fields == _EXPECTED_PATCH_FIELDS[entity_type]
+    assert policy.reason_prefixes == _EXPECTED_PREFIXES[entity_type]
+    assert policy.reason_columns is (entity_type != "dispatch")
+    assert tuple(policy.edges) == tuple(
+        dict.fromkeys(e.source for e in _EXPECTED_EDGES[entity_type])
+    )
     assert policy.statuses == _EXPECTED_STATUSES[entity_type]
     assert policy.terminal_statuses == _EXPECTED_TERMINAL[entity_type]
     assert _actual_edges(entity_type) == _EXPECTED_EDGES[entity_type]
+
+
+def test_schedule_definition_policy_declares_its_own_matrix() -> None:
+    # Schedule definitions use their own adapter, outside the service cases below.
+    policy = DEFAULT_REGISTRY.get("schedule")
+    assert policy.entity_type == "schedule"
+    assert policy.table == "schedules"
+    assert policy.statuses == {"enabled", "disabled", "deleted"}
+    assert policy.initial_statuses == {"enabled", "disabled"}
+    assert policy.terminal_statuses == {"deleted"}
+    assert policy.same_status == "noop"
+    assert policy.patch_fields == frozenset()
+    assert policy.reason_prefixes == {"schedule_definition"}
+    assert policy.reason_columns is False
+    assert tuple(policy.edges) == ("enabled", "disabled")
+    assert _actual_edges("schedule") == (
+        _edge("enabled", "disabled"),
+        _edge("enabled", "deleted"),
+        _edge("disabled", "enabled"),
+        _edge("disabled", "deleted"),
+    )
 
 
 _ALL_ALLOWED_EDGES = tuple(

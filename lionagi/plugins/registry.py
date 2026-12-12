@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import threading
 import types
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -655,26 +656,41 @@ class PluginRegistry:
             msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {exc}"
             raise PluginActivationError(plugin_name, target, msg) from exc
 
-        cache_key = (plugin_name, target, source_hash)
-        if cache_key in cls._activation_errors:
-            raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
-        if cache_key in cls._activation_cache:
-            return cls._activation_cache[cache_key]
+        # Only provider targets are modules. Direct activation and revalidation
+        # must give their decorators the same lifetime as a registry lookup.
+        if attr is None:
+            from lionagi.service.connections.registry import EndpointRegistry
 
-        try:
-            module = _exec_bundle_module(
-                source_bytes,
-                file_path=fresh.bundle_dir / module_path,
-                module_key=f"_lionagi_plugin_{plugin_name}__{module_path.replace('/', '_')}",
-            )
-            result: Any = getattr(module, attr) if attr else module
-        except Exception as exc:  # noqa: BLE001 — re-wrapped with plugin/manifest context, not a bare traceback
-            detail = str(exc)
-            msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {detail}"
-            # Retain the diagnostic without keeping the plugin exception's traceback and locals.
-            failure = (msg, (type(exc), detail))
-            cls._activation_errors[cache_key] = failure
-            raise PluginActivationError(plugin_name, target, *failure) from exc
+            registry = EndpointRegistry
+        else:
+            registry = None
 
-        cls._activation_cache[cache_key] = result
-        return result
+        with registry._lock if registry else nullcontext():
+            cache_key = (plugin_name, target, source_hash)
+            if cache_key in cls._activation_errors:
+                raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
+            if cache_key in cls._activation_cache:
+                return cls._activation_cache[cache_key]
+
+            try:
+                with (
+                    registry._registering_provider(plugin_name, target)
+                    if registry
+                    else nullcontext()
+                ):
+                    module = _exec_bundle_module(
+                        source_bytes,
+                        file_path=fresh.bundle_dir / module_path,
+                        module_key=f"_lionagi_plugin_{plugin_name}__{module_path.replace('/', '_')}",
+                    )
+                    result: Any = getattr(module, attr) if attr else module
+            except Exception as exc:  # noqa: BLE001 — re-wrapped with plugin/manifest context, not a bare traceback
+                detail = str(exc)
+                msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {detail}"
+                # Retain the diagnostic without keeping the plugin exception's traceback and locals.
+                failure = (msg, (type(exc), detail))
+                cls._activation_errors[cache_key] = failure
+                raise PluginActivationError(plugin_name, target, *failure) from exc
+
+            cls._activation_cache[cache_key] = result
+            return result
