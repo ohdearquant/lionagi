@@ -33,6 +33,7 @@ import yaml
 from lionagi._paths import find_lionagi_dirs
 from lionhub.orchestration.scheduler.settings import _env_flag
 from lionhub.serve.daemon import leg_files
+from lionhub.serve.daemon.credential import daemon_token
 
 __all__ = (
     "LEG_HOST_ENV",
@@ -355,8 +356,11 @@ def _codex_mcp_refusals() -> list[str]:
 def startup_refusals(*, host: str) -> list[str]:
     """Why this daemon must not start in leg-host mode; empty when it may."""
     reasons = []
-    if not os.environ.get(_TOKEN_ENV):
-        reasons.append(f"{_TOKEN_ENV} is not set: a leg host never serves without its bearer")
+    if not daemon_token():
+        reasons.append(
+            f"no bearer is configured ({_TOKEN_ENV}, or its _FD or _FILE form): a leg host "
+            "never serves without its bearer"
+        )
     if not _is_loopback_or_tailnet(host):
         reasons.append(
             f"the bind address {host!r} is neither loopback nor a tailnet address: a leg host "

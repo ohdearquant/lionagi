@@ -118,11 +118,12 @@ async def test_all_engine_command_sinks_use_current_names_and_exact_grants(
     run.workspace = str(tmp_path)
     run.observe(coding.CodingChainEvent, lambda event, context: run.collect(event))
     if state == "worker-selected":
-        run._worker_command_env_names = frozenset({"GH_TOKEN", "OWNED_ONLY"})
+        run._worker_command_env_names = frozenset({"WORKER_ONLY", "OWNED_ONLY"})
     elif state == "explicit-empty":
         run._worker_command_env_names = frozenset()
     for name, value in {
-        "GH_TOKEN": "synthetic-selected",
+        "WORKER_ONLY": "synthetic-selected",
+        "GH_TOKEN": "synthetic-default",
         "OWNED_ONLY": "synthetic-owned",
         "SOMEVENDOR_API_KEY": "synthetic-granted",
         "somevendor_api_key": "synthetic-alias",
@@ -145,7 +146,8 @@ async def test_all_engine_command_sinks_use_current_names_and_exact_grants(
         assert fn is coding._subprocess_sync
         assert isinstance(env, dict), "every Engine command sink must receive an environment"
         assert env["KEEP_VALUE"] == os.environ["KEEP_VALUE"]
-        assert ("GH_TOKEN" in env) is (state != "worker-selected")
+        assert ("WORKER_ONLY" in env) is (state != "worker-selected")
+        assert "GH_TOKEN" not in env
         assert ("OWNED_ONLY" in env) is (state == "explicit-empty")
         assert env["SOMEVENDOR_API_KEY"] == "synthetic-granted"
         assert "somevendor_api_key" not in env, "an exact grant must not release a case alias"

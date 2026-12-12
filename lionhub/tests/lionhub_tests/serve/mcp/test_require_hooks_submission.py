@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""agent.submit answers a profile's ``require_hooks`` before it records the run."""
+"""agent.submit checks the profile's declared requirements before recording the run."""
 
 from __future__ import annotations
 
@@ -96,6 +96,65 @@ def _no_run_recorded(spawned) -> bool:
     jobs_dir = Path(config.JOBS_DIR)
     recorded = [p for p in jobs_dir.iterdir() if p.is_dir()] if jobs_dir.exists() else []
     return not spawned and not recorded
+
+
+@pytest.mark.parametrize(
+    ("model", "extra", "explicit"),
+    [
+        ("codex", "", None),
+        ("openai-codex/gpt-5", "api_tools: write\n", None),
+        ("gemini-cli/gemini-2.5-pro", "", None),
+        ("pi/example", "", None),
+        ("openai/gpt-4.1", "api_tools: read\n", None),
+        ("anthropic/claude", "", None),
+        ("claude_code/sonnet", "", "codex/gpt-5"),
+        ("openai/gpt-4.1", "api_tools: write\n", "codex"),
+    ],
+)
+def test_read_roots_refuse_known_unsupported_agent_before_reservation(
+    submission, monkeypatch, model, extra, explicit
+):
+    cwd, _home, _server_codex, spawned = submission
+    _profile("bounded", f"model: {model}\nread_roots: []\n{extra}")
+    attempts = []
+    monkeypatch.setattr(jobs, "submit", lambda *a, **kw: attempts.append(kw) or {})
+    args = {"agent": "bounded", "prompt": "work", "cwd": str(cwd)}
+    if explicit:
+        args["query"] = [explicit]
+    result = _submit(args)
+    assert result["ok"] is False, result
+    assert result["error"]["kind"] == "invalid_input", result
+    assert "read_roots" in result["error"]["message"]
+    assert "bounded" in result["error"]["message"]
+    assert not attempts and _no_run_recorded(spawned)
+
+
+@pytest.mark.parametrize(
+    ("model", "policy", "args"),
+    [
+        ("codex", "", {}),
+        ("claude", "read_roots: []\n", {}),
+        ("openai/gpt-4.1", "read_roots: []\napi_tools: write\n", {}),
+        ("codex", "read_roots: []\n", {"query": ["claude_code/sonnet"]}),
+        ("custom-provider/model", "read_roots: []\n", {}),
+        ("codex", "read_roots: []\n", {"resume": "branch-1"}),
+        ("codex", "read_roots: []\n", {"continue_last": True}),
+    ],
+)
+def test_submission_leaves_conditional_and_resumed_read_roots_to_launch(
+    submission, monkeypatch, model, policy, args
+):
+    cwd, _home, _server_codex, _spawned = submission
+    _profile("bounded", f"model: {model}\n{policy}")
+    submitted = []
+    monkeypatch.setattr(jobs, "submit", lambda *a, **kw: submitted.append(kw) or {})
+    result = _submit({"agent": "bounded", "prompt": "work", "cwd": str(cwd), **args})
+    assert result["ok"], result
+    assert len(submitted) == 1
+    if args.get("resume") or args.get("continue_last"):
+        assert submitted[0]["model"] is None
+    else:
+        assert submitted[0]["model"] == args.get("query", [model])[0]
 
 
 def test_a_codex_profile_with_an_untrusted_hook_refuses_before_any_record(submission, tmp_path):

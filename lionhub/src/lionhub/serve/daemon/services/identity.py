@@ -5,11 +5,11 @@
 from __future__ import annotations
 
 import hmac
-import os
 
 from fastapi import HTTPException, Request
 
 from lionagi.version import __version__
+from lionhub.serve.daemon.credential import daemon_token
 from lionhub.serve.daemon.routes import studio_route
 
 
@@ -27,7 +27,7 @@ async def get_identity_route(request: Request) -> dict[str, str]:
     # Repeated here rather than left to the bearer middleware, which skips
     # entirely when no token is configured: answering then would prove only
     # that something on the port calls itself lionagi-studio.
-    token = os.getenv("LIONAGI_STUDIO_AUTH_TOKEN")
+    token = daemon_token()
     if not token:
         raise HTTPException(
             status_code=401,

@@ -958,13 +958,14 @@ def _confine_claude_worker(imodel, profile_name: str | None) -> None:
     """
     if not getattr(imodel, "is_cli", False):
         return
-    from lionhub.agent.child_sandbox import resolve_child_sandbox
+    from lionhub.agent.child_sandbox import bind_launch_profile, resolve_child_sandbox
     from lionhub.agent.factory import _canonical_provider
     from lionhub.providers.model_spec import _CLAUDE_PROVIDER_NAMES
 
     if _canonical_provider(imodel.endpoint.config.provider) not in _CLAUDE_PROVIDER_NAMES:
         return
     imodel.endpoint.config.kwargs["child_sandbox"] = resolve_child_sandbox(profile_name).to_dict()
+    bind_launch_profile([imodel], profile_name)
 
 
 def _uncontainable_cli_provider(imodel) -> str | None:

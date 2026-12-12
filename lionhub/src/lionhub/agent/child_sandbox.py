@@ -44,6 +44,7 @@ __all__ = (
     "ChildSandboxPolicy",
     "admit_claude_read_roots",
     "agy_keychain_allowed",
+    "bind_launch_profile",
     "bind_resumed_profile",
     "check_claude_cli_floor",
     "check_sandbox_backend",
@@ -369,8 +370,8 @@ class ChildSandboxPolicy:
 
     ``deny_edit`` adds to the rules every policy renders: ``DEFAULT_DENY_EDIT`` and the
     ``deny_read`` entries are denied to the file tools whatever it holds. ``profile`` is the
-    agent profile the policy was resolved for, so a later launch from a stored policy can
-    resolve it again for that profile (``effective_policy``).
+    agent profile the policy was resolved for, so a later launch from a stored policy for that
+    same profile can resolve it again for it (``effective_policy``).
     """
 
     enabled: bool
@@ -768,12 +769,33 @@ def _daemon_socket_directory() -> tuple[str, ...]:
         return (str(directory),)
 
 
+def _daemon_token_file() -> tuple[str, ...]:
+    """The file ``LIONAGI_STUDIO_AUTH_TOKEN_FILE`` names, from which the Studio daemon reads its
+    bearer (``lionhub.serve.daemon.credential``), when the variable is set.
+
+    Named as written and by every link it passes through to the path it resolves to."""
+    from lionhub.serve.daemon.credential import daemon_token_file
+
+    path = daemon_token_file()
+    if path is None:
+        return ()
+    home = Path.home()
+    named: list[str] = []
+    for written in _written_and_resolved(path):
+        try:
+            # Written the way a user writes it in ``allow_read`` when it sits under the home.
+            named.append(f"~/{Path(written).relative_to(home).as_posix()}")
+        except ValueError:
+            named.append(written)
+    return tuple(dict.fromkeys(named))
+
+
 def credential_deny_read() -> tuple[str, ...]:
     """Every credential location and local store a child of any engine may not read.
 
     ``DEFAULT_DENY_READ``, lionagi's own ``.env`` under ``LIONAGI_HOME``, every sign-in the
-    subscription accounts directory keeps or names, and the directory of the Studio daemon's
-    reconnect socket. The Claude Code policy starts from it, and the Seatbelt policies lionagi
+    subscription accounts directory keeps or names, the directory of the Studio daemon's
+    reconnect socket, and the file the Studio daemon reads its bearer from when one is named. The Claude Code policy starts from it, and the Seatbelt policies lionagi
     builds itself (the API write set, the gemini-cli process) take it whole through
     ``configured_deny_read``, so no list can drop an entry the others deny.
 
@@ -790,6 +812,7 @@ def credential_deny_read() -> tuple[str, ...]:
                 *_lionagi_home_credentials(),
                 *_subscription_account_credentials(),
                 *_daemon_socket_directory(),
+                *_daemon_token_file(),
             )
         )
     )
@@ -1666,6 +1689,21 @@ def policy_from_dict(data: dict) -> ChildSandboxPolicy:
     )
 
 
+def bind_launch_profile(models: list[Any], profile: str | None) -> None:
+    """Name ``profile`` as the agent profile each model's launches are for.
+
+    Only this name lets a stored policy's profile choose an ``allow_read`` exemption
+    (``effective_policy``). It is held as runtime state on the endpoint, so it is never
+    serialized: a branch rebuilt from saved data, by ``Branch.from_dict`` or any other route,
+    launches without it, and so without any exemption, until its launcher binds one again.
+    ``iModel.copy`` keeps it. A model whose endpoint does not render the policy is left alone.
+    """
+    for model in models:
+        bind = getattr(getattr(model, "endpoint", None), "bind_sandbox_launch_profile", None)
+        if bind is not None:
+            bind(profile)
+
+
 def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
     """Hold each resumed model's stored policy to the profile the resume is launched for.
 
@@ -1674,11 +1712,13 @@ def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
     ``profile``, the agent profile the resume names, can. A stored policy naming another
     profile, or naming one when the resume names none, keeps its own lists and loses the name,
     so the resume runs without that exemption, and a warning names the flag that keeps it.
-    A model without a stored policy is left as it is.
+    A model without a stored policy is left as it is. Every model is also bound to ``profile``
+    (``bind_launch_profile``).
 
     Raises:
         ConfigurationError: a stored policy is malformed.
     """
+    bind_launch_profile(models, profile)
     for model in models:
         kwargs = model.endpoint.config.kwargs
         data = kwargs.get("child_sandbox")
@@ -1698,7 +1738,9 @@ def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
         kwargs["child_sandbox"] = dataclasses.replace(stored, profile=None).to_dict()
 
 
-def effective_policy(stored: ChildSandboxPolicy) -> ChildSandboxPolicy:
+def effective_policy(
+    stored: ChildSandboxPolicy, *, launch_profile: str | None = None
+) -> ChildSandboxPolicy:
     """The policy a launch from ``stored`` runs under, given the global settings now.
 
     A stored policy comes back from run files on resume and from a caller's endpoint kwargs,
@@ -1707,10 +1749,25 @@ def effective_policy(stored: ChildSandboxPolicy) -> ChildSandboxPolicy:
     denied (a profile exemption holds only while it is still configured and the profile still
     resolves to the global file), and ``allow_write`` keeps only entries the settings allow.
 
+    The profile it names chooses an exemption only when it is ``launch_profile``, the profile
+    the launcher bound to the endpoint (``bind_launch_profile``), which nothing restores from
+    saved data. Otherwise the policy resolves as a launch under no profile, with a warning.
+    A call that names no launch profile, as calls written before the keyword existed do,
+    is a launch under no profile: a stored profile's exemption is left out, never let in.
+
     Raises:
         ConfigurationError: the global settings do not resolve.
     """
-    current = resolve_child_sandbox(stored.profile)
+    profile = stored.profile
+    if profile is not None and profile != launch_profile:
+        logger.warning(
+            "child_sandbox: the stored policy names agent profile %r and this launch is for "
+            "%s, so it runs without that profile's read exemption",
+            profile,
+            "no profile" if launch_profile is None else repr(launch_profile),
+        )
+        profile = None
+    current = resolve_child_sandbox(profile)
     if not current.enabled:
         return current
     return ChildSandboxPolicy(

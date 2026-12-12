@@ -380,6 +380,17 @@ class ClaudeCodeRequest(BaseModel):
             "there. None adds nothing."
         ),
     )
+    sandbox_launch_profile: SkipJsonSchema[str | None] = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description=(
+            "The agent profile this launch is for. A stored child_sandbox policy naming a "
+            "profile gets that profile's read exemption only when it is this one. The endpoint "
+            "sets it from the profile its launcher bound, never from configuration or a saved "
+            "branch; None applies no exemption."
+        ),
+    )
     profile_deny_read: SkipJsonSchema[tuple[str, ...]] = Field(
         default=(),
         exclude=True,
@@ -764,9 +775,10 @@ class ClaudeCodeRequest(BaseModel):
         else:
             # A stored policy is read back from run files on resume, so it is resolved again
             # against the global settings now: it can add denials, never remove one, and the
-            # global switch decides whether the sandbox applies.
+            # global switch decides whether the sandbox applies. Its profile chooses an
+            # exemption only when it is the profile the launcher bound.
             stored = policy_from_dict(self.child_sandbox)
-            policy = effective_policy(stored)
+            policy = effective_policy(stored, launch_profile=self.sandbox_launch_profile)
             if not stored.enabled and policy.enabled:
                 log.warning(
                     "child_sandbox: the stored policy turns the sandbox off but the global "
@@ -1457,6 +1469,11 @@ _CLAUDE_HANDLER_PARAMS = (
 )
 
 
+#: The runtime-state key holding the agent profile a launch is for; see
+#: ``ClaudeCodeCLIEndpoint.bind_sandbox_launch_profile``.
+_LAUNCH_PROFILE_STATE = "sandbox_launch_profile"
+
+
 @ClaudeCodeConfigs.CLI.register
 class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     transport_arg_keys = _CLAUDE_HANDLER_PARAMS
@@ -1491,6 +1508,22 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     @property
     def claude_handlers(self):
         return self._handlers
+
+    def bind_sandbox_launch_profile(self, profile: str | None) -> None:
+        """Name the agent profile this endpoint's launches are for.
+
+        Held as runtime state, so ``iModel.copy`` keeps it and nothing serializes it. It is not
+        one of ``_runtime_state_fields``: no configuration or saved branch can supply it.
+        """
+        self._runtime_state[_LAUNCH_PROFILE_STATE] = profile
+
+    def create_payload(self, request, **kwargs):
+        payload, headers = super().create_payload(request, **kwargs)
+        # Set from the bound runtime state alone, over any value the configuration or the call
+        # carried, so only the launcher decides which profile's exemption a stored policy gets.
+        bound_request = payload["request"]
+        bound_request.sandbox_launch_profile = self._runtime_state.get(_LAUNCH_PROFILE_STATE)
+        return payload, headers
 
     @claude_handlers.setter
     def claude_handlers(self, value: dict):
