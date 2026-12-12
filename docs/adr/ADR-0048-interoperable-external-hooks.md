@@ -761,8 +761,9 @@ Require new approval if the resolution changes.
 Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
 item contains the command hash, argument position (zero for the executable), resolved
 project-relative file name and SHA-256 of the opened regular file. For external destinations
-reached through the project, record the command hash, position and digest of the resolved path
-in a separate list. Sort and deduplicate identical items. An empty checked list is explicit.
+reached through the project, keep a separate list in the user's private trust store. Record
+the command hash, argument position and resolved absolute destination path. Do not hash the
+external file's contents. Sort and deduplicate identical items. An empty checked list is explicit.
 Store no envelope, other arguments or file contents. Keep D7's trust-step refusal before any read.
 
 Show the covered files, path substitutions, limits and cost of copying and hashing before
@@ -773,7 +774,9 @@ is missing, ambiguous or depends on its original path, withhold approval. Confir
 fresh checked read. Refuse if the settings, files or resolutions changed during the prompt.
 
 At dispatch, first check the settings path and digest as P3 requires. Only then parse those
-same bytes and recompute the complete list for the current working directory. Before admitting
+same bytes and recompute the complete list for the current working directory. Before use,
+compare each freshly resolved external destination path with the recorded path. A different
+path, even with identical bytes, excludes the layer until renewed approval. Before admitting
 any project entry, open the covered regular files under the ordinary checks and copy them into
 private storage outside the project as in D7. Hash each completed copy and compare the whole
 list to the approval. Keep each verified copy alive through its last use. Substitute its
@@ -825,8 +828,13 @@ approval. Neither external configuration names a virtual environment interpreter
 Under this rule the two direct cases would exclude one entire layer in this sample. A
 static count cannot establish portability for the others.
 
-**Start cost.** No end-to-end timing with binding is available yet. Before enabling the rule,
-compare the same installed build with and without covered files on the reference machine.
+**Start cost.** On Apple M4, macOS 27.0.1, Python 3.15.2, load 1.27–1.30, 50 fresh processes
+per case measured only copy, fsync, digest read-back and cleanup. With zero files the median
+was 0.000 ms. Median, p95 and maximum were 0.785, 0.813 and 0.819 ms for 3 files (8,152 B)
+and 2.996, 3.489 and 3.630 ms for 13 files (75,679 B). On macOS `os.fsync` does not force
+a drive flush. Measure again if using [`F_FULLFSYNC`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html)
+for a full flush. End-to-end start cost with binding remains unmeasured. Before enabling the
+rule, compare the same installed build with and without covered files on the reference machine.
 Keep the global and project responses and the first of 50 fresh PreToolUse processes in
 both samples. Record the file counts and bytes, median, nearest-rank p95 and maximum.
 A p95 above 100 ms requires another decision before enabling the check by default.
@@ -835,12 +843,14 @@ A p95 above 100 ms requires another decision before enabling the check by defaul
 interpreter. Replace each original after verification and before use, including in-place and
 link changes. Check the actual process executable separately from argument zero. Only approved
 bytes may run. Make the last copy fail and prove that no project entry starts. Verify cleanup
-on all exits. Cover a second working directory, two resolutions of
-the same name, additions, removals, links across the project root, a non-regular replacement,
-path-dependent commands, a change during the prompt, a settings edit, an old record, an empty
-checked list and mixed imported and hand-written commands. Verify one omission notice, no
-project execution or refusal on omission, global delivery, successful reapproval and no
-argument or envelope leakage. Check the exact diagnostic, including a file name with a newline.
+on all exits. Retarget a project link to a different external path with identical bytes.
+Verify that no project entry runs until new approval. Cover a second working directory,
+two resolutions of the same name, additions, removals, links across the project root,
+a non-regular replacement, path-dependent commands, a change during the prompt, a settings
+edit, an old record, an empty checked list and mixed imported and hand-written commands.
+Verify one omission notice, no project execution or refusal on omission, global delivery,
+successful reapproval and no argument or envelope leakage. Check the exact diagnostic,
+including a file name with a newline.
 
 ### Proposed clarification to P6 — additional context
 
