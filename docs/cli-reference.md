@@ -1344,9 +1344,17 @@ and a `cwd`, the run gets `<submitting actor><suffix>`. Two runs with the same
 submitter and suffix get **the same actor**, even in different directories.
 The suffix is a server setting. It has no run ID substitution.
 
-For a distinct actor per run, have the launcher start a separate server process
-for each submission. Use a fresh suffix reserved for that run and give the run
-its own working directory. For example, start the first process with
+For a distinct actor per run, have the launcher reserve the **complete actor
+name** for just that run before submission. Different submitters and suffixes
+can produce the same name. For example, `a` with `:b:c` and `a:b` with `:c`
+both give `a:b:c`. Check and reserve the name in one operation shared by all
+submitters, excluding existing actors and names reserved for other runs.
+Keep each name unique across runs. If the launcher cannot guarantee this,
+stop before submitting. `li mcp` does no such reservation.
+
+After reserving the names, start a separate server process for each submission
+with its assigned suffix and give each run its own working directory. For
+example, start the first process with
 `LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-001 li mcp` and the second with
 `LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-002 li mcp`. Submit one writable run to
 each. Keep the same MCP server list. Check `child_actor` in each `job.status`
