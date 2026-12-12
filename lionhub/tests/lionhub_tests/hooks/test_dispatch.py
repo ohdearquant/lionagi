@@ -590,6 +590,70 @@ def _call(argv: list[str], stdin: bytes = b"{}") -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
+# Synthetic harness packets. The line breaks, spacing and UTF-8 must reach the entry unchanged.
+_EVENT_CASES = {
+    "PreToolUse": (
+        '"tool_name":"Bash","tool_input":{"command":"pwd"}',
+        '{"hookSpecificOutput":{"permissionDecision":"ask"}}',
+        '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}\n',
+    ),
+    "PostToolUse": (
+        '"tool_name":"Read","tool_input":{"file_path":"a"},"tool_response":"ok"',
+        '{"hookSpecificOutput":{"additionalContext":"file read"}}',
+        '{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "file read"}}\n',
+    ),
+    "UserPromptSubmit": (
+        '"prompt":"café?"',
+        "ready",
+        '{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "ready"}}\n',
+    ),
+    "SessionStart": (
+        '"model":"example"',
+        "welcome",
+        '{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "welcome"}}\n',
+    ),
+    "Stop": (
+        '"stop_hook_active":true',
+        '{"decision":"block","reason":"more work"}',
+        '{"decision": "block", "reason": "more work"}\n',
+    ),
+    "SubagentStop": (
+        '"stop_hook_active":false,"agent_id":"worker"',
+        '{"continue":false,"stopReason":"done"}',
+        '{"continue": false, "stopReason": "done"}\n',
+    ),
+    "PreCompact": ('"trigger":"auto"', "ignored", ""),
+    "Notification": (
+        '"message":"review"',
+        '{"systemMessage":"seen"}',
+        '{"systemMessage": "seen"}\n',
+    ),
+    "SessionEnd": ('"reason":"exit"', '{"suppressOutput":true}', '{"suppressOutput": true}\n'),
+}
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize("event", _EVENT_CASES)
+def test_event_envelopes_and_answers(env: Env, harness: str, event: str) -> None:
+    fields, reply, expected = _EVENT_CASES[event]
+    if harness == "claude" and event == "SessionStart":
+        fields += ',"source":"startup"'
+    packet = (
+        f'{{ "session_id":"{harness}-test",\n "hook_event_name":"{event}",'
+        f'\n "cwd":{json.dumps(str(env.project))}, {fields} }}\r\n'
+    ).encode()
+    seen = env.path("packet.bin")
+    entry = env.script(
+        f"assert os.environ['LIONAGI_HOOK_HARNESS'] == {harness!r}\n"
+        f"open({str(seen)!r}, 'wb').write(raw)\n"
+        f"print({reply!r})\n"
+    )
+    env.settings({event: [group(hook(entry, direction="harness"))]})
+
+    assert _call([event, "--harness", harness], packet) == (0, expected, "")
+    assert seen.read_bytes() == packet
+
+
 def test_bad_arguments_never_exit_2_outside_pre_tool_use(env: Env) -> None:
     code, out, err = _call(["Stop"])
     assert (code, out) == (1, "")
