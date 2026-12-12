@@ -392,7 +392,9 @@ async def create_agent(
 
     ``khive_actor`` is the khive actor the pre-turn recall and writeback
     client registered for ``spec.khive_injection`` acts as. Its khive server
-    gets the actor in ``--actor`` and ``KHIVE_ACTOR``. A caller that hands the
+    gets the actor in ``KHIVE_ACTOR``, and in ``--actor`` unless the per-run
+    actor config in its directory already names it (see
+    ``lionhub.agent.khive_actor.attribute_khive_servers``). A caller that hands the
     child khive servers attributed to a profile passes the same actor here.
     ``None`` leaves the injection server as configured. That server starts in
     the directory the model's own khive servers start in: a CLI model's working

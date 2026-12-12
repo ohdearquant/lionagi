@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from lionagi.ln import compute_hash
+from lionhub.agent.khive_actor import ACTOR_CONFIG_PATH, config_actor_id
 
 __all__ = [
     "ChildActorError",
@@ -32,7 +33,7 @@ __all__ = [
     "mint_child_actor_config",
 ]
 
-_CONFIG = os.path.join(".khive", "config.toml")
+_CONFIG = ACTOR_CONFIG_PATH
 _ACTOR_HEADER = re.compile(r"^\[actor\]\s*$")
 # a table or array-of-tables header ends the [actor] block
 _ANY_HEADER = re.compile(r"^\[")
@@ -136,8 +137,7 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
         raise SubmittingActorError(
             f"the submitting config cannot be read or parsed: {exc} {where}"
         ) from exc
-    actor_table = source_parsed.get("actor")
-    submitting_actor = actor_table.get("id") if isinstance(actor_table, dict) else None
+    submitting_actor = config_actor_id(source_parsed)
     if not isinstance(submitting_actor, str) or not submitting_actor:
         raise SubmittingActorError(f"the submitting config names no [actor].id {where}")
     try:
@@ -170,7 +170,7 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
                 f"{where}"
             ) from exc
         existing_actor = existing.get("actor")
-        found = existing_actor.get("id") if isinstance(existing_actor, dict) else None
+        found = config_actor_id(existing)
         if found != child_actor:
             raise ChildActorError(
                 f"the child directory already holds a config naming actor {found!r}, not the "
