@@ -521,6 +521,45 @@ def test_refusal_summary_is_single_line_bounded_and_redacted():
     )
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Authorization: Basic <value>",
+        "Authorization: Token <value>",
+        '{"api_key": "<value>"}',
+        pytest.param(None, id="dict-without-message"),
+        "Authorization: Bearer <value>",
+        "Authorization:Bearer <value>",
+        "authorization=Bearer <value>",
+        "access_token=Bearer <value>",
+        "api_key=<value>",
+        "'token' = '<value>'",
+        'Proxy-Authorization: Custom "<value>"',
+    ],
+)
+def test_refusal_summary_redacts_headers_and_quoted_fields(template):
+    sample = "sample-" + "value"
+    if template is None:
+        error = {"kind": "runtime_error", "token": sample}
+    else:
+        error = {"message": template.replace("<value>", sample)}
+
+    summary = _first_op_error({"results": [{"error": error}]})
+
+    assert sample not in summary
+    assert "[redacted]" in summary
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_quoted_credential_preserves_the_surrounding_reason(quote):
+    sample = "sample-" + f"value, with \\{quote} more; text"
+    message = f"error: {quote}token{quote}: {quote}{sample}{quote}, retry later"
+
+    summary = _first_op_error({"results": [{"error": {"message": message}}]})
+
+    assert summary == "error: token=[redacted], retry later"
+
+
 @pytest.mark.asyncio
 async def test_a_clean_empty_recall_still_renders_nothing(patched_transport):
     """An empty successful recall still produces no unavailable message."""
