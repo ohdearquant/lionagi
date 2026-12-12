@@ -101,19 +101,10 @@ def _preprocess_recursive(
 
     t = type(obj)
 
+    # A string inside the structure is a value, not serialized data: it is returned as it is.
+    # Only a top-level string input is parsed, by ``_convert_top_level_to_dict``.
     if t is str:
-        try:
-            parsed = _parse_str(obj, **str_parse_opts)
-        except Exception:
-            return obj
-        return _preprocess_recursive(
-            parsed,
-            depth=depth + 1,
-            max_depth=max_depth,
-            recursive_custom_types=recursive_custom_types,
-            str_parse_opts=str_parse_opts,
-            prioritize_model_dump=prioritize_model_dump,
-        )
+        return obj
 
     if isinstance(obj, Mapping):
         return {
@@ -261,7 +252,16 @@ def to_dict(
     use_model_dump: bool | None = None,  # deprecated
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Convert various input types to a dictionary."""
+    """Convert various input types to a dictionary.
+
+    A string input is parsed (JSON by default, XML with ``str_type="xml"``, or ``parser``).
+
+    With ``recursive=True`` the mappings, sequences and sets inside the input are walked up to
+    ``max_recursive_depth`` levels, enum classes become member mappings, and, unless
+    ``recursive_python_only`` is true, other objects are converted through ``model_dump``,
+    ``to_dict`` and the like. Strings inside the structure are left as they are, even when they
+    hold JSON: ``to_dict({"a": '{"b": 1}'}, recursive=True)`` returns ``{"a": '{"b": 1}'}``.
+    """
     if use_model_dump is not None:
         prioritize_model_dump = use_model_dump
 

@@ -1873,6 +1873,10 @@ class _PreparedMCPForwarding:
     has_config: bool
     servers: dict[str, Any]
     skip: bool = False
+    #: The servers the configuration selects for an agent whose provider does not take MCP
+    #: forwarded. Nothing is started from them; the authentication variables they name are
+    #: still removed from the agent's coding commands.
+    withheld: Mapping[str, Any] | None = None
 
 
 def _prepare_mcp_forwarding(
@@ -1894,7 +1898,14 @@ def _prepare_mcp_forwarding(
         return _PreparedMCPForwarding(mcp_path, has_config, {}, skip=True)
     provider = getattr(branch.chat_model.endpoint.config, "provider", None)
     if not provider_accepts_forwarded_mcp(provider):
-        return _PreparedMCPForwarding(mcp_path, has_config, {})
+        return _PreparedMCPForwarding(
+            mcp_path,
+            has_config,
+            {},
+            withheld=_withheld_mcp_servers(
+                spec, mcp_path, caller_resolved=caller_resolved, resolved_servers=resolved_servers
+            ),
+        )
 
     if caller_resolved:
         servers: dict = dict(resolved_servers or {})
@@ -1936,10 +1947,47 @@ def _prepare_mcp_forwarding(
     return _PreparedMCPForwarding(mcp_path, has_config, servers)
 
 
+def _withheld_mcp_servers(
+    spec: AgentSpec,
+    mcp_path: str | None,
+    *,
+    caller_resolved: bool,
+    resolved_servers: dict[str, Any] | None | UnsetType,
+) -> Mapping[str, Any]:
+    """The servers the configuration selects for a provider that does not take MCP forwarded.
+
+    Read only for the authentication-variable names they declare, so nothing is started. A
+    configuration that cannot be read or holds no server mapping yields none here: the native
+    MCP loader reads the same file and reports it.
+    """
+    if caller_resolved:
+        servers: Any = resolved_servers or {}
+    elif mcp_path is None:
+        return {}
+    else:
+        from pathlib import Path
+
+        try:
+            data = json.loads(Path(mcp_path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return {}
+        servers = data.get("mcpServers", {}) if isinstance(data, dict) else {}
+    if not isinstance(servers, Mapping):
+        return {}
+    if spec.mcp_servers is not None:
+        return {name: cfg for name, cfg in servers.items() if name in spec.mcp_servers}
+    return dict(servers)
+
+
 def _selected_mcp_auth_env_names(prepared: _PreparedMCPForwarding) -> frozenset[str]:
-    """Read authentication-variable declarations from the selected CLI mapping."""
+    """Read authentication-variable declarations from the selected MCP servers.
+
+    Both the set forwarded to a CLI provider and the set a non-forwarding provider's
+    configuration selects are read, so the names are removed from coding commands whatever
+    the provider.
+    """
     names: set[str] = set()
-    for server in prepared.servers.values():
+    for server in (*prepared.servers.values(), *(prepared.withheld or {}).values()):
         if not isinstance(server, Mapping):
             continue
         bearer = server.get("bearer_token_env_var")

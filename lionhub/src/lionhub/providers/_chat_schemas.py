@@ -3,64 +3,32 @@
 
 from __future__ import annotations
 
-from importlib import resources
 from typing import Any, Literal, Union
 
-import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from lionagi.ln.types import Enum
+from lionhub.providers._model_data import provider_models
 
-# The OpenAI models lionagi knows by name are data, in openai_models.yaml beside this
-# module. A model it does not list is still sent; the provider validates it.
-_MODELS_FILE = "openai_models.yaml"
+# The OpenAI models lionagi knows by name are data, in the ``openai`` section of
+# openai/models.yaml, read like every provider's model data. A model it does not list is
+# still sent; the provider validates it.
+_OPENAI_DATA = provider_models("lionhub.providers.openai", "openai")
 
-
-def _load_openai_models() -> dict[str, Any]:
-    where = f"lionhub/src/lionhub/providers/{_MODELS_FILE}"
-    text = resources.files(__package__).joinpath(_MODELS_FILE).read_text(encoding="utf-8")
-    data = yaml.safe_load(text)
-    if not isinstance(data, dict):
-        raise ValueError(f"{where}: the top level must be a mapping")
-
-    def names(value: object, key: str) -> tuple[str, ...]:
-        if not isinstance(value, list) or not all(
-            isinstance(name, str) and name.strip() for name in value
-        ):
-            raise ValueError(f"{where}: {key} must be a list of model names")
-        return tuple(value)
-
-    audio = data.get("audio_models")
-    if not isinstance(audio, dict):
-        raise ValueError(f"{where}: audio_models must map each audio kind to model names")
-    return {
-        "chat_models": names(data.get("chat_models"), "chat_models"),
-        "reasoning_model_prefixes": names(
-            data.get("reasoning_model_prefixes"), "reasoning_model_prefixes"
-        ),
-        "embedding_models": names(data.get("embedding_models"), "embedding_models"),
-        "image_models": names(data.get("image_models"), "image_models"),
-        "moderation_models": names(data.get("moderation_models"), "moderation_models"),
-        "audio_models": {
-            kind: list(names(models, f"audio_models.{kind}")) for kind, models in audio.items()
-        },
-    }
-
-
-_OPENAI_MODELS = _load_openai_models()
-
-CHAT_MODELS: tuple[str, ...] = _OPENAI_MODELS["chat_models"]
+CHAT_MODELS: tuple[str, ...] = _OPENAI_DATA.strings("chat_models", required=True)
 
 REASONING_MODELS = tuple(
-    model for model in CHAT_MODELS if model.startswith(_OPENAI_MODELS["reasoning_model_prefixes"])
+    model
+    for model in CHAT_MODELS
+    if model.startswith(_OPENAI_DATA.strings("reasoning_model_prefixes", required=True))
 )
 
 # Embedding models
-EMBEDDING_MODELS: tuple[str, ...] = _OPENAI_MODELS["embedding_models"]
+EMBEDDING_MODELS: tuple[str, ...] = _OPENAI_DATA.strings("embedding_models", required=True)
 
-IMAGE_MODELS: tuple[str, ...] = _OPENAI_MODELS["image_models"]
+IMAGE_MODELS: tuple[str, ...] = _OPENAI_DATA.strings("image_models", required=True)
 
-MODERATION_MODELS: tuple[str, ...] = _OPENAI_MODELS["moderation_models"]
+MODERATION_MODELS: tuple[str, ...] = _OPENAI_DATA.strings("moderation_models", required=True)
 
 
 ChatModels = Literal[CHAT_MODELS]
@@ -105,7 +73,10 @@ def classify_openai_chat_model(
 
 
 # Audio models
-AUDIO_MODELS: dict[str, list[str]] = _OPENAI_MODELS["audio_models"]
+_AUDIO_DATA = _OPENAI_DATA.section("audio_models", required=True)
+AUDIO_MODELS: dict[str, list[str]] = {
+    kind: list(_AUDIO_DATA.strings(kind, required=True)) for kind in _AUDIO_DATA.keys()
+}
 
 
 # ---------- Roles & content parts ----------

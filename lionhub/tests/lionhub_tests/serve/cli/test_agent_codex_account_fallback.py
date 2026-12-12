@@ -635,3 +635,47 @@ async def test_a_move_that_fails_another_way_raises_and_leaves_nothing_on_the_ne
     assert _generated(home) == []
     assert branch.chat_model is old and old.closed == 0
     assert run_profiles == set()
+
+
+# ---- an unlisted model at launch ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_unlisted_default_model_is_refused_naming_how_to_choose_one(
+    monkeypatch, tmp_path, homes, agents_dir
+):
+    """A spec naming only the provider runs the provider's default model; when the account
+    does not list it, the refusal says it was the default and how to name another."""
+    from lionagi._errors import ConfigurationError
+    from lionhub.serve.cli.agent import _run_agent
+
+    _write_role(agents_dir, model="codex")
+    seen = _stub_run(monkeypatch, tmp_path, refused=(), unlisted=("one",))
+
+    with pytest.raises(ConfigurationError) as refused:
+        await _run_agent(None, PROMPT, agent_name="role", no_mcp_config=True)
+
+    message = str(refused.value)
+    assert "is not available on account 'one'" in message
+    assert "It is the 'codex' default" in message
+    assert "'codex/<model>'" in message
+    assert seen["requests"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_unlisted_named_model_is_refused_without_the_default_note(
+    monkeypatch, tmp_path, homes, agents_dir
+):
+    from lionagi._errors import ConfigurationError
+    from lionhub.serve.cli.agent import _run_agent
+
+    _write_role(agents_dir, model="codex/gpt-5.5")
+    _stub_run(monkeypatch, tmp_path, refused=(), unlisted=("one",))
+
+    with pytest.raises(ConfigurationError) as refused:
+        await _run_agent(None, PROMPT, agent_name="role", no_mcp_config=True)
+
+    message = str(refused.value)
+    assert "model 'gpt-5.5' is not available on account 'one'" in message
+    assert "default" not in message
+    assert "Choose a model the account lists" in message
