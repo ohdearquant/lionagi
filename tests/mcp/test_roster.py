@@ -333,30 +333,30 @@ def test_a_file_reached_by_the_other_separator_says_so(roots):
     ]
 
 
-def test_two_spellings_in_one_root_are_reported_as_ambiguous_not_as_shadowed(roots):
-    """A root the resolver would refuse contributes no ranking to the answer.
+def test_a_project_profile_over_two_global_spellings_is_listed_as_refused(roots):
+    """A project profile whose hidden global name is ambiguous is refused, with its reason.
 
-    The project file matches the requested spelling and runs. The two global
-    files spell it the other two ways, and a request that got as far as that
-    root would be refused rather than answered — so neither of them is a file
-    this name displaces, and both are still selectable under their own names.
-    Listing them as shadowed says the opposite of both.
+    The project file matches the requested spelling. The two global files spell
+    it the other two ways, so which of them the project file hides is not known,
+    and whether that one names an account cannot be checked. The project profile
+    is refused rather than run on this machine's own login: the list leaves it
+    out and names it among the refused with the reason. Both global files are
+    still selectable under their own names.
     """
     exact = write_profile(roots.proj, "post-mortem_lead", "---\nmodel: exact\n---\nbody\n")
-    underscores = write_profile(roots.glob, "post_mortem_lead", "---\nmodel: under\n---\nbody\n")
-    hyphens = write_profile(roots.glob, "post-mortem-lead", "---\nmodel: hyphen\n---\nbody\n")
+    write_profile(roots.glob, "post_mortem_lead", "---\nmodel: under\n---\nbody\n")
+    write_profile(roots.glob, "post-mortem-lead", "---\nmodel: hyphen\n---\nbody\n")
 
-    listed = op(
+    result = op(
         "profile.list",
         {"names": ["post-mortem_lead"], "fields": ["source", "shadowed", "ambiguous"]},
-    )["result"]["profiles"]
+    )["result"]
 
-    assert listed[0]["source"] == {"path": str(exact), "scope": "project", "match": "exact"}
-    assert listed[0]["shadowed"] == []
-    assert sorted(entry["path"] for entry in listed[0]["ambiguous"]) == sorted(
-        [str(underscores), str(hyphens)]
-    )
-    # Both really are selectable, which is why neither is displaced.
+    assert result["profiles"] == []
+    refused = {entry["name"]: entry["reason"] for entry in result["refused"]}
+    assert str(exact) in refused["post-mortem_lead"]
+    assert "hides a global profile of an ambiguous name" in refused["post-mortem_lead"]
+    # Both global files are selectable under their own names.
     assert (
         op("profile.show", {"name": "post_mortem_lead"})["result"]["resolved"]["model"] == "under"
     )

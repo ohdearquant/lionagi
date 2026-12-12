@@ -204,6 +204,11 @@
     ]
   },
   "public_definitions": {
+    "lionhub/src/lionhub/orchestration/_invocation_terminal.py": [
+      "operator_cancel_evidence",
+      "operator_cancel_mark_evidence",
+      "row_ended_at"
+    ],
     "lionhub/src/lionhub/orchestration/_profile_mcp.py": [
       "ProfileMcpConflictError",
       "branch_disables_mcp",

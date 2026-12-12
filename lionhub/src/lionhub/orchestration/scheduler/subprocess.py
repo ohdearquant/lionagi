@@ -66,6 +66,7 @@ from lionhub.orchestration.schedule.parsing import (
     _VALID_ACTION_KINDS,  # noqa: F401
     _validate_identifier,  # noqa: F401
 )
+from lionhub.tools.command_env import withhold_studio_credentials
 
 _log = logging.getLogger("lionagi.studio.scheduler.subprocess")
 
@@ -717,6 +718,8 @@ async def spawn_and_wait(
         # lionagi; see env_without_state_db_url. Every `li` child keeps the URL, so its run
         # records into the daemon's store.
         base_env = env_without_state_db_url(base_env)
+        # Nor is it handed a Studio token, with which it could call the daemon's write routes.
+        withhold_studio_credentials(base_env)
     env, group_marker = prepare_process_group_env(base_env)
 
     # DEBUG only: argv carries the whole prompt and any argument a caller passed, newlines included.

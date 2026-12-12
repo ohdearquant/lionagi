@@ -798,10 +798,78 @@ def _prepare_cancel_attempt(
     return _CancelAttempt(target, result)
 
 
+async def _record_operator_request(
+    db: Any, attempt: _CancelAttempt, *, grace_seconds: float
+) -> bool:
+    """Mark the row as an operator's cancel before its process is signalled.
+
+    A signalled run records its own end (``run.cancelled.sigterm``) and that end stands, so the
+    cancellation written after the grace period often finds the row terminal already. The mark
+    keeps the operator's request on the row either way; the scheduler reads it to tell an
+    operator's cancel from every other stop. It records the reason this kill writes, when it was
+    written and the grace period, and counts only for a row that ends within that period plus a
+    margin. Only a row whose process is about to be signalled is marked.
+    """
+    from lionhub.orchestration._invocation_terminal import OPERATOR_CANCEL_MARK
+    from lionhub.state.reasons import RunReasons
+
+    target = attempt.target
+    if attempt.process is None and attempt.degraded is None:
+        return False
+    if target.entity_type not in ("session", "invocation"):
+        return False
+    mark = {
+        OPERATOR_CANCEL_MARK: {
+            "reason_code": RunReasons.CANCELLED_MANUAL_KILL,
+            "requested_at": time.time(),
+            "grace_seconds": max(0.0, float(grace_seconds)),
+        }
+    }
+    try:
+        if target.entity_type == "session":
+            await db.merge_session_node_metadata(target.entity_id, mark)
+            return True
+        return bool(await db.merge_invocation_node_metadata_if_running(target.entity_id, mark))
+    except Exception as exc:
+        warn(
+            f"  {target.entity_type} {target.entity_id[:12]}: the cancel request could not be "
+            f"recorded before signalling ({exc})"
+        )
+        return False
+
+
+async def _withdraw_operator_request(db: Any, attempt: _CancelAttempt) -> None:
+    """Remove the mark when no signal reached the process, so the run is not read as cancelled."""
+    from lionhub.orchestration._invocation_terminal import OPERATOR_CANCEL_MARK
+
+    signal_outcome = attempt.result.signal
+    if signal_outcome not in NOT_STOPPED_SIGNALS or attempt.result.signal_sent:
+        return
+    if signal_outcome == "identity_unverifiable_after_sigterm":
+        return
+    target = attempt.target
+    try:
+        if target.entity_type == "session":
+            await db.merge_session_node_metadata(target.entity_id, {OPERATOR_CANCEL_MARK: None})
+        else:
+            await db.merge_invocation_node_metadata(target.entity_id, {OPERATOR_CANCEL_MARK: None})
+    except Exception as exc:
+        warn(
+            f"  {target.entity_type} {target.entity_id[:12]}: the cancel request could not be "
+            f"withdrawn after the signal was refused ({exc})"
+        )
+
+
 def _signal_cancel_targets(
     targets: Sequence[_CancelSnapshot], *, grace_seconds: float
 ) -> list[_CancelAttempt]:
     attempts = [_prepare_cancel_attempt(target) for target in targets]
+    return _signal_prepared_attempts(attempts, grace_seconds=grace_seconds)
+
+
+def _signal_prepared_attempts(
+    attempts: list[_CancelAttempt], *, grace_seconds: float
+) -> list[_CancelAttempt]:
     for attempt in attempts:
         if attempt.degraded is not None:
             pid, refusal, process = _degraded_termination_target(attempt.degraded[1])
@@ -965,8 +1033,16 @@ async def cancel_targets(
     """
     snapshots = tuple(_snapshot_cancel_target(*target) for target in targets)
     attempts = await asyncio.to_thread(
-        _signal_cancel_targets, snapshots, grace_seconds=grace_seconds
+        lambda: [_prepare_cancel_attempt(snapshot) for snapshot in snapshots]
     )
+    marked = [
+        await _record_operator_request(db, attempt, grace_seconds=grace_seconds)
+        for attempt in attempts
+    ]
+    await asyncio.to_thread(_signal_prepared_attempts, attempts, grace_seconds=grace_seconds)
+    for attempt, was_marked in zip(attempts, marked, strict=True):
+        if was_marked:
+            await _withdraw_operator_request(db, attempt)
     results: list[CancelTargetResult] = []
     first_failure: tuple[_CancelSnapshot, Exception] | None = None
     for attempt in attempts:
@@ -1000,6 +1076,7 @@ async def kill_one(
     """Kill one entity and return the command's dictionary result."""
     target = _snapshot_cancel_target(entity_type, entity_id, row)
     attempt = _prepare_cancel_attempt(target, verbose=verbose)
+    marked = await _record_operator_request(db, attempt, grace_seconds=grace_seconds)
     if attempt.degraded is not None:
         pid, outcome = _signal_degraded_process(attempt.degraded[1], grace_seconds=grace_seconds)
         attempt.result = replace(attempt.result, pid=pid, signal=outcome)
@@ -1008,6 +1085,7 @@ async def kill_one(
         outcome = _terminate_target(attempt.process, signals, grace_seconds=grace_seconds)
         attempt.result = replace(attempt.result, signal=outcome, signals_sent=tuple(signals))
     elif (process := attempt.process) is not None:
+        signals = []
         try:
             outcome = _terminate_pid(
                 process.pid,
@@ -1015,11 +1093,16 @@ async def kill_one(
                 expected_cmd=process.expected_cmd,
                 expected_session_id=process.expected_session_id,
                 expected_create_time=process.expected_create_time,
+                _signal_record=signals,
             )
         except RuntimeError as exc:
             warn(str(exc))
             outcome = "permission_denied"
-        attempt.result = replace(attempt.result, signal=outcome)
+        # Recorded as cancel_targets records it, so a refused SIGKILL after a delivered SIGTERM
+        # still reads as a signalled process.
+        attempt.result = replace(attempt.result, signal=outcome, signals_sent=tuple(signals))
+    if marked:
+        await _withdraw_operator_request(db, attempt)
 
     result, database_error, manifest_error = await _settle_cancel_attempt(
         db, attempt, user_reason=user_reason
