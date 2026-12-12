@@ -101,3 +101,10 @@ def _scrub_env(
         ):
             result[name] = value
     return result
+
+
+def _mcp_server_env(parent: Mapping[str, str], *, granted: Collection[str] = ()) -> dict[str, str]:
+    """Filter inheritance before either stdio launcher adds the server's explicit env."""
+    return _scrub_env(
+        parent, patterns=frozenset(), denied=_THIRD_PARTY_TOKEN_NAMES, granted=granted
+    )

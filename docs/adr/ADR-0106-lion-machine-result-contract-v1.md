@@ -775,6 +775,111 @@ a different framing and lifecycle protocol, and it breaks D1's "exactly one JSON
 on stdout" invariant, which is the single property that makes the current shape
 trivially parseable. It should not be weakened until a consumer genuinely needs it.
 
+## Proposed amendment — a foreground result for `li agent --machine`
+
+**Status: Proposed.** This extends D1, D3, D4, D6 and D8 for one new command in v1.
+It adds a narrow exception to D8 for an observed terminal result. All existing machine
+commands keep their wire and exit contracts.
+
+`li agent --machine` runs one ordinary foreground invocation, including a manual resume,
+and waits for that invocation to return. Detached submission remains under D5. Use the
+same agent parser, prompt limits, validation and permissions as the human command. Keep
+flags between prompt words and respect the literal `--` boundary. Refuse `status` in
+subcommand position, `--list-profiles` and help in this mode with `invalid_input` before
+starting an agent. A prompt word after the boundary stays data.
+
+### One result for the invocation
+
+Reserve stdout throughout setup, execution, cleanup and the lifecycle read. Emit exactly
+one envelope, including on failure. For example, if a continuation runs and the last leg
+fails, the command exits 1 with the following answer.
+
+```json
+{
+  "contract_version": 1,
+  "ok": true,
+  "data": {
+    "run_id": "20260725T175010-97f334",
+    "earlier_run_ids": ["20260725T174200-1dae62"],
+    "status": "failed",
+    "terminal": true,
+    "outcome": "failed"
+  },
+  "error": null
+}
+```
+
+`ok` answers whether the command obtained a result. The outcome describes the work.
+Return these five data fields on every successful read.
+
+- `run_id` names the last leg allocated by this invocation. Capture it at allocation,
+  before further setup can fail. Follow each actual automatic continuation within the
+  invocation, keeping the earlier allocated IDs in order in `earlier_run_ids`. The list
+  excludes the last ID and is empty without such a continuation. A turn on the same run
+  adds no ID. A run supplied as input to a manual resume belongs to an earlier invocation.
+  Never infer identity from a last-branch pointer, the first leg's job directory, an
+  environment variable or a process-wide allocation flag.
+- `status`, `terminal` and `outcome` come together from the existing `li lifecycle`
+  summary for the last ID. Keep its status verbatim. A confirmed nonterminal row
+  gives `terminal: false` and `outcome: null`. The caller can check again using the
+  returned ID. Do not infer completion from the process exit, the final line of
+  text or the presence of a branch.
+
+Carry the final leg's teardown decision and store result alongside its ID within
+this invocation. Check the existing `lost_terminal_write` result for that leg
+before accepting the lifecycle read. A positive loss record takes precedence.
+Its absence alone proves nothing. Accept a nonterminal row only when teardown
+explicitly decided to keep that same run active, such as a linked engine session
+still running, and reported no store error. A nonterminal row after a terminal
+decision, missing teardown evidence or evidence for another ID is ambiguous.
+A terminal lifecycle row can settle a run another writer finished. Never treat
+a leg deferring to an automatic continuation as proof the next leg is active.
+
+### Refusals and exit status
+
+A syntax or validation refusal before allocation uses `invalid_input`. Other failures
+use the existing D3 error kinds. Once an ID exists, every refusal carries the last
+allocated `run_id` and `earlier_run_ids` in `error.detail`. This includes a continuation
+that fails before it can allocate another ID. These two fields are contractual for
+post-allocation errors on this command. Never substitute an earlier leg's result.
+
+If the final lifecycle row is missing, unreadable or ambiguous, or its terminal
+write was lost, return `ok: false`, `data: null` and `error.kind: "unavailable"`.
+Include the IDs and one diagnostic reason in `error.detail`. Use `terminal_write_lost`
+first for a recorded loss, then `missing` or `unreadable` for read failures, then
+`ambiguous` for an unconfirmed nonterminal row. Keep prompts, provider
+output, transcripts, arguments, exception text, paths and credentials out of the
+envelope. No result or refusal automatically submits the work again.
+
+| Result of the foreground command | Exit |
+| --- | --- |
+| Terminal lifecycle row | Use `EXIT_CODE_BY_STATUS` from `lionhub/src/lionhub/orchestration/job.py` for the governing status. Use 1 for an unrecognized terminal status. |
+| Nonterminal lifecycle row or handled refusal without a terminal result | 0 under D8 |
+| Environment cannot start the command before any allocation | 78 with the existing best-effort environment diagnostic under D8 |
+
+Today the terminal mapping gives completed 0, failed and completed_empty 1, timed_out
+124, aborted 130 and cancelled 143. A terminal failure still prints the envelope. Read
+it even on a nonzero terminal exit. Only exit 78 carries the startup meaning in D8.
+Preserve the human command's separate handling of admission refusal and partial text.
+In machine mode a recorded failed run with partial output uses the failed status.
+A missing envelope remains a transport failure.
+
+### Acceptance
+
+Capture subprocess stdout and stderr with stubbed execution and lifecycle reads.
+Check exactly one parseable answer despite noisy hooks and provider output. Cover
+all terminal exits, an unknown status, a nonterminal row, a missing row, an unreadable
+store, a lost write, invalid input and a missing startup dependency. Give the same
+`running` row an explicit active decision, a lost write, a terminal decision without
+a loss record, no decision and another leg's decision. Only the first succeeds.
+Also test a competing terminal write and a stale row after a recorded loss. Exercise a manual
+resume, automatic continuation, a failed continuation before and after allocation and
+another turn without allocation. Verify order and exclusion of the final ID in every
+case, including refusals. Use a misleading last pointer and two invocations in the same
+process. Test interleaved flags, literal `--machine` in a prompt and unsupported forms.
+Verify that refusals before allocation start no work, that no path retries a failed run
+to obtain its result and that existing machine commands and human exits stay unchanged.
+
 ## Consumer obligations
 
 A contract that only constrains the producer is half a contract. Everything below is

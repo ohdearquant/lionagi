@@ -1498,6 +1498,16 @@ def validate_mcp_tool_admission(
     )
 
 
+def _pass_env_names(names: object) -> frozenset[str]:
+    """Validate a server's exact names without echoing a misplaced credential."""
+    if not isinstance(names, list):
+        raise ValueError("Config 'pass_env' must be a list of environment variable names")
+    for index, name in enumerate(names):
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(f"Config 'pass_env' entry {index} must be a variable name")
+    return frozenset(names)
+
+
 def _filter_env(env: dict[str, str], config: MCPSecurityConfig) -> dict[str, str]:
     """Remove env vars matching deny-listed substrings (case-insensitive)."""
     if not config.filter_sensitive_env:
@@ -1974,10 +1984,12 @@ class MCPConnectionPool:
         effective_security = cls._effective_security(security)
 
         # Validate BEFORE any import or transport construction.
+        pass_env: frozenset[str] = frozenset()
         if "url" in config:
             _validate_url(config["url"], effective_security)
         elif "command" in config:
             _validate_command(config["command"], effective_security)
+            pass_env = _pass_env_names(config.get("pass_env", []))
 
         try:
             from fastmcp import Client as FastMCPClient
@@ -2003,7 +2015,11 @@ class MCPConnectionPool:
                 raise ValueError("Config 'cwd' must be a string")
 
             # A configured server is any program; it names its own store if it needs one.
-            env = env_without_state_db_url()
+            parent = env_without_state_db_url()
+            for name in sorted(pass_env):
+                if name not in parent:
+                    logger.debug("MCP pass_env name absent: %s", name)
+            env = _env._mcp_server_env(parent, granted=pass_env)
             env.update(config.get("env", {}))
 
             env = _filter_env(env, effective_security)

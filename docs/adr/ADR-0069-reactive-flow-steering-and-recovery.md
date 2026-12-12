@@ -4,6 +4,7 @@
   Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
   (2026-11-23) is Accepted (2026-11-29); Amendment 5 (2026-12-02) is Accepted (2026-12-02);
   Amendment 6 (2026-12-06) is Accepted (2026-12-06)
+- **Amendment 7 (2026-12-12)** Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -1737,6 +1738,80 @@ partly run.
       sending again the events not recorded as delivered. Row L19 delivery. It lands before
       step 4.
 4. Bounded repair (H5) and refusal group 8. Row L12.
+
+## Amendment 7 (2026-12-12) — Write an agent's dependencies as an assignment
+
+**Status** Proposed. ADR-0114 Amendment 2 assigns one-off edges to the
+written graph. Extend Amendment 4 G1 and Amendment 6 H1 for ordinary
+agent nodes in a JSON graph, with or without `"version": 2`. The shared
+loader for `li o flow --graph` and `flow.submit(graph=...)` translates
+`assign` to `needs`. Execution continues to use only `needs`.
+
+### J1. Name a result once
+
+An agent node takes exactly one of `needs` and `assign`, by key presence.
+Other fields, including the profile and the settings allowed by the file
+version, keep their existing rules. No other node kind takes `assign`.
+
+```json
+{
+  "nodes": [
+    {"id": "look", "agent": "reader", "prompt": "Find the cause.", "assign": "-> findings"},
+    {"id": "fix", "agent": "writer", "prompt": "Prepare a fix.", "assign": "findings -> code"},
+    {"id": "check", "agent": "reader", "prompt": "Review both.", "assign": "code, findings -> verdict"}
+  ]
+}
+```
+
+Provided the profiles resolve, the example has the same plan as replacing
+the three `assign` fields with `"needs": []`, `"needs": ["look"]` and
+`"needs": ["fix", "look"]` respectively. The last step receives the same
+predecessor results under the same keys as the explicit graph. `verdict`
+can be unused. A version 2 top-level `output` still names a node ID.
+
+An assignment is one string containing exactly one ASCII `->`. The right
+side is one name. The left side is empty for a root, otherwise one or more
+names separated by commas. Allow ASCII spaces and tabs around names and
+the arrow. Each name matches `[A-Za-z_][A-Za-z0-9_]*` in full. Match case
+exactly. No empty component, repeated input or second output.
+
+### J2. Resolve inside the file
+
+First collect the output names and their producing node IDs across the
+file. Each output has one producer. Then resolve each input to a producer
+in the same file, including a later declaration. Remove `assign` from
+the validation copy and set `needs` to those IDs in input order. Explicit
+`needs` still takes IDs, including IDs of producers. The two namespaces
+are independent. An input never falls back to a node ID, a parent file,
+a scope input, a model response field or a name left by another run.
+
+A name stands for the whole predecessor result under G2 or H2. There is
+no substitution in prompts, evaluation, additional context key or change
+to result identity. Amendment 5 still permits an open path at a join in
+an unversioned file. H2 still requires every named node to complete in
+version 2. Use the existing validation, expansion, planner-free execution,
+checkpoint and resume paths. Preserve the original accepted bytes and
+their digest under G1 or H9. Loading the saved copy repeats the same
+translation. Equal plans need not have the same source digest.
+
+### J3. Refusals and checks
+
+Keep the existing file and graph limits and duplicate JSON key refusal.
+Identify the offending node or its position and the failed rule. Reject
+a malformed assignment, both `needs` and `assign` on one node even if
+one is null, a second producer or an unbound input. Reject a self
+dependency, missing node or cycle across any mix of edge spellings under
+the ordinary graph checks. Keep G3's timing, including no job or directory for a refused
+submission. `play.submit` and saved workflow definitions are unchanged.
+
+Pin CLI and MCP agreement for both file versions. Compare the example,
+a forward reference and a mixed graph with their explicit equivalents,
+including dry-run order, dependency indices, worker instructions and
+results. Make the planner fail if called. Fail one arm of a join and
+check each version's rule. Check copy digests, replay after editing the
+original, isolated files with reused names, all refusals above, a command
+and a flow node carrying `assign`, and existing valid and invalid files
+without it.
 
 ## Consequences
 

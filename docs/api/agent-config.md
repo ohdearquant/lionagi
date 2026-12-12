@@ -55,6 +55,37 @@ spec.mcp_servers = ["khive"]
 spec.mcp_config_path = "/path/to/project/.mcp.json"
 ```
 
+### Passing environment variables to a stdio MCP server
+
+For a server that LionAGI starts through `MCPConnectionPool`, put `pass_env` on that
+server's entry in `.mcp.json`. List the names the server needs. Keep credential values
+out of the file. For example, this gives only the `issues` server the parent's `GH_TOKEN`.
+
+```json
+{
+  "mcpServers": {
+    "issues": {"command": "issue-reader", "pass_env": ["GH_TOKEN"]},
+    "docs": {"command": "docs-reader"}
+  }
+}
+```
+
+Only trust a server definition you have reviewed. `pass_env` is optional and defaults
+to `[]`. Use exact, case-sensitive names with ASCII letters, digits and underscores,
+starting with a letter or underscore. Patterns and assignments are invalid. A missing
+name produces one debug message and the server still starts.
+
+LionAGI excludes the third-party tokens in ADR-0041 Amendment 17 from automatic
+inheritance. A server's own `env` value takes precedence over `pass_env`.
+The default pattern filter allows `GH_TOKEN` from either source. A matching custom deny
+pattern removes both. The list cannot restore `LIONAGI_STATE_DB_URL` or
+`LIONAGI_STATE_AUTO_MIGRATE`. Command trust and the coding tool's environment allowlist
+do not grant a server any of these tokens. Restart the server to pick up a changed parent
+value.
+
+Studio's connection check also excludes these tokens from automatic inheritance. The
+check uses its existing `env` entries and has no `pass_env` field or pool pattern filter.
+
 ### Hook methods
 
 Inherited from `HooksMixin`:
