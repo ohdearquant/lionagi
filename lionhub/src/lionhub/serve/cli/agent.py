@@ -2469,8 +2469,12 @@ async def _refuse_unavailable_model(
     yolo: bool,
     bypass: bool,
     request_settings: Mapping[str, Any] | None = None,
+    model_named: bool = True,
 ) -> dict[str, str] | None:
     """Refuse a new run whose account's model list, read now, does not name its model.
+
+    ``model_named`` is false when the model spec named only the provider, so *model* is the
+    provider's default; the refusal then says so and how to name a model.
 
     Asked of the provider's CLI before the run is allocated (``check_model_availability``),
     so a refused run starts no child. A list that cannot be trusted lets the run go ahead and
@@ -2515,6 +2519,13 @@ async def _refuse_unavailable_model(
     else:
         account = "this machine's own sign-in"
     if answer.availability == "unavailable":
+        if not model_named:
+            raise ConfigurationError(
+                f"model {answer.model!r} is not available on {account}: {answer.reason}. "
+                f"It is the {provider!r} default, used because the model spec names no model: "
+                f"name one the account lists as '{provider}/<model>' (the model argument, or "
+                "a profile's model field), or run on an account that lists it."
+            )
         raise ConfigurationError(
             f"model {answer.model!r} is not available on {account}: {answer.reason}. "
             "Choose a model the account lists, or run on an account that lists it."
@@ -2550,6 +2561,9 @@ class _LaunchModelRequest:
     profile: Any
     agent_name: str | None
     requested_account: Mapping[str, str] | None
+    #: False when the model spec named only the provider (``codex``), so the model is that
+    #: provider's default.
+    model_named: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2649,6 +2663,7 @@ async def _build_launch_model(request: _LaunchModelRequest, leg_account: Any) ->
             yolo=yolo,
             bypass=bypass,
             request_settings=chat_model.endpoint.config.kwargs,
+            model_named=request.model_named,
         )
     # A codex request carries the key and refuses at its own launch; the rest is
     # decided here, once the model's kind is known (ADR-0048 Amendment 2).
@@ -3408,6 +3423,8 @@ async def _run_agent(
                 profile=profile,
                 agent_name=agent_name,
                 requested_account=requested_account,
+                # A bare spec (`codex`) resolves to the provider's default model.
+                model_named=model_str is None or model_str not in BACKENDS,
             )
             from lionhub.agent.factory import _collect_codex_profiles
 
