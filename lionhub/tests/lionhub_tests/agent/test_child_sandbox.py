@@ -1320,12 +1320,23 @@ def test_a_stored_profile_chooses_no_exemption_for_a_launch_not_bound_to_it(
     assert any("'builder'" in record.getMessage() for record in caplog.records)
 
 
-def test_the_launch_profile_is_a_required_keyword():
+def test_a_call_without_the_launch_profile_runs_without_the_stored_exemption(monkeypatch, caplog):
+    # The one-argument form callers used before the keyword existed still works, closed.
     import inspect
 
     param = inspect.signature(effective_policy).parameters["launch_profile"]
     assert param.kind is inspect.Parameter.KEYWORD_ONLY
-    assert param.default is inspect.Parameter.empty
+    launched = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
+    monkeypatch.setattr(
+        child_sandbox,
+        "_global_settings",
+        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
+    )
+    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
+        policy = effective_policy(launched)
+    assert "~/.npmrc" in policy.deny_read
+    assert policy.profile is None
+    assert any("'builder'" in record.getMessage() for record in caplog.records)
 
 
 def test_a_stored_policy_without_a_profile_gets_no_exemption(monkeypatch):

@@ -1650,7 +1650,7 @@ def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
 
 
 def effective_policy(
-    stored: ChildSandboxPolicy, *, launch_profile: str | None
+    stored: ChildSandboxPolicy, *, launch_profile: str | None = None
 ) -> ChildSandboxPolicy:
     """The policy a launch from ``stored`` runs under, given the global settings now.
 
@@ -1663,6 +1663,8 @@ def effective_policy(
     The profile it names chooses an exemption only when it is ``launch_profile``, the profile
     the launcher bound to the endpoint (``bind_launch_profile``), which nothing restores from
     saved data. Otherwise the policy resolves as a launch under no profile, with a warning.
+    A call that names no launch profile, as calls written before the keyword existed do,
+    is a launch under no profile: a stored profile's exemption is left out, never let in.
 
     Raises:
         ConfigurationError: the global settings do not resolve.
