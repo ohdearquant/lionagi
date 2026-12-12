@@ -9,8 +9,10 @@ The daemon takes its bearer from one of three places, read once when it starts
   into, such as the read end of a pipe whose write end it has closed. The daemon reads it to
   its end and closes it.
 - ``LIONAGI_STUDIO_AUTH_TOKEN_FILE`` names a regular file, by an absolute path, that the
-  daemon's user owns and no other user may read or write. The daemon reads it once, and the
-  child sandboxes deny reading it (``lionhub.agent.child_sandbox.credential_deny_read``).
+  daemon's user owns, no other user may read or write, and that has no other hard link. The
+  daemon reads it once, and the child sandboxes deny reading it
+  (``lionhub.agent.child_sandbox.credential_deny_read``). A platform that cannot check the
+  file's owner, permissions and links refuses this source.
 - ``LIONAGI_STUDIO_AUTH_TOKEN`` holds the token itself, as before. A start that uses it logs a
   warning naming the other two.
 
@@ -86,9 +88,10 @@ def load_daemon_token() -> None:
     Raises:
         ConfigurationError: more than one source is set, or the one set cannot be used: the
             descriptor is not open, is a terminal or a directory, or cannot be read; the file
-            is not a regular file reached without a link, is not the daemon user's own, or
-            other users may read or write it; or the token is empty, too long, or holds
-            whitespace or a control character. No text of a refusal carries the token.
+            is not a regular file reached without a link, is not the daemon user's own, other
+            users may read or write it, or it has another hard link, or this platform cannot
+            check those; or the token is empty, too long, or holds whitespace or a control
+            character. No text of a refusal carries the token.
     """
     global _loaded
     _loaded = None
@@ -153,13 +156,16 @@ def _read_descriptor(value: str) -> bytes:
 def _read_file(path: str) -> bytes:
     if not os.path.isabs(path):
         raise ConfigurationError(f"{TOKEN_FILE_ENV} must name the file by an absolute path")
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow is None or not hasattr(os, "geteuid"):
+        # Without both, neither a link at the last step nor the file's owner and
+        # permissions can be checked, so the file could not be known to be private.
+        raise ConfigurationError(
+            f"{TOKEN_FILE_ENV} is not supported on this platform, which cannot check the "
+            f"file's owner, permissions and links: use {TOKEN_FD_ENV}"
+        )
     # No link at the last step, and a FIFO cannot hold the open.
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
+    flags = os.O_RDONLY | nofollow | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -175,18 +181,24 @@ def _read_file(path: str) -> bytes:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise ConfigurationError(f"{TOKEN_FILE_ENV} must name a regular file")
-        if hasattr(os, "geteuid"):
-            if info.st_uid != os.geteuid():
-                raise ConfigurationError(
-                    f"{TOKEN_FILE_ENV} names a file another user owns: the daemon reads its "
-                    "bearer only from a file of its own user"
-                )
-            if info.st_mode & 0o077:
-                raise ConfigurationError(
-                    f"{TOKEN_FILE_ENV} names a file other users may read or write "
-                    f"(mode {stat.S_IMODE(info.st_mode):o}): make it readable by its owner "
-                    "alone, as chmod 600 does"
-                )
+        if info.st_uid != os.geteuid():
+            raise ConfigurationError(
+                f"{TOKEN_FILE_ENV} names a file another user owns: the daemon reads its "
+                "bearer only from a file of its own user"
+            )
+        if info.st_mode & 0o077:
+            raise ConfigurationError(
+                f"{TOKEN_FILE_ENV} names a file other users may read or write "
+                f"(mode {stat.S_IMODE(info.st_mode):o}): make it readable by its owner "
+                "alone, as chmod 600 does"
+            )
+        if info.st_nlink != 1:
+            # The child sandboxes deny reading the named path. Another name for the same
+            # file would not be denied.
+            raise ConfigurationError(
+                f"{TOKEN_FILE_ENV} names a file with {info.st_nlink} hard links: the sandboxes "
+                "deny reading the named path, so the file may have no other name"
+            )
         try:
             return _read_bounded(fd, TOKEN_FILE_ENV)
         except OSError as exc:

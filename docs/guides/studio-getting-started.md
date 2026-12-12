@@ -136,9 +136,11 @@ The daemon can take the same token without it ever being in its environment:
   token, such as the read end of a pipe whose write end the launcher has closed.
   The daemon reads it to its end once at startup and closes it.
 - `LIONAGI_STUDIO_AUTH_TOKEN_FILE=<absolute path>` names a regular file, not a
-  symbolic link, that the daemon's user owns and no other user can read or write
-  (`chmod 600`). The daemon reads it once at startup, and the sandboxes of the
-  agents and commands it runs deny reading it.
+  symbolic link and with no other hard link, that the daemon's user owns and no
+  other user can read or write (`chmod 600`). The daemon reads it once at
+  startup, and the sandboxes of the agents and commands it runs deny reading it.
+  A platform that cannot check a file's owner and permissions, such as Windows,
+  refuses this source; use the descriptor there.
 
 Set one source only: the daemon refuses to start with two of them set, or with
 a source it cannot use. One trailing line ending is dropped; a token with other

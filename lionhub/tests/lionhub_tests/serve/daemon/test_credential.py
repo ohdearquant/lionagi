@@ -154,6 +154,25 @@ def test_a_link_to_the_file_is_refused(monkeypatch, tmp_path):
     _refused("symbolic link")
 
 
+def test_a_file_with_another_hard_link_is_refused(monkeypatch, tmp_path, marked):
+    path = _token_file(tmp_path)
+    os.link(path, tmp_path / "alias")
+    monkeypatch.setenv(credential.TOKEN_FILE_ENV, str(path))
+    assert "2 hard links" in _refused("may have no other name")
+    assert marked == []
+
+
+@pytest.mark.parametrize("missing", ["geteuid", "O_NOFOLLOW"])
+def test_a_file_is_refused_where_its_owner_and_links_cannot_be_checked(
+    monkeypatch, tmp_path, marked, missing
+):
+    path = _token_file(tmp_path)
+    monkeypatch.setenv(credential.TOKEN_FILE_ENV, str(path))
+    monkeypatch.delattr(credential.os, missing, raising=False)
+    assert credential.TOKEN_FD_ENV in _refused("not supported on this platform")
+    assert marked == []
+
+
 def test_a_relative_file_path_is_refused(monkeypatch, tmp_path):
     _token_file(tmp_path)
     monkeypatch.chdir(tmp_path)
