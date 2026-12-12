@@ -186,6 +186,119 @@ async def test_fanout_skips_an_observation_without_branch_registration(missing, 
     assert caplog.record_tuples.count(("lionagi.cli", logging.DEBUG, message)) == 1
 
 
+async def test_fanout_persists_the_next_worker_when_the_first_row_cannot_be_ensured(
+    temp_db_path_without_url,
+):
+    from lionhub.orchestration.runs import _flush_fanout_windows
+    from lionhub.state.db import StateDB
+    from tests._state_seed import seed_progression_session
+
+    problem = RuntimeError("could not create the first row")
+    first = AsyncMock(side_effect=problem)
+    async with StateDB(temp_db_path_without_url) as db:
+        await seed_progression_session(
+            db,
+            id="run",
+            progression_id="run-progress",
+            invocation_kind="fanout",
+            status="running",
+            started_at=1.0,
+        )
+
+        async def ensure_second(committed):
+            await db.create_progression("worker-progress")
+            await db.create_branch(
+                {"id": "second", "session_id": "run", "progression_id": "worker-progress"}
+            )
+
+        windows = {
+            "one": {"branch_id": "first", "ensure": first, "started_at": 10.0},
+            "two": {
+                "branch_id": "second",
+                "ensure": ensure_second,
+                "started_at": 11.0,
+                "ended_at": 14.0,
+                "status": "completed",
+            },
+        }
+        ctx = {"db": db, "fanout_windows": windows}
+        committed = []
+        with pytest.raises(RuntimeError) as raised:
+            await _flush_fanout_windows(ctx, committed)
+        assert raised.value is problem
+        await _flush_fanout_windows(ctx, committed)
+        first.assert_awaited_once_with(committed)
+        assert committed == ["update_branch", "finalize_branch"]
+
+    async with StateDB(temp_db_path_without_url) as reopened:
+        row = await reopened.get_branch("second")
+        assert row is not None
+        assert (row["started_at"], row["ended_at"], row["status"]) == (11.0, 14.0, "completed")
+
+
+@pytest.mark.parametrize("operation", ["update_branch", "finalize_branch"])
+async def test_fanout_worker_write_failure_does_not_drop_later_times(operation):
+    from lionhub.orchestration.runs import _flush_fanout_windows
+
+    db = AsyncMock()
+    error = ValueError("first write failed")
+    getattr(db, operation).side_effect = [error, None]
+    windows = {
+        name: {
+            "branch_id": name,
+            "ensure": AsyncMock(),
+            "started_at": at,
+            "ended_at": at + 2,
+            "status": "failed",
+        }
+        for name, at in (("first", 1.0), ("second", 4.0))
+    }
+    committed = []
+    with pytest.raises(ValueError) as raised:
+        await _flush_fanout_windows({"db": db, "fanout_windows": windows}, committed)
+    assert raised.value is error
+    db.update_branch.assert_awaited_with("second", started_at=4.0)
+    db.finalize_branch.assert_awaited_with("second", status="failed", ended_at=6.0)
+    earlier = ["update_branch"] if operation == "finalize_branch" else []
+    assert committed == [*earlier, "update_branch", "finalize_branch"]
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_fanout_stops_on_store_refusal_or_cancellation(cancelled):
+    from lionhub.orchestration.runs import _flush_fanout_windows
+    from lionhub.state.compat import StateCompatibilityRefused
+
+    refusal = StateCompatibilityRefused("create_branch", "profile", "outside profile")
+    error = asyncio.CancelledError() if cancelled else ExceptionGroup("refused", [refusal])
+    second = AsyncMock()
+    windows = {
+        "one": {"branch_id": "first", "ensure": AsyncMock(side_effect=error), "started_at": 1.0},
+        "two": {"branch_id": "second", "ensure": second, "started_at": 2.0},
+    }
+    with pytest.raises(type(error)) as raised:
+        await _flush_fanout_windows({"db": AsyncMock(), "fanout_windows": windows}, [])
+    assert raised.value is error
+    second.assert_not_awaited()
+
+
+async def test_fanout_teardown_recognizes_a_store_failure_after_an_unrelated_error():
+    import sqlite3
+
+    from lionhub.orchestration.runs import teardown_persist
+
+    db = AsyncMock()
+    db.get_session.return_value = {"status": "running"}
+    store_error = sqlite3.OperationalError("write failed")
+    windows = {
+        name: {"branch_id": name, "ensure": AsyncMock(side_effect=error), "started_at": 1.0}
+        for name, error in (("one", ValueError("bad row")), ("two", store_error))
+    }
+    ctx = {"db": db, "fanout_windows": windows, "session_id": "run", "shared_db_registered": False}
+    assert await teardown_persist(ctx) == "running"
+    assert ctx["teardown_store_error"] is store_error
+    db.close.assert_awaited_once()
+
+
 @pytest.mark.parametrize("run_status", ["failed", "cancelled"])
 async def test_fanout_keeps_each_workers_observed_times(
     tmp_path, monkeypatch: pytest.MonkeyPatch, temp_db_path_without_url, run_status
