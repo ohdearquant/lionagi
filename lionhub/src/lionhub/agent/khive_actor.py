@@ -259,25 +259,32 @@ def _server_config_tiers(directory: str) -> list[str]:
 
     In khive's order; the server reads the first that exists. An inherited ``KHIVE_CONFIG`` is
     the only one when it is set. Otherwise ``<directory>/khive.toml``, then
-    ``<database directory>/config.toml`` when ``KHIVE_DB`` is inherited or
-    ``<directory>/.khive/config.toml`` when it is not, then ``$HOME/.khive/config.toml``. The
-    server inherits these names from this process: attribution removes them from a server
-    entry's own env.
+    ``.khive/config.toml`` under the database's parent, then ``$HOME/.khive/config.toml``.
+    An existing database anchors discovery at its real path. A database already in
+    ``.khive`` uses that directory directly. With no ``KHIVE_DB`` or with ``:memory:``,
+    the middle file is ``<directory>/.khive/config.toml``. Attribution removes these
+    names from the server entry's own env, so the server inherits them from this process.
     """
     explicit = os.environ.get("KHIVE_CONFIG")
     if explicit:
         return [os.path.join(directory, explicit)]
     tiers = [os.path.join(directory, _PROJECT_CONFIG)]
+    home = os.environ.get("HOME")
     database = os.environ.get("KHIVE_DB")
-    if database:
-        tiers.append(
-            os.path.join(os.path.dirname(os.path.join(directory, database)), "config.toml")
-        )
+    if database and database != ":memory:":
+        if database == "~" or database.startswith("~/"):
+            database = (home if home is not None else ".") + database[1:]
+        path = os.path.join(directory, database)
+        # khive keeps the supplied path, including any links, if the database is absent.
+        with contextlib.suppress(OSError):
+            path = os.path.realpath(path, strict=True)
+        parent = os.path.dirname(path)
+        filename = "config.toml" if os.path.basename(parent) == ".khive" else ACTOR_CONFIG_PATH
+        tiers.append(os.path.join(parent, filename))
     else:
         tiers.append(os.path.join(directory, ACTOR_CONFIG_PATH))
-    home = os.environ.get("HOME")
     if home:
-        tiers.append(os.path.join(home, ACTOR_CONFIG_PATH))
+        tiers.append(os.path.join(directory, home, ACTOR_CONFIG_PATH))
     return tiers
 
 
@@ -287,7 +294,7 @@ def _attribution_tiers(directory: str) -> list[str]:
     tiers = _server_config_tiers(directory)
     own = os.path.join(directory, ACTOR_CONFIG_PATH)
     if not os.environ.get("KHIVE_CONFIG") and own not in tiers:
-        tiers.append(own)
+        tiers.insert(2, own)
     return tiers
 
 
@@ -497,11 +504,13 @@ def private_khive_config(directory: str | os.PathLike[str]) -> str:
         )
     text, parsed = _read_config(source) if source is not None else ("", {})
     expected: dict[str, Any] = dict(parsed)
-    if not _requires_attribution(parsed) and any(
-        _requires_attribution(_read_config(path)[1])
+    # The selected file can come after a file read only for attribution.
+    required = any(
+        _requires_attribution(parsed if path == source else _read_config(path)[1])
         for path in _attribution_tiers(directory)
-        if path != source and os.path.exists(path)
-    ):
+        if path == source or os.path.exists(path)
+    )
+    if required and not _requires_attribution(parsed):
         text = _set_require_attributed(text, parsed, source)
         expected = _with_required_attribution(parsed)
     content = "# khive config for a child agent's khive server, copied by lionagi\n" + text

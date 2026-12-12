@@ -195,6 +195,16 @@ def test_the_mint_sets_require_attributed_when_the_home_config_sets_it(
     assert actor["visible_namespaces"] == ["agent:x"]
 
 
+def test_the_mint_keeps_attribution_required_by_the_database_config(trees, tmp_path, monkeypatch):
+    submitter, child = trees
+    store = _home_config(tmp_path / "store", "[actor]\nrequire_attributed = true\n")
+    monkeypatch.setenv("KHIVE_DB", str(store / "data.db"))
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert _parsed(child / ".khive" / "config.toml")["actor"]["require_attributed"] is True
+
+
 def test_the_mint_sets_require_attributed_when_a_project_khive_toml_sets_it(trees):
     submitter, child = trees
     (submitter / "khive.toml").write_text("[actor]\nrequire_attributed = true\n")
