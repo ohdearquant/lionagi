@@ -974,6 +974,34 @@ def test_without_a_settings_file_the_default_policy_is_on(monkeypatch):
     assert resolve_child_sandbox(None) == DEFAULT_POLICY
 
 
+def test_an_unknown_setting_names_its_file_field_and_reading_release(isolated_home, monkeypatch):
+    from lionagi.version import __version__
+
+    monkeypatch.setattr(child_sandbox, "_global_settings", _REAL_GLOBAL_SETTINGS)
+    first = isolated_home / ".lionagi"
+    second = isolated_home / "other-release"
+    second.mkdir()
+    _write(first / "settings.yaml", 'child_sandbox:\n  deny_read: ["~/first"]\n')
+    _write(second / "settings.yaml", 'child_sandbox:\n  deny_read: ["~/second"]\n')
+    assert "~/first" in resolve_child_sandbox(None).deny_read
+
+    monkeypatch.setenv("LIONAGI_HOME", str(second))
+    policy = resolve_child_sandbox(None)
+    assert "~/second" in policy.deny_read
+    assert "~/first" not in policy.deny_read
+    _write(second / "settings.yaml", "child_sandbox:\n  future_field: synthetic-value\n")
+    with pytest.raises(ConfigurationError) as refused:
+        resolve_child_sandbox(None)
+    message = str(refused.value)
+    assert str(second / "settings.yaml") in message
+    assert "child_sandbox.future_field" in message
+    assert f"lionagi {__version__}" in message
+    assert "synthetic-value" not in message
+
+    monkeypatch.setenv("LIONAGI_HOME", str(first))
+    assert "~/first" in resolve_child_sandbox(None).deny_read
+
+
 def test_the_policy_is_read_from_the_global_settings_file(isolated_home, monkeypatch):
     monkeypatch.setattr(child_sandbox, "_global_settings", _REAL_GLOBAL_SETTINGS)
     directory = isolated_home / ".lionagi"

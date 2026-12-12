@@ -130,7 +130,9 @@ bundled UI in `--docker` mode has no token-entry field either, so with a token
 set inside the container its API calls get 401; the desktop shell injects a
 token for its own daemon into its frontend.
 
-The daemon can take the same token without it ever being in its environment:
+The daemon can take the same token without it ever being in its environment.
+If children run as the daemon's user, prefer the descriptor because the file
+rule protects only against reads through the configured path.
 
 - `LIONAGI_STUDIO_AUTH_TOKEN_FD=<n>` names an open file descriptor holding the
   token, such as the read end of a pipe whose write end the launcher has closed.
