@@ -701,10 +701,21 @@ from request headers, or from response headers outside the table, including auth
 cookie, set-cookie and key headers. Exclude raw header collections, bodies, URLs, exception
 text and request fields from these observations.
 
-The projection checks field names and value syntax. It cannot establish where the server
-obtained a value. A server or proxy could echo a credential in a syntactically valid
-request ID. Such a value would survive the projection. Treat the observations as sensitive
-when storing or sharing records.
+Drop a projected field if its value contains any credential the client sent on that
+request, wherever it appeared. Compare every nonempty credential, even one byte, as an
+exact, case-sensitive byte substring. Include credentials in headers, URL user information,
+path segments, query parameters and request body fields. Include repeated values, individual
+secret components and both the credential and its encoding as sent. For headers include
+each `Authorization` and `Proxy-Authorization` value and its credential without the scheme,
+every provider or custom API key value, each `Cookie` value and each individual cookie
+value without its name or surrounding quotes.
+
+Compare in process. Never store or log the comparison material. If the client cannot
+enumerate all credentials sent or the comparison cannot be made, omit the projection
+for that send.
+
+This check cannot identify a credential the client did not send or reliably detect
+partial or transformed echoes. Treat the observations as sensitive.
 
 **Ownership.** The event owns one private observation for the invocation. Bind it to the
 actual call and endpoint, independently of whether a CLI usage collector exists. Scope stream
@@ -727,9 +738,13 @@ clock so the requested wait, actual sleep and total gap between sends all differ
 the measured sleep appears. Check the exact surviving rows and dropped counts at 32, 33 and
 65 sends. On each provider put unique markers only in the excluded authorization, cookie,
 set-cookie and key headers. Verify that the serialized observation contains none of those
-names or markers. Separately use the same synthetic marker in an excluded header and a valid
-request ID. Only the allowed ID field survives. Include unknown names, wrong providers,
-duplicate case variants, oversized and malformed values.
+names or markers. Echo a synthetic key sent on the request as the entire request ID,
+then inside an otherwise valid ID. In both cases drop the ID and retain unrelated allowed
+fields. Repeat with the token from an authorization header and a single value from a
+multi-cookie header, including a one-byte value. Send a key only in a URL query parameter
+and echo it inside a valid request ID. Drop that ID. Check that a later send with different
+credentials uses its own comparison. Include unknown names, wrong providers, duplicate
+case variants, oversized and malformed values.
 For OpenAI resets retain `1s`, `6m0s`, `250ms` and `1h2m3s4ms`.
 Drop `1`, `1.5s`, `-1s`, `1S`, `1 s`, `1s2s`, `1s1m` and `1s!` in full.
 Read a legacy record and round-trip a new one. Compare response, exception,
