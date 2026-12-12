@@ -53,13 +53,23 @@ worker.
 | `li doctor` | Check installation, dependencies, Studio reachability, writable state, and the codex sandbox probe record ([details](#codex-sandbox-probe-record)) |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
 
-For a Gemini CLI profile, ordinary inspection reports `cli_model.name` and
-`cli_model.availability` (`not_checked`). Add `--check-availability` to run
+For a Gemini CLI profile, ordinary inspection reports `cli_model.name`,
+`cli_model.availability` (`not_checked`) and `cli_model.check_command`, the agy arguments
+the check would pass for this profile on this host (on macOS the check runs that command
+inside the sandbox a run of the profile gets). Add `--check-availability` to run
 `agy models` using the workspace and login a run would use. The result is `available` when
 the model is listed, `unavailable` when the CLI returns a complete recognized list that
 omits it, and `unknown` when the CLI is missing, refuses the probe, times out, or produces
-an inconclusive response. Inspection sends no prompt. The model list and account credentials
-are absent from the result.
+an inconclusive response; `cli_model.reason` says which: the CLI was not found, the listing
+did not finish within 10 seconds, printed more than 64 KiB or wrote to its standard error,
+the CLI failed (with the first line it gave), or the output is not a complete, recognized
+model list. Inspection sends no prompt. The model list and account credentials are absent
+from the result.
+
+For a Claude Code profile, `--check-availability` reports `unknown` with the reason `li agent`
+gives: the CLI has no command that lists an account's models. For a profile whose model runs
+on no CLI account (an API model), it reports `availability` `not_applicable` and a `reason`,
+with `name` null, so a check that does not apply never reads as one that failed.
 
 For a codex profile, `--check-availability` makes the check `li agent` makes before a new codex
 run that is handed no MCP servers: `codex debug models` in the codex home the profile's
@@ -208,8 +218,11 @@ window is 10% of the deadline, at least 60 seconds and never more than half of
 it: a 3600 s deadline splits 3240 s + 360 s, a 300 s deadline 240 s + 60 s, a
 100 s deadline 50 s + 50 s. Without it the first attempt has the whole deadline.
 The run's `deadline` record in `run.json` lists the two shares as `legs`. A
-timed-out run returns within 1 second of its deadline; stopping the provider's
-process after the cancel is not counted in that second.
+timed-out turn ends within 1 second of its deadline. That second does not cover
+what follows the turn: stopping the provider's process after the cancel, writing
+the run's final records, and with `--resume-on-timeout` the handoff to the
+continuation. The handoff is spent from the continuation's window, so the
+continuation's turn still ends by the run's deadline.
 
 A completion marker keeps a run going until its task is done. Each time a turn
 ends normally, `li agent` reads the first 1 MiB of `--completion-file`, a relative
@@ -341,7 +354,11 @@ profile's, else `heavy`. Resuming a `light` leg without `-a` or `--workload ligh
 it `heavy`; pass the flag again to keep it light.
 
 In `li o flow` and `li o fanout` each worker takes its own profile's class, whatever the
-orchestrator's. A `light` codex worker is given no extra writable directory, so it writes only
+orchestrator's. A flow graph node's `workload` sets the class its worker counts against the caps,
+and the worker is confined light when its profile's workload or the node's is `light`, heavy
+otherwise: a node that lowers a `heavy` profile to `light` counts as light and is confined light,
+and one that raises a `light` profile to `heavy` counts as heavy and stays confined light. A node
+that sets `confinement` is refused. A `light` codex worker is given no extra writable directory, so it writes only
 its artifact directory, and under `--team-mode` it is refused before it starts. An independent
 agent a `light` worker asks for without naming an assignee runs on the orchestrator's engine with
 the worker's class; when that engine is another one, an API model included, the request is
@@ -1246,10 +1263,14 @@ than in its arguments.
 
 The project file is the nearest `.lionagi/settings.yaml` at or above the run's
 directory. A nearest entry that is not a readable file, a dangling link included,
-is a read failure; the search does not pass over it to a farther file. Without a
-bound the search reaches every parent directory, so a run started in a scratch
-directory takes whatever project settings sit above it.
-`LIONAGI_PROJECT_SEARCH_ROOT`, an absolute path to an existing directory, stops the
+is a read failure; the search does not pass over it to a farther file. With
+`LIONAGI_PROJECT_SEARCH_ROOT` unset or empty, the search stops at the nearest
+directory at or above the run's directory that holds a `.git` entry (a directory or
+a file) or is the account home, so a submodule or a worktree is its own bound and a
+settings file in its superproject is not read. A run outside every repository and
+outside the account home reads only its own directory.
+`LIONAGI_PROJECT_SEARCH_ROOT=/` is the explicit unbounded walk through every parent
+directory. Any other value, an absolute path to an existing directory, stops the
 search at that directory. A run whose directory, with its links resolved, is not
 inside it has no project settings, and a settings file inside it that is a link
 leading out of it is a read failure naming both paths. The bound applies to every
@@ -1520,7 +1541,7 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
 | `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), plus `legs` (the first attempt's share and the continuation's) when `resume_on_timeout` splits it, which `job.status` returns under `run`; a run past it ends as `timed_out` |
 | `idle_timeout` | Seconds of silence from an answering worker before the run counts as stalled; defaults to `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`). `--idle-timeout` overrides it |
-| `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value |
+| `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value. A flow graph node at `light` also confines its worker light; one at `heavy` changes only how the worker counts against the caps |
 | `scratch` | `true` or `keep` gives each `li agent` run of the role a writable directory of its own, `scratch` in the run's state directory; see [Scratch directory](#scratch-directory). `false` or no key gives none, and any other value refuses the profile |
 | `resume_on_timeout` | Set to `once` for one automatic continuation inside the run's deadline; see [`li agent`](#li-agent) for how the deadline is split |
 | `lion_system` | Prepend `LION_SYSTEM_MESSAGE` to the body (default: `true`) |
@@ -1537,8 +1558,8 @@ no role is a copy of the orchestrator's branch, and the orchestrator profile's f
 the orchestrator's own process only, so the copy does not carry them: it runs as a worker with
 no role does, with the contained tools and the run's servers when the worker that asked for it
 is run with `contain_user_settings`, and with none of the three fields otherwise. The denials
-of a `light` workload do not depend on these fields: the copy takes the workload of the worker
-that asked for it.
+of a `light` workload do not depend on these fields: the copy counts against the caps with the
+workload of the worker that asked for it and is confined as that worker is.
 
 #### Claude worker setting containment
 
@@ -1706,7 +1727,7 @@ li agent -c "continue most recent"
 |----------|---------|--------|
 | `LIONAGI_RUN_ID` | When explicitly set for a task-producing child process, reuse the supplied run ID | `lionhub/src/lionhub/orchestration/runs.py` |
 | `LIONAGI_HOME` | Override `~/.lionagi/` base dir | `lionagi/utils.py` |
-| `LIONAGI_PROJECT_SEARCH_ROOT` | Stops the project-settings search at this directory (an absolute path to an existing directory); unset or empty, the search reaches every parent. See [Where a terminal callback comes from](#where-a-terminal-callback-comes-from) | `lionagi/_settings.py` |
+| `LIONAGI_PROJECT_SEARCH_ROOT` | Stops the project-settings search at this directory (an absolute path to an existing directory); `/` lets it reach every parent. Unset or empty, the search stops at the nearest directory holding `.git` or the account home, whichever is nearer, and outside both reads only the run's directory. See [Where a terminal callback comes from](#where-a-terminal-callback-comes-from) | `lionagi/_settings.py` |
 | `LIONAGI_WORKER_LIVENESS_TIMEOUT` | Seconds `run()` waits for a CLI worker's first stream chunk before retrying once, then raising `WorkerLivenessError`; default `120`, `0` disables. Applied by default only to endpoints that stream output early (`claude_code`, `codex`) — buffered endpoints (`gemini-cli`, `pi`) are unaffected unless `liveness_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_WORKER_IDLE_TIMEOUT` | Maximum silence between chunks from an early-streaming CLI worker; resets per chunk, defaults to `600`, and `0` disables. A miss after partial output raises `WorkerLivenessError` (`worker.stream_idle`) without retry. Buffered endpoints are unaffected unless `idle_timeout` is passed explicitly to `run()` | `lionagi/operations/run/run.py` |
 | `LIONAGI_MAX_SUBAGENTS`, `LIONAGI_MAX_SUBAGENTS_HEAVY`, `LIONAGI_MAX_SUBAGENTS_<ENGINE>` | Machine-wide caps on CLI workers; unset or `0` means no cap. See [Agent caps and workload](#agent-caps-and-workload) | `lionhub/src/lionhub/providers/_subagent_admission.py` |

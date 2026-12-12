@@ -14,6 +14,11 @@ import pytest
 from lionhub.serve.mcp import _notify_hook, config, jobs
 
 
+def _command(argv):
+    """The command a spawn starts, without the group launcher in front of it."""
+    return list(argv[argv.index("--") + 1 :]) if "--" in argv else argv
+
+
 def test_sender_substitutes_into_the_delivery_command():
     argv = _notify_hook._substitute(
         ["notify", "--from", "{sender}", "--to", "{target}"],
@@ -276,7 +281,7 @@ def test_a_template_that_needs_a_sender_delivers_when_one_is_given(monkeypatch, 
     )
 
     assert rc == 0
-    assert spawned == [["notify", "--from", "seat-a"]]
+    assert [_command(argv) for argv in spawned] == [["notify", "--from", "seat-a"]]
 
 
 def test_a_template_without_the_placeholder_is_unaffected_by_a_missing_sender(
@@ -298,7 +303,7 @@ def test_a_template_without_the_placeholder_is_unaffected_by_a_missing_sender(
     )
 
     assert rc == 0
-    assert spawned == [["notify", rid]]
+    assert [_command(argv) for argv in spawned] == [["notify", rid]]
 
 
 class _Completed:

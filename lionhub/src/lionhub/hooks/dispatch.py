@@ -542,7 +542,7 @@ def _load_entries(project_dir: str, *, name_path: bool) -> tuple[list[_Entry], l
     import yaml
 
     from lionagi._errors import ConfigurationError
-    from lionagi._settings import find_project_settings_file, load_global_settings_layer
+    from lionagi.settings import find_project_settings_file, load_global_settings_layer
     from lionhub.hooks.external import ExternalHookConfigError
 
     try:
@@ -696,14 +696,13 @@ def _trusted_project_layer(
     import yaml
 
     from lionagi._errors import ConfigurationError
-    from lionagi._lionagi_dir_trust import UntrustedLionagiDirError, check_lionagi_dir
-    from lionagi._settings import _refuse_link_out_of_search_root
+    from lionagi._lionagi_dir_trust import UntrustedLionagiDirError
+    from lionagi.settings import check_project_settings_file
 
     left_out = f"{_PREFIX}: the project settings {shown} are left out"
     try:
         # The same refusals the settings loader applies to this file (ADR-0095, ADR-0088).
-        _refuse_link_out_of_search_root(candidate)
-        check_lionagi_dir("project settings", candidate, candidate.parent)
+        check_project_settings_file(candidate)
         resolved, data = _read_project_file(candidate)
     except (ConfigurationError, UntrustedLionagiDirError, OSError) as exc:
         return None, f"{left_out}: {_detail(exc, name_path)}"
@@ -1030,7 +1029,7 @@ def _own_failure(event: str, reason: str) -> DispatchResult:
 
 
 def _lionagi_home() -> Path:
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     return user_settings_path(check=False).parent
 

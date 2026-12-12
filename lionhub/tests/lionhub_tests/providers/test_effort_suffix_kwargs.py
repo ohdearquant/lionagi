@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The kwargs an effort-suffixed model name gives each CLI provider that takes effort.
 
-Claude Code takes it as ``effort``, clamped to the model's tiers, codex as ``reasoning_effort``
+Claude Code takes it as ``effort``, with ``ultra`` sent as ``max``, codex as ``reasoning_effort``
 and pi as ``thinking``, both as written. An effort passed as its own kwarg wins over the
 suffix, a name without a suffix sets no effort, and a provider that takes no effort keeps the
 name whole. Every case goes through ``iModel`` alone, so the table holds for any release.
@@ -20,13 +20,13 @@ _NO_EFFORT = object()
 _CASES = {
     "claude-high": ("claude_code", "sonnet-high", {}, "sonnet", "effort", "high"),
     "claude-xhigh-tier": ("claude_code", "sonnet-xhigh", {}, "sonnet", "effort", "xhigh"),
-    "claude-xhigh-clamped": (
+    "claude-xhigh-as-written": (
         "claude_code",
         "claude-opus-4-6-xhigh",
         {},
         "claude-opus-4-6",
         "effort",
-        "high",
+        "xhigh",
     ),
     "claude-ultra-clamped": ("claude_code", "opus-ultra", {}, "opus", "effort", "max"),
     "claude-alias-folded": ("claude", "opus-MAX", {}, "opus", "effort", "max"),
@@ -99,7 +99,7 @@ def test_a_provider_named_in_the_model_string_routes_the_same_way():
     built = iModel(model="claude_code/claude-opus-4-6-xhigh")
     kwargs = built.endpoint.config.kwargs
 
-    assert (kwargs["model"], kwargs["effort"]) == ("claude-opus-4-6", "high")
+    assert (kwargs["model"], kwargs["effort"]) == ("claude-opus-4-6", "xhigh")
 
 
 def test_a_provider_that_takes_no_effort_keeps_the_name_whole():

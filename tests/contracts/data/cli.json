@@ -3440,6 +3440,7 @@
                 "migrate",
                 "null-content",
                 "prune",
+                "runs",
                 "stats",
                 "terminal-consumer",
                 "vacuum",
@@ -3671,6 +3672,60 @@
               ],
               "subparsers": {}
             },
+            "runs": {
+              "prog": "li state runs",
+              "actions": [
+                "@fixture/help-option",
+                {
+                  "option_strings": [],
+                  "dest": "runs_command",
+                  "required": true,
+                  "nargs": "A...",
+                  "default": null,
+                  "choices": [
+                    "list",
+                    "remove"
+                  ],
+                  "help": null
+                }
+              ],
+              "subparsers": {
+                "list": {
+                  "prog": "li state runs list",
+                  "actions": [
+                    "@fixture/help-option",
+                    {
+                      "option_strings": [
+                        "--older-than"
+                      ],
+                      "dest": "older_than",
+                      "required": false,
+                      "nargs": null,
+                      "default": null,
+                      "choices": null,
+                      "help": "List only runs older than N days. Omit to list every run."
+                    }
+                  ],
+                  "subparsers": {}
+                },
+                "remove": {
+                  "prog": "li state runs remove",
+                  "actions": [
+                    "@fixture/help-option",
+                    {
+                      "option_strings": [],
+                      "dest": "run_id",
+                      "required": true,
+                      "nargs": null,
+                      "default": null,
+                      "choices": null,
+                      "help": "The run's full id; a prefix is refused."
+                    }
+                  ],
+                  "subparsers": {}
+                }
+              }
+            },
             "doctor": {
               "prog": "li state doctor",
               "actions": [
@@ -3709,7 +3764,7 @@
                   "nargs": 0,
                   "default": false,
                   "choices": null,
-                  "help": "Print what WOULD be swept, but don't update rows."
+                  "help": "Print what WOULD be swept and settled, but write nothing."
                 }
               ],
               "subparsers": {}
@@ -5134,6 +5189,17 @@
                   "default": false,
                   "choices": null,
                   "help": "Emit one JSON object instead of lines."
+                },
+                {
+                  "option_strings": [
+                    "--usage-ledger"
+                  ],
+                  "dest": "usage_ledger",
+                  "required": false,
+                  "nargs": null,
+                  "default": null,
+                  "choices": null,
+                  "help": "The usage ledger directory: one <account>.json per Claude Code account, holding the newest usage report its writer saw. Default: the directory LIONAGI_USAGE_LEDGER_DIR names; with neither, no ledger is read."
                 }
               ],
               "subparsers": {}

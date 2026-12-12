@@ -239,6 +239,8 @@ MOVED: tuple[Moved, ...] = (
         "2.0.0",
         # The request model the OpenAI-compatible chat endpoints share, with the OpenAI model lists.
         ("lionagi.service.connections._chat_schemas", "lionhub.providers._chat_schemas"),
+        # Text chunking and directory ingestion, called only by the hub's tools.
+        ("lionagi.libs.file", "lionhub.tools.chunking"),
     ),
 )
 

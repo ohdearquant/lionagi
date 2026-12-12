@@ -639,8 +639,8 @@ def _trust_project(cwd: str | None, *, assume_yes: bool) -> int:
     user settings under ``trusted_hook_settings``; a record for the same path is replaced.
     """
     from lionagi._lionagi_dir_trust import trust_step_refusal
-    from lionagi._settings import find_project_settings_file
     from lionagi.plugins._user_settings import locked_user_settings
+    from lionagi.settings import find_project_settings_file
 
     refusal = trust_step_refusal("hooks trust")
     if refusal is not None:

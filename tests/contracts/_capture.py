@@ -20,9 +20,12 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -312,22 +315,24 @@ def _run_cli_env(
     }
 
 
-_DIFFERENTIAL_FAKE_HOME = "/tmp/lionagi-differential-fake-home"
-_DIFFERENTIAL_FAKE_TMPDIR = "/tmp/lionagi-differential-fake-tmp"
 _DIFFERENTIAL_FAKE_USER = "lionagi-differential-fake-user"
 
 
-def _environment_and_cwd_runs(argv: Sequence[str], timeout: float) -> list[dict[str, Any]]:
-    fake_cwd = Path(_DIFFERENTIAL_FAKE_TMPDIR)
-    fake_cwd.mkdir(parents=True, exist_ok=True)
+def _environment_and_cwd_runs(
+    argv: Sequence[str], timeout: float, scratch: Path
+) -> list[dict[str, Any]]:
+    """Run *argv* once as it is and once with ``HOME``, ``TMPDIR``, the user names and the
+    working directory changed, the changed directories placed under *scratch*."""
+    fake_cwd = scratch / "tmp"
+    fake_cwd.mkdir(exist_ok=True)
     args = list(argv)
     return [
         _run_cli_env(args, timeout=timeout),
         _run_cli_env(
             args,
             env_overrides={
-                "HOME": _DIFFERENTIAL_FAKE_HOME,
-                "TMPDIR": _DIFFERENTIAL_FAKE_TMPDIR,
+                "HOME": str(scratch / "home"),
+                "TMPDIR": str(fake_cwd),
                 "USER": _DIFFERENTIAL_FAKE_USER,
                 "LOGNAME": _DIFFERENTIAL_FAKE_USER,
                 "USERNAME": _DIFFERENTIAL_FAKE_USER,
@@ -356,10 +361,29 @@ def differential_capture_many(
     if len(keys) != len(set(keys)):
         raise ValueError("differential capture argv values must be unique")
 
-    runs = {argv: _environment_and_cwd_runs(argv, timeout) for argv in keys}
-    _wait_for_next_wall_clock_second()
-    for argv in keys:
-        runs[argv].append(_run_cli_env(list(argv), timeout=timeout))
+    # Each call gets its own directory, so concurrent runs never share one and a sandbox
+    # that refuses a fixed path outside its temporary directory can still run the check.
+    # The runs are compared with each other, never with a fixed path, so the directory's
+    # name reaches no expected output. Two cases run at once, each under a directory of its
+    # own, so they never share a changed HOME or working directory, and every case takes its
+    # first two samples before the shared wall-clock boundary is crossed.
+    with (
+        tempfile.TemporaryDirectory(prefix="lionagi-differential-") as scratch,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        directories = [Path(scratch) / str(index) for index in range(len(keys))]
+        for directory in directories:
+            directory.mkdir()
+        initial = pool.map(
+            lambda argv, directory: _environment_and_cwd_runs(argv, timeout, directory),
+            keys,
+            directories,
+        )
+        runs = dict(zip(keys, initial, strict=True))
+        _wait_for_next_wall_clock_second()
+        final = pool.map(partial(_run_cli_env, timeout=timeout), map(list, keys))
+        for argv, sample in zip(keys, final, strict=True):
+            runs[argv].append(sample)
     return runs
 
 

@@ -117,18 +117,6 @@
       "layer": "foundation",
       "owner": "credential_fields"
     },
-    "lionagi.libs.file": {
-      "layer": "foundation",
-      "owner": "utilities"
-    },
-    "lionagi.libs.file.chunk": {
-      "layer": "foundation",
-      "owner": "utilities"
-    },
-    "lionagi.libs.file.process": {
-      "layer": "foundation",
-      "owner": "utilities"
-    },
     "lionagi.libs.nested": {
       "layer": "foundation",
       "owner": "utilities"
@@ -194,6 +182,10 @@
       "owner": "primitives"
     },
     "lionagi.ln._cache": {
+      "layer": "foundation",
+      "owner": "primitives"
+    },
+    "lionagi.ln._group_launcher": {
       "layer": "foundation",
       "owner": "primitives"
     },
@@ -506,18 +498,6 @@
       "owner": "operations"
     },
     "lionagi.operations.schema.structure": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.select": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.select.select": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.select.utils": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -916,6 +896,10 @@
     "lionagi.session.signal": {
       "layer": "sdk",
       "owner": "session"
+    },
+    "lionagi.settings": {
+      "layer": "sdk",
+      "owner": "configuration"
     },
     "lionagi.studio": {
       "layer": "root",

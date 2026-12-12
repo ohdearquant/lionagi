@@ -74,6 +74,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from lionagi._errors import CLIInputRefusedError
 from lionagi._provider_errors import NestedAgentRefusedError, SubagentAdmissionRefusedError
 from lionagi.ln._proc import process_create_time, start_time_matches
 from lionagi.ln.concurrency import sleep as _sleep
@@ -110,6 +111,7 @@ __all__ = (
     "admit_subagent",
     "child_agent_depth",
     "engine_cap_env",
+    "refuse_heavy_confinement_at_light",
     "refuse_nested_agent",
     "set_child_agent_depth",
     "subagent_admission_status",
@@ -252,6 +254,21 @@ def child_agent_depth() -> int:
 SubagentWorkload = Literal["light", "heavy"]
 WORKLOADS: tuple[str, ...] = ("light", "heavy")
 DEFAULT_WORKLOAD = "heavy"
+
+
+def refuse_heavy_confinement_at_light(workload: str, confinement: str | None) -> None:
+    """Refuse a CLI request counted ``light`` that asks to run with the ``heavy`` sandbox.
+
+    An agent is confined light when its workload or its confinement says light, so the one
+    pair a request cannot carry is a ``light`` workload with a ``heavy`` confinement: the
+    agent would hold a light slot while running with a heavy agent's reach.
+    """
+    if workload == "light" and confinement == "heavy":
+        raise CLIInputRefusedError(
+            "confinement 'heavy' is refused at workload 'light': an agent counted light is "
+            "confined light; declare the workload 'heavy' to run it with the heavy sandbox"
+        )
+
 
 _POLL_SECONDS = 2.0
 # An admission lock is held only while one process counts and takes a pool's slots, or

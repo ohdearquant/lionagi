@@ -227,6 +227,14 @@ def project_attention(
             continue
         seen.add(item["id"])
         disposition = dispositions.get(item["id"])
+        # An acknowledgement recorded while a play was unreadable covers that state only.
+        # Once the play reads as a gate again, the gate needs its own acknowledgement.
+        if (
+            disposition is not None
+            and item["reason"] == "gated"
+            and disposition.get("source_status") == "unavailable"
+        ):
+            disposition = None
         if disposition is not None:
             item["disposition"] = dict(disposition)
             state = disposition.get("state")

@@ -1003,6 +1003,9 @@ export interface RunListParams {
   search?: string;
   /** "recent" (default) or "cost" — highest reported spend first, server-side. */
   sort?: RunSort;
+  /** The previous page's next_cursor; replaces page on the "active" list in its
+   * default order. */
+  cursor?: string;
 }
 
 export interface RunListResponse {
@@ -1013,6 +1016,14 @@ export interface RunListResponse {
   total_pages: number;
   has_next: boolean;
   has_prev: boolean;
+  /** True when the server applied the "active" status filter. A server older
+   * than that filter reads "active" as a stored status and answers an empty
+   * page, so only this flag says the page is the in-flight set. */
+  active_only?: boolean;
+  /** Continues the "active" list after this page's last run; null on its last
+   * page and on every other list. Older servers omit it and page that list by
+   * page number. */
+  next_cursor?: string | null;
 }
 
 export async function listRuns(params?: RunListParams): Promise<RunListResponse> {
@@ -1027,6 +1038,7 @@ export async function listRuns(params?: RunListParams): Promise<RunListResponse>
   }
   if (params?.search) query.set("search", params.search);
   if (params?.sort) query.set("sort", params.sort);
+  if (params?.cursor) query.set("cursor", params.cursor);
   for (const value of params?.status ?? []) query.append("status", value);
   for (const value of params?.kind ?? []) query.append("kind", value);
   const suffix = query.toString() ? `?${query.toString()}` : "";
@@ -2006,6 +2018,11 @@ export interface InvocationListResponse {
   completed_total: number;
   /** Terminal records matching skill/plugin, ignoring params.status; older servers omit it. */
   finished_total?: number | null;
+  /** True when the server applied the "active" status filter; see RunListResponse. */
+  active_only?: boolean;
+  /** Continues the "active" list after this page's last row; null on its last page.
+   * Older servers omit it and page that list by offset. */
+  next_cursor?: string | null;
 }
 
 export interface InvocationListParams {
@@ -2014,6 +2031,8 @@ export interface InvocationListParams {
   status?: string;
   limit?: number;
   offset?: number;
+  /** The previous page's next_cursor; replaces offset on the "active" list. */
+  cursor?: string;
   /** Ask the server for the recorded-usage aggregates; polls leave it off. */
   includeUsage?: boolean;
 }
@@ -2027,6 +2046,7 @@ export async function listInvocations(
   if (params?.status) query.set("status", params.status);
   if (params?.limit !== undefined) query.set("limit", String(params.limit));
   if (params?.offset !== undefined) query.set("offset", String(params.offset));
+  if (params?.cursor) query.set("cursor", params.cursor);
   if (params?.includeUsage) query.set("include_usage", "true");
   const qs = query.toString();
   return fetchJson<InvocationListResponse>(`/api/invocations/${qs ? `?${qs}` : ""}`);
@@ -2800,14 +2820,6 @@ export interface AttentionBoardSample {
 /** Read both Mission Control and Attention from the same server-owned projection. */
 export function readAttentionBoard(): Promise<AttentionBoardSample> {
   return fetchJson<AttentionBoardSample>("/api/attention/?include_board=true");
-}
-
-/** Batch-read current, non-lapsed dispositions keyed by item_id. */
-export async function listAttentionDispositions(): Promise<Record<string, AttentionDisposition>> {
-  const res = await fetchJson<{ dispositions: Record<string, AttentionDisposition> }>(
-    "/api/attention/dispositions/",
-  );
-  return res.dispositions;
 }
 
 /**

@@ -679,7 +679,8 @@
     "counts": {
       "orchestrations": "{count, plural, other {#개 오케스트레이션 활성}}",
       "agents": "{count, plural, other {#개 에이전트 라이브}}",
-      "attention": "{count, plural, other {#개 주의 필요}}"
+      "attention": "{count, plural, other {#개 주의 필요}}",
+      "partial": "실행 중인 작업의 일부만 표시됩니다"
     },
     "group": {
       "direct": "직접",
@@ -750,6 +751,7 @@
     },
     "attention": {
       "incomplete": "주의가 필요한 항목의 데이터가 불완전합니다.",
+      "daemonTooOld": "이 데몬은 1.2.0보다 오래된 버전이라 주의가 필요한 항목을 제공하지 않습니다. 확인하려면 데몬을 업그레이드하세요.",
       "title": "주의 필요",
       "viewAll": "모두 보기 →",
       "open": "열기 →",

@@ -13,17 +13,23 @@ import asyncio
 import logging
 import os
 import re
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from functools import partial
+from typing import Any, TypeVar
 
 from lionagi.ln import (
     aterminate_process_group,
     capture_group_witnesses,
-    observe_process_group_leader,
     prepare_process_group_env,
 )
-from lionagi.ln._proc import env_without_state_db_url
+from lionagi.ln._proc import (
+    _await_child_exit,
+    _close_group_launch,
+    _end_abandoned_spawn,
+    _spawn_in_group,
+    env_without_state_db_url,
+)
 from lionagi.ln.concurrency import CancelScope, get_cancelled_exc_class
 from lionagi.ln.concurrency.errors import shield_quietly
 
@@ -55,6 +61,11 @@ _NAME_PLACEHOLDER = "{name}"
 # and the variable exported, rather than blocking every leg.
 _LOOKUP_TIMEOUT_SECONDS = 15.0
 _REAP_TIMEOUT_SECONDS = 2.0
+# What a lookup command that has exited left running in its group gets SIGTERM, and
+# SIGKILL once this has passed.
+_LEFTOVER_GRACE_SECONDS = 1.0
+
+_T = TypeVar("_T")
 
 _ALLOWED_KEYS = frozenset({"argv", "names", "enabled"})
 
@@ -227,11 +238,16 @@ def _close_stdout_pipe(proc: asyncio.subprocess.Process) -> None:
 async def _terminate_and_reap(
     proc: asyncio.subprocess.Process,
     leader_created: float | None,
+    group_marker: str,
     *,
     ignore_drain_failure: bool,
 ) -> None:
+    # The spawn marker lets a member that outlived the lookup, the launcher's sentinel among
+    # them, prove the group is still this lookup's once the command itself has exited.
     group_witnesses = (
-        capture_group_witnesses(proc, expected_leader_created=leader_created)
+        capture_group_witnesses(
+            proc, expected_leader_created=leader_created, expected_marker=group_marker
+        )
         if leader_created is not None
         else ()
     )
@@ -240,6 +256,7 @@ async def _terminate_and_reap(
         await aterminate_process_group(proc, grace=None, group_witnesses=group_witnesses)
     except Exception as exc:  # noqa: BLE001 -- still reap the child, then re-raise below
         terminate_error = exc
+    _close_group_launch(proc)
 
     async def drain() -> None:
         # Waiting for process exit can also wait for stdout to close. Discard
@@ -283,8 +300,10 @@ async def _terminate_and_reap(
         logger.warning("secret lookup cleanup exceeded its reap timeout")
 
 
-async def _terminate(proc: asyncio.subprocess.Process, leader_created: float | None) -> None:
-    await _terminate_and_reap(proc, leader_created, ignore_drain_failure=True)
+async def _terminate(
+    proc: asyncio.subprocess.Process, leader_created: float | None, group_marker: str
+) -> None:
+    await _terminate_and_reap(proc, leader_created, group_marker, ignore_drain_failure=True)
 
 
 async def _await_cleanup(operation: Awaitable[None]) -> None:
@@ -312,6 +331,102 @@ async def _await_cleanup(operation: Awaitable[None]) -> None:
         raise
 
 
+async def _spawn_lookup(
+    argv: Sequence[str], child_env: dict[str, str], group_marker: str
+) -> tuple[asyncio.subprocess.Process, float | None]:
+    """Start a lookup command in a group of its own, through the group launcher.
+
+    The launcher keeps a member in the group that teardown can read after the command has
+    exited and left only a platform binary behind, about 10 ms per lookup. The spawn is
+    shielded: the OS has started the child before the call returns, so a cancellation landing
+    inside it would lose the only handle to that group, and the done-callback ends the group
+    once the handle arrives.
+    """
+    spawn = asyncio.ensure_future(
+        _spawn_in_group(
+            argv,
+            child_env,
+            group_marker,
+            stdin=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    )
+    try:
+        return await shield_quietly(spawn)
+    except BaseException:
+        spawn.add_done_callback(partial(_end_abandoned_spawn, group_marker))
+        raise
+
+
+async def _end_what_is_left(
+    proc: asyncio.subprocess.Process, leader_created: float | None, group_marker: str
+) -> None:
+    """End what a lookup command that has exited left running in its process group.
+
+    A helper the command started and left in its group gets SIGTERM, then SIGKILL after
+    :data:`_LEFTOVER_GRACE_SECONDS`, as a flow's command step and a scheduled command do. A
+    helper that started a session of its own is not a member and keeps running; gpg-agent,
+    rbw-agent and ssh-agent start their own. The group is read while the launcher's sentinel,
+    which carries the spawn marker, still proves it is this lookup's, and the sentinel ends
+    with it. The command has exited, so what it wrote is already in its output; a failure here
+    is logged by its type and the lookup keeps its result.
+    """
+
+    async def end() -> None:
+        group_witnesses = (
+            capture_group_witnesses(
+                proc, expected_leader_created=leader_created, expected_marker=group_marker
+            )
+            if leader_created is not None
+            else ()
+        )
+        try:
+            await aterminate_process_group(
+                proc, grace=_LEFTOVER_GRACE_SECONDS, group_witnesses=group_witnesses
+            )
+        finally:
+            _close_group_launch(proc)
+
+    try:
+        await _await_cleanup(end())
+    except Exception as exc:  # noqa: BLE001 -- the command has exited; keep the result
+        logger.warning("secret lookup group cleanup failed (%s)", type(exc).__name__)
+
+
+async def _read_ending_what_is_left(
+    proc: asyncio.subprocess.Process,
+    read: Callable[[], Awaitable[_T]],
+    leader_created: float | None,
+    group_marker: str,
+) -> tuple[_T, bool]:
+    """Read the command's output, ending what it left in its group as soon as it exits.
+
+    A helper the command leaves in its group keeps the command's stdout open unless it sends
+    its own output elsewhere, and the output then ends only once that helper has gone. So the
+    command's own exit is watched beside the read: when it comes first, the rest of the group
+    is ended there, which closes the output and lets the read finish with what the command
+    wrote. Returns the read's result and whether the group has been ended.
+
+    When the group cannot be ended, because nothing proves its members are still this
+    lookup's or the signal fails, the read keeps waiting for the output's end under the
+    lookup's timeout, as it did before the exit was watched: a value whose end was never
+    read is not known to be whole, and a helper that exits on its own still closes it.
+    """
+    reading = asyncio.ensure_future(read())
+    exited = asyncio.ensure_future(_await_child_exit(proc))
+    try:
+        await asyncio.wait({reading, exited}, timeout=None, return_when=asyncio.FIRST_COMPLETED)
+        ended = False
+        if not reading.done():
+            await _end_what_is_left(proc, leader_created, group_marker)
+            ended = True
+        return await reading, ended
+    finally:
+        for task in (reading, exited):
+            task.cancel()
+        await asyncio.gather(reading, exited, return_exceptions=True)
+
+
 async def _run_lookup(lookup: ResolvedSecretLookup, name: str) -> str | None:
     """Run the lookup for one variable, returning its value or None.
 
@@ -326,38 +441,30 @@ async def _run_lookup(lookup: ResolvedSecretLookup, name: str) -> str | None:
     # A configured command: it names its own store if it needs one.
     child_env, group_marker = prepare_process_group_env(env_without_state_db_url())
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
-            env=child_env,
-        )
-        leader_created = observe_process_group_leader(
-            getattr(proc, "pid", None),
-            expected_marker=group_marker,
-        )
-        stdout_bytes, _ = await asyncio.wait_for(
-            proc.communicate(), timeout=_LOOKUP_TIMEOUT_SECONDS
+        proc, leader_created = await _spawn_lookup(argv, child_env, group_marker)
+        (stdout_bytes, _), ended = await asyncio.wait_for(
+            _read_ending_what_is_left(proc, proc.communicate, leader_created, group_marker),
+            timeout=_LOOKUP_TIMEOUT_SECONDS,
         )
     except TimeoutError:
         if proc is not None:
-            await _cleanup_after_lookup_failure(proc, leader_created)
+            await _cleanup_after_lookup_failure(proc, leader_created, group_marker)
         logger.warning("secret lookup %s for %s timed out", program, name)
         return None
     except get_cancelled_exc_class():
         if proc is not None:
             try:
-                await _await_cleanup(_terminate(proc, leader_created))
+                await _await_cleanup(_terminate(proc, leader_created, group_marker))
             except get_cancelled_exc_class():
                 pass  # cleanup finished; retain the cancellation already in flight
             except Exception:  # noqa: BLE001 -- cleanup must not replace cancellation
                 logger.warning("secret lookup cleanup failed during cancellation")
         raise
     except Exception as exc:  # noqa: BLE001 -- a lookup failure must never block a spawn
-        if proc is not None and proc.returncode is None:
-            await _cleanup_after_lookup_failure(proc, leader_created)
+        if proc is not None:
+            if proc.returncode is None:
+                await _cleanup_after_lookup_failure(proc, leader_created, group_marker)
+            _close_group_launch(proc)
         # Only the exception type: a message can carry the argv, and the argv
         # carries the variable's location in whatever store is being read.
         logger.warning(
@@ -365,6 +472,8 @@ async def _run_lookup(lookup: ResolvedSecretLookup, name: str) -> str | None:
         )
         return None
 
+    if not ended:
+        await _end_what_is_left(proc, leader_created, group_marker)
     if proc.returncode != 0:
         logger.warning("secret lookup %s for %s exited %s", program, name, proc.returncode)
         return None
@@ -372,9 +481,9 @@ async def _run_lookup(lookup: ResolvedSecretLookup, name: str) -> str | None:
 
 
 async def _terminate_draining(
-    proc: asyncio.subprocess.Process, leader_created: float | None
+    proc: asyncio.subprocess.Process, leader_created: float | None, group_marker: str
 ) -> None:
-    await _terminate_and_reap(proc, leader_created, ignore_drain_failure=False)
+    await _terminate_and_reap(proc, leader_created, group_marker, ignore_drain_failure=False)
 
 
 @dataclass(frozen=True)
@@ -431,39 +540,37 @@ async def lookup_one_name(
             del chunk
 
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
-            env=child_env,
+        proc, leader_created = await _spawn_lookup(argv, child_env, group_marker)
+        out, ended = await asyncio.wait_for(
+            _read_ending_what_is_left(
+                proc, partial(read_bounded, proc), leader_created, group_marker
+            ),
+            timeout=_LOOKUP_TIMEOUT_SECONDS,
         )
-        leader_created = observe_process_group_leader(
-            getattr(proc, "pid", None),
-            expected_marker=group_marker,
-        )
-        out = await asyncio.wait_for(read_bounded(proc), timeout=_LOOKUP_TIMEOUT_SECONDS)
     except TimeoutError:
         if proc is not None:
-            await _cleanup_after_lookup_failure(proc, leader_created)
+            await _cleanup_after_lookup_failure(proc, leader_created, group_marker)
         return OneNameLookup(failure="timeout")
     except get_cancelled_exc_class():
         if proc is not None:
             try:
-                await _await_cleanup(_terminate_draining(proc, leader_created))
+                await _await_cleanup(_terminate_draining(proc, leader_created, group_marker))
             except get_cancelled_exc_class():
                 pass  # cleanup finished; retain the cancellation already in flight
             except Exception:  # noqa: BLE001 -- cleanup must not replace cancellation
                 logger.warning("secret lookup cleanup failed during cancellation")
         raise
     except Exception:  # noqa: BLE001 -- the exception can carry argv; only the outcome leaves
-        if proc is not None and proc.returncode is None:
-            await _cleanup_after_lookup_failure(proc, leader_created)
+        if proc is not None:
+            if proc.returncode is None:
+                await _cleanup_after_lookup_failure(proc, leader_created, group_marker)
+            _close_group_launch(proc)
         return OneNameLookup(failure="failed_to_run")
     if out is None:
-        await _cleanup_after_lookup_failure(proc, leader_created)
+        await _cleanup_after_lookup_failure(proc, leader_created, group_marker)
         return OneNameLookup(failure="too_long")
+    if not ended:
+        await _end_what_is_left(proc, leader_created, group_marker)
     if proc.returncode != 0:
         return OneNameLookup(failure="exit_nonzero")
     return OneNameLookup(value=out)
@@ -580,9 +687,9 @@ async def _fill_from_resolution(
 
 
 async def _cleanup_after_lookup_failure(
-    proc: asyncio.subprocess.Process, leader_created: float | None
+    proc: asyncio.subprocess.Process, leader_created: float | None, group_marker: str
 ) -> None:
     try:
-        await _await_cleanup(_terminate_draining(proc, leader_created))
+        await _await_cleanup(_terminate_draining(proc, leader_created, group_marker))
     except Exception:  # noqa: BLE001 -- cleanup errors may contain command arguments or output
         logger.warning("secret lookup cleanup failed")

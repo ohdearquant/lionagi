@@ -213,28 +213,22 @@ def test_a_malformed_fallback_is_refused_when_the_profile_is_read(keys, match):
 # ---- launch -----------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_a_codex_profile_with_a_fallback_is_refused_at_launch(
-    monkeypatch, tmp_path, logins, agents_dir
-):
-    from lionhub.serve.cli.agent import _run_agent
+def test_a_fallback_on_a_provider_with_no_accounts_is_refused(agents_dir):
+    """A Claude Code run and a Codex run move; a run on any other provider has no account to
+    move to, and the refusal names the profile file and the provider."""
+    from lionhub.serve.cli.agent import _check_account_fallback
 
-    homes = []
-    for name in ("one", "two"):
-        home = tmp_path / f"codex-{name}"
-        home.mkdir()
-        (home / "config.toml").write_text("")
-        homes.append(f'[codex.{name}]\nhome = "{home.resolve()}"\n')
-    (logins / accounts.ACCOUNTS_FILE).write_text("".join(homes))
-    path = _write_role(agents_dir, model="codex/gpt-5.5", account="one", account_fallback="[two]")
-    seen = _harness(monkeypatch, tmp_path, {})
+    path = _write_role(
+        agents_dir, model="gemini-cli/gemini-3", account="alpha", account_fallback="[two]"
+    )
+    profile = _parse_profile("role", path.read_text())
 
-    with pytest.raises(SubscriptionAccountError, match="moves only a Claude Code run") as caught:
-        await _run_agent(None, PROMPT, agent_name="role")
+    with pytest.raises(
+        SubscriptionAccountError, match="moves only a Claude Code or a Codex run"
+    ) as c:
+        _check_account_fallback("role", profile, "gemini-cli")
 
-    assert str(path) in str(caught.value) and "account_fallback" in str(caught.value)
-    assert "'codex'" in str(caught.value)
-    assert seen["env"] == [] and seen["manifest"] == []
+    assert str(path) in str(c.value) and "'gemini-cli'" in str(c.value)
 
 
 @pytest.mark.asyncio

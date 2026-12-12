@@ -8030,6 +8030,24 @@
           "summary": "List Invocations",
           "parameters": [
             {
+              "name": "cursor",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The next_cursor of the previous page of the 'active' list. That list is ordered by start time, newest first, so a row updated while it is read keeps its place.",
+                "title": "Cursor"
+              },
+              "description": "The next_cursor of the previous page of the 'active' list. That list is ordered by start time, newest first, so a row updated while it is read keeps its place."
+            },
+            {
               "name": "limit",
               "in": "query",
               "required": false,
@@ -8087,8 +8105,10 @@
                     "type": "null"
                   }
                 ],
+                "description": "Status filter. 'active' selects every invocation still in flight before the page limit applies.",
                 "title": "Status"
-              }
+              },
+              "description": "Status filter. 'active' selects every invocation still in flight before the page limit applies."
             }
           ],
           "responses": {
@@ -9867,6 +9887,24 @@
           "summary": "List Runs",
           "parameters": [
             {
+              "name": "cursor",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The next_cursor of the previous page of the 'active' list in its default order. That list is ordered by creation time, newest first, so a run updated while it is read keeps its place.",
+                "title": "Cursor"
+              },
+              "description": "The next_cursor of the previous page of the 'active' list in its default order. That list is ordered by creation time, newest first, so a run updated while it is read keeps its place."
+            },
+            {
               "name": "kind",
               "in": "query",
               "required": false,
@@ -10008,10 +10046,10 @@
                     "type": "null"
                   }
                 ],
-                "description": "Repeated status filter",
+                "description": "Repeated status filter. 'active' selects every run still in flight before the page limit applies.",
                 "title": "Status"
               },
-              "description": "Repeated status filter"
+              "description": "Repeated status filter. 'active' selects every run still in flight before the page limit applies."
             },
             {
               "name": "tag",

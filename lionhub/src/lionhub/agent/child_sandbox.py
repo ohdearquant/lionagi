@@ -42,7 +42,9 @@ __all__ = (
     "DEFAULT_DENY_READ",
     "PROJECT_CONFIG_NAMES",
     "ChildSandboxPolicy",
+    "admit_claude_read_roots",
     "agy_keychain_allowed",
+    "bind_resumed_profile",
     "check_claude_cli_floor",
     "check_sandbox_backend",
     "claude_settings_argument",
@@ -64,6 +66,7 @@ __all__ = (
     "refuse_unheld_read_roots",
     "resolve_child_sandbox",
     "run_state_paths",
+    "single_tenant_uid_declared",
     "warn_project_child_sandbox",
     "with_profile_deny_read",
 )
@@ -195,10 +198,20 @@ PROJECT_CONFIG_NAMES: tuple[str, ...] = (
 #: Programs Claude Code's sandbox needs on Linux and WSL2.
 _LINUX_BACKEND_PROGRAMS: tuple[str, ...] = ("bwrap", "socat")
 
-# ``enabled`` and ``agy_keychain`` are read from the global settings block only: an ``extends``
-# file holds the layer keys, and a ``profiles`` entry holds ``allow_read``, so either refuses them.
+# ``enabled``, ``agy_keychain`` and ``single_tenant_uid`` are read from the global settings block
+# only: an ``extends`` file holds the layer keys, and a ``profiles`` entry holds ``allow_read``,
+# so either refuses them.
 _ROOT_KEYS = frozenset(
-    {"enabled", "agy_keychain", "deny_read", "allow_write", "deny_edit", "profiles", "extends"}
+    {
+        "enabled",
+        "agy_keychain",
+        "single_tenant_uid",
+        "deny_read",
+        "allow_write",
+        "deny_edit",
+        "profiles",
+        "extends",
+    }
 )
 _LAYER_KEYS = frozenset({"deny_read", "allow_write", "deny_edit", "profiles"})
 
@@ -208,7 +221,7 @@ _warned_project_files: set[str] = set()
 
 def _settings_file() -> Path:
     """The user settings file lionagi reads, for a message that names it."""
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     return user_settings_path(check=False)
 
@@ -429,14 +442,26 @@ _MAX_LINK_HOPS = 40
 
 
 def _link_hops(path: str) -> list[str]:
-    """Every link ``path`` passes through, then the path it finally resolves to.
+    """Each link the last component of ``path`` leads through, then the path it resolves to.
 
-    Each hop is named, not only the last, because replacing any link in a chain redirects
-    what the first one loads. Resolution is not strict, so a link whose target is missing
-    still names that target.
+    The walk starts in the real directory holding the last component, so a ``..`` is taken
+    where a preceding link leads, as it is when the file is read, and the last component is
+    named there when it is a link. Each later hop is named, not only the last, because
+    replacing any link in a chain redirects what the first one loads. A link that is a
+    directory component of the path or of a hop is followed but not named. Resolution is not
+    strict, so a link whose target is missing still names that target.
     """
     hops: list[str] = []
-    current = os.path.abspath(os.path.expanduser(path))
+    expanded = os.path.expanduser(path)
+    while len(expanded) > 1 and expanded.endswith(("/", "/.")):
+        expanded = expanded[:-1] if expanded.endswith("/") else expanded[:-2]
+    parent, name = os.path.split(expanded)
+    if name in ("", ".", ".."):
+        current = os.path.realpath(expanded)
+    else:
+        current = os.path.join(os.path.realpath(parent or os.curdir), name)
+    if os.path.islink(current):
+        hops.append(current)
     for _ in range(_MAX_LINK_HOPS):
         if not os.path.islink(current):
             break
@@ -504,7 +529,7 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
             named relative to the working directory.
     """
     from lionagi._paths import checked_lionagi_home
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     home = str(checked_lionagi_home("the configuration later runs load"))
     paths: list[str] = []
@@ -722,6 +747,17 @@ def _read_extends(raw: Any) -> list[tuple[list[str], dict]]:
     return layers
 
 
+class _ProfileReadRuleError(ConfigurationError):
+    """An agent profile refused over its ``deny_read``, ``read_roots`` or ``read_only``: a value
+    that is malformed, cannot be read, or sits outside the leading frontmatter.
+
+    A caller that runs a role on its other settings when the role's profile fails to load tells
+    this refusal from any other by its type, never by the words of its message.
+    """
+
+    __slots__ = ()
+
+
 #: Characters that make an entry a pattern on some route. An agent profile's ``deny_read`` entry
 #: may hold none of them, so every route reads it as the one path it names.
 _PATTERN_CHARACTERS = frozenset("*?[]{}")
@@ -739,7 +775,7 @@ def profile_deny_read(profile: str, raw: Any) -> tuple[str, ...]:
     exist is accepted and denies the path if it appears. ``None`` (the key absent) is ``()``.
 
     Raises:
-        ConfigurationError: the value is not a list of non-empty strings, or an entry breaks one
+        _ProfileReadRuleError: the value is not a list of non-empty strings, or an entry breaks one
             of the rules above; the message names the entry.
     """
     if raw is None:
@@ -760,7 +796,7 @@ def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
     value only when the key is present, so ``None`` (the key written with no value) is refused.
 
     Raises:
-        ConfigurationError: the value is not a list of non-empty strings, or an entry breaks one
+        _ProfileReadRuleError: the value is not a list of non-empty strings, or an entry breaks one
             of the rules above; the message names the entry.
     """
     label = f"agent profile {profile!r}: read_roots"
@@ -774,12 +810,12 @@ def profile_read_roots(profile: str, raw: Any) -> tuple[str, ...]:
             # refused here, before the shape rules would call them relative.
             if isinstance(raw_entry, str) and raw_entry.strip():
                 if re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/") in {"", "~"}:
-                    raise ConfigurationError(f"{label} entry {raw_entry!r} {home_refusal}")
+                    raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} {home_refusal}")
     entries = _profile_paths(label, raw, "name each directory the agent reads")
     for entry in entries:
         # By identity, not spelling: on a case-insensitive volume ``/users`` holds ``/Users/u``.
         if _reaches_home(entry):
-            raise ConfigurationError(f"{label} entry {entry!r} {home_refusal}")
+            raise _ProfileReadRuleError(f"{label} entry {entry!r} {home_refusal}")
     return entries
 
 
@@ -787,22 +823,22 @@ def _profile_paths(label: str, raw: Any, purpose: str) -> tuple[str, ...]:
     """An agent profile's list of paths under ``label``, checked by the rules
     :func:`profile_deny_read` states; ``purpose`` ends the refusal of a pattern entry."""
     if not isinstance(raw, list) or not all(isinstance(p, str) and p.strip() for p in raw):
-        raise ConfigurationError(f"{label} must be a list of non-empty paths")
+        raise _ProfileReadRuleError(f"{label} must be a list of non-empty paths")
     entries: list[str] = []
     for raw_entry in raw:
         if _PATTERN_CHARACTERS.intersection(raw_entry):
-            raise ConfigurationError(f"{label} entry {raw_entry!r} is a pattern; {purpose}")
+            raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} is a pattern; {purpose}")
         path = re.sub(r"/{2,}", "/", raw_entry.strip()).rstrip("/")
         if not path.startswith(("~/", "/")):
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"{label} entry {raw_entry!r} must be an absolute path or start with '~/'"
             )
         if any(part in {".", ".."} for part in path.split("/")):
-            raise ConfigurationError(f"{label} entry {raw_entry!r} must not contain '.' or '..'")
+            raise _ProfileReadRuleError(f"{label} entry {raw_entry!r} must not contain '.' or '..'")
         written = os.path.normpath(os.path.expanduser(path))
         resolved = os.path.realpath(written)
         if resolved != written:
-            raise ConfigurationError(
+            raise _ProfileReadRuleError(
                 f"{label} entry {raw_entry!r} passes through a symbolic link and resolves to "
                 f"{resolved!r}; write that path instead"
             )
@@ -1069,7 +1105,7 @@ def _global_settings() -> dict:
 
     A global file that cannot be read or parsed refuses the launch.
     """
-    from lionagi._settings import load_settings
+    from lionagi.settings import load_settings
 
     try:
         return load_settings(include_project=False)
@@ -1088,7 +1124,7 @@ def warn_project_child_sandbox(project_dir: str | Path | None = None) -> None:
     report; this check never raises.
     """
     from lionagi._lionagi_dir_trust import UntrustedLionagiDirError
-    from lionagi._settings import find_project_settings_file, load_project_settings_layer
+    from lionagi.settings import find_project_settings_file, load_project_settings_layer
 
     try:
         path = find_project_settings_file(project_dir)
@@ -1159,6 +1195,7 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
     if not isinstance(enabled, bool):
         raise _refusal("child_sandbox: enabled must be true or false")
     _agy_keychain_value(raw)
+    _single_tenant_uid_value(raw)
 
     layers = [("child_sandbox", {k: v for k, v in raw.items() if k in _LAYER_KEYS})]
     extends = _read_extends(raw.get("extends", []))
@@ -1265,6 +1302,94 @@ def agy_keychain_allowed(settings: dict | None = None) -> bool:
     return _agy_keychain_value(_mapping("block", {} if raw is None else raw))
 
 
+def _single_tenant_uid_value(block: dict) -> bool:
+    value = block.get("single_tenant_uid", False)
+    if not isinstance(value, bool):
+        raise _refusal("child_sandbox: single_tenant_uid must be true or false")
+    return value
+
+
+def single_tenant_uid_declared(settings: dict | None = None) -> bool:
+    """Whether the user declares that this OS account runs no process outside the agents it
+    launches: ``child_sandbox.single_tenant_uid`` in the global settings, off by default
+    (ADR-0041 Amendment 16).
+
+    Claude Code gives Bash one temporary directory per OS user, ``/tmp/claude-<uid>``, whatever
+    its settings say, so a Claude Code child confined to an agent profile's ``read_roots`` is
+    granted that directory, and with it whatever any other process of the user leaves there. This
+    is a declaration, not a measurement: nothing the Claude Code read probe records can contradict
+    it. Only the global settings block is read, as for ``enabled``: the project layer is never
+    read, and an ``extends`` file or a ``profiles`` entry that carries the key is refused.
+
+    Raises:
+        ConfigurationError: the value is not true or false, or the global settings file cannot
+            be read.
+    """
+    if settings is None:
+        settings = _global_settings()
+    raw = (settings or {}).get("child_sandbox")
+    return _single_tenant_uid_value(_mapping("block", {} if raw is None else raw))
+
+
+def admit_claude_read_roots(
+    profile: str | None,
+    policy: ChildSandboxPolicy,
+    *,
+    binary: str | None,
+    workspace: str | Path,
+    settings: dict | None = None,
+) -> dict[str, Any]:
+    """Admit a Claude Code launch that holds the ``read_roots`` of the agent profile named
+    ``profile`` under ``policy`` (ADR-0041 Amendment 16), and return what its ``run.json``
+    records about it.
+
+    In this order: the sandbox must be on; the global settings (``settings`` when given) must
+    declare ``child_sandbox.single_tenant_uid`` (:func:`single_tenant_uid_declared`), since the
+    child is granted Claude Code's shared temporary directory; and ``binary`` must have a passing
+    read record (``claude_read_probe.require_passing_read_record``), no write root of the launch
+    (the working directory ``workspace`` and ``policy.allow_write``) holding the record directory.
+    The record returned names the declaration, the shared directory the launch opens under each
+    spelling, and the binary whose read record admitted it.
+
+    Raises:
+        ConfigurationError: a check fails. Every refusal after a switched-off sandbox reads as
+            every refusal of the roots does (:func:`read_roots_refusal`).
+    """
+    from lionhub.providers.anthropic import claude_read_probe
+
+    if not policy.enabled:
+        raise _sandbox_off_refusal(profile, "read_roots")
+    shared = claude_read_probe._shared_claude_temp()
+    if not single_tenant_uid_declared(settings):
+        spellings = f"{shared[0]} (resolved, {shared[1]})" if len(shared) > 1 else shared[0]
+        raise read_roots_refusal(
+            profile,
+            f"Claude Code gives Bash the directory {spellings}, which every process of this OS "
+            "user shares, and a read-confined child is granted it only when "
+            f"child_sandbox.single_tenant_uid is true in {_settings_file()}, declaring that this "
+            "account runs no process outside the agents it launches. Claude Code has no other "
+            "way to run a read-confined profile",
+        )
+    if not binary:
+        raise read_roots_refusal(
+            profile, "the Claude Code CLI cannot be found, so its read record cannot be checked"
+        )
+    try:
+        record = claude_read_probe.require_passing_read_record(
+            binary, writable_roots=(str(workspace), *policy.allow_write)
+        )
+    except ConfigurationError as exc:
+        raise read_roots_refusal(profile, str(exc).rstrip(". ")) from None
+    return {
+        "single_tenant_uid": True,
+        "shared_temp": list(shared),
+        "binary": record["binary"],
+        "version": record["version"],
+        "sha256": record["sha256"],
+        "probed_at": record.get("probed_at"),
+    }
+
+
 def _home_relative(path: str) -> str:
     """``path`` written with ``~`` when it lies under the home directory, as the deny entries
     are, and as given otherwise."""
@@ -1310,6 +1435,38 @@ def policy_from_dict(data: dict) -> ChildSandboxPolicy:
         deny_edit=tuple(_path_list("deny_edit", data.get("deny_edit", []))),
         profile=profile,
     )
+
+
+def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
+    """Hold each resumed model's stored policy to the profile the resume is launched for.
+
+    A resumed branch brings its policy back from the run's own files, so the profile name in
+    it does not choose the ``allow_read`` exemption ``effective_policy`` applies: only
+    ``profile``, the agent profile the resume names, can. A stored policy naming another
+    profile, or naming one when the resume names none, keeps its own lists and loses the name,
+    so the resume runs without that exemption, and a warning names the flag that keeps it.
+    A model without a stored policy is left as it is.
+
+    Raises:
+        ConfigurationError: a stored policy is malformed.
+    """
+    for model in models:
+        kwargs = model.endpoint.config.kwargs
+        data = kwargs.get("child_sandbox")
+        if data is None:
+            continue
+        stored = policy_from_dict(data)
+        if stored.profile is None or stored.profile == profile:
+            continue
+        logger.warning(
+            "child_sandbox: this branch was launched under agent profile %r and is resumed "
+            "under %s, so it runs without that profile's read exemption; resume it with "
+            "-a %s to keep the exemption",
+            stored.profile,
+            "no profile" if profile is None else repr(profile),
+            stored.profile,
+        )
+        kwargs["child_sandbox"] = dataclasses.replace(stored, profile=None).to_dict()
 
 
 def effective_policy(stored: ChildSandboxPolicy) -> ChildSandboxPolicy:

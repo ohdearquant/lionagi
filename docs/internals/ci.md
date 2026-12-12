@@ -23,8 +23,9 @@ test jobs must still succeed. A missing or yanked wheel prevents image publicati
 A failed upload job still leaves the overall workflow failed even if its image
 is subsequently published.
 
-New releases run `scripts/ci.sh test-python` at the resolved tag on Python
-3.10 through 3.14, using the same selection as CI's non-coverage lane.
+Release events run `scripts/ci.sh test-python` at the resolved tag using the
+same selection as CI's non-coverage lane. Tags with major version 1 or higher
+test Python 3.11 through 3.14. Historical 0.x tags test Python 3.10 through 3.14.
 That selection excludes tests from the dedicated performance and quarantine
 lanes. Each leg pins uv to its matrix interpreter.
 
@@ -328,8 +329,10 @@ directory. The last stops the project-settings search at that directory, so a
 `.lionagi/settings.yaml` in a folder above it is not read (see
 [Where a terminal callback comes from](../cli-reference.md#where-a-terminal-callback-comes-from)).
 The suite does not set `LIONAGI_PROJECT_SEARCH_ROOT`: a test that walks for project
-settings from a temporary directory reaches that directory's parents unless it sets
-the variable itself.
+settings from a temporary directory stops at the nearest directory above it that
+holds `.git` or is the account home, and outside both reads only its own directory,
+so a test that needs a parent's settings marks that parent with a `.git` entry or
+sets the variable itself.
 
 `LIONAGI_STATE_DB_URL` is removed from the environment at the same point, in
 every spelling: the settings loader matches environment names without regard to
@@ -347,12 +350,28 @@ afterwards, and skips rather than replace one a `LIONAGI_TEST_HOME` already hold
 checks the removal from outside, opening the default store in a child process
 for each spelling, and
 `test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run`
-checks the refusal. A store URL that one of those files names is dropped from the
-suite's settings before any module binds them, so a test that opens the default
-store opens the test home's. A `.env` under a `LIONAGI_TEST_HOME` that names a store
-stops the session instead, because every lionagi child the suite starts reads that
-file too. `test_a_store_url_in_the_working_directory_dotenv_reaches_no_test` and
-`test_a_test_home_whose_dotenv_names_a_store_refuses_to_run` check both.
+checks the refusal.
+
+A store URL in one of those files stops the session before a test runs, because every
+lionagi child the suite starts reads them too. The conftest reads `.env`, `.env.local`
+and `.secrets.env` in the repository root and in the directory the suite runs from,
+parsed as the settings loader parses them (a commented-out line, or the name with
+no value, is no setting) and
+with the variable's name compared without regard to case. One message names each
+file and the spelling it uses, and says what to do: move the line out of the file,
+or, for the working directory, run the tests from another one. A `.env` under a
+`LIONAGI_TEST_HOME` that names a store stops the session the same way. The suite's
+own settings still drop a store URL before any module binds them, so a test that
+opens the default store opens the test home's.
+
+The refusal covers the suite's own process and its children that start in the
+repository root, in the directory the suite runs from, or with the test home as
+`LIONAGI_HOME`. A child that a test starts from any other directory reads that
+directory's dotenv files, and a store URL in them is not checked.
+`test_a_working_directory_dotenv_that_names_a_store_refuses_the_session`,
+`test_a_working_directory_dotenv_without_a_store_url_starts_normally`,
+`test_a_repository_root_dotenv_that_names_a_store_is_refused_from_any_directory`
+and `test_a_test_home_whose_dotenv_names_a_store_refuses_to_run` check these.
 
 Cleanup runs after pytest has already reported the session's result, so a
 failure there has nowhere left to be an assertion. `_remove_test_home`

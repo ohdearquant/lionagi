@@ -8,7 +8,6 @@ import argparse
 import dataclasses
 import functools
 import json
-import math
 import os
 import re
 import sys
@@ -50,6 +49,7 @@ from lionagi.ln.concurrency import (
 from lionagi.protocols.generic.log import DataLoggerConfig
 from lionagi.protocols.messages import ActionRequest, AssistantResponse
 from lionagi.service._api_telemetry import collect_api_turn
+from lionagi.service._output_limit import _anthropic_output_settings
 from lionagi.service.imodel import _endpoint_routing_enabled
 from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
 from lionhub.orchestration import _profile_mcp
@@ -327,14 +327,6 @@ _API_LNDL_CALLS_GUIDANCE = (
 # price-tier boundary, none for a model priced flat) or "none". Unset reads as "auto".
 _API_INPUT_CAP_WORDS = ("auto", "none")
 _API_DEFAULT_INPUT_CAP = "auto"
-_API_POLICY_KEYS = (
-    "tool_result_max_chars",
-    "context_fold_at",
-    "context_fold_target",
-    "context_fold_tail_margin",
-    "prompt_caching",
-    "max_output_tokens",
-)
 # How many times one turn (the task, or one queued message) folds and continues after the
 # input cap refused a request.
 _API_FOLD_RESUMES = 2
@@ -390,8 +382,7 @@ _API_INSTALLED_OUTPUT_KEY = "api_installed_output"
 
 def _api_default_output_limit(kwargs: dict) -> int:
     """The output limit an Anthropic leg sends when neither its model nor its profile names one."""
-    output_config = kwargs.get("output_config")
-    effort = output_config.get("effort") if isinstance(output_config, dict) else None
+    _, effort = _anthropic_output_settings(kwargs)
     if effort in _API_HIGH_EFFORTS:
         return _API_HIGH_EFFORT_MAX_OUTPUT_TOKENS
     return _API_MAX_OUTPUT_TOKENS
@@ -526,10 +517,12 @@ def _profile_api_launch(profile) -> dict | None:
     the write set on a host without sandbox-exec, is refused here before a run exists.
     Additional controls remain in the profile's extra mapping.
     """
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
+
     extra = (getattr(profile, "extra", None) or {}) if profile is not None else {}
     name = getattr(profile, "name", "<unknown>")
     if "api_tools" not in extra:
-        for key in ("api_loop", "max_input_tokens", "api_network", *_API_POLICY_KEYS):
+        for key in ("api_loop", "max_input_tokens", "api_network", *API_LAUNCH_SETTINGS):
             if key in extra:
                 raise ConfigurationError(
                     f"agent profile {name!r} sets {key} but no api_tools; it applies only "
@@ -589,46 +582,21 @@ def _profile_api_launch(profile) -> dict | None:
 
 def _api_requested_settings(values: dict, *, label: str, stored: bool = False) -> dict:
     """Validate requested settings, preserving unset values separately from defaults."""
-    from lionhub.agent.context_fold import _FOLD_AT, _FOLD_TARGET, _TAIL_MARGIN
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, _fold_settings
 
-    settings = {key: values.get(key) for key in _API_POLICY_KEYS}
-    for key, value in settings.items():
-        if key not in values or (stored and value is None):
-            continue
-        if key == "tool_result_max_chars":
-            valid = isinstance(value, int) and not isinstance(value, bool) and value >= 1024
-        elif key == "max_output_tokens":
-            valid = isinstance(value, int) and not isinstance(value, bool) and value >= 1
-        elif key == "prompt_caching":
-            valid = isinstance(value, bool)
-        elif key == "context_fold_tail_margin":
-            # 0 is a value here: it turns the end-of-turn skip before a fold off.
-            valid = (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and 0 <= value < 1
-                and math.isfinite(value)
-            )
-        else:
-            valid = (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and 0 < value <= 1
-                and math.isfinite(value)
-            )
-        if not valid:
+    settings = {key: values.get(key) for key in API_LAUNCH_SETTINGS}
+    for key, rule in API_LAUNCH_SETTINGS.items():
+        value = settings[key]
+        if key in values and not (stored and value is None) and not rule.accepts(value):
             raise ConfigurationError(f"{label} sets invalid {key}: {value!r}")
-    fold_at = settings["context_fold_at"]
-    target = settings["context_fold_target"]
-    fold_at = _FOLD_AT if fold_at is None else fold_at
-    target = _FOLD_TARGET if target is None else target
+    effective = _fold_settings(settings)
+    target, fold_at = effective["target"], effective["fold_at"]
     if not 0 < target < fold_at <= 1:
         raise ConfigurationError(
             f"{label} needs 0 < context_fold_target < context_fold_at <= 1; "
             f"the effective pair is {target!r}, {fold_at!r}."
         )
-    margin = settings["context_fold_tail_margin"]
-    margin = _TAIL_MARGIN if margin is None else margin
+    margin = effective["tail_margin"]
     if not margin < fold_at:
         raise ConfigurationError(
             f"{label} needs 0 <= context_fold_tail_margin < context_fold_at; "
@@ -835,17 +803,7 @@ def _first_input_cap_refusal(branch) -> Exception | None:
     return None
 
 
-def _install_api_input_cap(
-    branch,
-    policy: object,
-    *,
-    tool_result_max_chars: int | None = None,
-    context_fold_at: float | None = None,
-    context_fold_target: float | None = None,
-    context_fold_tail_margin: float | None = None,
-    prompt_caching: bool | None = None,
-    max_output_tokens: int | None = None,
-):
+def _install_api_input_cap(branch, policy: object, **requested):
     """Put the leg's input cap on its models and fold its context under it.
 
     An Anthropic model is given *max_output_tokens* when the profile names it; otherwise a
@@ -859,26 +817,16 @@ def _install_api_input_cap(
     Returns the branch's ContextFold, or None when the leg runs without a cap.
     """
     from lionagi.ln import copy
-    from lionhub.agent.context_fold import (
-        _FOLD_AT,
-        _FOLD_TARGET,
-        _TAIL_MARGIN,
-        install_context_fold,
-    )
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS, _fold_settings
+    from lionhub.agent.context_fold import install_context_fold
 
-    # Profile nulls have already been refused. Here None is an unset requested value.
-    _api_requested_settings(
-        {
-            "tool_result_max_chars": tool_result_max_chars,
-            "context_fold_at": context_fold_at,
-            "context_fold_target": context_fold_target,
-            "context_fold_tail_margin": context_fold_tail_margin,
-            "prompt_caching": prompt_caching,
-            "max_output_tokens": max_output_tokens,
-        },
-        label="API launch policy",
-        stored=True,
-    )
+    for key in requested:
+        if key not in API_LAUNCH_SETTINGS:
+            raise TypeError(f"_install_api_input_cap() got an unexpected keyword argument {key!r}")
+    settings = _api_requested_settings(requested, label="API launch policy", stored=True)
+    max_output_tokens = settings["max_output_tokens"]
+    tool_result_max_chars = settings["tool_result_max_chars"]
+    prompt_caching = settings["prompt_caching"]
     if max_output_tokens is not None:
         for api_model in _api_models(branch):
             provider = getattr(api_model.endpoint.config, "provider", None)
@@ -887,16 +835,11 @@ def _install_api_input_cap(
                     f"max_output_tokens sets an Anthropic model's output limit; this leg's "
                     f"model {api_model.model_name!r} runs on {provider!r}."
                 )
-    fold_at = _FOLD_AT if context_fold_at is None else context_fold_at
-    target = _FOLD_TARGET if context_fold_target is None else context_fold_target
-    tail_margin = _TAIL_MARGIN if context_fold_tail_margin is None else context_fold_tail_margin
     cap, source = _resolve_api_input_cap(policy, branch.chat_model)
     # Check an existing fold before changing models. A rejected pair must leave its
     # model policy and pending pre/post-call state intact.
     fold = (
-        install_context_fold(
-            branch, cap=cap, fold_at=fold_at, target=target, tail_margin=tail_margin, log=hint
-        )
+        install_context_fold(branch, cap=cap, log=hint, **_fold_settings(settings))
         if cap is not None
         else None
     )
@@ -975,6 +918,12 @@ def _install_api_input_cap(
                     if k != "max_tokens"
                 }
             selected.endpoint.config.timeout = new_timeout
+        if getattr(config, "provider", None) == "anthropic":
+            limit, effort = _anthropic_output_settings(selected.endpoint.config.kwargs or {})
+            if limit is not None:
+                hint(
+                    f"[api] output limit ({role}) {limit:,} tokens, effort {effort or 'unspecified'}"
+                )
         models[id(api_model)] = selected
     if installed:
         branch.metadata[_API_INSTALLED_OUTPUT_KEY] = installed
@@ -1126,7 +1075,7 @@ async def _run_api_turn(
         raise refusal
     if failed is not None:
         details: dict[str, Any] = {"continued": round_resumes}
-        refused = _first_refusal(_pass_responses(branch, before))
+        refused = _first_refusal(_new_assistant_replies(branch, before)[-2:])
         if refused is not None:
             details["stop_reason"] = refused[0]
             details.update(_refusal_details(refused[1]))
@@ -1159,7 +1108,7 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
     """
     from lionagi.operations.types import UnparsedResponse
 
-    window = _pass_responses(branch, before)
+    window = _new_assistant_replies(branch, before)[-2:]
     refused = _first_refusal(window)
     if refused is not None:
         marker, response = refused
@@ -1172,11 +1121,16 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
             _API_REFUSED_RESUME_PROMPT,
             f"the provider refused the response (stop reason: {marker})",
         )
-    if any(_stopped_at_output_limit_with_nothing(response) for response in window):
-        return (
-            _API_CAPPED_RESUME_PROMPT,
-            "a response stopped at its output token limit with no text and no tool call",
-        )
+    for reply in window:
+        if _stopped_at_output_limit_with_nothing(reply.model_response):
+            settings = reply.metadata.get("output_settings")
+            detail = ""
+            if settings:
+                detail = f" (max_tokens {settings['max_tokens']}, effort {settings['effort'] or 'unspecified'})"
+            return (
+                _API_CAPPED_RESUME_PROMPT,
+                f"a response stopped at its output token limit{detail} with no text and no tool call",
+            )
     last_round = rounds[-2] if len(rounds) > 1 else None
     if isinstance(last_round, UnparsedResponse):
         if last_round.validation_error is not None:
@@ -1188,7 +1142,7 @@ def _failed_round(branch, before: set, rounds: list) -> tuple[str, str] | None:
             from lionagi.service._output_limit import read_output_limit_stop
 
             reason = "no JSON object could be read from it"
-            if len(window) > 1 and read_output_limit_stop(window[-2])[0]:
+            if len(window) > 1 and read_output_limit_stop(window[-2].model_response)[0]:
                 reason = "the response stopped at its output token limit, so its text is incomplete"
         return _API_UNPARSED_RESUME_PROMPT.format(reason=reason), f"a reply did not parse: {reason}"
     # An answer turn whose reply had no text, cut off or not, ends ReAct with that empty text.
@@ -1266,17 +1220,10 @@ def _newest_input_incomplete(branch: Branch, started_at: float) -> str | None:
     return newest
 
 
-def _pass_responses(branch, before: set) -> list:
-    """The raw provider responses a pass ended on: the last two it added, the round that ended
-    the loop and the answer turn after it. ``before`` holds the ids of the branch's messages
-    before the pass."""
-    return [m.model_response for m in _new_assistant_replies(branch, before)[-2:]]
-
-
-def _first_refusal(responses: list) -> tuple[str, Any] | None:
-    """The refusal marker and the raw response of the first refused response in ``responses``,
-    or None when none was refused."""
-    for response in responses:
+def _first_refusal(replies: list[AssistantResponse]) -> tuple[str, Any] | None:
+    """The stop marker and raw response for the first refused reply in the pass window."""
+    for reply in replies:
+        response = reply.model_response
         marker = _provider_refusal(response)
         if marker is not None:
             return marker, response
@@ -1606,7 +1553,7 @@ def _report_mcp_resolution(
         return
 
     if resolution.reason == "no_mcp_config_found":
-        from lionagi._settings import load_global_settings_layer
+        from lionagi.settings import load_global_settings_layer
 
         try:
             settings = load_global_settings_layer()
@@ -1913,11 +1860,12 @@ def _account_endpoints(branch: Any) -> list[Any]:
 def _check_account_fallback(agent_name: str, profile: Any, provider: str) -> tuple[str, ...]:
     """The profile's ``account_fallback``, checked for a new run whose provider is *provider*.
 
-    Only a Claude Code run moves to another account: its transcript is kept on this machine, so
-    the refused first turn can be sent again under another login. A Codex session lives under
-    its home, and moving it needs its model rebuilt. Each listed name must be an account of the
-    run's own provider. Checked before any run is allocated, like ``account``; a refusal names
-    the profile file, the key and the reason.
+    A Claude Code run and a Codex run move to another account. A Claude Code run's transcript is
+    kept on this machine, so the refused first turn is sent again under another login. A Codex
+    request is resolved against its account's home when its model is built, so a Codex run's
+    model is built again on the next account (``_move_codex_run``). Each listed name must be an
+    account of the run's own provider. Checked before any run is allocated, like ``account``; a
+    refusal names the profile file, the key and the reason.
     """
     from lionhub.agent.subscription_accounts import (
         SubscriptionAccountError,
@@ -1932,11 +1880,11 @@ def _check_account_fallback(agent_name: str, profile: Any, provider: str) -> tup
         Path.home() / ".lionagi" / "agents", agent_name, unreadable_symlinks=[]
     )
     where = f"agent profile {agent_name!r} at {path}"
-    if account_provider(provider) != "claude_code":
+    if account_provider(provider) not in ("claude_code", "codex"):
         raise SubscriptionAccountError(
-            f"{where} sets account_fallback, which moves only a Claude Code run; this run's "
-            f"model provider is {provider!r}. Remove account_fallback from the profile, or run "
-            "the role on a Claude Code model."
+            f"{where} sets account_fallback, which moves only a Claude Code or a Codex run; "
+            f"this run's model provider is {provider!r}. Remove account_fallback from the "
+            "profile, or run the role on a Claude Code or a Codex model."
         )
     for name in profile.account_fallback:
         try:
@@ -1982,16 +1930,22 @@ async def _first_turn_on_fallback_accounts(
     account_switches: list[dict[str, Any]],
     run_manifest: dict[str, Any],
     snapshot_dir: str,
+    move: Callable[[Any], Awaitable[str | None]] | None = None,
 ) -> Any:
     """Take a new run's first turn, moving to the next account of *fallback* on a quota refusal.
 
     The run moves only while nothing came back: the refused turn added nothing but Instructions
     and the error carries no partial text. A move puts the next account on the branch's
-    endpoints, removes those Instructions, records the move, saves the branch and sends the
-    prompt again, so the saved branch holds the prompt once. Each account is tried at most
-    once. Any other failure, and a quota refusal on the last account, ends the run as before.
-    Every attempt is a row of the run record's ``account_attempts``; every move prints one
-    line, and a run that moved prints the accounts it tried, in order.
+    model, removes those Instructions, records the move, saves the branch and sends the
+    prompt again, so the saved branch holds the prompt once. *move* puts the account on the
+    branch's model and returns why it could not, or None; without it the account is put on the
+    branch's endpoints (``_place_account_on_branch``). Each account is tried at most once. Any
+    other failure, and a quota refusal on the last account, ends the run as before.
+
+    Every attempt is a row of the run record's ``account_attempts``; a Codex attempt's row also
+    names the home, the model and the effort the turn ran with. A refusal the run did not move away from
+    names, in its row, the account it did not move to and why. Every move prints one line, and a
+    run that moved prints the accounts it tried, in order.
     """
     from lionagi._provider_errors import ProviderQuotaError
     from lionagi.operations.run.run import _write_branch_snapshot
@@ -2015,6 +1969,10 @@ async def _first_turn_on_fallback_accounts(
                 "account": current.record["account"],
                 "account_provider": current.record["account_provider"],
             }
+            if "codex_home" in current.record:
+                row["codex_home"] = current.record["codex_home"]
+                row["model"] = branch.chat_model.model_name
+                row["effort"] = resolve_persisted_effort(provider, branch.chat_model, None)
             attempts.append(row)
             try:
                 return await take_turn()
@@ -2046,8 +2004,12 @@ async def _first_turn_on_fallback_accounts(
                     except SubscriptionAccountError as move_exc:
                         held = f"that account cannot be used: {move_exc}"
                 if held is None:
-                    held = _place_account_on_branch(branch, nxt)
+                    if move is not None:
+                        held = await move(nxt)
+                    else:
+                        held = _place_account_on_branch(branch, nxt)
                 if held is not None:
+                    row["not_moved_to"] = {"account": remaining[0], "reason": held}
                     warn(
                         f"account {row['account']} refused the first turn (quota); not moving "
                         f"to {remaining[0]}: {held}"
@@ -2073,6 +2035,100 @@ async def _first_turn_on_fallback_accounts(
     finally:
         if len(attempts) > 1:
             warn("accounts tried, in order: " + ", ".join(r["account"] for r in attempts))
+
+
+async def _move_codex_run(
+    branch: Any,
+    leg: Any,
+    *,
+    launch: _LaunchModelRequest,
+    shape: Callable[[Any], None],
+    profile: Any,
+    agent_name: str | None,
+    cwd: str | None,
+    scratch: Any,
+    run_profiles: set[Path],
+) -> tuple[str | None, _LaunchModel | None]:
+    """Build a new Codex run's model again on *leg*'s account and put it on *branch*.
+
+    The model is built from the launch's own options by the launch's own steps
+    (``_build_launch_model``), so the config profile its name refers to, its effort and the
+    generated MCP profile come from the next account's home, and it is refused when that
+    account's model list does not offer it. It then takes what the launch's model took before
+    its first turn: the run's spawn shape (*shape*, given a branch holding the new model), the
+    profile's read holds and the run's scratch directory. A hooks file's deny rules never reach
+    a Codex model: the launch refuses them for any leg not on Claude Code. Only then does it
+    replace the branch's chat model, and the parse model when that is the same
+    model. The refused model is closed, and of the generated profiles in the refused account's
+    home only those this run's builds wrote (*run_profiles*, which takes the new build's in
+    their place) are removed, through the ownership test the exit hook uses: another run's
+    profiles in that home stay, whether that run is in this process or another.
+
+    The new model holds no Codex session, and none is needed: no Codex thread is resumed, and
+    each turn renders the branch's messages into its prompt, so the first turn on the next
+    account carries every message the branch holds.
+
+    Returns why the run does not move, with the branch and both homes as they were, or None
+    and what building the model decided.
+    """
+    from lionhub.agent.factory import (
+        _codex_home,
+        _collect_codex_profiles,
+        _remove_written_codex_profile,
+    )
+    from lionhub.agent.subscription_accounts import account_provider
+
+    old = branch.chat_model
+    parse = branch.parse_model
+    parse_follows = parse is None or parse is old
+    if (
+        not parse_follows
+        and getattr(parse, "is_cli", False)
+        and account_provider(parse.endpoint.config.provider or "") == "codex"
+    ):
+        return "the branch's parse model runs Codex apart from its chat model", None
+    old_env = getattr(old.endpoint, "_runtime_state", {}).get("env")
+    built: set[Path] = set()
+    # Every model this attempt makes on the next account, so one a later step refuses is closed.
+    made: list[Any] = []
+    try:
+        with _collect_codex_profiles(built):
+            launched = await _build_launch_model(launch, leg)
+            made.append(launched.chat_model)
+            candidate = Branch(
+                chat_model=launched.chat_model,
+                log_config=DataLoggerConfig(auto_save_on_exit=False),
+            )
+            shape(candidate)
+        made.append(candidate.chat_model)
+        _hold_profile_reads(candidate, profile, agent_name, api_launch=None, cwd=cwd)
+        new = candidate.chat_model
+        _bind_run_scratch(new, scratch)
+    except BaseException as exc:
+        # Whatever this attempt wrote into the next account's home goes with it, and a model it
+        # made there is closed, whichever step refused and however it failed. A refusal the
+        # launch would also have met ends the move with its reason; anything else propagates.
+        for path in built:
+            _remove_written_codex_profile(path)
+        with CancelScope(shield=True):
+            for model in {id(m): m for m in made}.values():
+                try:
+                    await model.close()
+                except Exception as close_exc:  # noqa: BLE001 — the refusal is the outcome
+                    log_error(f"could not close the model built on the next account: {close_exc!r}")
+        if not isinstance(exc, ConfigurationError):
+            raise
+        return f"its model could not be built on that account: {exc}", None
+    branch.chat_model = new
+    if parse_follows:
+        branch.parse_model = new
+    await old.close()
+    refused_home = _codex_home(old_env)
+    for path in [p for p in run_profiles if p.parent == refused_home]:
+        run_profiles.discard(path)
+        _remove_written_codex_profile(path)
+    run_profiles.update(built)
+    return None, launched
 
 
 def _first_request_route_refusal(exc: BaseException, branch, usage) -> Exception | None:
@@ -2469,6 +2525,266 @@ async def _refuse_unavailable_model(
     return availability
 
 
+@dataclasses.dataclass(frozen=True)
+class _LaunchModelRequest:
+    """The options a new run's model is built from, read once at launch.
+
+    A model built again for the same run is built from this same record, so it takes the
+    options the first one took.
+    """
+
+    provider: str
+    model: str
+    canonical: str
+    yolo: bool
+    verbose: bool
+    theme: str | None
+    effort: str | None
+    effort_origin: str
+    fast: bool
+    bypass: bool
+    mcp_resolution: Any
+    account_connectors: Any
+    contain_account_integrations: Any
+    containment_profile: str | None
+    workload: Any
+    tool_settings: Any
+    profile: Any
+    agent_name: str | None
+    requested_account: Mapping[str, str] | None
+
+
+@dataclasses.dataclass(frozen=True)
+class _LaunchModel:
+    """A new run's model and what building it decided.
+
+    ``effort`` is the effort the run records. ``model_availability`` is the account's answer
+    for a CLI model, as ``run.json`` records it, or None. ``require_hooks_refusal`` is the
+    profile's ``require_hooks`` refusal, which the launch raises unless the run carries hooks
+    of its own.
+    """
+
+    chat_model: Any
+    effort: str | None
+    model_availability: dict[str, str] | None
+    require_hooks_refusal: RequireHooksRefusedError | None
+
+
+async def _build_launch_model(request: _LaunchModelRequest, leg_account: Any) -> _LaunchModel:
+    """Build a new run's model on ``leg_account`` and refuse what it cannot run.
+
+    ``leg_account`` is the resolved account the model runs on, or None for this machine's own
+    sign-in. In order: the model is built from the launch's options with the account's
+    environment; a model that did not take the account is refused; the effort the run records
+    is resolved; a CLI model the account's own model list does not name is refused; the
+    profile's ``require_hooks`` is decided; an API model's request takes the effort. Nothing
+    here allocates a run.
+
+    Raises:
+        ConfigurationError: the model did not take the account, or the account does not list
+            the model.
+    """
+    provider, model, profile = request.provider, request.model, request.profile
+    yolo, verbose, theme = request.yolo, request.verbose, request.theme
+    effort, effort_origin, canonical = request.effort, request.effort_origin, request.canonical
+    fast, bypass, workload = request.fast, request.bypass, request.workload
+    mcp_resolution, tool_settings = request.mcp_resolution, request.tool_settings
+    account_connectors = request.account_connectors
+    contain_account_integrations = request.contain_account_integrations
+    containment_profile = request.containment_profile
+    requested_account, agent_name = request.requested_account, request.agent_name
+    _model_availability: dict[str, str] | None = None
+    _require_hooks_refusal: RequireHooksRefusedError | None = None
+    chat_model = build_chat_model(
+        provider,
+        model,
+        yolo,
+        verbose,
+        theme,
+        effort,
+        fast,
+        bypass,
+        mcp_servers=mcp_resolution.servers,
+        mcp_exclusive=mcp_resolution.exclusive,
+        account_connectors=account_connectors,
+        contain_account_integrations=contain_account_integrations,
+        containment_profile=containment_profile,
+        workload=workload,
+        tool_settings=tool_settings,
+        env=leg_account.env if leg_account is not None else None,
+        secret_fill_skip=leg_account.secret_fill_skip if leg_account is not None else None,
+        require_hooks=bool(getattr(profile, "require_hooks", False)),
+    )
+    if leg_account is not None:
+        from lionhub.agent.subscription_accounts import leg_account_reached
+
+        if isinstance(chat_model, str) or not leg_account_reached(
+            leg_account, getattr(chat_model.endpoint, "_runtime_state", None)
+        ):
+            raise ConfigurationError(
+                f"the {provider!r} model was built without the account's environment "
+                "or its secret-lookup skip set, so the leg would not run on the "
+                "account alone."
+            )
+    requested_effort = effort
+    effort = resolve_persisted_effort(provider, chat_model, effort)
+    if not isinstance(chat_model, str) and not chat_model.is_cli:
+        # build_chat_model's options are CLI options, and the model it builds
+        # for them carries a placeholder key; an API model is its spec alone.
+        chat_model = f"{provider}/{model}"
+    # A bare spec string is what the branch would turn into a model anyway; it is
+    # turned here so the provider's kind is known before the spawn shape is chosen.
+    if isinstance(chat_model, str):
+        from lionagi.service.imodel import iModel
+
+        chat_model = iModel(model=chat_model)
+    if chat_model.is_cli:
+        # Refused before any run is allocated, like an account whose credential
+        # cannot be read: the account's own model list, read now, decides.
+        _model_availability = await _refuse_unavailable_model(
+            provider,
+            chat_model.model_name,
+            leg_account=leg_account,
+            requested_account=requested_account,
+            profile=profile,
+            workload=workload,
+            yolo=yolo,
+            bypass=bypass,
+            request_settings=chat_model.endpoint.config.kwargs,
+        )
+    # A codex request carries the key and refuses at its own launch; the rest is
+    # decided here, once the model's kind is known (ADR-0048 Amendment 2).
+    from lionhub.orchestration.spawn import refuse_require_hooks
+
+    try:
+        refuse_require_hooks(agent_name, profile, chat_model)
+    except RequireHooksRefusedError as exc:
+        _require_hooks_refusal = exc
+    if not chat_model.is_cli:
+        from lionhub.agent.factory import _apply_agent_api_effort
+
+        effort = _apply_agent_api_effort(
+            chat_model.endpoint.config.kwargs,
+            canonical,
+            model,
+            effort if effort is not None else requested_effort,
+            origin=effort_origin,
+        )
+    return _LaunchModel(
+        chat_model=chat_model,
+        effort=effort,
+        model_availability=_model_availability,
+        require_hooks_refusal=_require_hooks_refusal,
+    )
+
+
+def _hold_profile_reads(
+    branch: Any,
+    profile: Any,
+    agent_name: str | None,
+    *,
+    api_launch: Mapping[str, Any] | None,
+    cwd: str | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Hand the profile's deny_read, read_roots and read_only to the models ``branch`` runs.
+
+    Each is refused on a route with nothing to hold it. Returns the read_roots admission and
+    the read_only roots, as ``run.json`` records them, each None when the profile declares
+    none.
+
+    Raises:
+        ConfigurationError: the profile declares one that this run's models cannot hold.
+    """
+    from lionhub.agent.factory import _canonical_provider
+
+    profile_reads = tuple(getattr(profile, "deny_read", ()) or ())
+    if profile_reads:
+        from lionhub.agent.child_sandbox import (
+            profile_deny_read_refusal,
+            resolve_child_sandbox,
+            with_profile_deny_read,
+        )
+
+        # Raises while the child sandbox is switched off: nothing would hold the entries.
+        with_profile_deny_read(resolve_child_sandbox(None), profile_reads, profile=agent_name)
+        _reads_reason = profile_deny_read_refusal(
+            _canonical_provider(branch.chat_model.endpoint.config.provider),
+            is_cli=branch.chat_model.is_cli,
+            api_tools=api_launch["tools"] if api_launch is not None else None,
+        )
+        if _reads_reason is not None:
+            raise ConfigurationError(
+                f"agent profile {agent_name!r} declares deny_read, which this run cannot "
+                f"hold: {_reads_reason}. Run the profile where its entries hold, or remove "
+                "deny_read from it."
+            )
+        for _model in (branch.chat_model, branch.parse_model):
+            if _model is not None and _model.is_cli:
+                _model.endpoint.config.kwargs["profile_deny_read"] = list(profile_reads)
+    # The profile's read_roots: held by an API model's write tool set, whose spec the launch
+    # built with them (ADR-0041 Amendment 14), and by a Claude Code CLI model admitted on
+    # the user's declaration and its binary's read record (Amendment 16), which then writes
+    # the admission into run.json. Refused before the run exists on every other route.
+    profile_roots = getattr(profile, "read_roots", None)
+    _read_roots_record = None
+    if profile_roots is not None:
+        from lionhub.agent.child_sandbox import (
+            admit_claude_read_roots,
+            refuse_unheld_read_roots,
+            resolve_child_sandbox,
+        )
+
+        _roots_provider = _canonical_provider(branch.chat_model.endpoint.config.provider)
+        if _roots_provider == "claude_code" and branch.chat_model.is_cli and api_launch is None:
+            from lionhub.providers.anthropic import claude_code as _claude_code
+
+            _read_roots_record = {
+                "roots": list(profile_roots),
+                **admit_claude_read_roots(
+                    agent_name,
+                    resolve_child_sandbox(agent_name),
+                    binary=_claude_code.resolve_claude_cli(),
+                    workspace=cwd or os.getcwd(),
+                ),
+            }
+            for _model in (branch.chat_model, branch.parse_model):
+                if _model is None or not _model.is_cli:
+                    continue
+                # A CLI parse model on another route runs its tools with nothing holding
+                # the roots, so it is refused for that route's own reason.
+                _model_provider = _canonical_provider(_model.endpoint.config.provider)
+                if _model_provider != "claude_code":
+                    refuse_unheld_read_roots(agent_name, _model_provider, is_cli=True)
+                _model.endpoint.config.kwargs["profile_read_roots"] = list(profile_roots)
+        else:
+            refuse_unheld_read_roots(
+                agent_name,
+                _roots_provider,
+                is_cli=branch.chat_model.is_cli,
+                api_tools=api_launch["tools"] if api_launch is not None else None,
+            )
+    # The profile's read_only: held only by the Antigravity CLI's macOS sandbox policy and
+    # refused before the run exists on every other route (ADR-0041 Amendment 15). An API
+    # parse model runs no tools, so only a CLI one is checked. The roots the run may read
+    # and write go into run.json, computed the way the launch computes them.
+    _read_only_record = None
+    if getattr(profile, "read_only", False):
+        from lionhub.agent.child_sandbox import refuse_unheld_read_only
+        from lionhub.providers.google.gemini_code import _agy_read_only_record
+
+        for _model in (branch.chat_model, branch.parse_model):
+            if _model is None or (_model is not branch.chat_model and not _model.is_cli):
+                continue
+            refuse_unheld_read_only(
+                agent_name,
+                _canonical_provider(_model.endpoint.config.provider),
+                is_cli=bool(_model.is_cli),
+            )
+            _model.endpoint.config.kwargs["profile_read_only"] = True
+        _read_only_record = _agy_read_only_record(branch.chat_model.endpoint, cwd)
+    return _read_roots_record, _read_only_record
+
+
 def _timed_out_after(timeout: float | None) -> str:
     """Name the deadline a run hit, in whole seconds where it is whole.
 
@@ -2479,6 +2795,78 @@ def _timed_out_after(timeout: float | None) -> str:
     if timeout is None:
         return "timed out"
     return f"timed out after {timeout:g}s"
+
+
+@dataclasses.dataclass(frozen=True)
+class _RunDeadline:
+    """A run's one deadline and the part of it one attempt is held to, built once per attempt.
+
+    ``record`` is what ``run.json`` carries as ``deadline``: the seconds, where they came from
+    (the caller's timeout or the profile's), and each attempt's share as ``legs`` when an
+    automatic continuation is armed. ``run_ends_at`` is the ``time.monotonic()`` instant the
+    whole run ends. ``attempt_seconds`` is this attempt's share, the number a reader that bounds
+    or names this attempt reads. ``continuation_window`` is the share left for the automatic
+    continuation, None when none is armed. ``attempt_ends_at`` is the instant this attempt's
+    share ends.
+
+    An attempt's share is counted from when the attempt was entered, so its setup, and for a
+    continuation the handoff before it, are spent from the share rather than added to the run.
+    """
+
+    record: Mapping[str, Any]
+    run_ends_at: float
+    attempt_seconds: float
+    continuation_window: float | None
+    attempt_ends_at: float
+
+    @classmethod
+    def first_attempt(
+        cls, *, entered_at: float, seconds: float, origin: str | None, arm_continuation: bool
+    ) -> _RunDeadline:
+        """The deadline of a run's first attempt, entered at *entered_at*.
+
+        With a continuation armed, the attempt ends where the continuation's window begins
+        (``split_run_deadline``); without one it has the whole deadline.
+        """
+        record: dict[str, Any] = {"seconds": seconds, "origin": origin}
+        attempt: float = seconds
+        window: float | None = None
+        if arm_continuation:
+            attempt, window = split_run_deadline(seconds)
+            record["legs"] = [attempt, window]
+        return cls(
+            record=record,
+            run_ends_at=entered_at + seconds,
+            attempt_seconds=attempt,
+            continuation_window=window,
+            attempt_ends_at=entered_at + attempt,
+        )
+
+    def continuation(self, *, entered_at: float) -> _RunDeadline:
+        """The deadline of the continuation this attempt armed, entered at *entered_at*.
+
+        It keeps the run's record and end, runs on the window, and never past the run's end.
+        """
+        window = self.continuation_window
+        if window is None:
+            raise ValueError("this deadline armed no continuation")
+        return dataclasses.replace(
+            self,
+            attempt_seconds=window,
+            continuation_window=None,
+            attempt_ends_at=min(entered_at + window, self.run_ends_at),
+        )
+
+    def time_left(self) -> float:
+        """Seconds left of this attempt's share, read as a turn starts.
+
+        A share already spent raises TimeoutError here: lionagi's run loop treats a timeout of
+        zero or below as no timeout at all, so it must never reach it.
+        """
+        left = self.attempt_ends_at - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the run's deadline passed before this leg's turn started")
+        return left
 
 
 async def _run_agent(
@@ -2521,8 +2909,7 @@ async def _run_agent(
     _lost_write_out: dict[str, Any] | None = None,
     _worker_spawn_continuation: object | None = None,
     _job_result_run: RunDir | None = None,
-    _deadline_record: dict[str, Any] | None = None,
-    _run_ends_at: float | None = None,
+    _run_deadline: _RunDeadline | None = None,
 ) -> tuple[str, str, str, str, str | None]:
     """Execute one agent turn; returns (result, provider, branch_id, terminal_status, session_id).
 
@@ -2531,10 +2918,12 @@ async def _run_agent(
     it *_parent_marker*, which records a signal persistence skip window on that run.json too, and
     *_lost_write_out*, where the leg leaves a terminal write its store refused. *_job_result_run*
     names the original MCP run directory where the last leg publishes its final reply, and
-    *_run_ends_at* the ``time.monotonic()`` instant the run's deadline ends. *completion_marker*
+    *_run_deadline* the deadline of the attempt that armed this continuation. *completion_marker*
     maps ``file``, ``text`` and ``max_continuations`` to the values the caller gave, None for
     one not given; each given value wins over the profile's (ADR-0108 Amendment 3).
     """
+    from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
+
     async with AsyncExitStack() as _worker_spawn_bindings:
         # The run's deadline is counted from here, so the setup below is spent from it.
         _entered_at = time.monotonic()
@@ -2671,6 +3060,13 @@ async def _run_agent(
         # The accounts a new run moves to when its account refuses the first turn for quota:
         # the profile's account_fallback, unless the line's --account pins the run.
         fallback_accounts: tuple[str, ...] = ()
+        # What a new run's model was built from and the spawn shape it took, so that a Codex
+        # run moving to the next account has its model built again the way the launch built it.
+        launch_request: _LaunchModelRequest | None = None
+        launch_shape: Callable[[Any], None] | None = None
+        # The generated Codex MCP profile files this run's own builds wrote, the only ones a
+        # move to another account removes from the home it leaves.
+        run_codex_profiles: set[Path] = set()
 
         profile_disables_mcp = getattr(profile, "mcp", None) == _profile_mcp.MCP_NONE
         if mcp_config is not None and mcp_submit_snapshot is not None:
@@ -2710,7 +3106,7 @@ async def _run_agent(
         # it runs before any run is allocated.
         profile_api_extra = getattr(profile, "extra", None) or {}
         if "api_tools" not in profile_api_extra or any(
-            key in profile_api_extra for key in _API_POLICY_KEYS
+            key in profile_api_extra for key in API_LAUNCH_SETTINGS
         ):
             _profile_api_launch(profile)
 
@@ -2758,6 +3154,15 @@ async def _run_agent(
         # Capture before the new-branch block below reassigns `branch`: the only
         # reliable "reopened existing" vs "minting new" signal once that block runs.
         is_resumed_branch = branch is not None
+        if is_resumed_branch:
+            from lionhub.agent.child_sandbox import bind_resumed_profile
+
+            # The stored sandbox policy came back from the run's own files: the profile this
+            # resume names, not the one recorded there, decides its read exemption.
+            resumed_models = [branch.chat_model]
+            if branch.parse_model is not None and branch.parse_model is not branch.chat_model:
+                resumed_models.append(branch.parse_model)
+            bind_resumed_profile(resumed_models, agent_name or None)
 
         if branch is not None and (
             reason := _subscription_fallback_resume_refusal(branch.metadata)
@@ -2984,81 +3389,36 @@ async def _run_agent(
                 leg_account = resolve_leg_account(provider, **requested_account)
                 if account is None and getattr(profile, "account_fallback", ()):
                     fallback_accounts = _check_account_fallback(agent_name, profile, provider)
-            chat_model = build_chat_model(
-                provider,
-                model,
-                yolo,
-                verbose,
-                theme,
-                effort,
-                fast,
-                bypass,
-                mcp_servers=mcp_resolution.servers,
-                mcp_exclusive=mcp_resolution.exclusive,
+            requested_effort = effort
+            launch_request = _LaunchModelRequest(
+                provider=provider,
+                model=model,
+                canonical=canonical,
+                yolo=yolo,
+                verbose=verbose,
+                theme=theme,
+                effort=effort,
+                effort_origin=effort_origin,
+                fast=fast,
+                bypass=bypass,
+                mcp_resolution=mcp_resolution,
                 account_connectors=account_connectors,
                 contain_account_integrations=contain_account_integrations,
                 containment_profile=containment_profile,
                 workload=workload,
                 tool_settings=tool_settings,
-                env=leg_account.env if leg_account is not None else None,
-                secret_fill_skip=leg_account.secret_fill_skip if leg_account is not None else None,
-                require_hooks=bool(getattr(profile, "require_hooks", False)),
+                profile=profile,
+                agent_name=agent_name,
+                requested_account=requested_account,
             )
-            if leg_account is not None:
-                from lionhub.agent.subscription_accounts import leg_account_reached
+            from lionhub.agent.factory import _collect_codex_profiles
 
-                if isinstance(chat_model, str) or not leg_account_reached(
-                    leg_account, getattr(chat_model.endpoint, "_runtime_state", None)
-                ):
-                    raise ConfigurationError(
-                        f"the {provider!r} model was built without the account's environment "
-                        "or its secret-lookup skip set, so the leg would not run on the "
-                        "account alone."
-                    )
-            requested_effort = effort
-            effort = resolve_persisted_effort(provider, chat_model, effort)
-            if not isinstance(chat_model, str) and not chat_model.is_cli:
-                # build_chat_model's options are CLI options, and the model it builds
-                # for them carries a placeholder key; an API model is its spec alone.
-                chat_model = f"{provider}/{model}"
-            # A bare spec string is what the branch would turn into a model anyway; it is
-            # turned here so the provider's kind is known before the spawn shape is chosen.
-            if isinstance(chat_model, str):
-                from lionagi.service.imodel import iModel
-
-                chat_model = iModel(model=chat_model)
-            if chat_model.is_cli:
-                # Refused before any run is allocated, like an account whose credential
-                # cannot be read: the account's own model list, read now, decides.
-                _model_availability = await _refuse_unavailable_model(
-                    provider,
-                    chat_model.model_name,
-                    leg_account=leg_account,
-                    requested_account=requested_account,
-                    profile=profile,
-                    workload=workload,
-                    yolo=yolo,
-                    bypass=bypass,
-                    request_settings=chat_model.endpoint.config.kwargs,
-                )
-            # A codex request carries the key and refuses at its own launch; the rest is
-            # decided here, once the model's kind is known (ADR-0048 Amendment 2).
-            from lionhub.orchestration.spawn import refuse_require_hooks
-
-            try:
-                refuse_require_hooks(agent_name, profile, chat_model)
-            except RequireHooksRefusedError as exc:
-                _require_hooks_refusal = exc
-            if not chat_model.is_cli:
-                from lionhub.agent.factory import _apply_agent_api_effort
-
-                effort = _apply_agent_api_effort(
-                    chat_model.endpoint.config.kwargs,
-                    canonical,
-                    model,
-                    effort if effort is not None else requested_effort,
-                    origin=effort_origin,
-                )
+            with _collect_codex_profiles(run_codex_profiles):
+                launched = await _build_launch_model(launch_request, leg_account)
+            chat_model = launched.chat_model
+            effort = launched.effort
+            _model_availability = launched.model_availability
+            _require_hooks_refusal = launched.require_hooks_refusal
             # An API model runs lionagi's own tool loop, only for a profile that declares it.
             api_launch = None if chat_model.is_cli else _profile_api_launch(profile)
             if api_launch is not None and preset == "coding":
@@ -3135,7 +3495,7 @@ async def _run_agent(
                         role=profile_role if has_role_key else "implementer",
                     )
                 # The CLI already prepared the request with the resolved effort.
-                spec._set_origins(effort=effort_origin, supplied_model=True)
+                spec.set_origins(effort=effort_origin, effort_in_model=True)
                 if profile is not None:
                     spec.khive_injection = getattr(profile, "khive_injection", None)
                     if api_launch is not None:
@@ -3148,24 +3508,37 @@ async def _run_agent(
                 # it the factory looks for a config of its own, and a leg pointed
                 # at a checkout gets whatever is found near the target instead of
                 # what this command resolved and reported.
-                branch = await create_agent(
-                    spec,
-                    chat_model=chat_model,
-                    log_config=DataLoggerConfig(auto_save_on_exit=False),
-                    load_settings=False,
-                    # An API-model leg is handed no MCP server: its tools are the read set.
-                    resolved_mcp_servers=(
-                        {}
-                        if api_launch is not None or mcp_resolution.declared_empty
-                        else mcp_resolution.servers
-                    ),
-                    resolved_mcp_explicit=mcp_resolution.explicit,
-                    # The child sandbox exemption is keyed on the agent profile file
-                    # named by -a, not on the role the spec casts the leg as.
+                # An API-model leg is handed no MCP server: its tools are the read set.
+                handed_mcp_servers = (
+                    {}
+                    if api_launch is not None or mcp_resolution.declared_empty
+                    else mcp_resolution.servers
+                )
+                from lionhub.agent.factory import _collect_codex_profiles
+
+                with _collect_codex_profiles(run_codex_profiles):
+                    branch = await create_agent(
+                        spec,
+                        chat_model=chat_model,
+                        log_config=DataLoggerConfig(auto_save_on_exit=False),
+                        load_settings=False,
+                        resolved_mcp_servers=handed_mcp_servers,
+                        resolved_mcp_explicit=mcp_resolution.explicit,
+                        # The child sandbox exemption is keyed on the agent profile file
+                        # named by -a, not on the role the spec casts the leg as.
+                        sandbox_profile=agent_name or None,
+                        # The pre-turn khive client is given the actor the khive
+                        # servers handed to the child above are given.
+                        khive_actor=run_khive_actor(agent_name),
+                    )
+                from lionhub.agent.factory import _prepare_supplied_agent_model
+
+                launch_shape = functools.partial(
+                    _prepare_supplied_agent_model,
+                    spec=spec,
                     sandbox_profile=agent_name or None,
-                    # The pre-turn khive client is given the actor the khive
-                    # servers handed to the child above are given.
-                    khive_actor=run_khive_actor(agent_name),
+                    resolved_mcp_servers=handed_mcp_servers,
+                    resolved_mcp_explicit=mcp_resolution.explicit,
                 )
                 if api_launch is not None:
                     branch.metadata[_API_LAUNCH_KEY] = dict(api_launch)
@@ -3202,6 +3575,13 @@ async def _run_agent(
                 from lionhub.serve.cli.orchestrate._orchestration import _confine_claude_worker
 
                 _confine_claude_worker(chat_model, agent_name if profile is not None else None)
+
+                def _confine_shape(candidate: Any) -> None:
+                    _confine_claude_worker(
+                        candidate.chat_model, agent_name if profile is not None else None
+                    )
+
+                launch_shape = _confine_shape
                 branch = Branch(
                     chat_model=chat_model,
                     log_config=DataLoggerConfig(auto_save_on_exit=False),
@@ -3486,10 +3866,10 @@ async def _run_agent(
         api_launch = None
         stored_api_launch = branch.metadata.get(_API_LAUNCH_KEY)
         if getattr(branch.chat_model, "is_cli", False) and (
-            any(key in profile_api_extra for key in _API_POLICY_KEYS)
+            any(key in profile_api_extra for key in API_LAUNCH_SETTINGS)
             or (
                 isinstance(stored_api_launch, dict)
-                and any(stored_api_launch.get(key) is not None for key in _API_POLICY_KEYS)
+                and any(stored_api_launch.get(key) is not None for key in API_LAUNCH_SETTINGS)
             )
         ):
             raise ConfigurationError(
@@ -3509,11 +3889,11 @@ async def _run_agent(
             if declared is not None:
                 api_launch["max_extensions"] = declared["max_extensions"]
                 api_launch["max_input_tokens"] = declared["max_input_tokens"]
-                for key in _API_POLICY_KEYS:
+                for key in API_LAUNCH_SETTINGS:
                     api_launch[key] = declared[key]
                 branch.metadata[_API_LAUNCH_KEY]["max_input_tokens"] = declared["max_input_tokens"]
             branch.metadata[_API_LAUNCH_KEY].update(
-                {key: api_launch[key] for key in _API_POLICY_KEYS}
+                {key: api_launch[key] for key in API_LAUNCH_SETTINGS}
             )
             if is_resumed_branch and images:
                 raise ConfigurationError("--image is not supported for an API model yet.")
@@ -3575,18 +3955,25 @@ async def _run_agent(
             branch.msgs.add_message(system=_profile_system)
 
         # The one deadline the caller or the profile set bounds the whole run. With an
-        # automatic continuation armed, this leg ends early enough to leave the
-        # continuation its share of that deadline. A continuation arrives with the
-        # first leg's record, its own share as *timeout* and the instant the run ends.
-        _resume_window: float | None = None
-        if timeout is not None and _deadline_record is None:
-            _deadline_record = {"seconds": timeout, "origin": timeout_origin}
-            _run_ends_at = _entered_at + timeout
-            if resume_on_timeout and not _auto_resumed:
-                timeout, _resume_window = split_run_deadline(timeout)
-                _deadline_record["legs"] = [timeout, _resume_window]
-        if timeout is not None:
-            preamble = build_deadline_preamble(timeout)
+        # automatic continuation armed, this attempt ends early enough to leave the
+        # continuation its window; a continuation arrives with the deadline of the attempt
+        # that armed it and runs on that window. From here on `attempt_timeout` is this
+        # attempt's share of the deadline, and `timeout` is not read again.
+        run_deadline: _RunDeadline | None
+        if _run_deadline is not None:
+            run_deadline = _run_deadline.continuation(entered_at=_entered_at)
+        elif timeout is not None:
+            run_deadline = _RunDeadline.first_attempt(
+                entered_at=_entered_at,
+                seconds=timeout,
+                origin=timeout_origin,
+                arm_continuation=bool(resume_on_timeout) and not _auto_resumed,
+            )
+        else:
+            run_deadline = None
+        attempt_timeout = run_deadline.attempt_seconds if run_deadline is not None else None
+        if attempt_timeout is not None:
+            preamble = build_deadline_preamble(attempt_timeout)
             prompt = preamble + prompt
 
         # Refused here, before the run exists, so a scratch request this run cannot honour leaves
@@ -3607,62 +3994,9 @@ async def _run_agent(
                 )
         # The same for the profile's deny_read: refused before the run exists on a route with
         # nothing to hold it (ADR-0041 Amendment 7), and handed to every CLI model otherwise.
-        profile_reads = tuple(getattr(profile, "deny_read", ()) or ())
-        if profile_reads:
-            from lionhub.agent.child_sandbox import (
-                profile_deny_read_refusal,
-                resolve_child_sandbox,
-                with_profile_deny_read,
-            )
-
-            # Raises while the child sandbox is switched off: nothing would hold the entries.
-            with_profile_deny_read(resolve_child_sandbox(None), profile_reads, profile=agent_name)
-            _reads_reason = profile_deny_read_refusal(
-                _canonical_provider(branch.chat_model.endpoint.config.provider),
-                is_cli=branch.chat_model.is_cli,
-                api_tools=api_launch["tools"] if api_launch is not None else None,
-            )
-            if _reads_reason is not None:
-                raise ConfigurationError(
-                    f"agent profile {agent_name!r} declares deny_read, which this run cannot "
-                    f"hold: {_reads_reason}. Run the profile where its entries hold, or remove "
-                    "deny_read from it."
-                )
-            for _model in (branch.chat_model, branch.parse_model):
-                if _model is not None and _model.is_cli:
-                    _model.endpoint.config.kwargs["profile_deny_read"] = list(profile_reads)
-        # The profile's read_roots: held only by an API model's write tool set, whose spec was
-        # built with them above, and refused before the run exists on every other route
-        # (ADR-0041 Amendment 14).
-        profile_roots = getattr(profile, "read_roots", None)
-        if profile_roots is not None:
-            from lionhub.agent.child_sandbox import refuse_unheld_read_roots
-
-            refuse_unheld_read_roots(
-                agent_name,
-                _canonical_provider(branch.chat_model.endpoint.config.provider),
-                is_cli=branch.chat_model.is_cli,
-                api_tools=api_launch["tools"] if api_launch is not None else None,
-            )
-        # The profile's read_only: held only by the Antigravity CLI's macOS sandbox policy and
-        # refused before the run exists on every other route (ADR-0041 Amendment 15). An API
-        # parse model runs no tools, so only a CLI one is checked. The roots the run may read
-        # and write go into run.json, computed the way the launch computes them.
-        _read_only_record = None
-        if getattr(profile, "read_only", False):
-            from lionhub.agent.child_sandbox import refuse_unheld_read_only
-            from lionhub.providers.google.gemini_code import _agy_read_only_record
-
-            for _model in (branch.chat_model, branch.parse_model):
-                if _model is None or (_model is not branch.chat_model and not _model.is_cli):
-                    continue
-                refuse_unheld_read_only(
-                    agent_name,
-                    _canonical_provider(_model.endpoint.config.provider),
-                    is_cli=bool(_model.is_cli),
-                )
-                _model.endpoint.config.kwargs["profile_read_only"] = True
-            _read_only_record = _agy_read_only_record(branch.chat_model.endpoint, cwd)
+        _read_roots_record, _read_only_record = _hold_profile_reads(
+            branch, profile, agent_name, api_launch=api_launch, cwd=cwd
+        )
 
         # A hooks file named at submit: checked against its recorded digest and applied before
         # the run exists. A resumed branch checks the copy it started with again.
@@ -3776,11 +4110,11 @@ async def _run_agent(
             run_manifest["api_usage"] = _api_usage.snapshot()
         if context_from:
             run_manifest["context_from"] = list(context_from)
-        if _deadline_record is not None:
+        if run_deadline is not None:
             # The deadline the run is held to, whether the caller's timeout or the
             # profile's set it, and each leg's share when a continuation is armed, so a
             # reader of the run need not re-derive the precedence or the split.
-            run_manifest["deadline"] = dict(_deadline_record)
+            run_manifest["deadline"] = dict(run_deadline.record)
         # A run whose own endpoint sends through the account router does not use the launcher's
         # account name: the router picks the account for each request and ignores the variable.
         # Its api_usage record names the account that paid.
@@ -3807,6 +4141,9 @@ async def _run_agent(
             run_manifest["model_availability"] = dict(_model_availability)
         if _read_only_record is not None:
             run_manifest["read_only"] = _read_only_record
+        if _read_roots_record is not None:
+            # The runs that rested on the single-tenant declaration can be listed by this field.
+            run_manifest["read_roots"] = _read_roots_record
         _write_run_manifest = getattr(run, "write_manifest", None)
         if _write_run_manifest is not None:
             _write_run_manifest(run_manifest)
@@ -4048,36 +4385,14 @@ async def _run_agent(
         except RuntimeError:
             _heartbeat_task = None
 
-        # A leg ends its share after it began, and never after the instant its part of the
-        # run's one clock ends: the first leg where the continuation's window begins, the
-        # continuation where the run ends. The time a leg spends before its turn starts,
-        # setup and the handoff between legs included, is spent from its share rather than
-        # added to the run, and a first leg that stopped early leaves the continuation no
-        # more than its window.
-        if timeout is None:
-            _leg_deadline = None
-        elif _run_ends_at is None:
-            _leg_deadline = _entered_at + timeout
-        else:
-            _leg_deadline = min(_entered_at + timeout, _run_ends_at - (_resume_window or 0.0))
-
         def _leg_time_left() -> float | None:
-            """Seconds left of this leg's share, read as a turn starts.
-
-            A share already spent raises TimeoutError here: lionagi's run loop treats
-            a timeout of zero or below as no timeout at all, so it must never reach it.
-            """
-            if _leg_deadline is None:
-                return None
-            left = _leg_deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError("the run's deadline passed before this leg's turn started")
-            return left
+            """Seconds left of this attempt's share, read as a turn starts; None with no deadline."""
+            return None if run_deadline is None else run_deadline.time_left()
 
         _api_turn = None
         _api_fold = None
         if api_launch is not None:
-            from lionhub.providers.anthropic.accounts._pricing import estimate_response_cost
+            from lionhub.providers._usage_pricing import _estimate_api_usage_cost
 
             _api_turn_index = 0
 
@@ -4086,7 +4401,7 @@ async def _run_agent(
                 _api_turn_index += 1
                 try:
                     with collect_api_turn(
-                        _api_usage, _api_turn_index, estimate_cost=estimate_response_cost
+                        _api_usage, _api_turn_index, estimate_cost=_estimate_api_usage_cost
                     ):
                         return await _run_api_turn(
                             branch,
@@ -4121,7 +4436,7 @@ async def _run_agent(
                 _api_fold = _install_api_input_cap(
                     branch,
                     api_launch["max_input_tokens"],
-                    **{key: api_launch[key] for key in _API_POLICY_KEYS},
+                    **{key: api_launch[key] for key in API_LAUNCH_SETTINGS},
                 )
                 run_manifest.update(
                     {
@@ -4129,9 +4444,9 @@ async def _run_agent(
                         "tool_result_max_chars": branch.chat_model.tool_result_max_chars,
                         "context_fold": (
                             {
-                                "fold_at": _api_fold.fold_at,
-                                "target": _api_fold.target,
-                                "tail_margin": _api_fold.tail_margin,
+                                rule.fold_field: getattr(_api_fold, rule.fold_field)
+                                for rule in API_LAUNCH_SETTINGS.values()
+                                if rule.fold_field is not None
                             }
                             if _api_fold is not None
                             else None
@@ -4393,6 +4708,49 @@ async def _run_agent(
                         **({"repo": cwd} if cwd else {}),
                     )
 
+                _move: Callable[[Any], Awaitable[str | None]] | None = None
+                if (
+                    fallback_accounts
+                    and launch_request is not None
+                    and launch_shape is not None
+                    and _canonical_provider(provider) == "codex"
+                ):
+
+                    async def _move(nxt: Any) -> str | None:
+                        nonlocal effort
+                        held, moved = await _move_codex_run(
+                            branch,
+                            nxt,
+                            launch=launch_request,
+                            shape=launch_shape,
+                            profile=profile,
+                            agent_name=agent_name,
+                            cwd=cwd,
+                            scratch=_run_scratch,
+                            run_profiles=run_codex_profiles,
+                        )
+                        if moved is None:
+                            return held
+                        # The run's record takes what the next account decided, as the move to
+                        # the subscription route does.
+                        effort = moved.effort
+                        if moved.model_availability is not None:
+                            run_manifest["model_availability"] = dict(moved.model_availability)
+                        if live is not None and live.get("db") is not None:
+                            try:
+                                await live["db"].update_session(
+                                    live["session_id"],
+                                    model=resolved_model_spec,
+                                    provider=provider,
+                                    effort=effort,
+                                )
+                            except Exception as record_exc:  # noqa: BLE001 — the run goes on
+                                log_error(
+                                    f"could not record the account move on the session: "
+                                    f"{record_exc!r}"
+                                )
+                        return None
+
                 if fallback_accounts:
                     res = await _first_turn_on_fallback_accounts(
                         branch,
@@ -4403,6 +4761,7 @@ async def _run_agent(
                         account_switches=account_switches,
                         run_manifest=run_manifest,
                         snapshot_dir=str(run.branches_dir),
+                        move=_move,
                     )
                 else:
                     res = await _first_turn()
@@ -4410,7 +4769,7 @@ async def _run_agent(
                 "stream_persist": True,
                 "persist_dir": str(run.stream_dir),
                 "snapshot_dir": str(run.branches_dir),
-                "timeout": timeout,
+                "timeout": attempt_timeout,
                 **_idle,
                 **({"repo": cwd} if cwd else {}),
             }
@@ -4420,7 +4779,7 @@ async def _run_agent(
                     live,
                     branch,
                     operate_kwargs=_steer_operate_kwargs,
-                    deadline=_leg_deadline,
+                    deadline=run_deadline.attempt_ends_at if run_deadline is not None else None,
                     # The run id, because it is what identifies THIS leg. The branch is
                     # shared with every leg that resumes it, so a branch-keyed claim
                     # could not tell two legs apart, which is the whole point of naming
@@ -4499,7 +4858,7 @@ async def _run_agent(
             write_terminal_cause(exc)
             from lionhub.orchestration.console import warn
 
-            warn(f"agent {_timed_out_after(timeout)}")
+            warn(f"agent {_timed_out_after(attempt_timeout)}")
             last = branch.msgs.last_response
             res = (last.response if last else "") or None
         except BaseException as exc:
@@ -4806,11 +5165,11 @@ async def _run_agent(
             # status rather than an interim one.
             warn(
                 f"[auto-resume] session {session_id or branch_id} "
-                f"{_timed_out_after(timeout)}; resuming once with "
+                f"{_timed_out_after(attempt_timeout)}; resuming once with "
                 "'continue and conclude the task'"
                 + (
-                    f" for the last {_resume_window:g}s of the run's deadline"
-                    if _resume_window is not None
+                    f" for the last {run_deadline.continuation_window:g}s of the run's deadline"
+                    if run_deadline is not None and run_deadline.continuation_window is not None
                     else ""
                 )
             )
@@ -4841,8 +5200,8 @@ async def _run_agent(
                     agent_name=agent_name,
                     cwd=cwd,
                     # The continuation's share of the run's one deadline, never a
-                    # fresh copy of it.
-                    timeout=_resume_window if _resume_window is not None else timeout,
+                    # fresh copy of it; `_run_deadline` holds it to that window.
+                    timeout=run_deadline.continuation_window if run_deadline is not None else None,
                     fast=fast,
                     invocation_id=invocation_id,
                     project=project,
@@ -4881,8 +5240,7 @@ async def _run_agent(
                     ),
                     _lost_write_out=_resumed_lost,
                     _job_result_run=_job_result_run,
-                    _deadline_record=_deadline_record,
-                    _run_ends_at=_run_ends_at,
+                    _run_deadline=run_deadline,
                 )
             finally:
                 # The marker's own write runs on a daemon thread that can fail or not finish, and this

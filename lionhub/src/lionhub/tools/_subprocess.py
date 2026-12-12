@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import io
 import re
@@ -18,6 +19,7 @@ from lionagi.ln import (
     prepare_process_group_env,
     terminate_process_group,
 )
+from lionagi.ln._proc import GroupLaunch
 from lionhub.tools.command_env_metadata import command_environment
 
 # The real class, kept before anything can replace the module attribute: only a child this
@@ -121,10 +123,16 @@ def _subprocess_sync(
     child_env, group_marker = prepare_process_group_env(
         command_environment() if env is None else env
     )
+    # Through the group launcher (GroupLaunch), so the group keeps a member carrying the
+    # marker after the command has exited. The launcher's sentinel signals nothing: it leaves
+    # the group when the launch is closed, so a process the command left running in the
+    # background on purpose, with its output elsewhere, keeps running after this returns.
+    launch = GroupLaunch(_command_argv(cmd, shell))
     try:
         proc = subprocess.Popen(  # noqa: S603
-            cmd,
-            shell=shell,
+            launch.argv,
+            shell=False,
+            pass_fds=launch.pass_fds,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             cwd=cwd or None,
@@ -132,14 +140,103 @@ def _subprocess_sync(
             start_new_session=True,
         )
     except Exception as e:
+        launch.close()
         return {"stdout": "", "stderr": f"Execution error: {e}", "returncode": -1}
+    except BaseException:
+        launch.close()
+        raise
+    leader_created: float | None = None
+    try:
+        # Everything from the spawn to the exec report is one interval: whatever ends it early,
+        # an interrupt included, ends the launch it leaves behind.
+        try:
+            launch.started()
+            # The wait for the exec report counts against the command's own deadline.
+            deadline = time.monotonic() + timeout_sec
+            # Bound before the exec report is read, while the launcher still holds the pid and
+            # its environment carries the marker, so a launch given up on can still be ended
+            # with its group.
+            leader_created = observe_process_group_leader(
+                getattr(proc, "pid", None),
+                expected_marker=group_marker,
+            )
+            exec_error = launch.wait_exec_error(timeout=max(0.0, deadline - time.monotonic()))
+        except BaseException as exc:
+            _end_launch(proc, leader_created, group_marker)
+            if isinstance(exc, TimeoutError):
+                return {
+                    "stdout": "",
+                    "stderr": f"Command timed out after {_timeout_label(timeout_sec, timeout_ms)}",
+                    "returncode": -1,
+                    "timed_out": True,
+                }
+            raise
+        if exec_error is not None:
+            # The launcher has ended the group it made; collect it and close the pipes.
+            try:
+                proc.communicate(timeout=_CLEANUP_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+            return {"stdout": "", "stderr": f"Execution error: {exec_error}", "returncode": -1}
+        return _await_command(proc, group_marker, leader_created, deadline, timeout_sec, timeout_ms)
+    finally:
+        launch.close()
 
-    deadline = time.monotonic() + timeout_sec
-    leader_created = observe_process_group_leader(
-        getattr(proc, "pid", None),
-        expected_marker=group_marker,
-    )
 
+def _end_launch(proc: subprocess.Popen, leader_created: float | None, group_marker: str) -> None:
+    """End a launch whose exec report was not read: its group, then the child, then its pipes.
+
+    Bounded like every wait here, and the pipes are closed even when the child could not be
+    collected inside the grace.
+    """
+    try:
+        group_witnesses = (
+            capture_group_witnesses(
+                proc,
+                expected_leader_created=leader_created,
+                expected_marker=group_marker,
+            )
+            if leader_created is not None
+            else ()
+        )
+        terminate_process_group(proc, grace=None, group_witnesses=group_witnesses)
+    finally:
+        reap_deadline = time.monotonic() + _CLEANUP_GRACE_SECONDS
+        try:
+            proc.communicate(timeout=_CLEANUP_GRACE_SECONDS)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # A pipe held outside the group can outlast the grace; the child is still
+            # collected, inside what is left of it.
+            wait = getattr(proc, "wait", None)
+            if wait is not None:
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    wait(timeout=max(0.0, reap_deadline - time.monotonic()))
+        finally:
+            for name in ("stdin", "stdout", "stderr"):
+                close = getattr(getattr(proc, name, None), "close", None)
+                if close is not None:
+                    with contextlib.suppress(OSError):
+                        close()
+
+
+def _timeout_label(timeout_sec: float, timeout_ms: int | None) -> str:
+    return f"{timeout_ms} ms" if timeout_ms is not None else f"{timeout_sec}s"
+
+
+def _command_argv(cmd: str | list[str], shell: bool) -> list[str]:
+    """The argv ``subprocess.Popen`` would execute for *cmd* on POSIX."""
+    args = [cmd] if isinstance(cmd, (str, bytes)) else list(cmd)
+    return ["/bin/sh", "-c", *args] if shell else args
+
+
+def _await_command(
+    proc: subprocess.Popen,
+    group_marker: str,
+    leader_created: float | None,
+    deadline: float,
+    timeout_sec: float,
+    timeout_ms: int | None,
+) -> dict:
     stdout_buf = bytearray()
     stderr_buf = bytearray()
     stdout_truncated = [False]
@@ -194,12 +291,11 @@ def _subprocess_sync(
         # daemon drain running when the cleanup grace has elapsed.
         t_out.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
         t_err.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
-        label = f"{timeout_ms} ms" if timeout_ms is not None else f"{timeout_sec}s"
         # The drain may still be running, so read the cap from the buffer itself.
         stdout = bytes(stdout_buf)
         return {
             "stdout": _decode_output(stdout, len(stdout) >= _MAX_OUTPUT_BYTES),
-            "stderr": f"Command timed out after {label}",
+            "stderr": f"Command timed out after {_timeout_label(timeout_sec, timeout_ms)}",
             "returncode": -1,
             "timed_out": True,
         }

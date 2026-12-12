@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from lionagi.libs.path_safety import validate_path_component
 from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
+    GroupLaunch,
     _await_child_exit,
     _group_has_members,
     _group_member_identities,
@@ -44,6 +45,7 @@ from lionagi.ln._proc import (
     safe_pgid_value,
     signal_group_if_witnessed,
     start_time_matches,
+    terminate_process_group,
 )
 from lionagi.ln.concurrency import CancelScope, move_on_after
 
@@ -115,7 +117,7 @@ class CommandApprovalError(ValueError):
 
 def settings_label() -> str:
     """The global settings file, as a refusal names it."""
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     return str(user_settings_path(check=False))
 
@@ -136,7 +138,7 @@ def read_flow_commands() -> list[dict[str, Any]]:
     import yaml
 
     from lionagi._errors import ConfigurationError
-    from lionagi._settings import load_global_settings_layer
+    from lionagi.settings import load_global_settings_layer
 
     where = settings_label()
     try:
@@ -666,9 +668,15 @@ async def run_command(
     err_read, err_write = os.pipe()
     started = time.monotonic()
     launch_error: OSError | None = None
+    # Started through the group launcher, so the group keeps a member carrying the token
+    # after the command has exited and left only a platform binary behind, whose
+    # environment macOS does not disclose. The pid, start time and exit status are the
+    # command's own.
+    group_launch = GroupLaunch(launch)
     try:
         proc = await asyncio.create_subprocess_exec(
-            *launch,
+            *group_launch.argv,
+            pass_fds=group_launch.pass_fds,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=out_write,
             stderr=err_write,
@@ -678,13 +686,37 @@ async def run_command(
         )
     except OSError as exc:
         launch_error = exc
+        group_launch.close()
     except BaseException:
+        group_launch.close()
         os.close(out_read)
         os.close(err_read)
         raise
     finally:
         os.close(out_write)
         os.close(err_write)
+    if launch_error is None:
+        group_launch.started()
+        leader_created = observe_process_group_leader(proc.pid, expected_marker=marker)
+        try:
+            launch_error = await group_launch.exec_error()
+        except BaseException:
+            witnesses = (
+                capture_group_witnesses(
+                    proc, expected_leader_created=leader_created, expected_marker=marker
+                )
+                if leader_created is not None
+                else ()
+            )
+            terminate_process_group(proc, grace=None, group_witnesses=witnesses)
+            group_launch.close()
+            os.close(out_read)
+            os.close(err_read)
+            raise
+        if launch_error is not None:
+            # The launcher has ended the group it made; collect it.
+            group_launch.close()
+            await _to_the_end(proc.wait())
     if launch_error is not None:
         os.close(out_read)
         os.close(err_read)
@@ -697,7 +729,6 @@ async def run_command(
     stdout = _Capture(loop, out_read)
     stderr = _Capture(loop, err_read)
     try:
-        leader_created = observe_process_group_leader(proc.pid, expected_marker=marker)
         timed_out = False
         try:
             if on_started is not None:
@@ -718,6 +749,9 @@ async def run_command(
             with move_on_after(PIPE_GRACE_SECONDS):
                 await asyncio.wait(pending)
     finally:
+        # The group has been read and ended, so the sentinel that proved it this launch's
+        # can leave.
+        group_launch.close()
         stdout_ended = stdout.close()
         stderr_ended = stderr.close()
     returncode = proc.returncode

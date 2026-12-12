@@ -11,6 +11,7 @@ throwaway directory in every test.
 from __future__ import annotations
 
 import importlib
+import re
 import tempfile
 
 import pytest
@@ -18,6 +19,8 @@ import pytest
 from lionagi._errors import ConfigurationError
 
 from .test_profile_deny_read import (
+    _DENY,
+    KEYS,
     OFF,
     SETTINGS,
     _model,
@@ -372,6 +375,60 @@ async def test_the_model_list_probe_runs_under_the_runs_own_policy(monkeypatch, 
     with pytest.raises(ConfigurationError, match="stop here"):
         await gemini_code._probe_agy_model("gemini-2.5-pro", profile)
     assert seen == [held]
+
+
+@pytest.mark.asyncio
+async def test_the_model_list_check_starts_agy_as_the_run_it_checks_does(
+    monkeypatch, tmp_path, roots
+):
+    """`li agent` lists the account's models before the run, and both start agy under the same
+    sandbox, with the same environment, from the same directory."""
+    import lionhub.serve.cli.agent as agent_mod
+    from lionagi import Branch
+
+    work, _tmp, _state = roots
+    monkeypatch.chdir(work)
+    _wire_run(monkeypatch, tmp_path, _role(_RO + _DENY, model="gemini-cli/gemini-2.5-pro"))
+    monkeypatch.setattr(gemini_code, "AGY_CLI", AGY)
+    started: list[dict] = []
+
+    class Started(Exception):
+        pass
+
+    def start(command, **kwargs):
+        started.append({"command": command, **kwargs})
+        raise Started
+
+    monkeypatch.setattr(gemini_code, "ndjson_from_cli", start)
+
+    async def fake_operate(self, instruction=None, **kw):
+        payload, _ = self.chat_model.endpoint.create_payload({"prompt": "review"})
+        with pytest.raises(Started):
+            async for _ in gemini_code._ndjson_from_cli(payload["request"]):
+                pass
+        return "ok"
+
+    monkeypatch.setattr(Branch, "operate", fake_operate)
+    await agent_mod._run_agent(None, "review", agent_name="role")
+    check, run = started
+    for kept in ("cwd", "engine", "workload", "env", "auth_env"):
+        assert check[kept] == run[kept], kept
+    assert check["cwd"] == work
+
+    def sandbox(command: list[str]) -> list[str]:
+        # Each launch gets a new, empty uv cache directory of its own, so its name differs.
+        return [
+            re.sub(r"lionagi-leg-uv-[^/\s]+", "lionagi-leg-uv-*", part)
+            for part in command[: command.index(AGY)]
+        ]
+
+    assert sandbox(check["command"]) == sandbox(run["command"])
+    assert KEYS in " ".join(check["command"])
+    assert check["command"][check["command"].index(AGY) :] == [
+        AGY,
+        "--output-format=json",
+        "models",
+    ]
 
 
 @pytest.mark.asyncio

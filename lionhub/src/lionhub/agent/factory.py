@@ -7,7 +7,9 @@ import json
 import logging
 import os
 import unicodedata
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -211,9 +213,9 @@ def _select_agent_effort(
     if requested is not None or stored is None:
         return requested, origin
     if provider == "anthropic":
-        from lionhub.providers.model_spec import _clamp_claude_effort
+        from lionhub.providers.model_spec import _clamp_claude_api_effort
 
-        return _clamp_claude_effort(stored, model), "explicit"
+        return _clamp_claude_api_effort(stored, model), "explicit"
     return stored, "stored" if provider == "openai" else "explicit"
 
 
@@ -390,7 +392,9 @@ async def create_agent(
 
     ``khive_actor`` is the khive actor the pre-turn recall and writeback
     client registered for ``spec.khive_injection`` acts as. Its khive server
-    gets the actor in ``--actor`` and ``KHIVE_ACTOR``. A caller that hands the
+    gets the actor in ``KHIVE_ACTOR``, and in ``--actor`` unless the per-run
+    actor config in its directory already names it (see
+    ``lionhub.agent.khive_actor.attribute_khive_servers``). A caller that hands the
     child khive servers attributed to a profile passes the same actor here.
     ``None`` leaves the injection server as configured. That server starts in
     the directory the model's own khive servers start in: a CLI model's working
@@ -719,45 +723,13 @@ async def create_agent(
         branch_kwargs["log_config"] = log_config
 
     branch = Branch(**branch_kwargs)
-    if (
-        spec.effort
-        and (supplied_model or not spec.model)
-        and not (supplied_model and spec._effort_in_supplied_model)
-    ):
-        original = branch.chat_model
-        origin = spec._effort_origin
-        resolved = _apply_resolved_model_effort(
-            original,
-            spec.effort,
-            origin=origin,
-            copy_model=supplied_model and original is chat_model,
-        )
-        if branch.parse_model is not original:
-            # Serialized model inputs construct independent chat and parse models.
-            _apply_resolved_model_effort(branch.parse_model, spec.effort, origin=origin)
-        elif resolved is not original:
-            branch.parse_model = resolved
-        if resolved is not original:
-            branch.chat_model = resolved
-    from lionhub.providers.anthropic.claude_code import ClaudeCodeCLIEndpoint
-
-    # Bind the sandbox after model deserialization and any effort copy, so the
-    # endpoints the branch runs keep the policy in their clone and restore config.
-    models = [branch.chat_model]
-    if branch.parse_model is not branch.chat_model:
-        models.append(branch.parse_model)
-    claude_endpoints = [
-        model.endpoint for model in models if isinstance(model.endpoint, ClaudeCodeCLIEndpoint)
-    ]
-    if claude_endpoints:
-        from .child_sandbox import resolve_child_sandbox
-
-        policy = resolve_child_sandbox(sandbox_profile)
-        for endpoint in claude_endpoints:
-            endpoint.config.kwargs["child_sandbox"] = policy.to_dict()
-    _hold_profile_deny_read(models, spec, sandbox_profile)
-    _hold_profile_read_roots(models, spec, sandbox_profile)
-    _hold_profile_read_only(models, sandbox_profile)
+    _prepare_agent_models(
+        branch,
+        spec,
+        chat_model=chat_model,
+        supplied_model=supplied_model,
+        sandbox_profile=sandbox_profile,
+    )
     branch.metadata[CREATE_AGENT_BRANCH_ORIGIN_KEY] = True
 
     system_message = spec.build_system_message()
@@ -861,6 +833,102 @@ async def create_agent(
         assert command_names is not None
         _command_env_names_out(command_names)
     return branch
+
+
+def _prepare_agent_models(
+    branch: Branch,
+    spec: AgentSpec,
+    *,
+    chat_model: Any,
+    supplied_model: bool,
+    sandbox_profile: str | None,
+) -> None:
+    """Apply the spec's effort and the agent profile's sandbox to the models ``branch`` runs.
+
+    ``chat_model`` is the caller's model when ``supplied_model`` is true. A declared
+    ``spec.effort`` is applied to a supplied model (on a copy, so the caller's stays as it was)
+    or to the branch's default one; a model this factory built took it when it was built. Then
+    every Claude Code endpoint takes the child sandbox policy resolved for ``sandbox_profile``,
+    and every model is held to the profile's deny_read, read_roots and read_only.
+
+    Raises:
+        ConfigurationError: a model here cannot hold what the profile declares.
+    """
+    if (
+        spec.effort
+        and (supplied_model or not spec.model)
+        and not (supplied_model and spec._effort_in_supplied_model)
+    ):
+        original = branch.chat_model
+        origin = spec._effort_origin
+        resolved = _apply_resolved_model_effort(
+            original,
+            spec.effort,
+            origin=origin,
+            copy_model=supplied_model and original is chat_model,
+        )
+        if branch.parse_model is not original:
+            # Serialized model inputs construct independent chat and parse models.
+            _apply_resolved_model_effort(branch.parse_model, spec.effort, origin=origin)
+        elif resolved is not original:
+            branch.parse_model = resolved
+        if resolved is not original:
+            branch.chat_model = resolved
+    from lionhub.providers.anthropic.claude_code import ClaudeCodeCLIEndpoint
+
+    # Bind the sandbox after model deserialization and any effort copy, so the
+    # endpoints the branch runs keep the policy in their clone and restore config.
+    models = [branch.chat_model]
+    if branch.parse_model is not branch.chat_model:
+        models.append(branch.parse_model)
+    claude_endpoints = [
+        model.endpoint for model in models if isinstance(model.endpoint, ClaudeCodeCLIEndpoint)
+    ]
+    if claude_endpoints:
+        from .child_sandbox import resolve_child_sandbox
+
+        policy = resolve_child_sandbox(sandbox_profile)
+        for endpoint in claude_endpoints:
+            endpoint.config.kwargs["child_sandbox"] = policy.to_dict()
+    _hold_profile_deny_read(models, spec, sandbox_profile)
+    _hold_profile_read_roots(models, spec, sandbox_profile)
+    _hold_profile_read_only(models, sandbox_profile)
+
+
+def _prepare_supplied_agent_model(
+    branch: Branch,
+    spec: AgentSpec,
+    *,
+    sandbox_profile: str | None,
+    resolved_mcp_servers: dict[str, Any] | None,
+    resolved_mcp_explicit: bool,
+) -> None:
+    """Give the caller's model on ``branch`` what ``create_agent`` gives a supplied model.
+
+    ``create_agent``'s steps for a caller's ``chat_model`` and a server set the caller
+    resolved: the spec's effort and the profile's sandbox and read holds
+    (``_prepare_agent_models``), then the server set handed into the CLI request
+    (``_forward_mcp_to_cli_request``). For a model built again for a run ``create_agent``
+    started, as when the run moves to another account; the branch's tools, providers, hooks and
+    system message belong to the branch and are not touched.
+
+    Raises:
+        ConfigurationError: a model here cannot hold what the profile declares, or the server
+            set cannot be handed to it.
+    """
+    _prepare_agent_models(
+        branch,
+        spec,
+        chat_model=branch.chat_model,
+        supplied_model=True,
+        sandbox_profile=sandbox_profile,
+    )
+    _forward_mcp_to_cli_request(
+        branch,
+        spec,
+        resolved_servers=resolved_mcp_servers,
+        resolved_servers_explicit=resolved_mcp_explicit,
+    )
 
 
 def _wire_external_hooks(branch: Branch, spec: AgentSpec) -> None:
@@ -2119,6 +2187,45 @@ def _missing_generated_codex_profile(
 # and safe to reap on the next write.
 _STALE_PROFILE_MAX_AGE_SECONDS = 24 * 60 * 60
 
+#: The generated profile files this process wrote and has not removed. Another process writing
+#: profiles into the same codex home holds its own set, so neither removes the other's files.
+_WRITTEN_CODEX_PROFILES: set[Path] = set()
+
+
+def _remove_written_codex_profile(path: Path) -> bool:
+    """Remove the generated profile file *path* if this process wrote it; False otherwise.
+
+    The one ownership test for these files. The exit hook removes a file through it, and so
+    does a run that moves to another account's home, so a file another process wrote in the
+    same home is never removed here.
+    """
+    if path not in _WRITTEN_CODEX_PROFILES:
+        return False
+    _WRITTEN_CODEX_PROFILES.discard(path)
+    path.unlink(missing_ok=True)
+    return True
+
+
+#: The set that collects the generated profile files written in the current context, or None.
+_COLLECTED_CODEX_PROFILES: ContextVar[set[Path] | None] = ContextVar(
+    "_COLLECTED_CODEX_PROFILES", default=None
+)
+
+
+@contextmanager
+def _collect_codex_profiles(into: set[Path]) -> Iterator[set[Path]]:
+    """Add to *into* each generated profile file written inside this block by this task.
+
+    A run collects the files its own builds write, so that it can remove those and no other:
+    another run writing into the same codex home, in this process or another one, collects
+    into a set of its own, since each asyncio task reads its own copy of the context.
+    """
+    token = _COLLECTED_CODEX_PROFILES.set(into)
+    try:
+        yield into
+    finally:
+        _COLLECTED_CODEX_PROFILES.reset(token)
+
 
 def _reap_stale_codex_mcp_profiles(codex_home: Path) -> None:
     """Delete generated profile files older than 24h.
@@ -2201,6 +2308,10 @@ def _write_codex_mcp_secret_profile(
     fd = os.open(profile_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(toml.dumps(profile_doc))
-    atexit.register(lambda: profile_path.unlink(missing_ok=True))
+    _WRITTEN_CODEX_PROFILES.add(profile_path)
+    atexit.register(_remove_written_codex_profile, profile_path)
+    collecting = _COLLECTED_CODEX_PROFILES.get()
+    if collecting is not None:
+        collecting.add(profile_path)
 
     kwargs["profile"] = profile_name

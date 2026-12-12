@@ -5,6 +5,7 @@ from enum import Enum
 
 from lionagi.service.connections.provider_config import LazyType, ProviderConfig
 from lionagi.service.connections.registry import EndpointType
+from lionhub.providers._model_data import provider_models
 
 
 class OpenAIConfigs(ProviderConfig, Enum):
@@ -91,38 +92,7 @@ class CodexConfigs(ProviderConfig, Enum):
 CodexConfigs._PROVIDER = "codex"
 CodexConfigs._PROVIDER_ALIASES = ["openai-codex"]
 
-CONTEXT_WINDOWS: dict[str, int] = {
-    "gpt-6.1-sol": 1_050_000,
-    "gpt-6.1-terra": 1_050_000,
-    "gpt-6-astra": 1_050_000,
-    "gpt-6-sol": 1_050_000,
-    "gpt-6-luna": 1_050_000,
-    "gpt-5.5": 1_000_000,
-    "gpt-5.4-mini": 1_000_000,
-    "gpt-5.4": 1_048_576,
-    "gpt-5": 1_000_000,
-    "gpt-4.1-mini": 1_000_000,
-    "gpt-4.1-nano": 1_000_000,
-    "gpt-4.1": 1_000_000,
-    "gpt-4o-mini": 128_000,
-    "gpt-4o": 128_000,
-    "gpt-4-turbo": 128_000,
-    "gpt-4": 128_000,
-    "o4-mini": 200_000,
-    "o3-mini": 200_000,
-    "o3": 200_000,
-    "o1-pro": 200_000,
-    "o1-mini": 128_000,
-    "o1": 200_000,
-}
+# The windows are data in this package's models.yaml.
+CONTEXT_WINDOWS: dict[str, int] = provider_models(__package__, "openai").context_windows()
 
-CODEX_CONTEXT_WINDOWS: dict[str, int] = {
-    "gpt-6.1-sol": 1_050_000,
-    "gpt-6.1-terra": 1_050_000,
-    "gpt-6-astra": 1_050_000,
-    "gpt-6-sol": 1_050_000,
-    "gpt-6-luna": 1_050_000,
-    "codex-mini": 200_000,
-    "o4-mini": 200_000,
-    "o3": 200_000,
-}
+CODEX_CONTEXT_WINDOWS: dict[str, int] = provider_models(__package__, "codex").context_windows()

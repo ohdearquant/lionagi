@@ -3,12 +3,21 @@
 
 """Equivalence and invalidation coverage for the per-message render cache."""
 
+from typing import Any
+
 import orjson
 import pytest
+from pydantic import BaseModel, Field
 
 from lionagi.operations.chat._prepare import _prepare_run_kwargs
 from lionagi.operations.types import ChatParam
 from lionagi.session.branch import Branch
+
+
+class _SelectionResponse(BaseModel):
+    """A response model defined at module level, so a rendered instruction carrying it pickles."""
+
+    selected: list[Any] = Field(default_factory=list)
 
 
 def _build_history(size: int) -> Branch:
@@ -345,10 +354,9 @@ def test_model_response_format_message_pickles_after_render():
     import copy
     import pickle
 
-    from lionagi.operations.select.utils import SelectionModel
     from lionagi.protocols.messages.instruction import Instruction, InstructionContent
 
-    for response_format in (SelectionModel, SelectionModel(selected=["x"])):
+    for response_format in (_SelectionResponse, _SelectionResponse(selected=["x"])):
         message = Instruction(
             content=InstructionContent(instruction="model", response_format=response_format)
         )

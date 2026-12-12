@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi._errors import CLIInputRefusedError, ConfigurationError
-from lionagi._settings import user_settings_path
+from lionagi.settings import user_settings_path
 
 __all__ = (
     "NETWORK_PROXY_FEATURE",

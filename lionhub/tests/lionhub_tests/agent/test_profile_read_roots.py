@@ -436,7 +436,9 @@ async def test_li_agent_refuses_the_roots_on_a_cli_model_before_the_run(monkeypa
     state = _wire_run(monkeypatch, tmp_path, _role(_ROOTS))
     with pytest.raises(ConfigurationError, match="'role' declares read_roots") as refused:
         await agent_mod._run_agent(None, "review", agent_name="role")
-    assert "Claude Code 2.1.337" in str(refused.value)
+    # The settings declare no single tenant, so Claude Code cannot hold the roots
+    # (ADR-0041 Amendment 16); the launch with the declaration is tested beside the probe.
+    assert "child_sandbox.single_tenant_uid" in str(refused.value)
     assert str(refused.value).endswith(REMEDY)
     assert state["allocated"] == 0
 

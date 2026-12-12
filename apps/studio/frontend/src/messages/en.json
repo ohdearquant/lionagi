@@ -902,7 +902,8 @@
     "counts": {
       "orchestrations": "{count, plural, one {# orchestration active} other {# orchestrations active}}",
       "agents": "{count, plural, one {# agent live} other {# agents live}}",
-      "attention": "{count, plural, one {# needs attention} other {# need attention}}"
+      "attention": "{count, plural, one {# needs attention} other {# need attention}}",
+      "partial": "Showing part of the live work"
     },
     "group": {
       "direct": "direct",
@@ -990,6 +991,7 @@
     },
     "attention": {
       "incomplete": "Attention data is incomplete.",
+      "daemonTooOld": "This daemon is older than 1.2.0 and does not report what needs attention. Upgrade the daemon to see it.",
       "title": "Needs attention",
       "viewAll": "View all →",
       "open": "Open →",

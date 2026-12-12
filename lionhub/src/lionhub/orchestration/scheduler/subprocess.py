@@ -28,6 +28,7 @@ from lionagi.ln import (
 )
 from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
+    GroupLaunch,
     _await_child_exit,
     _group_has_members,
     _marker_matches,
@@ -37,6 +38,7 @@ from lionagi.ln._proc import (
     live_group_members,
     safe_pgid_value,
     signal_group_if_witnessed,
+    terminate_process_group,
 )
 from lionagi.ln.concurrency.errors import shield_quietly
 from lionhub.orchestration.schedule.action_validation import (
@@ -527,8 +529,12 @@ class GroupEnd:
     been reaped (a normal exit, a deadline and a cancellation alike) and signal 0 sent to its
     process group then finds no process. While a live member carries this launch's marker,
     the whole group is sent SIGTERM and, after the grace, SIGKILL: with the leader gone, the
-    marker is what tells this group from another that took its number since. A group left with
-    no marked member is never signalled, so it does not end and ``gone`` stays False. A descendant that
+    marker is what tells this group from another that took its number since. The child is
+    started through the group launcher, whose sentinel carries the marker for as long as the
+    group lives, so a descendant whose environment cannot be read (on macOS, a platform binary)
+    still ends with the group. Where the sentinel's own environment cannot be read either, a
+    group left with no marked member is never signalled, so it does not end and ``gone`` stays
+    False. A descendant that
     moved itself into another session or group is not a member and is not seen here.
     """
 
@@ -715,28 +721,68 @@ async def spawn_and_wait(
 
     # DEBUG only: argv carries the whole prompt and any argument a caller passed, newlines included.
     _log.debug("Spawning: %s", " ".join(argv))
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-        cwd=cwd,
-        # `uv run li` may fork further; own session/process group lets a
-        # cancel signal the whole GROUP, not just the direct child --
-        # otherwise grandchildren survive scheduler shutdown as orphans.
-        start_new_session=True,
-    )
-    if group_end is not None:
-        group_end.spawned = True
+    # Started through the group launcher, so the group keeps a member carrying the marker
+    # after the child has exited and left only a platform binary behind, whose environment
+    # macOS does not disclose. The pid, start time and exit status are the child's own.
+    group_launch = GroupLaunch(argv)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *group_launch.argv,
+            pass_fds=group_launch.pass_fds,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+            cwd=cwd,
+            # `uv run li` may fork further; own session/process group lets a
+            # cancel signal the whole GROUP, not just the direct child --
+            # otherwise grandchildren survive scheduler shutdown as orphans.
+            start_new_session=True,
+        )
+    except BaseException:
+        group_launch.close()
+        raise
+    group_launch.started()
+    # Read while the launcher, whose environment always reads, still holds the pid.
     leader_created = observe_process_group_leader(
         getattr(proc, "pid", None),
         expected_marker=group_marker,
     )
+    try:
+        exec_error = await group_launch.exec_error()
+    except BaseException:
+        if group_end is not None:
+            group_end.spawned = True
+        terminate_process_group(
+            proc,
+            grace=None,
+            group_witnesses=(
+                capture_group_witnesses(
+                    proc, expected_leader_created=leader_created, expected_marker=group_marker
+                )
+                if leader_created is not None
+                else ()
+            ),
+        )
+        group_launch.close()
+        raise
+    if exec_error is not None:
+        # The launcher has ended the group it made; collect it and raise what the spawn
+        # would have raised.
+        group_launch.close()
+        await _run_to_end(proc.wait())
+        raise exec_error
+    if group_end is not None:
+        group_end.spawned = True
     # Pgid == proc.pid; cleanup authority remains bound to this spawn identity.
 
     async def _settle_group() -> None:
-        if group_end is not None:
-            group_end.gone = await _end_group(proc, group_marker)
+        try:
+            if group_end is not None:
+                group_end.gone = await _end_group(proc, group_marker)
+        finally:
+            # The group has been read and ended, so the sentinel that proved it this
+            # spawn's can leave.
+            group_launch.close()
 
     stdout_total = [0]
     drain = asyncio.gather(
@@ -801,7 +847,10 @@ async def spawn_and_wait(
 
         stdout, stderr = await asyncio.wait_for(_wait_for_exit(), timeout=deadline_seconds)
     except _CommandProcessPublicationError:
-        await shield_quietly(_stop_child(failed_publication=True))
+        try:
+            await shield_quietly(_stop_child(failed_publication=True))
+        finally:
+            group_launch.close()
         raise
     except TimeoutError as exc:
         _log.warning(

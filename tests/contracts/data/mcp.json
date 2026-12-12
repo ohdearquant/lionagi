@@ -82,6 +82,9 @@
     "state migrate",
     "state null-content",
     "state prune",
+    "state runs",
+    "state runs list",
+    "state runs remove",
     "state stats",
     "state terminal-consumer",
     "state terminal-consumer list",
@@ -100,9 +103,9 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 99,
+  "available_path_count": 102,
   "catalog": {
-    "verb_count": 82,
+    "verb_count": 84,
     "available_count": 53,
     "max_ops": 8,
     "verb_names": [
@@ -175,6 +178,8 @@
       "state.ls",
       "state.null-content",
       "state.prune",
+      "state.runs.list",
+      "state.runs.remove",
       "state.stats",
       "state.terminal-consumer.list",
       "state.vacuum",
@@ -252,7 +257,7 @@
           "summary",
           "verb"
         ],
-        29
+        31
       ],
       [
         [
@@ -2671,13 +2676,13 @@
           },
           "dry_run": {
             "type": "boolean",
-            "description": "Print what WOULD be swept, but don't update rows.",
+            "description": "Print what WOULD be swept and settled, but write nothing.",
             "default": false,
             "x-flag": "--dry-run"
           }
         },
         "additionalProperties": false,
-        "description": "A SIGKILL or unclean exit between session-open and teardown leaves the session row at status='running' forever. This command resets such rows (older than `stale_hours`, default 24) to `new_status` (default 'aborted'). Conservative: a session is swept only if its started_at is older than the threshold AND its recorded process is not running, so an actively-running CLI process is left alone even when the session it resumed started long ago. Use `dry_run` first."
+        "description": "A SIGKILL or unclean exit between session-open and teardown leaves the session row at status='running' forever. This command resets such rows (older than `stale_hours`, default 24) to `new_status` (default 'aborted'). Conservative: a session is swept only if its started_at is older than the threshold AND its recorded process is not running, so an actively-running CLI process is left alone even when the session it resumed started long ago. It then settles run.json files left at 'running': one written more than `stale_hours` ago is marked 'cancelled' when the store records at least one session for its run, every one of them has ended, and every process those sessions recorded, and any the run.json itself records (its pid and start time), is gone. A run with a session still open, a recorded process that is alive or cannot be checked, or no session in the store is left as it is, and printed with the reason. The age threshold is what covers an invocation that joined the run id and has not written its session yet, since joining rewrites the run.json. Use `dry_run` first."
       }
     },
     "state import": {
@@ -2800,6 +2805,29 @@
         "description": "Delete sessions older than `keep_days` (default 30), keeping the most recent `keep_n` (default 100). Foreign key cascades drop branches; messages are dropped if no other session references them via progression. Sessions referenced by retained records are skipped and reported by table. Use `dry_run` to preview.\n\nSESSIONS ARE THE AXIS, AND MESSAGES HOLD THE BYTES. A message a surviving progression still names is kept whatever its age, so a run can delete thousands of sessions and free no message rows. Read the message counts, not the session count, to judge whether this reclaimed space; `li state stats` shows both distributions.\n\n`dry_run` is not a read. It runs the real deletes and rolls the transaction back, which is what makes its counts exact rather than estimated, and which means it takes the same write lock for the same duration as the real thing."
       }
     },
+    "state runs remove": {
+      "path": "state runs remove",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "state runs remove",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "The run's full id; a prefix is refused.",
+            "x-positional": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Remove the directory of the run with exactly this id. Refused, with nothing removed, when the id is not a real directory under the runs directory, when the run has not finished (every session the store records for it must have ended, and a status its run.json records must be an end too; with no session there, its run.json must record an end; with neither, it is refused as unknown), or when its execution lease is held. Store rows stay.\n\nOnly flow runs and resumes take the execution lease, so for any other run the recorded status is the only guard. A run whose process died leaves its run.json at a live status, and such a run is refused until `li state doctor` settles it.",
+        "required": [
+          "run_id"
+        ],
+        "x-positional-order": [
+          "run_id"
+        ]
+      }
+    },
     "state stats": {
       "path": "state stats",
       "stage": "static",
@@ -2872,7 +2900,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "For each declared subscription account, the usage windows its provider last reported: for Codex, the newest token_count record in the rollouts under the account's home; for Claude Code, the rate-limit report an agent run on the account recorded. Read-only: no provider is asked and no other process is started."
+        "description": "For each declared subscription account, the usage windows its provider last reported: for Codex, the newest token_count record in the rollouts under the account's home; for Claude Code, the rate-limit report an agent run on the account recorded or, when a usage ledger directory is named, the account's file there, whichever was observed later (on a tie, the ledger's). Read-only: no provider is asked and no other process is started."
       }
     },
     "stats host": {
@@ -3144,7 +3172,7 @@
       }
     }
   },
-  "projection_count": 77,
+  "projection_count": 78,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3234,7 +3262,17 @@
     "state": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+    },
+    "state runs": {
+      "kind": "SchemaProjectionError",
+      "class": "unresolved_subcommand",
+      "message": "cannot project 'state runs' action 'runs_command': path stops at an unresolved subcommand; name one of ['list', 'remove']"
+    },
+    "state runs list": {
+      "kind": "SchemaProjectionError",
+      "class": "unsupported_argparse_type",
+      "message": "cannot project 'state runs list' action '--older-than': type=_non_negative_days has no scalar JSON counterpart"
     },
     "state terminal-consumer": {
       "kind": "SchemaProjectionError",
@@ -3257,7 +3295,7 @@
       "message": "cannot project 'team' action 'team_command': path stops at an unresolved subcommand; name one of ['create', 'list', 'ls', 'receive', 'recv', 'send', 'show']"
     }
   },
-  "projection_error_count": 22,
+  "projection_error_count": 24,
   "absent_verbs": [
     {
       "name": "casts",
@@ -3422,6 +3460,18 @@
       "cli_path": "state prune"
     },
     {
+      "name": "state.runs.list",
+      "summary": "Run directories by age, with each one's status and size.",
+      "reason": "the CLI path emits no versioned machine result (`li <path> --machine`), so there is nothing to return that is not scraped console text",
+      "cli_path": "state runs list"
+    },
+    {
+      "name": "state.runs.remove",
+      "summary": "Removing one finished run's directory.",
+      "reason": "it deletes a run's directory, with its checkpoint, artifacts and workspaces, and nothing a machine result could say would give a caller back what its own call removed",
+      "cli_path": "state runs remove"
+    },
+    {
       "name": "state.vacuum",
       "summary": "Writes against the lifecycle store.",
       "reason": "it rewrites or removes rows in the lifecycle store that every read verb reports on, and nothing in a machine result tells a caller which of its own earlier answers the write invalidated",
@@ -3434,7 +3484,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 29,
+  "absent_verb_count": 31,
   "errors": [
     {
       "input": "",
@@ -3458,7 +3508,7 @@
       "input": "state",
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
     },
     {
       "input": "mirror",

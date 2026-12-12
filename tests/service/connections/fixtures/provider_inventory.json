@@ -1083,6 +1083,18 @@
             1048576
           ],
           [
+            "gemini 4 neon",
+            1048576
+          ],
+          [
+            "gemini 4 carbon",
+            1048576
+          ],
+          [
+            "gemini 4 hydrogen",
+            1048576
+          ],
+          [
             "gemini-3.8-flash",
             1048576
           ],

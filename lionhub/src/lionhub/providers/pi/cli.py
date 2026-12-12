@@ -40,9 +40,11 @@ from lionhub.providers._cli_subprocess import (
     redact_runtime_fields_in_place,
     validate_message_prompt,
 )
+from lionhub.providers._model_data import provider_models
 from lionhub.providers._subagent_admission import (
     DEFAULT_WORKLOAD,
     SubagentWorkload,
+    refuse_heavy_confinement_at_light,
     without_account_names,
 )
 
@@ -67,17 +69,19 @@ PiThinkingLevel = Literal[
 
 __all__ = ("PiChunk", "PiCodeRequest", "PiSession", "stream_pi_cli", "PiCLIEndpoint")
 
+
+def _pi_model_provider_map() -> list[tuple[str, str, bool]]:
+    """``provider_by_model_prefix`` from this package's models.yaml, as (prefix, provider,
+    strip the prefix) rows in the order the file lists them."""
+    rows = provider_models("lionhub.providers.pi", "pi").records("provider_by_model_prefix")
+    return [
+        (row.string("prefix"), row.string("provider"), row.flag("strip_prefix")) for row in rows
+    ]
+
+
 # Model prefix → pi --provider. Only unambiguous prefixes; ambiguous names
-# (llama, gemma, mistral) are omitted — set provider explicitly, or let pi resolve.
-_PI_MODEL_PROVIDER_MAP: list[tuple[str, str, bool]] = [
-    ("openrouter/", "openrouter", True),
-    ("deepseek-", "deepseek", False),
-    ("claude-", "anthropic", False),
-    ("gpt-", "openai", False),
-    ("o1", "openai", False),
-    ("o3", "openai", False),
-    ("o4", "openai", False),
-]
+# (llama, gemma, mistral) are omitted: set provider explicitly, or let pi resolve.
+_PI_MODEL_PROVIDER_MAP: list[tuple[str, str, bool]] = _pi_model_provider_map()
 
 
 # --------------------------------------------------------------------------- request model
@@ -198,8 +202,22 @@ class PiCodeRequest(BaseModel):
             "child sandbox is enabled."
         ),
     )
+    confinement: SubagentWorkload | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The sandbox class when it is set apart from the admission class. Pi has no "
+            "sandbox, so 'light' is refused here as the light workload is. None (the default) "
+            "follows `workload`."
+        ),
+    )
 
     # ── validators ────────────────────────────────────────────────
+
+    @model_validator(mode="after")
+    def _refuse_heavy_confinement_at_light(self):
+        refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
 
     @field_validator("tools", mode="before")
     def _norm_tools(cls, v):
@@ -331,7 +349,7 @@ def _refuse_while_the_child_sandbox_is_enabled() -> None:
     With ``child_sandbox: {enabled: false}`` Pi runs as before. A settings file the
     resolver cannot read raises its own error, so the refusal fails closed.
     """
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
     from lionhub.agent.child_sandbox import resolve_child_sandbox
 
     if resolve_child_sandbox(None).enabled:
@@ -346,9 +364,10 @@ def _refuse_while_the_child_sandbox_is_enabled() -> None:
 async def _ndjson_from_cli(request: PiCodeRequest):
     if PI_CLI is None:
         raise RuntimeError("Pi CLI not found. Install with: npm i -g @mariozechner/pi-coding-agent")
-    if request.workload != "heavy":
+    confinement = request.confinement or request.workload
+    if confinement != "heavy":
         raise CLIInputRefusedError(
-            f"workload {request.workload!r} needs a sandbox, and Pi has none lionagi can "
+            f"workload {confinement!r} needs a sandbox, and Pi has none lionagi can "
             "pin; declare the agent's workload 'heavy'"
         )
     _refuse_while_the_child_sandbox_is_enabled()

@@ -22,16 +22,21 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from lionagi._settings import load_settings
 from lionagi.ln import (
     aterminate_process_group,
     capture_group_witnesses,
     import_module,
     prepare_process_group_env,
 )
-from lionagi.ln._proc import _end_abandoned_spawn, _spawn_in_group, env_without_state_db_url
+from lionagi.ln._proc import (
+    _close_group_launch,
+    _end_abandoned_spawn,
+    _spawn_in_group,
+    env_without_state_db_url,
+)
 from lionagi.ln.concurrency import CancelScope, get_cancelled_exc_class
 from lionagi.ln.concurrency.errors import shield_quietly
+from lionagi.settings import load_settings
 
 from .callbacks import (
     DEFAULT_TERMINAL_CALLBACKS,
@@ -335,9 +340,17 @@ _MCP_COMMAND_NOTE = (
     "server starts"
 )
 _UNBOUNDED_NOTE = (
-    "LIONAGI_PROJECT_SEARCH_ROOT is unset or empty, so the project-settings search is "
-    "unbounded: any parent directory's .lionagi/settings.yaml can supply this value"
+    "LIONAGI_PROJECT_SEARCH_ROOT is /, so the project-settings search is unbounded: any "
+    "parent directory's .lionagi/settings.yaml can supply this value"
 )
+
+
+def _default_bound_note(last: Path) -> str:
+    return (
+        "LIONAGI_PROJECT_SEARCH_ROOT is unset or empty, so the project-settings search stops "
+        f"at {last}: the nearest directory holding .git, else the account home, else the "
+        "run's own directory"
+    )
 
 
 def _flatten_sources(sources: Any, prefix: str = "") -> list[NotifySettingsSource]:
@@ -358,7 +371,7 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
     """Name the files that supply the effective ``notify.on_terminal``, part by part.
 
     Reads the settings layers through the search every run uses, and merges them with the
-    one merge :func:`lionagi._settings.load_settings` calls, which returns each part of the
+    one merge :func:`lionagi.settings.load_settings` calls, which returns each part of the
     value with the file it came from; nothing here works the files out a second time. The
     result is resolved as :func:`resolve_notify_config` resolves it. Starts no process. A
     layer that cannot be read, or a search root that cannot be applied, is reported in
@@ -366,11 +379,11 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
     """
     import copy
 
-    from lionagi._settings import (
-        _merge_settings_layers,
-        _project_search_dirs,
-        _settings_layers,
+    from lionagi.settings import (
+        merge_settings_layers,
+        project_search_dirs,
         project_search_root,
+        settings_layers,
         user_settings_path,
     )
 
@@ -385,7 +398,8 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
     }
     try:
         search_root = project_search_root()
-        layers = _settings_layers(project_dir, include_project=True)
+        layers = settings_layers(project_dir, include_project=True)
+        searched = project_search_dirs(project_dir)
     except Exception as exc:  # noqa: BLE001
         # Reported, not raised: the read names what it could not read.
         return NotifySettingsExplanation(
@@ -402,15 +416,17 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
         )
     if search_root is None:
         inside = None
-        base["notes"] = (*base["notes"], _UNBOUNDED_NOTE)
+        base["notes"] = (*base["notes"], _default_bound_note(searched[-1]))
     else:
         # The walk examines nothing when the run's directory is outside the root.
-        inside = bool(_project_search_dirs(project_dir))
+        inside = bool(searched)
+        if search_root == Path(search_root.anchor):
+            base["notes"] = (*base["notes"], _UNBOUNDED_NOTE)
 
     # The raw layers as read, for the durable classification: the merge below takes
     # mappings from the layers and merges into them.
     raw_layers = copy.deepcopy([layer for _path, layer in layers])
-    merged, sources = _merge_settings_layers(layers)
+    merged, sources = merge_settings_layers(layers)
     notify = merged.get("notify")
     on_terminal = notify.get("on_terminal") if isinstance(notify, dict) else None
     notify_sources = sources.get("notify")
@@ -979,7 +995,11 @@ def _make_exec_handler(
             with CancelScope(shield=True):
                 try:
                     group_witnesses = (
-                        capture_group_witnesses(proc, expected_leader_created=leader_created)
+                        capture_group_witnesses(
+                            proc,
+                            expected_leader_created=leader_created,
+                            expected_marker=group_marker,
+                        )
                         if leader_created is not None
                         else ()
                     )
@@ -993,6 +1013,10 @@ def _make_exec_handler(
                 except Exception:  # noqa: BLE001 -- still attempt to reap the child
                     logger.warning("notify.on_terminal global adapter: exec_cleanup_unconfirmed")
                 await _await_proc_dead(proc, safe_logging=safe_logging)
+        if proc is not None:
+            # The group has been read and, where the exchange failed, ended; the launcher's
+            # sentinel leaves it once its lifeline is closed.
+            _close_group_launch(proc)
         if isinstance(primary, (asyncio.TimeoutError, get_cancelled_exc_class())):
             if isinstance(primary, get_cancelled_exc_class()):
                 raise primary

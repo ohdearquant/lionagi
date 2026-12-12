@@ -37,11 +37,14 @@
     "lionhub/src/lionhub/providers/_empty_turn.py": [
       "__all__ = (\n    \"EMPTY_TURN_KEY\",\n    \"STDERR_TAIL_CHARS\",\n    \"empty_turn_chunk\",\n    \"empty_turn_error\",\n    \"is_empty_turn\",\n)"
     ],
+    "lionhub/src/lionhub/providers/_model_data.py": [
+      "__all__ = (\"ModelDataError\", \"ProviderModels\", \"provider_models\")"
+    ],
     "lionhub/src/lionhub/providers/_multipart.py": [
       "__all__ = (\"_replayable_file_factory\",)"
     ],
     "lionhub/src/lionhub/providers/_subagent_admission.py": [
-      "__all__ = (\n    \"ACCOUNT_CAP_ENV\",\n    \"ACCOUNT_ENV\",\n    \"ADMIT_WAIT_ENV\",\n    \"AGENT_DEPTH_ENV\",\n    \"DEFAULT_ADMIT_WAIT_SECONDS\",\n    \"DEFAULT_WORKLOAD\",\n    \"HEAVY_CAP_ENV\",\n    \"TOTAL_CAP_ENV\",\n    \"WORKLOADS\",\n    \"NestedAgentRefusedError\",\n    \"SubagentAdmissionRefusedError\",\n    \"SubagentLease\",\n    \"SubagentWorkload\",\n    \"account_admission\",\n    \"admit_subagent\",\n    \"child_agent_depth\",\n    \"engine_cap_env\",\n    \"refuse_nested_agent\",\n    \"set_child_agent_depth\",\n    \"subagent_admission_status\",\n    \"without_account_names\",\n)"
+      "__all__ = (\n    \"ACCOUNT_CAP_ENV\",\n    \"ACCOUNT_ENV\",\n    \"ADMIT_WAIT_ENV\",\n    \"AGENT_DEPTH_ENV\",\n    \"DEFAULT_ADMIT_WAIT_SECONDS\",\n    \"DEFAULT_WORKLOAD\",\n    \"HEAVY_CAP_ENV\",\n    \"TOTAL_CAP_ENV\",\n    \"WORKLOADS\",\n    \"NestedAgentRefusedError\",\n    \"SubagentAdmissionRefusedError\",\n    \"SubagentLease\",\n    \"SubagentWorkload\",\n    \"account_admission\",\n    \"admit_subagent\",\n    \"child_agent_depth\",\n    \"engine_cap_env\",\n    \"refuse_heavy_confinement_at_light\",\n    \"refuse_nested_agent\",\n    \"set_child_agent_depth\",\n    \"subagent_admission_status\",\n    \"without_account_names\",\n)"
     ],
     "lionhub/src/lionhub/providers/_tools_probe_server.py": [
       "__all__ = (\"ANSWER\", \"MCP_SERVER_SOURCE\", \"TOOL\", \"logged_methods\")"
@@ -98,7 +101,7 @@
       "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"SOURCE_RULES\",\n    \"deny_record_dir\",\n    \"deny_record_path\",\n    \"main\",\n    \"probe\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_read_probe.py": [
-      "__all__ = (\n    \"PLACEHOLDER_API_KEY\",\n    \"REQUIRED_ARMS\",\n    \"MessagesStandIn\",\n    \"ProxyRecorder\",\n    \"main\",\n    \"probe\",\n    \"read_record_dir\",\n    \"read_record_path\",\n    \"run_claude\",\n    \"write_record\",\n)"
+      "__all__ = (\n    \"PLACEHOLDER_API_KEY\",\n    \"REQUIRED_ARMS\",\n    \"SHARED_ARMS\",\n    \"TMPDIR_PINS\",\n    \"TOOL_ARMS\",\n    \"MessagesStandIn\",\n    \"ProxyRecorder\",\n    \"denies_reads_by_default\",\n    \"launch_read_rules\",\n    \"main\",\n    \"probe\",\n    \"read_record_dir\",\n    \"read_record_path\",\n    \"require_passing_read_record\",\n    \"run_claude\",\n    \"tool_states\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [
       "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"SERVER_NAME\",\n    \"ToolListStandIn\",\n    \"main\",\n    \"parse_extra_flag\",\n    \"probe\",\n    \"tool_shape\",\n    \"tools_off_flags\",\n    \"tools_record_dir\",\n    \"tools_record_path\",\n    \"write_record\",\n)"
@@ -383,6 +386,7 @@
       "uses_developer_messages"
     ],
     "lionhub/src/lionhub/providers/_cli_subprocess.py": [
+      "CLIExitError",
       "Redacted",
       "SpawnedProcess",
       "build_declarative_cli_args",
@@ -415,12 +419,18 @@
       "empty_turn_error",
       "is_empty_turn"
     ],
+    "lionhub/src/lionhub/providers/_model_data.py": [
+      "ModelDataError",
+      "ProviderModels",
+      "provider_models"
+    ],
     "lionhub/src/lionhub/providers/_subagent_admission.py": [
       "SubagentLease",
       "account_admission",
       "admit_subagent",
       "child_agent_depth",
       "engine_cap_env",
+      "refuse_heavy_confinement_at_light",
       "refuse_nested_agent",
       "set_child_agent_depth",
       "subagent_admission_status",
@@ -516,11 +526,15 @@
     "lionhub/src/lionhub/providers/anthropic/claude_read_probe.py": [
       "MessagesStandIn",
       "ProxyRecorder",
+      "denies_reads_by_default",
+      "launch_read_rules",
       "main",
       "probe",
       "read_record_dir",
       "read_record_path",
+      "require_passing_read_record",
       "run_claude",
+      "tool_states",
       "write_record"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [

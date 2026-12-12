@@ -10,8 +10,9 @@ import os
 import stat
 import time
 import uuid
-from collections.abc import AsyncIterable, Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Iterator
 from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
@@ -91,9 +92,30 @@ async def _attachment_row(db: Connection, conversation_id: str, attachment_id: s
     return row
 
 
-async def _check_limits(
-    db: Connection, conversation_id: str, size: int, limits: OperatorAttachmentLimits
+def _refuse_over_limits(
+    count: int, conversation_bytes: int, root_bytes: int, limits: OperatorAttachmentLimits
 ) -> None:
+    """Refuse when *count* attachments already fill the conversation, or when the byte totals,
+    each including the upload being judged, exceed the conversation or storage limit."""
+    if count >= limits.max_conversation_count:
+        raise OperatorValidationError(
+            "This conversation has reached its attachment count limit.",
+            details={"reason": "attachment_count_exceeded"},
+        )
+    if conversation_bytes > limits.max_conversation_bytes:
+        raise OperatorValidationError(
+            "This conversation has reached its attachment byte limit.",
+            details={"reason": "attachment_conversation_bytes_exceeded"},
+        )
+    if root_bytes > limits.max_root_bytes:
+        raise OperatorValidationError(
+            "Studio Operator attachments have reached their total storage limit.",
+            details={"reason": "attachment_storage_full"},
+        )
+
+
+async def _stored_totals(db: Connection, conversation_id: str) -> tuple[int, int, int]:
+    """The registered attachments' count and bytes in the conversation, and bytes in all."""
     count, size_in_conversation = await (
         await db.execute(
             "SELECT COUNT(*), COALESCE(SUM(byte_count), 0) FROM studio_operator_attachments "
@@ -101,24 +123,86 @@ async def _check_limits(
             (conversation_id,),
         )
     ).fetchone()
-    if count >= limits.max_conversation_count:
-        raise OperatorValidationError(
-            "This conversation has reached its attachment count limit.",
-            details={"reason": "attachment_count_exceeded"},
-        )
-    if size_in_conversation + size > limits.max_conversation_bytes:
-        raise OperatorValidationError(
-            "This conversation has reached its attachment byte limit.",
-            details={"reason": "attachment_conversation_bytes_exceeded"},
-        )
     (stored_bytes,) = await (
         await db.execute("SELECT COALESCE(SUM(byte_count), 0) FROM studio_operator_attachments")
     ).fetchone()
-    if stored_bytes + size > limits.max_root_bytes:
-        raise OperatorValidationError(
-            "Studio Operator attachments have reached their total storage limit.",
-            details={"reason": "attachment_storage_full"},
-        )
+    return count, size_in_conversation, stored_bytes
+
+
+async def _check_limits(
+    db: Connection, conversation_id: str, size: int, limits: OperatorAttachmentLimits
+) -> None:
+    count, size_in_conversation, stored_bytes = await _stored_totals(db, conversation_id)
+    _refuse_over_limits(count, size_in_conversation + size, stored_bytes + size, limits)
+
+
+@dataclass(eq=False, slots=True)
+class _Staging:
+    """An upload in flight: the bytes it has staged, and what registered since it joined."""
+
+    conversation_id: str
+    byte_count: int = 0
+    # Set once the whole body is staged and the upload is registering it.
+    registering: bool = False
+    # Registered by other uploads after this one joined, so possibly absent from the stored
+    # totals it read.
+    registered_bytes: int = 0
+    registered_in_conversation: int = 0
+    registered_uploads_in_conversation: int = 0
+
+
+# The uploads in flight into each Operator database, keyed by its path, oldest first. The limits
+# count registered rows only, so an upload's body is counted here from the moment it joins until
+# it registers or fails, and its bytes then count for every upload still in flight through
+# ``registered_bytes``. An upload is charged for what is stored, what registered since it
+# joined, its own bytes, every older upload's bytes, and any upload that is registering. It is
+# never charged for a newer upload that is still staging, so of two uploads that each fit while
+# both are staging, the newer one is the one refused. The registration's own check inside the
+# writer transaction stays the final word.
+_STAGING: dict[str, list[_Staging]] = {}
+
+
+def _in_flight(staging: _Staging, uploads: list[_Staging]) -> tuple[int, int, int]:
+    """What *staging* is charged for beyond the stored totals it read.
+
+    Returns the bytes in its conversation, the bytes in all conversations, and the number of
+    other uploads in its conversation.
+    """
+    position = uploads.index(staging)
+    charged = [u for i, u in enumerate(uploads) if i <= position or u.registering]
+    own = [u for u in charged if u.conversation_id == staging.conversation_id]
+    return (
+        staging.registered_in_conversation + sum(u.byte_count for u in own),
+        staging.registered_bytes + sum(u.byte_count for u in charged),
+        staging.registered_uploads_in_conversation + len(own) - 1,
+    )
+
+
+def _record_registration(staging: _Staging, uploads: list[_Staging]) -> None:
+    """Count a registered upload's bytes for every other upload still in flight."""
+    for other in uploads:
+        if other is staging:
+            continue
+        other.registered_bytes += staging.byte_count
+        if other.conversation_id == staging.conversation_id:
+            other.registered_in_conversation += staging.byte_count
+            other.registered_uploads_in_conversation += 1
+
+
+async def _counted(
+    chunks: AsyncIterable[bytes],
+    staging: _Staging,
+    uploads: list[_Staging],
+    conversation_bytes: int,
+    root_bytes: int,
+    limits: OperatorAttachmentLimits,
+) -> AsyncIterator[bytes]:
+    """Pass *chunks* through, refusing as soon as the staged bytes would exceed a byte limit."""
+    async for chunk in chunks:
+        staging.byte_count += len(chunk)
+        in_conversation, in_all, _ = _in_flight(staging, uploads)
+        _refuse_over_limits(0, conversation_bytes + in_conversation, root_bytes + in_all, limits)
+        yield chunk
 
 
 class OperatorAttachments:
@@ -132,9 +216,39 @@ class OperatorAttachments:
         try:
             conversation_id = (await self.store.get_conversation(conversation_id))["id"]
             limits = OperatorAttachmentLimits.from_environment()
-            with _directory(self.root, conversation_id, create=True) as directory:
-                async with stage_image(chunks, directory, limits) as image:
-                    return await self._register(conversation_id, directory, image, limits)
+            key = str(self.store.path())
+            staging = _Staging(conversation_id)
+            uploads = _STAGING.setdefault(key, [])
+            # Joined before the stored totals are read, so an upload that registers after the
+            # read is counted through this one's registered totals. One that registers during
+            # the read can be counted twice, which can only refuse early, never admit too much.
+            uploads.append(staging)
+            try:
+                # Refuse a caller already at a limit before any of the body is read or written.
+                async with open_db(key) as db:
+                    count, conversation_bytes, root_bytes = await _stored_totals(
+                        db, conversation_id
+                    )
+                in_conversation, in_all, others = _in_flight(staging, uploads)
+                _refuse_over_limits(
+                    count + others,
+                    conversation_bytes + in_conversation + 1,
+                    root_bytes + in_all + 1,
+                    limits,
+                )
+                body = _counted(chunks, staging, uploads, conversation_bytes, root_bytes, limits)
+                with _directory(self.root, conversation_id, create=True) as directory:
+                    async with stage_image(body, directory, limits) as image:
+                        staging.registering = True
+                        attachment = await self._register(conversation_id, directory, image, limits)
+                # No await between this and the removal below, so no upload in flight sees
+                # these bytes counted twice or not at all.
+                _record_registration(staging, uploads)
+                return attachment
+            finally:
+                uploads.remove(staging)
+                if not uploads and _STAGING.get(key) is uploads:
+                    del _STAGING[key]
         except OperatorNotFoundError as exc:
             raise OperatorNotFoundError(_ATTACHMENT_MISSING) from exc
         except FileNotFoundError as exc:

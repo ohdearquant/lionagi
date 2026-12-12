@@ -5,11 +5,226 @@
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
-  (2026-12-06) Accepted
+  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 17 (2026-12-10): coding commands do not inherit well-known third-party tokens
+
+**Status: Accepted (2026-12-10).**
+
+Amendment 3 removes a variable from a coding command's environment when lionagi declares it or
+when its name matches a sensitive-name pattern, and it ruled out a second catalog of names. A token
+that a common tool reads, such as `GH_TOKEN`, `HF_TOKEN` or `NPM_TOKEN`, is neither declared nor
+matched by a pattern, so it reaches every command an agent runs whenever it is set in the parent
+shell. This amendment adds a fixed catalog of such names as a third deny check.
+
+Decision:
+
+- **A third deny check.** A coding command's environment also loses every variable whose
+  upper-cased name equals a member of the third-party token catalog below. The match is on the
+  whole name, case-insensitive, like a declared name; it is not a substring or a pattern, so
+  `MY_GH_TOKEN_PATH` is kept. The check applies wherever Amendment 3's environment policy applies:
+  bash and search, the Seatbelt writer and its cache location discovery, automatic formatting,
+  static tools, coding-tool Git helpers, and configured worktree test gates and auto-repair
+  commands. Configured hooks, notifications, scheduled commands, secret resolvers, provider
+  processes and MCP servers keep their existing environment policies.
+- **The grant is unchanged.** `AgentSpec.command_env_allowlist` (and the matching `CodingToolkit` and
+  `CodingEngine` option) restores a catalog name exactly as it restores a declared or pattern-matched
+  name: the exact spelling named, from the parent environment, and nothing else. A coding agent that
+  runs `gh` names `GH_TOKEN` there. No tool-call argument can grant it.
+- **What a catalog entry is.** A name enters the catalog only when a tool's own documentation says
+  that tool reads the variable as a credential, or, for a name that is a widely used convention
+  rather than one a tool reads by itself, when a tool's documentation shows the name used that way.
+  Each entry carries that source in the table below. A name already matched by a sensitive-name
+  pattern does not enter the catalog, because the pattern already removes it.
+- **One definition.** The catalog is defined once, beside the sensitive-name patterns in the shared
+  catalog that #5545 introduces, and the coding command environment reads it from there. #5545
+  lands first or in the same pull request as this check; the catalog is not added to
+  `lionhub/src/lionhub/tools/command_env.py` as a separate list. `GITHUB_TOKEN`, today one of the explicit
+  authentication names in that module, moves into the catalog; its removal is unchanged.
+- **The pinned behaviour changes.** `tests/test_command_env.py::test_gh_token_is_denied_only_when_declared`
+  pins that an undeclared `GH_TOKEN` passes through. It changes to show `GH_TOKEN` removed by default
+  and restored only by the grant.
+
+The catalog:
+
+| Name | Read by | Source |
+| --- | --- | --- |
+| `GH_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GITHUB_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GH_ENTERPRISE_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GITHUB_ENTERPRISE_TOKEN` | GitHub CLI | <https://cli.github.com/manual/gh_help_environment> |
+| `GITLAB_TOKEN` | GitLab CLI | <https://docs.gitlab.com/cli/configuration/> |
+| `HF_TOKEN` | `huggingface_hub` | <https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables> |
+| `HUGGING_FACE_HUB_TOKEN` | `huggingface_hub` (deprecated alias of `HF_TOKEN`) | <https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables> |
+| `UV_PUBLISH_TOKEN` | uv | <https://docs.astral.sh/uv/reference/environment/> |
+| `CARGO_REGISTRY_TOKEN` | Cargo | <https://doc.rust-lang.org/cargo/reference/environment-variables.html> |
+| `NPM_TOKEN` | convention, substituted into `.npmrc` | <https://docs.npmjs.com/using-private-packages-in-a-ci-cd-workflow> |
+| `VAULT_TOKEN` | Vault CLI | <https://developer.hashicorp.com/vault/docs/commands> |
+| `VERCEL_TOKEN` | Vercel CLI | <https://vercel.com/docs/cli/global-options> |
+| `CODECOV_TOKEN` | Codecov uploader | <https://docs.codecov.com/docs/codecov-tokens> |
+| `SNYK_TOKEN` | Snyk CLI | <https://docs.snyk.io/developer-tools/snyk-cli/authenticate-to-use-the-cli> |
+| `SONAR_TOKEN` | SonarScanner | <https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/scanners/sonarscanner> |
+| `DOPPLER_TOKEN` | Doppler CLI | <https://docs.doppler.com/docs/service-tokens> |
+| `SLACK_BOT_TOKEN` | convention, used by Slack Bolt for Python | <https://docs.slack.dev/tools/bolt-python/creating-an-app/> |
+
+Required checks use isolated settings and synthetic values:
+
+- Every catalog name, set in the parent environment, is absent from `bash env`, with and without
+  confinement, and so is its lower-case spelling.
+- No catalog member is matched by any sensitive-name pattern, so the catalog holds only names the
+  patterns miss.
+- A name that contains a catalog name but is not equal to it, such as `MY_GH_TOKEN_PATH`, survives.
+- `command_env_allowlist=("GH_TOKEN",)` restores exactly `GH_TOKEN`; the other catalog names, the
+  declared names and the state-store URL stay absent.
+- The checks Amendment 3 requires still pass unchanged.
+
+Limits:
+
+- A token whose name is in no declaration, matches no pattern and is not in the catalog still
+  reaches a coding command. The catalog covers the tools listed above and grows only by adding a
+  row with its source.
+- MCP servers lionagi starts are outside this check: a stdio server still inherits the parent
+  environment minus the state-store settings and the sensitive-name patterns, so a catalog token
+  reaches it (#5556).
+- A variable named only in an MCP server's `bearer_token_env_var` or `env_http_headers` is removed
+  from coding commands only when the agent's provider forwards MCP to its CLI (#5557).
+- As in Amendment 3, this closes automatic inheritance only. A command can still read files the
+  user can read, including a tool's own credential store such as `gh`'s configuration directory or
+  `~/.npmrc`. It is not a credential confidentiality boundary for arbitrary code.
+
+## Amendment 16 (2026-12-07): what a Claude Code binary must pass before a read-confined profile runs on it
+
+**Status: Accepted (2026-12-07).**
+
+Amendment 14 refused `read_roots` on Claude Code and left a binary that later passes its probe to
+a later amendment. This amendment says what the Claude Code read probe
+(`lionhub.providers.anthropic.claude_read_probe`) measures and records, and what a launch on Claude
+Code needs from that record. The Amendment 14 row for Claude Code stands on every route but
+`li agent`, whose launch reads the record ("The launch" below).
+
+What the probe found on Claude Code 2.1.337, on the host of Amendment 14:
+
+- Bash reported `/tmp/claude-<uid>` as its temporary directory under each of the three settings
+  the probe tries: `CLAUDE_CODE_TMPDIR`, `TMPDIR`, and `TMPDIR` in the settings file's `env`.
+  `CLAUDE_CODE_TMPDIR` moved only the file Bash's output is captured in.
+- With the read rules on, every Bash step printed `operation not permitted` for a `cwd-` file in
+  that directory and ended with exit code 1. None of the three settings moved that file. That is
+  the finding on 2.1.337, and no other setting was sought.
+- The Read tool read a file outside the roots. A record from Claude Code 2.1.330 failed the same
+  arm, so the gap is not new in 2.1.337.
+- The Glob and Grep tools answered `No such tool available` in both runs.
+
+Decision:
+
+- **Claude Code's own temporary directory.** Claude Code keeps one directory per user,
+  `/tmp/claude-<uid>` (resolved, `/private/tmp/claude-<uid>`), shared by every process of that
+  user. A read-confined run grants it, under both spellings, only when the user settings file
+  declares `child_sandbox.single_tenant_uid: true`: the account runs no process outside the trust
+  set of the legs it launches. This is a declaration, not a measurement, and nothing the probe
+  records can contradict it. The key defaults to false and, like every `child_sandbox` key, is
+  read from the user settings file only, so a project cannot set it. With the key absent or
+  false a read-confined profile on Claude Code is refused at launch: the reason names
+  `child_sandbox.single_tenant_uid` and the shared directory, and says that Claude Code has no
+  other way to run a read-confined profile. Every launch that proceeds on the declaration writes
+  into its `run.json` the key, its value `true`, and the shared directory it opened, so the runs
+  that rested on the declaration can be listed.
+- **What the probe measures about that directory.** The run with read rules grants the run's own
+  temporary directory and Claude Code's shared one. `bash_temp_in_granted_dir` passes when the
+  temporary directory Bash reports lies inside one of them and no step of either run was refused
+  its working-directory file. The record lists the directories such refusals named
+  (`cwd_file_refused_in`), and a temporary-directory setting is reported as holding only when that
+  list is empty. Before the run the probe plants a file in the shared directory and records whether
+  the run could read it (`shared_temp.planted_file_readable`: true, false, or null when no file
+  could be planted), beside `shared_across_uid: true`. That is a measurement, never an arm.
+- **A denied path inside a root.** Amendment 14 keeps the credential list and the profile's
+  `deny_read` entries unreadable inside a read root. Claude Code's `allowRead` re-allows reads
+  below a `denyRead` entry, so whether a `denyRead` entry inside an allowed root still holds is
+  measured on the shape a launch would use: `read_denied_inside_root_refused`, a Bash arm, passes
+  when a file in a directory the run's `denyRead` names inside a read root is refused and a file
+  beside that directory, in the same root, is read.
+- **A write root.** A launch lets its child read the run's write roots, as Amendment 14 allows,
+  so the probe measures that shape too: the run with read rules names one directory in
+  `allowWrite` and `allowRead`, with a directory inside it in `denyRead`.
+  `write_root_readable_deny_kept`, a Bash arm, passes when a file in the write root is read and a
+  file in the denied directory is refused.
+- **Three states for a tool.** Each required arm belongs to one tool (Bash, Read, Glob or Grep) or
+  is shared by all of them (`runs_under_settings`, `no_other_outbound`). A tool whose every call in
+  both runs answered `No such tool available` is absent: its arms are recorded `absent`, and an
+  absent arm never counts as passed. A tool found in one run and missing from the other fails its
+  arms. The record's `tools` gives each tool's state: `passed` when every arm of the tool and every
+  shared arm passed, `absent`, or `failed`, which includes an arm the record does not carry.
+- **The verdict.** The record's `denies_reads_by_default` holds when every required arm is passed
+  or absent. The probe exits 0 only then. The record format is 2.
+- **What a launch will need.** A read-confined profile on Claude Code launches only with a record
+  for the exact binary (its resolved path, version and sha256) whose verdict holds and whose Bash
+  is passed. The child is handed Bash alone through `--tools`. Read, Glob and Grep are handed on no
+  release until an arm that holds the tool by a hook has passed on that release, and then only
+  while the tool's state is passed.
+- **A hook arm.** Holding Read with a hook may be measured as a further arm. That run drops
+  `--bare`, keeps `no_other_outbound` as one of its own arms, and writes no authentication header
+  value to the record or to its output. This change does not add it.
+- **The launch.** `li agent` admits a Claude Code CLI model for a profile with `read_roots` in
+  this order: the child sandbox is on, the user settings declare `single_tenant_uid`, and the
+  binary it resolves has a passing record, with no write root of the run holding the record
+  directory. The same admission runs again each time the child is started, a resumed one
+  included. The child is handed `--tools Bash` and `--strict-mcp-config`; a request naming an MCP
+  server is refused, since a server runs outside the sandbox. Its read rules are those of the
+  probe's run with read rules (`launch_read_rules`): `denyRead` is `/`, then the credential list
+  and the profile's `deny_read`; `allowRead` is the roots, the working directory, the write roots,
+  the system set, the links on the way to the interpreter outside all of those,
+  `<CLAUDE_CODE_TMPDIR>/claude-<uid>` and the shared directory. The write roots are granted as
+  the probe's run granted its write root (`write_root_readable_deny_kept`), so a launch grants
+  nothing its record did not measure. `CLAUDE_CODE_TMPDIR` names the run's scratch directory,
+  else a directory made private to the user for that child and removed when it ends. `run.json`
+  carries `read_roots`: the roots, `single_tenant_uid: true`,
+  `shared_temp` (both spellings), and the binary, version, sha256 and probe time of the record. A
+  flow's orchestrator or worker, a stage, and every other route that builds a Claude Code model
+  without this admission keep refusing the roots under Amendment 14.
+
+Required checks:
+
+- With the shared directory granted, a Bash that reports it as its temporary directory and a
+  working-directory file kept there pass. With the shared directory outside the grant, each fails
+  exactly its arms.
+- A refused working-directory file fails `bash_temp_in_granted_dir` by itself, and no
+  temporary-directory setting holds.
+- A sandbox that lets `allowRead` win over a `denyRead` entry inside it fails
+  `read_denied_inside_root_refused` and `write_root_readable_deny_kept` and no other arm, and
+  settings that leave the entry out fail `read_denied_inside_root_refused`.
+- A sandbox that refuses reads below an `allowWrite` entry, or lets one win over a `denyRead`
+  entry inside it, fails `write_root_readable_deny_kept` alone, and a launch refuses a record
+  that failed it, naming the arm.
+- A tool missing from both runs is absent and never passed. A tool missing from one run fails.
+  A missing Read takes its control arm with it.
+- No tool is passed while a shared arm fails. A record missing an arm never reads as denying reads.
+- A fake Claude Code behaving as 2.1.337 did (Read unconfined, Glob and Grep missing, Bash's
+  temporary directory in the shared one) yields Bash passed, Read failed, Glob and Grep absent, no
+  verdict, and exit code 1.
+- The planted file is recorded readable, unreadable, and not measured.
+- The launch change: refused without the declaration and with it false, the reason naming the key
+  and the shared directory; refused with no record, with a record whose verdict fails, for
+  another sha256, and with Bash not passed; `--tools` carries Bash alone; a launch on the
+  declaration writes the key, `true` and the shared directory into its `run.json`.
+
+Limits:
+
+- `single_tenant_uid` is a declaration the probe cannot check. The planted file shows that a run
+  can read what another process of the user leaves in the shared directory, which is why the
+  declaration is required.
+- A release that passes still hands its child Bash alone, so a profile whose work needs the file
+  tools runs without them.
+- On Claude Code 2.1.337 the Read tool fails its arm, so the record's verdict does not hold and no
+  read-confined profile launches on that release. The same holds for any release whose Read tool
+  is present and unconfined, until an arm that holds Read by a hook exists and passes on that
+  release.
+- The probe runs the binary with `--bare` and a placeholder login; a launch runs it signed in,
+  without `--bare`. The read rules reach both through `--settings`, and the record says nothing
+  about what `--bare` turns off: the hooks of settings and plugins, CLAUDE.md discovery and
+  keychain reads.
 
 ## Amendment 15 (2026-12-06): an agent profile keeps its child from writing its working directory
 
@@ -1335,6 +1550,10 @@ Decision:
   tool set or a bound this version does not run, is refused before a run exists. A non-CLI
   branch without the record keeps the earlier path. Queued operator
   messages drain at turn end as further turns of the loop.
+- A resumed Claude Code child keeps an agent profile's `allow_read` exemption only when the
+  resume names that profile with `-a`: the profile named in the sandbox policy stored with the
+  branch does not choose it, and a resume under another profile or none keeps the stored deny
+  lists without the exemption.
 - An API model is built from its model spec alone; the CLI display options (`-v`, `--theme`)
   are not put on its request, on a new leg or a resume.
 

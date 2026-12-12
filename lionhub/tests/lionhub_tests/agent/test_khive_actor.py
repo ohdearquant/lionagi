@@ -6,14 +6,18 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import os
 
 import pytest
 
 from lionagi._errors import ConfigurationError
 from lionhub.agent.khive_actor import (
+    ACTOR_CONFIG_PATH,
     MINTED_CHILD_ACTOR_ENV,
     attribute_khive_servers,
     child_khive_actor,
+    config_actor_id,
     minted_child_actor,
     run_khive_actor,
 )
@@ -456,3 +460,80 @@ def test_another_actor_still_gets_the_flag_in_a_minted_directory(minted_dir, mon
     result = attribute_khive_servers({"khive": _khive()}, "agent:implementer")["khive"]
 
     assert result["args"] == ["mcp", "--actor", "agent:implementer"]
+
+
+# --- warnings for what attribution drops ----------------------------------
+
+_LOGGER = "lionhub.agent.khive_actor"
+
+
+@pytest.mark.parametrize("pin", [["--namespace", "team"], ["--namespace=team"]])
+def test_a_dropped_namespace_pin_is_logged_with_the_server_name(caplog, pin):
+    servers = {"store": _khive(args=["mcp", *pin])}
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        result = attribute_khive_servers(servers, "agent:x")
+    assert result["store"]["args"] == ["mcp", "--actor", "agent:x"]
+    warnings = [r.getMessage() for r in caplog.records if r.name == _LOGGER]
+    assert len(warnings) == 1
+    assert "'store'" in warnings[0] and "--namespace" in warnings[0]
+    # The namespace the operator pinned is not repeated in the log.
+    assert "team" not in warnings[0]
+
+
+def test_a_dropped_namespace_pin_is_logged_when_no_flag_is_added(minted_dir, monkeypatch, caplog):
+    monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, "agent:lead:worker")
+    server = _khive(args=["mcp", "--namespace", "team"])
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        result = attribute_khive_servers({"khive": server}, run_khive_actor("implementer"))
+    assert result["khive"]["args"] == ["mcp"]
+    assert any("--namespace" in r.getMessage() for r in caplog.records if r.name == _LOGGER)
+
+
+@pytest.mark.parametrize("args", ["mcp --namespace team", {"mcp": True}, 7])
+def test_args_that_are_not_a_list_are_logged_as_dropped(caplog, args):
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        result = attribute_khive_servers({"khive": _khive(args=args)}, "agent:x")
+    assert result["khive"]["args"] == ["--actor", "agent:x"]
+    warnings = [r.getMessage() for r in caplog.records if r.name == _LOGGER]
+    assert len(warnings) == 1
+    assert "'khive'" in warnings[0] and type(args).__name__ in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "servers",
+    [
+        {"khive": _khive(args=["mcp", "--actor", "agent:old", "--pack=kg"])},
+        {"khive": {"command": "kkernel"}},
+        {"other": {"command": "node", "args": "--namespace team"}},
+    ],
+    ids=["actor-only", "no-args", "not-khive"],
+)
+def test_nothing_is_logged_when_no_pin_or_args_are_dropped(caplog, servers):
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        attribute_khive_servers(servers, "agent:x")
+    assert [r for r in caplog.records if r.name == _LOGGER] == []
+
+
+# --- the per-run config's location and actor id ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("parsed", "expected"),
+    [
+        ({"actor": {"id": "agent:a"}}, "agent:a"),
+        ({"actor": {"id": 7}}, 7),
+        ({"actor": {}}, None),
+        ({"actor": "agent:a"}, None),
+        ({}, None),
+    ],
+)
+def test_config_actor_id_reads_the_actor_table(parsed, expected):
+    assert config_actor_id(parsed) == expected
+
+
+def test_the_config_writer_and_readers_share_one_path():
+    from lionhub.serve.mcp import _child_actor, jobs
+
+    assert ACTOR_CONFIG_PATH == os.path.join(".khive", "config.toml")
+    assert _child_actor._CONFIG is ACTOR_CONFIG_PATH
+    assert jobs._ACTOR_CONFIG is ACTOR_CONFIG_PATH

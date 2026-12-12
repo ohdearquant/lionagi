@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import aclosing, nullcontext
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -20,6 +20,7 @@ from lionagi.protocols.generic import Event, EventStatus, Execution, Log
 from lionagi.protocols.ids import to_uuid
 
 from ._api_telemetry import _record_response_usage, record_served_model
+from .accounts._usage_shape import _read_usage_count
 from .connections import AgenticEndpoint, APICalling, Endpoint, match_endpoint
 from .connections.agentic_endpoint import _UNHELD_SESSION_TEXT
 from .connections.endpoint import (
@@ -45,8 +46,8 @@ if TYPE_CHECKING:
 _CALIBRATION_FLOOR = 4_000
 
 
-def _reaches_a_frame(error: BaseException) -> bool:
-    """Whether ``error`` or any exception it links to carries a traceback (and so frame locals)."""
+def _error_graph(error: BaseException) -> Iterator[BaseException]:
+    """Visit each exception reachable through causes, contexts and group members once."""
     pending = [error]
     seen: set[int] = set()
     while pending:
@@ -54,15 +55,13 @@ def _reaches_a_frame(error: BaseException) -> bool:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if BaseException.__traceback__.__get__(current, type(current)) is not None:
-            return True
+        yield current
         for descriptor in (BaseException.__cause__, BaseException.__context__):
             linked = descriptor.__get__(current, type(current))
             if linked is not None:
                 pending.append(linked)
         if isinstance(current, BaseExceptionGroup):
             pending.extend(current.exceptions)
-    return False
 
 
 def _derive_safe_exception_group(
@@ -93,7 +92,10 @@ def _derive_safe_exception_group(
     # through its own causes, contexts and group members, carries a frame.
     for descriptor in (BaseException.__cause__, BaseException.__context__):
         linked = descriptor.__get__(source, type(source))
-        if linked is not None and _reaches_a_frame(linked):
+        if linked is not None and any(
+            BaseException.__traceback__.__get__(node, type(node)) is not None
+            for node in _error_graph(linked)
+        ):
             linked = None
         descriptor.__set__(replacement, linked)
     BaseException.__traceback__.__set__(replacement, None)
@@ -174,8 +176,9 @@ def _rebuild_validation_group(
     return results[0]
 
 
-def _sever_validation_chains(error: BaseException) -> None:
-    """Cut only links to validation errors, preserving ordinary exception objects."""
+def _sever_validation_chains(error: BaseException) -> bool:
+    """Cut links to validation errors and report whether any link changed."""
+    cut_validation_link = False
     pending = [error]
     seen: set[int] = set()
     groups: dict[int, BaseException | None] = {}
@@ -193,6 +196,7 @@ def _sever_validation_chains(error: BaseException) -> None:
             else:
                 replacement = linked
             if replacement is not linked:
+                cut_validation_link = True
                 suppressed = BaseException.__suppress_context__.__get__(current, type(current))
                 link.__set__(current, replacement)
                 BaseException.__suppress_context__.__set__(current, suppressed)
@@ -200,19 +204,28 @@ def _sever_validation_chains(error: BaseException) -> None:
                 pending.append(replacement)
         if isinstance(current, BaseExceptionGroup):
             pending.extend(current.exceptions)
+    return cut_validation_link
 
 
 def _sanitize_execution_error(error: Any) -> Any:
     """Replace validation errors while preserving other errors and group structure."""
     if isinstance(error, ValidationError):
         return ValueError(f"API call failed: {_safe_validation_details(error)}")
-    if isinstance(error, BaseException):
-        _sever_validation_chains(error)
-    if not isinstance(error, BaseExceptionGroup):
+    if not isinstance(error, BaseException):
         return error
 
-    # Use a separate cache because top-level leaves have a different policy.
-    return _rebuild_validation_group(error, {}, drop_validation=False)
+    cut_validation_link = _sever_validation_chains(error)
+    recorded = error
+    if isinstance(error, BaseExceptionGroup):
+        # Linked groups drop validation leaves. At the root each leaf gets a safe replacement.
+        recorded = _rebuild_validation_group(error, {}, drop_validation=False)
+        assert recorded is not None  # The root replaces validation leaves and cannot be pruned.
+    if cut_validation_link or recorded is not error:
+        # Group rebuilding uses the original frames to decide which links survive.
+        # Only after that decision may we remove frames from all surviving diagnostics.
+        for node in _error_graph(recorded):
+            BaseException.__traceback__.__set__(node, None)
+    return recorded
 
 
 class _ValidationSafeExecution(Execution):
@@ -226,7 +239,12 @@ class _ValidationSafeExecution(Execution):
         super().__setattr__(name, value)
 
     def add_error(self, exc: BaseException) -> None:
-        super().add_error(_sanitize_execution_error(exc))
+        from lionagi.protocols.generic import event as event_module
+
+        # The fallback formats exceptions into text before assignment can sanitize them.
+        if event_module.ExceptionGroup is None:
+            exc = _sanitize_execution_error(exc)
+        super().add_error(exc)
 
 
 def _accepts_execution_keyword(event_type: type[Event]) -> bool:
@@ -251,25 +269,18 @@ def reported_input_tokens(usage: Any) -> int | None:
     Chat Completions reports ``prompt_tokens``, cached tokens included. The Messages API reports
     ``input_tokens`` net of ``cache_read_input_tokens`` and ``cache_creation_input_tokens``, so the
     three are summed; the Responses API reports ``input_tokens`` with cached tokens included and
-    neither cache key. A count that is not a non-negative integer is not read.
+    neither cache key. The run record keeps fresh Messages input, while calibration includes
+    cache reads and writes.
     """
-    if not isinstance(usage, dict):
-        return None
-
-    def count(key: str) -> int | None:
-        value = usage.get(key)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            return None
-        return value
-
-    prompt = count("prompt_tokens")
+    prompt = _read_usage_count(usage, "prompt_tokens")
     if prompt is not None:
         return prompt
-    fresh = count("input_tokens")
+    fresh = _read_usage_count(usage, "input_tokens")
     if fresh is None:
         return None
     return fresh + sum(
-        count(key) or 0 for key in ("cache_read_input_tokens", "cache_creation_input_tokens")
+        _read_usage_count(usage, key) or 0
+        for key in ("cache_read_input_tokens", "cache_creation_input_tokens")
     )
 
 
@@ -1002,6 +1013,7 @@ class iModel:  # noqa: N801
             raise ValueError(f"Failed to stream API call: {stream_error}") from stream_error
         if not failed and api_call.status == EventStatus.COMPLETED:
             self._calibrate_input_scale(api_call, usage)
+            # Endpoint.stream has no local response-cache branch.
             self._observe_response_usage(api_call, served_model, usage)
 
     @staticmethod
@@ -1097,9 +1109,7 @@ class iModel:  # noqa: N801
             ):
                 usage = response.get("usage")
                 self._calibrate_input_scale(completed_call, usage)
-                if getattr(
-                    completed_call, "_uncached_response", False
-                ) and not self._reports_failure(response):
+                if completed_call._uncached_response and not self._reports_failure(response):
                     self._observe_response_usage(completed_call, served_model, usage)
             if (
                 restored_resume is not None

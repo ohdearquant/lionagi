@@ -16,9 +16,11 @@ import json
 import re
 import socket
 import sys
+import tempfile
 import time
 import warnings
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -385,7 +387,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
     assert shapes == {
         # a deliberately unavailable verb says so and routes the caller; its
         # reason is one targeted help call away, not in every read of the listing
-        ("available", "cli_path", "summary", "verb"): 29,
+        ("available", "cli_path", "summary", "verb"): 31,
         # a runnable verb with required parameters names them and nothing else
         ("required", "summary", "verb"): 27,
         # a runnable verb with no required parameters carries neither key
@@ -401,7 +403,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
             "verb",
         ): 1,
     }
-    assert sum(shapes.values()) == 82
+    assert sum(shapes.values()) == 84
     # No shape pairs cli_path with an inline reason. A verb whose schema failed
     # to build is the one entry that does carry a reason inline, and it has no
     # cli_path — that path reports a defect in this server and must stay
@@ -420,9 +422,9 @@ def test_mcp_projections_match_baseline():
 def test_mcp_projects_every_available_path():
     live = _capture.capture_mcp()
     assert live["projection_count"] + live["projection_error_count"] == live["available_path_count"]
-    assert live["available_path_count"] == 99
-    assert live["projection_count"] == 77
-    assert live["projection_error_count"] == 22
+    assert live["available_path_count"] == 102
+    assert live["projection_count"] == 78
+    assert live["projection_error_count"] == 24
 
 
 def test_mcp_terminal_consumer_exposes_only_list():
@@ -464,7 +466,7 @@ def test_mcp_aliases_derived_from_live_seed_table():
 
 def test_mcp_absent_verbs_are_captured_in_full():
     live = _capture.capture_mcp()
-    assert live["absent_verb_count"] == 29
+    assert live["absent_verb_count"] == 31
     by_name = {v["name"]: v for v in live["absent_verbs"]}
     assert "mirror" in by_name
     assert "casts" in by_name
@@ -801,6 +803,32 @@ def test_differential_capture_batch_crosses_the_clock_boundary_once(monkeypatch)
         assert len(case_runs) == 3
         assert case_runs[0]["stdout"] == case_runs[1]["stdout"] == "second=100"
         assert case_runs[2]["stdout"] == "second=101"
+
+
+def test_differential_capture_runs_in_a_directory_of_its_own(monkeypatch):
+    varied: list[tuple[Path, dict[str, str]]] = []
+
+    def fake_run(argv, env_overrides=None, cwd=None, timeout=20.0):
+        if cwd is not None:
+            assert cwd.is_dir()
+            varied.append((cwd, dict(env_overrides or {})))
+        return {"argv": list(argv), "stdout": "", "stderr": "", "exit_code": 0}
+
+    monkeypatch.setattr(_capture, "_run_cli_env", fake_run)
+    monkeypatch.setattr(_capture.time, "sleep", lambda _delay: None)
+
+    _capture.differential_capture_many((("first",),))
+    _capture.differential_capture_many((("first",),))
+
+    assert len(varied) == 2
+    assert varied[0][0] != varied[1][0]
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    for cwd, env in varied:
+        assert cwd.resolve().is_relative_to(temp_root)
+        assert env["TMPDIR"] == str(cwd)
+        assert Path(env["HOME"]).parent == cwd.parent
+        # The directory is removed when the capture ends.
+        assert not cwd.parent.exists()
 
 
 def _identity_hits(text: str, identity: frozenset[str]) -> list[str]:

@@ -82,7 +82,7 @@ _PRELOAD_MODULES = (
     "lionhub.state.message_retry",
     "lionagi.hooks.bus",
     "lionhub.hooks.dispatch",
-    "lionagi.libs.file.process",
+    "lionhub.tools.chunking.process",
     "lionhub.orchestration.frontmatter",
     "lionagi.libs.schema.load_pydantic_model_from_schema",
     "lionagi.libs.schema.minimal_yaml",
@@ -94,6 +94,7 @@ _PRELOAD_MODULES = (
     "lionagi.plugins",
     "lionagi.protocols.action.gate",
     "lionhub.providers.anthropic.accounts._router",
+    "lionhub.providers.anthropic.claude_read_probe",
     "lionagi.service.accounts._scope",
     "lionhub.providers._chat_schemas",
     "lionagi.service.connections.registry",
@@ -1245,7 +1246,7 @@ def _refuse_untrusted_settings_layer(cwd: str | None) -> None:
     Called only for a gated submission. Anything else wrong with the file is left to the run to
     report, as it is with the gate off.
     """
-    from lionagi._settings import load_settings
+    from lionagi.settings import load_settings
 
     try:
         load_settings(project_dir=cwd)

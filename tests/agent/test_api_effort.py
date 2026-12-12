@@ -239,7 +239,7 @@ def test_copy_preserves_origins_and_reassignment_is_explicit(clone, tmp_path):
     path = tmp_path / "profile.yaml"
     path.write_text("model: openai/gpt-4.1\neffort: high\n")
     source = AgentSpec.from_yaml(path)
-    source._set_origins(effort="default", supplied_model=True)
+    source.set_origins(effort="default", effort_in_model=True)
     spec = clone(source)
     assert spec._model_origin == "profile"
     assert spec._effort_origin == "default"
@@ -258,7 +258,7 @@ def test_replace_marks_only_changed_setting_explicit(tmp_path):
     path = tmp_path / "profile.yaml"
     path.write_text("model: openai/gpt-4.1\neffort: high\n")
     source = AgentSpec.from_yaml(path)
-    source._set_origins(effort="profile", supplied_model=True)
+    source.set_origins(effort="profile", effort_in_model=True)
     other = replace(source, yolo=True)
     assert (other._model_origin, other._effort_origin) == ("profile", "profile")
     changed = replace(other, model=None)
@@ -332,10 +332,14 @@ def test_trusted_yaml_restores_setting_origins_only(tmp_path):
     path.write_text("effort: low\n")
     original = AgentSpec.from_yaml(path, trust_origins=True)
     assert (original._model_origin, original._effort_origin) == ("profile", "profile")
-    original._set_origins(effort="default", supplied_model=True)
+    original.set_origins(effort="default", effort_in_model=True)
     original.to_yaml(path)
     data = yaml.safe_load(path.read_text())
-    assert data["setting_origins"] == {"model": "profile", "effort": "default"}
+    assert data["setting_origins"] == {
+        "model": "profile",
+        "effort": "default",
+        "effort_in_model": True,
+    }
     assert "_effort_in_supplied_model" not in data
     data.update(trust_origins=True, _effort_in_supplied_model=True)
     path.write_text(yaml.safe_dump(data))
@@ -344,7 +348,7 @@ def test_trusted_yaml_restores_setting_origins_only(tmp_path):
     assert not loaded._effort_in_supplied_model
     restored = AgentSpec.from_yaml(path, trust_origins=True)
     assert (restored._model_origin, restored._effort_origin) == ("profile", "default")
-    assert not restored._effort_in_supplied_model
+    assert restored._effort_in_supplied_model
     with pytest.raises(TypeError, match="trust_origins"):
         AgentSpec.from_yaml(path, trust_origins="false")
 
@@ -358,6 +362,10 @@ def test_trusted_yaml_restores_setting_origins_only(tmp_path):
         '{model: "true", effort: default}',
         "{model: explicit, effort: [profile]}",
         "{model: explicit, effort: profile, prepared: true}",
+        '{model: explicit, effort: profile, effort_in_model: "true"}',
+        "{model: explicit, effort: profile, effort_in_model: null}",
+        "{model: explicit, effort: profile, effort_in_model: 1}",
+        "{model: explicit, effort_in_model: true}",
     ],
 )
 def test_invalid_origin_metadata_requires_trusted_load_to_be_rejected(tmp_path, metadata):
@@ -498,3 +506,118 @@ def test_a_fine_tuned_non_reasoning_model_drops_reasoning_effort():
     )
     assert payload.reasoning_effort is None
     assert payload.temperature == 0.2
+
+
+def _origins(spec: AgentSpec) -> tuple:
+    return (spec._model_origin, spec._effort_origin, spec._effort_in_supplied_model)
+
+
+@pytest.mark.parametrize("setting", ["model", "effort"])
+@pytest.mark.parametrize("origin", ["stored", "Explicit", "", 1, ["profile"]])
+def test_an_origin_the_trusted_loader_refuses_is_refused_where_it_is_written(setting, origin):
+    """The trusted loader takes explicit, profile or default. A spec refuses any other
+    origin when it is set or copied in, rather than writing a file its own loader refuses."""
+    spec = AgentSpec.compose("implementer", model="openai/gpt-4.1", effort="high")
+    spec.set_origins(model="profile", effort="default")
+    before = _origins(spec)
+    with pytest.raises(ValueError, match=f"the {setting} origin"):
+        spec.set_origins(**{setting: origin})
+    assert _origins(spec) == before
+    with pytest.raises(ValueError, match=f"the {setting} origin"):
+        replace(spec, **{f"_{setting}_origin": origin})
+
+
+@pytest.mark.parametrize("origin", ["explicit", "profile", "default"])
+def test_every_origin_a_spec_takes_reloads_from_its_own_yaml(tmp_path, origin):
+    spec = AgentSpec.compose("implementer", model="openai/gpt-4.1", effort="high")
+    spec.set_origins(model=origin, effort=origin)
+    path = tmp_path / "agent.yaml"
+    spec.to_yaml(path)
+    # A spec without the flag saves the two keys it saved before the flag existed.
+    assert yaml.safe_load(path.read_text())["setting_origins"] == {
+        "model": origin,
+        "effort": origin,
+    }
+    restored = AgentSpec.from_yaml(path, trust_origins=True)
+    assert _origins(restored) == (origin, origin, False)
+
+
+def test_effort_in_model_is_recorded_only_with_the_effort_origin():
+    """The flag says the spec's effort came with a supplied model, so it is recorded with the
+    effort's origin: without one it is ignored, and an effort origin set without it clears it.
+    Every caller that sets the flag also sets the effort origin."""
+    spec = AgentSpec.compose("implementer", model="openai/gpt-4.1", effort="high")
+    before = _origins(spec)
+    spec.set_origins(effort_in_model=True)
+    assert _origins(spec) == before
+    spec.set_origins(model="profile", effort_in_model=True)
+    assert _origins(spec) == ("profile", "explicit", False)
+    with pytest.raises(TypeError, match="effort_in_model"):
+        spec.set_origins(effort="profile", effort_in_model=1)
+    with pytest.raises(TypeError, match="effort_in_model"):
+        spec.set_origins(effort_in_model="true")
+    assert _origins(spec) == ("profile", "explicit", False)
+    spec.set_origins(effort="profile", effort_in_model=True)
+    assert _origins(spec) == ("profile", "profile", True)
+    spec.set_origins(model="explicit")
+    assert _origins(spec) == ("explicit", "profile", True)
+    spec.set_origins(effort="explicit")
+    assert _origins(spec) == ("explicit", "explicit", False)
+
+
+@pytest.mark.parametrize("value", ['"true"', "null", "1", "[true]"])
+def test_a_trusted_load_names_effort_in_model_when_it_is_not_a_boolean(tmp_path, value):
+    path = tmp_path / "agent.yaml"
+    path.write_text(
+        f"setting_origins: {{model: profile, effort: default, effort_in_model: {value}}}\n"
+    )
+    with pytest.raises(ValueError, match="effort_in_model"):
+        AgentSpec.from_yaml(path, trust_origins=True)
+    assert _origins(AgentSpec.from_yaml(path)) == ("profile", "profile", False)
+
+
+def test_a_trusted_file_saved_without_the_flag_loads_it_false(tmp_path):
+    path = tmp_path / "agent.yaml"
+    path.write_text("effort: low\nsetting_origins: {model: profile, effort: default}\n")
+    restored = AgentSpec.from_yaml(path, trust_origins=True)
+    assert _origins(restored) == ("profile", "default", False)
+
+
+@pytest.mark.asyncio
+async def test_an_effort_already_in_the_supplied_model_is_not_applied_after_a_trusted_reload(
+    monkeypatch, tmp_path
+):
+    """The effort is already in the model the caller supplies, so create_agent sends that
+    model as it is. A reload from the spec's own file keeps that; a reload that does not
+    trust the file reads the effort as a profile setting and applies it to the model again."""
+    from lionagi import iModel
+    from lionhub.agent import factory
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-key")
+    spec = AgentSpec.compose("implementer", effort="high")
+    spec.set_origins(effort="explicit", effort_in_model=True)
+    path = tmp_path / "agent.yaml"
+    spec.to_yaml(path)
+    applied = []
+    apply_effort = factory._apply_resolved_model_effort
+
+    def counted(model, effort, **kwargs):
+        applied.append(effort)
+        return apply_effort(model, effort, **kwargs)
+
+    monkeypatch.setattr(factory, "_apply_resolved_model_effort", counted)
+
+    async def build(loaded: AgentSpec):
+        applied.clear()
+        supplied = iModel(
+            provider="anthropic", model="claude-haiku-5-5", output_config={"effort": "high"}
+        )
+        branch = await create_agent(loaded, chat_model=supplied, load_settings=False)
+        payload, _ = branch.chat_model.endpoint.create_payload(
+            {"messages": [{"role": "user", "content": "hi"}]}
+        )
+        assert payload["output_config"] == {"effort": "high"}
+        return branch.chat_model is supplied, list(applied)
+
+    assert await build(AgentSpec.from_yaml(path, trust_origins=True)) == (True, [])
+    assert await build(AgentSpec.from_yaml(path)) == (False, ["high"])

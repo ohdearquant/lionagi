@@ -33,6 +33,7 @@ def test_show_cli_and_machine_report_missing_program_as_unknown(profile, monkeyp
     assert result["ok"], result
     assert result["data"]["cli_model"]["name"] == "Gemini 4 Hydrogen (High)"
     assert result["data"]["cli_model"]["availability"] == "unknown"
+    assert result["data"]["cli_model"]["reason"] == "the Antigravity CLI 'agy' was not found"
 
 
 @pytest.fixture
@@ -59,7 +60,12 @@ def agy(profile, monkeypatch):
         "  wait) exec sleep 30 ;;\n"
         '  orphan) sleep 30 & echo $! > helper; cat "$HOME/list"; exit 0 ;;\n'
         '  fail) cat "$HOME/list"; exit 1 ;;\n'
+        '  fail-noisy) echo "signed in as account-marker-7f3a" >&2; cat "$HOME/list"; exit 2 ;;\n'
         '  warning) echo "synthetic diagnostic" >&2 ;;\n'
+        # A process of the CLI's group that outlives it and holds none of its pipes.
+        "  helper) sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper ;;\n"
+        "  helper-warning) sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper;"
+        ' echo "synthetic diagnostic" >&2 ;;\n'
         "esac\n"
         'cat "$HOME/list"\n'
     )
@@ -87,24 +93,32 @@ _MATCH = {"id": "hydrogen-high", "label": "Gemini 4 Hydrogen (High)"}
 _OTHER = {"id": "hydrogen-low", "label": "Gemini 4 Hydrogen (Low)"}
 
 
+_UNREAD = "what the CLI printed is not a complete, recognized model list"
+
+
 @pytest.mark.parametrize(
-    ("mode", "listing", "availability"),
+    ("mode", "listing", "availability", "reason"),
     [
-        ("normal", listing(_MATCH), "available"),
-        ("normal", listing(_OTHER), "unavailable"),
-        ("normal", listing({"id": "Gemini 4 Hydrogen (High)"}), "available"),
-        ("normal", listing(), "unknown"),
-        ("normal", listing(_MATCH, {}), "unknown"),
-        ("normal", listing(_OTHER, next_page_token="more"), "unknown"),
-        ("normal", listing(_OTHER, status="ERROR"), "unknown"),
-        ("normal", listing(_OTHER, name="agents"), "unknown"),
-        ("normal", listing(_OTHER)[:-1], "unknown"),
-        ("normal", listing(_OTHER) + "trailing notice", "unknown"),
-        ("normal", "", "unknown"),
-        ("normal", "The account needs to log in\n", "unknown"),
-        ("fail", listing(_MATCH), "unknown"),
-        ("warning", listing(_OTHER), "unknown"),
-        ("normal", listing(_MATCH, {"id": "x" * 65537}), "unknown"),
+        ("normal", listing(_MATCH), "available", "the account's model list names it"),
+        ("normal", listing(_OTHER), "unavailable", "read now, does not name it"),
+        ("normal", listing({"id": "Gemini 4 Hydrogen (High)"}), "available", "names it"),
+        ("normal", listing(), "unknown", _UNREAD),
+        ("normal", listing(_MATCH, {}), "unknown", _UNREAD),
+        ("normal", listing(_OTHER, next_page_token="more"), "unknown", _UNREAD),
+        ("normal", listing(_OTHER, status="ERROR"), "unknown", _UNREAD),
+        ("normal", listing(_OTHER, name="agents"), "unknown", _UNREAD),
+        ("normal", listing(_OTHER)[:-1], "unknown", _UNREAD),
+        ("normal", listing(_OTHER) + "trailing notice", "unknown", _UNREAD),
+        ("normal", "", "unknown", _UNREAD),
+        ("normal", "The account needs to log in\n", "unknown", _UNREAD),
+        (
+            "fail",
+            listing(_MATCH),
+            "unknown",
+            "the model listing failed (the CLI exited with status 1)",
+        ),
+        ("warning", listing(_OTHER), "unknown", "wrote to its standard error"),
+        ("normal", listing(_MATCH, {"id": "x" * 65537}), "unknown", "more than 64 KiB"),
     ],
     ids=(
         "label",
@@ -125,12 +139,58 @@ _OTHER = {"id": "hydrogen-low", "label": "Gemini 4 Hydrogen (Low)"}
     ),
 )
 def test_checked_model_uses_only_complete_account_output(
-    profile, agy, capfd, mode, listing, availability
+    profile, agy, capfd, mode, listing, availability, reason
 ):
     (profile / "list").write_text(listing)
     (agy / "mode").write_text(mode)
-    assert checked_profile(capfd)["availability"] == availability
+    checked = checked_profile(capfd)
+    assert checked["availability"] == availability
+    assert reason in checked["reason"]
     assert (agy / "launched").exists()
+
+
+def test_a_failed_listing_reports_its_status_and_none_of_what_the_cli_wrote(profile, agy, capfd):
+    (profile / "list").write_text(listing(_MATCH))
+    (agy / "mode").write_text("fail-noisy")
+    checked = checked_profile(capfd)
+    assert checked["availability"] == "unknown"
+    # The CLI's standard error can name the signed-in account, so none of it is passed on.
+    assert checked["reason"] == "the model listing failed (the CLI exited with status 2)"
+
+
+@pytest.mark.parametrize(
+    ("mode", "rows", "reason"),
+    [
+        ("helper", [_MATCH, {"id": "x" * 65537}], "more than 64 KiB"),
+        ("helper-warning", [_MATCH], "wrote to its standard error"),
+    ],
+    ids=["oversize", "diagnostic"],
+)
+def test_a_listing_refused_unread_leaves_no_process_of_its_group(
+    profile, agy, capfd, mode, rows, reason
+):
+    import time
+
+    import psutil
+
+    (profile / "list").write_text(listing(*rows))
+    (agy / "mode").write_text(mode)
+    checked = checked_profile(capfd)
+    assert (checked["availability"], reason in checked["reason"]) == ("unknown", True)
+    helper = int((agy / "helper").read_text())
+
+    def ended() -> bool:
+        # The helper is no child of this process: once stopped it stays a zombie until its
+        # new parent reaps it, which a loaded machine can delay, so a zombie counts as ended.
+        try:
+            return psutil.Process(helper).status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return True
+
+    deadline = time.monotonic() + 5
+    while not ended() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ended()
 
 
 def test_plain_profile_does_not_start_cli(profile, agy, capfd):
@@ -148,7 +208,9 @@ def test_timeout_reaps_model_listing_child(profile, agy, monkeypatch, capfd):
 
     (agy / "mode").write_text("wait")
     monkeypatch.setattr(gemini_code, "_MODEL_LIST_TIMEOUT", 0.5)
-    assert checked_profile(capfd)["availability"] == "unknown"
+    checked = checked_profile(capfd)
+    assert checked["availability"] == "unknown"
+    assert checked["reason"] == "the model listing did not finish within 0.5 seconds"
     pid = int((agy / "launched").read_text())
     assert not psutil.pid_exists(pid)
 
@@ -357,6 +419,34 @@ def test_the_text_report_gives_the_reason(codex, capfd):
     assert "CLI model: gpt-other" in shown
     assert "Account availability: unavailable" in shown
     assert "Reason: the account's model list, fetched now, names 2 models" in shown
+
+
+def test_a_profile_on_no_cli_account_says_no_check_applies(profile, capfd):
+    (profile.parent / "repo" / ".lionagi" / "agents" / "api.md").write_text(
+        "---\nmodel: openai/gpt-4.1-mini\n---\n"
+    )
+    assert main(["--machine", "profile", "show", "api", "--check-availability"]) == 0
+    packet = json.loads(capfd.readouterr().out)
+    assert packet["ok"], packet
+    checked = packet["data"]["cli_model"]
+    assert (checked["name"], checked["availability"]) == (None, "not_applicable")
+    assert "signed-in account" in checked["reason"]
+    assert main(["profile", "show", "api", "--check-availability"]) == 0
+    shown = capfd.readouterr().out
+    assert "CLI model: none" in shown
+    assert "Account availability: not_applicable" in shown
+
+
+def test_a_claude_code_profile_is_unknown_with_the_reason_a_run_gives(profile, capfd):
+    (profile.parent / "repo" / ".lionagi" / "agents" / "claude.md").write_text(
+        "---\nmodel: claude_code/sonnet\n---\n"
+    )
+    assert main(["--machine", "profile", "show", "claude", "--check-availability"]) == 0
+    packet = json.loads(capfd.readouterr().out)
+    assert packet["ok"], packet
+    checked = packet["data"]["cli_model"]
+    assert (checked["name"], checked["availability"]) == ("sonnet", "unknown")
+    assert "no command that lists an account's models" in checked["reason"]
 
 
 def test_a_codex_profile_shown_without_the_flag_does_not_start_the_cli(codex, capfd):

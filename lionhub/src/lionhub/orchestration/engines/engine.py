@@ -347,7 +347,7 @@ def _refuse_stage_deny_read(role: str) -> None:
     so nothing carries the profile's ``deny_read`` entries to the stage's child, and building it
     would drop them (ADR-0041 Amendment 7); its ``read_roots`` would drop the same way, leaving
     reads unrestricted (Amendment 14), so the same rule covers them. A profile whose ``deny_read`` does not read is refused
-    too, since the loader's refusal names the key. A profile that fails to load for any other
+    too, by the type of the loader's refusal. A profile that fails to load for any other
     reason leaves the stage on its other settings, so it is refused when the file the loader
     would read names ``deny_read`` at all, or cannot be read; otherwise, and when there is no
     profile, the stage keeps the handling :func:`role_profile_route` gives it.
@@ -359,6 +359,7 @@ def _refuse_stage_deny_read(role: str) -> None:
     """
     if not isinstance(role, str) or not role:
         return
+    from lionhub.agent.child_sandbox import _ProfileReadRuleError  # noqa: PLC0415
     from lionhub.orchestration.spawn import load_agent_profile  # noqa: PLC0415
 
     try:
@@ -367,10 +368,10 @@ def _refuse_stage_deny_read(role: str) -> None:
         # No profile, unless a symlink names one whose target cannot be read.
         _refuse_unloaded_stage_profile(role, None)
         return
+    except _ProfileReadRuleError:
+        # The loader refused the profile over a read rule; read as absent, it would drop.
+        raise
     except ConfigurationError as exc:
-        # Every loader refusal about either key names it; read as absent, the entries would drop.
-        if any(key in str(exc) for key in ("deny_read", "read_roots", "read_only")):
-            raise
         _refuse_unloaded_stage_profile(role, exc)
         return
     except Exception as exc:
@@ -1006,7 +1007,7 @@ class EngineRun:
             max_tokens=resolved_max_tokens,
             command_env_allowlist=command_env_allowlist,
         )
-        spec._set_origins(model=model_origin, effort=effort_origin)
+        spec.set_origins(model=model_origin, effort=effort_origin)
         if mcp_servers is not None:
             spec.mcp_servers = mcp_servers
         if mcp_config_path is not None:

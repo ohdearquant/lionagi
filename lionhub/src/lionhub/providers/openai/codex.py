@@ -42,7 +42,6 @@ from lionagi._errors import (
     _ExclusiveMcpSelectionError,
 )
 from lionagi._provider_errors import classify_provider_error
-from lionagi._settings import user_settings_path
 from lionagi.libs.path_safety import check_add_dirs_safe as check_add_dir_entries_safe
 from lionagi.libs.path_safety import check_path_safe, check_paths_safe
 from lionagi.libs.path_safety import contain_paths_in_root as contain_paths_in_repo
@@ -53,6 +52,7 @@ from lionagi.service.connections.agentic_endpoint import AgenticEndpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
 from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
+from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
@@ -78,7 +78,11 @@ from lionhub.providers._cli_subprocess import (
     make_cli_flag as make_cli_flag,
 )
 from lionhub.providers._empty_turn import empty_turn_chunk, empty_turn_error, is_empty_turn
-from lionhub.providers._subagent_admission import DEFAULT_WORKLOAD, SubagentWorkload
+from lionhub.providers._subagent_admission import (
+    DEFAULT_WORKLOAD,
+    SubagentWorkload,
+    refuse_heavy_confinement_at_light,
+)
 
 from ._codex_permissions import (
     NETWORK_PROXY_FEATURE,
@@ -782,6 +786,8 @@ class _PlainRequest:
     add_dir: list[str]
     env: dict[str, str] | None
     workload: str
+    # The sandbox class: the request's ``confinement``, else its workload.
+    confinement: str
     profile_deny_read: tuple[str, ...] = ()
     scratch_dir: str | None = None
     containment_profile: str | None = None
@@ -789,7 +795,7 @@ class _PlainRequest:
     def contains_account_integrations(self) -> bool:
         # A light request is contained whatever it set: its sandbox keeps the network out,
         # and the account's apps and plugins reach past it.
-        contained = self.contain_account_integrations or self.workload == "light"
+        contained = self.contain_account_integrations or self.confinement == "light"
         return contained and not self.account_connectors
 
     def updates(self) -> dict[str, Any]:
@@ -878,6 +884,7 @@ def _plain_request(
     pairs = (
         _override_pairs(request.config_overrides) if overrides is None else _plain_pairs(overrides)
     )
+    workload = text("workload") or DEFAULT_WORKLOAD
     return _PlainRequest(
         prompt=text("prompt") or "",
         system_prompt=text("system_prompt"),
@@ -907,7 +914,8 @@ def _plain_request(
         images=paths["images"],
         add_dir=paths["add_dir"],
         env=None if env is None else env_as_the_spawn_encodes_it(env),
-        workload=text("workload") or DEFAULT_WORKLOAD,
+        workload=workload,
+        confinement=text("confinement") or workload,
         profile_deny_read=tuple(texts("profile_deny_read")),
         scratch_dir=text("scratch_dir"),
         containment_profile=text("containment_profile"),
@@ -936,7 +944,7 @@ def _refuse_light_escape(plain: _PlainRequest) -> None:
     needs to be declared ``heavy`` instead of getting a sandbox it did not ask for.
     Run at construction and again where the process would start.
     """
-    if plain.workload != "light":
+    if plain.confinement != "light":
         return
     reasons = []
     if plain.bypass_approvals:
@@ -1312,6 +1320,14 @@ def _override_key_path(key: str, what: str) -> list[str]:
     return path
 
 
+def _may_spell_a_quoted_key(root: str) -> bool:
+    """Whether an override root TOML cannot read holds a quote or a backslash, the characters
+    a quoted or escaped key such as `"mcp_servers"` is written with. How the Codex CLI reads a
+    key it cannot parse is not this module's to know, so a run that grants no MCP server
+    refuses such a root rather than reading it as the literal text it is."""
+    return any(mark in root for mark in "\"'\\")
+
+
 def _toml_key(key: str) -> str:
     return key if _TOML_BARE_KEY_RE.fullmatch(key) else _toml_scalar(key)
 
@@ -1521,7 +1537,7 @@ def _profile_write_roots(
     directory or lies inside it is refused: a child that could write there could forge the
     record the launch rests on.
     """
-    if plain.workload == "light":
+    if plain.confinement == "light":
         return []
 
     def expand(entry: str) -> str:
@@ -1692,7 +1708,7 @@ def _permission_profile_launch_table(
     location, and when it lies inside ``/tmp`` or ``$TMPDIR`` where the table makes that
     directory read-only.
     """
-    light = plain.workload == "light"
+    light = plain.confinement == "light"
     exclude_slash_tmp = exclude_tmpdir = network = False
     if light:
         mode: str | None = "read-only" if plain.sandbox == "read-only" else "workspace-write"
@@ -2257,8 +2273,22 @@ class CodexCodeRequest(BaseModel):
             "sandbox and also counts against the heavy cap."
         ),
     )
+    confinement: SubagentWorkload | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "The sandbox class when it is set apart from the admission class: 'light' or "
+            "'heavy' sets the sandbox as that workload would, and `workload` then sets only "
+            "the caps the agent counts against. None (the default) follows `workload`."
+        ),
+    )
 
     # ── validators ────────────────────────────────────────────────
+
+    @model_validator(mode="after")
+    def _refuse_heavy_confinement_at_light(self):
+        refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
 
     @field_validator("reasoning_effort", "plan_mode_reasoning_effort", mode="before")
     @classmethod
@@ -2524,7 +2554,7 @@ class CodexCodeRequest(BaseModel):
         _refuse_a_home_workspace(cwd, plain.env)
         _refuse_ambiguous_approval(plain)
         _refuse_light_escape(plain)
-        light = plain.workload == "light"
+        light = plain.confinement == "light"
         if light:
             self._refuse_a_config_profile_for_light(plain, cwd)
         else:
@@ -3509,9 +3539,13 @@ def _final_argv_keeps_mcp_empty(
                 return False
             # Codex also accepts non-TOML dotted paths. Read the first component alone
             # so an unrelated path stays unrelated even if later components are opaque.
+            # A first component that does not parse either is read as its literal text,
+            # unless it holds a quote or a backslash and so could spell `mcp_servers`.
             try:
                 parts = _override_key_path(raw_root, "a rendered override root")
             except ValueError:
+                if _may_spell_a_quoted_key(raw_root):
+                    return False
                 parts = [raw_root]
         if not ignore_user_config and parts[0] == "profile":
             return False
@@ -3555,10 +3589,23 @@ def _exclusive_cmd_args(
         selected = set(plain.exclusive_mcp_names)
         for key, value in plain.overrides:
             raw_path = key.strip(_TRIMMED).split(".")
+            unreadable_root = False
             try:
                 decoded_path = _override_key_path(key, "config override")
             except ValueError:
                 decoded_path = []
+                if not selected:
+                    # Read as the check on the final command reads it: the root alone, and a
+                    # root that does not parse either is refused when it could spell a quoted key.
+                    try:
+                        decoded_path = _override_key_path(raw_path[0], "config override root")
+                    except ValueError:
+                        unreadable_root = _may_spell_a_quoted_key(raw_path[0])
+            if unreadable_root:
+                raise _ExclusiveMcpSelectionError(
+                    "Cannot enforce an exclusive Codex MCP selection: an override key cannot be "
+                    "read as TOML, and its root holds a quote or a backslash."
+                )
             for path in (raw_path, decoded_path):
                 if not path or path[0] != "mcp_servers":
                     continue

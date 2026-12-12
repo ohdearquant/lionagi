@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from lionagi.service._api_telemetry import _usage_token_counts
+from lionagi.service.accounts._usage_shape import _usage_token_counts
 
 if TYPE_CHECKING:
     from lionagi.session.branch import Branch
@@ -61,6 +61,12 @@ def _safe_identifier(value: Any) -> str:
     return value
 
 
+def _durable_identifier(value: object) -> str | None:
+    """Use null for an unknown identifier in run usage and saved branch state."""
+    safe = _safe_identifier(value)
+    return None if safe == "unknown" else safe
+
+
 # Normalized StreamChunk.type values (service/types/stream_chunk.py); chunk.type
 # reaches this adapter from a provider stream and could carry arbitrary text,
 # so only this closed vocabulary is forwarded — anything else is redacted.
@@ -96,7 +102,7 @@ def _typed_usage(tokens: dict | None) -> dict[str, int] | None:
     """Reduce a best-effort usage mapping to a typed numeric summary.
 
     Only ``input_tokens``/``output_tokens`` (or their ``prompt_tokens``/
-    ``completion_tokens`` synonyms) survive, coerced to ``int``; everything
+    ``completion_tokens`` synonyms) survive, as non-negative integer counts; everything
     else is dropped. ``None`` when neither count is present.
 
     A routed response whose count held a run of its account key carries that
@@ -108,7 +114,7 @@ def _typed_usage(tokens: dict | None) -> dict[str, int] | None:
     input_tokens, output_tokens = _usage_token_counts(tokens)
     if input_tokens is None and output_tokens is None:
         return None
-    return {"input_tokens": int(input_tokens or 0), "output_tokens": int(output_tokens or 0)}
+    return {"input_tokens": input_tokens or 0, "output_tokens": output_tokens or 0}
 
 
 def _error_summary(error: str | BaseException | None) -> str | None:
