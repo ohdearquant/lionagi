@@ -17,7 +17,7 @@ def _metadata(monkeypatch):
 
     def names(**kwargs):
         calls.append(kwargs)
-        return frozenset({"GH_TOKEN", "OWNED_SECRET"})
+        return frozenset({"RUN_ONLY", "OWNED_SECRET"})
 
     monkeypatch.setattr("lionhub.tools.command_env_metadata.configured_command_env_names", names)
     return calls
@@ -38,7 +38,7 @@ async def test_legacy_factory_reuses_the_prepared_names_and_grants(
 ):
     calls = _metadata(monkeypatch)
     prepared = factory._PreparedMCPForwarding(
-        None, True, {"selected": {"bearer_token_env_var": "GH_TOKEN"}}
+        None, True, {"selected": {"bearer_token_env_var": "RUN_ONLY"}}
     )
     preparations = []
     forwarded = []
@@ -88,8 +88,8 @@ async def test_legacy_factory_reuses_the_prepared_names_and_grants(
         )
         assert len(preparations) == len(calls) == len(constructed) == 1
         assert forwarded == [prepared]
-        assert calls[0]["mcp_auth_env_names"] == frozenset({"GH_TOKEN"})
-        assert constructed[0]["_command_env_names"] == frozenset({"GH_TOKEN", "OWNED_SECRET"})
+        assert calls[0]["mcp_auth_env_names"] == frozenset({"RUN_ONLY"})
+        assert constructed[0]["_command_env_names"] == frozenset({"RUN_ONLY", "OWNED_SECRET"})
         assert isinstance(constructed[0]["_command_env_names"], frozenset)
         if with_receiver:
             assert received == [constructed[0]["_command_env_names"]]
@@ -150,10 +150,10 @@ async def test_formatter_only_factory_binds_selected_names(monkeypatch):
 
     calls = _metadata(monkeypatch)
     prepared = factory._PreparedMCPForwarding(
-        None, True, {"selected": {"bearer_token_env_var": "GH_TOKEN"}}
+        None, True, {"selected": {"bearer_token_env_var": "RUN_ONLY"}}
     )
     monkeypatch.setattr(factory, "_prepare_mcp_forwarding", lambda *args, **kwargs: prepared)
-    monkeypatch.setenv("GH_TOKEN", "synthetic-selected")
+    monkeypatch.setenv("RUN_ONLY", "synthetic-selected")
     monkeypatch.setenv("SOMEVENDOR_API_KEY", "synthetic-granted")
     seen = []
 
@@ -176,9 +176,9 @@ async def test_formatter_only_factory_binds_selected_names(monkeypatch):
         result = {"success": True}
         await branch.acts.registry["reader_tool"].postprocessor(result)
         assert len(calls) == len(seen) == 1
-        assert calls[0]["mcp_auth_env_names"] == frozenset({"GH_TOKEN"})
+        assert calls[0]["mcp_auth_env_names"] == frozenset({"RUN_ONLY"})
         assert seen[0][0] == ("reader", "", {}, result)
-        assert "GH_TOKEN" not in seen[0][1]
+        assert "RUN_ONLY" not in seen[0][1]
         assert seen[0][1]["SOMEVENDOR_API_KEY"] == "synthetic-granted"
     finally:
         await model.close()
@@ -259,7 +259,7 @@ async def test_direct_formatter_prepares_environment_before_thread_handoff(expli
     from lionhub.tools.command_env_metadata import command_environment
 
     _metadata(monkeypatch)
-    monkeypatch.setenv("GH_TOKEN", "synthetic-selected")
+    monkeypatch.setenv("RUN_ONLY", "synthetic-selected")
     monkeypatch.setenv("SOMEVENDOR_API_KEY", "synthetic-granted")
     monkeypatch.setenv("somevendor_api_key", "synthetic-alias")
     calls = []
@@ -271,7 +271,7 @@ async def test_direct_formatter_prepares_environment_before_thread_handoff(expli
     monkeypatch.setattr("lionagi.ln.concurrency.run_sync", capture)
     supplied = (
         command_environment(
-            declared_names=frozenset({"GH_TOKEN"}), command_env_allowlist=("SOMEVENDOR_API_KEY",)
+            declared_names=frozenset({"RUN_ONLY"}), command_env_allowlist=("SOMEVENDOR_API_KEY",)
         )
         if explicit
         else None
@@ -287,6 +287,6 @@ async def test_direct_formatter_prepares_environment_before_thread_handoff(expli
     cmd, shell, timeout, cwd, env = calls[0]
     assert (cmd, shell, timeout, cwd) == (["ruff", "format", "src/example.py"], False, 10.0, None)
     assert env is not None, "formatter must prepare a credential-filtered environment"
-    assert "GH_TOKEN" not in env
+    assert "RUN_ONLY" not in env
     assert "somevendor_api_key" not in env
     assert ("SOMEVENDOR_API_KEY" in env) is explicit
