@@ -185,6 +185,10 @@
       "layer": "foundation",
       "owner": "primitives"
     },
+    "lionagi.ln._env": {
+      "layer": "foundation",
+      "owner": "primitives"
+    },
     "lionagi.ln._group_launcher": {
       "layer": "foundation",
       "owner": "primitives"
