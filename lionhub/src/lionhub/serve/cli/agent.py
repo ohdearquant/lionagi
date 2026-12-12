@@ -1998,7 +1998,7 @@ async def _first_turn_on_fallback_accounts(
                 nxt = None
                 if held is None:
                     try:
-                        nxt = resolve_leg_account(provider, account=remaining[0])
+                        nxt = await run_sync(resolve_leg_account, provider, account=remaining[0])
                     except SubscriptionAccountError as move_exc:
                         held = f"that account cannot be used: {move_exc}"
                 if held is None:
@@ -3399,7 +3399,7 @@ async def _run_agent(
 
                 # Read now, before any run is allocated: a credential that cannot be read
                 # refuses the launch, with no fallback to this machine's own login.
-                leg_account = resolve_leg_account(provider, **requested_account)
+                leg_account = await run_sync(resolve_leg_account, provider, **requested_account)
                 if account is None and getattr(profile, "account_fallback", ()):
                     fallback_accounts = _check_account_fallback(agent_name, profile, provider)
             requested_effort = effort
@@ -3690,7 +3690,9 @@ async def _run_agent(
             if recorded_request is not None:
                 from lionhub.agent.subscription_accounts import resolve_leg_account
 
-                leg_account = resolve_leg_account(resumed_provider, **recorded_request)
+                leg_account = await run_sync(
+                    resolve_leg_account, resumed_provider, **recorded_request
+                )
                 if (
                     recorded_home is not None
                     and leg_account.record.get("codex_home") != recorded_home

@@ -9,7 +9,9 @@ change."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1059,3 +1061,93 @@ def test_the_orchestrator_clone_check_reads_the_orchestrators_home(tmp_path, cod
     )
     with pytest.raises(ConfigurationError, match="cloned from the codex orchestrator"):
         _check_orchestrator_clone_profile(env)
+
+
+# ---- keychain reads and event loop progress -----------------------------------------------
+
+
+def _keychain_account(monkeypatch, logins, *, loop=None):
+    """A synthetic read. Only a callback on the waiting loop can release the prompt."""
+    caller = threading.get_ident()
+
+    def read(account):
+        assert account.name == "prompt"
+        assert threading.get_ident() != caller
+        if loop is not None:
+            answered = threading.Event()
+            loop.call_soon_threadsafe(answered.set)
+            assert answered.wait(timeout=5), "event loop stalled during the prompt"
+        return TOKEN_TWO
+
+    monkeypatch.setattr(accounts, "_read_keychain", read)
+    (logins / accounts.ACCOUNTS_FILE).write_text(
+        '[claude_code.prompt]\nkeychain = { service = "test", account = "fixture" }\n'
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resume", [False, True])
+async def test_agent_keeps_serving_the_loop_during_a_keychain_read(
+    monkeypatch, tmp_path, logins, resume
+):
+    import lionhub.serve.cli.agent as agent_mod
+
+    _keychain_account(monkeypatch, logins, loop=asyncio.get_running_loop())
+    seen = _capture(monkeypatch, tmp_path)
+    if resume:
+        branch_id, path = _stored_branch(
+            tmp_path, _claude("prompt"), provider="claude_code", model="sonnet"
+        )
+        monkeypatch.setattr(agent_mod, "find_branch", lambda bid: ("run-x", path))
+        await agent_mod._run_agent(None, "continue", resume=branch_id)
+    else:
+        await agent_mod._run_agent("claude_code/sonnet", "do it", account="prompt")
+    assert seen["env"][-1]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+    assert seen["metadata"][-1]["subscription_account"] == _claude("prompt")
+    assert all(TOKEN_TWO not in written for written in seen["manifest"])
+
+
+def test_worker_resolves_a_keychain_account_off_the_loop(tmp_path, monkeypatch, logins):
+    _keychain_account(monkeypatch, logins)
+    profile = SimpleNamespace(
+        raw_body=True,
+        system_prompt="You are a reader.",
+        effort=None,
+        yolo=False,
+        fast_mode=False,
+        khive_injection=None,
+        account="prompt",
+        codex_home=None,
+    )
+    _, _, built = _build_worker(
+        tmp_path, agent_id="reader", role="reader", bare=False, profile=profile
+    )
+    assert built["imodel_kwargs"]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_keeps_serving_the_loop_during_a_keychain_read(monkeypatch, logins):
+    from lionhub.serve.cli.orchestrate import _orchestration as orch
+
+    _keychain_account(monkeypatch, logins, loop=asyncio.get_running_loop())
+    profile = _parse_profile("orc", _role(model="claude_code/sonnet", account="prompt"))
+
+    def build(*args, **kw):
+        assert kw["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_TWO
+        raise _Built
+
+    monkeypatch.setattr(orch, "load_agent_profile", lambda *a, **kw: profile)
+    monkeypatch.setattr(orch, "build_imodel_from_spec", build)
+    with pytest.raises(_Built):
+        await orch.setup_orchestration(
+            pattern_name="Fanout",
+            model_spec=None,
+            agent_name="orc",
+            save_dir=None,
+            cwd=None,
+            yolo=False,
+            verbose=False,
+            effort=None,
+            theme=None,
+            no_mcp_config=True,
+        )

@@ -147,6 +147,8 @@ There is no fallback to the machine's own login, and none to another account unl
 - an empty or all-whitespace token, a missing or dangling token file, a missing `.env` file, a `.env` file that does not set the variable;
 - a Codex home that is gone.
 
+Agent launches, resumes, account fallback, orchestrators, workers and interactive sessions resolve keychain credentials on a [worker thread](run-sync.md). While an access prompt is pending, the event loop can serve other tasks.
+
 The keychain is read with `/usr/bin/security find-generic-password -s <service> -a <account> -w` and a 10-second limit. Each of the following refuses, naming the item:
 
 - the item is missing (exit 44);
