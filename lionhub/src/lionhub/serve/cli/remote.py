@@ -182,6 +182,14 @@ def _remote_text(remote: Remote, value: Any) -> str:
     )
 
 
+def _connection(remote: Remote, timeout: float) -> http.client.HTTPConnection:
+    if remote.scheme == "https":
+        return http.client.HTTPSConnection(
+            remote.host, remote.port, timeout=timeout, context=ssl.create_default_context()
+        )
+    return http.client.HTTPConnection(remote.host, remote.port, timeout=timeout)
+
+
 def _call(
     remote: Remote,
     method: str,
@@ -191,6 +199,7 @@ def _call(
     upload: Path | None = None,
     download: tuple[Path, str, int] | None = None,
     timeout: float = _TIMEOUT_SECONDS,
+    connection: http.client.HTTPConnection | None = None,
 ) -> Any:
     """One request to *remote*, sent straight to it: no proxy, no redirect followed.
 
@@ -200,17 +209,14 @@ def _call(
     *download* is ``(path, sha256, size)``: a successful body is written to a new file at
     *path*, and removed again unless it is exactly *size* bytes hashing to *sha256*.
     *timeout* bounds the connect and each read and write on the socket.
+    A launch owns its input connection and closes it after the last input. A host that
+    closes after its response gets a fresh connection and peer check on the next request.
     """
-    conn: http.client.HTTPConnection
-    if remote.scheme == "https":
-        conn = http.client.HTTPSConnection(
-            remote.host, remote.port, timeout=timeout, context=ssl.create_default_context()
-        )
-    else:
-        conn = http.client.HTTPConnection(remote.host, remote.port, timeout=timeout)
+    conn = _connection(remote, timeout) if connection is None else connection
     try:
         try:
-            conn.connect()
+            if connection is None or conn.sock is None:
+                conn.connect()
         except OSError as exc:
             raise RemoteError(f"cannot reach remote {remote.name!r}: {exc}") from exc
         accept = "application/octet-stream" if download is not None else "application/json"
@@ -244,7 +250,8 @@ def _call(
     except (OSError, http.client.HTTPException) as exc:
         raise RemoteError(f"request to remote {remote.name!r} failed: {exc}") from exc
     finally:
-        conn.close()
+        if connection is None:
+            conn.close()
     if 300 <= status < 400:
         raise RemoteError(f"remote {remote.name!r} answered a redirect ({status}); not followed")
     if status == 401:
@@ -352,7 +359,9 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _upload_input(remote: Remote, local: Path, path: str, caps: dict[str, Any]) -> dict[str, str]:
+def _upload_input(
+    remote: Remote, local: Path, path: str, caps: dict[str, Any], conn: http.client.HTTPConnection
+) -> dict[str, str]:
     """Upload *local* unless the remote holds it already; return its launch entry."""
     try:
         st = local.stat()
@@ -366,9 +375,9 @@ def _upload_input(remote: Remote, local: Path, path: str, caps: dict[str, Any]) 
             f"input {local} is {st.st_size} bytes; remote {remote.name!r} takes at most {cap}"
         )
     digest = _sha256_file(local)
-    held = _call(remote, "GET", f"/api/leg-blobs/{digest}/stat")
+    held = _call(remote, "GET", f"/api/leg-blobs/{digest}/stat", connection=conn)
     if not (isinstance(held, dict) and held.get("present")):
-        _call(remote, "PUT", f"/api/leg-blobs/{digest}", upload=local)
+        _call(remote, "PUT", f"/api/leg-blobs/{digest}", upload=local, connection=conn)
     return {"path": path, "sha256": digest}
 
 
@@ -389,7 +398,12 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
     if outputs and not caps.get("outputs"):
         # A host without the field would drop it and keep none of the files.
         raise RemoteError(f"remote {remote.name!r} does not keep output files")
-    inputs = [_upload_input(remote, Path(local), path, caps) for local, path in named_inputs]
+    inputs = []
+    if named_inputs:
+        with contextlib.closing(_connection(remote, _TIMEOUT_SECONDS)) as conn:
+            conn.blocksize = 64 * 1024
+            for local, path in named_inputs:
+                inputs.append(_upload_input(remote, Path(local), path, caps, conn))
     body = {
         "action_kind": "agent",
         "action_agent": args.agent,

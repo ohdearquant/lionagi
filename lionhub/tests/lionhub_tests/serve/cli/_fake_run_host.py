@@ -39,6 +39,7 @@ class FakeRunHost:
     cancel_fails: bool = False
     redirect: bool = False
     takes_inputs: bool = True
+    max_blob_bytes: int = 1024
     echo_inputs: bool = True
     takes_outputs: bool = True
     echo_outputs: bool = True
@@ -92,7 +93,7 @@ class FakeRunHost:
             if self.named_account:
                 caps["named_account"] = self.leg_host
             if self.takes_inputs:
-                caps.update(inputs=True, max_inputs=64, max_blob_bytes=1024)
+                caps.update(inputs=True, max_inputs=64, max_blob_bytes=self.max_blob_bytes)
             if self.takes_outputs:
                 caps.update(outputs=True, max_outputs=64)
             return 200, caps
@@ -200,6 +201,7 @@ def install_call(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> FakeRunHost:
         upload: Path | None = None,
         download: tuple[Path, str, int] | None = None,
         timeout: float | None = None,
+        connection: Any = None,
     ) -> Any:
         answered = host.answer(
             method,
