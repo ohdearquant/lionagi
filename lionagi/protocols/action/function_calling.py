@@ -1,6 +1,7 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import (
@@ -8,6 +9,7 @@ from pydantic import (
     AliasPath,
     BaseModel,
     Field,
+    PrivateAttr,
     field_validator,
     model_validator,
 )
@@ -21,6 +23,13 @@ from .tool_hooks import ActionGovernanceDeniedError
 
 ARGUMENTS_TOO_DEEP = "<arguments too deeply nested>"
 """Recorded in place of call arguments that are too deeply nested to serialize."""
+
+
+_FinalCheck = Callable[[Callable, dict, bool], Awaitable[dict | None]]
+
+
+class _SessionGateDeniedError(ActionGovernanceDeniedError):
+    """The Session refused the final bound tool call."""
 
 
 class RevalidationDeniedError(ActionGovernanceDeniedError):
@@ -52,6 +61,8 @@ def _add_alias_keys(alias: Any, keys: set[str]) -> None:
 
 class FunctionCalling(Event):
     """Executes a Tool's callable asynchronously with optional pre/postprocessing."""
+
+    _final_check: tuple[_FinalCheck, bool] | None = PrivateAttr(default=None)
 
     func_tool: Tool = Field(
         ...,
@@ -129,10 +140,18 @@ class FunctionCalling(Event):
             extra_args = {k: v for k, v in self.arguments.items() if k not in declared_keys}
             self.arguments = {**validated_args, **extra_args}
 
-        if is_coro_func(self.func_tool.func_callable):
-            response = await self.func_tool.func_callable(**self.arguments)
+        target = self.func_tool.func_callable
+        if self._final_check is not None:
+            check, transformed = self._final_check
+            approved = await check(target, self.arguments, transformed)
+            if approved is None:
+                raise _SessionGateDeniedError("denied by governance gate")
+            self.arguments = approved
+
+        if is_coro_func(target):
+            response = await target(**self.arguments)
         else:
-            response = self.func_tool.func_callable(**self.arguments)
+            response = target(**self.arguments)
 
         if self.func_tool.postprocessor:
             if is_coro_func(self.func_tool.postprocessor):

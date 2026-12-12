@@ -470,6 +470,21 @@ as an independently testable mechanical fix.
 The tool plan is shared with ADR-0121. This ADR fixes what an interceptor is; ADR-0121 ensures no
 callable path bypasses the owner that runs it.
 
+#### Interim Session application, 2026-12-12
+
+A Session gate on a Branch tool call decides on the proposal before lazy tool resolution,
+manager pre-hooks and preprocessing. Apply D4 again at the existing callable boundary after
+request-model revalidation. Reuse the first decision for the same callable, policy and
+unchanged bound arguments, including defaults. A newly resolved or changed target or changed
+binding needs a second explicit decision. A stateful gate can therefore receive two
+`ToolInvocation` proposals for one call. Never repeat a transformation to obtain approval.
+
+Refuse a final invocation whose binding cannot be verified. A final refusal publishes one
+redacted Session denial, reaches the manager's failure observers and `TOOL_ERROR`, and returns
+the ordinary denial result without invoking the tool or emitting `TOOL_POST`. No Session check
+is added to standalone manager or event calls. This is an interim application of D4 to the
+existing Session path. ADR-0121 remains Proposed.
+
 ### D5 — Durable delivery stays in `state`
 
 Transactional evidence/outbox participation and post-commit delivery are different protocols:

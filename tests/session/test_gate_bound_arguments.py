@@ -199,7 +199,7 @@ async def test_request_options_are_not_applied_before_authorization(monkeypatch)
     result = await _act(branch, {"function": "access", "arguments": args})
     await branch.drain_signals()
 
-    assert seen == [{"count": "3", "mode": "read"}]
+    assert seen == [{"count": "3", "mode": "read"}, {"count": 3, "mode": "read"}]
     assert invoked == [{"count": "3"}]
     assert args == {"count": "3"}
     assert calls == [(3, "read")]
@@ -237,7 +237,7 @@ async def test_stateful_request_validator_runs_only_at_existing_manager_steps():
     result = await _act(branch, {"function": "access", "arguments": {"count": 0}})
     await branch.drain_signals()
 
-    assert gate_inputs == [0]
+    assert gate_inputs == [0, 2]
     assert validation_inputs == [0, 1]
     assert tool_inputs == [2]
     assert result.output == 2
@@ -378,7 +378,7 @@ async def test_request_options_failure_uses_raw_gate_view_and_keeps_rejection():
 
 
 @pytest.mark.asyncio
-async def test_uninspectable_callable_uses_raw_gate_view_and_still_invokes(monkeypatch):
+async def test_uninspectable_callable_uses_raw_gate_view_then_refuses_unbound_call(monkeypatch):
     calls, seen = [], []
 
     def access(path: str) -> str:
@@ -388,8 +388,7 @@ async def test_uninspectable_callable_uses_raw_gate_view_and_still_invokes(monke
 
     branch = Branch()
     branch.register_tools([access])
-    # Registration has already constructed the schema. The actual callable
-    # continues to work even if introspection is not available at invocation.
+    # The schema exists, but a Session cannot verify the final invocation.
     monkeypatch.setattr(access, "__signature__", object(), raising=False)
     session = Session(default_branch=branch)
 
@@ -403,6 +402,12 @@ async def test_uninspectable_callable_uses_raw_gate_view_and_still_invokes(monke
     await branch.drain_signals()
 
     assert seen == [{"path": "/safe"}]
+    assert calls == []
+    assert result.output == {"error": "denied by governance gate", "function": "access"}
+    assert len(session.observer.by_type(GateDenied)) == 1
+
+    session.clear_gate()
+    result = await _act(branch, {"function": "access", "arguments": {"path": "/safe"}})
     assert calls == ["/safe"]
     assert result.output == "/safe"
 

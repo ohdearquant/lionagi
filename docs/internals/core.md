@@ -657,6 +657,25 @@ nested-but-safe input cannot raise `RecursionError`, and it fails safe
 once traversal exceeds a bounded depth, since neither can be proven safe to
 cache.
 
+### Final Session tool authorization
+
+With a Session gate, a Branch tool call first submits the proposal, including any available
+callable defaults. Early denial stops plugin activation and all tool transformations. After the
+existing hook, preprocessor and request-model steps, the action checks the resolved callable
+and its bound arguments. Unchanged calls need one `ToolInvocation` decision. A change, including
+model coercion or lazy resolution, requires a second decision. Stateful gates should expect
+both proposals. Only the final value is rechecked when several stages rewrite an argument.
+
+The gate and tool receive separate built-in copies of dictionaries, lists and tuples, including
+subclasses. Type, order and shared containers matter. Other Python objects keep their reference
+semantics. A transformation involving such an object requires a second decision because identity
+alone cannot show that its contents stayed the same. A gate cannot rewrite the supplied
+containers by modifying its view. Callable defaults retain their Python identity. A changed
+binding during the final decision, a replaced or cleared policy, or a call that cannot be
+bound fails closed. A Session refusal returns a denial result even with error suppression.
+Manager post hooks see the failure and the hook bus emits `TOOL_ERROR`. Independent invocations
+of the manager or event keep their existing contracts.
+
 ### FunctionCalling schema revalidation
 
 `FunctionCalling._invoke` re-validates arguments after any pre-stage rewrite
