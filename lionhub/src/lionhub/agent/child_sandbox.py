@@ -620,10 +620,6 @@ def _lionagi_home_config_directory_links() -> tuple[str, ...]:
     return tuple(dict.fromkeys(links))
 
 
-#: Directory links already reported as left undenied, each reported once per process.
-_UNNAMED_DIRECTORY_LINKS: set[tuple[str, str]] = set()
-
-
 def _within(path: str, root: str) -> bool:
     """Whether ``path`` is ``root`` or lies under it.
 
@@ -641,10 +637,12 @@ def _directory_links_to_deny(
     A link is listed only when the child may write the directory holding it: the working
     directory ``workspace`` or an ``allow_write`` root. Elsewhere the file-tool scope hook and
     the sandbox's write limit already refuse to replace it, and denying it would make its
-    target read-only for nothing. A link whose target is, or holds, the working directory, a
-    writable root or the home directory is not listed either, because denying it would make
-    that directory read-only to the child; it is reported once at warning level, since a child
-    can still replace it.
+    target read-only for nothing.
+
+    A link whose target is, or holds, the working directory, a writable root or the home
+    directory cannot be denied: that would make the directory read-only to the child. The child
+    could still replace such a link, so the launch is refused with an error that names the link
+    and its target.
     """
     roots = [os.path.realpath(os.path.expanduser(str(path))) for path in allow_write]
     if workspace is not None:
@@ -657,17 +655,15 @@ def _directory_links_to_deny(
             continue
         target = os.path.realpath(link)
         if any(_within(root, target) for root in (*roots, home)):
-            if (link, target) not in _UNNAMED_DIRECTORY_LINKS:
-                _UNNAMED_DIRECTORY_LINKS.add((link, target))
-                logger.warning(
-                    "child_sandbox: the directory link %s leads to %s, which is or holds the "
-                    "working directory, a writable directory or the home directory, so it is not "
-                    "denied: denying it would make that directory read-only. A child can replace "
-                    "it and redirect what a later run loads from the lionagi home.",
-                    link,
-                    target,
-                )
-            continue
+            raise _refusal(
+                f"child_sandbox: the directory link {link} leads to {target}, which is or holds "
+                "the working directory, a writable directory or the home directory. The link is "
+                "on the way to configuration later runs load from the lionagi home, and a "
+                "sandboxed child could replace it, while denying it would make that directory "
+                "read-only to the child, so the child is not started. Move the link out of the "
+                "working directory and the writable directories, or point it at a directory "
+                "that holds none of them"
+            )
         listed.append(link)
     return listed
 
@@ -1725,7 +1721,9 @@ def claude_settings_for(
     (``run_state_paths``), the configuration later runs load from the lionagi home
     (``lionagi_home_config_paths``) and every ``PROJECT_CONFIG_NAMES`` entry at any depth. A
     directory link on the way to that configuration, in a directory the child may write, is
-    denied by its entry alone (``_directory_links_to_deny``). Every
+    denied by its entry alone (``_directory_links_to_deny``), and one that cannot be denied
+    because it leads to a directory the child may write or to the home directory refuses the
+    launch. Every
     other path outside the working directory stays writable to the file tools unless
     ``workspace`` is given: then a ``PreToolUse`` hook also refuses Edit, Write, MultiEdit and
     NotebookEdit on any target outside ``workspace`` and ``allow_write``. Claude Code
