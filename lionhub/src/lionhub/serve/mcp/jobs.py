@@ -48,6 +48,7 @@ from lionagi.ln.concurrency import current_time, sleep
 from lionhub.agent.khive_actor import (
     ACTOR_CONFIG_PATH,
     MINTED_CHILD_ACTOR_CONFIG_ENV,
+    MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV,
     MINTED_CHILD_ACTOR_ENV,
 )
 from lionhub.orchestration import _profile_mcp
@@ -1216,9 +1217,14 @@ def _child_actor_config_pin(content: bytes) -> dict[str, Any]:
 
 
 def _write_new_private_file(path: Path, data: bytes) -> None:
-    """Create *path* readable by its owner only and write *data*; an existing path is refused."""
+    """Create *path* readable by its owner only, writable by nobody, and write *data*.
+
+    An existing path is refused. The mode applies to later opens, so the
+    descriptor created here still writes. It keeps an ordinary write from
+    changing the file; the file's owner can still change its mode.
+    """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o600)
+    fd = os.open(path, flags, 0o400)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
 
@@ -1885,16 +1891,19 @@ def submit(
         # the terminal hook can record a cause instead of leaving the reason to
         # be read out of console prose.
         env[config.CAUSE_FILE_ENV_VAR] = str(d / config.CAUSE_FILENAME)
-        # Names the actor minted into the child's directory and the job directory's copy of
-        # its config, so the child starts its khive servers on that copy with the actor
-        # pinned, and an edit to its own tree does not move them. Both are cleared otherwise,
-        # so a value inherited from this server's own environment never reaches a child it
-        # minted nothing for.
+        # Names the actor minted into the child's directory, the job directory's copy of
+        # its config and the digest of the bytes written there, so the child starts its
+        # khive servers on that copy with the actor pinned while the copy still holds those
+        # bytes, and an edit to its own tree does not move them. All three are cleared
+        # otherwise, so a value inherited from this server's own environment never reaches
+        # a child it minted nothing for.
         env.pop(MINTED_CHILD_ACTOR_ENV, None)
         env.pop(MINTED_CHILD_ACTOR_CONFIG_ENV, None)
+        env.pop(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, None)
         if minted is not None and actor_config_copy is not None:
             env[MINTED_CHILD_ACTOR_ENV] = minted.actor
             env[MINTED_CHILD_ACTOR_CONFIG_ENV] = str(actor_config_copy)
+            env[MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV] = hashlib.sha256(minted.content).hexdigest()
         if lionagi_dir_gate:
             from lionagi._lionagi_dir_trust import GATE_ENV_VAR
 

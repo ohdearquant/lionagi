@@ -22,7 +22,11 @@ from typing import Any
 
 import pytest
 
-from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_CONFIG_ENV, MINTED_CHILD_ACTOR_ENV
+from lionhub.agent.khive_actor import (
+    MINTED_CHILD_ACTOR_CONFIG_ENV,
+    MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV,
+    MINTED_CHILD_ACTOR_ENV,
+)
 from lionhub.serve.mcp import _child_actor, config, dispatch, jobs
 from lionhub.serve.mcp._child_actor import (
     ChildActorError,
@@ -937,13 +941,19 @@ def test_a_child_minted_nothing_never_inherits_a_minted_actor(submit_sandbox, mo
 # --- the job directory's copy and the check at the end of the run -----------
 
 
-def _capture_copy_env(monkeypatch) -> list[str | None]:
-    seen: list[str | None] = []
+def _capture_copy_env(monkeypatch) -> list[tuple[str | None, str | None]]:
+    seen: list[tuple[str | None, str | None]] = []
     inner = jobs.subprocess.Popen
 
     def wrap(argv, **kw):
         if argv[0] == "echo":
-            seen.append((kw.get("env") or {}).get(MINTED_CHILD_ACTOR_CONFIG_ENV))
+            env = kw.get("env") or {}
+            seen.append(
+                (
+                    env.get(MINTED_CHILD_ACTOR_CONFIG_ENV),
+                    env.get(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV),
+                )
+            )
         return inner(argv, **kw)
 
     monkeypatch.setattr(jobs.subprocess, "Popen", wrap)
@@ -969,10 +979,10 @@ def test_a_minted_run_keeps_a_private_copy_of_its_config_in_the_job_directory(
     copy_path = Path(record["child_actor_config_copy"])
     assert copy_path == config.JOBS_DIR / handle["run_id"] / "khive-actor-config.toml"
     assert handle["child_actor_config_copy"] == str(copy_path)
-    assert seen == [str(copy_path)]
     minted = (child / ".khive" / "config.toml").read_bytes()
+    assert seen == [(str(copy_path), hashlib.sha256(minted).hexdigest())]
     assert copy_path.read_bytes() == minted
-    assert stat.S_IMODE(copy_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(copy_path.stat().st_mode) == 0o400
     assert record["child_actor_config_pin"] == {
         "sha256": hashlib.sha256(minted).hexdigest(),
         "size": len(minted),
@@ -996,10 +1006,11 @@ def test_a_run_minted_nothing_keeps_no_copy_and_hands_no_copy_down(submit_sandbo
     _submitter, child, _spawned = submit_sandbox
     seen = _capture_copy_env(monkeypatch)
     monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_ENV, "/stale/copy.toml")
+    monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, "0" * 64)
 
     handle = jobs.submit("agent", [], prompt="work", cwd=str(child), no_mcp_config=True)
 
-    assert seen == [None]
+    assert seen == [(None, None)]
     record = jobs._read_job(handle["run_id"])
     assert record["child_actor_config_copy"] is None
     assert record["child_actor_config_pin"] is None
@@ -1012,7 +1023,11 @@ def test_a_run_minted_nothing_keeps_no_copy_and_hands_no_copy_down(submit_sandbo
 
 def _edit(path: Path, how: str) -> None:
     if how == "edited":
+        # The copy is created read-only; its owner can make it writable again.
+        path.chmod(0o600)
         path.write_text('[actor]\nid = "agent:x"\nvisible_namespaces = ["team"]\n')
+    elif how == "unreadable":
+        path.chmod(0)
     elif how == "removed":
         path.unlink()
     elif how == "replaced":
@@ -1022,9 +1037,11 @@ def _edit(path: Path, how: str) -> None:
         path.symlink_to(target)
 
 
-@pytest.mark.parametrize("how", ["unchanged", "edited", "removed", "replaced"])
+@pytest.mark.parametrize("how", ["unchanged", "edited", "removed", "replaced", "unreadable"])
 @pytest.mark.parametrize("which", ["config", "copy"])
 def test_the_end_of_the_run_reports_a_changed_config(submit_sandbox, monkeypatch, how, which):
+    if how == "unreadable" and os.geteuid() == 0:
+        pytest.skip("the superuser reads a file whatever its mode")
     _submitter, child, _spawned = submit_sandbox
     handle = _minted_run(monkeypatch, child)
     paths = {

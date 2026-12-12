@@ -13,14 +13,24 @@ A write-capable child started by the lion MCP server is the exception. That
 server writes a per-run actor config into the child's own directory, naming a
 child actor derived from the submitter and the namespaces it may read, and
 names the same actor in ``LIONAGI_MCP_CHILD_ACTOR``. It also keeps a copy of
-that config in the run's own job directory and names the copy in
-``LIONAGI_MCP_CHILD_ACTOR_CONFIG``. When the copy names the actor, each khive
-server is started with ``--config <copy> --actor <actor>``. ``--config`` makes
-khive ignore every config in the server's working directory, so a child that
+that config in the run's own job directory, read-only, and names the copy in
+``LIONAGI_MCP_CHILD_ACTOR_CONFIG`` and its SHA-256 digest in
+``LIONAGI_MCP_CHILD_ACTOR_CONFIG_SHA256``. When the copy is still a regular
+file holding exactly those bytes and names the actor, each khive server is
+started with ``--config <copy> --actor <actor>``. ``--config`` makes khive
+ignore every config in the server's working directory, so a child that
 rewrites ``./.khive/config.toml`` or writes a ``./khive.toml`` through a shell
 command moves neither the actor nor the namespaces of a server started after
-that. The server records a digest of the config at submit and reports an edited
-copy when the run ends.
+that. A copy whose bytes changed, the actor kept or not, is not used: the
+servers then run as ``agent:<profile>``. The server also reports an edited copy
+when the run ends.
+
+The copy is checked when a server is configured, and khive reads it when the
+server starts. A process running as the same OS account can make the copy
+writable again, or swap it between those two moments, and any process the child
+starts gets whatever environment the child gives it. Neither the check nor the
+file mode stops a child that sets out to do that; the end-of-run comparison is
+what reports it.
 
 A child started by a server that keeps no copy has only the directory config.
 The process directory then verifies the per-run actor. When the provider's
@@ -39,9 +49,11 @@ authentication.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
+import stat
 import tomllib as _toml
 from collections.abc import Mapping
 from typing import Any
@@ -52,6 +64,7 @@ __all__ = (
     "ACTOR_CONFIG_PATH",
     "KHIVE_ACTOR_ENV",
     "MINTED_CHILD_ACTOR_CONFIG_ENV",
+    "MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV",
     "MINTED_CHILD_ACTOR_ENV",
     "attribute_khive_servers",
     "child_khive_actor",
@@ -69,6 +82,10 @@ KHIVE_ACTOR_ENV = "KHIVE_ACTOR"
 MINTED_CHILD_ACTOR_ENV = "LIONAGI_MCP_CHILD_ACTOR"
 # Set beside it to the copy of that config the server keeps in the run's own job directory.
 MINTED_CHILD_ACTOR_CONFIG_ENV = "LIONAGI_MCP_CHILD_ACTOR_CONFIG"
+# Set beside that to the SHA-256 hex digest of the bytes the server wrote into the copy.
+MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV = "LIONAGI_MCP_CHILD_ACTOR_CONFIG_SHA256"
+# A per-run actor config is a few hundred bytes; a copy larger than this is not read.
+_MAX_CONFIG_COPY_BYTES = 1 << 20
 # A directory's khive actor config, relative to the directory. The lion MCP server writes a
 # per-run child's config here, and this module reads it back.
 ACTOR_CONFIG_PATH = os.path.join(".khive", "config.toml")
@@ -128,18 +145,54 @@ def _names_actor(path: str, actor: str) -> bool:
     return config_actor_id(parsed) == actor
 
 
+def _pinned_bytes(path: str, digest: str) -> bytes | None:
+    """The bytes of the regular file at ``path`` when their SHA-256 hex digest is ``digest``.
+
+    None when the file is missing, is a link, a FIFO or anything else that is not
+    a regular file, cannot be read, is larger than ``_MAX_CONFIG_COPY_BYTES``, or
+    holds other bytes. The file is opened without following a link or waiting on
+    a FIFO.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None
+            data = fh.read(_MAX_CONFIG_COPY_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > _MAX_CONFIG_COPY_BYTES:
+        return None
+    return data if hashlib.sha256(data).hexdigest() == digest else None
+
+
 def minted_child_actor_config() -> str | None:
     """The job directory's copy of this child's per-run actor config, or None.
 
     Returns the path in ``LIONAGI_MCP_CHILD_ACTOR_CONFIG`` only when it is
-    absolute, ``LIONAGI_MCP_CHILD_ACTOR`` is set, and the file at the path names
-    that actor in ``[actor].id``. Otherwise the result is None.
+    absolute, ``LIONAGI_MCP_CHILD_ACTOR`` and
+    ``LIONAGI_MCP_CHILD_ACTOR_CONFIG_SHA256`` are set, the file at the path is a
+    regular file whose bytes have that digest, and those bytes name the actor in
+    ``[actor].id``. Otherwise the result is None, so a copy rewritten after
+    submit is refused even when it still names the actor.
     """
     actor = os.environ.get(MINTED_CHILD_ACTOR_ENV, "")
     path = os.environ.get(MINTED_CHILD_ACTOR_CONFIG_ENV, "")
-    if not actor or not path or not os.path.isabs(path):
+    digest = os.environ.get(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, "")
+    if not actor or not path or not digest or not os.path.isabs(path):
         return None
-    return path if _names_actor(path, actor) else None
+    data = _pinned_bytes(path, digest)
+    if data is None:
+        return None
+    try:
+        parsed = _toml.loads(data.decode("utf-8"))
+    except ValueError:
+        return None
+    return path if config_actor_id(parsed) == actor else None
 
 
 def minted_child_actor(cwd: str | os.PathLike[str] | None = None) -> str | None:

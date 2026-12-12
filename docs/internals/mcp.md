@@ -489,11 +489,19 @@ is surfaced rather than left for a reader to notice two fields disagree.
   `LIONAGI_MCP_CHILD_ACTOR_SUFFIX`. They name the run's own actor (the
   submitting actor plus that suffix), the config holding it, and the actor it
   derives from. All three are null otherwise.
-- `child_actor_config_copy` is the copy of that config the server keeps in the
-  run's own job directory. The run starts its khive servers with
+- `child_actor_config_copy` is the copy of that config the server keeps,
+  read-only, in the run's own job directory. The child is handed its path in
+  `LIONAGI_MCP_CHILD_ACTOR_CONFIG` and the SHA-256 digest of its bytes in
+  `LIONAGI_MCP_CHILD_ACTOR_CONFIG_SHA256`. While the copy is a regular file
+  holding exactly those bytes, the run starts its khive servers with
   `--config <copy> --actor <child_actor>`, so a config the child writes into its
   own tree (`.khive/config.toml` or `khive.toml`) does not change the actor or
-  the namespaces of a server started later. Null for every other run.
+  the namespaces of a server started later. A copy that no longer matches, even
+  one that still names the actor, is not used, and the servers run as
+  `agent:<profile>`. The copy is checked when a server is configured and read by
+  khive when it starts; a process running as the same OS account can still
+  change it between the two, which `child_actor_config_check` reports. Null for
+  every other run.
 - `child_actor_config_check` compares both files with the bytes minted at
   submit: `config` (the tree's file) and `copy` are each `unchanged`, `edited`,
   `replaced` (no longer a regular file), `removed` or `unreadable`, and

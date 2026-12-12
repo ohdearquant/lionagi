@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -15,6 +16,7 @@ from lionagi._errors import ConfigurationError
 from lionhub.agent.khive_actor import (
     ACTOR_CONFIG_PATH,
     MINTED_CHILD_ACTOR_CONFIG_ENV,
+    MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV,
     MINTED_CHILD_ACTOR_ENV,
     attribute_khive_servers,
     child_khive_actor,
@@ -359,6 +361,7 @@ def minted_dir(tmp_path, monkeypatch):
 def _no_inherited_minted_actor(monkeypatch):
     monkeypatch.delenv(MINTED_CHILD_ACTOR_ENV, raising=False)
     monkeypatch.delenv(MINTED_CHILD_ACTOR_CONFIG_ENV, raising=False)
+    monkeypatch.delenv(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, raising=False)
 
 
 def test_no_variable_means_no_minted_actor(minted_dir):
@@ -487,6 +490,9 @@ def rewritten_tree(tmp_path, monkeypatch):
     monkeypatch.chdir(tree)
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, _MINTED)
     monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_ENV, str(copy_path))
+    monkeypatch.setenv(
+        MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, hashlib.sha256(copy_path.read_bytes()).hexdigest()
+    )
     return tree, str(copy_path)
 
 
@@ -557,11 +563,15 @@ def test_a_copy_that_does_not_name_the_actor_confirms_nothing(tmp_path, monkeypa
     (tree / ".khive").mkdir(parents=True)
     (tree / ".khive" / "config.toml").write_text(f'[actor]\nid = "{_MINTED}"\n')
     copy_path = tmp_path / "copy.toml"
+    digest = "0" * 64
     if copy_text is not None:
         copy_path.write_text(copy_text)
+        # The digest matches, so the actor id is what refuses the copy.
+        digest = hashlib.sha256(copy_path.read_bytes()).hexdigest()
     monkeypatch.chdir(tree)
     monkeypatch.setenv(MINTED_CHILD_ACTOR_ENV, _MINTED)
     monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_ENV, str(copy_path))
+    monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, digest)
 
     assert minted_child_actor_config() is None
     assert minted_child_actor() is None
@@ -577,6 +587,50 @@ def test_a_relative_copy_path_confirms_nothing(rewritten_tree, monkeypatch):
 
     assert minted_child_actor_config() is None
     assert minted_child_actor() is None
+
+
+def test_a_copy_rewritten_to_keep_the_actor_and_widen_its_namespaces_is_refused(rewritten_tree):
+    # The child keeps the actor id and adds a namespace: the bytes no longer match the
+    # digest the server handed down, so the copy is not used and the servers run as the
+    # profile's actor instead.
+    _tree, copy_path = rewritten_tree
+    with open(copy_path, "w") as fh:
+        fh.write(f'[actor]\nid = "{_MINTED}"\nvisible_namespaces = ["agent:lead", "team"]\n')
+
+    assert minted_child_actor_config() is None
+    assert minted_child_actor() is None
+    assert run_khive_actor("implementer") == "agent:implementer"
+    result = attribute_khive_servers({"khive": _khive()}, run_khive_actor("implementer"))
+    assert result["khive"]["args"] == ["mcp", "--actor", "agent:implementer"]
+
+
+def test_a_copy_without_its_digest_confirms_nothing(rewritten_tree, monkeypatch):
+    monkeypatch.delenv(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV)
+
+    assert minted_child_actor_config() is None
+    assert minted_child_actor() is None
+
+
+def test_a_link_to_the_same_bytes_confirms_nothing(rewritten_tree, tmp_path):
+    _tree, copy_path = rewritten_tree
+    target = tmp_path / "elsewhere.toml"
+    with open(copy_path, "rb") as fh:
+        target.write_bytes(fh.read())
+    os.unlink(copy_path)
+    os.symlink(target, copy_path)
+
+    assert minted_child_actor_config() is None
+    assert minted_child_actor() is None
+
+
+def test_a_copy_larger_than_any_config_is_not_read(rewritten_tree, monkeypatch):
+    _tree, copy_path = rewritten_tree
+    big = f'[actor]\nid = "{_MINTED}"\n'.encode() + b"#" * (1 << 20)
+    with open(copy_path, "wb") as fh:
+        fh.write(big)
+    monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, hashlib.sha256(big).hexdigest())
+
+    assert minted_child_actor_config() is None
 
 
 # --- warnings for what attribution drops ----------------------------------
