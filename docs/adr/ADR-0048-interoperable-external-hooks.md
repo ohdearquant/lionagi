@@ -780,6 +780,9 @@ or a module by name in any of these forms. This is a closed list.
 - `sh`, `bash` or `zsh` with `-c`
 - `node` with `-e` or `-p`
 
+Recognize each listed flag in all equivalent spellings the interpreter accepts, including
+long aliases, combined short options and flags with attached values.
+
 Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
 item contains the command hash, argument position (zero for the executable), resolved
 project-relative file name and SHA-256 of the opened regular file. For external destinations
@@ -865,8 +868,10 @@ both samples. Record the file counts and bytes, median, nearest-rank p95 and max
 A p95 above 100 ms requires another decision before enabling the check by default.
 
 **Acceptance.** Test every listed interpreter and flag directly, through `env` and through a
-version launcher. Verify that approval is withheld. Change the indirectly loaded project
-file without changing settings and verify that no prior approval admits the entry. Verify
+version launcher. Include `node --eval`, `node --print`, `bash -lc`, `sh -ec`, `python3 -Ic`,
+`node -pe`, `python -mpkg` and `python3 -c'...'`. Verify that approval is withheld. For each
+entry withheld under this list, change the project module or file it would load without
+changing settings. Verify that the entry still has no approval and does not run. Verify
 that a bound script cannot fall back to an original sibling.
 
 Keep settings bytes fixed while changing a program or a script passed to an interpreter.
