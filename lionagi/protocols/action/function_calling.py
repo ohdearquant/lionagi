@@ -25,7 +25,7 @@ ARGUMENTS_TOO_DEEP = "<arguments too deeply nested>"
 """Recorded in place of call arguments that are too deeply nested to serialize."""
 
 
-_FinalCheck = Callable[[Callable, dict, bool], Awaitable[dict | None]]
+_FinalCheck = Callable[[Callable, dict], Awaitable[dict | None]]
 
 
 class _SessionGateDeniedError(ActionGovernanceDeniedError):
@@ -62,7 +62,7 @@ def _add_alias_keys(alias: Any, keys: set[str]) -> None:
 class FunctionCalling(Event):
     """Executes a Tool's callable asynchronously with optional pre/postprocessing."""
 
-    _final_check: tuple[_FinalCheck, bool] | None = PrivateAttr(default=None)
+    _final_check: _FinalCheck | None = PrivateAttr(default=None)
 
     func_tool: Tool = Field(
         ...,
@@ -142,8 +142,7 @@ class FunctionCalling(Event):
 
         target = self.func_tool.func_callable
         if self._final_check is not None:
-            check, transformed = self._final_check
-            approved = await check(target, self.arguments, transformed)
+            approved = await self._final_check(target, self.arguments)
             if approved is None:
                 raise _SessionGateDeniedError("denied by governance gate")
             self.arguments = approved

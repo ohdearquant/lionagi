@@ -164,10 +164,12 @@ async def _act(
             invoke_args, authorized_args = gate_arguments(
                 branch._action_manager, _request["function"], _args
             )
-            final_check = _final_check(branch, _request["function"], authorized_args)
+            final_check = await _final_check(branch, _request["function"], authorized_args)
         except RecursionError:
-            # The gate cannot inspect an over-deep structure safely. Refuse it
-            # without retaining the arguments in the denial or action history.
+            final_check = None
+        if final_check is None:
+            # A proposal that could not be inspected cannot safely be copied
+            # into the denial or the action history either.
             _args = {}
             _request = {"function": _request["function"], "arguments": _args}
             action_request = ActionRequest(content=_request, sender=branch.id, recipient=branch.id)

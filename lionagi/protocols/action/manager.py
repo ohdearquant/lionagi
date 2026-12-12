@@ -283,13 +283,7 @@ class ActionManager(Manager):
         tool_name = function_calling.function
 
         if isinstance(func_call, _GatedRequest):
-            tool = function_calling.func_tool
-            transformed = (
-                bool(self._tool_pre_hooks)
-                or tool.preprocessor is not None
-                or tool.request_options is not None
-            )
-            function_calling._final_check = (func_call.check, transformed)
+            function_calling._final_check = func_call.check
 
         error: BaseException | None = None
         denied = False

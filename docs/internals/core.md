@@ -667,12 +667,16 @@ model coercion or lazy resolution, requires a second decision. Stateful gates sh
 both proposals. Only the final value is rechecked when several stages rewrite an argument.
 
 The gate and tool receive separate built-in copies of dictionaries, lists and tuples, including
-subclasses. Type, order and shared containers matter. Other Python objects keep their reference
-semantics. A transformation involving such an object requires a second decision because identity
-alone cannot show that its contents stayed the same. A gate cannot rewrite the supplied
-containers by modifying its view. Callable defaults retain their Python identity. A changed
-binding during the final decision, a replaced or cleared policy, or a call that cannot be
-bound fails closed. A Session refusal returns a denial result even with error suppression.
+subclasses. Type, order and shared containers matter. Callable defaults keep their Python
+identity. The check compares byte arrays, memory views, sets, enum members, immutable values,
+dataclass fields and stored Pydantic fields and extras by value. It does not use serializers
+or copy hooks to obtain those values. A change to a shared value during authorization or
+between admission and dispatch refuses the call. A replacement can receive a new decision.
+A Session gate refuses an object with no verifiable value form. Its diagnostic names the
+argument and type without its value. Ungated calls retain their ordinary argument semantics.
+
+A changed binding during the final decision, a replaced or cleared policy, or a call that
+cannot be bound fails closed. A Session refusal returns a denial result even with error suppression.
 Manager post hooks see the failure and the hook bus emits `TOOL_ERROR`. Independent invocations
 of the manager or event keep their existing contracts.
 
