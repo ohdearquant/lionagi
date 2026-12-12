@@ -95,6 +95,20 @@ def trees(tmp_path):
     return submitter, child
 
 
+@pytest.fixture(autouse=True)
+def _no_inherited_khive_config(monkeypatch, tmp_path_factory):
+    """The mint reads the khive discovery path for require_attributed; keep the caller's off it."""
+    for name in ("KHIVE_CONFIG", "KHIVE_DB"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
+def _home_config(path: Path, text: str) -> Path:
+    (path / ".khive").mkdir(parents=True, exist_ok=True)
+    (path / ".khive" / "config.toml").write_text(text)
+    return path
+
+
 # --- the mint ---------------------------------------------------------------
 
 
@@ -140,6 +154,97 @@ def test_a_second_mint_for_the_same_submitter_reuses_the_child_config(trees):
 
     assert second.reused is True
     assert second.actor == first.actor
+
+
+def test_the_mint_keeps_require_attributed_set_in_the_submitting_config(tmp_path):
+    line = 'visible_namespaces = ["agent:x:a", "agent:x:b"]\n'
+    text = SUBMITTER_CONFIG.replace(line, line + "require_attributed = true\n")
+    assert text != SUBMITTER_CONFIG
+    submitter = _submitting_dir(tmp_path / "submitter", text)
+    child = tmp_path / "child"
+    child.mkdir()
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    result = _parsed(child / ".khive" / "config.toml")
+    assert result.pop("actor") == {
+        "id": "agent:x:worker",
+        "display_name": "agent:x:worker",
+        "visible_namespaces": ["agent:x"],
+        "require_attributed": True,
+    }
+    source = _parsed(submitter / ".khive" / "config.toml")
+    source.pop("actor")
+    assert result == source
+
+
+def test_the_mint_sets_require_attributed_when_the_home_config_sets_it(
+    trees, monkeypatch, tmp_path
+):
+    submitter, child = trees
+    home = _home_config(
+        tmp_path / "home", '[actor]\nid = "agent:home"\nrequire_attributed = true\n'
+    )
+    monkeypatch.setenv("HOME", str(home))
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    actor = _parsed(child / ".khive" / "config.toml")["actor"]
+    assert actor["require_attributed"] is True
+    assert actor["id"] == "agent:x:worker"
+    assert actor["visible_namespaces"] == ["agent:x"]
+
+
+def test_the_mint_sets_require_attributed_when_a_project_khive_toml_sets_it(trees):
+    submitter, child = trees
+    (submitter / "khive.toml").write_text("[actor]\nrequire_attributed = true\n")
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert _parsed(child / ".khive" / "config.toml")["actor"]["require_attributed"] is True
+
+
+def test_the_submitting_configs_own_setting_counts_under_an_inherited_khive_config(
+    tmp_path, monkeypatch
+):
+    line = 'visible_namespaces = ["agent:x:a", "agent:x:b"]\n'
+    submitter = _submitting_dir(
+        tmp_path / "submitter",
+        SUBMITTER_CONFIG.replace(line, line + "require_attributed = true\n"),
+    )
+    child = tmp_path / "child"
+    child.mkdir()
+    elsewhere = tmp_path / "elsewhere.toml"
+    elsewhere.write_text('[actor]\nid = "agent:x"\n')
+    monkeypatch.setenv("KHIVE_CONFIG", str(elsewhere))
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert _parsed(child / ".khive" / "config.toml")["actor"]["require_attributed"] is True
+
+
+def test_a_config_on_the_path_that_does_not_parse_refuses_the_mint(trees, monkeypatch, tmp_path):
+    submitter, child = trees
+    monkeypatch.setenv("HOME", str(_home_config(tmp_path / "home", "[actor\n")))
+
+    with pytest.raises(SubmittingActorError, match="cannot be copied"):
+        mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert not (child / ".khive" / "config.toml").exists()
+
+
+def test_a_child_config_minted_before_attribution_was_required_is_not_reused(
+    trees, monkeypatch, tmp_path
+):
+    submitter, child = trees
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+    home = _home_config(tmp_path / "home", "[actor]\nrequire_attributed = true\n")
+    monkeypatch.setenv("HOME", str(home))
+
+    with pytest.raises(ChildActorError, match="differ"):
+        mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert "require_attributed" not in _parsed(child / ".khive" / "config.toml")["actor"]
 
 
 def test_a_child_config_naming_another_actor_is_never_overwritten(tmp_path):
