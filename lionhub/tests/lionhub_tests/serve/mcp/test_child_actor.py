@@ -523,6 +523,76 @@ def test_separate_run_directories_mint_the_same_actor_for_the_same_submitter_and
     assert len(run_ids) == 2
 
 
+def test_dedicated_servers_report_the_two_reserved_actor_names(tmp_path):
+    """The CLI reference recipe checks the configured actor through the real stdio API."""
+    from contextlib import ExitStack
+    from shutil import which
+    from unittest.mock import patch
+
+    from tests.mcp.stdio_client import StdioMCPClient
+
+    # The launcher has reserved these full names before either submission.
+    parent = "agent:x"
+    assigned = {":run-001": "agent:x:run-001", ":run-002": "agent:x:run-002"}
+    submitter = _submitting_dir(tmp_path / "submitter", f'[actor]\nid = "{parent}"\n')
+    (submitter / ".mcp.json").write_text('{"mcpServers":{"fixture":{"command":"true"}}}')
+    # The server and the job are separate processes. Only the worker command is
+    # replaced. No model, credentials, or listening service is needed.
+    noop = which("true", path=os.defpath)
+    assert noop is not None
+    root = Path(__file__).resolve().parents[5]
+    servers = {}
+    with ExitStack() as stack:
+        for suffix in assigned:
+            home = tmp_path / suffix[1:]
+            home.mkdir()
+            env = {
+                "HOME": str(home),
+                "LIONAGI_HOME": str(home / ".lionagi"),
+                "TMPDIR": str(home),
+                "XDG_CACHE_HOME": str(home / ".cache"),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PATH": os.defpath,
+                "PYTHONPATH": os.pathsep.join((str(root), str(root / "lionhub" / "src"))),
+                config.CHILD_ACTOR_SUFFIX_ENV_VAR: suffix,
+                config.LI_BIN_ENV_VAR: noop,
+            }
+            with patch.dict(os.environ, env, clear=True):
+                client = stack.enter_context(StdioMCPClient(cwd=str(submitter)))
+            client.initialize()
+            servers[suffix] = client
+
+        runs = set()
+        for suffix, client in servers.items():
+            run_dir = tmp_path / ("child" + suffix[1:])
+            run_dir.mkdir()
+            submitted = client.op(
+                "agent.submit",
+                {
+                    "query": ["claude_code/sonnet"],
+                    "prompt": "fixture",
+                    "cwd": str(run_dir),
+                    "yolo": True,
+                },
+                schema_fingerprint=client.request(help="agent.submit")["schema_fingerprint"],
+            )
+            assert submitted["ok"], submitted
+            handle = submitted["result"]
+            runs.add(handle["run_id"])
+            reply = client.op("job.status", {"run_id": handle["run_id"]})
+            assert reply["ok"], reply
+            status = reply["result"]
+            assert status["known"] and status["run_id"] == handle["run_id"]
+            path = run_dir / ".khive" / "config.toml"
+            assert _parsed(path)["actor"]["id"] == assigned[suffix]
+            for record in (handle, status):
+                assert record["submitting_actor"] == parent
+                assert record["child_actor"] == assigned[suffix]
+                assert Path(record["child_actor_config"]).samefile(path)
+                assert record["declared_mcp_servers"] == ["fixture"]
+        assert len(runs) == 2
+
+
 def test_a_write_capable_submit_without_a_cwd_is_refused_before_any_record(
     submit_sandbox, tmp_path
 ):
