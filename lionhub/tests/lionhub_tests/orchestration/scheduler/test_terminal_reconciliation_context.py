@@ -13,7 +13,6 @@ import pytest
 from lionhub.orchestration.scheduler import terminal_reconciliation as terminal
 from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import notify_settings, settings_delivery
-from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.deliveries import is_acknowledged
 from lionhub.state.lifecycle.reconciler import DeliveryOutcome, TerminalReconciler
 from tests import _state_db_fixtures
@@ -169,7 +168,9 @@ async def test_settings_filters_apply_to_resolved_transition(db, tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_missing_and_ambiguous_context_are_observed_after_global_ack(db, monkeypatch):
+async def test_missing_and_ambiguous_context_are_observed_after_global_ack(
+    terminal_callbacks, db, monkeypatch
+):
     delivered = []
     monkeypatch.setattr(
         settings_delivery,
@@ -182,7 +183,6 @@ async def test_missing_and_ambiguous_context_are_observed_after_global_ack(db, m
     empty, ambiguous = await _invocation(db), await _invocation(db)
     await _session(db, project="alpha", invocation=ambiguous)
     await _session(db, project="beta", invocation=ambiguous)
-    db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
     for ident in (empty, ambiguous):
         assert await db.update_status(
             "invocation",
