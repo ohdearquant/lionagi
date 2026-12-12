@@ -20,6 +20,7 @@ from lionhub.orchestration.schedule.parsing import (
     _base_url,
     _is_schedule_request_timeout,
     _normalize_schedule_reason,
+    _schedule_change_claims,
     _schedule_request_timeout_message,
     _validate_identifier,
     add_schedule_subparser,
@@ -134,7 +135,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
 
 
 def _cmd_enable(args: argparse.Namespace) -> int:
-    result = _api(f"/{args.id}/enable", method="POST")
+    result = _api(f"/{args.id}/enable", method="POST", body=_schedule_change_claims())
     if result is None:
         return 1
     print(f"Enabled: {args.id}")
@@ -142,13 +143,12 @@ def _cmd_enable(args: argparse.Namespace) -> int:
 
 
 def _cmd_disable(args: argparse.Namespace) -> int:
-    body = None
-    if args.reason is not None:
-        try:
-            body = {"reason": _normalize_schedule_reason(args.reason)}
-        except ValueError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
+    try:
+        reason = _normalize_schedule_reason(args.reason)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    body = {"reason": reason, **_schedule_change_claims()}
     result = _api(f"/{args.id}/disable", method="POST", body=body)
     if result is None:
         return 1
@@ -291,6 +291,24 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fmt_lifecycle_event(event: dict[str, Any]) -> str:
+    """One line for a schedule's newest history event: what it became, who changed it,
+    and why, with the actor labelled by how it was known (``client-reported``)."""
+    provenance = (event.get("metadata") or {}).get("provenance") or {}
+    actor = event.get("actor")
+    assurance = provenance.get("assurance")
+    if not actor:
+        who = "(not recorded)"
+    elif isinstance(assurance, str) and assurance != "unavailable":
+        who = f"{actor} ({assurance.replace('_', '-')})"
+    else:
+        who = actor
+    line = f"{event.get('status') or '?'} by {who}"
+    if event.get("reason_summary"):
+        line += f" — {event['reason_summary']}"
+    return line
+
+
 def _status_still_running(result: dict[str, Any] | None) -> bool:
     latest = (result or {}).get("latest_run") or {}
     status = latest.get("status")
@@ -324,6 +342,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
         f"{schedule.get('id', args.id)}  {'enabled' if schedule.get('enabled') else 'disabled'}  {trigger}"
     )
     print(f"next:        {_fmt_rfc3339(schedule.get('next_fire_at'))}")
+    change = (result.get("lifecycle") or {}).get("latest")
+    if change:
+        print(f"changed:     {_fmt_lifecycle_event(change)}")
     if latest is None:
         print("last run:    (none)")
         return int(result.get("exit_code", 2))

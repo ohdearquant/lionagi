@@ -1049,6 +1049,113 @@ def test_schedules_disable_without_a_reason_still_disables(tmp_path, monkeypatch
     assert not client.get(f"/api/schedules/{schedule_id}").json()["enabled"]
 
 
+def _latest_change(client, schedule_id: str) -> dict:
+    return client.get(f"/api/schedules/{schedule_id}").json()["lifecycle"]["latest"]
+
+
+def test_a_change_records_what_the_client_says_about_who_made_it(tmp_path, monkeypatch):
+    db_path = tmp_path / "state.db"
+    _patch_db(monkeypatch, db_path)
+    schedule_id = _create_gate_schedule(db_path)
+    client = _make_client()
+
+    r = client.post(
+        f"/api/schedules/{schedule_id}/disable",
+        json={
+            "reason": "planned maintenance",
+            "origin": "cli",
+            "actor": "agent:ops",
+            "cwd": "/work/ops",
+        },
+    )
+    assert r.status_code == 200
+    disabled = _latest_change(client, schedule_id)
+    assert (disabled["status"], disabled["actor"], disabled["source"]) == (
+        "disabled",
+        "agent:ops",
+        "cli",
+    )
+    assert disabled["reason_code"] == "schedule_definition.disabled.manual"
+    assert disabled["reason_summary"] == "planned maintenance"
+    assert disabled["metadata"]["provenance"] == {
+        "origin": "cli",
+        "submitting_cwd": "/work/ops",
+        "actor_status": "available",
+        "cwd_status": "available",
+        "assurance": "client_reported",
+        "failure_category": None,
+    }
+
+    r = client.post(f"/api/schedules/{schedule_id}/enable", json={"actor": "agent:ops"})
+    assert r.status_code == 200
+    enabled = _latest_change(client, schedule_id)
+    assert (enabled["status"], enabled["actor"], enabled["source"]) == (
+        "enabled",
+        "agent:ops",
+        "http",
+    )
+    assert enabled["metadata"]["provenance"] == {
+        "origin": "http",
+        "submitting_cwd": None,
+        "actor_status": "available",
+        "cwd_status": "unavailable",
+        "assurance": "client_reported",
+        "failure_category": "not_provided",
+    }
+    status = client.get(f"/api/schedules/{schedule_id}/status").json()
+    assert status["lifecycle"]["latest"]["id"] == enabled["id"]
+
+
+def test_a_change_that_says_nothing_records_that_nothing_was_said(tmp_path, monkeypatch):
+    db_path = tmp_path / "state.db"
+    _patch_db(monkeypatch, db_path)
+    schedule_id = _create_gate_schedule(db_path)
+    client = _make_client()
+
+    assert client.post(f"/api/schedules/{schedule_id}/disable").status_code == 200
+
+    disabled = _latest_change(client, schedule_id)
+    assert (disabled["actor"], disabled["source"]) == (None, "http")
+    assert disabled["reason_code"] == "schedule_definition.disabled.unspecified"
+    assert disabled["metadata"]["provenance"] == {
+        "origin": "http",
+        "submitting_cwd": None,
+        "actor_status": "unavailable",
+        "cwd_status": "unavailable",
+        "assurance": "unavailable",
+        "failure_category": "not_provided",
+    }
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"cwd": "relative/dir"},
+        {"cwd": "  "},
+        {"actor": ""},
+        {"actor": "a" * 257},
+        {"origin": "browser"},
+        {"origin": "http"},
+        {"assurance": "client_resolved"},
+    ],
+)
+@pytest.mark.parametrize("action", ["disable", "enable"])
+def test_an_unusable_claim_is_refused_before_the_write(tmp_path, monkeypatch, claims, action):
+    db_path = tmp_path / "state.db"
+    _patch_db(monkeypatch, db_path)
+    schedule_id = _create_gate_schedule(db_path)
+    client = _make_client()
+    if action == "enable":
+        assert client.post(f"/api/schedules/{schedule_id}/disable").status_code == 200
+    before = _latest_change(client, schedule_id)
+
+    body = {"reason": "planned maintenance", **claims} if action == "disable" else claims
+    r = client.post(f"/api/schedules/{schedule_id}/{action}", json=body)
+
+    assert r.status_code == 422
+    assert _latest_change(client, schedule_id) == before
+
+
 def test_schedules_trigger_success_response_shape(tmp_path, monkeypatch):
     """scheduler.fire_now() is mocked out (a real fire spawns a background subprocess with no place in a response-shape pin), isolating the route handler's own success contract -- {'ok': True, 'run_id': ...} -- from the scheduler engine's fire machinery, covered elsewhere."""
     db_path = tmp_path / "state.db"
@@ -1097,7 +1204,8 @@ def test_schedule_status_response_shape(tmp_path, monkeypatch):
     r = client.get(f"/api/schedules/{schedule_id}/status")
     assert r.status_code == 200
     body = r.json()
-    assert sorted(body.keys()) == ["exit_code", "latest_run", "schedule"]
+    assert sorted(body.keys()) == ["exit_code", "latest_run", "lifecycle", "schedule"]
+    assert sorted(body["lifecycle"].keys()) == ["available", "latest"]
     assert sorted(body["schedule"].keys()) == [
         "cron_expr",
         "enabled",

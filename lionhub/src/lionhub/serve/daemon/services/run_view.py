@@ -360,6 +360,9 @@ async def get_schedule_status_view(db: Any, schedule_id: str) -> dict[str, Any] 
         # layer reported no reason of its own.
         latest_run = {**run, **build_run_view(run, invocation, sessions)}
         exit_code = exit_code_for_view(run, invocation, sessions)
+    # The newest enable, disable or creation event, as the detail route serves it, so a
+    # status read can say who last changed the schedule and how that was known.
+    history = await db.get_schedule_history(schedule_id, limit=1)
     return {
         "schedule": {
             "id": schedule["id"],
@@ -369,6 +372,10 @@ async def get_schedule_status_view(db: Any, schedule_id: str) -> dict[str, Any] 
             "cron_expr": schedule.get("cron_expr"),
             "interval_sec": schedule.get("interval_sec"),
             "next_fire_at": schedule.get("next_fire_at"),
+        },
+        "lifecycle": {
+            "available": history["available"],
+            "latest": history["events"][0] if history["events"] else None,
         },
         "latest_run": latest_run,
         "exit_code": exit_code,

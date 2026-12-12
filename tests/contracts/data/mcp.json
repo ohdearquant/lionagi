@@ -2272,7 +2272,7 @@
           "id": "@fixture/schedule-id",
           "reason": {
             "type": "string",
-            "description": "Optional explanation recorded when an enabled schedule is disabled. Refused if already disabled; no reason or history entry is added.",
+            "description": "Required: why the schedule is being disabled, recorded with the change (at most 500 characters). Refused if the schedule is already disabled; no history entry is added then.",
             "x-flag": "--reason"
           }
         },

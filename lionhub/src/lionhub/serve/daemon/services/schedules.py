@@ -13,7 +13,7 @@ import time
 from datetime import datetime
 from functools import partial as _partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -54,7 +54,7 @@ from lionhub.orchestration.schedule.validation import (
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services import run_view
 from lionhub.state.db import StateDB, read_only_open_supported, state_db_known_absent
-from lionhub.state.lifecycle import ReasonRecord
+from lionhub.state.lifecycle import ReasonRecord, ScheduleAuditContext
 from lionhub.state.reasons import ScheduleDefinitionReasons, ScheduleReasons
 
 _log = logging.getLogger("lionagi.studio.services.schedules")
@@ -64,10 +64,68 @@ class NameConflictError(Exception):
     """Raised when a schedule name already exists."""
 
 
-class DisableScheduleRequest(BaseModel):
-    """The reason an operator gives for stopping a schedule from firing, if any."""
+class _ScheduleChangeClaims(BaseModel):
+    """What a client says about who is enabling or disabling a schedule.
+
+    Nothing here is authenticated: access to the route does not prove any of it, so
+    a supplied actor or cwd is recorded on the history row as client-reported. A
+    request that names neither records that nothing was supplied. ``origin`` is the
+    client's entry point, ``cli`` or ``mcp``; without it the change is recorded as
+    arriving over ``http``.
+    """
 
     model_config = ConfigDict(extra="forbid")
+
+    origin: Literal["cli", "mcp"] | None = None
+    actor: str | None = Field(default=None, max_length=256)
+    cwd: str | None = Field(default=None, max_length=4096)
+
+    @field_validator("actor", "cwd", mode="before")
+    @classmethod
+    def _claim_must_not_be_blank(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("cwd")
+    @classmethod
+    def _cwd_must_be_absolute(cls, value: str | None) -> str | None:
+        if value is not None and not Path(value).is_absolute():
+            raise ValueError("cwd must be an absolute path")
+        return value
+
+    def audit_context(self) -> ScheduleAuditContext:
+        """The provenance a change made through this request records."""
+        origin = self.origin or "http"
+        claimed = self.actor is not None or self.cwd is not None
+        return ScheduleAuditContext(
+            actor=self.actor,
+            submitting_cwd=self.cwd,
+            origin=origin,
+            source=origin,
+            assurance="client_reported" if claimed else "unavailable",
+            actor_status="available" if self.actor is not None else "unavailable",
+            cwd_status="available" if self.cwd is not None else "unavailable",
+            failure_category=(
+                None if self.actor is not None and self.cwd is not None else "not_provided"
+            ),
+        )
+
+
+class EnableScheduleRequest(_ScheduleChangeClaims):
+    """Who a client says is enabling a schedule; every field is optional."""
+
+
+class DisableScheduleRequest(_ScheduleChangeClaims):
+    """The reason an operator gives for stopping a schedule from firing, if any, and who a
+    client says is stopping it.
+
+    The route still accepts a disable without a reason, so older clients keep working, and
+    records the reason as absent. ``li schedule disable`` refuses to send one without it.
+    """
 
     reason: str | None = Field(default=None, max_length=500)
 
@@ -1497,7 +1555,10 @@ async def delete_schedule(schedule_id: str) -> bool:
         return await db.delete_schedule(schedule_id)
 
 
-async def enable_schedule(schedule_id: str) -> bool:
+async def enable_schedule(
+    schedule_id: str, *, audit_context: ScheduleAuditContext | None = None
+) -> bool:
+    """Enable a schedule, recording *audit_context* on the disabled-to-enabled edge."""
     async with StateDB() as db:
         schedule = await db.get_schedule(schedule_id)
         if not schedule:
@@ -1518,7 +1579,7 @@ async def enable_schedule(schedule_id: str) -> bool:
                     f"{max_runs} limit ({used} terminal run(s) recorded). "
                     "Increase or clear max_runs before re-enabling."
                 )
-        await db.update_schedule(schedule_id, enabled=1)
+        await db.update_schedule(schedule_id, enabled=1, audit_context=audit_context)
 
     # A long-disabled schedule's next_fire_at may be stale; recompute now so
     # re-enabling only fires immediately if the *current* interpretation says so.
@@ -1528,8 +1589,14 @@ async def enable_schedule(schedule_id: str) -> bool:
     return True
 
 
-async def disable_schedule(schedule_id: str, *, reason: str | None = None) -> bool:
-    """Disable a schedule, recording a supplied reason on the enabled-to-disabled edge.
+async def disable_schedule(
+    schedule_id: str,
+    *,
+    reason: str | None = None,
+    audit_context: ScheduleAuditContext | None = None,
+) -> bool:
+    """Disable a schedule, recording a supplied reason and *audit_context* on the
+    enabled-to-disabled edge.
 
     A reason on an already-disabled schedule is refused without changing history.
     Without a reason, repeated disable remains an idempotent success.
@@ -1542,7 +1609,7 @@ async def disable_schedule(schedule_id: str, *, reason: str | None = None) -> bo
             raise ValueError("reason must be at most 500 characters")
     async with StateDB() as db:
         if reason is None:
-            return await db.update_schedule(schedule_id, enabled=0)
+            return await db.update_schedule(schedule_id, enabled=0, audit_context=audit_context)
         # Check under the same lock/transaction as the existing lifecycle writer:
         # a concurrent disable must not turn this explanation into a silent no-op.
         fields = {"enabled": 0}
@@ -1567,9 +1634,7 @@ async def disable_schedule(schedule_id: str, *, reason: str | None = None) -> bo
                     code=ScheduleDefinitionReasons.DISABLED_MANUAL,
                     summary=reason,
                 ),
-                # The request carries a reason and nothing about who sent it, so this
-                # edge records the same unobserved provenance as a disable without one.
-                audit_context=None,
+                audit_context=audit_context,
             )
 
 
@@ -1821,9 +1886,13 @@ async def delete_schedule_route(schedule_id: str) -> dict[str, Any]:
 
 
 @_post("/schedules/{schedule_id}/enable", name="enable_schedule")
-async def enable_schedule_route(schedule_id: str) -> dict[str, Any]:
+async def enable_schedule_route(
+    schedule_id: str,
+    body: EnableScheduleRequest | None = None,
+) -> dict[str, Any]:
+    claims = body or EnableScheduleRequest()
     try:
-        ok = await enable_schedule(schedule_id)
+        ok = await enable_schedule(schedule_id, audit_context=claims.audit_context())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not ok:
@@ -1836,8 +1905,11 @@ async def disable_schedule_route(
     schedule_id: str,
     body: DisableScheduleRequest | None = None,
 ) -> dict[str, Any]:
+    claims = body or DisableScheduleRequest()
     try:
-        ok = await disable_schedule(schedule_id, reason=body.reason if body else None)
+        ok = await disable_schedule(
+            schedule_id, reason=claims.reason, audit_context=claims.audit_context()
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not ok:

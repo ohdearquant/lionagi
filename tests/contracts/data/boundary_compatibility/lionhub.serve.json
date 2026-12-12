@@ -918,6 +918,7 @@
     "lionhub/src/lionhub/serve/daemon/services/schedules.py": [
       "CreateScheduleRequest",
       "DisableScheduleRequest",
+      "EnableScheduleRequest",
       "NameConflictError",
       "UpdateScheduleRequest",
       "compute_schedule_health",
