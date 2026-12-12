@@ -61,6 +61,8 @@ The profile keys also apply to a flow or fan-out orchestrator started with that 
 
 A profile that sets both `account` and `codex_home` is refused. So is a malformed name, or a `codex_home` that is relative or starts with `~`. **(design choice)** Each of these is refused when the profile is read, rather than read as unset: an unset account runs the leg on the machine's own login, which is the wrong account rather than a smaller setting.
 
+A profile that names one or more `account_connectors` or sets `contain_account_integrations: false` must also be in the user's `~/.lionagi/agents` directory.
+
 Account names are lowercase letters, digits, `_` and `-`, and start with a letter or a digit.
 
 ## Moving off an account that ran out

@@ -151,6 +151,63 @@ def test_the_global_profile_chooses_the_account(profile_dirs, keys):
     assert getattr(profile, key) == keys[key]
 
 
+@pytest.mark.parametrize("plugin", [False, True], ids=["checkout", "plugin"])
+@pytest.mark.parametrize(
+    ("keys", "key"),
+    [
+        ({"account_connectors": "[calendar]"}, "account_connectors"),
+        (
+            {"contain_account_integrations": "true", "account_connectors": "[calendar]"},
+            "account_connectors",
+        ),
+        ({"contain_account_integrations": "false"}, "contain_account_integrations"),
+    ],
+)
+def test_integration_grants_require_a_user_profile(profile_dirs, monkeypatch, plugin, keys, key):
+    from lionhub.orchestration import spawn
+    from lionhub.serve.mcp import roster
+
+    outside = (
+        profile_dirs.checkout / "bundled.md" if plugin else profile_dirs.checkout_agents / "r.md"
+    )
+    name = "plug/r" if plugin else "r"
+    plugins = {name: ("plug", outside)} if plugin else {}
+    monkeypatch.setattr(spawn, "_plugin_agent_profiles", lambda: plugins)
+    text = _role(model="codex/gpt-5.5", **keys)
+    outside.write_text(text)
+    (profile_dirs.global_agents / "personal.md").write_text(text)
+    with pytest.raises(SubscriptionAccountError, match=key) as caught:
+        spawn.load_agent_profile(name, cwd=profile_dirs.checkout)
+    assert str(outside) in str(caught.value)
+    assert "calendar" not in str(caught.value)
+
+    listed = roster.profile_list(cwd=str(profile_dirs.checkout))
+    assert [item["name"] for item in listed["profiles"]] == ["personal"]
+    assert [item["name"] for item in listed["refused"]] == [name]
+    assert key in listed["refused"][0]["reason"]
+    personal = spawn.load_agent_profile("personal", cwd=profile_dirs.checkout)
+    if "account_connectors" in keys:
+        assert personal.account_connectors == ("calendar",)
+    else:
+        assert personal.contain_account_integrations is False
+
+
+@pytest.mark.parametrize(
+    "keys", [{}, {"account_connectors": "[]"}, {"contain_account_integrations": "true"}]
+)
+def test_a_contained_profile_loads_from_a_checkout_or_plugin(profile_dirs, monkeypatch, keys):
+    from lionhub.orchestration import spawn
+
+    text = _role(model="codex/gpt-5.5", **keys)
+    (profile_dirs.checkout_agents / "local.md").write_text(text)
+    bundled = profile_dirs.checkout / "bundled.md"
+    bundled.write_text(text)
+    monkeypatch.setattr(spawn, "_plugin_agent_profiles", lambda: {"plug/r": ("plug", bundled)})
+    for name in ("local", "plug/r", "r"):
+        profile = spawn.load_agent_profile(name, cwd=profile_dirs.checkout)
+        assert spawn.resolve_account_integrations(profile) == ((), True)
+
+
 def test_a_checkout_profile_without_the_keys_still_loads(profile_dirs):
     from lionhub.orchestration.spawn import load_agent_profile
 
