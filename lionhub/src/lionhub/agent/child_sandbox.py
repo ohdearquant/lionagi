@@ -91,8 +91,10 @@ CHILD_SANDBOX_SETTINGS_FIX = (
     "launch, so correct the value or file named above."
 )
 
-#: Generic credential locations and local stores a child may not read. Entries are ``~/`` or absolute paths;
-#: a file entry names one file and a directory entry names the whole directory.
+#: Generic credential locations and local stores a child may not read. Entries are ``~/`` or
+#: absolute paths; a file entry names one file and a directory entry names the whole directory.
+#: How a ``light`` worker is confined, this list included, is described under "Agent caps and
+#: workload" in docs/cli-reference.md.
 DEFAULT_DENY_READ: tuple[str, ...] = (
     "~/.ssh",
     "~/.gnupg",
@@ -136,7 +138,9 @@ DEFAULT_DENY_READ: tuple[str, ...] = (
     "~/.bash_history",
     "~/.python_history",
     # khive's default home: its stores, server socket and configuration. A child reaches khive
-    # through the server it is handed, which runs outside the sandbox.
+    # through the server it is handed, which runs outside the sandbox. The path is fixed: lionagi
+    # does not look up a khive home moved elsewhere, so such a home is added with the
+    # ``child_sandbox`` key's ``deny_read`` list.
     "~/.khive",
 )
 
