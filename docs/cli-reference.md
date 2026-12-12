@@ -1058,9 +1058,14 @@ the harness's user settings, one command per event, for example in Claude Code:
 - An imported entry not approved with `li hooks trust`, or whose program changed since, does not
   run, whatever its `on_failure`: on `PreToolUse` and `UserPromptSubmit` it is a refusal naming
   the command, on other events it is skipped and named.
-- The first refusal ends the chain: exit 2 with its stderr, `decision: block`,
-  `permissionDecision: deny`, or `continue: false`. Otherwise on `PreToolUse` an ask outranks an
-  allow, and an allow carries the last `updatedInput`. Context is joined up to 256 KiB.
+- Exit 2, `decision: block`, `permissionDecision: deny` or `continue: false` stops the chain of
+  entries. Otherwise on `PreToolUse` an ask outranks an allow, and an allow carries the last
+  `updatedInput`. Context is joined up to 256 KiB.
+- `li` relays the answer. The harness decides whether the tool runs. In a `PreToolUse` check
+  with **Codex CLI 0.177.1**, only `permissionDecision: deny` stopped the command among the
+  replies tested. With `permissionDecision: ask` or `continue: false` the original command ran.
+  With `permissionDecision: allow` and `updatedInput` the replacement ran instead. These results
+  apply only to **Codex CLI 0.177.1**.
 - `--deadline` (default 50 seconds) bounds the whole dispatch and stays below the harness's own
   timeout for the command. An entry the deadline stops is a failure under its own `on_failure`.
 - On `PreToolUse` the command exits only 0 or 2; the `|| exit 2` above covers a `li` that cannot
@@ -1274,6 +1279,14 @@ result was interrupted or it was stopped for running past its deadline, or
 is spotted while scanning runs, not only when one is looked up. The full `job.status.notify_delivery`
 object is null only for a non-terminal run.
 
+When a running notifier times out, `job.status.notify_delivery.process_cleanup`
+and the separate `job.list` field `process_cleanup` report the same observation.
+`confirmed_empty` means the process group identified at launch was observed
+empty after termination and before the cleanup deadline. `unconfirmed` means
+that could not be established. An absent field means no observation was made.
+The notice may have been delivered in either case. Its delivery state stays
+`unknown` and cleanup never triggers a resend.
+
 ### Where a terminal callback comes from
 
 `li doctor --notify-settings` names the settings files that supply
@@ -1328,14 +1341,34 @@ set `yolo` or `bypass`, or when it resumes or continues a branch, which reloads
 the provider settings that branch kept. Every `flow.submit`, `fanout.submit` and
 `play.submit` run is write-capable too, because it casts its workers onto
 profiles while it runs. By default a write-capable run gets no separate khive
-actor, and a submission without `cwd` is accepted as before. A deployment that
-wants each
-writable run to have its own identity sets `LIONAGI_MCP_CHILD_ACTOR_SUFFIX` to a
-non-empty suffix. Then a write-capable run submitted with a `cwd` gets the actor
-`<submitting actor><suffix>`
-(for example, with a suffix of `:child`, `<submitting actor>:child`), minted into
-`<cwd>/.khive/config.toml` before the run starts, so a writable run does not
-sign as the submitting identity. The mint copies the submitting directory's
+actor, and a submission without `cwd` is accepted as before.
+
+To give writable runs an identity distinct from the submitter, set
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX` on the `li mcp` server. With a nonempty suffix
+and a `cwd`, the run gets `<submitting actor><suffix>`. Two runs with the same
+submitter and suffix get **the same actor**, even in different directories.
+The suffix is a server setting. It has no run ID substitution.
+
+For a distinct actor per run, have the launcher reserve the **complete actor
+name** for just that run before submission. Different submitters and suffixes
+can produce the same name. For example, `a` with `:b:c` and `a:b` with `:c`
+both give `a:b:c`. Check and reserve the name in one operation shared by all
+submitters, excluding existing actors and names reserved for other runs.
+Keep each name unique across runs. If the launcher cannot guarantee this,
+stop before submitting. `li mcp` does no such reservation.
+
+After reserving the names, start a separate server process for each submission
+with its assigned suffix and give each run its own working directory. For
+example, start the first process with
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-001 li mcp` and the second with
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-002 li mcp`. Submit one writable run to
+each. Keep the same MCP server list. Check `child_actor` in each `job.status`
+for the expected name. This checks the configured identity only. The submitter
+must be named, the suffix must contain no whitespace or control characters,
+and the submitting actor must not already end in that suffix.
+
+Before launch the server writes the derived identity to `<cwd>/.khive/config.toml`.
+The mint copies the submitting directory's
 config and rewrites only its `[actor]` table; it refuses when the run has no
 own directory, when the submitting directory has no actor config, or when the
 run directory already holds a config other than exactly the one it would mint;

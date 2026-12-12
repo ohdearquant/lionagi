@@ -1721,7 +1721,7 @@ def _parse_global_profile(
 
 
 def _refuse_profile_account(name: str, path: Path, profile: AgentProfile) -> None:
-    """Refuse ``account`` and ``codex_home`` from a profile outside ``~/.lionagi/agents``.
+    """Reserve account selection and integration grants for profiles in ``~/.lionagi/agents``.
 
     A profile found in a project's ``.lionagi/agents`` comes with the checkout, and a plugin's
     comes with the plugin; either choosing the sign-in a leg is handed would let that checkout
@@ -1731,8 +1731,13 @@ def _refuse_profile_account(name: str, path: Path, profile: AgentProfile) -> Non
     """
     from lionhub.agent.subscription_accounts import SubscriptionAccountError
 
-    for key in ("account", "codex_home"):
-        if getattr(profile, key) is not None:
+    for key, restricted in (
+        ("account", profile.account is not None),
+        ("codex_home", profile.codex_home is not None),
+        ("account_connectors", bool(profile.account_connectors)),
+        ("contain_account_integrations: false", profile.contain_account_integrations is False),
+    ):
+        if restricted:
             raise SubscriptionAccountError(
                 f"agent profile {name!r} at {path} sets {key}; {key} is honoured only in a "
                 f"profile under {_user_agents_dir()}. Move it to a profile "

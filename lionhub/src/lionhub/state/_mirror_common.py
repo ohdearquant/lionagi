@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Shared write-side helpers for the transcript mirrors (Claude Code, Codex).
+"""Shared helpers for the transcript mirrors (Claude Code, Codex).
 
 Both mirrors tail an external tool's transcript into StateDB, so status
 reconciliation and lineage linking are identical once the session id is known.
@@ -268,6 +268,48 @@ def resolve_mirrored_content(
         return _preview("content_mismatch")
 
     return ResolvedContent(content=reconstructed, status="resolved")
+
+
+async def _count_mirrored_sessions(*, page_size: int = 256) -> int:
+    """Count intact mirror identities without loading messages or transcript files."""
+    from sqlalchemy import case, func, select
+
+    from . import claude_mirror, codex_mirror
+    from ._dispatch_reads import _configured_snapshot
+    from .schema_meta import branches, sessions
+
+    async with _configured_snapshot() as conn:
+        if conn is None:
+            return 0
+        s, b = sessions.c, branches.c
+        marker = s.node_metadata["process_identity_mode"].as_string()
+        if conn.dialect.name == "sqlite":
+            # Legacy SQLite rows can contain invalid JSON.
+            marker = case((func.json_valid(s.node_metadata), marker))
+        query = (
+            select(s.id, s.cc_session_id, s.source_kind, s.progression_id, b.id, b.progression_id)
+            .select_from(sessions.join(branches, b.session_id == s.id))
+            .where(
+                s.cc_session_id.is_not(None),
+                s.source_kind.in_(("live", codex_mirror.SOURCE_KIND)),
+                marker == "external",
+            )
+        )
+        count = 0
+        # The deterministic branch ID is unique, even on a session with other branches.
+        async with conn.stream(query) as rows:
+            async for page in rows.partitions(page_size):
+                for sid, uid, source, sprog, bid, bprog in page:
+                    mirror = codex_mirror if source == codex_mirror.SOURCE_KIND else claude_mirror
+                    if (
+                        uid
+                        and sid == mirror.session_db_id(uid)
+                        and sprog == mirror._det(uid, "sprog")
+                        and bid == mirror._det(uid, "branch")
+                        and bprog == mirror._det(uid, "bprog")
+                    ):
+                        count += 1
+        return count
 
 
 async def reconcile_status(

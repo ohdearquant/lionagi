@@ -1,6 +1,7 @@
 # ADR-0142: Child-agent credential isolation from the OS keychain and credential helpers
 
 - **Status**: Proposed
+- **Amendment 1 (2026-12-12)** Proposed
 - **Kind**: Aspirational
 - **Implementation-status**: not-started. File containment for Claude Code children (the
   `child_sandbox` settings key) is delivered separately, by #4311, and is the starting point this
@@ -14,6 +15,189 @@
   process). The two meet in the child's environment: D2 keeps the account keys and dotenv values
   ADR-0126 holds in the launching process out of every child, and with that stated ADR-0126 itself
   is unchanged
+
+## Amendment 1 (2026-12-12) — Which launches may claim credential isolation
+
+**Proposed.** This specifies the environment checks in D2, D3 and D5. The parent decision
+remains proposed. No launch qualifies today.
+
+### A1. What the user requests
+
+Ordinary launches keep their existing login, environment, settings and file containment
+rules. A request for credential isolation adds a separate requirement. Check it before
+starting the provider, a turn, a hook, a tool or an MCP server. Use the exact provider,
+executable version and platform, including the distinction between Linux and WSL2. Check the
+version at the resolved executable path as specified under Consequences. An unreadable
+version, a missing backend or a combination without passing evidence refuses the request.
+Name the combination and missing qualification without reporting settings or values.
+Retry, fallback, resume and a remote host each make this decision where execution would
+occur. None can silently drop the requirement or switch to a different login.
+
+Observing a process at startup tells us what the launcher passed. The provider
+can read settings later, build a shell snapshot or start a tool with a different environment.
+Check the environment actually visible to each child after those steps. A clean launch
+environment, a private home or a successful login alone proves no isolation.
+
+### A2. Qualification matrix
+
+Each cell is the decision on a **requested** launch. Each row covers every version of the
+named provider unless a version is singled out. There is no minimum-version shortcut.
+The D4 observation used a partial profile and did not cover instruction loads, all tool
+paths or the full D2 policy.
+
+| Provider and version | macOS | Linux | WSL2 | Native Windows |
+|---|---|---|---|---|
+| Claude Code 2.1.323, including the D4 observation | Refused | Refused | Refused | Refused |
+| Claude Code, all other versions | Refused | Refused | Refused | Refused |
+| Codex CLI | Refused | Refused | Refused | Refused |
+| Gemini CLI | Refused | Refused | Refused | Refused |
+| Antigravity CLI | Refused | Refused | Refused | Refused |
+| Pi | Refused | Refused | Refused | Refused |
+| Unlisted provider or version | Refused | Refused | Refused | Refused |
+
+Unlisted platforms are refused. Direct, account-selected, interactive and resumed launches
+need evidence for their own routes. An API tool, local server or helper has no independent
+grant from its caller's row. A route missing from the evidence must be disabled and shown
+to be off, or the launch is refused. A configuration that requires an environment-carried
+provider login cannot qualify under D1.
+
+### A3. Construct and measure each environment
+
+Use a synthetic fixture with a controlled search path, home and temporary directory.
+For the POSIX compatibility check start with `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`,
+`LC_ALL`, `LC_CTYPE`, `TERM` and `TMPDIR`. Record which names the provider requires.
+Test additional temporary, proxy and trust-root settings individually under D2, and
+exercise the shell and update controls of D4 where applicable. These are test inputs.
+A qualifying row must state its own exact list and the origin of each generated value.
+Never copy an arbitrary provider prefix or the whole launcher environment.
+
+Seed a distinct inert marker per source. Include the shared third-party catalog from
+ADR-0041 Amendment 17, case variants, a similarly named ordinary variable, an arbitrary
+name, a declared account credential, a dotenv value and a provider login variable.
+Test each positive control separately. Check one explicit noncredential addition, an
+absent name and a conflicting setting. D2 exclusions always win, even through an alias.
+Keep the state-store and Studio settings of trusted workers out of external descendants.
+A coding-command or server grant in ordinary mode cannot relax D2 or D3.
+
+| Boundary | Evidence required in addition to the existing acceptance rows |
+|---|---|
+| Provider entry and login | Capture the selected test identity and names present. Verify the same supported identity through renewal and resume. Check account selection separately from machine login. |
+| User, project and local settings | Give each source its own marker. Verify the fixture loads in the control. Check what reaches a tool, hook and shell snapshot after settings load. |
+| Shell, background work and descendants | Observe an actual command on each enabled path and verify the expected harmless settings still work. Check again in the descendant. |
+| Provider tools and extensions | Observe every enabled in-process and external path after initialization. Prove excluded paths never ran. Retain the instruction-file checks in row 13. |
+| Stdio server | Observe the server process after its configuration is applied, including reconnect. Verify a server-specific addition is absent from a sibling, tool and hook. Enforce D3's URL refusal. |
+| Trusted run worker | Verify attribution and state selection in the worker. Repeat the provider and tool checks for every external launch it starts. |
+
+### A4. Evidence needed to change a refusal
+
+Use only test fixtures and accounts under the acceptance controls below. Each negative
+observation needs a working outside control in the same run. A simulated provider can
+check the launcher's map, but cannot qualify the provider. A missing control, unobserved
+path, unsupported test or ambiguous result leaves the cell refused.
+
+Record the build, provider version, platform, launch route, login method, enabled tools,
+backend, case identifiers and result for each boundary. Keep expected and observed counts,
+fixture indices and whether a process started. Never save values, environment dumps,
+credential identifiers or user paths. Preserve a reference to the test evidence with the
+decision. To permit one combination, add an exact row covering that configuration after
+all applicable acceptance rows 1–15 and A3 pass. Verify refusal for adjacent unqualified
+versions and for the same version with an unsupported backend or route. Recheck after a
+change to the provider, launcher or policy that affects the evidence. Ordinary launches
+must still pass the existing login, tool, callback and configuration checks.
+
+### A5. Environment names to test for each launch
+
+These are inputs to A3. Every A2 cell stays refused. Ordinary launches keep
+their current rules. Use a disposable identity and local test endpoints. Capture
+the names at each process boundary, including after the provider has loaded
+its settings. Keep only A4's evidence. A name seen at one boundary has no
+permission to cross the next one.
+
+Use two starting environments on POSIX.
+
+- The **provider** starts with A3's nine names. Set `PATH` to the fixture's
+  executables, `HOME` and `TMPDIR` to separate private directories, `USER` and
+  `LOGNAME` to the fixture identity and `LANG`, `LC_ALL`, `LC_CTYPE` and
+  `TERM` to the test locale and terminal. Try `TMP` and `TEMP` separately,
+  pointing to the same private scratch directory.
+- A **command** starts with `PATH`, `LANG`, `HOME` and `TMPDIR` alone, set for
+  that command. Omit each name in turn in both starting environments. Record
+  which omissions broke the control. A new platform needs its own evidence.
+
+For a provider that needs a network setting, test `HTTP_PROXY`, `HTTPS_PROXY`,
+`ALL_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`,
+`SSL_CERT_FILE` and `SSL_CERT_DIR` separately. Use a fixture proxy and trust
+roots. Reject ambiguous aliases and a proxy address with credentials. Verify
+D2's network restrictions with and without each addition. A provider's
+network setting is never a default for its commands.
+
+#### Provider entry, discovery and login
+
+Each provider starts with the provider environment. Test a newly generated
+`LIONAGI_AGENT_DEPTH` where the launcher sets depth. Never accept depth or
+`LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN` from a profile. The admission inputs
+`LIONAGI_SUBAGENT_ACCOUNT` and `LIONAGI_SUBAGENT_ACCOUNT_CAP` stay upstream.
+
+The group launcher uses a fresh private marker for each trusted worker group.
+It contributes to [process identity checks](../internals/ln-primitives.md)
+during cleanup. Possession alone grants no authority. Keep the marker within
+that trusted group. Never expose it to an untrusted provider, command,
+server or descendant, even on a grouped launch. If a route requires that
+exposure for cleanup, refuse it under A2. Keep the cleanup checks intact.
+
+| Route | Additional fixture names and required distinctions |
+|---|---|
+| Claude Code | Apply D4's `SHELL` and `ZDOTDIR` and the `DISABLE_AUTOUPDATER` switch under Consequences. Verify the actual snapshot uses the fixed shell and empty startup directory. Refuse profile replacements under D4 and check that `BASH_ENV` and `ENV` stay absent. |
+| Claude Code login and backend | Use `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` only as exclusion controls. Test `ANTHROPIC_BASE_URL` against a fixture endpoint. Check `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX` separately. Never infer qualification for one backend from another. |
+| Codex CLI and model listing | Test `CODEX_HOME` only for the selected fixture home. Compare the default, a named account and a direct home. Check listing separately from execution. Exclude `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`, `OPENAI_API_KEY` and the actual names selected by provider `env_key` settings. No blanket `CODEX_` inheritance. |
+| Gemini CLI and Antigravity CLI | Test each executable separately without additional names. Use `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `GOOGLE_APPLICATION_CREDENTIALS` as exclusion controls. |
+| Pi | Test each selected backend separately. Use the exact name returned by `auth_env_name()` for that backend as an exclusion control, including a name derived for an unlisted backend. |
+| Interactive entry, replacement and resume | Repeat the matching provider row. Check the chosen identity, terminal and home at every entry. A prior turn or a noninteractive result cannot qualify this path. |
+
+For cloud backend controls include `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK` and `GOOGLE_APPLICATION_CREDENTIALS`.
+Use inert markers. A login that needs any environment-carried credential
+refuses under D1 even when the tool's copy of the environment is empty.
+
+#### Commands and services
+
+Start each external command with the command environment unless D2 specifies
+the server environment. Seed a parent marker and check for the absence of
+both inherited and newly generated group markers inside each untrusted
+child and its descendants. Include grouped and ungrouped launches. For
+a refused route, verify that no child starts. As a positive control, check
+that two trusted worker groups receive distinct fresh markers and neither
+receives the parent's value. Record no marker values.
+
+| Route | Additional fixture names and checks |
+|---|---|
+| Coding tool, shell, background command or descendant | Start with no additions. Verify one explicit noncredential profile entry and check an unrelated tool without it. Repeat after any shell startup or snapshot. |
+| Stdio MCP server | Start with D2's provider environment and one server's own entries under D2 and D3. Check `LOG_LEVEL`, `PYTHONWARNINGS`, `FASTMCP_QUIET` and `MCP_QUIET` where the pool sets them. Repeat on reconnect, a sibling server and the separate Studio connection check. No provider-added or URL server qualifies. |
+| Written flow command | Generate `FLOW_INPUT_FILE` and `FLOW_OUTPUT_DIR` for the command. Check one approved noncredential entry and a refused reserved override. |
+| Scheduled external command | Generate `LIONAGI_INVOCATION_ID`. Check another scheduled command receives no grant from the first. |
+| External hook | Test `LIONAGI_HOOK_HARNESS`, `LIONAGI_HOOK_WINDOW`, `LIONAGI_HOOK_FIRST_IN_WINDOW` and `LIONAGI_HOOKS_DISPATCHING` only on the routes that generate them. Check a disabled hook never starts. |
+| Terminal notification | Test `LIONAGI_NOTIFY_SENDER`, `LIONAGI_NOTIFY_PAYLOAD` and `LIONAGI_NOTIFY_INVOCATION_ID` only where the callback supplies them. Use a synthetic event. Verify a missing callback starts nothing. |
+| Provider helper or credential lookup | No implicit provider or account additions. Disable an unmeasured route. Test a trusted lookup independently and verify that neither its login nor its output reaches a tool. |
+| Remote launch | Check the remote repository helper as a command and the remote provider under its own row. Check `SHELL`, `LIONAGI_HOME` and `LIONAGI_LOGINS_DIR` separately on the host. Repeat the login exclusions there. |
+
+#### Trusted workers
+
+A worker running the CLI itself can need `LIONAGI_STATE_DB_URL` and
+`LIONAGI_STATE_AUTO_MIGRATE` to select the intended store. Use a disposable
+store. Check `LIONAGI_SESSION_ID` for background orchestration,
+`LIONAGI_INVOCATION_ID` for scheduled work and `LIONAGI_MCP_MACHINE_CHILD`
+for a machine call. For detached jobs check `LIONAGI_HOME`, `LIONAGI_RUN_ID`,
+`LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_MCP_CAUSE_FILE` and `LIONAGI_DIR_TRUST_GATE`
+on their owning routes. When a child identity is issued, verify the generated
+`LIONAGI_MCP_CHILD_ACTOR`, `LIONAGI_MCP_CHILD_ACTOR_CONFIG` and
+`LIONAGI_MCP_CHILD_ACTOR_CONFIG_SHA256` together. Check all three are absent
+when no identity is issued.
+
+Exercise a resumed worker separately. Check every external boundary again
+from each worker. Store selection, migration policy, private job configuration,
+`LIONAGI_STUDIO_AUTH_TOKEN` and all `LIONAGI_REMOTE_` credentials must stay
+out of external descendants. A worker retaining its own state access confers
+no access on a command it starts.
 
 ## Context
 

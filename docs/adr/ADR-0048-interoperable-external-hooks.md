@@ -597,6 +597,20 @@ direction.
 - `--harness` selects the answer's shape where the two harnesses differ. The D1 conformance
   fixtures record each difference per event.
 
+**PreToolUse observations.** Ending the entry chain determines which answer `li` relays.
+The harness decides whether to run the tool. Each row records a command observed on the
+specified build. The control without a hook ran the original command.
+
+| Harness | Reply | Observed effect |
+| --- | --- | --- |
+| Codex CLI 0.177.1 | `permissionDecision: deny` | The command was blocked. |
+| Codex CLI 0.177.1 | `permissionDecision: ask` | The original command ran. |
+| Codex CLI 0.177.1 | `continue: false` | The original command ran. |
+| Codex CLI 0.177.1 | `permissionDecision: allow` with `updatedInput` | Only the replacement command ran. |
+
+The CLI process exited successfully in every case on Codex CLI 0.177.1. The command's
+effect distinguished the outcomes. Other versions require their own checks.
+
 ### P7. Once per context window
 
 - Windows are counted per session id. The first envelope seen for a session opens window 0, and
@@ -653,6 +667,105 @@ Refusal rules read from the settings (issue #5290) are added to this command sep
   stderr, for an allowed run and for a failing one.
 - The window flag is first, then not first, first again after a `compact` `SessionStart`, and first
   again after the entry failed. Two concurrent runs for one session claim once.
+
+### Proposed amendment to P3 and P6 — imported guards on PermissionRequest
+
+**Status: Proposed.** Apply this only to the harness direction. Keep the admission of the
+project layer ahead of all decisions. A project layer with no matching approval contributes
+nothing, including no refusal. A command in a layer that was admitted is a different case.
+
+On `PermissionRequest`, an imported command selected by the matcher whose D7 approval is
+missing or stale refuses the request. Apply the same rule if the dispatch deadline left the
+command unstarted. Never execute that command. Ignore its `on_failure` and the dispatcher's
+fail-open setting. Discard earlier allows and stop before any later entry.
+
+Return exit 0 and one JSON object with `hookSpecificOutput.hookEventName` set to
+`PermissionRequest` and `hookSpecificOutput.decision` set to an object with `behavior`
+equal to `deny` and a `message`. The message names the entry as P1 permits and tells the
+user to run `li hooks trust`. Never include the command's arguments, envelope or file
+contents. Both the
+[Claude Code](https://code.claude.com/docs/en/hooks#permissionrequest-decision-control)
+and [Codex](https://learn.chatgpt.com/docs/hooks#permissionrequest) references describe
+this decision form. Claude Code does not treat exit 2 as a decision on this event.
+
+Keep P3's existing answers on every other event. Leave the agent direction and the
+dispatcher's own P5 failures unchanged. This changes the previous skip and diagnostic for
+an unapproved imported guard on `PermissionRequest`. Document the change at release.
+
+**Acceptance.** For both harnesses, exercise missing approval, changed executable and a
+missed deadline under both failure policies and both fail-open settings. Check the exit,
+exact answer, absence of sensitive markers and lack of execution. Cover a global guard and
+an admitted project guard, an unmatched guard and an unapproved project layer, earlier
+allow and later allow. Keep an advisory event as a skip control. Verify a blocked request
+on each named CLI version before documenting that version's effect.
+
+### Proposed amendment to P4 and P6 — PermissionRequest answers
+
+**Status: Proposed.** The following rules apply only to `PermissionRequest` in the harness
+direction. Keep the current interpretation of `PreToolUse` and every other event. Read a
+permission decision only from `hookSpecificOutput.decision` on `PermissionRequest`.
+Build the reply with `hookEventName` equal to `PermissionRequest`. A missing decision is
+no opinion. A present decision must be an object with `behavior` equal to `allow` or `deny`.
+
+| Harness | Allowed fields beside `behavior` on allow | Allowed fields beside `behavior` on deny |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/hooks#permissionrequest-decision-control) | `updatedInput` object, `updatedPermissions` array of permission updates | `message` string, `interrupt` boolean |
+| [Codex](https://learn.chatgpt.com/docs/hooks#permissionrequest) | None | `message` string |
+
+The first deny ends the chain. Return its permitted fields only. Discard all earlier
+allows and their edits. An invalid optional deny field is left out and the deny stands.
+Do not echo an unrecognized field, the raw decision, or the offending value in a diagnostic.
+
+A malformed decision, a conflicting event name, a field on an allow outside its row or an
+invalid change on an allow ends the chain with a deny and a fixed diagnostic naming the
+entry under P1. Dropping a condition from an allow could grant the original request. In
+particular, never translate a Codex input rewrite into an unconditional grant. On Claude
+Code validate each permission update against the documented operation, destination and
+operation-specific fields before forwarding the array intact. An unrecognized update is
+invalid. The dispatcher does not apply these permission changes itself.
+
+Disallow the PreToolUse-only `permissionDecision` field as a source of permission on
+this event. A misplaced denial must never result in an allow. When that field is present,
+stop with a deny and explain the invalid event shape.
+
+If there is no denial and at least one allow, return allow. On Claude Code each valid
+`updatedInput` replaces the entire tool input seen by subsequent entries, including when
+the replacement is empty. Keep the last explicit replacement in the final answer even
+when a later allow omits it. Preserve `updatedPermissions` only from the final allowing
+entry. Never combine grants from separate entries. With no decision omit the decision
+field and leave approval to the harness.
+
+A refusal generated by the dispatcher for an entry on this event, including an invalid
+decision or an `on_failure: block` failure, uses the same JSON deny shape and exit 0.
+When an entry exits 2 or sends `decision: block` or `continue: false` on this event,
+stop and return a JSON deny as well, even if the entry also supplied an allow. Keep a
+valid deny message if present, otherwise use a fixed reason. This is an explicit
+exception to the general relay rule. P5 still governs the dispatcher's own failures.
+
+**Acceptance.** Check the reply object and effects on later entries for both harnesses.
+Cover allow then deny, an absent decision, two edits, an empty edit, omission after an
+edit, updates present on only the first allow, valid and invalid permission updates,
+invalid optional deny fields, extra keys, an unsupported allow field, mismatched event,
+malformed behavior, conflicting replies, exit 2 and a blocked failure. The original
+request must never receive a plain allow after a refused edit. Verify that a nested
+permission decision on a different event cannot stop that event's chain. Record the
+harness version separately for each live outcome.
+
+### Proposed clarification to P6 — additional context
+
+**Status: Proposed.** The join rule describes the single reply produced by `li`.
+Keep the P6 order, byte cap, plain text event set and truncation notice. Preserve
+`additionalContext` in the reply, including on events where the harness may ignore
+it. No entry may depend on context reaching the model as evidence of a refusal.
+
+The [Claude Code reference](https://code.claude.com/docs/en/hooks)
+describes context feedback on `Stop` and `SubagentStop` that can continue a conversation.
+It describes no context delivery for `Notification` and discards `SessionEnd` output.
+The [Codex reference](https://learn.chatgpt.com/docs/hooks) describes a continuation
+decision on `Stop` and advisory processing for `SessionEnd`. It offers no equivalent
+`Notification` delivery contract. These are reference boundaries. A dispatcher fixture
+for an event demonstrates only what `li` emits. Report actual delivery separately for
+each harness build and event.
 
 ## Context
 

@@ -8,13 +8,17 @@
   amendment notes marking what changed and why. The amendments settle questions
   the implementation surfaced: the outcome value, the fifth attribution source,
   and what a mutation does when it cannot be serialized.
-  2026-11-29 — Amendment 1 (Proposed): the process-cleanup fact recorded
+  2026-11-29 — Amendment 1 (accepted 2026-12-12) records process cleanup
   beside a delivery that timed out.
 - **Relations**: extends ADR-0095, ADR-0106
 
 ## Amendment 1 (2026-11-29): the cleanup outcome of a delivery that timed out
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-12)
+
+The observation applies only to a delivery that started and raised
+`subprocess.TimeoutExpired`. A launcher that timed out before reporting exec
+has no delivery cleanup observation.
 
 ### Context
 
