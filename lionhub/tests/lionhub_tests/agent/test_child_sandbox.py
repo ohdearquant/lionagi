@@ -416,26 +416,80 @@ def test_every_link_in_a_lionagi_home_configuration_chain_is_denied(tmp_path, mo
         assert f"Edit(/{path})" in rules
 
 
-def test_a_directory_link_in_a_lionagi_home_configuration_chain_is_followed_but_not_named(
-    tmp_path, monkeypatch
-):
+def _linked_hook_chain(tmp_path, repo):
+    """home/hooks/pre.sh -> repo/hooks/pre.sh, where repo/hooks -> repo/shared/hooks."""
     home = tmp_path / "lionagi-home"
-    repo = tmp_path / "repo"
     (repo / "shared" / "hooks").mkdir(parents=True)
     (repo / "shared" / "hooks" / "pre.sh").write_text("true\n", encoding="utf-8")
-    # home/hooks/pre.sh -> repo/hooks/pre.sh, where repo/hooks -> repo/shared/hooks
     (repo / "hooks").symlink_to(repo / "shared" / "hooks", target_is_directory=True)
     (home / "hooks").mkdir(parents=True)
     (home / "hooks" / "pre.sh").symlink_to(repo / "hooks" / "pre.sh")
-    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
-    rules = claude_settings_for(resolve_child_sandbox(None, {}))["permissions"]["deny"]
+    return home
+
+
+def test_a_directory_link_the_child_may_write_in_a_configuration_chain_is_denied_by_its_entry(
+    tmp_path, monkeypatch
+):
+    workspace = tmp_path / "work"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", _linked_hook_chain(tmp_path, workspace))
+    rules = claude_settings_for(resolve_child_sandbox(None, {}), workspace)["permissions"]["deny"]
+    real = workspace.resolve()
+    assert f"Edit(/{real / 'hooks'})" in rules
+    # The entry alone: the subtree form would add nothing and the rest stays writable.
+    assert f"Edit(/{real / 'hooks'}/**)" not in rules
+    assert f"Edit(/{real / 'shared' / 'hooks' / 'pre.sh'})" in rules
+    assert f"Edit(/{real})" not in rules
+
+
+def test_a_directory_link_in_a_writable_root_is_denied_by_its_entry(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", _linked_hook_chain(tmp_path, cache))
+    policy = ChildSandboxPolicy(True, (), (str(cache),))
+    rules = claude_settings_for(policy, tmp_path / "work")["permissions"]["deny"]
+    assert f"Edit(/{cache.resolve() / 'hooks'})" in rules
+
+
+def test_a_directory_link_the_child_may_not_write_is_not_denied(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", _linked_hook_chain(tmp_path, repo))
+    rules = claude_settings_for(resolve_child_sandbox(None, {}), tmp_path / "work")["permissions"][
+        "deny"
+    ]
     real = repo.resolve()
     assert f"Edit(/{real / 'shared' / 'hooks' / 'pre.sh'})" in rules
-    # Naming the directory link would deny its whole tree, so it is not named.
+    # Outside every writable root the sandbox already refuses to replace the link, and denying
+    # it would make its target read-only for nothing.
     for spelling in {repo, real}:
         for path in (spelling / "hooks", spelling / "hooks" / "pre.sh"):
             assert f"Edit(/{path})" not in rules
             assert f"Edit(/{path}/**)" not in rules
+
+
+def test_a_directory_link_leading_to_a_directory_holding_the_workspace_is_reported_not_denied(
+    tmp_path, monkeypatch
+):
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    (tmp_path / "maintained").mkdir()
+    (tmp_path / "maintained" / "pre.sh").write_text("true\n", encoding="utf-8")
+    # work/up -> tmp_path, which holds the working directory itself.
+    (workspace / "up").symlink_to(tmp_path, target_is_directory=True)
+    home = tmp_path / "lionagi-home"
+    (home / "hooks").mkdir(parents=True)
+    (home / "hooks" / "pre.sh").symlink_to(workspace / "up" / "maintained" / "pre.sh")
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    monkeypatch.setattr(child_sandbox, "_UNNAMED_DIRECTORY_LINKS", set())
+    warned: list[tuple] = []
+    monkeypatch.setattr(child_sandbox.logger, "warning", lambda *args, **_: warned.append(args))
+    link = workspace.resolve() / "up"
+    for _ in range(2):
+        rules = claude_settings_for(resolve_child_sandbox(None, {}), workspace)["permissions"][
+            "deny"
+        ]
+        # Denying it would make the working directory read-only.
+        assert f"Edit(/{link})" not in rules
+        assert f"Edit(/{(tmp_path / 'maintained' / 'pre.sh').resolve()})" in rules
+    assert len([args for args in warned if str(link) in args]) == 1
 
 
 def test_an_extends_entry_with_dot_dot_after_a_link_names_the_links_on_the_path_read(tmp_path):
