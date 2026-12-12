@@ -890,6 +890,9 @@ def _prepare_agent_models(
         policy = resolve_child_sandbox(sandbox_profile)
         for endpoint in claude_endpoints:
             endpoint.config.kwargs["child_sandbox"] = policy.to_dict()
+            # The policy names the profile, and saved data keeps that name: only this binding,
+            # which saved data does not keep, lets the name choose the profile's exemption.
+            endpoint.bind_sandbox_launch_profile(sandbox_profile)
     _hold_profile_deny_read(models, spec, sandbox_profile)
     _hold_profile_read_roots(models, spec, sandbox_profile)
     _hold_profile_read_only(models, sandbox_profile)

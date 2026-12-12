@@ -347,3 +347,96 @@ async def test_a_plain_li_agent_profile_leg_is_confined_under_its_profile_name(
     await agent_mod._run_agent("codex/model", "do the thing", agent_name="builder")
 
     assert [name for _, name in confined] == ["builder"]
+
+
+# --------------------------------------------------------------------------- the launch profile
+
+
+# Captured once, so a test that reads two launches never wraps the first spy in a second.
+_REAL_EFFECTIVE_POLICY = child_sandbox.effective_policy
+
+
+class _Resolved(Exception):
+    """Raised by the spy in ``_launch_policy`` once the launch's policy is known."""
+
+
+def _launch_policy(monkeypatch, endpoint, **call):
+    """The policy the endpoint's next launch runs under, read where the launch resolves it."""
+    seen = []
+
+    def spy(stored, *, launch_profile):
+        seen.append(_REAL_EFFECTIVE_POLICY(stored, launch_profile=launch_profile))
+        raise _Resolved
+
+    monkeypatch.setattr(child_sandbox, "effective_policy", spy)
+    payload, _ = endpoint.create_payload({"messages": [{"role": "user", "content": "hi"}]}, **call)
+    with pytest.raises(_Resolved):
+        payload["request"]._child_sandbox_settings()
+    return seen[0]
+
+
+async def _builder_branch():
+    return await create_agent(
+        AgentSpec.compose("implementer", model="claude_code/sonnet"),
+        load_settings=False,
+        sandbox_profile="builder",
+    )
+
+
+async def _rebuilt_builder_branch():
+    from lionagi import Branch
+
+    rebuilt = Branch.from_dict((await _builder_branch()).to_dict())
+    stored = rebuilt.chat_model.endpoint.config.kwargs["child_sandbox"]
+    # The saved policy still names the profile it was resolved for.
+    assert child_sandbox.policy_from_dict(stored).profile == "builder"
+    return rebuilt
+
+
+@pytest.mark.asyncio
+async def test_the_launch_create_agent_binds_gets_the_profiles_exemption(monkeypatch):
+    branch = await _builder_branch()
+    assert EXEMPT not in _launch_policy(monkeypatch, branch.chat_model.endpoint).deny_read
+
+
+@pytest.mark.asyncio
+async def test_a_branch_rebuilt_from_saved_data_launches_without_the_exemption(monkeypatch):
+    # Run without naming a profile: the name stored in the policy chooses nothing.
+    rebuilt = await _rebuilt_builder_branch()
+    assert EXEMPT in _launch_policy(monkeypatch, rebuilt.chat_model.endpoint).deny_read
+
+
+@pytest.mark.asyncio
+async def test_a_launch_profile_in_the_configuration_or_the_call_is_not_taken(monkeypatch):
+    rebuilt = await _rebuilt_builder_branch()
+    endpoint = rebuilt.chat_model.endpoint
+    endpoint.config.kwargs["sandbox_launch_profile"] = "builder"
+    assert EXEMPT in _launch_policy(monkeypatch, endpoint).deny_read
+    assert (
+        EXEMPT in _launch_policy(monkeypatch, endpoint, sandbox_launch_profile="builder").deny_read
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resumed_as", ["builder", None], ids=["same-profile", "no-profile"])
+async def test_a_resume_binds_the_profile_it_names(monkeypatch, resumed_as):
+    rebuilt = await _rebuilt_builder_branch()
+    child_sandbox.bind_resumed_profile([rebuilt.chat_model], resumed_as)
+    denied = _launch_policy(monkeypatch, rebuilt.chat_model.endpoint).deny_read
+    assert (EXEMPT in denied) is (resumed_as is None)
+
+
+@pytest.mark.asyncio
+async def test_a_copied_model_keeps_the_launch_profile_and_never_serializes_it(monkeypatch):
+    branch = await _builder_branch()
+    copied = branch.chat_model.copy()
+    assert EXEMPT not in _launch_policy(monkeypatch, copied.endpoint).deny_read
+    assert "sandbox_launch_profile" not in json.dumps(branch.chat_model.to_dict(), default=str)
+
+
+def test_an_orchestration_worker_binds_its_profile(monkeypatch):
+    from lionagi import iModel
+
+    worker = iModel(provider="claude_code", model="sonnet")
+    _confine_claude_worker(worker, "builder")
+    assert EXEMPT not in _launch_policy(monkeypatch, worker.endpoint).deny_read
