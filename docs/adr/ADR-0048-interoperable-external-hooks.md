@@ -737,53 +737,72 @@ request must never receive a plain allow after a refused edit. Verify that a nes
 permission decision on a different event cannot stop that event's chain. Record the
 harness version separately for each live outcome.
 
-### Proposed amendment to P3 — detect changes to files named by project commands
+### Proposed amendment to P3 — bind the project files named by hand-written commands
 
 **Status: Proposed.** This replaces the settings-only limitation in P3 for project entries
 without `source` that the harness reader can run. Leave global entries, D7 approvals and
 the agent direction unchanged.
 
-Use one checked read of the project settings file for the digest, the preview and the
-record. At approval, identify the project by the directory containing the discovered
-`.lionagi` directory. Resolve commands using the dispatch working directory and executable
-lookup rules. For each eligible entry identify the executable and each complete non-option
-argument that names a regular file relative to that working directory or by absolute path.
-Record those files inside the project. If a path inside the project resolves to an external
-target, show the link and its external destination, record that resolution separately and
-require new approval when it changes. Preserve external interpreter links such as those in
-a virtual environment. External file contents stay outside the project digest check.
+A project writer can change a file even after admission. A hand-written command may use
+a covered file only through the same private copy whose completed bytes matched approval.
+If the dispatcher cannot do this for every covered input, leave the entire project layer
+out before its first entry. Never fall back to a project path or a fresh executable lookup.
+
+Use one checked read of the project settings file for the digest, preview and record. At
+approval, identify the project by the directory containing the discovered `.lionagi` directory.
+Resolve commands using the dispatch working directory and executable lookup rules. For each
+eligible entry identify the executable and each complete non-option argument naming a regular
+file relative to that working directory or by absolute path. Cover each such project file,
+including those reached through a link. For a link in the project pointing outside it, show
+both the link and its destination. External file contents remain outside the project digest
+check. Use the approved resolved external path directly whenever lookup traverses the project.
+Require new approval if the resolution changes.
 
 Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
 item contains the command hash, argument position (zero for the executable), resolved
-project-relative file name and SHA-256 of the opened regular file. For external links
-record only the command hash, position and digest of the resolved path, in a separate list.
-Sort and deduplicate identical items. An empty checked list is explicit. Store no envelope,
-other arguments or file contents. Identify all covered files and the limits of the check in
-the prompt. Confirm against a fresh checked read. If the settings or covered files changed
-while the prompt was open, refuse the approval. Keep D7's trust-step refusal before any read.
+project-relative file name and SHA-256 of the opened regular file. For external destinations
+reached through the project, record the command hash, position and digest of the resolved path
+in a separate list. Sort and deduplicate identical items. An empty checked list is explicit.
+Store no envelope, other arguments or file contents. Keep D7's trust-step refusal before any read.
+
+Show the covered files, path substitutions, limits and cost of copying and hashing before
+confirmation. A script can see a different `__file__`, lookup of sibling files can change and
+a virtual environment can depend on its interpreter link. Only approve inputs that can be
+used at the substituted paths. Do not silently redirect a write target. If a required file
+is missing, ambiguous or depends on its original path, withhold approval. Confirm against a
+fresh checked read. Refuse if the settings, files or resolutions changed during the prompt.
 
 At dispatch, first check the settings path and digest as P3 requires. Only then parse those
-same bytes and recompute the complete list for the current working directory. Compare at
-admission before running any project entry. Leave the whole layer out on a file that is
-new, missing, moved, unreadable, changed, no longer regular or changed in its link
-resolution. Name the omission and the trust command once under P1. The layer's failure rules
-do not apply. Global entries continue. Never update the record automatically. A legacy
-settings-only approval still admits a layer with no eligible hand-written entries.
-Otherwise require a fresh `li hooks trust --project` and explain the upgrade once.
+same bytes and recompute the complete list for the current working directory. Before admitting
+any project entry, open the covered regular files under the ordinary checks and copy them into
+private storage outside the project as in D7. Hash each completed copy and compare the whole
+list to the approval. Keep each verified copy alive through its last use. Substitute its
+absolute path at the recorded argv position, including for a script passed to an interpreter.
+Use the resolved executable for external programs. Keep the working directory, remaining
+arguments and P4 order. Remove the copies on every exit, including partial preparation,
+a refusal, timeout or cancellation.
 
-This detects changes since approval at admission time. It does not prevent a concurrent
-replacement after the check. Keep the program's paths, working directory and arguments.
-Only D7's existing private executable copy binds actual execution to checked bytes. This
-proposal cannot identify code reached via a module name, inline shell, option value,
-dynamic import or another program. State these limits and the cost of hashing at approval.
+Leave the whole layer out on a new, missing, moved, unreadable, changed or non-regular file,
+a resolution change, or any failure to bind the inputs. Name the omission and trust command
+once under P1. The layer's failure rules do not apply. Global entries continue. Never update
+the record automatically. A legacy settings-only approval still admits a layer with no eligible
+hand-written entries. Otherwise require a fresh `li hooks trust --project` and explain the upgrade
+once.
+
+The private storage and trusted external tools must be outside the project writer's control.
+This check covers the named inputs above. It cannot identify code reached via a module name,
+inline shell, option value, dynamic import or another program.
 
 **Acceptance.** Keep settings bytes fixed while changing a program or a script passed to an
-interpreter. Cover a second working directory, two resolutions of the same name, additions,
-removals, links across the project root, a non-regular replacement, a change during the
-prompt, a settings edit, an old record, an empty checked list and mixed imported and
-hand-written commands. Verify one omission notice, no project execution or refusal, global
-delivery, successful reapproval and no argument or envelope leakage. Compare start times
-with and without covered files before enabling the new check.
+interpreter. Replace each original after verification and before use, including in-place and
+link changes. Only approved bytes may run. Make the last copy fail and prove that no project
+entry starts. Verify cleanup on all exits. Cover a second working directory, two resolutions of
+the same name, additions, removals, links across the project root, a non-regular replacement,
+path-dependent commands, a change during the prompt, a settings edit, an old record, an empty
+checked list and mixed imported and hand-written commands. Verify one omission notice, no
+project execution or refusal on omission, global delivery, successful reapproval and no
+argument or envelope leakage. Compare start times with and without covered files before
+enabling the new check.
 
 ### Proposed clarification to P6 — additional context
 
