@@ -689,6 +689,13 @@ and hyphens. Counts use decimal digits. Accept decimal seconds or an HTTP date f
 `retry-after`, a UTC timestamp for Anthropic resets and a duration for OpenAI resets.
 Missing or unreadable headers leave no evidence for the affected fields.
 
+For OpenAI resets accept a nonempty sequence of unsigned decimal integers
+in ASCII, each immediately followed by its unit. Use each unit at most once
+in descending order of size. The units are `h` (hours), `m` (minutes),
+`s` (seconds) and `ms` (milliseconds). Read `ms` as one unit. Match the entire
+value with no spaces, signs or fractions. Keep the original duration string.
+This projection accepts a subset of possible provider values.
+
 Authorization, cookie and key headers are forbidden in every provider list. Never retain
 request headers, raw header collections, bodies, URLs, exception text or request fields in
 these observations. Project response fields before error translation or body parsing.
@@ -715,7 +722,9 @@ the measured sleep appears. Check the exact surviving rows and dropped counts at
 65 sends. Feed authorization, cookie, set-cookie and key headers with distinctive values on
 each provider. Assert that neither their names nor their values reach the serialized
 observation. Include unknown names, wrong providers, duplicate case variants, oversized and
-malformed values. Read a legacy record and round-trip a new one. Compare response, exception,
+malformed values. For OpenAI resets retain `1s`, `6m0s`, `250ms` and `1h2m3s4ms`.
+Drop `1`, `1.5s`, `-1s`, `1S`, `1 s`, `1s2s`, `1s1m` and `1s!` in full.
+Read a legacy record and round-trip a new one. Compare response, exception,
 retry count, usage, cache, cost and event count with observation disabled.
 
 ## Consequences
