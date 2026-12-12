@@ -120,6 +120,30 @@ def test_the_scan_warns_once_per_version_of_a_file(dirs, monkeypatch):
     assert len(warnings) == 2
 
 
+def test_a_rewrite_keeping_size_inode_and_mtime_is_read_again(dirs, tmp_path):
+    """A changed codex_home is denied even when the file's metadata do not show the change."""
+    other_home = tmp_path / "codex-hom2"
+    other_home.mkdir()
+    assert len(str(other_home)) == len(dirs.codex_home)
+    profile = dirs.global_agents / "r.md"
+    profile.write_text(_role(codex_home=dirs.codex_home))
+    assert spawn.global_profile_codex_homes() == (dirs.codex_home,)
+    before = profile.stat()
+
+    with profile.open("r+") as stream:
+        stream.write(_role(codex_home=str(other_home)))
+    os.utime(profile, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = profile.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+
+    assert spawn.global_profile_codex_homes() == (str(other_home),)
+    assert len(spawn._GLOBAL_CODEX_HOMES) == 1
+
+
 def test_a_checkout_profile_hiding_an_ambiguous_global_name_is_refused(dirs):
     """With two other spellings of the name globally, which one the name reaches is not known,
     so whether the profile it hides names an account cannot be checked."""

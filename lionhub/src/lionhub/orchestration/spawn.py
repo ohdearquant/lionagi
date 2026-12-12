@@ -1618,8 +1618,9 @@ def global_profile_codex_homes() -> tuple[str, ...]:
     to no file, as it does for a leg, and adds nothing. A profile that cannot be read otherwise,
     or that the profile loader refuses, raises: the homes could not all be named.
 
-    A name no profile can load (``_profile_names``) is not read. Each file is parsed once per
-    version of it in a process, so the warnings its parse prints come once, not on every launch.
+    A name no profile can load (``_profile_names``) is not read. Each file is read on every call
+    and parsed again only when its contents change, so the warnings its parse prints come once
+    per content, not on every launch.
 
     Raises:
         SubscriptionAccountError: the directory or a profile cannot be read, or a profile is
@@ -1659,13 +1660,17 @@ def global_profile_codex_homes() -> tuple[str, ...]:
     return tuple(dict.fromkeys(homes))
 
 
-#: The ``codex_home`` a global profile file names, keyed by the file's path, inode, modification
-#: time and size when it was parsed.
-_GLOBAL_CODEX_HOMES: dict[tuple[str, int, int, int], str | None] = {}
+#: Per global profile path, the SHA-256 of the contents last parsed and the ``codex_home`` they
+#: name. One entry per path, replaced when the contents change.
+_GLOBAL_CODEX_HOMES: dict[str, tuple[str, str | None]] = {}
 
 
 def _global_profile_codex_home(name: str, path: Path) -> str | None:
-    """The ``codex_home`` the global profile at *path* names, parsed once per version of the file.
+    """The ``codex_home`` the global profile at *path* names, parsed once per content of the file.
+
+    The file is read and hashed on every call, so a change to its contents is parsed again
+    whatever its size, inode and modification time say; a stale value would leave the newly
+    named home off the paths denied to a sandboxed child.
 
     Raises:
         SubscriptionAccountError: the file cannot be read, or the loader refuses it.
@@ -1674,20 +1679,26 @@ def _global_profile_codex_home(name: str, path: Path) -> str | None:
 
     consequence = "the Codex home it may name cannot be denied to a sandboxed child"
     try:
-        stat = path.stat()
+        data = path.read_bytes()
     except OSError as exc:
         raise SubscriptionAccountError(
             f"agent profile {name!r} at {path} cannot be read, so {consequence}: {exc}"
         ) from None
-    key = (str(path), stat.st_ino, stat.st_mtime_ns, stat.st_size)
-    if key not in _GLOBAL_CODEX_HOMES:
-        _GLOBAL_CODEX_HOMES[key] = _parse_global_profile(name, path, consequence).codex_home
-    return _GLOBAL_CODEX_HOMES[key]
+    digest = sha256(data).hexdigest()
+    cached = _GLOBAL_CODEX_HOMES.get(str(path))
+    if cached is not None and cached[0] == digest:
+        return cached[1]
+    home = _parse_global_profile(name, path, consequence, data=data).codex_home
+    _GLOBAL_CODEX_HOMES[str(path)] = (digest, home)
+    return home
 
 
-def _parse_global_profile(name: str, path: Path, consequence: str) -> AgentProfile:
+def _parse_global_profile(
+    name: str, path: Path, consequence: str, *, data: bytes | None = None
+) -> AgentProfile:
     """Read and parse a profile under ``~/.lionagi/agents`` that a check depends on.
 
+    *data*, when given, is the file's contents already read, parsed instead of reading it again.
     Any read or parse failure, whatever key it is about, comes out as one
     ``SubscriptionAccountError`` naming the file and what could not be checked, so it leaves
     through the same refusal as the check itself instead of as an unrelated error about a role
@@ -1696,7 +1707,13 @@ def _parse_global_profile(name: str, path: Path, consequence: str) -> AgentProfi
     from lionhub.agent.subscription_accounts import SubscriptionAccountError
 
     try:
-        return _parse_profile(name, path.read_text())
+        if data is None:
+            text = path.read_text()
+        else:
+            # Path.read_text's default decoding and universal newline handling.
+            with TextIOWrapper(BytesIO(data)) as stream:
+                text = stream.read()
+        return _parse_profile(name, text)
     except (OSError, UnicodeDecodeError, ConfigurationError) as exc:
         raise SubscriptionAccountError(
             f"agent profile {name!r} at {path} cannot be read or parsed, so {consequence}: {exc}"
