@@ -175,12 +175,14 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     separate fuzzy helpers when repaired model output is intended.
     """
     if isinstance(data, bytes | bytearray):
-        raw = data
+        # One immutable copy (none for bytes), so the text and the number check below read the
+        # same content even if a bytearray changes meanwhile.
+        raw = bytes(data)
         try:
-            text = data.decode("utf-8")
+            text = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
-            doc = data.decode("utf-8", "replace")
-            pos = len(data[: exc.start].decode("utf-8", "replace"))
+            doc = raw.decode("utf-8", "replace")
+            pos = len(raw[: exc.start].decode("utf-8", "replace"))
             raise JSONDecodeError(f"input is not valid UTF-8 ({exc.reason})", doc, pos) from None
     elif isinstance(data, str):
         text = data

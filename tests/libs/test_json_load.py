@@ -143,6 +143,18 @@ def test_numbers_are_converted_in_python_only_where_one_could_leave_the_contract
     assert used == ["_CHECKED_DECODER" if checked else "_PLAIN_DECODER"]
 
 
+class _ShrinksWhenDecoded(bytearray):
+    def decode(self, *args, **kwargs):
+        text = super().decode(*args, **kwargs)
+        self[:] = b"[1]"
+        return text
+
+
+def test_a_bytearray_is_checked_and_decoded_from_one_copy():
+    with pytest.raises(ln.JSONDecodeError):
+        ln.json_loads(_ShrinksWhenDecoded(b"[1e999]"))
+
+
 def test_json_loads_argument_is_positional_only():
     with pytest.raises(TypeError):
         ln.json_loads(data="{}")
