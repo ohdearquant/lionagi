@@ -11,6 +11,8 @@ import importlib
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
+from types import ModuleType
+from typing import NoReturn
 
 import pytest
 
@@ -81,6 +83,39 @@ def _set_up_runner_database(admin_url, worker_url, *, create):
         ).result()
 
 
+def postgres_unavailable(msg: str) -> NoReturn:
+    """Skip the calling test on a developer machine and fail it under CI.
+
+    A skipped test does not fail a CI run, so a PostgreSQL test that skips on
+    the runner would let the Postgres leg pass without testing anything.
+    """
+    if os.environ.get("CI"):
+        pytest.fail(f"Postgres backend unavailable in CI: {msg}")
+    pytest.skip(msg)
+
+
+def require_postgres_driver(driver: str) -> ModuleType:
+    """Import and return a Postgres driver, or end the test as ``postgres_unavailable`` does.
+
+    A URL alone does not make Postgres reachable; the driver has to import.
+
+    This is the guard that was missing. The fixture checked that the container
+    could start and never that the driver existed, so the import fired inside
+    SQLAlchemy in the test body instead: these tests skipped when Docker was
+    busy and failed with a bare `ModuleNotFoundError` when it was free.
+    Whether the suite reported a skip or a failure came down to whether a port
+    happened to be available, which makes every "was this failure already
+    here?" judgment against this suite unsound.
+
+    A test that opens a driver connection of its own calls this rather than
+    ``pytest.importorskip``, which skips under CI as well.
+    """
+    try:
+        return importlib.import_module(driver)
+    except ImportError as exc:
+        postgres_unavailable(f"{driver} not installed: {exc}")
+
+
 @pytest.fixture(scope="session")
 def pg_url():
     """A live Postgres URL: env override, else a testcontainers-provisioned PG.
@@ -88,27 +123,6 @@ def pg_url():
     Skipped locally when neither is available; a hard failure under CI so the
     Postgres leg can never silently no-op on the runner.
     """
-
-    def _unavailable(msg: str) -> None:
-        if os.environ.get("CI"):
-            pytest.fail(f"Postgres backend unavailable in CI: {msg}")
-        pytest.skip(msg)
-
-    def _require_driver(driver: str) -> None:
-        """A URL alone does not make Postgres reachable; the driver has to import.
-
-        This is the guard that was missing. The fixture checked that the container
-        could start and never that the driver existed, so the import fired inside
-        SQLAlchemy in the test body instead: these tests skipped when Docker was
-        busy and failed with a bare `ModuleNotFoundError` when it was free.
-        Whether the suite reported a skip or a failure came down to whether a port
-        happened to be available, which makes every "was this failure already
-        here?" judgment against this suite unsound.
-        """
-        try:
-            importlib.import_module(driver)
-        except ImportError as exc:
-            _unavailable(f"{driver} not installed: {exc}")
 
     env_url = os.environ.get("LIONAGI_TEST_PG_URL")
     if env_url:
@@ -136,8 +150,8 @@ def pg_url():
         # names: `mysql+aiomysql://` would otherwise skip on a missing aiomysql and
         # read as a Postgres availability problem.
         if not scheme.startswith("postgresql+"):
-            _unavailable(f"not a Postgres URL this suite can drive: {env_url!r}")
-        _require_driver(scheme.split("+", 1)[1])
+            postgres_unavailable(f"not a Postgres URL this suite can drive: {env_url!r}")
+        require_postgres_driver(scheme.split("+", 1)[1])
         worker_url = _runner_database_url(
             url, os.environ.get("LIONAGI_TEST_PG_RUNNER"), os.environ.get("PYTEST_XDIST_WORKER")
         )
@@ -155,12 +169,12 @@ def pg_url():
     try:
         from testcontainers.postgres import PostgresContainer
     except ImportError as exc:
-        _unavailable(f"testcontainers not installed: {exc}")
+        postgres_unavailable(f"testcontainers not installed: {exc}")
 
     # Checked before the container starts rather than after: pulling an image and
     # waiting for readiness only to skip on a missing import wastes the slowest
     # part of the run.
-    _require_driver("asyncpg")
+    require_postgres_driver("asyncpg")
 
     pg = None
     try:
@@ -170,7 +184,7 @@ def pg_url():
         if pg is not None:  # container may have started before readiness failed
             with contextlib.suppress(Exception):
                 pg.stop()
-        _unavailable(f"could not start Postgres container: {exc}")
+        postgres_unavailable(f"could not start Postgres container: {exc}")
 
     try:
         yield pg.get_connection_url()
