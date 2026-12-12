@@ -1336,14 +1336,26 @@ set `yolo` or `bypass`, or when it resumes or continues a branch, which reloads
 the provider settings that branch kept. Every `flow.submit`, `fanout.submit` and
 `play.submit` run is write-capable too, because it casts its workers onto
 profiles while it runs. By default a write-capable run gets no separate khive
-actor, and a submission without `cwd` is accepted as before. A deployment that
-wants each
-writable run to have its own identity sets `LIONAGI_MCP_CHILD_ACTOR_SUFFIX` to a
-non-empty suffix. Then a write-capable run submitted with a `cwd` gets the actor
-`<submitting actor><suffix>`
-(for example, with a suffix of `:child`, `<submitting actor>:child`), minted into
-`<cwd>/.khive/config.toml` before the run starts, so a writable run does not
-sign as the submitting identity. The mint copies the submitting directory's
+actor, and a submission without `cwd` is accepted as before.
+
+To give writable runs an identity distinct from the submitter, set
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX` on the `li mcp` server. With a nonempty suffix
+and a `cwd`, the run gets `<submitting actor><suffix>`. Two runs with the same
+submitter and suffix get **the same actor**, even in different directories.
+The suffix is a server setting. It has no run ID substitution.
+
+For a distinct actor per run, have the launcher start a separate server process
+for each submission. Use a fresh suffix reserved for that run and give the run
+its own working directory. For example, start the first process with
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-001 li mcp` and the second with
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-002 li mcp`. Submit one writable run to
+each. Keep the same MCP server list. Check `child_actor` in each `job.status`
+for the expected name. This checks the configured identity only. The submitter
+must be named, the suffix must contain no whitespace or control characters,
+and the submitting actor must not already end in that suffix.
+
+Before launch the server writes the derived identity to `<cwd>/.khive/config.toml`.
+The mint copies the submitting directory's
 config and rewrites only its `[actor]` table; it refuses when the run has no
 own directory, when the submitting directory has no actor config, or when the
 run directory already holds a config other than exactly the one it would mint;
