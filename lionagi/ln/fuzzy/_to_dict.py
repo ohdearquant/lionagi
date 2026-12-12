@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import Enum as _Enum
 from typing import Any, Literal
 
+from .._json_load import JSONDecodeError, _too_deep_at, json_loads
 from ._fuzzy_json import fuzzy_json
 
 
@@ -49,6 +50,13 @@ def _parse_str(
     if fuzzy_parse:
         with contextlib.suppress(NameError):
             return fuzzy_json(s, **kwargs)  # type: ignore[name-defined]
+    if not kwargs:
+        return json_loads(s)
+    # Decoder options (``cls``, ``parse_float`` and the rest) are the caller's, so the standard
+    # parser takes them, behind the same nesting bound ``json_loads`` applies.
+    deep = _too_deep_at(s)
+    if deep is not None:
+        raise JSONDecodeError("array and object recursion depth exceeded", s, deep)
     return json.loads(s, **kwargs)
 
 
@@ -64,7 +72,7 @@ def _object_to_mapping_like(
     for name in ("to_dict", "dict", "to_json", "json", "model_dump"):
         if hasattr(obj, name):
             res = getattr(obj, name)(**kwargs)
-            return json.loads(res) if isinstance(res, str) else res
+            return json_loads(res) if isinstance(res, str) else res
 
     if dataclasses.is_dataclass(obj):
         return dataclasses.asdict(obj)
