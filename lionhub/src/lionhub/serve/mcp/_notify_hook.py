@@ -42,7 +42,7 @@ from lionagi.ln import (
     prepare_process_group_env,
     terminate_process_group,
 )
-from lionagi.ln._proc import GroupLaunch, env_without_state_db_url
+from lionagi.ln._proc import GroupLaunch, _group_has_members, env_without_state_db_url
 from lionhub.state.lifecycle.callbacks import HANDLER_BUDGET_SECONDS, Correlation
 from lionhub.state.lifecycle.notify_settings import (
     MAX_CORRELATION_ID_CHARS,
@@ -162,7 +162,9 @@ def _classify_failure(text: str) -> str:
     return _FAILURE_UNKNOWN
 
 
-def _delivery_failure(exc: BaseException, program: str | None) -> dict[str, Any]:
+def _delivery_failure(
+    exc: BaseException, program: str | None, *, process_cleanup: str | None = None
+) -> dict[str, Any]:
     """The outcome record for a delivery that raised instead of returning.
 
     Only the exception *type* is kept — ``TimeoutExpired`` carries the child's
@@ -192,6 +194,8 @@ def _delivery_failure(exc: BaseException, program: str | None) -> dict[str, Any]
         # outcome was ever recorded at all.
         outcome["delivery_verified"] = False
         outcome["unverified_reason"] = "delivery_timed_out"
+        if process_cleanup is not None:
+            outcome["process_cleanup"] = process_cleanup
     return outcome
 
 
@@ -200,7 +204,8 @@ def _kill_delivery_group(
     *,
     expected_leader_created: float | None,
     expected_marker: str | None = None,
-) -> None:
+    observe_cleanup: bool = False,
+) -> str | None:
     """Take down the delivery's whole process group, then reap it.
 
     The delivery leads its own group (``start_new_session``), so its pid is the
@@ -257,6 +262,16 @@ def _kill_delivery_group(
                 if close is not None:
                     with contextlib.suppress(OSError):
                         close()
+
+    if not observe_cleanup:
+        return None
+    # Only a group bound at launch can yield a positive observation. A
+    # finished leader alone says nothing about other members of its group.
+    if expected_leader_created is not None and time.monotonic() < reap_deadline:
+        with contextlib.suppress(AttributeError, NotImplementedError, OSError):
+            if _group_has_members(proc.pid) is False and time.monotonic() < reap_deadline:
+                return "confirmed_empty"
+    return "unconfirmed"
 
 
 def _classify_quietly(text: str) -> str:
@@ -610,12 +625,13 @@ def _deliver(
                 input=json.dumps(payload), timeout=max(0.0, deadline - time.monotonic())
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            _kill_delivery_group(
+            cleanup = _kill_delivery_group(
                 proc,
                 expected_leader_created=leader_created,
                 expected_marker=group_marker,
+                observe_cleanup=isinstance(exc, subprocess.TimeoutExpired),
             )
-            return _delivery_failure(exc, program)
+            return _delivery_failure(exc, program, process_cleanup=cleanup)
     finally:
         launch.close()
 

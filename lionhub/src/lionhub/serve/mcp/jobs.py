@@ -3603,6 +3603,7 @@ def list_jobs(limit: int = 50, status_filter: str | None = None) -> list[dict[st
         st = status(run_id)
         if status_filter and st["status"] != status_filter:
             continue
+        delivery = st["notify_delivery"]
         out.append(
             {
                 "run_id": st["run_id"],
@@ -3622,9 +3623,15 @@ def list_jobs(limit: int = 50, status_filter: str | None = None) -> list[dict[st
                 "account": st["account"],
                 "account_provider": st["account_provider"],
                 _PERSISTENCE_DEGRADED_REASON_FIELD: st[_PERSISTENCE_DEGRADED_REASON_FIELD],
-                "notify_delivery_state": _notify_delivery_state(st["notify_delivery"]),
+                "notify_delivery_state": _notify_delivery_state(delivery),
             }
         )
+        if (
+            isinstance(delivery, dict)
+            and delivery.get("unverified_reason") == "delivery_timed_out"
+            and delivery.get("process_cleanup") in ("confirmed_empty", "unconfirmed")
+        ):
+            out[-1]["process_cleanup"] = delivery["process_cleanup"]
         if len(out) >= limit:
             break
     return out

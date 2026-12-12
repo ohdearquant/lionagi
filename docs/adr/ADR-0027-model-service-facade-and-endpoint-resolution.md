@@ -621,6 +621,120 @@ would cause security and cleanup drift. The boundary therefore centralizes mecha
 meaning. ADR-0028 removes generic ownership of the bootstrap/vendor tables, and ADR-0030 tightens
 the shared agentic output and cleanup contract.
 
+### Proposed amendment to D3 and D4 — HTTP response and retry observations
+
+**Status: Proposed.** A reader of an `APICalling` event can distinguish a first-send success
+from a success after overload and find the provider's request ID. This amendment changes only
+what the existing `metadata` mapping records. Preserve the public signatures, response body,
+return types, exceptions, retry and circuit decisions, billing, usage and cache behavior.
+
+**One row per send.** Start a row when the HTTP client is asked to send the request or open
+the stream. A response with status 429 followed by a successful retry might leave this fragment.
+
+```json
+{
+  "http_attempts": [
+    {
+      "status": 429,
+      "exception": null,
+      "response_headers": {"retry-after": "1"},
+      "delay_ms": 1013
+    },
+    {
+      "status": 200,
+      "exception": null,
+      "response_headers": {"request-id": "req_example"},
+      "delay_ms": null
+    }
+  ],
+  "http_attempts_dropped": 0
+}
+```
+
+Keep the latest 32 rows in send order. Before appending a 33rd row, drop the oldest and
+increment `http_attempts_dropped`. Its value is the exact number removed, including zero.
+Bound storage as each send starts, including during repeated failures. A fresh dispatch on
+the same object starts a new history. Omit both keys when no supported send starts. On an old
+record or an unsupported transport, absence leaves the number of attempts unknown.
+
+- `status` is the integer HTTP status as soon as the response is available. Keep it through
+  parse failure, error wrapping and stream failure. Before a response it is null.
+- `exception` is null unless a transport exception prevents a response. Record only its
+  unqualified class name, at most 64 ASCII identifier characters. Omit the name if invalid.
+  Keep cancellation distinct from transport failure and let it propagate unchanged.
+- `response_headers` is the projection below, empty when no allowed value was observed.
+- `delay_ms` measures **only the completed retry sleep**. Read a monotonic clock immediately
+  before and after the sleep in the canonical retry loop. Use whole elapsed milliseconds,
+  rounded down. A measured zero is valid. Exclude error processing, response parsing, queue
+  waits and time spent preparing the next send. Never copy the requested delay, a header
+  value or a backoff calculation. Associate the measurement with the preceding row only
+  when that retry actually starts a send. The last row always has null delay, including
+  exhaustion, interrupted waits and refusal before another send. A missing measurement
+  stays null.
+
+**Response header projection.** Use only these fixed sets on their named providers and
+endpoints. Each combination in the table names a complete header. A prefix match never
+qualifies another field.
+
+| Endpoint | Individual names | Exact combinations |
+| --- | --- | --- |
+| Anthropic Messages | [`request-id`](https://platform.claude.com/docs/en/api/errors), `retry-after` | [`anthropic-ratelimit-`](https://platform.claude.com/docs/en/api/rate-limits) + one of `requests`, `tokens`, `input-tokens`, `output-tokens` + one of `-limit`, `-remaining`, `-reset` |
+| OpenAI Chat and Responses | [`x-request-id`](https://developers.openai.com/api/reference/overview/), `retry-after` | [`x-ratelimit-`](https://developers.openai.com/api/docs/guides/rate-limits/) + one of `limit-`, `remaining-`, `reset-` + one of `requests`, `tokens`, `project-tokens` |
+| Other supported HTTP routes | None | None |
+
+Compare ASCII names case-insensitively and emit lowercase keys. Drop a duplicated name in
+full, even across case variants. Accept only nonempty printable ASCII values of at most 128
+bytes. Drop oversized or malformed values whole. IDs use letters, digits, dots, underscores
+and hyphens. Counts use decimal digits. Accept decimal seconds or an HTTP date for
+`retry-after`, a UTC timestamp for Anthropic resets and a duration for OpenAI resets.
+Missing or unreadable headers leave no evidence for the affected fields.
+
+For OpenAI resets accept a nonempty sequence of unsigned decimal integers
+in ASCII, each immediately followed by its unit. Use each unit at most once
+in descending order of size. The units are `h` (hours), `m` (minutes),
+`s` (seconds) and `ms` (milliseconds). Read `ms` as one unit. Match the entire
+value with no spaces, signs or fractions. Keep the original duration string.
+This projection accepts a subset of possible provider values.
+
+Project response fields before error translation or body parsing. Never copy any field
+from request headers, or from response headers outside the table, including authorization,
+cookie, set-cookie and key headers. Exclude raw header collections, bodies, URLs, exception
+text and request fields from these observations.
+
+The projection checks field names and value syntax. It cannot establish where the server
+obtained a value. A server or proxy could echo a credential in a syntactically valid
+request ID. Such a value would survive the projection. Treat the observations as sensitive
+when storing or sharing records.
+
+**Ownership.** The event owns one private observation for the invocation. Bind it to the
+actual call and endpoint, independently of whether a CLI usage collector exists. Scope stream
+advances and close separately, restoring the previous context before yielding to the caller.
+The transport records each client send once, including routed Messages and delegated base
+paths. The existing retry loop supplies only the measured sleep of the corresponding retry.
+Keep the loop independent of provider and event types. Do not send observation state through
+request arguments, cache keys or shared endpoint fields. Publish before event logging on
+success or unwind. Ignore later updates. Observation failure cannot change the call.
+
+Cache hits, refusals before dispatch, open circuits, independent account probes and cancelled
+work that never reached a send produce no rows. A cache miss records the sends of the caller
+that performed them. Start no extra request, wait, retry or random draw.
+
+**Acceptance.** Exercise a single success, 429 then 200, exhausted 503s, a transport failure
+then success, a non-retryable error, invalid JSON, interleaved streams, early close, a nested
+call and concurrent calls on one endpoint. Cover native and explicit retry, routed and
+ordinary Messages, a cache hit and miss, a refusal and cancellation during sleep. Set a test
+clock so the requested wait, actual sleep and total gap between sends all differ. Verify only
+the measured sleep appears. Check the exact surviving rows and dropped counts at 32, 33 and
+65 sends. On each provider put unique markers only in the excluded authorization, cookie,
+set-cookie and key headers. Verify that the serialized observation contains none of those
+names or markers. Separately use the same synthetic marker in an excluded header and a valid
+request ID. Only the allowed ID field survives. Include unknown names, wrong providers,
+duplicate case variants, oversized and malformed values.
+For OpenAI resets retain `1s`, `6m0s`, `250ms` and `1h2m3s4ms`.
+Drop `1`, `1.5s`, `-1s`, `1S`, `1 s`, `1s2s`, `1s1m` and `1s!` in full.
+Read a legacy record and round-trip a new one. Compare response, exception,
+retry count, usage, cache, cost and event count with observation disabled.
+
 ## Consequences
 
 - API, subprocess, in-process, and remote-agent providers share one public `iModel` facade and one

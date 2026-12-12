@@ -180,6 +180,14 @@ schedule before deciding whether to retry.
 
 ## `orchestrate/` (`li o fanout` / `li o flow`)
 
+Fanout stores the worker start and end times on each branch at teardown.
+A hard process exit before teardown loses those times.
+The worker's operation ID connects the branch to its first start and first
+completion, failure or cancellation signal. A worker that fails before its
+first message still gets a row. A missing start stays empty. For a worker
+with a row and no terminal signal, the run's final status and time apply
+unless another writer has already recorded a terminal outcome.
+
 `_common.py`'s `TEAM_COORD_SECTION` / `TEAM_COORD_SECTION_MESSENGER`: two
 variants of the team-mode coordination prompt section, appended onto the
 base worker system prompt. CLI-provider workers (codex/gemini subprocesses,
