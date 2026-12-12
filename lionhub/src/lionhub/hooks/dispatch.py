@@ -99,8 +99,6 @@ _TOOL_EVENTS = frozenset({"PreToolUse", "PostToolUse", "PostToolUseFailure", "Pe
 _CONTEXT_EVENTS = frozenset({"SessionStart", "UserPromptSubmit"})
 _DECISIONS = frozenset({"approve", "allow", "block"})
 _PERMISSION_DECISIONS = frozenset({"allow", "ask", "deny"})
-# The behaviors a PermissionRequest answer's hookSpecificOutput.decision may carry.
-_PERMISSION_BEHAVIORS = frozenset({"allow", "deny"})
 # Events on which an entry D7 does not let run is a refusal; on the others it is skipped.
 _TRUST_REFUSING_EVENTS = frozenset({"PreToolUse", "UserPromptSubmit"})
 # The program names and module paths ``li`` runs as, followed by ``hooks run``.
@@ -176,7 +174,7 @@ class _Outcome:
     ``on_failure`` decides), ``untrusted`` (D7 did not let it run: the event decides, never
     ``on_failure``), ``refused_exit2`` (exit 2, ``stderr`` is the reason),
     ``relayed`` (a JSON refusal or ``continue: false``, passed on as ``data``) or
-    ``refused_value`` (a decision value outside the vocabulary, named in ``reason``).
+    ``refused_value`` (a decision refused with an entry-specific diagnostic).
     """
 
     kind: str
@@ -464,7 +462,7 @@ async def _dispatch(
             return _refuse(event, f"{_PREFIX}: {entry.label} {outcome.reason}", notes)
 
         answered.append((entry, outcome))
-        new_input = _updated_input(outcome)
+        new_input = _updated_input(outcome, event)
         if new_input is not None:
             # Later entries see the envelope with tool_input replaced and every other field kept.
             updated_input = new_input
@@ -755,7 +753,14 @@ async def _run_entry(
     finally:
         if bound is not None:
             shutil.rmtree(bound.private_dir, ignore_errors=True)
-    return _read_answer(returncode, stdout.data, stdout.truncated, stderr.data, event)
+    return _read_answer(
+        returncode,
+        stdout.data,
+        stdout.truncated,
+        stderr.data,
+        event,
+        extra_env["LIONAGI_HOOK_HARNESS"],
+    )
 
 
 def _bind(entry: _Entry, cwd: str) -> tuple[Any, str | None]:
@@ -780,33 +785,136 @@ def _bind(entry: _Entry, cwd: str) -> tuple[Any, str | None]:
 
 
 def _read_answer(
-    returncode: int, stdout: bytes, truncated: bool, stderr: bytes, event: str
+    returncode: int, stdout: bytes, truncated: bool, stderr: bytes, event: str, harness: str
 ) -> _Outcome:
     """Read an entry's exit code and output with the harness's rules for *event*."""
     from lionhub.hooks.external import _MAX_STDOUT_BYTES
 
-    if returncode == 2:
+    if returncode == 2 and event != "PermissionRequest":
         return _Outcome("refused_exit2", stderr=stderr.decode(errors="replace"))
-    if returncode != 0:
+    if returncode not in (0, 2):
         return _Outcome("failed", reason=f"it exited {returncode}")
     if truncated:
+        if returncode == 2:
+            return _Outcome("refused_value", reason="refused the permission request")
         return _Outcome(
             "failed", reason=f"it printed more than the {_MAX_STDOUT_BYTES} bytes of stdout read"
         )
     text = stdout.decode(errors="replace")
-    if not text.strip():
-        return _Outcome("answered")
     try:
-        data = json.loads(text)
+        data = json.loads(text) if text.strip() else None
     except ValueError:
-        return _Outcome("answered", plain=text)
+        data = None
+    if event == "PermissionRequest":
+        return _permission_request(
+            data if isinstance(data, dict) else {}, harness, exit_two=returncode == 2
+        )
     if not isinstance(data, dict):
         return _Outcome("answered", plain=text)
-    return _judge(data, event)
+    return _judge(data)
 
 
-def _judge(data: dict[str, Any], event: str) -> _Outcome:
-    """Classify a JSON answer to *event*: a refusal ends the chain, anything else is merged."""
+def _permission_update(value: Any) -> bool:
+    """Check the complete Claude Code operation before forwarding the grant unchanged."""
+    if not isinstance(value, dict) or value.get("destination") not in (
+        "session",
+        "localSettings",
+        "projectSettings",
+        "userSettings",
+    ):
+        return False
+    operation = value.get("type")
+    if operation in ("addRules", "replaceRules", "removeRules"):
+        return (
+            value.keys() == {"type", "destination", "behavior", "rules"}
+            and value["behavior"] in ("allow", "deny", "ask")
+            and isinstance(value["rules"], list)
+            and all(
+                isinstance(rule, dict)
+                and rule.keys() <= {"toolName", "ruleContent"}
+                and isinstance(rule.get("toolName"), str)
+                and isinstance(rule.get("ruleContent", ""), str)
+                for rule in value["rules"]
+            )
+        )
+    if operation in ("addDirectories", "removeDirectories"):
+        return (
+            value.keys() == {"type", "destination", "directories"}
+            and isinstance(value["directories"], list)
+            and all(isinstance(path, str) for path in value["directories"])
+        )
+    return (
+        operation == "setMode"
+        and value.keys() == {"type", "destination", "mode"}
+        and value["mode"]
+        in (
+            "default",
+            "auto",
+            "acceptEdits",
+            "dontAsk",
+            "bypassPermissions",
+            "plan",
+            "manual",
+        )
+    )
+
+
+def _allowed_request(choice: dict[str, Any], harness: str) -> bool:
+    if harness != "claude":
+        return choice.keys() == {"behavior"}
+    updates = choice.get("updatedPermissions", [])
+    return (
+        choice.keys() <= {"behavior", "updatedInput", "updatedPermissions"}
+        and isinstance(choice.get("updatedInput", {}), dict)
+        and isinstance(updates, list)
+        and all(_permission_update(item) for item in updates)
+    )
+
+
+def _request_deny(message: object = None, interrupt: object = None) -> dict[str, Any]:
+    decision: dict[str, Any] = {"behavior": "deny"}
+    if isinstance(message, str):
+        decision["message"] = message
+    if isinstance(interrupt, bool):
+        decision["interrupt"] = interrupt
+    return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}
+
+
+def _permission_request(data: dict[str, Any], harness: str, *, exit_two: bool) -> _Outcome:
+    """A malformed grant cannot be weakened to an unconditional allow (ADR-0048 P6)."""
+    specific = data.get("hookSpecificOutput", {})
+    if (
+        not isinstance(specific, dict)
+        or specific.get("hookEventName", "PermissionRequest") != "PermissionRequest"
+        or "permissionDecision" in specific
+        or "permissionDecision" in data
+    ):
+        return _Outcome("refused_value", reason="answered an invalid PermissionRequest shape")
+    choice = specific.get("decision")
+    if isinstance(choice, dict) and choice.get("behavior") == "deny":
+        interrupt = choice.get("interrupt") if harness == "claude" else None
+        return _Outcome("relayed", data=_request_deny(choice.get("message"), interrupt))
+    if exit_two or data.get("continue") is False or data.get("decision") == "block":
+        return _Outcome("refused_value", reason="refused the permission request")
+    if data.get("decision") not in (None, "allow", "approve") or (
+        "decision" in specific
+        and (
+            any(
+                key in source
+                for key in ("updatedInput", "updatedPermissions")
+                for source in (specific, data)
+            )
+            or not isinstance(choice, dict)
+            or choice.get("behavior") != "allow"
+            or not _allowed_request(choice, harness)
+        )
+    ):
+        return _Outcome("refused_value", reason="answered an invalid PermissionRequest decision")
+    return _Outcome("answered", data=data)
+
+
+def _judge(data: dict[str, Any]) -> _Outcome:
+    """Classify an answer on events other than PermissionRequest."""
     if data.get("continue") is False:
         return _Outcome("relayed", data=data)
     decision = data.get("decision")
@@ -835,22 +943,6 @@ def _judge(data: dict[str, Any], event: str) -> _Outcome:
             )
         if permission == "deny":
             return _Outcome("relayed", data=data)
-    if event == "PermissionRequest" and "decision" in specific:
-        # A PermissionRequest answer: {"decision": {"behavior": "allow" | "deny", ...}}. The
-        # shape is read on that event alone: elsewhere the harness ignores it, so relaying it
-        # would end the chain on an answer that refuses nothing and skip the entries after it.
-        choice = specific["decision"]
-        behavior = choice.get("behavior") if isinstance(choice, dict) else None
-        if not isinstance(behavior, str) or behavior not in _PERMISSION_BEHAVIORS:
-            return _Outcome(
-                "refused_value",
-                reason=(
-                    f"answered a permission decision {_short(choice)}, whose behavior is not "
-                    "allow or deny"
-                ),
-            )
-        if behavior == "deny":
-            return _Outcome("relayed", data=data)
     return _Outcome("answered", data=data)
 
 
@@ -865,8 +957,12 @@ def _specific(outcome: _Outcome) -> dict[str, Any]:
     return specific if isinstance(specific, dict) else {}
 
 
-def _updated_input(outcome: _Outcome) -> dict[str, Any] | None:
-    updated = _specific(outcome).get("updatedInput")
+def _updated_input(outcome: _Outcome, event: str) -> dict[str, Any] | None:
+    specific = _specific(outcome)
+    if event == "PermissionRequest":
+        # Only a validated allow can reach the merge with a decision on this event.
+        specific = specific.get("decision", {})
+    updated = specific.get("updatedInput")
     return updated if isinstance(updated, dict) else None
 
 
@@ -887,14 +983,11 @@ def _merge(
     messages: list[str] = []
     suppress = False
     granted: dict[str, Any] | None = None
-    granted_input: dict[str, Any] | None = None
     for entry, outcome in answered:
         specific = _specific(outcome)
         choice = specific.get("decision")
-        if isinstance(choice, dict) and choice.get("behavior") == "allow":
+        if event == "PermissionRequest" and isinstance(choice, dict):
             granted = choice
-            if isinstance(choice.get("updatedInput"), dict):
-                granted_input = choice["updatedInput"]
         permission = specific.get("permissionDecision")
         reason = specific.get("permissionDecisionReason")
         reason = reason if isinstance(reason, str) else ""
@@ -929,8 +1022,8 @@ def _merge(
         if joined:
             specific_out["permissionDecisionReason"] = joined
     if event == "PermissionRequest" and granted is not None:
-        if "updatedInput" not in granted and granted_input is not None:
-            granted = {**granted, "updatedInput": granted_input}
+        if updated_input is not None:
+            granted = {**granted, "updatedInput": updated_input}
         specific_out["decision"] = granted
     if contexts:
         specific_out["additionalContext"] = _join_context(contexts)
@@ -1003,7 +1096,9 @@ def _blocked(entry: _Entry, reason: str) -> str:
 
 
 def _refuse(event: str, reason: str, notes: list[str]) -> DispatchResult:
-    """A refusal the dispatcher makes for an entry: a deny on PreToolUse, else exit 2."""
+    """Give entry refusals the decision shape of their event."""
+    if event == "PermissionRequest":
+        return DispatchResult(0, json.dumps(_request_deny(reason)), _lines(notes))
     if event == "PreToolUse":
         return DispatchResult(0, _deny(reason), _lines(notes))
     return DispatchResult(2, "", _lines([*notes, reason]))

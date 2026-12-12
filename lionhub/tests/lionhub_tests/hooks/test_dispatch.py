@@ -370,8 +370,11 @@ def test_a_permission_request_deny_ends_the_chain_and_an_allow_is_answered(env: 
     odd = env.script(behavior("maybe"))
     env.settings({"PermissionRequest": [group(hook(odd, direction="harness"))]})
     result = env.run("PermissionRequest", TOOL)
-    assert result.exit_code == 2
-    assert "'maybe'" in result.stderr
+    assert result.exit_code == 0 and result.stderr == ""
+    decision = answer(result)["hookSpecificOutput"]["decision"]
+    assert decision["behavior"] == "deny"
+    assert "maybe" not in result.stdout
+    assert "invalid PermissionRequest decision" in decision["message"]
 
 
 def test_the_permission_request_shape_on_another_event_ends_nothing(env: Env) -> None:
@@ -401,6 +404,229 @@ def test_a_permission_request_allow_keeps_an_earlier_allows_updated_input(env: E
     )
     specific = answer(env.run("PermissionRequest", TOOL))["hookSpecificOutput"]
     assert specific["decision"] == {"behavior": "allow", "updatedInput": {"path": "kept"}}
+
+
+def _request(choice: Any, **specific: Any) -> dict[str, Any]:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": choice,
+            **specific,
+        }
+    }
+
+
+def _reply(packet: dict[str, Any]) -> str:
+    return f"print(json.dumps({packet!r}))\n"
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_request_allow_survives_a_later_entry_without_a_decision(env: Env, harness: str) -> None:
+    allow = hook(env.script(behavior("allow")), direction="harness")
+    silent = hook(env.script("print('no opinion')\n"), direction="harness")
+    env.settings({"PermissionRequest": [group(allow, silent)]})
+    result = env.run("PermissionRequest", TOOL, harness=harness)
+    assert (result.exit_code, answer(result), result.stderr) == (
+        0,
+        _request({"behavior": "allow"}),
+        "",
+    )
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_missing_request_decision_leaves_the_choice_to_the_harness(env: Env, harness: str) -> None:
+    entry = env.script(_reply({"hookSpecificOutput": {"hookEventName": "PermissionRequest"}}))
+    env.settings({"PermissionRequest": [group(hook(entry, direction="harness"))]})
+    assert env.run("PermissionRequest", TOOL, harness=harness) == DispatchResult(0, "", "")
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_request_deny_keeps_only_the_supported_fields(
+    env: Env,
+    harness: str,
+    exit_code: int,
+) -> None:
+    deny = {"behavior": "deny", "message": "declined", "interrupt": False, "extra": "private"}
+    response = {**_request(deny), "systemMessage": "private", "continue": False}
+    marker = env.path("not-run")
+    scripts = [
+        _reply(_request({"behavior": "allow", "updatedInput": {"secret": "private"}}))
+        if harness == "claude"
+        else behavior("allow"),
+        _reply(response) + f"sys.stderr.write('private')\nsys.exit({exit_code})\n",
+        touch(marker) + behavior("allow"),
+    ]
+    env.settings(
+        {"PermissionRequest": [group(*(hook(env.script(s), direction="harness") for s in scripts))]}
+    )
+    result = env.run("PermissionRequest", TOOL, harness=harness)
+    expected: dict[str, Any] = {"behavior": "deny", "message": "declined"}
+    if harness == "claude":
+        expected["interrupt"] = False
+    assert (result.exit_code, answer(result), result.stderr) == (0, _request(expected), "")
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_request_deny_does_not_depend_on_optional_fields(env: Env, harness: str) -> None:
+    deny = {"behavior": "deny", "message": ["private"], "interrupt": 1, "updatedInput": {}}
+    entry = env.script(_reply(_request(deny)))
+    env.settings({"PermissionRequest": [group(hook(entry, direction="harness"))]})
+    result = env.run("PermissionRequest", TOOL, harness=harness)
+    assert (result.exit_code, answer(result), result.stderr) == (
+        0,
+        _request({"behavior": "deny"}),
+        "",
+    )
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("response", "code"),
+    [
+        (_request(None), 0),
+        (_request("private"), 0),
+        (_request({"behavior": ["private"]}), 0),
+        (_request({"behavior": "allow", "extra": "private"}), 0),
+        (_request({"behavior": "allow", "updatedInput": ["private"]}), 0),
+        (_request({"behavior": "allow"}, hookEventName="private"), 0),
+        (_request({"behavior": "allow"}, updatedInput={}), 0),
+        ({"updatedPermissions": [], **_request({"behavior": "allow"})}, 0),
+        (_request({"behavior": "allow"}, permissionDecision="deny"), 0),
+        (_request({"behavior": "allow"}, permissionDecision="allow"), 0),
+        ({"hookSpecificOutput": "private"}, 0),
+        ({"decision": "private", **_request({"behavior": "allow"})}, 0),
+        ({"decision": "block", **_request({"behavior": "allow"})}, 0),
+        ({"continue": False, **_request({"behavior": "allow"})}, 0),
+        (_request({"behavior": "allow"}), 2),
+        (_request({"behavior": "allow"}), 3),
+    ],
+)
+def test_request_refusal_discards_an_allow_and_stops_before_the_next_entry(
+    env: Env, harness: str, response: dict[str, Any], code: int
+) -> None:
+    marker = env.path("not-run")
+    previous = hook(env.script(behavior("allow")), direction="harness")
+    middle = env.script(_reply(response) + f"sys.stderr.write('private')\nsys.exit({code})\n")
+    entry = hook(
+        [*middle, "private"], direction="harness", on_failure="block" if code == 3 else "allow"
+    )
+    last = hook(env.script(touch(marker) + behavior("allow")), direction="harness")
+    env.settings({"PermissionRequest": [group(previous, entry, last)]})
+    result = env.run("PermissionRequest", TOOL, harness=harness)
+    assert result.exit_code == 0 and result.stderr == ""
+    message = answer(result)["hookSpecificOutput"]["decision"]["message"]
+    assert answer(result) == _request({"behavior": "deny", "message": message})
+    assert "hook_2.py" in message and "private" not in message
+    assert not marker.exists()
+
+
+_RULE = {
+    "type": "addRules",
+    "destination": "session",
+    "behavior": "ask",
+    "rules": [{"toolName": "Read"}, {"toolName": "Write", "ruleContent": "docs/*"}],
+}
+_MODE = {"type": "setMode", "destination": "session", "mode": "plan"}
+_DIRS = {"type": "addDirectories", "destination": "session", "directories": ["docs"]}
+
+
+@pytest.mark.parametrize("edit", [{"updatedInput": {}}, {"updatedPermissions": [_MODE]}])
+def test_codex_request_allow_cannot_drop_an_edit(env: Env, edit: dict[str, Any]) -> None:
+    entry = env.script(_reply(_request({"behavior": "allow", **edit})))
+    env.settings({"PermissionRequest": [group(hook(entry, direction="harness"))]})
+    result = env.run("PermissionRequest", TOOL, harness="codex")
+    assert result.exit_code == 0
+    assert answer(result)["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        None,
+        "private",
+        [None],
+        [_MODE, {"type": "unknown"}],
+        [{**_MODE, "mode": "private"}],
+        [{**_MODE, "destination": "private"}],
+        [{**_MODE, "type": []}],
+        [{**_MODE, "extra": "private"}],
+        [{"type": "setMode", "mode": "plan"}],
+        [{**_RULE, "behavior": "private"}],
+        [{**_RULE, "rules": "private"}],
+        [{**_RULE, "rules": [{}]}],
+        [{**_RULE, "rules": [{"toolName": 1}]}],
+        [{**_RULE, "rules": [{"toolName": "Read", "ruleContent": None}]}],
+        [{**_RULE, "rules": [{"toolName": "Read", "extra": "private"}]}],
+        [{**_DIRS, "directories": "private"}],
+        [{**_DIRS, "directories": [None]}],
+    ],
+)
+def test_invalid_permission_update_rejects_the_entire_grant(env: Env, changes: Any) -> None:
+    grant = {"behavior": "allow", "updatedInput": {}, "updatedPermissions": changes}
+    env.settings(
+        {
+            "PermissionRequest": [
+                group(hook(env.script(_reply(_request(grant))), direction="harness"))
+            ]
+        }
+    )
+    result = env.run("PermissionRequest", TOOL)
+    assert result.exit_code == 0 and result.stderr == ""
+    assert answer(result)["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+    assert "private" not in result.stdout
+
+
+@pytest.mark.parametrize("last", [None, [], [_MODE]])
+def test_request_replaces_input_but_only_the_last_allow_can_set_permissions(
+    env: Env,
+    last: list[dict[str, Any]] | None,
+) -> None:
+    first = _request(
+        {"behavior": "allow", "updatedInput": {"path": "one"}, "updatedPermissions": [_RULE]}
+    )
+    second = _request({"behavior": "allow", "updatedInput": {}})
+    grant: dict[str, Any] = {"behavior": "allow"}
+    if last is not None:
+        grant["updatedPermissions"] = last
+    scripts = [
+        _reply(first),
+        "assert json.loads(raw)['tool_input'] == {'path': 'one'}\n" + _reply(second),
+        "assert json.loads(raw)['tool_input'] == {}\n" + _reply(_request(grant)),
+        "assert json.loads(raw)['tool_input'] == {}\n" + _reply({}),
+    ]
+    env.settings(
+        {
+            "PermissionRequest": [
+                group(
+                    *(hook(env.script(s), direction="harness", on_failure="block") for s in scripts)
+                )
+            ]
+        }
+    )
+    result = env.run("PermissionRequest", TOOL)
+    assert (result.exit_code, answer(result), result.stderr) == (
+        0,
+        _request({**grant, "updatedInput": {}}),
+        "",
+    )
+
+
+def test_claude_request_passes_complete_permission_operations_unchanged(env: Env) -> None:
+    changes = [
+        _RULE,
+        {**_RULE, "type": "replaceRules", "destination": "userSettings", "behavior": "deny"},
+        {**_RULE, "type": "removeRules", "destination": "localSettings", "behavior": "allow"},
+        _DIRS,
+        {**_DIRS, "type": "removeDirectories", "destination": "projectSettings"},
+        _MODE,
+    ]
+    reply = _request({"behavior": "allow", "updatedPermissions": changes})
+    entry = env.script(_reply(reply))
+    env.settings({"PermissionRequest": [group(hook(entry, direction="harness"))]})
+    result = env.run("PermissionRequest", TOOL)
+    assert (result.exit_code, answer(result), result.stderr) == (0, reply, "")
 
 
 # --- Failure ----------------------------------------------------------------------------

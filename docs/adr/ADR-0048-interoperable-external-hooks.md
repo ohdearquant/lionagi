@@ -3,7 +3,8 @@
 - **Status**: Accepted, amended 2026-11-23 (Amendment 1), 2026-11-24 (Amendment 2) and 2026-12-03
   (Amendment 3)
 - **Kind**: Aspirational
-- **Implementation-status**: partial
+- **Implementation-status**: partial. The harness dispatcher implements P4 and P6 permission
+  answers. Imported guards on `PermissionRequest` and the P6 context clarification remain proposed.
 - **Area**: hooks
 - **Date**: 2026-07-12
 - **Relations**: extends ADR-0047 (hook mechanism scopes — this ADR adds an external,
@@ -699,9 +700,9 @@ an admitted project guard, an unmatched guard and an unapproved project layer, e
 allow and later allow. Keep an advisory event as a skip control. Verify a blocked request
 on each named CLI version before documenting that version's effect.
 
-### Proposed amendment to P4 and P6 — PermissionRequest answers
+### Amendment to P4 and P6 — PermissionRequest answers
 
-**Status: Proposed.** The following rules apply only to `PermissionRequest` in the harness
+**Status: Accepted.** The following rules apply only to `PermissionRequest` in the harness
 direction. Keep the current interpretation of `PreToolUse` and every other event. Read a
 permission decision only from `hookSpecificOutput.decision` on `PermissionRequest`.
 Build the reply with `hookEventName` equal to `PermissionRequest`. A missing decision is

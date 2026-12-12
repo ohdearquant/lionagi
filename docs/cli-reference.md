@@ -1066,6 +1066,13 @@ the harness's user settings, one command per event, for example in Claude Code:
   replies tested. With `permissionDecision: ask` or `continue: false` the original command ran.
   With `permissionDecision: allow` and `updatedInput` the replacement ran instead. These results
   apply only to **Codex CLI 0.177.1**.
+- On `PermissionRequest`, use `hookSpecificOutput.decision` with `behavior` set to `allow` or
+  `deny`. Omit the decision to leave the choice to the harness. `li` answers a refusal with
+  a JSON deny and exit 0, including for an entry that exits 2. A malformed grant, a misplaced
+  `permissionDecision` or an unsupported edit also denies the request. On Claude Code,
+  `updatedInput` replaces the whole input for later entries. The last explicit replacement
+  survives a later allow. Only the last allow supplies `updatedPermissions`. Codex allows
+  neither edit on this event.
 - `--deadline` (default 50 seconds) bounds the whole dispatch and stays below the harness's own
   timeout for the command. An entry the deadline stops is a failure under its own `on_failure`.
 - On `PreToolUse` the command exits only 0 or 2; the `|| exit 2` above covers a `li` that cannot
