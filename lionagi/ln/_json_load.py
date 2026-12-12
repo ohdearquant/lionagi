@@ -8,8 +8,8 @@ whose ``loads`` carries advisories with no fixed release. It keeps the contract 
 integer outside the signed and unsigned 64-bit range reads as a float; an
 unpaired surrogate is refused; and every refusal is a ``JSONDecodeError``, the
 same orjson class as before, which subclasses the standard one. The messages
-differ from orjson's, and so can the nesting depth at which a document is
-refused.
+differ from orjson's. A document nested deeper than ``_MAX_DEPTH`` arrays and
+objects is refused on every interpreter, where orjson refused past 1024.
 """
 
 from __future__ import annotations
@@ -45,6 +45,14 @@ _LONE_SURROGATE_ESCAPE = re.compile(
     r"\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F][0-9a-fA-F]{2})"
     r"|(?<!\\u[dD][89abAB][0-9a-fA-F]{2})\\u[dD][c-fC-F][0-9a-fA-F]{2}"
 )
+# The deepest nesting of arrays and objects a document may have. orjson 3.11.8 loads 1024
+# levels and refuses 1025. The standard parser on Python 3.11 stops near 1000 levels, the
+# interpreter's recursion limit less the caller's own frames, and on 3.14 it has no fixed stop,
+# so the bound is the loader's own and sits well below every interpreter's.
+_MAX_DEPTH = 512
+# What the depth scan reads: brackets, and the quotes and escapes that tell whether one is inside
+# a string.
+_DEPTH_TOKENS = re.compile(r'[\[\]{}"\\]')
 
 
 class _RefusedTokenError(Exception):
@@ -95,6 +103,34 @@ def _token_position(doc: str, token: str) -> int:
     return 0
 
 
+def _too_deep_at(doc: str) -> int | None:
+    """Index of the bracket outside a string that opens level ``_MAX_DEPTH + 1``, or None."""
+    if doc.count("[") + doc.count("{") <= _MAX_DEPTH:
+        return None
+    depth = 0
+    in_string = False
+    escaped_until = -1
+    for match in _DEPTH_TOKENS.finditer(doc):
+        i = match.start()
+        if i < escaped_until:
+            continue
+        ch = doc[i]
+        if in_string:
+            if ch == "\\":
+                escaped_until = i + 2
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > _MAX_DEPTH:
+                return i
+        elif ch in "]}":
+            depth -= 1
+    return None
+
+
 def _holds_surrogate(value: Any) -> bool:
     """Whether any string in the decoded ``value``, key or value, holds a surrogate."""
     stack = [value]
@@ -139,6 +175,9 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     else:
         raise TypeError(f"json_loads takes str, bytes or bytearray, not {type(data).__name__}")
 
+    deep = _too_deep_at(text)
+    if deep is not None:
+        raise JSONDecodeError("array and object recursion depth exceeded", text, deep)
     try:
         result = json.loads(
             text,
@@ -151,6 +190,7 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     except json.JSONDecodeError as exc:
         raise JSONDecodeError(exc.msg, exc.doc, exc.pos) from None
     except RecursionError:
+        # Below the bound only when the caller's own stack is already deep.
         raise JSONDecodeError("array and object recursion depth exceeded", text, 0) from None
 
     if _SURROGATE_ESCAPE.search(text) and _holds_surrogate(result):

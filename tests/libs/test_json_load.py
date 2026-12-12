@@ -11,6 +11,7 @@ import orjson
 import pytest
 
 from lionagi import ln
+from lionagi.ln import _json_load
 
 
 def test_json_decode_error_keeps_the_native_class_and_stdlib_compatibility():
@@ -171,9 +172,75 @@ def test_json_loads_keeps_a_surrogate_pair():
     assert ln.json_loads('"\\ud83d\\ude00"') == "\U0001f600"
 
 
+_BOUND = _json_load._MAX_DEPTH
+
+
+def _nested(depth: int, shape: str = "array") -> str:
+    if shape == "array":
+        return "[" * depth + "]" * depth
+    return '{"a": ' * depth + "1" + "}" * depth
+
+
+def _depth_of(value) -> int:
+    # Walked in a loop: comparing two values this deep would itself recurse.
+    depth = 0
+    while isinstance(value, list | dict):
+        depth += 1
+        if not value:
+            break
+        value = value[0] if isinstance(value, list) else value["a"]
+    return depth
+
+
+def test_the_nesting_bound_is_the_loaders_own():
+    assert _BOUND == 512
+
+
+@pytest.mark.parametrize("shape", ("array", "object"))
+def test_json_loads_takes_a_document_nested_to_the_bound(shape):
+    assert _depth_of(ln.json_loads(_nested(_BOUND, shape))) == _BOUND
+
+
+@pytest.mark.parametrize("shape", ("array", "object"))
+def test_json_loads_refuses_one_level_past_the_bound_where_it_opens(shape):
+    doc = _nested(_BOUND + 1, shape)
+    with pytest.raises(ln.JSONDecodeError, match="recursion depth") as refused:
+        ln.json_loads(doc)
+    opener = "[" if shape == "array" else "{"
+    assert doc[refused.value.pos] == opener
+    assert doc[: refused.value.pos].count(opener) == _BOUND
+
+
 def test_json_loads_refuses_a_document_nested_too_deep_as_a_decode_error():
     with pytest.raises(ln.JSONDecodeError, match="recursion depth"):
         ln.json_loads("[" * 100_000 + "]" * 100_000)
+
+
+@pytest.mark.parametrize(
+    "inner",
+    ('"' + "[{" * _BOUND + '"', '"\\"' + "[" * _BOUND + '"', '"\\\\"'),
+    ids=("brackets", "after-an-escaped-quote", "escaped-backslash"),
+)
+def test_brackets_inside_a_string_do_not_count(inner):
+    doc = "[" * _BOUND + inner + "]" * _BOUND
+    assert _depth_of(ln.json_loads(doc)) == _BOUND
+
+
+def test_a_string_that_ends_in_an_escaped_backslash_closes_before_the_brackets_after_it():
+    doc = '["\\\\", ' + _nested(_BOUND) + "]"
+    with pytest.raises(ln.JSONDecodeError, match="recursion depth"):
+        ln.json_loads(doc)
+
+
+def test_the_fuzzy_parsers_apply_the_same_bound():
+    assert _depth_of(ln.fuzzy_json(_nested(_BOUND))) == _BOUND
+    assert _depth_of(ln.extract_json(_nested(_BOUND))) == _BOUND
+    assert _depth_of(ln.extract_json("```json\n" + _nested(_BOUND) + "\n```")) == _BOUND
+    deep = _nested(_BOUND + 1)
+    with pytest.raises(ValueError, match="Invalid JSON string"):
+        ln.fuzzy_json(deep)
+    assert ln.extract_json(deep) == []
+    assert ln.extract_json("```json\n" + deep + "\n```") == []
 
 
 def test_json_loads_refuses_a_utf8_byte_order_mark():
