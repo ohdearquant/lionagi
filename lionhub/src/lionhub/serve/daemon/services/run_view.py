@@ -360,9 +360,21 @@ async def get_schedule_status_view(db: Any, schedule_id: str) -> dict[str, Any] 
         # layer reported no reason of its own.
         latest_run = {**run, **build_run_view(run, invocation, sessions)}
         exit_code = exit_code_for_view(run, invocation, sessions)
-    # The newest enable, disable or creation event, as the detail route serves it, so a
-    # status read can say who last changed the schedule and how that was known.
+    # Who last changed the schedule and how that was known, as `li schedule status` prints
+    # it: only those fields of the newest enable, disable or creation event. The event and
+    # the history object stay on the record route.
     history = await db.get_schedule_history(schedule_id, limit=1)
+    newest = history["events"][0] if history["events"] else None
+    last_change = None
+    if newest is not None:
+        provenance = (newest.get("metadata") or {}).get("provenance") or {}
+        last_change = {
+            "status": newest.get("status"),
+            "actor": newest.get("actor"),
+            "assurance": provenance.get("assurance"),
+            "reason_summary": newest.get("reason_summary"),
+            "created_at": newest.get("created_at"),
+        }
     return {
         "schedule": {
             "id": schedule["id"],
@@ -373,10 +385,7 @@ async def get_schedule_status_view(db: Any, schedule_id: str) -> dict[str, Any] 
             "interval_sec": schedule.get("interval_sec"),
             "next_fire_at": schedule.get("next_fire_at"),
         },
-        "lifecycle": {
-            "available": history["available"],
-            "latest": history["events"][0] if history["events"] else None,
-        },
+        "last_change": last_change,
         "latest_run": latest_run,
         "exit_code": exit_code,
     }

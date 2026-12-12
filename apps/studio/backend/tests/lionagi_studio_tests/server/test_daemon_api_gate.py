@@ -1103,7 +1103,14 @@ def test_a_change_records_what_the_client_says_about_who_made_it(tmp_path, monke
         "failure_category": "not_provided",
     }
     status = client.get(f"/api/schedules/{schedule_id}/status").json()
-    assert status["lifecycle"]["latest"]["id"] == enabled["id"]
+    # The status view says who last changed it with only what the CLI prints.
+    assert status["last_change"] == {
+        "status": "enabled",
+        "actor": "agent:ops",
+        "assurance": "client_reported",
+        "reason_summary": enabled["reason_summary"],
+        "created_at": enabled["created_at"],
+    }
 
 
 def test_a_change_that_says_nothing_records_that_nothing_was_said(tmp_path, monkeypatch):
@@ -1207,8 +1214,15 @@ def test_schedule_status_response_shape(tmp_path, monkeypatch):
     r = client.get(f"/api/schedules/{schedule_id}/status")
     assert r.status_code == 200
     body = r.json()
-    assert sorted(body.keys()) == ["exit_code", "latest_run", "lifecycle", "schedule"]
-    assert sorted(body["lifecycle"].keys()) == ["available", "latest"]
+    assert sorted(body.keys()) == ["exit_code", "last_change", "latest_run", "schedule"]
+    change = body["last_change"]
+    assert change is None or sorted(change) == [
+        "actor",
+        "assurance",
+        "created_at",
+        "reason_summary",
+        "status",
+    ]
     assert sorted(body["schedule"].keys()) == [
         "cron_expr",
         "enabled",

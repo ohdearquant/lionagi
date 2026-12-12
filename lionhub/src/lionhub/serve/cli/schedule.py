@@ -310,24 +310,23 @@ def _printable(value: object) -> str:
     )
 
 
-def _fmt_lifecycle_event(event: dict[str, Any]) -> str:
-    """One line for a schedule's newest history event: what it became, who changed it,
-    and why, with the actor labelled by how it was known (``client-reported``).
+def _fmt_last_change(change: dict[str, Any]) -> str:
+    """One line for the status view's ``last_change``: what the schedule became, who
+    changed it, and why, with the actor labelled by how it was known (``client-reported``).
 
     The actor and reason are whatever a client sent, so every stored value is printed
     through :func:`_printable`."""
-    provenance = (event.get("metadata") or {}).get("provenance") or {}
-    actor = event.get("actor")
-    assurance = provenance.get("assurance")
+    actor = change.get("actor")
+    assurance = change.get("assurance")
     if not actor:
         who = "(not recorded)"
     elif isinstance(assurance, str) and assurance != "unavailable":
         who = f"{_printable(actor)} ({_printable(assurance.replace('_', '-'))})"
     else:
         who = _printable(actor)
-    line = f"{_printable(event.get('status') or '?')} by {who}"
-    if event.get("reason_summary"):
-        line += f" — {_printable(event['reason_summary'])}"
+    line = f"{_printable(change.get('status') or '?')} by {who}"
+    if change.get("reason_summary"):
+        line += f" — {_printable(change['reason_summary'])}"
     return line
 
 
@@ -364,9 +363,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
         f"{schedule.get('id', args.id)}  {'enabled' if schedule.get('enabled') else 'disabled'}  {trigger}"
     )
     print(f"next:        {_fmt_rfc3339(schedule.get('next_fire_at'))}")
-    change = (result.get("lifecycle") or {}).get("latest")
-    if change:
-        print(f"changed:     {_fmt_lifecycle_event(change)}")
+    change = result.get("last_change")
+    if isinstance(change, dict):
+        print(f"changed:     {_fmt_last_change(change)}")
     if latest is None:
         print("last run:    (none)")
         return int(result.get("exit_code", 2))
