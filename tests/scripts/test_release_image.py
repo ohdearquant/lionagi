@@ -81,6 +81,10 @@ RELEASE_TEST_RUN = (
 UV_INSTALL_RUN = (
     'curl -LsSf https://astral.sh/uv/install.sh | sh\necho "$HOME/.cargo/bin" >> $GITHUB_PATH\n'
 )
+# The test job sets up as the required CI lane does, with the shared action taken from this
+# workflow's own revision, so a repair run of an older tag still finds it.
+TEST_SETUP_SOURCE = ".github/.workflow-source"
+TEST_SETUP_ACTION = f"./{TEST_SETUP_SOURCE}/.github/actions/setup-python-tests"
 HISTORICAL_RELEASE_PYTHONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]
 CURRENT_RELEASE_PYTHONS = HISTORICAL_RELEASE_PYTHONS[1:]
 TEST_MATRIX_VERSION = "${{ matrix.python-version }}"
@@ -601,7 +605,8 @@ def assert_workflow_contract(document):
     }
     assert {name: job["runs-on"] for name, job in jobs.items()} == {
         "source": "ubuntu-latest",
-        "test": "ubuntu-latest",
+        # The shared test setup starts PostgreSQL 16 from this image's packages.
+        "test": "ubuntu-24.04",
         "deploy": "ubuntu-latest",
         "docker": "ubuntu-latest",
         "verify-image": "ubuntu-latest",
@@ -688,12 +693,20 @@ def assert_workflow_contract(document):
             "run": TAG_GUARD_RUN,
         },
         {
-            "name": "Set up Python ${{ matrix.python-version }}",
-            "uses": SETUP_PYTHON_ACTION,
-            "with": {"python-version": "${{ matrix.python-version }}"},
+            "name": "Check out the shared test setup",
+            "uses": CHECKOUT_ACTION,
+            "with": {
+                "ref": "${{ github.workflow_sha }}",
+                "path": TEST_SETUP_SOURCE,
+                "sparse-checkout": ".github/actions/setup-python-tests",
+                "persist-credentials": False,
+            },
         },
-        {"name": "Install uv", "run": UV_INSTALL_RUN},
-        {"name": "Install dependencies", "run": "uv venv\nuv sync --all-extras\n"},
+        {
+            "name": "Set up Python ${{ matrix.python-version }}",
+            "uses": TEST_SETUP_ACTION,
+            "with": {"python-version": TEST_MATRIX_VERSION},
+        },
     ]
     assert set(test_step) == {"name", "shell", "run"}
     assert test_step["name"] == "Run tests" and test_step["shell"] == "bash"
@@ -962,7 +975,10 @@ def test_workflow_tests_builds_and_verifies_one_resolved_source():
         "test-checkout-resolved-commit",
         "test-tag-guard-removed",
         "test-tag-guard-after-install",
-        "install-run-replaced",
+        "test-setup-from-tested-tag",
+        "test-setup-source-at-tag",
+        "test-setup-version-pinned",
+        "test-runs-on-latest",
         "source-step-inserted",
         "deploy-step-inserted",
         "deploy-checkout-tag",
@@ -1169,13 +1185,26 @@ def test_workflow_contract_rejects_publication_wiring_mutations(mutation):
         )
         steps.remove(tag_guard)
         steps.insert(
-            next(i for i, s in enumerate(steps) if s.get("name") == "Install dependencies") + 1,
+            next(i for i, s in enumerate(steps) if s.get("uses") == TEST_SETUP_ACTION) + 1,
             tag_guard,
         )
     elif mutation == "run-tests-skipped":
         next(s for s in test["steps"] if s.get("name") == "Run tests")["if"] = "false"
-    elif mutation == "install-run-replaced":
-        next(s for s in test["steps"] if s.get("name") == "Install dependencies")["run"] = "true"
+    elif mutation == "test-setup-from-tested-tag":
+        # The tag's own copy, which an older tag may lack or carry without PostgreSQL.
+        next(s for s in test["steps"] if s.get("uses") == TEST_SETUP_ACTION)["uses"] = (
+            "./.github/actions/setup-python-tests"
+        )
+    elif mutation == "test-setup-source-at-tag":
+        next(s for s in test["steps"] if s.get("with", {}).get("path") == TEST_SETUP_SOURCE)[
+            "with"
+        ]["ref"] = TEST_CHECKOUT_REF
+    elif mutation == "test-setup-version-pinned":
+        next(s for s in test["steps"] if s.get("uses") == TEST_SETUP_ACTION)["with"][
+            "python-version"
+        ] = "3.12"
+    elif mutation == "test-runs-on-latest":
+        test["runs-on"] = "ubuntu-latest"
     elif mutation == "source-step-inserted":
         source["steps"].insert(1, {"name": "Overwrite resolver", "run": "true"})
     elif mutation == "deploy-step-inserted":
