@@ -755,7 +755,7 @@ eligible entry identify the executable and each complete non-option argument nam
 file relative to that working directory or by absolute path. Cover each such project file,
 including those reached through a link. For a link in the project pointing outside it, show
 both the link and its destination. External file contents remain outside the project digest
-check. Use the approved resolved external path directly whenever lookup traverses the project.
+check. Use the approved resolved external path directly when lookup passes through the project.
 Require new approval if the resolution changes.
 
 Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
@@ -778,14 +778,26 @@ any project entry, open the covered regular files under the ordinary checks and 
 private storage outside the project as in D7. Hash each completed copy and compare the whole
 list to the approval. Keep each verified copy alive through its last use. Substitute its
 absolute path at the recorded argv position, including for a script passed to an interpreter.
-Use the resolved executable for external programs. Keep the working directory, remaining
-arguments and P4 order. Remove the copies on every exit, including partial preparation,
-a refusal, timeout or cancellation.
+Bind the executable separately. For a project executable, pass the verified private copy
+as the executable to process creation (`GroupLaunch(..., executable=...)`) and require the
+launcher to execute that copy. Changing `argv[0]` alone is insufficient. For an external
+program, use its resolved executable path. Keep the working directory, remaining arguments
+and P4 order. Remove the copies on every exit, including partial preparation, a refusal,
+timeout or cancellation.
 
 Leave the whole layer out on a new, missing, moved, unreadable, changed or non-regular file,
-a resolution change, or any failure to bind the inputs. Name the omission and trust command
-once under P1. The layer's failure rules do not apply. Global entries continue. Never update
-the record automatically. A legacy settings-only approval still admits a layer with no eligible
+a resolution change, or any failure to bind the inputs. Report the first affected file in
+settings order, then argument order. Write one line to stderr. Use its JSON-quoted
+project-relative name from the approval or the verified settings. Escape control characters and
+omit absolute paths, external targets, other arguments and envelope data. For a failed
+binding of `hooks/check.py` the exact line ends with one newline.
+
+```text
+lionagi hooks: could not bind "hooks/check.py". Project hooks skipped. Review with `li hooks trust --project`.
+```
+
+The layer's failure rules do not apply. Global entries continue. Never update the record
+automatically. A legacy settings-only approval still admits a layer with no eligible
 hand-written entries. Otherwise require a fresh `li hooks trust --project` and explain the upgrade
 once.
 
@@ -793,16 +805,42 @@ The private storage and trusted external tools must be outside the project write
 This check covers the named inputs above. It cannot identify code reached via a module name,
 inline shell, option value, dynamic import or another program.
 
+**Observed compatibility.** Static inspection at fixed commits. Count each configured command
+once and inspect the named script, with the project variable replaced by its root for the
+inventory only. The two external projects supply real command shapes for comparison. These
+registrations do not imply LionAGI import, execution or measured failures.
+
+| Tracked configuration | Commands | Direct dependencies on the script's location | Other observations |
+| --- | ---: | --- | --- |
+| [LionAGI at c1842aaa](https://github.com/ohdearquant/lionagi/tree/c1842aaabde96b8ce4c05a1ffd1cff225f23a2f7) | 0 | No tracked project settings | Eight test fixture commands and six separate TOML examples excluded |
+| [Claude Code Hooks Mastery at 052ad1cb](https://github.com/disler/claude-code-hooks-mastery/blob/052ad1cbd5aeb1ec4a1def22012d1293c6225625/.claude/settings.json) | 13 | Five scripts use `__file__`. Two depend on their location with the configured flags. One of those two imports siblings. | Eleven call `load_dotenv()` without a path |
+| [PostHog at 91bf421c](https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/.claude/settings.json) | 3 | None of the three shell scripts locates files from its own script path | One runs a helper from the project working directory |
+
+In the Python sample, withhold `notification.py` and `subagent_stop.py` in the configured
+forms. Both enable notification helpers. The second also looks up modules beside the script.
+In `stop.py`, `session_start.py` and `subagent_start.py`, the relevant options are off.
+The eleven calls can change [where configuration is found](https://saurabh-kumar.com/python-dotenv/reference/#find_dotenv)
+depending on the environment. They include both direct cases. Check that requirement at
+approval. Neither external configuration names a virtual environment interpreter link.
+Under this rule the two direct cases would exclude one entire layer in this sample. A
+static count cannot establish portability for the others.
+
+**Start cost.** No end-to-end timing with binding is available yet. Before enabling the rule,
+compare the same installed build with and without covered files on the reference machine.
+Keep the global and project responses and the first of 50 fresh PreToolUse processes in
+both samples. Record the file counts and bytes, median, nearest-rank p95 and maximum.
+A p95 above 100 ms requires another decision before enabling the check by default.
+
 **Acceptance.** Keep settings bytes fixed while changing a program or a script passed to an
 interpreter. Replace each original after verification and before use, including in-place and
-link changes. Only approved bytes may run. Make the last copy fail and prove that no project
-entry starts. Verify cleanup on all exits. Cover a second working directory, two resolutions of
+link changes. Check the actual process executable separately from argument zero. Only approved
+bytes may run. Make the last copy fail and prove that no project entry starts. Verify cleanup
+on all exits. Cover a second working directory, two resolutions of
 the same name, additions, removals, links across the project root, a non-regular replacement,
 path-dependent commands, a change during the prompt, a settings edit, an old record, an empty
 checked list and mixed imported and hand-written commands. Verify one omission notice, no
 project execution or refusal on omission, global delivery, successful reapproval and no
-argument or envelope leakage. Compare start times with and without covered files before
-enabling the new check.
+argument or envelope leakage. Check the exact diagnostic, including a file name with a newline.
 
 ### Proposed clarification to P6 — additional context
 
