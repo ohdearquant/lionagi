@@ -532,6 +532,9 @@ def test_refusal_summary_is_single_line_bounded_and_redacted():
         "Authorization:Bearer <value>",
         "authorization=Bearer <value>",
         "access_token=Bearer <value>",
+        "access_token=Basic <value>",
+        "token: Token <value>",
+        "api_key=Digest <value>",
         "api_key=<value>",
         "'token' = '<value>'",
         'Proxy-Authorization: Custom "<value>"',
@@ -548,6 +551,11 @@ def test_refusal_summary_redacts_headers_and_quoted_fields(template):
 
     assert sample not in summary
     assert "[redacted]" in summary
+
+
+def test_refusal_summary_keeps_the_reason_after_a_plain_token():
+    error = {"message": "token=" + "abc retry later"}
+    assert _first_op_error({"results": [{"error": error}]}) == "token=[redacted] retry later"
 
 
 @pytest.mark.parametrize("quote", ["'", '"'])

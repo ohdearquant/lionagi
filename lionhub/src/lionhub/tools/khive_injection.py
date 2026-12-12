@@ -49,6 +49,9 @@ _UNTRUSTED_CLOSE_RE = re.compile(r"</untrusted-context", re.IGNORECASE)
 _ERROR_PATH_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z]:\\|/)[^\s,;]+")
 _ERROR_ASSIGNMENT_RE = re.compile(r"""(?<![\w.-])["']?([\w.-]+)["']?\s*[:=]\s*""")
 _ERROR_SCHEME_RE = re.compile(r"[A-Za-z][\w.+-]*\s+(?=[^,;\s])")
+_ERROR_AUTH_SCHEMES = frozenset(
+    {"basic", "bearer", "token", "digest", "negotiate", "hmac", "apikey"}
+)
 # Consume a complete quoted value, including spaces, separators and escaped quotes.
 _ERROR_VALUE_RE = re.compile(
     r'"(?:\\.|[^"\\])*(?:"|\\?$)|'
@@ -335,7 +338,8 @@ def _safe_error_summary(value: Any) -> str:
             continue
         pos = match.end()
         if (scheme := _ERROR_SCHEME_RE.match(text, pos)) and (
-            match[1].lower().endswith("authorization") or scheme[0].strip().lower() == "bearer"
+            match[1].lower().endswith("authorization")
+            or scheme[0].strip().lower() in _ERROR_AUTH_SCHEMES
         ):
             pos = scheme.end()
         if value_match := _ERROR_VALUE_RE.match(text, pos):
