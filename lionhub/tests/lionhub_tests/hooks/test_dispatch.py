@@ -301,6 +301,79 @@ def test_context_past_the_cap_drops_whole_contributions_and_names_them(
     assert "hook_2.py" in context
 
 
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize(
+    "event",
+    [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PermissionRequest",
+        "PreCompact",
+        "Notification",
+        "Stop",
+        "SubagentStop",
+        "SessionEnd",
+    ],
+)
+def test_dispatcher_context_reply_preserves_global_then_project_order(
+    env: Env,
+    event: str,
+    harness: str,
+) -> None:
+    # Exercise the dispatcher reply only. The harness may ignore an event or its output.
+    def context(text: str) -> dict[str, Any]:
+        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+
+    first = hook(env.script(_reply(context("global"))), direction="harness")
+    plain = hook(env.script("print('plain')\n"), direction="harness")
+    last = hook(env.script(_reply(context("project"))), direction="harness")
+    settings = env.project_settings({event: [group(last)]})
+    env.settings(
+        {event: [group(first, plain)]}, trusted_hook_settings=[project_settings_record(settings)]
+    )
+    packet = json.dumps({"cwd": str(env.project), "hook_event_name": event}).encode()
+    joined = (
+        "global\nplain\nproject"
+        if event in ("SessionStart", "UserPromptSubmit")
+        else "global\nproject"
+    )
+    assert _call([event, "--harness", harness], packet) == (
+        0,
+        json.dumps(context(joined)) + "\n",
+        "",
+    )
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize(("cap", "overflow"), [(6, "b"), (8, "excess")])
+def test_context_cap_counts_utf8_and_separator_then_drops_the_whole_tail(
+    env: Env, monkeypatch: pytest.MonkeyPatch, harness: str, cap: int, overflow: str
+) -> None:
+    assert dispatch_module._CONTEXT_CAP_BYTES == 256 * 1024
+    monkeypatch.setattr(dispatch_module, "_CONTEXT_CAP_BYTES", cap)
+    entries = [
+        hook(
+            env.script(_reply({"hookSpecificOutput": {"additionalContext": text}})),
+            direction="harness",
+        )
+        for text in ("éé", "a", overflow, "c")
+    ]
+    env.settings({"Stop": [group(*entries)]})
+    result = env.run("Stop", {"stop_hook_active": False}, harness=harness)
+    expected = (
+        "éé\na\n[lionagi hooks: the context of Stop entry 'hook_3.py' (matcher '*'), "
+        "Stop entry 'hook_4.py' (matcher '*') was left out: the joined context is "
+        f"capped at {cap} bytes]"
+    )
+    assert result.exit_code == 0 and result.stderr == ""
+    assert answer(result) == {
+        "hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": expected}
+    }
+
+
 def test_system_messages_join_and_suppress_output_is_any(env: Env) -> None:
     one = env.script("print(json.dumps({'systemMessage': 'one', 'suppressOutput': True}))\n")
     two = env.script("print(json.dumps({'systemMessage': 'two'}))\n")

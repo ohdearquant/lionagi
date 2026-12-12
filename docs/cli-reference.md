@@ -1061,7 +1061,13 @@ the harness's user settings, one command per event, for example in Claude Code:
   matching entry in an admitted layer can refuse.
 - Exit 2, `decision: block`, `permissionDecision: deny` or `continue: false` stops the chain of
   entries. Otherwise on `PreToolUse` an ask outranks an allow, and an allow carries the last
-  `updatedInput`. Context is joined up to 256 KiB.
+  `updatedInput`.
+- `li` joins `additionalContext` in entry order, including on `Stop`, `SubagentStop`,
+  `Notification` and `SessionEnd`. Plain text contributes only on `SessionStart` and
+  `UserPromptSubmit`. The 256 KiB limit counts UTF-8 bytes and separators. When a
+  contribution would exceed the limit, `li` omits it and all later contributions
+  and adds a notice naming the omitted entries. The harness can ignore the reply.
+  Use a permission decision for a refusal.
 - `li` relays the answer. The harness decides whether the tool runs. In a `PreToolUse` check
   with **Codex CLI 0.177.1**, only `permissionDecision: deny` stopped the command among the
   replies tested. With `permissionDecision: ask` or `continue: false` the original command ran.

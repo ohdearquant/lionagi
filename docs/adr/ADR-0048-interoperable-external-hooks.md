@@ -3,8 +3,8 @@
 - **Status**: Accepted, amended 2026-11-23 (Amendment 1), 2026-11-24 (Amendment 2) and 2026-12-03
   (Amendment 3)
 - **Kind**: Aspirational
-- **Implementation-status**: partial. The harness dispatcher implements P3, P4 and P6
-  permission answers and imported guards. The P6 context clarification remains proposed.
+- **Implementation-status**: partial. The harness dispatcher implements the P3, P4 and P6
+  clauses for permission requests and the P6 rule for joining additional context.
 - **Area**: hooks
 - **Date**: 2026-07-12
 - **Relations**: extends ADR-0047 (hook mechanism scopes — this ADR adds an external,
@@ -752,9 +752,9 @@ request must never receive a plain allow after a refused edit. Verify that a nes
 permission decision on a different event cannot stop that event's chain. Record the
 harness version separately for each live outcome.
 
-### Proposed clarification to P6 — additional context
+### Clarification to P6 — additional context
 
-**Status: Proposed.** The join rule describes the single reply produced by `li`.
+**Status: Accepted.** The join rule describes the single reply produced by `li`.
 Keep the P6 order, byte cap, plain text event set and truncation notice. Preserve
 `additionalContext` in the reply, including on events where the harness may ignore
 it. No entry may depend on context reaching the model as evidence of a refusal.
