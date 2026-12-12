@@ -1328,6 +1328,8 @@ async def setup_orchestration(
     _orc_provider = orc_imodel.endpoint.config.provider
     orc_kwargs = orc_imodel.endpoint.config.kwargs
     if cwd:
+        # Set before attribute_khive_servers reads it below: the repo is the provider's
+        # directory, and its actor config decides whether the khive servers need --actor.
         orc_kwargs.setdefault("repo", Path(cwd))
     run_mcp_servers = attribute_khive_servers(
         run_mcp_servers, orc_khive_actor, cwd=orc_kwargs.get("repo")

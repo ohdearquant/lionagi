@@ -43,7 +43,7 @@ from lionagi.ln._proc import (
     start_time_matches,
 )
 from lionagi.ln.concurrency import current_time, sleep
-from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_ENV
+from lionhub.agent.khive_actor import ACTOR_CONFIG_PATH, MINTED_CHILD_ACTOR_ENV
 from lionhub.orchestration import _profile_mcp
 from lionhub.orchestration.runs import (
     _MCP_AGENT_RUN_ID,
@@ -1176,7 +1176,7 @@ def _submit_cwd() -> str | None:
         return None
 
 
-_ACTOR_CONFIG = os.path.join(".khive", "config.toml")
+_ACTOR_CONFIG = ACTOR_CONFIG_PATH
 
 
 def _withdraw_fresh_mint(fresh: tuple[str, os.stat_result, bool] | None) -> None:

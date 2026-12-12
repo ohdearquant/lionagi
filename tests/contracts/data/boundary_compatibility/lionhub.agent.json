@@ -60,7 +60,7 @@
       "__all__ = (\n    \"END_GRACE_SECONDS\",\n    \"SESSION_PROVIDERS\",\n    \"InteractiveSessionError\",\n    \"SessionLaunch\",\n    \"end_session\",\n    \"get_session\",\n    \"list_sessions\",\n    \"plan_launch\",\n    \"resume_session\",\n    \"start_session\",\n    \"validate_session_name\",\n)"
     ],
     "lionhub/src/lionhub/agent/khive_actor.py": [
-      "__all__ = (\n    \"KHIVE_ACTOR_ENV\",\n    \"MINTED_CHILD_ACTOR_ENV\",\n    \"attribute_khive_servers\",\n    \"child_khive_actor\",\n    \"is_khive_server\",\n    \"minted_child_actor\",\n    \"run_khive_actor\",\n)"
+      "__all__ = (\n    \"ACTOR_CONFIG_PATH\",\n    \"KHIVE_ACTOR_ENV\",\n    \"MINTED_CHILD_ACTOR_ENV\",\n    \"attribute_khive_servers\",\n    \"child_khive_actor\",\n    \"config_actor_id\",\n    \"is_khive_server\",\n    \"minted_child_actor\",\n    \"run_khive_actor\",\n)"
     ],
     "lionhub/src/lionhub/agent/nudge.py": [
       "__all__ = (\n    \"NudgeContext\",\n    \"NudgeEngine\",\n    \"NudgeRule\",\n    \"ToolCallRecord\",\n    \"default_nudge_rules\",\n)"
@@ -198,6 +198,7 @@
     "lionhub/src/lionhub/agent/khive_actor.py": [
       "attribute_khive_servers",
       "child_khive_actor",
+      "config_actor_id",
       "is_khive_server",
       "minted_child_actor",
       "run_khive_actor"
