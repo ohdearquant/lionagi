@@ -737,54 +737,6 @@ request must never receive a plain allow after a refused edit. Verify that a nes
 permission decision on a different event cannot stop that event's chain. Record the
 harness version separately for each live outcome.
 
-### Proposed amendment to P3 — detect changes to files named by project commands
-
-**Status: Proposed.** This replaces the settings-only limitation in P3 for project entries
-without `source` that the harness reader can run. Leave global entries, D7 approvals and
-the agent direction unchanged.
-
-Use one checked read of the project settings file for the digest, the preview and the
-record. At approval, identify the project by the directory containing the discovered
-`.lionagi` directory. Resolve commands using the dispatch working directory and executable
-lookup rules. For each eligible entry identify the executable and each complete non-option
-argument that names a regular file relative to that working directory or by absolute path.
-Record those files inside the project. If a path inside the project resolves to an external
-target, show the link and its external destination, record that resolution separately and
-require new approval when it changes. Preserve external interpreter links such as those in
-a virtual environment. External file contents stay outside the project digest check.
-
-Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
-item contains the command hash, argument position (zero for the executable), resolved
-project-relative file name and SHA-256 of the opened regular file. For external links
-record only the command hash, position and digest of the resolved path, in a separate list.
-Sort and deduplicate identical items. An empty checked list is explicit. Store no envelope,
-other arguments or file contents. Identify all covered files and the limits of the check in
-the prompt. Confirm against a fresh checked read. If the settings or covered files changed
-while the prompt was open, refuse the approval. Keep D7's trust-step refusal before any read.
-
-At dispatch, first check the settings path and digest as P3 requires. Only then parse those
-same bytes and recompute the complete list for the current working directory. Compare at
-admission before running any project entry. Leave the whole layer out on a file that is
-new, missing, moved, unreadable, changed, no longer regular or changed in its link
-resolution. Name the omission and the trust command once under P1. The layer's failure rules
-do not apply. Global entries continue. Never update the record automatically. A legacy
-settings-only approval still admits a layer with no eligible hand-written entries.
-Otherwise require a fresh `li hooks trust --project` and explain the upgrade once.
-
-This detects changes since approval at admission time. It does not prevent a concurrent
-replacement after the check. Keep the program's paths, working directory and arguments.
-Only D7's existing private executable copy binds actual execution to checked bytes. This
-proposal cannot identify code reached via a module name, inline shell, option value,
-dynamic import or another program. State these limits and the cost of hashing at approval.
-
-**Acceptance.** Keep settings bytes fixed while changing a program or a script passed to an
-interpreter. Cover a second working directory, two resolutions of the same name, additions,
-removals, links across the project root, a non-regular replacement, a change during the
-prompt, a settings edit, an old record, an empty checked list and mixed imported and
-hand-written commands. Verify one omission notice, no project execution or refusal, global
-delivery, successful reapproval and no argument or envelope leakage. Compare start times
-with and without covered files before enabling the new check.
-
 ### Proposed clarification to P6 — additional context
 
 **Status: Proposed.** The join rule describes the single reply produced by `li`.
