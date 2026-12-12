@@ -445,21 +445,46 @@ _HOME_CONFIG_DIRS = ("hooks", "playbooks", "skills")
 _MAX_LINK_HOPS = 40
 
 
-def _link_hops(path: str) -> list[str]:
-    """Each link the last component of ``path`` leads through, then the path it resolves to.
+def _directory_links_on(directory: str) -> list[str]:
+    """Each link met while ``directory`` is resolved one component at a time, as the kernel does.
 
-    The walk starts in the real directory holding the last component, so a ``..`` is taken
-    where a preceding link leads, as it is when the file is read, and the last component is
-    named there when it is a link. Each later hop is named, not only the last, because
-    replacing any link in a chain redirects what the first one loads. A link that is a
-    directory component of the path or of a hop is followed but not named. Resolution is not
-    strict, so a link whose target is missing still names that target.
+    A link is named in the real directory that holds it, and the links on the way to its target
+    are named too. A ``..`` is taken from the real directory reached so far.
+    """
+    found: dict[str, None] = {}
+
+    def walk(path: str, depth: int) -> None:
+        current = os.sep
+        for part in Path(path).parts[1:]:
+            if part == "..":
+                current = os.path.dirname(current)
+                continue
+            candidate = os.path.join(current, part)
+            if os.path.islink(candidate) and candidate not in found and depth < _MAX_LINK_HOPS:
+                found[candidate] = None
+                try:
+                    walk(os.path.join(current, os.readlink(candidate)), depth + 1)
+                except OSError:
+                    pass
+            current = os.path.realpath(candidate)
+
+    walk(directory if os.path.isabs(directory) else os.path.join(os.getcwd(), directory), 0)
+    return list(found)
+
+
+def _link_chain(path: str) -> tuple[list[str], list[str]]:
+    """The hops ``_link_hops`` names for ``path``, and the directory links on the way to each.
+
+    The directory links are those met in the directory part of ``path`` and of each hop as the
+    link that leads to it spells it, so a link a hop is reached through is found even though the
+    hop itself is named in its real directory.
     """
     hops: list[str] = []
     expanded = os.path.expanduser(path)
     while len(expanded) > 1 and expanded.endswith(("/", "/.")):
         expanded = expanded[:-1] if expanded.endswith("/") else expanded[:-2]
     parent, name = os.path.split(expanded)
+    directories = _directory_links_on(parent or os.curdir)
     if name in ("", ".", ".."):
         current = os.path.realpath(expanded)
     else:
@@ -475,6 +500,7 @@ def _link_hops(path: str) -> list[str]:
             break
         parent = os.path.realpath(os.path.dirname(current))
         nxt = os.path.join(parent, target)
+        directories += _directory_links_on(os.path.dirname(nxt))
         name = os.path.basename(nxt)
         if name in ("", ".", ".."):
             nxt = os.path.realpath(nxt)
@@ -488,7 +514,23 @@ def _link_hops(path: str) -> list[str]:
         hops.append(str(Path(path).expanduser().resolve()))
     except (OSError, RuntimeError):
         pass
-    return list(dict.fromkeys(hops))
+    return list(dict.fromkeys(hops)), list(dict.fromkeys(directories))
+
+
+def _link_hops(path: str) -> list[str]:
+    """Each link the last component of ``path`` leads through, then the path it resolves to.
+
+    The walk starts in the real directory holding the last component, so a ``..`` is taken
+    where a preceding link leads, as it is when the file is read, and the last component is
+    named there when it is a link. Each later hop is named, not only the last, because
+    replacing any link in a chain redirects what the first one loads. A link that is a
+    directory component of the path or of a hop is not among these names, because each of them
+    becomes a denial of the path and of everything under it; ``_link_chain`` reports those
+    links separately, and ``claude_settings_for`` denies each one the child could replace by its
+    entry alone. Resolution is not strict, so a link whose target is missing still names that
+    target.
+    """
+    return _link_chain(path)[0]
 
 
 def _written_and_resolved(path: str) -> list[str]:
@@ -497,9 +539,9 @@ def _written_and_resolved(path: str) -> list[str]:
     return list(dict.fromkeys([written, *_link_hops(path)]))
 
 
-def _link_targets_under(root: str) -> list[str]:
-    """Every hop and target of each link in the tree at ``root``, linked directories followed."""
-    targets: list[str] = []
+def _links_under(root: str) -> list[str]:
+    """Each link in the tree at ``root``, linked directories followed."""
+    links: list[str] = []
     seen: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
         real = os.path.realpath(dirpath)
@@ -510,7 +552,15 @@ def _link_targets_under(root: str) -> list[str]:
         for name in (*dirnames, *filenames):
             entry = os.path.join(dirpath, name)
             if os.path.islink(entry):
-                targets += _link_hops(entry)
+                links.append(entry)
+    return links
+
+
+def _link_targets_under(root: str) -> list[str]:
+    """Every hop and target of each link in the tree at ``root``, linked directories followed."""
+    targets: list[str] = []
+    for entry in _links_under(root):
+        targets += _link_hops(entry)
     return targets
 
 
@@ -547,6 +597,79 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
     # when lionagi was imported. The file that would be read now is named as well.
     paths += _written_and_resolved(str(user_settings_path(check=False)))
     return tuple(dict.fromkeys(paths))
+
+
+def _lionagi_home_config_directory_links() -> tuple[str, ...]:
+    """Each directory link on the way to the configuration ``lionagi_home_config_paths`` names.
+
+    Replacing such a link redirects what a later run loads as surely as replacing the file it
+    leads to. Each is named in the real directory that holds it.
+    """
+    from lionagi._paths import checked_lionagi_home
+    from lionagi.settings import user_settings_path
+
+    home = str(checked_lionagi_home("the configuration later runs load"))
+    links: list[str] = []
+    for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
+        written = f"{home}/{name}"
+        links += _link_chain(written)[1]
+        if name in _HOME_CONFIG_DIRS and os.path.isdir(written):
+            for entry in _links_under(written):
+                links += _link_chain(entry)[1]
+    links += _link_chain(str(user_settings_path(check=False)))[1]
+    return tuple(dict.fromkeys(links))
+
+
+#: Directory links already reported as left undenied, each reported once per process.
+_UNNAMED_DIRECTORY_LINKS: set[tuple[str, str]] = set()
+
+
+def _within(path: str, root: str) -> bool:
+    """Whether ``path`` is ``root`` or lies under it.
+
+    Both arguments must be real absolute paths: ``os.path.commonpath`` raises on a mix of
+    absolute and relative paths, and an unresolved link would compare by its name.
+    """
+    return os.path.commonpath([path, root]) == root
+
+
+def _directory_links_to_deny(
+    workspace: str | Path | None, allow_write: tuple[str, ...]
+) -> list[str]:
+    """The directory links on the way to the lionagi home configuration a child could replace.
+
+    A link is listed only when the child may write the directory holding it: the working
+    directory ``workspace`` or an ``allow_write`` root. Elsewhere the file-tool scope hook and
+    the sandbox's write limit already refuse to replace it, and denying it would make its
+    target read-only for nothing. A link whose target is, or holds, the working directory, a
+    writable root or the home directory is not listed either, because denying it would make
+    that directory read-only to the child; it is reported once at warning level, since a child
+    can still replace it.
+    """
+    roots = [os.path.realpath(os.path.expanduser(str(path))) for path in allow_write]
+    if workspace is not None:
+        roots.insert(0, os.path.realpath(os.path.expanduser(str(workspace))))
+    home = os.path.realpath(os.path.expanduser("~"))
+    listed: list[str] = []
+    for link in _lionagi_home_config_directory_links():
+        parent = os.path.realpath(os.path.dirname(link))
+        if not any(_within(parent, root) for root in roots):
+            continue
+        target = os.path.realpath(link)
+        if any(_within(root, target) for root in (*roots, home)):
+            if (link, target) not in _UNNAMED_DIRECTORY_LINKS:
+                _UNNAMED_DIRECTORY_LINKS.add((link, target))
+                logger.warning(
+                    "child_sandbox: the directory link %s leads to %s, which is or holds the "
+                    "working directory, a writable directory or the home directory, so it is not "
+                    "denied: denying it would make that directory read-only. A child can replace "
+                    "it and redirect what a later run loads from the lionagi home.",
+                    link,
+                    target,
+                )
+            continue
+        listed.append(link)
+    return listed
 
 
 def _lionagi_home_credentials() -> tuple[str, ...]:
@@ -1600,7 +1723,9 @@ def claude_settings_for(
     ``allowWrite`` by the sandbox, which does not cover the file tools, so ``Edit`` rules deny
     them ``policy.deny_edit``, ``DEFAULT_DENY_EDIT``, the read list, the run files
     (``run_state_paths``), the configuration later runs load from the lionagi home
-    (``lionagi_home_config_paths``) and every ``PROJECT_CONFIG_NAMES`` entry at any depth. Every
+    (``lionagi_home_config_paths``) and every ``PROJECT_CONFIG_NAMES`` entry at any depth. A
+    directory link on the way to that configuration, in a directory the child may write, is
+    denied by its entry alone (``_directory_links_to_deny``). Every
     other path outside the working directory stays writable to the file tools unless
     ``workspace`` is given: then a ``PreToolUse`` hook also refuses Edit, Write, MultiEdit and
     NotebookEdit on any target outside ``workspace`` and ``allow_write``. Claude Code
@@ -1626,6 +1751,13 @@ def claude_settings_for(
     ]
     for path in dict.fromkeys(edit):
         rules += [f"Edit({rule_path(path)})", f"Edit({rule_path(path)}/**)"]
+    # A directory link on the way to that configuration, in a directory the child may write, is
+    # denied by its entry alone: that refuses replacing the link and writing under its target,
+    # and leaves the rest of the working directory writable.
+    for link in _directory_links_to_deny(workspace, policy.allow_write):
+        rule = f"Edit({rule_path(link)})"
+        if rule not in rules:
+            rules.append(rule)
     for name in PROJECT_CONFIG_NAMES:
         rules += [f"Edit(//**/{name})", f"Edit(//**/{name}/**)"]
     settings: dict[str, Any] = {
