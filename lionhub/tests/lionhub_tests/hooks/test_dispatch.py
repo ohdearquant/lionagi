@@ -520,6 +520,43 @@ def test_a_registry_that_does_not_parse_is_own_failure(env: Env) -> None:
     assert env.run("Stop").exit_code == 1
 
 
+@pytest.mark.parametrize("value", ["[]", "false", '""', "0"])
+@pytest.mark.parametrize("location", ["global", "project", "project-root"])
+def test_falsy_non_mappings_are_dispatch_failures(
+    env: Env, monkeypatch: pytest.MonkeyPatch, location: str, value: str
+) -> None:
+    registry = f"hooks_external: {value}\n"
+    if location == "global":
+        (env.home / "settings.yaml").write_text(registry)
+    else:
+        path = env.project_settings({})
+        path.write_text(value if location == "project-root" else registry)
+        # An untrusted project cannot turn a malformed file into a refusal.
+        skipped = env.run("PreToolUse", TOOL)
+        assert skipped.exit_code == 0 and not skipped.stdout and "left out" in skipped.stderr
+        env.settings({}, trusted_hook_settings=[project_settings_record(path)])
+
+    result = env.run("PreToolUse", TOOL)
+    assert answer(result)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    expected = "do not hold a mapping" if location == "project-root" else "in hooks_external"
+    assert expected in result.stderr
+    assert str(env.project) not in result.stdout + result.stderr
+    assert env.run("Stop").exit_code == 1
+    monkeypatch.setenv(FAIL_OPEN_ENV, "1")
+    undecided = env.run("PreToolUse", TOOL)
+    assert (undecided.exit_code, undecided.stdout) == (0, "")
+    assert FAIL_OPEN_ENV in undecided.stderr
+    assert env.run("Stop").exit_code == 1
+
+
+@pytest.mark.parametrize("text", ["", "null", "{}", "hooks_external: null", "hooks_external: {}"])
+def test_empty_trusted_settings_or_registry_remain_no_entries(env: Env, text: str) -> None:
+    path = env.project_settings({})
+    path.write_text(text)
+    env.settings({}, trusted_hook_settings=[project_settings_record(path)])
+    assert env.run("PreToolUse", TOOL) == DispatchResult(0, "", "")
+
+
 def test_fail_open_changes_only_the_dispatchers_own_failure(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:

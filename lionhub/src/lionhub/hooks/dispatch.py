@@ -616,7 +616,7 @@ def settings_fault(exc: BaseException) -> str:
 
 def _entries_in(layer: Mapping[str, Any]) -> list[_Entry]:
     block = layer.get("hooks_external")
-    if not block:
+    if block is None:
         return []
     from lionhub.agent.settings import parse_external_hooks
 
@@ -719,11 +719,13 @@ def _trusted_project_layer(
             "`li hooks trust --project` to let harness sessions run its hooks_external entries."
         )
     try:
-        layer = yaml.safe_load(data) or {}
+        layer = yaml.safe_load(data)
     except yaml.YAMLError as exc:
         raise _DispatchError(
             f"the trusted project settings {shown} could not be read: {settings_fault(exc)}"
         ) from exc
+    if layer is None:
+        return {}, ""
     if not isinstance(layer, dict):
         raise _DispatchError(f"the trusted project settings {shown} do not hold a mapping")
     return layer, ""
