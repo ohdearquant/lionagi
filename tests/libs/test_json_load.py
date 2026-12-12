@@ -19,7 +19,7 @@ def test_json_decode_error_keeps_the_native_class_and_stdlib_compatibility():
     assert issubclass(ln.JSONDecodeError, ValueError)
 
 
-@pytest.mark.parametrize("input_type", (str, bytes, bytearray, memoryview))
+@pytest.mark.parametrize("input_type", (str, bytes, bytearray))
 def test_json_loads_accepts_native_utf8_inputs(input_type):
     text = '{"text":"café","zero":0,"flag":false,"items":[null,"海"]}'
     data = text if input_type is str else input_type(text.encode("utf-8"))
@@ -54,15 +54,15 @@ def test_json_loads_refuses_non_utf8_bytes(encoding):
 
 
 @pytest.mark.parametrize("data", ('{"x": }', '\n{"é": }', b'{"x":]'))
-def test_json_loads_keeps_native_error_fields(data):
+def test_json_loads_reports_the_native_error_position(data):
+    # The messages are the standard parser's; the class and the position are orjson's.
     with pytest.raises(orjson.JSONDecodeError) as native:
         orjson.loads(data)
     with pytest.raises(ln.JSONDecodeError) as shared:
         ln.json_loads(data)
 
     assert type(shared.value) is type(native.value)
-    assert shared.value.args == native.value.args
-    for field in ("msg", "doc", "pos", "lineno", "colno"):
+    for field in ("doc", "pos", "lineno", "colno"):
         assert getattr(shared.value, field) == getattr(native.value, field)
     assert isinstance(shared.value.msg, str)
     assert isinstance(shared.value.doc, str)
@@ -101,6 +101,77 @@ def test_json_loads_keeps_native_numeric_results(data):
 def test_json_loads_argument_is_positional_only():
     with pytest.raises(TypeError):
         ln.json_loads(data="{}")
+
+
+def test_json_loads_refuses_a_memoryview():
+    with pytest.raises(TypeError, match="str, bytes or bytearray, not memoryview"):
+        ln.json_loads(memoryview(b"{}"))
+
+
+def test_json_loads_does_not_call_orjson_loads(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("orjson.loads was called")
+
+    monkeypatch.setattr(orjson, "loads", refuse)
+    assert ln.json_loads('{"a": [1, 2.5, null]}') == {"a": [1, 2.5, None]}
+    assert ln.fuzzy_json("{'a': 1,}") == {"a": 1}
+    assert ln.extract_json('```json\n{"a": 1}\n```') == {"a": 1}
+
+
+def test_json_loads_keeps_the_last_of_duplicate_keys_as_orjson_did():
+    data = '{"a": 1, "b": 2, "a": 3}'
+
+    assert ln.json_loads(data) == orjson.loads(data) == {"a": 3, "b": 2}
+
+
+@pytest.mark.parametrize(
+    ("data", "pos"),
+    (
+        ("NaN", 0),
+        ('{"NaN": NaN}', 8),
+        ('["Infinity", -Infinity]', 13),
+        ('{"x": [1, 11e999]}', 10),
+        ("1" * 400, 0),
+    ),
+)
+def test_json_loads_reports_where_a_refused_number_is(data, pos):
+    with pytest.raises(ln.JSONDecodeError) as refused:
+        ln.json_loads(data)
+
+    assert type(refused.value) is orjson.JSONDecodeError
+    assert refused.value.pos == pos
+
+
+@pytest.mark.parametrize(
+    "data",
+    ('"\\ud800"', '["ok", "\\udc00x"]', '{"\\ud83d": 1}', '"\ud800"'),
+    ids=("high-alone", "low-alone", "in-a-key", "raw-in-str"),
+)
+def test_json_loads_refuses_an_unpaired_surrogate(data):
+    with pytest.raises(ln.JSONDecodeError):
+        ln.json_loads(data)
+
+
+def test_json_loads_keeps_a_surrogate_pair():
+    assert ln.json_loads('"\\ud83d\\ude00"') == "\U0001f600"
+
+
+def test_json_loads_refuses_a_document_nested_too_deep_as_a_decode_error():
+    with pytest.raises(ln.JSONDecodeError, match="recursion depth"):
+        ln.json_loads("[" * 100_000 + "]" * 100_000)
+
+
+def test_json_loads_refuses_a_utf8_byte_order_mark():
+    with pytest.raises(ln.JSONDecodeError):
+        ln.json_loads(b"\xef\xbb\xbf{}")
+
+
+@pytest.mark.parametrize("token", ("NaN", "Infinity", "-Infinity", "1e999"))
+def test_the_fuzzy_parsers_refuse_non_finite_numbers(token):
+    with pytest.raises(ValueError, match="Invalid JSON string"):
+        ln.fuzzy_json('{"a": ' + token + "}")
+    assert ln.extract_json('{"a": ' + token + "}") == []
+    assert ln.extract_json('```json\n{"a": ' + token + "}\n```") == []
 
 
 @pytest.mark.parametrize(

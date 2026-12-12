@@ -1,10 +1,23 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Strict JSON decoding with the existing orjson input and error contract."""
+"""Strict JSON decoding for text this process did not write.
+
+``json_loads`` parses with the standard library's ``json`` module, not orjson,
+whose ``loads`` carries advisories with no fixed release. It keeps the contract callers had while it was orjson's: one UTF-8 JSON document;
+``NaN``, ``Infinity`` and a number that overflows a double are refused; an
+integer outside the signed and unsigned 64-bit range reads as a float; an
+unpaired surrogate is refused; and every refusal is a ``JSONDecodeError``, the
+same orjson class as before, which subclasses the standard one. The messages
+differ from orjson's, and so can the nesting depth at which a document is
+refused.
+"""
 
 from __future__ import annotations
 
-from typing import Any
+import json
+import math
+import re
+from typing import Any, NoReturn
 
 import orjson
 
@@ -12,12 +25,135 @@ __all__ = ("JSONDecodeError", "json_loads")
 
 JSONDecodeError = orjson.JSONDecodeError
 
+# orjson reads an integer outside these bounds as a float, where the standard
+# parser returns an int of any size.
+_INT_MIN = -(2**63)
+_UINT_MAX = 2**64 - 1
+# The most digits an integer inside those bounds can have. A longer one is read
+# as a float without building the int, which also keeps clear of the
+# interpreter's limit on converting long digit strings.
+_MAX_INT_DIGITS = 20
+# Characters that continue a JSON number, so a refused token is only found where
+# no number continues into it from the left.
+_NUMBER_CHARS = frozenset("0123456789.+-eE")
+# A \uD800-\uDFFF escape. Text decoded from valid UTF-8 can only reach a
+# surrogate through one, so a document without one skips the surrogate check.
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+# A high surrogate escape with no low one after it, or a low one with no high
+# one before it: where an unpaired surrogate is reported.
+_LONE_SURROGATE_ESCAPE = re.compile(
+    r"\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F][0-9a-fA-F]{2})"
+    r"|(?<!\\u[dD][89abAB][0-9a-fA-F]{2})\\u[dD][c-fC-F][0-9a-fA-F]{2}"
+)
 
-def json_loads(data: str | bytes | bytearray | memoryview, /) -> Any:
+
+class _RefusedTokenError(Exception):
+    """A token the parser accepts and this loader does not."""
+
+    def __init__(self, msg: str, token: str) -> None:
+        super().__init__(msg)
+        self.msg = msg
+        self.token = token
+
+
+def _refuse_constant(name: str) -> NoReturn:
+    raise _RefusedTokenError(f"{name} is not valid JSON", name)
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if math.isinf(value):
+        raise _RefusedTokenError("number is infinity when parsed as double", text)
+    return value
+
+
+def _bounded_int(text: str) -> int | float:
+    if len(text) - text.startswith("-") <= _MAX_INT_DIGITS:
+        value = int(text)
+        if _INT_MIN <= value <= _UINT_MAX:
+            return value
+    return _finite_float(text)
+
+
+def _token_position(doc: str, token: str) -> int:
+    """Index of the first ``token`` outside a string that no number runs into, or 0."""
+    in_string = False
+    i = 0
+    while i < len(doc):
+        ch = doc[i]
+        if in_string:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif doc.startswith(token, i) and (i == 0 or doc[i - 1] not in _NUMBER_CHARS):
+            return i
+        i += 1
+    return 0
+
+
+def _holds_surrogate(value: Any) -> bool:
+    """Whether any string in the decoded ``value``, key or value, holds a surrogate."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item)
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
+def json_loads(data: str | bytes | bytearray, /) -> Any:
     """Decode one UTF-8 JSON document without repair or fallback conversion.
 
-    Accept the same inputs and preserve the same errors as ``orjson.loads``.
-    ``JSONDecodeError`` is the native class, not a translated exception.
-    Use the separate fuzzy helpers when repaired model output is intended.
+    Accept ``str``, ``bytes`` or ``bytearray``; any other type, ``memoryview``
+    included, raises ``TypeError``. Bytes must be UTF-8 without a byte order
+    mark. Every refusal of the document is a ``JSONDecodeError``. Use the
+    separate fuzzy helpers when repaired model output is intended.
     """
-    return orjson.loads(data)
+    if isinstance(data, bytes | bytearray):
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            doc = data.decode("utf-8", "replace")
+            pos = len(data[: exc.start].decode("utf-8", "replace"))
+            raise JSONDecodeError(f"input is not valid UTF-8 ({exc.reason})", doc, pos) from None
+    elif isinstance(data, str):
+        text = data
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise JSONDecodeError(
+                "str is not valid UTF-8: surrogates not allowed", text, exc.start
+            ) from None
+    else:
+        raise TypeError(f"json_loads takes str, bytes or bytearray, not {type(data).__name__}")
+
+    try:
+        result = json.loads(
+            text,
+            parse_constant=_refuse_constant,
+            parse_float=_finite_float,
+            parse_int=_bounded_int,
+        )
+    except _RefusedTokenError as exc:
+        raise JSONDecodeError(exc.msg, text, _token_position(text, exc.token)) from None
+    except json.JSONDecodeError as exc:
+        raise JSONDecodeError(exc.msg, exc.doc, exc.pos) from None
+    except RecursionError:
+        raise JSONDecodeError("array and object recursion depth exceeded", text, 0) from None
+
+    if _SURROGATE_ESCAPE.search(text) and _holds_surrogate(result):
+        lone = _LONE_SURROGATE_ESCAPE.search(text)
+        raise JSONDecodeError("unpaired surrogate in string", text, lone.start() if lone else 0)
+    return result

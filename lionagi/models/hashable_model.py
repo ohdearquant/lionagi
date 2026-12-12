@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+import orjson
 from pydantic import BaseModel, ConfigDict
 from typing_extensions import Self
 
@@ -48,10 +49,12 @@ class HashableModel(BaseModel):
         match mode:
             case "python":
                 return self._to_dict(**kw)
+            # Both modes re-read bytes ``to_json`` just wrote, so they stay on orjson's
+            # parser; ``from_dict`` takes text from elsewhere and uses ``json_loads``.
             case "json":
-                return ln.json_loads(self.to_json(decode=False))
+                return orjson.loads(self.to_json(decode=False))
             case "db":
-                dict_ = ln.json_loads(self.to_json(decode=False))
+                dict_ = orjson.loads(self.to_json(decode=False))
                 if "metadata" in dict_:
                     dict_["node_metadata"] = dict_.pop("metadata", {})
                 return dict_
