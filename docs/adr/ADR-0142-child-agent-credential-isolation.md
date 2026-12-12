@@ -105,6 +105,89 @@ versions and for the same version with an unsupported backend or route. Recheck 
 change to the provider, launcher or policy that affects the evidence. Ordinary launches
 must still pass the existing login, tool, callback and configuration checks.
 
+### A5. Environment names to test for each launch
+
+These are inputs to A3. Every A2 cell stays refused. Ordinary launches keep
+their current rules. Use a disposable identity and local test endpoints. Capture
+the names at each process boundary, including after the provider has loaded
+its settings. Keep only A4's evidence. A name seen at one boundary has no
+permission to cross the next one.
+
+Use two starting environments on POSIX.
+
+- The **provider** starts with A3's nine names. Set `PATH` to the fixture's
+  executables, `HOME` and `TMPDIR` to separate private directories, `USER` and
+  `LOGNAME` to the fixture identity and `LANG`, `LC_ALL`, `LC_CTYPE` and
+  `TERM` to the test locale and terminal. Try `TMP` and `TEMP` separately,
+  pointing to the same private scratch directory.
+- A **command** starts with `PATH`, `LANG`, `HOME` and `TMPDIR` alone, set for
+  that command. Omit each name in turn in both starting environments. Record
+  which omissions broke the control. A new platform needs its own evidence.
+
+For a provider that needs a network setting, test `HTTP_PROXY`, `HTTPS_PROXY`,
+`ALL_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`,
+`SSL_CERT_FILE` and `SSL_CERT_DIR` separately. Use a fixture proxy and trust
+roots. Reject ambiguous aliases and a proxy address with credentials. Verify
+D2's network restrictions with and without each addition. A provider's
+network setting is never a default for its commands.
+
+#### Provider entry, discovery and login
+
+Each provider starts with the provider environment. Test a newly generated
+`LIONAGI_AGENT_DEPTH` where the launcher sets depth. A grouped process gets
+its own `LIONAGI_INTERNAL_PROCESS_GROUP_TOKEN` from the group launcher.
+Never accept either marker from a profile. The admission inputs
+`LIONAGI_SUBAGENT_ACCOUNT` and `LIONAGI_SUBAGENT_ACCOUNT_CAP` stay upstream.
+
+| Route | Additional fixture names and required distinctions |
+|---|---|
+| Claude Code | Apply D4's `SHELL` and `ZDOTDIR` and the `DISABLE_AUTOUPDATER` switch under Consequences. Verify the actual snapshot uses the fixed shell and empty startup directory. Refuse profile replacements under D4 and check that `BASH_ENV` and `ENV` stay absent. |
+| Claude Code login and backend | Use `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` only as exclusion controls. Test `ANTHROPIC_BASE_URL` against a fixture endpoint. Check `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX` separately. Never infer qualification for one backend from another. |
+| Codex CLI and model listing | Test `CODEX_HOME` only for the selected fixture home. Compare the default, a named account and a direct home. Check listing separately from execution. Exclude `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`, `OPENAI_API_KEY` and the actual names selected by provider `env_key` settings. No blanket `CODEX_` inheritance. |
+| Gemini CLI and Antigravity CLI | Test each executable separately without additional names. Use `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `GOOGLE_APPLICATION_CREDENTIALS` as exclusion controls. |
+| Pi | Test each selected backend separately. Use the exact name returned by `auth_env_name()` for that backend as an exclusion control, including a name derived for an unlisted backend. |
+| Interactive entry, replacement and resume | Repeat the matching provider row. Check the chosen identity, terminal and home at every entry. A prior turn or a noninteractive result cannot qualify this path. |
+
+For cloud backend controls include `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK` and `GOOGLE_APPLICATION_CREDENTIALS`.
+Use inert markers. A login that needs any environment-carried credential
+refuses under D1 even when the tool's copy of the environment is empty.
+
+#### Commands and services
+
+Start each external command with the command environment unless D2 specifies
+the server environment. Apply the group marker only on grouped launches.
+
+| Route | Additional fixture names and checks |
+|---|---|
+| Coding tool, shell, background command or descendant | Start with no additions. Verify one explicit noncredential profile entry and check an unrelated tool without it. Repeat after any shell startup or snapshot. |
+| Stdio MCP server | Start with D2's provider environment and one server's own entries under D2 and D3. Check `LOG_LEVEL`, `PYTHONWARNINGS`, `FASTMCP_QUIET` and `MCP_QUIET` where the pool sets them. Repeat on reconnect, a sibling server and the separate Studio connection check. No provider-added or URL server qualifies. |
+| Written flow command | Generate `FLOW_INPUT_FILE` and `FLOW_OUTPUT_DIR` for the command. Check one approved noncredential entry and a refused reserved override. |
+| Scheduled external command | Generate `LIONAGI_INVOCATION_ID`. Check another scheduled command receives no grant from the first. |
+| External hook | Test `LIONAGI_HOOK_HARNESS`, `LIONAGI_HOOK_WINDOW`, `LIONAGI_HOOK_FIRST_IN_WINDOW` and `LIONAGI_HOOKS_DISPATCHING` only on the routes that generate them. Check a disabled hook never starts. |
+| Terminal notification | Test `LIONAGI_NOTIFY_SENDER`, `LIONAGI_NOTIFY_PAYLOAD` and `LIONAGI_NOTIFY_INVOCATION_ID` only where the callback supplies them. Use a synthetic event. Verify a missing callback starts nothing. |
+| Provider helper or credential lookup | No implicit provider or account additions. Disable an unmeasured route. Test a trusted lookup independently and verify that neither its login nor its output reaches a tool. |
+| Remote launch | Check the remote repository helper as a command and the remote provider under its own row. Check `SHELL`, `LIONAGI_HOME` and `LIONAGI_LOGINS_DIR` separately on the host. Repeat the login exclusions there. |
+
+#### Trusted workers
+
+A worker running the CLI itself can need `LIONAGI_STATE_DB_URL` and
+`LIONAGI_STATE_AUTO_MIGRATE` to select the intended store. Use a disposable
+store. Check `LIONAGI_SESSION_ID` for background orchestration,
+`LIONAGI_INVOCATION_ID` for scheduled work and `LIONAGI_MCP_MACHINE_CHILD`
+for a machine call. For detached jobs check `LIONAGI_HOME`, `LIONAGI_RUN_ID`,
+`LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_MCP_CAUSE_FILE` and `LIONAGI_DIR_TRUST_GATE`
+on their owning routes. When a child identity is issued, verify the generated
+`LIONAGI_MCP_CHILD_ACTOR`, `LIONAGI_MCP_CHILD_ACTOR_CONFIG` and
+`LIONAGI_MCP_CHILD_ACTOR_CONFIG_SHA256` together. Check all three are absent
+when no identity is issued.
+
+Exercise a resumed worker separately. Check every external boundary again
+from each worker. Store selection, migration policy, private job configuration,
+`LIONAGI_STUDIO_AUTH_TOKEN` and all `LIONAGI_REMOTE_` credentials must stay
+out of external descendants. A worker retaining its own state access confers
+no access on a command it starts.
+
 ## Context
 
 lionagi launches child agents on provider CLIs (Claude Code, Codex, Gemini) and runs an API-model
