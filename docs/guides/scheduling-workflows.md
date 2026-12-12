@@ -369,11 +369,28 @@ li schedule delete <id>    # remove it
 li kill <run-or-session-id>  # stop an in-flight run, reaping detached workers
 ```
 
-`--reason` is optional. When an enabled schedule is disabled, the reason is kept
-in its definition history; without it, the disable has no stated reason. If the
-schedule is already disabled, supplying a reason is refused with an explicit
-"reason was not recorded" error and adds no history entry. Repeating disable
-without a reason remains an idempotent success and also adds no history entry.
+`li schedule disable` requires `--reason`, and refuses a blank one before it
+calls the daemon. When an enabled schedule is disabled, the reason is kept in its
+definition history. If the schedule is already disabled, the disable is refused
+with an explicit "reason was not recorded" error and adds no history entry.
+
+`li schedule enable` and `li schedule disable` also send who is making the
+change: the khive actor named in `.khive/config.toml` of the directory the
+command runs from (or `KHIVE_ACTOR` when that names none) and that directory.
+The daemon cannot check either, so the history entry records them as
+client-reported, and `li schedule status` shows the last change as, for example,
+`changed:     disabled by agent:ops (client-reported) — upstream outage`.
+The MCP `schedule.enable` and `schedule.disable` verbs send the same claims with
+`mcp` as the origin. The origin is client-reported too; the entry's source is
+always `http`, the daemon route the change arrived through. An actor or directory that is blank, or that holds a control
+or format character, is refused, and `li schedule status` prints any control
+character in a stored actor or reason as its escape.
+
+The HTTP routes themselves still accept an enable or disable with no body, as
+older clients send it. Such a disable is recorded without a reason, and such a
+change is recorded as arriving over HTTP with no actor or directory. Repeating a
+disable without a reason through the route remains an idempotent success and adds
+no history entry.
 
 ### Starting the daemon with every schedule held
 
