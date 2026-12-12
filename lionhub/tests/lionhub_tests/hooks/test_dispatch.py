@@ -629,6 +629,128 @@ def test_claude_request_passes_complete_permission_operations_unchanged(env: Env
     assert (result.exit_code, answer(result), result.stderr) == (0, reply, "")
 
 
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize("policy", ["allow", "block"])
+@pytest.mark.parametrize("fail_open", [False, True])
+@pytest.mark.parametrize("project", [False, True])
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("expired", [False, True])
+def test_unapproved_imported_permission_guard_refuses_even_after_an_allow(
+    env: Env,
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+    policy: str,
+    fail_open: bool,
+    project: bool,
+    changed: bool,
+    expired: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    from lionhub.hooks.external import compute_trust_record
+
+    before, forbidden, after = (env.path(name) for name in ("first", "guard", "last"))
+    first = hook(env.script(touch(before) + behavior("allow")), direction="harness")
+    command = [*env.script(touch(forbidden) + behavior("allow")), "argument-marker"]
+    records = []
+    if changed:
+        records.append(compute_trust_record(command, str(env.project)))
+        path = Path(command[0])
+        path.write_bytes(path.read_bytes() + b"# changed-file-marker\n")
+    guard = hook(command, direction="harness", source=f"imported:{harness}", on_failure=policy)
+    last = hook(env.script(touch(after) + behavior("allow")), direction="harness")
+    groups = [group(guard, matcher="Bash"), group(last)]
+    if project:
+        settings = env.project_settings({"PermissionRequest": groups})
+        env.settings(
+            {"PermissionRequest": [group(first)]},
+            trusted_hook_commands=records,
+            trusted_hook_settings=[project_settings_record(settings)],
+        )
+    else:
+        env.settings({"PermissionRequest": [group(first), *groups]}, trusted_hook_commands=records)
+    if fail_open:
+        monkeypatch.setenv(FAIL_OPEN_ENV, "1")
+    if expired:
+        # The first answer exhausts the deadline. Keep the event loop's clock untouched.
+        monkeypatch.setattr(
+            dispatch_module,
+            "time",
+            SimpleNamespace(monotonic=lambda: 30.0 if before.exists() else 0.0),
+        )
+    result = env.run(
+        "PermissionRequest",
+        {**TOOL, "session_id": None, "private": "input-marker"},
+        harness=harness,
+    )
+    why = (
+        "it resolves to a different executable than the one approved"
+        if changed
+        else "it is untrusted"
+    )
+    message = (
+        "lionagi hooks: PermissionRequest entry 'hook_2.py' (matcher 'Bash') was not run: "
+        f"{why}; run `li hooks trust` to approve it"
+    )
+    assert (result.exit_code, answer(result), result.stderr) == (
+        0,
+        _request({"behavior": "deny", "message": message}),
+        "",
+    )
+    assert before.exists() and not forbidden.exists() and not after.exists()
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize("case", ["unmatched", "unapproved-project", "approved", "advisory"])
+def test_permission_guard_needs_an_admitted_layer_and_a_matching_event(
+    env: Env,
+    harness: str,
+    case: str,
+) -> None:
+    from lionhub.hooks.external import compute_trust_record
+
+    marker = env.path("guard")
+    command = env.script(touch(marker) + behavior("allow"))
+    guard = hook(command, source=f"imported:{harness}", direction="harness", on_failure="block")
+    groups = [group(guard, matcher="Read" if case == "unmatched" else "Bash")]
+    event = "PostToolUse" if case == "advisory" else "PermissionRequest"
+    if case == "unapproved-project":
+        env.project_settings({event: groups})
+        env.settings({})
+    else:
+        records = [compute_trust_record(command, str(env.project))] if case == "approved" else []
+        env.settings({event: groups}, trusted_hook_commands=records)
+
+    result = env.run(event, TOOL, harness=harness)
+    assert result.exit_code == 0
+    assert marker.exists() == (case == "approved")
+    if case == "approved":
+        assert answer(result) == _request({"behavior": "allow"})
+    else:
+        assert result.stdout == ""
+    if case == "advisory":
+        assert "was not run: it is untrusted" in result.stderr
+    elif case == "unapproved-project":
+        assert result.stderr.count("left out") == 1
+    else:
+        assert result.stderr == ""
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize("fail_open", [False, True])
+def test_permission_request_dispatch_failure_remains_exit_one(
+    env: Env,
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+    fail_open: bool,
+) -> None:
+    if fail_open:
+        monkeypatch.setenv(FAIL_OPEN_ENV, "1")
+    result = dispatch(event="PermissionRequest", harness=harness, envelope_bytes=b"[]")
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert "the dispatch failed" in result.stderr
+
+
 # --- Failure ----------------------------------------------------------------------------
 
 

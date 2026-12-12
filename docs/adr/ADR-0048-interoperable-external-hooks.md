@@ -3,8 +3,8 @@
 - **Status**: Accepted, amended 2026-11-23 (Amendment 1), 2026-11-24 (Amendment 2) and 2026-12-03
   (Amendment 3)
 - **Kind**: Aspirational
-- **Implementation-status**: partial. The harness dispatcher implements P4 and P6 permission
-  answers. Imported guards on `PermissionRequest` and the P6 context clarification remain proposed.
+- **Implementation-status**: partial. The harness dispatcher implements P3, P4 and P6
+  permission answers and imported guards. The P6 context clarification remains proposed.
 - **Area**: hooks
 - **Date**: 2026-07-12
 - **Relations**: extends ADR-0047 (hook mechanism scopes — this ADR adds an external,
@@ -669,9 +669,9 @@ Refusal rules read from the settings (issue #5290) are added to this command sep
 - The window flag is first, then not first, first again after a `compact` `SessionStart`, and first
   again after the entry failed. Two concurrent runs for one session claim once.
 
-### Proposed amendment to P3 and P6 — imported guards on PermissionRequest
+### Amendment to P3 and P6 — imported guards on PermissionRequest
 
-**Status: Proposed.** Apply this only to the harness direction. Keep the admission of the
+**Status: Accepted.** Apply this only to the harness direction. Keep the admission of the
 project layer ahead of all decisions. A project layer with no matching approval contributes
 nothing, including no refusal. A command in a layer that was admitted is a different case.
 

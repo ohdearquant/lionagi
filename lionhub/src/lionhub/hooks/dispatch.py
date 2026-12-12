@@ -100,7 +100,7 @@ _CONTEXT_EVENTS = frozenset({"SessionStart", "UserPromptSubmit"})
 _DECISIONS = frozenset({"approve", "allow", "block"})
 _PERMISSION_DECISIONS = frozenset({"allow", "ask", "deny"})
 # Events on which an entry D7 does not let run is a refusal; on the others it is skipped.
-_TRUST_REFUSING_EVENTS = frozenset({"PreToolUse", "UserPromptSubmit"})
+_TRUST_REFUSING_EVENTS = frozenset({"PreToolUse", "UserPromptSubmit", "PermissionRequest"})
 # The program names and module paths ``li`` runs as, followed by ``hooks run``.
 _DISPATCHER_PROGRAMS = frozenset({"li", "lionhub.serve.cli", "lionhub.serve.cli.main"})
 # The options of ``li hooks run`` that take a value.

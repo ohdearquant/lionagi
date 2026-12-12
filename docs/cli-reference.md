@@ -1056,8 +1056,9 @@ the harness's user settings, one command per event, for example in Claude Code:
 - An entry that exits non-zero other than 2, times out or prints more than 1 MiB of stdout fails.
   It declares `on_failure: allow` (skipped and named, the default) or `block` (a refusal).
 - An imported entry not approved with `li hooks trust`, or whose program changed since, does not
-  run, whatever its `on_failure`: on `PreToolUse` and `UserPromptSubmit` it is a refusal naming
-  the command, on other events it is skipped and named.
+  run, whatever its `on_failure`. On `PreToolUse`, `UserPromptSubmit` and `PermissionRequest`
+  it refuses even after the deadline. On other events it is skipped and named. Only a
+  matching entry in an admitted layer can refuse.
 - Exit 2, `decision: block`, `permissionDecision: deny` or `continue: false` stops the chain of
   entries. Otherwise on `PreToolUse` an ask outranks an allow, and an allow carries the last
   `updatedInput`. Context is joined up to 256 KiB.
