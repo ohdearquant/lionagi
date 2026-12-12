@@ -1521,7 +1521,8 @@ class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
         payload, headers = super().create_payload(request, **kwargs)
         # Set from the bound runtime state alone, over any value the configuration or the call
         # carried, so only the launcher decides which profile's exemption a stored policy gets.
-        payload["request"].sandbox_launch_profile = self._runtime_state.get(_LAUNCH_PROFILE_STATE)
+        bound_request = payload["request"]
+        bound_request.sandbox_launch_profile = self._runtime_state.get(_LAUNCH_PROFILE_STATE)
         return payload, headers
 
     @claude_handlers.setter
