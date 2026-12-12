@@ -820,10 +820,20 @@ Return these five data fields on every successful read.
   Never infer identity from a last-branch pointer, the first leg's job directory, an
   environment variable or a process-wide allocation flag.
 - `status`, `terminal` and `outcome` come together from the existing `li lifecycle`
-  summary for the last ID. Keep its status verbatim. A nonterminal row gives
-  `terminal: false` and `outcome: null`. The caller can check again using the returned
-  ID. Do not infer completion from the process exit, the final line of text or the
-  presence of a branch.
+  summary for the last ID. Keep its status verbatim. A confirmed nonterminal row
+  gives `terminal: false` and `outcome: null`. The caller can check again using the
+  returned ID. Do not infer completion from the process exit, the final line of
+  text or the presence of a branch.
+
+Carry the final leg's teardown decision and store result alongside its ID within
+this invocation. Check the existing `lost_terminal_write` result for that leg
+before accepting the lifecycle read. A positive loss record takes precedence.
+Its absence alone proves nothing. Accept a nonterminal row only when teardown
+explicitly decided to keep that same run active, such as a linked engine session
+still running, and reported no store error. A nonterminal row after a terminal
+decision, missing teardown evidence or evidence for another ID is ambiguous.
+A terminal lifecycle row can settle a run another writer finished. Never treat
+a leg deferring to an automatic continuation as proof the next leg is active.
 
 ### Refusals and exit status
 
@@ -833,10 +843,11 @@ allocated `run_id` and `earlier_run_ids` in `error.detail`. This includes a cont
 that fails before it can allocate another ID. These two fields are contractual for
 post-allocation errors on this command. Never substitute an earlier leg's result.
 
-If the final lifecycle row is missing or unreadable, or its terminal write was lost,
-return `ok: false`, `data: null` and `error.kind: "unavailable"`. Include the IDs and a
-bounded diagnostic reason (`missing`, `unreadable` or `terminal_write_lost`) in
-`error.detail`. A lost write takes precedence over a stale row. Keep prompts, provider
+If the final lifecycle row is missing, unreadable or ambiguous, or its terminal
+write was lost, return `ok: false`, `data: null` and `error.kind: "unavailable"`.
+Include the IDs and one diagnostic reason in `error.detail`. Use `terminal_write_lost`
+first for a recorded loss, then `missing` or `unreadable` for read failures, then
+`ambiguous` for an unconfirmed nonterminal row. Keep prompts, provider
 output, transcripts, arguments, exception text, paths and credentials out of the
 envelope. No result or refusal automatically submits the work again.
 
@@ -858,7 +869,10 @@ A missing envelope remains a transport failure.
 Capture subprocess stdout and stderr with stubbed execution and lifecycle reads.
 Check exactly one parseable answer despite noisy hooks and provider output. Cover
 all terminal exits, an unknown status, a nonterminal row, a missing row, an unreadable
-store, a lost write, invalid input and a missing startup dependency. Exercise a manual
+store, a lost write, invalid input and a missing startup dependency. Give the same
+`running` row an explicit active decision, a lost write, a terminal decision without
+a loss record, no decision and another leg's decision. Only the first succeeds.
+Also test a competing terminal write and a stale row after a recorded loss. Exercise a manual
 resume, automatic continuation, a failed continuation before and after allocation and
 another turn without allocation. Verify order and exclusion of the final ID in every
 case, including refusals. Use a misleading last pointer and two invocations in the same
