@@ -597,6 +597,20 @@ direction.
 - `--harness` selects the answer's shape where the two harnesses differ. The D1 conformance
   fixtures record each difference per event.
 
+**PreToolUse observations.** Ending the entry chain determines which answer `li` relays.
+The harness decides whether to run the tool. Each row records a command observed on the
+specified build. The control without a hook ran the original command.
+
+| Harness | Reply | Observed effect |
+| --- | --- | --- |
+| Codex CLI 0.177.1 | `permissionDecision: deny` | The command was blocked. |
+| Codex CLI 0.177.1 | `permissionDecision: ask` | The original command ran. |
+| Codex CLI 0.177.1 | `continue: false` | The original command ran. |
+| Codex CLI 0.177.1 | `permissionDecision: allow` with `updatedInput` | Only the replacement command ran. |
+
+The CLI process exited successfully in every case on Codex CLI 0.177.1. The command's
+effect distinguished the outcomes. Other versions require their own checks.
+
 ### P7. Once per context window
 
 - Windows are counted per session id. The first envelope seen for a session opens window 0, and

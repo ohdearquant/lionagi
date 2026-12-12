@@ -1058,9 +1058,14 @@ the harness's user settings, one command per event, for example in Claude Code:
 - An imported entry not approved with `li hooks trust`, or whose program changed since, does not
   run, whatever its `on_failure`: on `PreToolUse` and `UserPromptSubmit` it is a refusal naming
   the command, on other events it is skipped and named.
-- The first refusal ends the chain: exit 2 with its stderr, `decision: block`,
-  `permissionDecision: deny`, or `continue: false`. Otherwise on `PreToolUse` an ask outranks an
-  allow, and an allow carries the last `updatedInput`. Context is joined up to 256 KiB.
+- Exit 2, `decision: block`, `permissionDecision: deny` or `continue: false` stops the chain of
+  entries. Otherwise on `PreToolUse` an ask outranks an allow, and an allow carries the last
+  `updatedInput`. Context is joined up to 256 KiB.
+- `li` relays the answer. The harness decides whether the tool runs. In a `PreToolUse` check
+  with **Codex CLI 0.177.1**, only `permissionDecision: deny` stopped the command among the
+  replies tested. With `permissionDecision: ask` or `continue: false` the original command ran.
+  With `permissionDecision: allow` and `updatedInput` the replacement ran instead. These results
+  apply only to **Codex CLI 0.177.1**.
 - `--deadline` (default 50 seconds) bounds the whole dispatch and stays below the harness's own
   timeout for the command. An entry the deadline stops is a failure under its own `on_failure`.
 - On `PreToolUse` the command exits only 0 or 2; the `|| exit 2` above covers a `li` that cannot
