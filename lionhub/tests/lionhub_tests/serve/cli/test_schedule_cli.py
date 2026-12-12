@@ -99,9 +99,20 @@ def test_schedule_create_normalizes_action_kind_alias(monkeypatch):
     assert captured["body"]["action_kind"] == "play"
 
 
-def test_schedule_disable_sends_its_reason_and_rejects_a_blank_one(monkeypatch, capsys):
+def _in_an_actor_directory(monkeypatch, tmp_path, actor: str = "agent:ops"):
+    """Run from a directory whose khive config names *actor*; return what the CLI claims."""
+    (tmp_path / ".khive").mkdir()
+    (tmp_path / ".khive" / "config.toml").write_text(f'[actor]\nid = "{actor}"\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KHIVE_ACTOR", raising=False)
+    monkeypatch.delenv("LIONAGI_MCP_MACHINE_CHILD", raising=False)
+    return {"origin": "cli", "cwd": str(tmp_path.resolve()), "actor": actor}
+
+
+def test_schedule_disable_sends_its_reason_and_rejects_a_blank_one(monkeypatch, capsys, tmp_path):
     import lionhub.serve.cli.schedule as schedule_cli
 
+    claims = _in_an_actor_directory(monkeypatch, tmp_path)
     captured: dict = {}
 
     def fake_api(path, method="GET", body=None):
@@ -120,7 +131,7 @@ def test_schedule_disable_sends_its_reason_and_rejects_a_blank_one(monkeypatch, 
     assert captured == {
         "path": "/sched-123/disable",
         "method": "POST",
-        "body": {"reason": "planned maintenance"},
+        "body": {"reason": "planned maintenance", **claims},
     }
 
     blank = parser.parse_args(["schedule", "disable", "sched-123", "--reason", "   "])
@@ -129,9 +140,151 @@ def test_schedule_disable_sends_its_reason_and_rejects_a_blank_one(monkeypatch, 
     assert "reason" in capsys.readouterr().err
     assert captured == {}
 
+    # A manual disable says why: without --reason nothing is sent.
     bare = parser.parse_args(["schedule", "disable", "sched-123"])
-    assert schedule_cli.run_schedule(bare) == 0
-    assert captured == {"path": "/sched-123/disable", "method": "POST", "body": None}
+    assert schedule_cli.run_schedule(bare) == 1
+    assert "--reason is required" in capsys.readouterr().err
+    assert captured == {}
+
+
+@pytest.mark.parametrize(
+    ("event", "line"),
+    [
+        (
+            {
+                "status": "disabled",
+                "actor": "agent:ops",
+                "reason_summary": "planned maintenance",
+                "assurance": "client_reported",
+            },
+            "disabled by agent:ops (client-reported) — planned maintenance",
+        ),
+        (
+            {
+                "status": "disabled",
+                "actor": "scheduler:max-runs",
+                "reason_summary": "",
+                "assurance": "system",
+            },
+            "disabled by scheduler:max-runs (system)",
+        ),
+        (
+            {"status": "enabled", "actor": None, "assurance": "unavailable"},
+            "enabled by (not recorded)",
+        ),
+        # A client wrote the actor and reason, so their control characters are printed as
+        # escapes: they cannot erase the line or forge another one.
+        (
+            {
+                "status": "disabled",
+                "actor": "agent:ops\x1b[2K\rforged",
+                "reason_summary": "one\nchanged:     enabled by root\u202e",
+                "assurance": "client_reported",
+            },
+            "disabled by agent:ops\\x1b[2K\\rforged (client-reported)"
+            " — one\\nchanged:     enabled by root\\u202e",
+        ),
+    ],
+)
+def test_schedule_status_says_who_last_changed_the_schedule(monkeypatch, capsys, event, line):
+    import lionhub.serve.cli.schedule as schedule_cli
+
+    status = {
+        "schedule": {"id": "sched-123", "enabled": False, "next_fire_at": None},
+        "last_change": event,
+        "latest_run": None,
+        "exit_code": 2,
+    }
+    monkeypatch.setattr(schedule_cli, "_api", lambda path, method="GET", body=None: status)
+
+    schedule_cli._cmd_status(argparse.Namespace(id="sched-123", wait=False, as_json=False))
+
+    assert f"changed:     {line}\n" in capsys.readouterr().out
+
+
+def test_schedule_enable_says_who_is_enabling(monkeypatch, tmp_path):
+    import lionhub.serve.cli.schedule as schedule_cli
+
+    claims = _in_an_actor_directory(monkeypatch, tmp_path)
+    captured: dict = {}
+
+    def fake_api(path, method="GET", body=None):
+        captured.update(path=path, method=method, body=body)
+        return {"ok": True, "enabled": True}
+
+    monkeypatch.setattr(schedule_cli, "_api", fake_api)
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command")
+    schedule_cli.add_schedule_subparser(sub)
+
+    assert schedule_cli.run_schedule(parser.parse_args(["schedule", "enable", "sched-123"])) == 0
+    assert captured == {"path": "/sched-123/enable", "method": "POST", "body": claims}
+
+
+def test_the_claimed_actor_falls_back_to_khive_actor_and_is_left_out_without_one(
+    monkeypatch, tmp_path
+):
+    from lionhub.orchestration.schedule.parsing import _schedule_change_claims
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KHIVE_ACTOR", raising=False)
+    monkeypatch.delenv("LIONAGI_MCP_MACHINE_CHILD", raising=False)
+    cwd = str(tmp_path.resolve())
+    assert _schedule_change_claims() == {"origin": "cli", "cwd": cwd}
+
+    monkeypatch.setenv("KHIVE_ACTOR", " agent:env ")
+    assert _schedule_change_claims() == {"origin": "cli", "cwd": cwd, "actor": "agent:env"}
+
+    # The directory's config outranks the variable, as it does for khive itself.
+    (tmp_path / ".khive").mkdir()
+    (tmp_path / ".khive" / "config.toml").write_text('[actor]\nid = "agent:dir"\n')
+    assert _schedule_change_claims()["actor"] == "agent:dir"
+
+    # An actor longer than Studio accepts is not claimed.
+    (tmp_path / ".khive" / "config.toml").write_text(f'[actor]\nid = "{"a" * 257}"\n')
+    monkeypatch.delenv("KHIVE_ACTOR")
+    assert "actor" not in _schedule_change_claims()
+
+
+def test_a_change_made_through_the_mcp_server_says_so(monkeypatch, tmp_path):
+    from lionhub.orchestration.schedule import parsing
+    from lionhub.serve.mcp import config as mcp_config
+
+    # The parser does not import the MCP server's config, so the two spellings are pinned here.
+    assert parsing._MCP_MACHINE_CHILD_ENV == mcp_config.MACHINE_CHILD_ENV_VAR
+    claims = _in_an_actor_directory(monkeypatch, tmp_path)
+
+    monkeypatch.setenv(mcp_config.MACHINE_CHILD_ENV_VAR, "1")
+    assert parsing._schedule_change_claims() == {**claims, "origin": "mcp"}
+
+    monkeypatch.setenv(mcp_config.MACHINE_CHILD_ENV_VAR, "0")
+    assert parsing._schedule_change_claims() == claims
+
+
+def test_the_cli_claims_no_longer_an_actor_than_studio_accepts():
+    from lionhub.orchestration.schedule.parsing import _CLAIMED_ACTOR_MAX
+    from lionhub.serve.daemon.services.schedules import (
+        DisableScheduleRequest,
+        EnableScheduleRequest,
+    )
+
+    for request in (EnableScheduleRequest, DisableScheduleRequest):
+        actor = request.model_json_schema()["properties"]["actor"]
+        limits = [branch["maxLength"] for branch in actor["anyOf"] if "maxLength" in branch]
+        assert limits == [_CLAIMED_ACTOR_MAX]
+
+
+def test_a_fifo_where_the_actor_config_would_be_is_skipped_without_blocking(monkeypatch, tmp_path):
+    import os
+
+    from lionhub.orchestration.schedule.parsing import _schedule_change_claims
+
+    (tmp_path / ".khive").mkdir()
+    os.mkfifo(tmp_path / ".khive" / "config.toml")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KHIVE_ACTOR", raising=False)
+
+    assert _schedule_change_claims() == {"origin": "cli", "cwd": str(tmp_path.resolve())}
 
 
 def test_schedule_limits_dispatches_to_api_and_prints_values(monkeypatch, capsys):
@@ -591,9 +744,11 @@ def test_schedule_subparser_registered():
         assert exc.code == 0, f"Expected clean help exit, got {exc.code}"
 
 
-def test_machine_schedule_disable_sends_its_reason(monkeypatch):
+def test_machine_schedule_disable_sends_its_reason(monkeypatch, tmp_path):
     from lionhub.serve.cli import machine_schedule
+    from lionhub.serve.cli.machine import MachineError
 
+    claims = _in_an_actor_directory(monkeypatch, tmp_path)
     captured: dict = {}
 
     def fake_studio(path, method="GET", body=None):
@@ -610,15 +765,21 @@ def test_machine_schedule_disable_sends_its_reason(monkeypatch):
     assert captured == {
         "path": "/sched-123/disable",
         "method": "POST",
-        "body": {"reason": "planned maintenance"},
+        "body": {"reason": "planned maintenance", **claims},
     }
 
     captured.clear()
-    assert machine_schedule.dispatch_schedule(["disable", "sched-123"]) == {
+    with pytest.raises(MachineError) as raised:
+        machine_schedule.dispatch_schedule(["disable", "sched-123"])
+    assert raised.value.kind == "invalid_input"
+    assert "--reason is required" in str(raised.value)
+    assert captured == {}
+
+    assert machine_schedule.dispatch_schedule(["enable", "sched-123"]) == {
         "schedule_id": "sched-123",
-        "enabled": False,
+        "enabled": True,
     }
-    assert captured == {"path": "/sched-123/disable", "method": "POST", "body": None}
+    assert captured == {"path": "/sched-123/enable", "method": "POST", "body": claims}
 
 
 # run_schedule dispatch: runs/run/status/trigger --wait

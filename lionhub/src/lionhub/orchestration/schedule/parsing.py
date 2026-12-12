@@ -141,13 +141,76 @@ def _validate_identifier(value: str, field_name: str) -> None:
         )
 
 
-def _normalize_schedule_reason(value: str) -> str:
+def _normalize_schedule_reason(value: str | None) -> str:
+    """The stripped ``--reason`` of a disable; a missing or blank one is refused."""
+    if value is None:
+        raise ValueError("--reason is required: say why the schedule is being disabled")
     value = value.strip()
     if not value:
         raise ValueError("--reason must not be blank")
     if len(value) > 500:
         raise ValueError("--reason must be at most 500 characters")
     return value
+
+
+# The longest actor id sent as a claim; Studio refuses a longer one.
+_CLAIMED_ACTOR_MAX = 256
+
+# Set to "1" by the MCP server in each machine-verb child it starts. The same name
+# as lionhub.serve.mcp.config.MACHINE_CHILD_ENV_VAR, which this module does not import.
+_MCP_MACHINE_CHILD_ENV = "LIONAGI_MCP_MACHINE_CHILD"
+
+
+def _directory_actor(cwd: Path) -> str | None:
+    """The ``[actor].id`` of ``<cwd>/.khive/config.toml``, or None.
+
+    The file is opened without following a link or waiting on a FIFO, and only a
+    regular file is read.
+    """
+    import stat
+    import tomllib
+
+    from lionhub.agent.khive_actor import ACTOR_CONFIG_PATH, config_actor_id
+
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(cwd / ACTOR_CONFIG_PATH, flags)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None
+            parsed = tomllib.load(fh)
+    except (OSError, ValueError):
+        return None
+    actor = config_actor_id(parsed)
+    return actor.strip() if isinstance(actor, str) and actor.strip() else None
+
+
+def _schedule_change_claims() -> dict[str, str]:
+    """Who this process says is enabling or disabling a schedule.
+
+    ``origin`` is ``mcp`` when the MCP server started this process (it sets
+    ``LIONAGI_MCP_MACHINE_CHILD=1`` in each machine-verb child), otherwise ``cli``.
+    ``cwd`` is this process's working directory, resolved. ``actor`` is the
+    ``[actor].id`` of ``<cwd>/.khive/config.toml``, else the ``KHIVE_ACTOR``
+    environment variable, and is left out when neither names one of at most 256
+    characters. Studio records all three as client-reported: it cannot check them.
+    """
+    from lionhub.agent.khive_actor import KHIVE_ACTOR_ENV
+
+    origin = "mcp" if os.environ.get(_MCP_MACHINE_CHILD_ENV) == "1" else "cli"
+    claims: dict[str, str] = {"origin": origin}
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        return claims
+    claims["cwd"] = str(cwd)
+    actor = _directory_actor(cwd) or os.environ.get(KHIVE_ACTOR_ENV, "").strip()
+    if actor and len(actor) <= _CLAIMED_ACTOR_MAX:
+        claims["actor"] = actor
+    return claims
 
 
 # Keys the scheduler engine's chain-fire merge actually understands;
@@ -909,8 +972,9 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
                 "--reason",
                 default=None,
                 help=(
-                    "Optional explanation recorded when an enabled schedule is disabled. "
-                    "Refused if already disabled; no reason or history entry is added."
+                    "Required: why the schedule is being disabled, recorded with the "
+                    "change (at most 500 characters). Refused if the schedule is already "
+                    "disabled; no history entry is added then."
                 ),
             )
 

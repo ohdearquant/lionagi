@@ -10562,6 +10562,23 @@
           "parameters": [
             "@fixture/schedule-id-path-parameter"
           ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EnableScheduleRequest"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Body"
+                }
+              }
+            }
+          },
           "responses": {
             "200": {
               "description": "Successful Response",
@@ -12773,6 +12790,45 @@
       },
       "DisableScheduleRequest": {
         "properties": {
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cli",
+                  "mcp"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4096
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cwd"
+          },
           "reason": {
             "anyOf": [
               {
@@ -12789,7 +12845,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "DisableScheduleRequest",
-        "description": "The reason an operator gives for stopping a schedule from firing, if any."
+        "description": "The reason an operator gives for stopping a schedule from firing, if any, and who a\nclient says is stopping it.\n\nThe route still accepts a disable without a reason, so older clients keep working, and\nrecords the reason as absent. ``li schedule disable`` refuses to send one without it."
       },
       "DispatchDetail": {
         "properties": {
@@ -13086,6 +13142,53 @@
           "metadata"
         ],
         "title": "DispatchTransition"
+      },
+      "EnableScheduleRequest": {
+        "properties": {
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cli",
+                  "mcp"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4096
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cwd"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EnableScheduleRequest",
+        "description": "Who a client says is enabling a schedule; every field is optional."
       },
       "ForkConversationRequest": {
         "properties": {
@@ -14688,6 +14791,6 @@
         "title": "_DispositionBody"
       }
     },
-    "schema_count": 45
+    "schema_count": 46
   }
 }
