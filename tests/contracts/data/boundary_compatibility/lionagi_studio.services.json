@@ -1,8 +1,6 @@
 {
   "environment_lookups": {
     "apps/studio/backend/src/lionagi_studio/services/approvals.py": [
-      "os.getenv:\"LIONAGI_STUDIO_AUTH_TOKEN\"",
-      "os.getenv:\"LIONAGI_STUDIO_AUTH_TOKEN\"",
       "os.getenv:\"LIONAGI_STUDIO_EVIDENCE_HMAC_KEY\"",
       "os.getenv:\"LIONAGI_STUDIO_EVIDENCE_HMAC_KEY\"",
       "os.getenv:_MAX_TTL_ENV",

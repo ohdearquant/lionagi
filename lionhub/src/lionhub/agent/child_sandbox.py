@@ -769,12 +769,33 @@ def _daemon_socket_directory() -> tuple[str, ...]:
         return (str(directory),)
 
 
+def _daemon_token_file() -> tuple[str, ...]:
+    """The file ``LIONAGI_STUDIO_AUTH_TOKEN_FILE`` names, from which the Studio daemon reads its
+    bearer (``lionhub.serve.daemon.credential``), when the variable is set.
+
+    Named as written and by every link it passes through to the path it resolves to."""
+    from lionhub.serve.daemon.credential import daemon_token_file
+
+    path = daemon_token_file()
+    if path is None:
+        return ()
+    home = Path.home()
+    named: list[str] = []
+    for written in _written_and_resolved(path):
+        try:
+            # Written the way a user writes it in ``allow_read`` when it sits under the home.
+            named.append(f"~/{Path(written).relative_to(home).as_posix()}")
+        except ValueError:
+            named.append(written)
+    return tuple(dict.fromkeys(named))
+
+
 def credential_deny_read() -> tuple[str, ...]:
     """Every credential location and local store a child of any engine may not read.
 
     ``DEFAULT_DENY_READ``, lionagi's own ``.env`` under ``LIONAGI_HOME``, every sign-in the
-    subscription accounts directory keeps or names, and the directory of the Studio daemon's
-    reconnect socket. The Claude Code policy starts from it, and the Seatbelt policies lionagi
+    subscription accounts directory keeps or names, the directory of the Studio daemon's
+    reconnect socket, and the file the Studio daemon reads its bearer from when one is named. The Claude Code policy starts from it, and the Seatbelt policies lionagi
     builds itself (the API write set, the gemini-cli process) take it whole through
     ``configured_deny_read``, so no list can drop an entry the others deny.
 
@@ -791,6 +812,7 @@ def credential_deny_read() -> tuple[str, ...]:
                 *_lionagi_home_credentials(),
                 *_subscription_account_credentials(),
                 *_daemon_socket_directory(),
+                *_daemon_token_file(),
             )
         )
     )
