@@ -10,6 +10,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from types import UnionType
 from typing import Annotated, ForwardRef, Union, get_args, get_origin
 
+from lionagi.ln import _env
+
 __all__ = (
     "credential_env_names",
     "normalize_command_env_allowlist",
@@ -18,7 +20,7 @@ __all__ = (
 )
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_EXPLICIT_AUTH_NAMES = frozenset({"GITHUB_TOKEN", "LIONAGI_STUDIO_AUTH_TOKEN"})
+_EXPLICIT_AUTH_NAMES = frozenset({_env._GITHUB_TOKEN_NAME, "LIONAGI_STUDIO_AUTH_TOKEN"})
 _SHELL_STARTUP_NAMES = frozenset({"BASH_ENV", "ENV"})
 
 #: The Studio daemon's bearer, and the prefix of every remote Studio's token variable. With
@@ -132,13 +134,12 @@ def scrub_command_env(
 ) -> dict[str, str]:
     """Copy a supplied environment with default denial and exact operator grants.
 
-    Removal matches declarations, shared sensitive-name patterns and shell
-    startup names without regard to case. Grants match only the exact input
-    key. The state-store URL and migration opt-in stay excluded even when
-    explicitly granted.
+    Removal matches declarations, third-party tokens, shared sensitive-name
+    patterns and shell startup names without regard to case. Grants match only
+    the exact input key. The state-store URL and migration opt-in stay excluded
+    even when explicitly granted.
     """
     from lionagi.ln._proc import env_without_state_db_url
-    from lionagi.service.connections.mcp_wrapper import _SENSITIVE_ENV_PATTERNS
 
     if not isinstance(parent_env, Mapping):
         raise TypeError("parent_env must be an environment mapping")
@@ -146,16 +147,6 @@ def scrub_command_env(
         name.upper() for name in _literal_names(declared_names, label="credential metadata")
     )
     allowed = normalize_command_env_allowlist(command_env_allowlist)
-    result: dict[str, str] = {}
-    for name, value in parent_env.items():
-        if not isinstance(name, str):
-            raise TypeError("parent_env must have string variable names")
-        folded = name.upper()
-        denied = (
-            folded in declared
-            or folded in _SHELL_STARTUP_NAMES
-            or any(pattern in folded for pattern in _SENSITIVE_ENV_PATTERNS)
-        )
-        if not denied or name in allowed:
-            result[name] = value
+    denied = declared | _SHELL_STARTUP_NAMES | _env._THIRD_PARTY_TOKEN_NAMES
+    result = _env._scrub_env(parent_env, denied=denied, granted=allowed)
     return env_without_state_db_url(result)

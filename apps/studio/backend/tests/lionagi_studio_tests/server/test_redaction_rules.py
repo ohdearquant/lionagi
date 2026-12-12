@@ -300,3 +300,15 @@ def test_a_mapping_key_and_the_same_name_in_prose_agree():
     assert out["Authorization"] == "[redacted]"
     assert SECRET not in out["notes"]
     assert out["max_tokens"] == 4096
+
+
+def test_environment_pattern_reaches_operator_fields(monkeypatch):
+    from lionagi.ln import _env
+
+    field = "my_vendor_canary"
+    sample = "synthetic-sample"
+    assert _safe_content({field: sample}) == {field: sample}
+    monkeypatch.setattr(
+        _env, "_SENSITIVE_ENV_PATTERNS", _env._SENSITIVE_ENV_PATTERNS | {"VENDOR_CANARY"}
+    )
+    assert sample not in repr(_safe_content({field: sample}))

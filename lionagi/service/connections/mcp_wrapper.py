@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeAlias
 from urllib.parse import urlparse
 
+from lionagi.ln import _env
 from lionagi.ln._hash import compute_hash
 from lionagi.ln._proc import env_without_state_db_url
 from lionagi.ln.concurrency import CancelScope, Lock, move_on_after
@@ -30,30 +31,6 @@ logging.getLogger("mcp.server.lowlevel").setLevel(logging.WARNING)
 logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
 
 logger = logging.getLogger(__name__)
-
-# Shared sensitive-name patterns for MCP server and coding command environments.
-_SENSITIVE_ENV_PATTERNS = frozenset(
-    {
-        "API_KEY",
-        "API_SECRET",
-        "API_TOKEN",
-        "ACCESS_TOKEN",
-        "AUTH_TOKEN",
-        "AWS_SECRET",
-        "AWS_SESSION_TOKEN",
-        "CREDENTIAL",
-        "DATABASE_URL",
-        "DB_PASSWORD",
-        "PASSWORD",
-        "PRIVATE_KEY",
-        "REFRESH_TOKEN",
-        "SECRET_KEY",
-        "SERVICE_TOKEN",
-        # Every remote Studio's token variable (`li remote`).
-        "LIONAGI_REMOTE_",
-    }
-)
-
 
 __all__ = (
     "MCPSecurityConfig",
@@ -124,7 +101,9 @@ class MCPSecurityConfig:
     command_allowlist: frozenset[str] | None = None
     allow_urls: bool = False
     url_allowlist: frozenset[str] | None = None
-    env_denylist_patterns: frozenset[str] = field(default_factory=lambda: _SENSITIVE_ENV_PATTERNS)
+    env_denylist_patterns: frozenset[str] = field(
+        default_factory=lambda: _env._SENSITIVE_ENV_PATTERNS
+    )
     filter_sensitive_env: bool = True
     max_connections_per_server: int = 5
 
@@ -1524,14 +1503,13 @@ def _filter_env(env: dict[str, str], config: MCPSecurityConfig) -> dict[str, str
     if not config.filter_sensitive_env:
         return env
 
-    filtered = {}
-    deny = config.env_denylist_patterns
-    for key, value in env.items():
-        key_upper = key.upper()
-        if any(pattern in key_upper for pattern in deny):
-            logger.debug(f"Filtered sensitive env var: {key}")
-            continue
-        filtered[key] = value
+    if any(not isinstance(name, str) for name in env):
+        raise ValueError("MCP server env names must be strings for uppercase matching")
+    filtered = _env._scrub_env(env, patterns=config.env_denylist_patterns)
+    if logger.isEnabledFor(logging.DEBUG):
+        for name in env:
+            if name not in filtered:
+                logger.debug("Filtered sensitive env var: %s", name)
     return filtered
 
 
