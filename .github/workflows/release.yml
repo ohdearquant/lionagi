@@ -52,7 +52,8 @@ jobs:
     permissions:
       contents: read
     needs: source
-    runs-on: ubuntu-latest
+    # The shared test setup starts PostgreSQL 16 from this image's packages.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       UV_PYTHON: ${{ matrix.python-version }}
@@ -87,21 +88,22 @@ jobs:
           echo '::error::the checked-out tag is not the resolved source commit'
           exit 1
         fi
+    # Set up exactly as the required CI lane does, PostgreSQL included. The
+    # action comes from this workflow's own revision, as in the nightly matrix:
+    # a repair run tests an older tag that may predate the action, and the
+    # action reads the tag's own fixture before it starts a database.
+    - name: Check out the shared test setup
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: .github/.workflow-source
+        sparse-checkout: .github/actions/setup-python-tests
+        persist-credentials: false
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
+      uses: ./.github/.workflow-source/.github/actions/setup-python-tests
       with:
         python-version: ${{ matrix.python-version }}
-    
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-    
-    - name: Install dependencies
-      run: |
-        uv venv
-        uv sync --all-extras
-    
+
     - name: Run tests
       shell: bash
       run: |

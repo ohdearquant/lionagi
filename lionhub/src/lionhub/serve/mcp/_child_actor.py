@@ -6,7 +6,9 @@ khive resolves an actor only from ``<cwd>/.khive/config.toml``, with no ancestor
 in the submitting directory therefore signs as the submitter and reads the submitter's inbox, and a
 child run in a tree with no config signs as the unattributed pool. Neither is the child. The child
 actor is the submitting actor plus the suffix the server is configured with, and its config is the
-submitting config copied whole with only the ``[actor]`` table rewritten.
+submitting config copied whole with only the ``[actor]`` table rewritten. The rewritten table keeps
+``require_attributed = true`` when a khive server started in the submitting directory would
+require attribution: the child's server reads that key from its own config alone.
 """
 
 from __future__ import annotations
@@ -19,11 +21,16 @@ import stat
 import tempfile
 import tomllib as _toml
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from lionagi._errors import ConfigurationError
 from lionagi.ln import compute_hash
-from lionhub.agent.khive_actor import ACTOR_CONFIG_PATH, config_actor_id
+from lionhub.agent.khive_actor import (
+    ACTOR_CONFIG_PATH,
+    config_actor_id,
+    khive_requires_attribution,
+)
 
 __all__ = [
     "ChildActorError",
@@ -46,6 +53,8 @@ class MintedChildActor:
     config_path: str
     source_path: str
     reused: bool
+    # The bytes at config_path when the mint wrote or verified them.
+    content: bytes = field(default=b"", repr=False)
 
 
 class ChildActorError(ValueError):
@@ -155,15 +164,28 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
             f"{where}"
         )
 
+    source_actor = source_parsed.get("actor")
+    try:
+        # The submitting config's own setting counts even when an inherited KHIVE_CONFIG keeps
+        # it off the discovery path.
+        required = (
+            isinstance(source_actor, dict) and source_actor.get("require_attributed") is True
+        ) or khive_requires_attribution(submitting_dir, already_read=source)
+    except ConfigurationError as exc:
+        raise SubmittingActorError(f"{exc} {where}") from exc
+
     remaining_tables = _without_actor(source_parsed)
     expected_actor = {
         "id": child_actor,
         "display_name": child_actor,
         "visible_namespaces": [submitting_actor],
     }
+    if required:
+        expected_actor["require_attributed"] = True
     if os.path.lexists(target):
         try:
-            existing = _toml.loads(_read_regular_file(target).decode("utf-8"))
+            existing_bytes = _read_regular_file(target)
+            existing = _toml.loads(existing_bytes.decode("utf-8"))
         except Exception as exc:
             raise ChildActorError(
                 f"the child directory already holds a config that cannot be read or parsed: {exc} "
@@ -183,7 +205,9 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
                 f"as when the submitting config changed after it was minted; refusing to "
                 f"overwrite it, remove it to have it minted again {where}"
             )
-        return MintedChildActor(child_actor, submitting_actor, target, source, reused=True)
+        return MintedChildActor(
+            child_actor, submitting_actor, target, source, reused=True, content=existing_bytes
+        )
 
     lines = source_text.split("\n")
     headers = [i for i, line in enumerate(lines) if _ACTOR_HEADER.match(line)]
@@ -206,6 +230,8 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
         f"display_name = {json.dumps(child_actor, ensure_ascii=False)}",
         f"visible_namespaces = [{json.dumps(submitting_actor, ensure_ascii=False)}]",
     ]
+    if required:
+        block.append("require_attributed = true")
     tail = lines[end:]
     if tail and tail[0].strip():
         tail = ["", *tail]
@@ -241,4 +267,11 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
         raise ChildActorError(f"the child config could not be written: {exc} {where}") from exc
-    return MintedChildActor(child_actor, submitting_actor, target, source, reused=False)
+    return MintedChildActor(
+        child_actor,
+        submitting_actor,
+        target,
+        source,
+        reused=False,
+        content=new_text.encode("utf-8"),
+    )

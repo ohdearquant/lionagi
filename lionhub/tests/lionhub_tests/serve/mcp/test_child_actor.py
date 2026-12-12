@@ -11,8 +11,10 @@ actor plus the configured suffix into the child's tree, or refuses the submissio
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
+import stat
 import threading
 import tomllib as _toml
 from pathlib import Path
@@ -20,7 +22,11 @@ from typing import Any
 
 import pytest
 
-from lionhub.agent.khive_actor import MINTED_CHILD_ACTOR_ENV
+from lionhub.agent.khive_actor import (
+    MINTED_CHILD_ACTOR_CONFIG_ENV,
+    MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV,
+    MINTED_CHILD_ACTOR_ENV,
+)
 from lionhub.serve.mcp import _child_actor, config, dispatch, jobs
 from lionhub.serve.mcp._child_actor import (
     ChildActorError,
@@ -89,6 +95,20 @@ def trees(tmp_path):
     return submitter, child
 
 
+@pytest.fixture(autouse=True)
+def _no_inherited_khive_config(monkeypatch, tmp_path_factory):
+    """The mint reads the khive discovery path for require_attributed; keep the caller's off it."""
+    for name in ("KHIVE_CONFIG", "KHIVE_DB"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
+def _home_config(path: Path, text: str) -> Path:
+    (path / ".khive").mkdir(parents=True, exist_ok=True)
+    (path / ".khive" / "config.toml").write_text(text)
+    return path
+
+
 # --- the mint ---------------------------------------------------------------
 
 
@@ -134,6 +154,97 @@ def test_a_second_mint_for_the_same_submitter_reuses_the_child_config(trees):
 
     assert second.reused is True
     assert second.actor == first.actor
+
+
+def test_the_mint_keeps_require_attributed_set_in_the_submitting_config(tmp_path):
+    line = 'visible_namespaces = ["agent:x:a", "agent:x:b"]\n'
+    text = SUBMITTER_CONFIG.replace(line, line + "require_attributed = true\n")
+    assert text != SUBMITTER_CONFIG
+    submitter = _submitting_dir(tmp_path / "submitter", text)
+    child = tmp_path / "child"
+    child.mkdir()
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    result = _parsed(child / ".khive" / "config.toml")
+    assert result.pop("actor") == {
+        "id": "agent:x:worker",
+        "display_name": "agent:x:worker",
+        "visible_namespaces": ["agent:x"],
+        "require_attributed": True,
+    }
+    source = _parsed(submitter / ".khive" / "config.toml")
+    source.pop("actor")
+    assert result == source
+
+
+def test_the_mint_sets_require_attributed_when_the_home_config_sets_it(
+    trees, monkeypatch, tmp_path
+):
+    submitter, child = trees
+    home = _home_config(
+        tmp_path / "home", '[actor]\nid = "agent:home"\nrequire_attributed = true\n'
+    )
+    monkeypatch.setenv("HOME", str(home))
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    actor = _parsed(child / ".khive" / "config.toml")["actor"]
+    assert actor["require_attributed"] is True
+    assert actor["id"] == "agent:x:worker"
+    assert actor["visible_namespaces"] == ["agent:x"]
+
+
+def test_the_mint_sets_require_attributed_when_a_project_khive_toml_sets_it(trees):
+    submitter, child = trees
+    (submitter / "khive.toml").write_text("[actor]\nrequire_attributed = true\n")
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert _parsed(child / ".khive" / "config.toml")["actor"]["require_attributed"] is True
+
+
+def test_the_submitting_configs_own_setting_counts_under_an_inherited_khive_config(
+    tmp_path, monkeypatch
+):
+    line = 'visible_namespaces = ["agent:x:a", "agent:x:b"]\n'
+    submitter = _submitting_dir(
+        tmp_path / "submitter",
+        SUBMITTER_CONFIG.replace(line, line + "require_attributed = true\n"),
+    )
+    child = tmp_path / "child"
+    child.mkdir()
+    elsewhere = tmp_path / "elsewhere.toml"
+    elsewhere.write_text('[actor]\nid = "agent:x"\n')
+    monkeypatch.setenv("KHIVE_CONFIG", str(elsewhere))
+
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert _parsed(child / ".khive" / "config.toml")["actor"]["require_attributed"] is True
+
+
+def test_a_config_on_the_path_that_does_not_parse_refuses_the_mint(trees, monkeypatch, tmp_path):
+    submitter, child = trees
+    monkeypatch.setenv("HOME", str(_home_config(tmp_path / "home", "[actor\n")))
+
+    with pytest.raises(SubmittingActorError, match="cannot be copied"):
+        mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert not (child / ".khive" / "config.toml").exists()
+
+
+def test_a_child_config_minted_before_attribution_was_required_is_not_reused(
+    trees, monkeypatch, tmp_path
+):
+    submitter, child = trees
+    mint_child_actor_config(str(submitter), str(child), ":worker")
+    home = _home_config(tmp_path / "home", "[actor]\nrequire_attributed = true\n")
+    monkeypatch.setenv("HOME", str(home))
+
+    with pytest.raises(ChildActorError, match="differ"):
+        mint_child_actor_config(str(submitter), str(child), ":worker")
+
+    assert "require_attributed" not in _parsed(child / ".khive" / "config.toml")["actor"]
 
 
 def test_a_child_config_naming_another_actor_is_never_overwritten(tmp_path):
@@ -930,3 +1041,165 @@ def test_a_child_minted_nothing_never_inherits_a_minted_actor(submit_sandbox, mo
     jobs.submit("agent", [], prompt="work", cwd=str(child), no_mcp_config=True)
 
     assert seen == [None]
+
+
+# --- the job directory's copy and the check at the end of the run -----------
+
+
+def _capture_copy_env(monkeypatch) -> list[tuple[str | None, str | None]]:
+    seen: list[tuple[str | None, str | None]] = []
+    inner = jobs.subprocess.Popen
+
+    def wrap(argv, **kw):
+        if argv[0] == "echo":
+            env = kw.get("env") or {}
+            seen.append(
+                (
+                    env.get(MINTED_CHILD_ACTOR_CONFIG_ENV),
+                    env.get(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV),
+                )
+            )
+        return inner(argv, **kw)
+
+    monkeypatch.setattr(jobs.subprocess, "Popen", wrap)
+    return seen
+
+
+def _minted_run(monkeypatch, child: Path) -> dict[str, Any]:
+    monkeypatch.setenv(config.CHILD_ACTOR_SUFFIX_ENV_VAR, ":worker")
+    return jobs.submit(
+        "agent", [], prompt="work", cwd=str(child), no_mcp_config=True, write_capable=True
+    )
+
+
+def test_a_minted_run_keeps_a_private_copy_of_its_config_in_the_job_directory(
+    submit_sandbox, monkeypatch
+):
+    _submitter, child, _spawned = submit_sandbox
+    seen = _capture_copy_env(monkeypatch)
+
+    handle = _minted_run(monkeypatch, child)
+
+    record = jobs._read_job(handle["run_id"])
+    copy_path = Path(record["child_actor_config_copy"])
+    assert copy_path == config.JOBS_DIR / handle["run_id"] / "khive-actor-config.toml"
+    assert handle["child_actor_config_copy"] == str(copy_path)
+    minted = (child / ".khive" / "config.toml").read_bytes()
+    assert seen == [(str(copy_path), hashlib.sha256(minted).hexdigest())]
+    assert copy_path.read_bytes() == minted
+    assert stat.S_IMODE(copy_path.stat().st_mode) == 0o400
+    assert record["child_actor_config_pin"] == {
+        "sha256": hashlib.sha256(minted).hexdigest(),
+        "size": len(minted),
+    }
+
+
+def test_a_reused_config_is_copied_as_it_stands(submit_sandbox, monkeypatch):
+    _submitter, child, _spawned = submit_sandbox
+    first = _minted_run(monkeypatch, child)
+
+    second = _minted_run(monkeypatch, child)
+
+    assert first["run_id"] != second["run_id"]
+    assert (
+        Path(second["child_actor_config_copy"]).read_bytes()
+        == (child / ".khive" / "config.toml").read_bytes()
+    )
+
+
+def test_a_run_minted_nothing_keeps_no_copy_and_hands_no_copy_down(submit_sandbox, monkeypatch):
+    _submitter, child, _spawned = submit_sandbox
+    seen = _capture_copy_env(monkeypatch)
+    monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_ENV, "/stale/copy.toml")
+    monkeypatch.setenv(MINTED_CHILD_ACTOR_CONFIG_SHA256_ENV, "0" * 64)
+
+    handle = jobs.submit("agent", [], prompt="work", cwd=str(child), no_mcp_config=True)
+
+    assert seen == [(None, None)]
+    record = jobs._read_job(handle["run_id"])
+    assert record["child_actor_config_copy"] is None
+    assert record["child_actor_config_pin"] is None
+    job_dir = config.JOBS_DIR / handle["run_id"]
+    assert (job_dir / "job.json").is_file()
+    assert not (job_dir / "khive-actor-config.toml").exists()
+    jobs.mark_terminal(handle["run_id"], "completed")
+    assert "child_actor_config_check" not in jobs._read_job(handle["run_id"])
+
+
+def _edit(path: Path, how: str) -> None:
+    if how == "edited":
+        # The copy is created read-only; its owner can make it writable again.
+        path.chmod(0o600)
+        path.write_text('[actor]\nid = "agent:x"\nvisible_namespaces = ["team"]\n')
+    elif how == "unreadable":
+        path.chmod(0)
+    elif how == "removed":
+        path.unlink()
+    elif how == "replaced":
+        target = path.with_name("elsewhere.toml")
+        target.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(target)
+
+
+@pytest.mark.parametrize("how", ["unchanged", "edited", "removed", "replaced", "unreadable"])
+@pytest.mark.parametrize("which", ["config", "copy"])
+def test_the_end_of_the_run_reports_a_changed_config(submit_sandbox, monkeypatch, how, which):
+    if how == "unreadable" and os.geteuid() == 0:
+        pytest.skip("the superuser reads a file whatever its mode")
+    _submitter, child, _spawned = submit_sandbox
+    handle = _minted_run(monkeypatch, child)
+    paths = {
+        "config": child / ".khive" / "config.toml",
+        "copy": Path(handle["child_actor_config_copy"]),
+    }
+    _edit(paths[which], how)
+
+    jobs.mark_terminal(handle["run_id"], "completed")
+
+    check = jobs._read_job(handle["run_id"])["child_actor_config_check"]
+    other = "copy" if which == "config" else "config"
+    assert (check[which], check[other], check["changed"]) == (
+        how,
+        "unchanged",
+        how != "unchanged",
+    )
+    assert isinstance(check["checked_at"], str)
+    assert jobs.status(handle["run_id"])["child_actor_config_check"] == check
+
+
+def test_the_check_is_recorded_once_at_the_end(submit_sandbox, monkeypatch):
+    _submitter, child, _spawned = submit_sandbox
+    handle = _minted_run(monkeypatch, child)
+    tree_config = child / ".khive" / "config.toml"
+    _edit(tree_config, "edited")
+    jobs.mark_terminal(handle["run_id"], "completed")
+    first = jobs._read_job(handle["run_id"])["child_actor_config_check"]
+
+    # Changed again after the end, and a second end report arrives: the end's reading stands.
+    _edit(tree_config, "removed")
+    jobs.mark_terminal(handle["run_id"], "failed")
+
+    assert jobs._read_job(handle["run_id"])["child_actor_config_check"] == first
+    assert first["config"] == "edited"
+
+
+def test_a_kill_records_the_check(submit_sandbox, monkeypatch):
+    _submitter, child, _spawned = submit_sandbox
+    handle = _minted_run(monkeypatch, child)
+    _edit(child / ".khive" / "config.toml", "edited")
+
+    jobs._mark_killed(jobs._read_job(handle["run_id"]))
+
+    check = jobs._read_job(handle["run_id"])["child_actor_config_check"]
+    assert (check["config"], check["copy"], check["changed"]) == ("edited", "unchanged", True)
+
+
+def test_a_config_grown_past_its_minted_size_is_read_no_further(submit_sandbox, monkeypatch):
+    _submitter, child, _spawned = submit_sandbox
+    handle = _minted_run(monkeypatch, child)
+    tree_config = child / ".khive" / "config.toml"
+    tree_config.write_bytes(tree_config.read_bytes() + b"#" * 4096)
+    pin = jobs._read_job(handle["run_id"])["child_actor_config_pin"]
+
+    assert jobs._config_file_state(str(tree_config), pin) == "edited"

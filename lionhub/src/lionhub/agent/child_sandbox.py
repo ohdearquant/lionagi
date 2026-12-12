@@ -402,17 +402,21 @@ def run_state_paths() -> tuple[str, ...]:
     so a child that rewrote them could hand a later run a policy of its choosing. The copy of a
     named MCP config is among them for the same reason: a resume hands its servers to the next
     run. So is the server snapshot the MCP server writes for a submitted job, which an agent
-    resume reads through the branch record and a flow resume through its checkpoint. A run's
-    ``artifacts`` directory, where flow and fanout workers run, is not among them.
+    resume reads through the branch record and a flow resume through its checkpoint. So are the
+    private khive configs a child's khive servers start on, which a server started or restarted
+    later in the run reads again. A run's ``artifacts`` directory, where flow and fanout workers
+    run, is not among them.
 
     Raises:
         LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the files would be
             named relative to the working directory.
     """
     from lionagi._paths import checked_lionagi_home
+    from lionhub.agent.khive_actor import PRIVATE_CONFIG_DIRECTORY
 
     home = str(checked_lionagi_home("the run files"))
     return (
+        f"{home}/{PRIVATE_CONFIG_DIRECTORY}",
         *(
             f"{home}/runs/*/{name}"
             for name in ("run.json", "checkpoint.json", "branches", "stream", "mcp-config.json")
