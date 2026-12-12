@@ -77,6 +77,7 @@ from lionhub.providers._subagent_admission import (
     refuse_nested_agent,
 )
 from lionhub.state.cli_worker_context import _CliWorkerAdmission, _get_cli_worker_recorder
+from lionhub.tools.command_env import withhold_studio_credentials
 
 log = logging.getLogger("lionagi.providers._cli_subprocess")
 
@@ -84,26 +85,8 @@ log = logging.getLogger("lionagi.providers._cli_subprocess")
 # (inherits the parent process stdin, matching the old Gemini/Pi behaviour).
 _INHERIT_STDIN = object()
 
-#: The Studio daemon's bearer, and the prefix of every remote Studio's token variable. With
-#: either, a child could ask a daemon to launch further runs, here or on another machine, so
-#: no CLI child is handed them, whatever environment its caller passed.
-_STUDIO_TOKEN_ENV = "LIONAGI_STUDIO_AUTH_TOKEN"  # noqa: S105 — a variable name, not a value
-_REMOTE_STUDIO_ENV_PREFIX = "LIONAGI_REMOTE_"
-
-
-def _withhold_studio_credentials(env: dict[str, str]) -> dict[str, str]:
-    """Remove the Studio credential variables from *env* in place and return what was removed.
-
-    Names compare without regard to case, as the command-environment scrub compares them.
-    """
-    withheld = {
-        name: value
-        for name, value in env.items()
-        if name.upper() == _STUDIO_TOKEN_ENV or name.upper().startswith(_REMOTE_STUDIO_ENV_PREFIX)
-    }
-    for name in withheld:
-        del env[name]
-    return withheld
+# No CLI child is handed the Studio credentials, whatever environment its caller passed.
+_withhold_studio_credentials = withhold_studio_credentials
 
 
 #: A variable whose name has one of these ending a ``_``-separated part, or that ends in
