@@ -85,6 +85,7 @@ __all__ = (
     "child_khive_actor",
     "config_actor_id",
     "is_khive_server",
+    "khive_requires_attribution",
     "minted_child_actor",
     "minted_child_actor_config",
     "private_config_directory",
@@ -363,6 +364,29 @@ def _set_require_attributed(text: str, parsed: Mapping[str, Any], source: str | 
             "actor table as one [actor] header with its keys under it"
         )
     return edited
+
+
+def khive_requires_attribution(
+    directory: str | os.PathLike[str], *, already_read: str | None = None
+) -> bool:
+    """Whether a khive server started in ``directory`` without ``--config`` requires attribution.
+
+    True when a file of ``_attribution_tiers(directory)`` that exists sets
+    ``[actor].require_attributed = true``: khive sets it when any of them does. The file at
+    ``already_read``, which the caller has read and judged itself, is not read again. The files
+    are read in tier order and reading stops at the first that sets it.
+
+    Raises:
+        ConfigurationError: one of the other files, read before any that sets it, cannot be
+            read or parsed.
+    """
+    directory = os.fspath(directory)
+    skip = os.path.realpath(already_read) if already_read is not None else None
+    return any(
+        _requires_attribution(_read_config(path)[1])
+        for path in _attribution_tiers(directory)
+        if os.path.exists(path) and os.path.realpath(path) != skip
+    )
 
 
 def private_config_directory() -> str:
