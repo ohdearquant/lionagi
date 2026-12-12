@@ -758,6 +758,101 @@ def test_a_sibling_whose_name_extends_a_denied_directory_is_not_inside_it():
     assert "~/vault-old" not in resolve_child_sandbox("builder", settings).deny_read
 
 
+# --------------------------------------------------------------------------- linked entries
+
+
+def _linked(home, name, target):
+    """``~/<name>`` made a link to the directory ``target``; returns the resolved target."""
+    target.mkdir(parents=True, exist_ok=True)
+    (home / name).symlink_to(target)
+    return str(target.resolve())
+
+
+def test_a_linked_built_in_entry_is_denied_at_its_target(isolated_home, tmp_path):
+    target = _linked(isolated_home, ".ssh", tmp_path / "synced" / "ssh")
+    policy = resolve_child_sandbox(None, {})
+    assert {"~/.ssh", target} <= set(policy.deny_read)
+    assert target in policy.deny_edit
+
+
+def test_a_linked_configured_entry_is_denied_at_its_target(isolated_home, tmp_path):
+    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
+    policy = resolve_child_sandbox(None, _settings(deny_read=["~/vault"]))
+    assert {"~/vault", target} <= set(policy.deny_read)
+
+
+def test_an_entry_that_is_no_link_is_named_once(isolated_home):
+    (isolated_home / ".ssh").mkdir()
+    deny = resolve_child_sandbox(None, {}).deny_read
+    assert deny.count("~/.ssh") == 1
+    assert str(isolated_home / ".ssh") not in deny
+
+
+def test_an_exemption_lifts_a_linked_entry_at_its_target_too(isolated_home, tmp_path):
+    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
+    settings = _settings(deny_read=["~/vault"], profiles={"builder": {"allow_read": ["~/vault"]}})
+    deny = resolve_child_sandbox("builder", settings).deny_read
+    assert "~/vault" not in deny
+    assert target not in deny
+
+
+def test_an_exemption_spelled_through_a_link_target_finds_its_entry(isolated_home, tmp_path):
+    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
+    settings = _settings(deny_read=["~/vault"], profiles={"builder": {"allow_read": [target]}})
+    deny = resolve_child_sandbox("builder", settings).deny_read
+    assert "~/vault" not in deny
+    assert target not in deny
+    assert "~/vault" in resolve_child_sandbox(None, settings).deny_read
+
+
+def test_an_exemption_spelled_as_an_absolute_path_finds_its_home_entry(isolated_home):
+    settings = _settings(profiles={"builder": {"allow_read": [str(isolated_home / ".ssh")]}})
+    assert "~/.ssh" not in resolve_child_sandbox("builder", settings).deny_read
+
+
+def test_an_exemption_spelled_in_another_case_finds_its_entry_on_a_case_blind_volume(
+    isolated_home,
+):
+    (isolated_home / "vault").mkdir()
+    if not (isolated_home / "VAULT").exists():
+        pytest.skip("the volume tells names apart by case")
+    settings = _settings(deny_read=["~/vault"], profiles={"builder": {"allow_read": ["~/VAULT"]}})
+    assert "~/vault" not in resolve_child_sandbox("builder", settings).deny_read
+
+
+def test_an_exemption_lifts_every_entry_naming_its_location(isolated_home, tmp_path):
+    """Leaving one spelling denied would keep the location denied while reading as granted."""
+    target = _linked(isolated_home, "first", tmp_path / "shared")
+    (isolated_home / "second").symlink_to(tmp_path / "shared")
+    settings = _settings(
+        deny_read=["~/first", "~/second", "~/vault"],
+        profiles={"builder": {"allow_read": ["~/first"]}},
+    )
+    deny = resolve_child_sandbox("builder", settings).deny_read
+    assert not {"~/first", "~/second", target} & set(deny)
+    assert "~/vault" in deny
+
+
+def test_an_exemption_inside_a_linked_directory_entry_is_refused_naming_it(isolated_home, tmp_path):
+    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
+    key = f"{target}/key"
+    settings = _settings(deny_read=["~/vault", key], profiles={"builder": {"allow_read": [key]}})
+    with pytest.raises(ConfigurationError, match=r"lies under '~/vault', still denied"):
+        resolve_child_sandbox("builder", settings)
+
+
+def test_a_refused_exemption_names_every_entry_that_covers_it():
+    settings = _settings(
+        deny_read=["~/vault", "~/vault/inner", "~/vault/inner/key"],
+        profiles={"builder": {"allow_read": ["~/vault/inner/key"]}},
+    )
+    with pytest.raises(
+        ConfigurationError,
+        match=r"lies under '~/vault', '~/vault/inner', still denied.*to lift them all",
+    ):
+        resolve_child_sandbox("builder", settings)
+
+
 # --------------------------------------------------------------------------- refusals
 
 

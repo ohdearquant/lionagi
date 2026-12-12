@@ -821,6 +821,54 @@ def _lies_under(path: str, entry: str) -> bool:
     return inner != outer and inner.startswith(outer.rstrip(os.sep) + os.sep)
 
 
+def _denied_spellings(entry: str) -> list[str]:
+    """``entry`` as written, then every link it passes through and the path it resolves to,
+    each written with ``~`` under the home directory, as the sign-ins of the subscription
+    accounts are named."""
+    return list(dict.fromkeys(_home_relative(path) for path in _written_and_resolved(entry)))
+
+
+def _same_location(first: str, second: str) -> bool:
+    """Whether two entries name one location: the same spelling, the same resolved path, or,
+    when both exist, the same file, as two spellings that differ in case do on a
+    case-insensitive volume."""
+    if first == second:
+        return True
+    left, right = (os.path.realpath(os.path.expanduser(path)) for path in (first, second))
+    if left == right:
+        return True
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _resolves_under(path: str, entry: str) -> bool:
+    """Whether ``path`` lies inside the directory ``entry`` names, compared where both resolve.
+
+    Besides the resolved spellings, each existing directory above ``path`` is compared with
+    ``entry`` as a file, so a spelling in another case on a case-insensitive volume is inside
+    the entry it names.
+    """
+    inner = os.path.realpath(os.path.expanduser(path))
+    outer = os.path.realpath(os.path.expanduser(entry))
+    if inner != outer and inner.startswith(outer.rstrip(os.sep) + os.sep):
+        return True
+    try:
+        target = os.stat(outer)
+    except OSError:
+        return False
+    parent = os.path.dirname(inner)
+    while parent != os.path.dirname(parent):
+        try:
+            if os.path.samestat(os.stat(parent), target):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(parent)
+    return False
+
+
 def _profile_file_is_global(profile: str) -> bool:
     """Whether ``profile`` resolves to a file in the user's ``~/.lionagi/agents``.
 
@@ -1382,30 +1430,44 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
             profiles.setdefault(name, []).extend(paths)
 
     deny = list(dict.fromkeys(deny))
+    # Each entry is denied as written and at every link it passes through to the path it
+    # resolves to, since the sandbox matches the path a read resolves to.
+    spellings = {entry: _denied_spellings(entry) for entry in deny}
+    # The entries each profile's exemptions name, matched by the location they name, so an
+    # exemption spelled through a link, in another case or as an absolute path finds its entry.
+    lifted: dict[str, list[str]] = {}
     for name, paths in profiles.items():
-        missing = [p for p in paths if p not in deny]
+        missing = [p for p in paths if not any(_same_location(p, entry) for entry in deny)]
         if missing:
             raise _refusal(
                 f"child_sandbox: profile {name!r} allow_read names paths not on the deny list: "
                 f"{missing}"
             )
+        lifted[name] = [entry for entry in deny if any(_same_location(p, entry) for p in paths)]
     for name, paths in profiles.items():
         # An exemption lifts only the entry it names, so one for a path inside another denied
         # entry would leave the path denied while reading as granted.
         for path in paths:
-            covering = [entry for entry in deny if entry not in paths and _lies_under(path, entry)]
+            covering = [
+                entry
+                for entry in deny
+                if entry not in lifted[name] and _resolves_under(path, entry)
+            ]
             if covering:
+                named = ", ".join(repr(entry) for entry in covering)
+                lift = "both" if len(covering) == 1 else "them all"
                 raise _refusal(
                     f"child_sandbox: profile {name!r} allow_read names {path!r}, which lies under "
-                    f"{covering[0]!r}, still denied; an exemption lifts only the entry it names, "
-                    f"so add {covering[0]!r} to the same allow_read to lift both"
+                    f"{named}, still denied; an exemption lifts only the entry it names, "
+                    f"so add {named} to the same allow_read to lift {lift}"
                 )
     exempt: set[str] = set()
     if profile and profiles.get(profile):
         # The exemption is the user's, written for the profile in their global agents
         # directory; a project file of the same name, searched first, does not inherit it.
         if _profile_file_is_global(profile):
-            exempt = set(profiles[profile])
+            # Two entries that share a spelling resolve to one location, so both are lifted.
+            exempt = {s for entry in lifted[profile] for s in spellings[entry]}
         else:
             logger.warning(
                 "child_sandbox: profile %r has an allow_read exemption, but that name does not "
@@ -1417,6 +1479,7 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
     declared = _declared_deny_read(profile)
     if declared and not enabled:
         raise _sandbox_off_refusal(profile)
+    deny = list(dict.fromkeys(s for entry in deny for s in spellings[entry]))
     deny = [*deny, *(p for p in declared if p not in deny)]
     return ChildSandboxPolicy(
         enabled=enabled,
