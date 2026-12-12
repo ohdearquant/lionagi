@@ -1072,7 +1072,14 @@ difference between a profile exclusion and an ordinary empty selection even when
 produce `[]`. Account for per-call overrides. Endpoint assignment, branch construction
 and command preparation for the same process do not count as separate launches.
 
-**Connection observations.** Match a report to the same launch and exact handed name.
+**Connection observations.** Scope `connections` to the names in `servers`.
+For each handed name, match only reports from this launch with that exact name.
+Discard every unmatched report, even a valid extra connection on a nonexclusive
+launch. Never add its name to the handoff or let it determine a handed server's
+state. When `servers` is null or empty, store `connections: []`. An empty list
+means there are no handed names to describe. It says nothing about other
+connections or tool activity. Keep the handoff state and coverage independent.
+
 At initialization use the [Claude Code server status](https://code.claude.com/docs/en/agent-sdk/mcp)
 from the child's `system` event with subtype `init`. Preserve `connected`, `pending`,
 `failed`, `needs-auth` and `disabled`. A cached tool list can leave a connection pending.
@@ -1097,8 +1104,11 @@ A branch or manifest projection cannot attest to actor identity, daemon parity o
 **Acceptance.** Inspect branch, manifest and parent status for two simultaneous workers
 with different profile selections, including a restored exclusion. Cover no instruction,
 explicit empty, a per-call replacement, unsupported provider, spawn failure, pending
-then connected, failed connection, absent evidence and an old job. Check a retry and a
-new process on the same branch. Test an empty registry after real CLI activity, a
+then connected, failed connection, absent evidence and an old job. Give a child
+an inherited connection with no handoff, with an empty handoff and alongside a
+nonexclusive selection. Check that only the selected names appear and that activity
+coverage survives in all three cases. Check a retry and a new process on the same
+branch. Test an empty registry after real CLI activity, a
 search without a call, duplicate events, an interrupted stream and a complete measured
 zero. Verify the existing callbacks and aliases, isolation of concurrent launches and
 absence of raw event data on every projection.
