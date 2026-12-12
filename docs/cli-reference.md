@@ -1274,6 +1274,14 @@ result was interrupted or it was stopped for running past its deadline, or
 is spotted while scanning runs, not only when one is looked up. The full `job.status.notify_delivery`
 object is null only for a non-terminal run.
 
+When a running notifier times out, `job.status.notify_delivery.process_cleanup`
+and the separate `job.list` field `process_cleanup` report the same observation.
+`confirmed_empty` means the process group identified at launch was observed
+empty after termination and before the cleanup deadline. `unconfirmed` means
+that could not be established. An absent field means no observation was made.
+The notice may have been delivered in either case. Its delivery state stays
+`unknown` and cleanup never triggers a resend.
+
 ### Where a terminal callback comes from
 
 `li doctor --notify-settings` names the settings files that supply

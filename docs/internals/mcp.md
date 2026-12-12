@@ -532,6 +532,16 @@ send the notice and then hang, and `failed` reads as an instruction to send it
 again. Inspect or reconcile an `unknown` rather than treating it as either
 success or a clean non-delivery.
 
+When a running delivery times out, `job.status` can include
+`notify_delivery.process_cleanup`. The same observation appears as
+`process_cleanup` on its `job.list` row. `confirmed_empty` means the group
+was identified at launch and the kernel reported it empty after termination
+within the existing reap budget. `unconfirmed` covers missing ownership,
+an unreadable check, remaining members or an exhausted budget. Absence
+means no observation, including for older records and launch failures.
+The delivery stays `unknown` in either case. Neither value authorizes
+another signal or a resend.
+
 #### signal-leader-group-safety
 
 `_signal_leader_group()` (`lionhub/src/lionhub/serve/mcp/jobs.py`) signals a process group only

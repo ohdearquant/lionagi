@@ -121,16 +121,101 @@ def test_delivery_timeout_passes_spawn_bound_witnesses(monkeypatch):
 
     monkeypatch.setattr(_notify_hook, "capture_group_witnesses", _capture)
     monkeypatch.setattr(_notify_hook, "terminate_process_group", _terminate)
+    monkeypatch.setattr(_notify_hook, "_group_has_members", lambda pid: False)
 
     outcome = _notify_hook._deliver(["notify"], {}, timeout=0.01)
 
     assert outcome["error"] == "TimeoutExpired"
+    assert outcome["process_cleanup"] == "confirmed_empty"
     assert seen["env"] == {"MARKED": "notify-hook"}
     assert seen["capture"] == (proc, 18.0, "notify-hook-token")
     assert seen["terminate"] == (
         proc,
         {"grace": None, "group_witnesses": witnesses},
     )
+
+
+@pytest.mark.parametrize(
+    ("case", "expected", "probes"),
+    [
+        ("unbound", "unconfirmed", 0),
+        ("live", "unconfirmed", 1),
+        ("unreadable", "unconfirmed", 1),
+        ("unavailable", "unconfirmed", 1),
+        ("empty", "confirmed_empty", 1),
+        ("spent", "unconfirmed", 0),
+        ("expired-during-probe", "unconfirmed", 1),
+    ],
+)
+def test_cleanup_evidence_is_bound_and_within_reap_window(monkeypatch, case, expected, probes):
+    from types import SimpleNamespace
+
+    now = 0.0
+    events = []
+
+    class Delivery(_FakeCompleted):
+        def communicate(self, input=None, timeout=None):
+            nonlocal now
+            if input is not None:
+                raise subprocess.TimeoutExpired("notify", timeout)
+            events.append("reap")
+            if case == "spent":
+                now += timeout
+            return "", ""
+
+    child = Delivery()
+    child.pid = 6161
+
+    def observe(pid, **kwargs):
+        return None if case == "unbound" else 18.0
+
+    def capture(proc, **kwargs):
+        assert case != "unbound"
+        return ((child.pid, 18.0),)
+
+    def terminate(proc, *, grace, group_witnesses):
+        assert proc is child and grace is None
+        assert group_witnesses == (() if case == "unbound" else ((child.pid, 18.0),))
+        events.append("terminate")
+
+    def has_members(pid):
+        nonlocal now
+        assert pid == child.pid
+        events.append("probe")
+        if case == "unreadable":
+            raise PermissionError
+        if case == "unavailable":
+            raise AttributeError
+        if case == "expired-during-probe":
+            now += _notify_hook._REAP_TIMEOUT_S
+        return case == "live"
+
+    monkeypatch.setattr(_notify_hook, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(_notify_hook.subprocess, "Popen", lambda *args, **kwargs: child)
+    monkeypatch.setattr(_notify_hook, "observe_process_group_leader", observe)
+    monkeypatch.setattr(_notify_hook, "capture_group_witnesses", capture)
+    monkeypatch.setattr(_notify_hook, "terminate_process_group", terminate)
+    monkeypatch.setattr(_notify_hook, "_group_has_members", has_members)
+    outcome = _notify_hook._deliver(["notify"], {}, timeout=1)
+    assert events == ["terminate", "reap"] + ["probe"] * probes
+    assert outcome["process_cleanup"] == expected
+    assert outcome["ok"] is False and outcome["delivery_verified"] is False
+    assert outcome["unverified_reason"] == "delivery_timed_out"
+    assert jobs._notify_delivery_state(outcome) == "unknown"
+
+
+def test_launcher_timeout_has_no_delivery_cleanup_observation(monkeypatch):
+    def before_exec(self, timeout):
+        raise TimeoutError
+
+    child = _FakeCompleted()
+    monkeypatch.setattr(_notify_hook.subprocess, "Popen", lambda *args, **kwargs: child)
+    monkeypatch.setattr(_notify_hook.GroupLaunch, "wait_exec_error", before_exec)
+    monkeypatch.setattr(_notify_hook, "terminate_process_group", lambda *args, **kwargs: None)
+    outcome = _notify_hook._deliver(["notify"], {})
+    assert outcome["failure_class"] == "timeout" and outcome["error"] == "TimeoutError"
+    assert "process_cleanup" not in outcome
+    assert "delivery_verified" not in outcome
 
 
 def _command(argv):
@@ -1164,6 +1249,10 @@ def test_a_delivery_that_outlives_the_timeout_is_recorded_not_left_unknown(job, 
     # support, and one an operator would act on by sending it twice.
     assert delivery["delivery_verified"] is False
     assert delivery["unverified_reason"] == "delivery_timed_out"
+    assert delivery["process_cleanup"] in ("confirmed_empty", "unconfirmed")
+    entry = next(row for row in jobs.list_jobs() if row["run_id"] == job)
+    assert entry["process_cleanup"] == delivery["process_cleanup"]
+    assert entry["notify_delivery_state"] == "unknown"
     log = _console_log(job)
     assert "could NOT be confirmed" in log
     assert "NOT delivered" not in log
