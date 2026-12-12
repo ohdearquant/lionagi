@@ -30,6 +30,7 @@ from lionhub.state.db import StateDB
 
 from . import _pg_cleanup
 from ._pg_cleanup import delete_imported_session_with_retry
+from .conftest import require_postgres_driver
 
 _WAIT = 10.0
 _BUDGET_MARGIN = 3.0
@@ -442,7 +443,7 @@ async def _imported_session(pg_url):
 async def test_postgres_drop_held_by_a_session_is_refused_with_55006_not_a_timeout(
     pg_url, monkeypatch
 ):
-    asyncpg = pytest.importorskip("asyncpg")
+    asyncpg = require_postgres_driver("asyncpg")
     from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
 
