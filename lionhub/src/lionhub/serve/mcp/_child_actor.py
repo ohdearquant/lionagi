@@ -19,7 +19,7 @@ import stat
 import tempfile
 import tomllib as _toml
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from lionagi.ln import compute_hash
@@ -46,6 +46,8 @@ class MintedChildActor:
     config_path: str
     source_path: str
     reused: bool
+    # The bytes at config_path when the mint wrote or verified them.
+    content: bytes = field(default=b"", repr=False)
 
 
 class ChildActorError(ValueError):
@@ -163,7 +165,8 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
     }
     if os.path.lexists(target):
         try:
-            existing = _toml.loads(_read_regular_file(target).decode("utf-8"))
+            existing_bytes = _read_regular_file(target)
+            existing = _toml.loads(existing_bytes.decode("utf-8"))
         except Exception as exc:
             raise ChildActorError(
                 f"the child directory already holds a config that cannot be read or parsed: {exc} "
@@ -183,7 +186,9 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
                 f"as when the submitting config changed after it was minted; refusing to "
                 f"overwrite it, remove it to have it minted again {where}"
             )
-        return MintedChildActor(child_actor, submitting_actor, target, source, reused=True)
+        return MintedChildActor(
+            child_actor, submitting_actor, target, source, reused=True, content=existing_bytes
+        )
 
     lines = source_text.split("\n")
     headers = [i for i, line in enumerate(lines) if _ACTOR_HEADER.match(line)]
@@ -241,4 +246,11 @@ def mint_child_actor_config(submitting_dir: str, child_dir: str, suffix: str) ->
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
         raise ChildActorError(f"the child config could not be written: {exc} {where}") from exc
-    return MintedChildActor(child_actor, submitting_actor, target, source, reused=False)
+    return MintedChildActor(
+        child_actor,
+        submitting_actor,
+        target,
+        source,
+        reused=False,
+        content=new_text.encode("utf-8"),
+    )
