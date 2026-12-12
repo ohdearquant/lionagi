@@ -300,6 +300,45 @@ async def test_a_quota_refusal_moves_the_first_turn_to_the_next_account(
     ]
 
 
+@pytest.mark.parametrize(
+    ("refusals", "expected", "success"),
+    [
+        ({TOKEN: _quota}, ["alpha", "two"], True),
+        ({TOKEN: _quota, TOKEN_TWO: _quota}, ["alpha", "two"], False),
+        ({TOKEN: lambda: ProviderAuthError("not logged in")}, ["alpha"], False),
+    ],
+    ids=["quota", "both-limited", "auth"],
+)
+def test_scheduled_agent_uses_only_the_profiles_authorized_accounts(
+    monkeypatch, tmp_path, logins, agents_dir, refusals, expected, success
+):
+    """Pass the scheduler's rendered arguments through the agent parser and dispatch."""
+    import argparse
+
+    from lionhub.orchestration.scheduler.subprocess import build_argv
+    from lionhub.serve.cli.agent import add_agent_subparser, run_agent
+
+    _write_role(agents_dir, model="claude_code/sonnet", account="alpha", account_fallback="[two]")
+    seen = _harness(monkeypatch, tmp_path, refusals)
+    monkeypatch.setenv("LIONAGI_AGENT_DEPTH", "0")
+    schedule = {"action_kind": "agent", "action_agent": "role", "action_prompt": "{{payload}}"}
+    argv, _ = build_argv(schedule, {"payload": PROMPT}, executable_prefix=["li"])
+    parser = argparse.ArgumentParser(prog="li")
+    add_agent_subparser(parser.add_subparsers(dest="command", required=True))
+    args = parser.parse_args(argv[1:])
+
+    assert args.query == [PROMPT]
+    assert (run_agent(args) == 0) is success
+    # A third login exists but the profile did not authorize it.
+    tokens = {"alpha": TOKEN, "two": TOKEN_TWO}
+    assert [env["CLAUDE_CODE_OAUTH_TOKEN"] for env in seen["env"]] == [tokens[a] for a in expected]
+    attempts = json.loads(seen["manifest"][-1])["account_attempts"]
+    assert [a["account"] for a in attempts] == expected
+    assert [a.get("reason") for a in attempts] == [
+        _reason(refusals[tokens[a]]()) if tokens[a] in refusals else None for a in expected
+    ]
+
+
 @pytest.mark.asyncio
 async def test_the_retry_is_admitted_in_the_next_accounts_pool(
     monkeypatch, tmp_path, logins, agents_dir
