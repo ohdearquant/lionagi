@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 import warnings
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -160,11 +160,20 @@ class _ProviderRegistration:
     owners: dict[str, str]
 
 
+@dataclass(slots=True)
+class _ProviderLoad:
+    owner: int
+    done: threading.Event
+    digest: str | None
+    published: bool = False
+
+
 class EndpointRegistry:
     _entries: ClassVar[list[_RegistryEntry]] = []
     _loaded: ClassVar[bool] = False
     _lock: ClassVar[threading.RLock] = threading.RLock()
     _plugin_registration: ClassVar[threading.local] = threading.local()
+    _loading: ClassVar[dict[tuple[str, str], _ProviderLoad]] = {}
 
     # Canonical alias string (provider name or provider_alias, lowercased) ->
     # the canonical provider name that first claimed it. Lets a provider
@@ -686,8 +695,17 @@ class EndpointRegistry:
         bundled provider catalog declares -- i.e. whether rejecting it as
         unrecognized would be wrong regardless of which specific endpoint was
         requested for it."""
-        if provider.lower() in cls._alias_owners:
-            return True
+        name = provider.lower()
+        with cls._lock:
+            if name in cls._alias_owners:
+                # A busy target keeps its claims for collision checks. They cannot
+                # authorize implicit generic routing until revalidation finishes.
+                if not cls._loading or any(
+                    (entry.plugin_name, entry.plugin_target) not in cls._loading
+                    and (name == entry.meta.provider or name in entry.meta.provider_aliases)
+                    for entry in cls._entries
+                ):
+                    return True
         catalog, _ = cls._bundled_catalog()
         return catalog is not None and catalog.fragment(provider) is not None
 
@@ -778,43 +796,51 @@ class EndpointRegistry:
             return True
 
         from lionagi.plugins import PluginActivationError, PluginRegistry
+        from lionagi.plugins.registry import _ProviderContentionError
+
+        source = (entry.plugin_name, entry.plugin_target)
+        with cls._lock:
+            if source in cls._loading or entry not in cls._entries:
+                return False
 
         generation = PluginRegistry.snapshot_generation()
-        stat_signature = cls._plugin_entry_stat(entry.plugin_name, entry.plugin_target)
+        stat_signature = cls._plugin_entry_stat(*source)
         stat_unchanged = (
             stat_signature is not None
             and entry._validated_generation == generation
             and entry._validated_stat == stat_signature
         )
         if stat_unchanged:
-            digest = cls._plugin_entry_digest(entry.plugin_name, entry.plugin_target)
+            digest = cls._plugin_entry_digest(*source)
             if digest is not None and entry._validated_digest == digest:
+                with cls._lock:
+                    return source not in cls._loading and entry in cls._entries
+
+        try:
+            with cls._provider_slot(*source) as busy:
+                if busy is not None:
+                    return False
+                with cls._lock:
+                    if entry not in cls._entries:
+                        return False
+                PluginRegistry.activate_target(*source)
+                if entry not in cls._entries:
+                    # Re-execution installed new classes. The next scan selects them.
+                    return False
+                entry._validated_generation = generation
+                entry._validated_stat = cls._plugin_entry_stat(*source)
+                entry._validated_digest = cls._plugin_entry_digest(*source)
                 return True
-
-        with cls._lock:
-            if entry not in cls._entries:
-                return False
-            try:
-                PluginRegistry.activate_target(entry.plugin_name, entry.plugin_target)
-            except PluginActivationError:
-                # Failure belongs to the target, including siblings not looked up yet.
-                cls._remove_entries(
-                    [
-                        e
-                        for e in cls._entries
-                        if e.plugin_name == entry.plugin_name
-                        and e.plugin_target == entry.plugin_target
-                    ]
-                )
-                return False
-            if entry not in cls._entries:
-                # Re-execution installed the new classes. The next scan selects them.
-                return False
-
-        entry._validated_generation = generation
-        entry._validated_stat = cls._plugin_entry_stat(entry.plugin_name, entry.plugin_target)
-        entry._validated_digest = cls._plugin_entry_digest(entry.plugin_name, entry.plugin_target)
-        return True
+        except _ProviderContentionError:
+            return False
+        except PluginActivationError:
+            with cls._lock:
+                if source not in cls._loading and entry in cls._entries:
+                    # Evict all siblings of the failed target, never a replacement.
+                    cls._remove_entries(
+                        [e for e in cls._entries if (e.plugin_name, e.plugin_target) == source]
+                    )
+            return False
 
     @classmethod
     def _plugin_entry_stat(cls, plugin_name: str, target: str) -> _PluginStatSignature | None:
@@ -903,15 +929,47 @@ class EndpointRegistry:
 
     @classmethod
     @contextmanager
-    def _registering_provider(cls, plugin_name: str, module: str) -> Iterator[None]:
-        """Publish a completed module as a unit. The caller holds the registry lock."""
+    def _provider_slot(
+        cls, plugin_name: str, module: str, digest: str | None = None
+    ) -> Iterator[_ProviderLoad | None]:
+        """Reserve one target, or yield its current loader. Never wait under the lock."""
         source = (plugin_name, module)
-        old = {e for e in cls._entries if (e.plugin_name, e.plugin_target) == source}
-        owners = (
-            cls._owners_for([e for e in cls._entries if e not in old])
-            if old
-            else cls._alias_owners.copy()
-        )
+        owner = threading.get_ident()
+        claim = None
+        with cls._lock:
+            busy = cls._loading.get(source)
+            if busy is None:
+                claim = cls._loading[source] = _ProviderLoad(owner, threading.Event(), digest)
+            elif digest is not None and busy.owner == owner and busy.digest is None:
+                # A lookup reserves before calling activate_target. Only that call
+                # can adopt its reservation, never a recursive call from plugin code.
+                busy.digest = digest
+                busy = None
+
+        if claim is None:
+            yield busy
+            return
+
+        try:
+            yield None
+            claim.published = True
+        finally:
+            with cls._lock:
+                del cls._loading[source]
+                claim.done.set()
+
+    @classmethod
+    @contextmanager
+    def _registering_provider(cls, plugin_name: str, module: str) -> Iterator[None]:
+        """Publish a completed module as a unit. The caller owns the target slot."""
+        source = (plugin_name, module)
+        with cls._lock:
+            old = {e for e in cls._entries if (e.plugin_name, e.plugin_target) == source}
+            owners = (
+                cls._owners_for([e for e in cls._entries if e not in old])
+                if old
+                else cls._alias_owners.copy()
+            )
         pending = _ProviderRegistration(source, [], owners)
         local = cls._plugin_registration
         previous = getattr(local, "active", ())
@@ -926,23 +984,24 @@ class EndpointRegistry:
 
         if not pending.entries and not old:
             return
-        cls._reject_builtin_collisions(plugin_name, module, pending.entries)
-        # Keep nested successes. Recheck against the current owners before publishing
-        # any row, and keep the target's old position on revalidation.
-        entries = [e for e in cls._entries if e not in old]
-        position = next((i for i, e in enumerate(cls._entries) if e in old), len(entries))
-        owners = cls._owners_for(entries)
-        for entry in pending.entries:
-            cls._claim_provider_identity(owners, entry.meta)
-        entries[position:position] = pending.entries
-        cls._entries[:] = entries
-        cls._alias_owners = owners
+        with cls._lock:
+            cls._reject_builtin_collisions(plugin_name, module, pending.entries)
+            # Keep nested successes. Recheck against the current owners before publishing
+            # any row, and keep the target's old position on revalidation.
+            entries = [e for e in cls._entries if e not in old]
+            position = next((i for i, e in enumerate(cls._entries) if e in old), len(entries))
+            owners = cls._owners_for(entries)
+            for entry in pending.entries:
+                cls._claim_provider_identity(owners, entry.meta)
+            entries[position:position] = pending.entries
+            cls._entries[:] = entries
+            cls._alias_owners = owners
 
     @classmethod
     def _consult_plugin_providers(cls) -> bool:
         """Import every ACTIVE plugin's declared provider module, lazily, only
         from ``match()`` after a registered-entry miss -- never at import time.
-        The reentrant lock keeps activation atomic while allowing nested lookups.
+        Skip busy targets, including the current module during a nested lookup.
         Returns whether any import succeeded."""
         try:
             from lionagi.plugins import PluginActivationError, PluginRegistry
@@ -955,46 +1014,32 @@ class EndpointRegistry:
 
         imported = False
         for plugin_name, module in targets:
-            with cls._lock:
-                # A nested lookup used to find the unfinished target's first entry.
-                # Skip that target without making its private rows visible.
-                if any(
-                    item.source == (plugin_name, module)
-                    for item in getattr(cls._plugin_registration, "active", ())
-                ):
-                    continue
-                if any(
-                    entry.plugin_name == plugin_name and entry.plugin_target == module
-                    for entry in cls._entries
-                ):
-                    imported = True
-                    continue
-
-                try:
+            try:
+                with ExitStack() as stack:
+                    with cls._lock:
+                        if (plugin_name, module) in cls._loading:
+                            continue
+                        if any(
+                            entry.plugin_name == plugin_name and entry.plugin_target == module
+                            for entry in cls._entries
+                        ):
+                            imported = True
+                            continue
+                        # Check and reserve together, then leave the lock before import.
+                        stack.enter_context(cls._provider_slot(plugin_name, module))
                     with cls._registering_provider(plugin_name, module):
                         PluginRegistry.activate_target(plugin_name, module)
                     imported = True
-                except PluginActivationError as exc:
-                    # A provider module that registers a name another provider owns fails
-                    # to run, and the plugin registry reports that as an activation error.
-                    if (cause := exc._cause_message(ProviderAliasCollisionError)) is not None:
-                        logger.warning(
-                            "plugin %r provider module %r rejected: %s",
-                            plugin_name,
-                            module,
-                            cause,
-                        )
-                    continue
-                except ProviderAliasCollisionError as exc:
-                    # Fail-soft, same as a built-in collision: reject only this
-                    # plugin's contribution, don't crash resolution.
+            except (PluginActivationError, ProviderAliasCollisionError) as exc:
+                cause = (
+                    exc._cause_message(ProviderAliasCollisionError)
+                    if isinstance(exc, PluginActivationError)
+                    else str(exc)
+                )
+                if cause is not None:
                     logger.warning(
-                        "plugin %r provider module %r rejected: %s",
-                        plugin_name,
-                        module,
-                        exc,
+                        "plugin %r provider module %r rejected: %s", plugin_name, module, cause
                     )
-                    continue
         return imported
 
     @classmethod

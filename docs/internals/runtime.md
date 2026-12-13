@@ -1611,8 +1611,23 @@ here too. Each activation is cached by the plugin registry itself, so
 repeated misses are cheap. A plugin supplying no matching provider (or none
 at all) leaves the fallback identical to the no-plugin case.
 `_revalidate_plugin_entry` keeps a plugin-sourced registry entry available
-only while its declared target remains trusted, removing it on
-`PluginActivationError`.
+only while its declared target remains trusted. A failed trust check removes
+all entries from that target.
+
+Provider activation reserves one (plugin, module path) pair. The module
+runs outside the registry lock. Its decorators stage private entries until
+the complete set passes a fresh collision check and publishes together.
+Unrelated targets can load concurrently. Listings see committed entries.
+A lookup skips a busy target, even before its first decorator runs.
+Revalidation defers a busy target without using or removing its entries.
+
+A direct `PluginRegistry.activate_target` on another thread waits up to
+one second (`_PROVIDER_WAIT_SECONDS`) for the same target, then rechecks
+trust and content before reusing the committed module. The loading thread
+never waits for itself. If the loader fails, the wait expires, or the
+result no longer matches, the caller gets a `PluginActivationError` naming
+the target. Transient contention is safe to retry and does not poison the
+activation cache.
 
 ### Retry & sentinel-exclusion contract (`connections/endpoint.py`, `providers.py`, `resilience.py`)
 
