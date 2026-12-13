@@ -1174,6 +1174,22 @@ def _new_assistant_replies(branch: Branch, before: set) -> list[AssistantRespons
     ]
 
 
+def _has_job_answer(reply: AssistantResponse) -> bool:
+    """Require producer evidence to distinguish a blank answer from a placeholder."""
+    text = reply.response
+    if not isinstance(text, str):
+        return False
+    if text and not text.isspace():
+        return True
+    evidence = reply.metadata.get("reply_evidence")
+    return (
+        isinstance(evidence, dict)
+        and evidence.keys() == {"text_present", "tool_call"}
+        and evidence.get("text_present") is True
+        and evidence.get("tool_call") is False
+    )
+
+
 def _newest_rate_limit(branch: Branch, started_at: float) -> dict[str, Any] | None:
     """The newest usage-window report a provider gave during this run, or None.
 
@@ -4948,15 +4964,23 @@ async def _run_agent(
                                 f"could not record the scratch directory's end: {_manifest_exc!r}"
                             )
                 job_result_run = None if will_auto_resume else _job_result_run
+                last_reply = None
                 if notify or job_result_run is not None:
                     replies = _new_assistant_replies(branch, before_leg)
                     if replies:
-                        final_response = replies[-1].response
+                        last_reply = replies[-1]
+                        final_response = last_reply.response
                 # Teardown can send the terminal notice while this process is live.
                 # Publish the answer before that notice can mark the job finished.
-                if job_result_run is not None and final_response and final_response.strip():
+                if (
+                    job_result_run is not None
+                    and last_reply is not None
+                    and _has_job_answer(last_reply)
+                ):
                     try:
-                        await run_sync(job_result_run._write_mcp_final_response, final_response)
+                        await run_sync(
+                            job_result_run._write_mcp_final_response, last_reply.response
+                        )
                     except (OSError, UnicodeEncodeError):
                         log_error("Could not write the final reply for the MCP job.")
                 # Engine session id, used by teardown to tell a genuine failure
