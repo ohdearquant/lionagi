@@ -590,6 +590,139 @@ The existing ten-second pending return for otherwise eligible calls, streams,
 absolute deadlines, retries and the wider controller lifecycle remain separate.
 Keep the regression for validation privacy after a pending return.
 
+### Restarting a stopped rate limiter in the same process
+
+**Proposed 1.x amendment to D1 and D2.**
+
+The worker that resets the quotas also dispatches deferred calls. Restart
+that worker only when the old executor has no work left to dispatch.
+This applies to an explicit start and to the automatic start in
+`iModel.invoke()` and `iModel.stream()`, including copies that share an
+executor. A process restart still begins empty.
+
+**Quiet stop.** Close admission before checking for work. Check at the
+beginning of stop, again after the old worker settles and once more before
+reopening. A stop is quiet only if no earlier owner holds admission or
+dispatch work at any point in the transition. Count pending submissions, queued
+calls, decisions in progress, calls waiting for a semaphore, running calls
+and active streams. Include a deferred call even if a ten-second return
+has already removed it from the pile. A completed result kept for its
+caller after a direct `forward()` remains retrievable and does not prevent
+a quiet stop.
+
+**Restart after a quiet stop.** Keep the same processor and the remaining
+request and token balances. Install one replacement worker before start
+returns. Spend any remaining credit normally. Wait a full configured
+interval from restart before resetting either balance, even if the worker
+was stopped for longer. This may extend a wait but cannot grant extra
+credit. Repeated or concurrent starts share that worker and its first
+reset time. An earlier stop cannot clear the new worker's handle.
+
+**Stopped with prior work.** If the old executor owned work during stop,
+require a fresh executor for new calls. A cancelled or incomplete stop
+leaves the instance stopped with prior work and also requires a fresh
+executor. Repeating stop or draining the old queue later cannot make that
+instance eligible. Never restart by replaying queued work, discarding
+another caller's event or clearing its charge. An admission begun before
+stop cannot enqueue or dispatch on a restarted worker.
+
+A fresh executor starts with its own configured request and token
+balances. Quotas belong to one controller, so this gives the caller the
+same credit as creating a new `iModel` with those limits. Shared and
+account-wide quotas remain out of scope.
+
+**Caller compatibility.** Define `AdmissionClosed(AdmissionError)` in
+`lionagi.service.rate_limited_processor`. Keep package-level exports
+unchanged. Refuse start and new admissions while stop is settling or if
+the executor stopped with prior work. Surface
+`AdmissionClosed` directly before a new provider attempt, including when
+a model starts the executor on behalf of the caller. Preserve the caller's
+own cancellation. Use a fixed message without event, account, provider or
+request data. Code that previously reused such an executor must create a
+new one. Callers may catch the named error, `AdmissionError` or
+`RuntimeError`. A handler for `ValueError` will miss it. Check the
+additive module export against the compatibility inventory.
+
+Use this release note when the change ships.
+
+> After a stop with no pending or active work, the rate limiter keeps its
+> remaining credit on restart. After a stop with unfinished work or an
+> interrupted shutdown, create a new executor. Reuse raises
+> `AdmissionClosed` from `lionagi.service.rate_limited_processor`.
+
+**Checks.** Drive a fake clock across stop and repeated starts with full,
+partial and exhausted balances. Verify one reset at the first tick and a
+single dispatch after it. Cover stop before the first tick, overlapping
+starts and stops, a shared executor, and a cancelled stop. Pause a caller
+at each ownership boundary above and attempt reuse. Check the refusal,
+unchanged charges and absence of replay. Verify retained direct results
+and that the final stop leaves no worker running.
+
+Keep the current ten-second fallback and streaming admission rules.
+D2 decides what an old waiter or active stream observes on shutdown.
+An unexpected worker failure remains a separate D1 case.
+
+### Returning processing slots and releasing abandoned calls
+
+**Proposed 1.x amendment to D1 and D2.** These three changes apply to a
+running executor. Review and test them separately in the following order.
+
+**1. Return only the slots a processing pass used.** A pass is one call
+to `Processor.process()`, including the call a direct `Executor.forward()`
+makes. A processing slot counts against
+`available_capacity`. Request credit, token credit and the execution
+semaphore have their own lifetimes. Each pass records its own slot
+decrements, including any terminal rejection that uses a slot. Requeueing
+a deferred event consumes no slot. After the task group settles, return
+exactly that pass's count once on every exit, including failure and
+cancellation. Never reset the shared counter to full on exit.
+
+The invariant is that free slots plus slots held by live passes equal
+the initial capacity. At capacity two, if two passes each hold one slot,
+resetting to full as the first exits offers two free slots while the
+other pass still holds one. Returning just one slot also fails when a
+single pass took both.
+
+Hold one direct `forward()` open and finish another pass by success,
+provider failure or cancellation. Try both start orders. With capacity
+two, exactly one slot must be available for reuse while the direct call
+remains active. Check a pass using multiple slots, an empty pass, a
+deferred call and exceptional group exit separately.
+
+**2. Settle a cancelled child before invocation.** An admitted one-shot
+request can still be waiting for a semaphore when its dispatch is
+cancelled. The dispatching pass remains responsible until the child
+enters `invoke()`. If the child is cancelled before then, mark that
+exact event `CANCELLED` and signal completion, even if the child never
+began to run. Keep the admission charge and never resubmit the event.
+Once invocation starts, the event owns its status. Preserve any terminal
+result and propagate the original cancellation.
+
+Hold the only permit across admission. Cancel before entering the
+endpoint and again in a separate run during invocation. Check zero and
+one provider attempts respectively, one charge in each case, completion
+and a successful next call. Also cancel before the child's first
+instruction. Leave the existing withdrawal rule for queued calls intact.
+
+**3. Release only the abandoned invocation.** When the caller of
+`iModel.invoke()` is cancelled after admission, release its pile entry
+only after that call becomes terminal. If it is already terminal, release
+it during caller cleanup. Otherwise register the obligation with the
+dispatch owner without a gap between the state check and registration.
+Release once at that child's terminal cleanup even if a sibling is still
+running. Never start a background waiter. Remove an entry only if the
+pile still maps its id to that exact object.
+
+Test a refresh dispatch that completes before caller cancellation and
+one that finishes afterwards. Check retention in flight and release
+after completion. Cover an id rebound to a different object, a blocked
+sibling and a caller that dispatches its own request. An unrelated
+`append()` and `forward()` must leave the result available to its owner,
+including when that forward was cancelled.
+
+Keep the ten-second pending return, stream policy and shutdown decisions
+separate.
+
 ## Consequences
 
 - Quotas and overload behavior apply equally to one-shot and streaming calls. A full waiting queue
