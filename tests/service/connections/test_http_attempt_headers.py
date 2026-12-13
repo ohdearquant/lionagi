@@ -279,3 +279,90 @@ async def test_even_one_nonsecret_json_value_can_hide_a_safe_header(monkeypatch,
     await call.invoke()
     assert call.response == {"ok": True}
     assert _rows(call)[0]["response_headers"] == expected
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        "token=Key42",
+        'token="Key42"',
+        "token:'Key42'",
+        "one,Key42;other",
+        "one Key42\tother",
+        'label="one:Key42 two"',
+    ],
+)
+async def test_compound_sent_header_hides_matching_response_value(monkeypatch, sent):
+    def handler(request):
+        assert request.headers["x-custom-lab"] == sent
+        return httpx.Response(
+            200, headers={"x-request-id": "preKey42post", "retry-after": "9"}, json={}
+        )
+
+    _transport(monkeypatch, handler)
+    call = _call(_endpoint(), headers={"X-Custom-Lab": sent})
+    await call.invoke()
+    assert call.response == {}
+    assert _rows(call)[0]["response_headers"] == {"retry-after": "9"}
+
+
+async def test_json_member_name_hides_matching_response_value(monkeypatch):
+    def handler(request):
+        assert json.loads(request.content)["nested"] == [{"Key42": "ordinary"}]
+        return httpx.Response(
+            200, headers={"x-request-id": "preKey42post", "retry-after": "9"}, json={}
+        )
+
+    _transport(monkeypatch, handler)
+    call = _call(_endpoint())
+    call.payload["nested"] = [{"Key42": "ordinary"}]
+    await call.invoke()
+    assert call.response == {}
+    assert _rows(call)[0]["response_headers"] == {"retry-after": "9"}
+
+
+@pytest.mark.parametrize("sent", ['token="unfinished', r'token="a\"b"', "token=ordinary"])
+async def test_unreadable_components_hide_all_fields_but_unrelated_values_survive(
+    monkeypatch, sent
+):
+    selected = {"x-request-id": "req_safe", "retry-after": "9"}
+    _transport(monkeypatch, lambda request: httpx.Response(200, headers=selected, json={}))
+    call = _call(_endpoint(), headers={"X-Custom-Lab": sent})
+    await call.invoke()
+    assert call.response == {}
+    assert _rows(call)[0]["response_headers"] == (selected if sent == "token=ordinary" else {})
+
+
+async def test_short_request_components_can_also_hide_unrelated_rate_values(monkeypatch):
+    body = b'{"model":"test"}'
+    sent = {
+        "Content-Type": "application/json; charset=utf-8",
+        "user-agent": "ExampleSDK/1.8.0 build:17 (linux)",
+        "content-length": str(len(body)),
+    }
+    kept = {
+        "x-request-id": "req_91",
+        "retry-after": "2",
+        "x-ratelimit-limit-requests": "10000",
+        "x-ratelimit-reset-tokens": "250ms",
+    }
+    hidden = {
+        "x-ratelimit-limit-tokens": "16000",  # content length 16
+        "x-ratelimit-remaining-requests": "9172",  # build number 17
+        "x-ratelimit-reset-requests": "17s",
+    }
+
+    def handler(request):
+        assert request.content == body and len(body) == 16
+        assert {key: request.headers[key] for key in sent} == sent
+        return httpx.Response(200, headers=kept | hidden, json={})
+
+    _transport(monkeypatch, handler)
+    call = _call(
+        _endpoint(),
+        headers=sent,
+        call_kwargs={"request_body_factory": lambda: {"content": body}},
+    )
+    await call.invoke()
+    assert call.response == {}
+    assert _rows(call)[0]["response_headers"] == kept

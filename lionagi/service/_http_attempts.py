@@ -1,7 +1,10 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bounded observations at the HTTP client boundary (ADR-0027)."""
+"""Bounded observations at the HTTP client boundary (ADR-0027).
+
+When response fields qualify, comparison parses the outgoing JSON body for each send.
+"""
 
 from __future__ import annotations
 
@@ -84,10 +87,31 @@ def _json_values(obj):
         yield json.dumps(obj, allow_nan=False).encode()
 
 
+def _header_parts(raw: bytes):
+    """Include short components of compound values, even inside simple quotes."""
+    if b"\\" in raw or not re.fullmatch(rb"[\t\x20-\x7e]*", raw):
+        raise ValueError
+    quote = None
+    for part in re.split(rb"[=,;:\s]+", raw):
+        if not part:
+            continue
+        if quote is None and part[:1] in (b'"', b"'"):
+            quote, part = part[:1], part[1:]
+        if quote is not None and part.endswith(quote):
+            part, quote = part[:-1], None
+        if b'"' in part or b"'" in part:
+            raise ValueError
+        if part:
+            yield part
+    if quote is not None:
+        raise ValueError
+
+
 def _sent(request):
     """Yield values transiently, including duplicates and individual components."""
     for name, raw in request.headers.raw:
         yield raw
+        yield from _header_parts(raw)
         if raw != raw.strip():
             yield raw.strip()
         name = name.lower()
@@ -134,7 +158,7 @@ def _sent(request):
         yield from _json_values(
             json.loads(
                 request.content,
-                object_pairs_hook=lambda pairs: [v for _, v in pairs],
+                object_pairs_hook=lambda pairs: [part for pair in pairs for part in pair],
                 parse_float=str,
                 parse_int=str,
             )
