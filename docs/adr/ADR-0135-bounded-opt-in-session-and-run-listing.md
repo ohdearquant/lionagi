@@ -122,6 +122,10 @@ GET /api/runs/
 The selector is `listing_version=2`. Omission or explicit `listing_version=1` selects v1.
 An unsupported version fails validation. Supplying a reserved v2 control (`cursor` or
 `exact_total`, even false) with v1 fails validation instead of silently altering behavior.
+A shipped client already sends the previous `next_cursor` as `cursor` on `GET /api/runs/`
+without opting in to v2. Preserve this continuation in descending creation order only
+with exactly one `status=active` and no other status, the default `recent` sort and
+no `page`, `listing_version` or `exact_total`.
 Do not otherwise broaden or tighten legacy unknown-parameter handling: runs currently
 forbids extras, while sessions uses individual query arguments
 (`lionhub/src/lionhub/serve/daemon/services/runs.py::_RunListQuery`, `lionhub/src/lionhub/serve/daemon/services/sessions.py::list_sessions_route`).
