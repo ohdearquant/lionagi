@@ -21,7 +21,7 @@ from lionagi.protocols.generic import Event, EventStatus, Execution, Log
 from lionagi.protocols.ids import to_uuid
 
 from ._api_telemetry import _record_response_usage, record_served_model
-from .accounts._usage_shape import _read_usage_count
+from .accounts._usage_shape import _MessageUsage, _read_usage_count
 from .connections import AgenticEndpoint, APICalling, Endpoint, match_endpoint
 from .connections.agentic_endpoint import _UNHELD_SESSION_TEXT
 from .connections.endpoint import (
@@ -285,7 +285,9 @@ def reported_input_tokens(usage: Any) -> int | None:
     )
 
 
-def _merge_streamed_usage(usage: dict[str, Any], chunk: Any) -> None:
+def _merge_streamed_usage(
+    usage: dict[str, Any], chunk: Any, messages: _MessageUsage | None = None
+) -> None:
     """Fold the usage block one streamed event carries into ``usage``.
 
     The Messages API reports the input counts on ``message_start`` (under ``message``) and
@@ -304,6 +306,9 @@ def _merge_streamed_usage(usage: dict[str, Any], chunk: Any) -> None:
         chunk = chunk.metadata.get("raw") if isinstance(chunk.metadata, dict) else None
     if not isinstance(chunk, dict):
         return
+    if messages is not None:
+        kind = chunk.get("type")
+        messages._observe_usage(kind, chunk.get("message") if kind == "message_start" else chunk)
     for holder in (chunk, chunk.get("message"), chunk.get("response")):
         block = holder.get("usage") if isinstance(holder, dict) else None
         if not isinstance(block, dict):
@@ -951,6 +956,13 @@ class iModel:  # noqa: N801
         failed = False
         validation_details = None
         agentic = isinstance(self.endpoint, AgenticEndpoint)
+        config = getattr(api_call.endpoint, "config", None)
+        messages = (
+            _MessageUsage()
+            if getattr(config, "provider", None) == "anthropic"
+            and getattr(config, "endpoint", None) == "messages"
+            else None
+        )
         try:
             await self.executor.pile.ainclude(api_call)
             if self.executor.processor is None or self.executor.processor.is_stopped():
@@ -969,7 +981,7 @@ class iModel:  # noqa: N801
                             reported_model = self._reported_served_model(i)
                             if reported_model is not None:
                                 served_model = reported_model
-                        _merge_streamed_usage(usage, i)
+                        _merge_streamed_usage(usage, i, messages)
                         if agentic and (session_id := _reported_session_id(i)):
                             # The session or thread id the CLI reported for this call.
                             api_call.metadata["provider_session_id"] = session_id
@@ -1014,7 +1026,10 @@ class iModel:  # noqa: N801
             raise ValueError(f"Failed to stream API call: {stream_error}") from stream_error
         if not failed and api_call.status == EventStatus.COMPLETED:
             self._calibrate_input_scale(api_call, usage)
-            # Endpoint.stream has no local response-cache branch.
+            # Only the estimate depends on a complete, consistent nonstandard stream.
+            # Token counts and the reported model remain observable on their own.
+            if messages is not None and not messages._can_estimate(served_model, usage):
+                served_model = None
             self._observe_response_usage(api_call, served_model, usage)
 
     @staticmethod

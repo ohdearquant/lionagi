@@ -49,6 +49,121 @@ async def test_routed_cost_uses_the_tier_in_the_wire_request(monkeypatch, tmp_pa
     assert usage["price_table_version"] == revision
 
 
+_OPUS = "claude-opus-5-5"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("requested", "served", "cost"),
+    [(routed.MODEL, _OPUS, 1_000_000), (_OPUS, routed.MODEL, None)],
+    ids=["served-opus", "requested-opus"],
+)
+async def test_fast_http_response_uses_the_served_model(
+    monkeypatch, tmp_path, requested, served, cost
+):
+    path = routed._install_accounts(monkeypatch, tmp_path)
+    response = routed._response(usage={"input_tokens": 100, "output_tokens": 5, "speed": "fast"})
+    response.body["model"] = served
+    monkeypatch.setattr(routed, "MODEL", requested)
+    model, transport = routed._model(monkeypatch, [response])
+    collector = APIUsageCollector(run_id="run-a", branch_id="branch-a")
+    with collect_api_turn(collector, 1, estimate_cost=_estimate_api_usage_cost):
+        await model.invoke(**{**routed.REQUEST, "model": requested})
+    (call,) = transport.calls
+    assert json.loads(call["data"])["model"] == requested
+    usage = collector.close()
+    (row,) = usage["requests"]
+    assert row["served_model"] == served
+    assert row["estimated_cost_nusd"] == usage["estimated_cost_nusd"] == cost
+    assert usage["price_table_version"] == (routed.CURRENT_REVISION.id if cost else None)
+    expected = ("settled", cost, "complete") if cost else ("open", None, "unpriced_speed")
+    assert routed._attempts(path)[0][2:] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("initial", "deltas", "stop", "output", "cost", "outcome"),
+    [
+        ("fast", [{}], True, 0, None, "usage_incomplete"),
+        ("fast", [], True, 0, None, "usage_incomplete"),
+        ("fast", [{"output_tokens": 5}], False, 5, None, "stream_truncated"),
+        ("fast", [{"output_tokens": 5, "speed": "standard"}], True, 5, None, "unpriced_speed"),
+        ("standard", [{"output_tokens": 5, "speed": "fast"}], True, 5, None, "unpriced_speed"),
+        (
+            "fast",
+            [{"speed": "standard"}, {"speed": "fast", "output_tokens": 5}],
+            True,
+            5,
+            None,
+            "unpriced_speed",
+        ),
+        ("future", [{"output_tokens": 5, "speed": "fast"}], True, 5, None, "unpriced_speed"),
+        (
+            "fast",
+            [{"output_tokens": 2, "speed": "fast"}, {"output_tokens": 5}],
+            True,
+            5,
+            1_000_000,
+            "complete",
+        ),
+        (None, [{"output_tokens": 5, "speed": "fast"}], True, 5, 1_000_000, "complete"),
+        ("fast", [{"output_tokens": 0}], True, 0, 800_000, "complete"),
+        ("standard", [{"output_tokens": 5}], True, 5, 500_000, "complete"),
+        (None, [{"output_tokens": 5}], False, 5, 500_000, "stream_usage_estimate"),
+    ],
+    ids=[
+        "empty-delta",
+        "start-only",
+        "missing-stop",
+        "fast-standard",
+        "standard-fast",
+        "conflict-repeated",
+        "unknown-fast",
+        "repeated-fast",
+        "delta-fast",
+        "explicit-zero",
+        "standard",
+        "ordinary-truncated",
+    ],
+)
+async def test_messages_stream_preserves_counts_and_prices_only_supported_evidence(
+    monkeypatch, tmp_path, initial, deltas, stop, output, cost, outcome
+):
+    path = routed._install_accounts(monkeypatch, tmp_path)
+    # Match the requested model so a truncated stream can otherwise qualify for an estimate.
+    monkeypatch.setattr(routed, "MODEL", _OPUS)
+    start = {"input_tokens": 100, "output_tokens": 0}
+    if initial is not None:
+        start["speed"] = initial
+    events = [
+        {"type": "message_start", "message": {"id": "msg_s", "model": _OPUS, "usage": start}},
+        routed._PARTIAL_TEXT,
+        *({"type": "message_delta", "usage": delta} for delta in deltas),
+    ]
+    if stop:
+        events.append({"type": "message_stop"})
+    response = routed.StubResponse(pieces=[routed._sse(events)])
+    model, transport = routed._model(monkeypatch, [response])
+    collector = APIUsageCollector(run_id="run-a", branch_id="branch-a")
+    with collect_api_turn(collector, 1, estimate_cost=_estimate_api_usage_cost):
+        async for _ in model.stream(**{**routed.REQUEST, "model": _OPUS}):
+            pass
+    (call,) = transport.calls
+    assert json.loads(call["data"])["model"] == _OPUS
+    usage = collector.close()
+    (row,) = usage["requests"]
+    assert (row["served_model"], row["input_tokens"], row["output_tokens"]) == (_OPUS, 100, output)
+    assert row["estimated_cost_nusd"] == usage["estimated_cost_nusd"] == cost
+    assert usage["price_table_version"] == (
+        routed.CURRENT_REVISION.id if cost is not None else None
+    )
+    (attempt,) = routed._attempts(path)
+    if outcome == "stream_usage_estimate":
+        assert attempt[2] == "settled" and attempt[3] > cost and attempt[4] == outcome
+    else:
+        assert attempt[2:] == ("open" if cost is None else "settled", cost, outcome)
+
+
 @pytest.mark.asyncio
 async def test_real_retry_attempts_belong_to_one_constructed_request(monkeypatch, tmp_path):
     path = routed._install_accounts(monkeypatch, tmp_path)

@@ -252,6 +252,51 @@ def _expected_probe_model():
     return min(costs, key=lambda name: (costs[name], name))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("served", "state", "cost", "outcome"),
+    [
+        ("claude-opus-5-5", "settled", 48_000, "complete"),
+        (MODEL, "open", None, "usage_incomplete"),
+    ],
+    ids=["priced", "unknown"],
+)
+async def test_probe_uses_the_served_model_and_speed(
+    monkeypatch, tmp_path, served, state, cost, outcome
+):
+    path = _install_accounts(monkeypatch, tmp_path)
+    await _seed_probe_account()
+    body = {"model": served, "usage": {"input_tokens": 1, "output_tokens": 1, "speed": "fast"}}
+    model, transport = _model(
+        monkeypatch, [StubResponse(200, body, pieces=[json.dumps(body).encode()])]
+    )
+    report = await model.endpoint.probe_blocked_account("primary")
+    (call,) = transport.calls
+    assert call["json"]["model"] == _expected_probe_model()
+    assert "speed" not in call["json"]
+    assert _attempts(path)[-1][2:] == (state, cost, outcome)
+    assert report.http_status == 200
+
+
+@pytest.mark.asyncio
+async def test_fast_completion_above_the_standard_ceiling_records_the_full_charge(
+    monkeypatch, tmp_path
+):
+    path = _install_accounts(monkeypatch, tmp_path)
+    request = {**REQUEST, "model": "claude-opus-5-5"}
+    response = _response(usage={"input_tokens": 600_000, "output_tokens": 1, "speed": "fast"})
+    response.body["model"] = request["model"]
+    model, transport = _model(monkeypatch, [response])
+    await model.invoke(**request)
+    (call,) = transport.calls
+    wire = json.loads(call["data"])
+    assert wire["model"] == request["model"] and "speed" not in wire
+    quote = quote_ceiling(CURRENT_REVISION, freeze_request(wire))
+    assert quote.ceiling_nusd == 4_400_704_000
+    assert _attempts(path)[0][2:] == ("settled", 4_800_040_000, "complete")
+    assert _block_reason(path, "primary") == "ceiling_exceeded"
+
+
 @pytest.mark.parametrize(
     ("status", "error_type"),
     [
