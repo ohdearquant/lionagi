@@ -751,6 +751,142 @@ request must never receive a plain allow after a refused edit. Verify that a nes
 permission decision on a different event cannot stop that event's chain. Record the
 harness version separately for each live outcome.
 
+### Proposed amendment to P3 — bind the project files named by hand-written commands
+
+**Status: Proposed.** This replaces the settings-only limitation in P3 for project entries
+without `source` that the harness reader can run. Leave global entries, D7 approvals and
+the agent direction unchanged.
+
+A project writer can change a file even after admission. A hand-written command may use
+a covered file only through the same private copy whose completed bytes matched approval.
+If the dispatcher cannot do this for every covered input, leave the entire project layer
+out before its first entry. Never fall back to a project path or a fresh executable lookup.
+
+Use one checked read of the project settings file for the digest, preview and record. At
+approval, identify the project by the directory containing the discovered `.lionagi` directory.
+Resolve commands using the dispatch working directory and executable lookup rules. For each
+eligible entry identify the executable and each complete non-option argument naming a regular
+file relative to that working directory or by absolute path. Cover each such project file,
+including those reached through a link. For a link in the project pointing outside it, show
+both the link and its destination. External file contents remain outside the project digest
+check. Use the approved resolved external path directly when lookup passes through the project.
+Require new approval if the resolution changes.
+
+Before approving an entry, resolve any leading `env` or version launcher to identify the
+interpreter and its arguments. Withhold approval if the resulting argv selects inline code
+or a module by name in any of these forms. This is a closed list.
+
+- `python` or `python3` with `-c` or `-m`
+- `sh`, `bash` or `zsh` with `-c`
+- `node` with `-e` or `-p`
+
+Recognize each listed flag in all equivalent spellings the interpreter accepts, including
+long aliases, combined short options and flags with attached values.
+
+Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
+item contains the command hash, argument position (zero for the executable), resolved
+project-relative file name and SHA-256 of the opened regular file. For external destinations
+reached through the project, keep a separate list in the user's private trust store. Record
+the command hash, argument position and resolved absolute destination path. Do not hash the
+external file's contents. Sort and deduplicate identical items. An empty checked list is explicit.
+Store no envelope, other arguments or file contents. Keep D7's trust-step refusal before any read.
+
+Show the covered files, path substitutions, limits and cost of copying and hashing before
+confirmation. A bound script runs from its private copy. It can see a different `__file__`.
+Imports that depend on siblings beside the original script fail closed. Never retry from
+the project or add the original directory to the import path. A virtual environment can
+depend on its interpreter link. Only approve inputs that can be used at the substituted
+paths. Do not silently redirect a write target. If a required file is missing, ambiguous
+or depends on its original path, withhold approval. Confirm against a fresh checked read.
+Refuse if the settings, files or resolutions changed during the prompt.
+
+At dispatch, first check the settings path and digest as P3 requires. Only then parse those
+same bytes and recompute the complete list for the current working directory. Before use,
+compare each freshly resolved external destination path with the recorded path. A different
+path, even with identical bytes, excludes the layer until renewed approval. Before admitting
+any project entry, open the covered regular files under the ordinary checks and copy them into
+private storage outside the project as in D7. Hash each completed copy and compare the whole
+list to the approval. Keep each verified copy alive through its last use. Substitute its
+absolute path at the recorded argv position, including for a script passed to an interpreter.
+Bind the executable separately. For a project executable, pass the verified private copy
+as the executable to process creation (`GroupLaunch(..., executable=...)`) and require the
+launcher to execute that copy. Changing `argv[0]` alone is insufficient. For an external
+program, use its resolved executable path. Keep the working directory, remaining arguments
+and P4 order. Remove the copies on every exit, including partial preparation, a refusal,
+timeout or cancellation.
+
+Leave the whole layer out on a new, missing, moved, unreadable, changed or non-regular file,
+a resolution change, or any failure to bind the inputs. Report the first affected file in
+settings order, then argument order. Write one line to stderr. Use its JSON-quoted
+project-relative name from the approval or the verified settings. Escape control characters and
+omit absolute paths, external targets, other arguments and envelope data. For a failed
+binding of `hooks/check.py` the exact line ends with one newline.
+
+```text
+lionagi hooks: could not bind "hooks/check.py". Project hooks skipped. Review with `li hooks trust --project`.
+```
+
+The layer's failure rules do not apply. Global entries continue. Never update the record
+automatically. A legacy settings-only approval still admits a layer with no eligible
+hand-written entries. Otherwise require a fresh `li hooks trust --project` and explain the upgrade
+once.
+
+The private storage and trusted external tools must be outside the project writer's control.
+This check binds only the named inputs above. A program outside the closed list can
+still load project code indirectly, including through an option value, a dynamic import
+or another program. That code remains outside the file check.
+
+**Observed compatibility.** Static inspection at fixed commits. Count each configured command
+once and inspect the named script, with the project variable replaced by its root for the
+inventory only. The two external projects supply real command shapes for comparison. These
+registrations do not imply LionAGI import, execution or measured failures.
+
+| Tracked configuration | Commands | Direct dependencies on the script's location | Other observations |
+| --- | ---: | --- | --- |
+| [LionAGI at c1842aaa](https://github.com/ohdearquant/lionagi/tree/c1842aaabde96b8ce4c05a1ffd1cff225f23a2f7) | 0 | No tracked project settings | Eight test fixture commands and six separate TOML examples excluded |
+| [Claude Code Hooks Mastery at 052ad1cb](https://github.com/disler/claude-code-hooks-mastery/blob/052ad1cbd5aeb1ec4a1def22012d1293c6225625/.claude/settings.json) | 13 | Five scripts use `__file__`. Two depend on their location with the configured flags. One of those two imports siblings. | Eleven call `load_dotenv()` without a path |
+| [PostHog at 91bf421c](https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/.claude/settings.json) | 3 | None of the three shell scripts locates files from its own script path | One runs a helper from the project working directory |
+
+In the Python sample, withhold `notification.py` and `subagent_stop.py` in the configured
+forms. Both enable notification helpers. The second also looks up modules beside the script.
+In `stop.py`, `session_start.py` and `subagent_start.py`, the relevant options are off.
+The eleven calls can change [where configuration is found](https://saurabh-kumar.com/python-dotenv/reference/#find_dotenv)
+depending on the environment. They include both direct cases. Check that requirement at
+approval. Neither external configuration names a virtual environment interpreter link.
+Under this rule the two direct cases would exclude one entire layer in this sample. A
+static count cannot establish portability for the others.
+
+**Start cost.** On Apple M4, macOS 27.0.1, Python 3.15.2, load 1.27–1.30, 50 fresh processes
+per case measured only copy, fsync, digest read-back and cleanup. With zero files the median
+was 0.000 ms. Median, p95 and maximum were 0.785, 0.813 and 0.819 ms for 3 files (8,152 B)
+and 2.996, 3.489 and 3.630 ms for 13 files (75,679 B). On macOS `os.fsync` does not force
+a drive flush. Measure again if using [`F_FULLFSYNC`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html)
+for a full flush. End-to-end start cost with binding remains unmeasured. Before enabling the
+rule, compare the same installed build with and without covered files on the reference machine.
+Keep the global and project responses and the first of 50 fresh PreToolUse processes in
+both samples. Record the file counts and bytes, median, nearest-rank p95 and maximum.
+A p95 above 100 ms requires another decision before enabling the check by default.
+
+**Acceptance.** Test every listed interpreter and flag directly, through `env` and through a
+version launcher. Include `node --eval`, `node --print`, `bash -lc`, `sh -ec`, `python3 -Ic`,
+`node -pe`, `python -mpkg` and `python3 -c'...'`. Verify that approval is withheld. For each
+entry withheld under this list, change the project module or file it would load without
+changing settings. Verify that the entry still has no approval and does not run. Verify
+that a bound script cannot fall back to an original sibling.
+
+Keep settings bytes fixed while changing a program or a script passed to an interpreter.
+Replace each original after verification and before use, including in-place and link changes.
+Check the actual process executable separately from argument zero. Only approved bytes may run.
+Make the last copy fail and prove that no project entry starts. Verify cleanup on all exits.
+Retarget a project link to a different external path with identical bytes.
+Verify that no project entry runs until new approval. Cover a second working directory,
+two resolutions of the same name, additions, removals, links across the project root,
+a non-regular replacement, path-dependent commands, a change during the prompt, a settings
+edit, an old record, an empty checked list and mixed imported and hand-written commands.
+Verify one omission notice, no project execution or refusal on omission, global delivery,
+successful reapproval and no argument or envelope leakage. Check the exact diagnostic,
+including a file name with a newline.
+
 ### Proposed clarification to P6 — additional context
 
 **Status: Proposed.** The join rule describes the single reply produced by `li`.
