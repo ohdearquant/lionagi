@@ -269,6 +269,10 @@ full export set without triggering any import.
 
 ## Adding a new provider
 
+Use the public `register` decorator for a provider your application registers at
+runtime. If you are adding a built-in to LionHub, use the same folder layout and
+config enum, then follow step 4 to declare the endpoint in the bundled catalog.
+
 **Step 1 — create the folder tree**
 
 ```text
@@ -299,7 +303,7 @@ MyProviderConfigs._PROVIDER = "myprovider"
 MyProviderConfigs._PROVIDER_ALIASES = ["my-provider"]
 ```
 
-**Step 3 — write `chat.py` using the config member's registration decorator**
+**Step 3 — write `chat.py` for runtime registration**
 
 ```python
 from pydantic import BaseModel
@@ -318,14 +322,21 @@ class MyProviderChatEndpoint(Endpoint):
     pass  # config is auto-created from _ENDPOINT_META injected by the decorator
 ```
 
-Importing `_config.py` defines the config members; importing the decorated endpoint
-module registers the endpoint. The registration decorator resolves the member's
-`LazyType` request-options reference when it builds the registry arguments.
+Importing `_config.py` leaves the request-options reference unresolved. Importing
+`chat.py` resolves it, attaches `_ENDPOINT_META` to the class and registers the
+endpoint. A subsequent `list_providers()` includes it even if you listed providers
+before the import. For runtime registration, stop here.
 
 List the endpoint and request classes in `__all__` — the `__init__.py` lazy map derives
 its export set from each module's `__all__`.
 
-**Step 4 — add the provider to the built-in manifest**
+**Step 4 — for a built-in only, declare the endpoint and add a manifest row**
+
+In the LionHub implementation, replace `@MyProviderConfigs.CHAT.register` with
+`@MyProviderConfigs.CHAT._declare`. This private decorator attaches the same metadata
+for direct construction. Importing or reloading the module and calling the factory
+leave the default listing unchanged. A built-in appears in that listing when the
+default catalog includes its declaration and the full load succeeds for that endpoint.
 
 In `lionhub/src/lionhub/providers/manifest.py`, add a `_Provider(...)` row to
 `_DECLARATIONS`. The row names the provider key, config enum, aliases, and endpoints.
@@ -360,8 +371,7 @@ endpoint path, aliases and endpoint type (`"api"` or `"agentic"`), and the provi
 aliases are its enum's `_PROVIDER` and `_PROVIDER_ALIASES`. A test compares every row with
 its enum and fails when they differ. Put the provider's default endpoint first: the
 first endpoint is the one `EndpointRegistry.match(provider="myprovider")` resolves to when
-no endpoint is named. Keep the rows in registration order, so add the new row after the
-existing ones.
+no endpoint is named. Append new rows to preserve listing order.
 
 If the provider has a context-window table, name it in the row instead of `None` and add
 the provider's key to `_CONTEXT_WINDOW_ORDER` in the same file. That order decides which

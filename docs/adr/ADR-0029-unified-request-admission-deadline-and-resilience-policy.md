@@ -526,6 +526,70 @@ item, semaphore permit, socket, or process. The snapshot and conformance matrix 
 terminal state first-class outputs. Injected clock and sleep collaborators keep deadline/retry tests
 deterministic.
 
+### Deferred non-streaming calls, proposed 1.x amendment to D1 and D2
+
+This amendment covers two cases in non-streaming `iModel.invoke()`. It can
+ship independently of the admission controller and deadline changes above.
+
+**A request that cannot fit.** After normal event validation and the existing
+credential check, compare a known `APICalling.required_tokens` with the
+configured positive `limit_tokens` of the executor that will process the call.
+Use the entire fixed window. A request that fits a full window can wait for
+a refresh when the remaining tokens are insufficient. A request exactly equal
+to the limit fits. Leave missing estimates and unset, zero or negative limits
+under the existing 1.x rules. The proposed configuration changes in D1 remain
+separate.
+
+When the estimate exceeds the full window, raise `RequestExceedsTokenWindow`
+before the call enters the executor pile, pending ids or processor queue.
+Do not increment `calls_sent`, reserve a permit, change the window counters,
+invoke a hook or dispatch to a provider. A caller-supplied event remains
+unsubmitted. Name the estimate and window limit in the message. Omit the
+payload, headers, credentials and request identifiers.
+
+**Caller compatibility.** Export `AdmissionError(RuntimeError)` and
+`RequestExceedsTokenWindow(AdmissionError)` from
+`lionagi.service.rate_limited_processor`. Keep package-level exports unchanged.
+Today a caller may receive a pending event after ten seconds even though the
+request can never fit. It will now receive the new exception directly. An
+`except ValueError` clause will not catch it. Callers may catch the specific
+refusal or its admission base. An existing `except RuntimeError` will catch it.
+Keep `InputTokenCapError`, `CredentialMissingError`, validation errors and
+other provider errors on their existing paths. Check the additive module
+exports against the compatibility inventory and document the refusal and
+import path in the release notes.
+
+**An externally cancelled waiter.** A call deferred by the rate limiter remains
+owned by its caller while it waits. When external cancellation reaches that
+caller before admission, withdraw only its event. Set its status to
+`CANCELLED`, signal completion, remove it from the queue, pending ids and pile,
+clear stale served-model metadata and re-raise the original cancellation.
+Finish this cleanup before handing control back to the caller. Leave the order
+and eligibility of other waiters intact. They may share the same executor.
+
+Admission and withdrawal take the same limiter lock. The first to change the
+waiting event under that lock wins. Admission takes effect when it dequeues
+the event and charges the available quotas in one step, committing the event
+to a single dispatch. A check that cannot admit the event leaves it waiting.
+If withdrawal wins, it removes the event under the lock. A refresh cannot
+requeue, charge or dispatch it. If admission wins, withdrawal cannot undo the
+charge or schedule another dispatch. Existing in-flight cancellation rules
+apply. Preserve an already terminal result and never refund a provider attempt.
+
+**Checks.** Use a synthetic endpoint and synchronization points. Exercise a
+call that fits exactly, a temporary shortfall and a request one token over a
+full window. Verify the refusal type through the public import, the unchanged
+counters and the precedence of existing input and credential checks. Cancel
+one of two waiters after requeue and during the permission check on refresh.
+Release a window and check that the other waiter runs exactly once, the
+cancelled event is terminal and no ownership, permit or task remains. Include
+the opposite ordering with admission first and a completed result. Verify that
+the original cancellation propagates.
+
+The existing ten-second pending return for otherwise eligible calls, streams,
+absolute deadlines, retries and the wider controller lifecycle remain separate.
+Keep the regression for validation privacy after a pending return.
+
 ## Consequences
 
 - Quotas and overload behavior apply equally to one-shot and streaming calls. A full waiting queue

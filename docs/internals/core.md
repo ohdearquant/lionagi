@@ -858,9 +858,10 @@ when every provider activated. The failure it reports is the error a selection o
 that endpoint raises, a `ProviderActivationError` or a `MissingFeatureError`. A
 declaration that fails does not stop the provider's other declarations or the other
 providers from loading, and a provider's row reports its first failed declaration.
-The rows of `list_providers()`
-describe every built-in class, so `list_providers()` and `failed_providers()`
-import every declared provider, as before. Both list the bundled catalog's
+Importing or reloading a built-in implementation attaches `_ENDPOINT_META`
+to the class. The first call to `list_providers()` or `failed_providers()`
+loads every declaration and adds each successful built-in to the default registry
+once, including classes imported earlier. Both methods list the bundled catalog's
 providers in the catalog's order, whichever providers a selection had imported
 first: `failed_providers()` has one row per failed provider in that order, and
 `list_providers()` lists the rows of the declared built-in endpoints first, in the

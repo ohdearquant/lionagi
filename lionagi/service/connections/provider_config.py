@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Mixin for per-provider config enums — tuple members drive EndpointMeta auto-creation via ``@config.register``."""
+"""Config enum members supply endpoint metadata for built-ins and public registration."""
 
 from __future__ import annotations
 
@@ -115,6 +115,16 @@ class ProviderConfig:
             "content_type": self.content_type,
             "api_key_env": self.api_key_env,
         }
+
+    def _declare(self, cls: type) -> type:
+        """Attach a built-in's metadata without publishing it in the default registry."""
+        from .registry import EndpointMeta
+
+        values = self.as_registry_kwargs()
+        for name in ("aliases", "provider_aliases"):
+            values[name] = tuple(values[name])
+        cls._ENDPOINT_META = EndpointMeta(**values)
+        return cls
 
     def register(self, cls=None):
         """Decorator: register an endpoint class for this config member."""

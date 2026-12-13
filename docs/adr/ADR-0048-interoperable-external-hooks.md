@@ -803,8 +803,17 @@ unconditional refusals for inline code and named modules above.
 
 Stop interpreting options where that interpreter stops. A script argument with the
 same text as an interpreter option is still a script argument. File arguments remain
-subject to the existing file checks. This rule covers command-supplied startup options.
-It does not attest to a program's later imports or the user's ambient environment.
+subject to the existing file checks.
+
+At approval and again at dispatch, check the hook's effective environment after
+launcher and command changes. Treat inherited `NODE_OPTIONS`, `PYTHON_PRESITE`,
+`BASH_ENV`, `ENV` and `ZDOTDIR` like command assignments wherever the interpreter
+uses them to select startup code in the project, including through a link. Withhold
+approval on ambiguous resolution or an input that cannot be bound. A failed dispatch
+check excludes the entire project layer. The ambient exclusion covers only inputs
+resolved outside the project. Later program imports remain outside this check.
+The `-l`, `-i` and `--login` rows below withhold approval because the command requests
+a startup file, while inherited variables follow the effective-environment rule.
 
 Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
 item contains the command hash, argument position (zero for the executable), resolved
@@ -946,6 +955,14 @@ unresolved launcher and a launcher that changes the effective interpreter. As co
 approve an otherwise eligible bound script with a passive option and one with a
 flag-like argument after the script name. Verify that the argument reaches the script
 unchanged and no project startup code runs.
+
+Repeat each of the five assignment cases with the variable inherited, on builds
+and in modes that read it. Use a project preload, startup module, shell startup file
+or startup directory as appropriate. Test a relative resolution and a link. With
+the main script and settings fixed, verify refusal for an unbound input at approval
+and exclusion before the first entry when the variable first selects it at dispatch.
+Check a launcher that removes the variable and a purely external inherited input
+as controls. Neither alone should trigger a project-input refusal.
 
 Keep settings bytes fixed while changing a program or a script passed to an interpreter.
 Replace each original after verification and before use, including in-place and link changes.

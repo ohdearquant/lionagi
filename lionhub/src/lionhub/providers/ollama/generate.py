@@ -77,7 +77,7 @@ logger = logging.getLogger("lionagi.providers.ollama.generate")
 _HAS_OLLAMA = is_import_installed("ollama")
 
 
-@OllamaConfigs.GENERATE.register
+@OllamaConfigs.GENERATE._declare
 class OllamaGenerateEndpoint(Endpoint):
     """Ollama /api/generate endpoint; supports context for multi-turn and base models without chat templates."""
 

@@ -750,7 +750,7 @@ def _read_probe_response(router: AccountRouter, response: Any) -> tuple[int, Evi
     return status, RejectionZero(status, error_type, None, reason), error_type
 
 
-@AnthropicConfigs.MESSAGES.register
+@AnthropicConfigs.MESSAGES._declare
 class AnthropicMessagesEndpoint(Endpoint):
     _account_routing_provider = "anthropic"
     caches_system_prefix = True
