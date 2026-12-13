@@ -53,9 +53,8 @@ def test_fast_mode_preserves_reasoning_effort():
     args = req.as_cmd_args()
     # Both overrides must appear. The effort is emitted as a TOML value, like
     # every other `-c` override, so the quotes are part of the wire form.
-    flat = " ".join(args)
-    assert "service_tier=fast" in flat
-    assert 'reasoning_effort="xhigh"' in flat
+    assert "service_tier=fast" in args
+    assert 'model_reasoning_effort="xhigh"' in args
 
 
 # ── 4. Profile frontmatter fast_mode:true propagates via build_imodel ────
