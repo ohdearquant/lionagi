@@ -548,8 +548,12 @@ a shallow request copy. Keep the original request, serialized fields, model
 listing, confinement and process cleanup unchanged. Read no transcript files.
 MCP configuration is a separate decision.
 
-If the CLI explicitly rejects this format, raise one nonretryable protocol
-error with the fixed message `Gemini stream-json requires agy 1.1.8 or later.`
+Until a fixture pins the exact output of a CLI below 1.1.8 rejecting
+`--output-format stream-json`, use the existing error path for a failed
+invocation. Never classify it as a version mismatch without that recording.
+Once the fixture exists, raise one nonretryable protocol error with the fixed
+message `Gemini stream-json requires agy 1.1.8 or later.` only for a rejection
+matching the recorded output.
 Never retry the turn in JSON mode. An unrelated exit, empty output or malformed
 event does not prove a version mismatch. The [print-mode guide](https://antigravity.google/docs/cli/headless/)
 and [v1.1.8 release notes](https://antigravity.google/docs/changelog/?tab=cli)
@@ -689,7 +693,10 @@ examples as synthetic. Check the following cases.
   events, malformed identities, an explicit tool failure, invalid terminal
   sequences, cancellation and consumer close.
 - Check flat response compatibility, both argv paths and the unchanged request.
-  An explicit rejection raises the fixed D4 error after a single invocation.
+- Check that an unrecognized failure of the stream-json invocation takes the
+  existing error path after one invocation, with no retry in JSON mode.
+- Once the D4 rejection fixture exists, check that its exact output raises the
+  fixed D4 error after a single invocation.
 
 **Why this way.** Per-provider tests can all pass while adapters disagree at the shared boundary.
 One suite pins the properties operations rely on, and capability predicates prevent it from forcing
