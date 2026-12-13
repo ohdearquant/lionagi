@@ -880,7 +880,7 @@ class TestPluginProviderConsultConcurrency:
         )
         assert errors == []
         assert thread_results == [True]
-        assert activation_calls == 2
+        assert activation_calls == 1
         assert len(nested_results) == 1
         assert nested_results[0].config.provider == "nested-missing"
 
@@ -1209,10 +1209,6 @@ class TestPluginProviderBuiltinCollision:
         assert result.config.provider == "acme-llm"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Lookup before registration re-enters the provider module (issue 5647)",
-)
 @pytest.mark.parametrize("direct", [False, True], ids=["lookup", "direct"])
 def test_lookup_before_first_registration_does_not_reenter_the_same_module(
     write_plugin, monkeypatch, direct
