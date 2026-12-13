@@ -332,7 +332,7 @@ async def stream_group_chat(
 logger = logging.getLogger("lionagi.providers.ag2.groupchat")
 
 
-@AG2Configs.GROUP_CHAT.register
+@AG2Configs.GROUP_CHAT._declare
 class AG2GroupChatEndpoint(AgenticEndpoint):
     """Wraps AG2 v0.12 GroupChat as a lionagi agentic endpoint; stream-only."""
 

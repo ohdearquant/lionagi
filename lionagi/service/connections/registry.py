@@ -330,9 +330,7 @@ class EndpointRegistry:
         if catalog is not None:
             fragment = catalog.fragment(provider)
             if fragment is not None:
-                # A declared provider is answered by its declarations alone. The registered
-                # entries hold only the endpoints that happened to activate earlier, so
-                # scanning them would make the answer depend on that history.
+                # Selection uses the catalog even if a listing already loaded the class.
                 declared = cls._match_declared(catalog, fragment, provider, endpoint, kwargs)
                 if declared is not None:
                     return declared
@@ -425,12 +423,18 @@ class EndpointRegistry:
 
     @classmethod
     def _activate(
-        cls, catalog: ProviderCatalog, fragment: ProviderFragment, declaration: EndpointDeclaration
+        cls,
+        catalog: ProviderCatalog,
+        fragment: ProviderFragment,
+        declaration: EndpointDeclaration,
+        *,
+        publish: bool = False,
     ) -> type:
         """Call ``declaration``'s factory and return the endpoint class it names.
 
-        An exception from the factory becomes the typed error :meth:`_activation_failure`
-        builds. That error is kept for ``declaration``, logged once, and raised as a copy on this
+        Only the full listing publishes classes, with the registry lock held. A name
+        collision there is an activation failure just as it was during import. The typed
+        error is kept for ``declaration``, logged once, and raised as a copy on this
         and every later activation, whether a selection or the full load makes it, so the factory
         is not called again and no traceback or exception object is shared between callers. Only
         ``Exception`` is translated; an interrupt passes through and is not kept."""
@@ -438,7 +442,13 @@ class EndpointRegistry:
         kept = cls._activation_failures.get(key)
         if kept is None:
             try:
-                return declaration.factory()
+                implementation = declaration.factory()
+                if publish:
+                    meta = getattr(implementation, "_ENDPOINT_META", None)
+                    if meta is not None and not any(e.cls is implementation for e in cls._entries):
+                        cls._claim_provider_identity(cls._alias_owners, meta)
+                        cls._entries.append(_RegistryEntry(meta, implementation))
+                return implementation
             except Exception as error:
                 failure = cls._activation_failure(catalog, fragment, declaration, error)
             failure.with_traceback(None)
@@ -980,16 +990,9 @@ class EndpointRegistry:
             from lionagi._feature_errors import MissingFeatureError
             from lionagi._provider_errors import ProviderActivationError
 
-            # Built-in providers register by importing the module each declaration of the
-            # bundled provider catalog names; importing a provider module runs its
-            # registration decorators. A catalog that cannot load leaves no built-in
-            # provider registered, and one warning says why. Each declaration is activated
-            # the way a selection activates it, so its failure is translated to the typed
-            # error a selection raises, kept per declaration and logged once there. A failed
-            # declaration does not stop the provider's other declarations or the other
-            # providers from loading, so the rows that follow do not depend on which
-            # declarations a selection activated first. A provider is recorded once, with
-            # the error of its first failed declaration.
+            # Only a full listing adds built-ins to the default registry. Imports and
+            # individual selections leave it alone. Keep the first failure per provider
+            # while allowing healthy siblings to appear in the listing.
             failed: list[_FailedProvider] = []
             catalog, unavailable = cls._bundled_catalog()
             if catalog is None:
@@ -1004,7 +1007,7 @@ class EndpointRegistry:
                     first_failure = None
                     for declaration in provider.endpoints:
                         try:
-                            cls._activate(catalog, provider, declaration)
+                            cls._activate(catalog, provider, declaration, publish=True)
                         except (MissingFeatureError, ProviderActivationError) as error:
                             if first_failure is None:
                                 first_failure = error.with_traceback(None)
