@@ -50,7 +50,10 @@ from lionhub.orchestration.flow.checkpoint import (
     resolve_checkpoint_target,
     write_child_flows,
 )
-from lionhub.orchestration.flow.checkpoint_version import GRAPH_V2_CHECKPOINT_VERSION
+from lionhub.orchestration.flow.checkpoint_version import (
+    CHECKPOINT_VERSION,
+    GRAPH_V2_CHECKPOINT_VERSION,
+)
 from lionhub.orchestration.flow.command import (
     end_recorded_group,
     make_private_dirs,
@@ -3409,6 +3412,7 @@ async def _execute_dag(
     checkpoint_items_seed: dict[str, Any] | None = None,
     team_max_rounds: int = 2,
     checkpoint_skip_ids: set[str] | None = None,
+    planner_deadline: tuple[float, CancelScope] | None = None,
 ) -> _ExecResult:
     """Drive the planning engine over the DAG and collect per-agent results.
     checkpoint_config gates the checkpoint writer (opt-in); checkpoint_spawned_seed
@@ -3694,8 +3698,18 @@ async def _execute_dag(
             spawned=list(seed),
             **(checkpoint_items_seed or {}),
         )
-        with contextlib.suppress(Exception):
+        try:
             await _checkpoint_writer.flush()
+        except Exception as exc:
+            if planner_deadline is not None:
+                raise FlowPlanError(f"Could not save the flow plan: {exc}") from exc
+        if planner_deadline is not None:
+            deadline, worker_scope = planner_deadline
+            if current_time() >= deadline:
+                raise LionTimeoutError(
+                    "Flow timed out before execution. The plan was saved for resume."
+                )
+            worker_scope.deadline = deadline
     # A command node writes its process group through the run's writer once it starts (H3).
     env.command_checkpoint = _checkpoint_writer
     # Every item of a flow node is in the run's manifest from the start (H8): each item the
@@ -5716,18 +5730,15 @@ async def _run_flow(
                 checkpoint_config=_checkpoint_config,
             )
             if timeout:
-                # Fix the deadline immediately before the scope whose clock it
-                # describes, and carry the instant rather than the duration.
-                # Deriving it later measures from whenever "later" happens to be,
-                # so every second spent planning pushed the deadline every op was
-                # told a second further out than the one this scope will actually
-                # enforce. Reading the clock just before entry rather than inside
-                # the scope leaves a gap of one context-manager entry, which makes
-                # the advertised deadline very slightly early; that is the safe
-                # direction, since an op told it has less time than the scope will
-                # allow finishes early instead of being cancelled mid-work.
+                # Keep both clocks anchored before planning. A call already made
+                # finishes, as does the first save. Arm the worker scope with
+                # the original deadline only after that save.
                 env.budget_deadline_epoch = time.time() + timeout
-                with move_on_after(timeout) as cancel_scope:
+                planning = graph_source is None and resume_checkpoint is None
+                deadline = current_time() + timeout
+                with move_on_after(None if planning else timeout) as cancel_scope:
+                    if planning:
+                        inner_kw["planner_deadline"] = (deadline, cancel_scope)
                     result = await _run_flow_inner(model_spec, prompt, **inner_kw)
                 if cancel_scope.cancelled_caught:
                     _terminal_status = "timed_out"
@@ -5931,6 +5942,28 @@ async def _run_flow(
         return result, _terminal_status
 
 
+def _read_planned_ids(plan: list[dict], spawned: list[dict]) -> list[str]:
+    """Read the complete set of planned operation IDs before building a v2 graph."""
+    from uuid import UUID
+
+    if any("escalated_from" in row for row in spawned):
+        raise FlowResumeError("Cannot resume a checkpoint with escalation retries.")
+    if not any("node_id" in entry for entry in plan):
+        return []
+    # A partial or ambiguous association cannot be recovered from the display names.
+    seen: set[str] = set()
+    for row in (*plan, *spawned):
+        value = row.get("node_id")
+        try:
+            valid = isinstance(value, str) and str(UUID(value)) == value and value not in seen
+        except ValueError:
+            valid = False
+        if not valid:
+            raise FlowResumeError("Checkpoint has a missing, invalid or duplicate operation UUID.")
+        seen.add(value)
+    return [entry["node_id"] for entry in plan]
+
+
 async def _run_flow_inner(
     model_spec: str,
     prompt: str,
@@ -5954,6 +5987,7 @@ async def _run_flow_inner(
     checkpoint_config: dict | None = None,
     graph_source: GraphSource | None = None,
     resume_source_run: RunDir | None = None,
+    planner_deadline: tuple[float, CancelScope] | None = None,
 ) -> str:
     """Sequence the flow phases: plan → [dry-run] → build → execute → synthesize → finalize.
 
@@ -5961,15 +5995,22 @@ async def _run_flow_inner(
     resume still replays the checkpoint's plan, never the graph file.
     """
     t0 = time.monotonic()
+    recorded_ids: list[str] = []
+    spawned = (resume_checkpoint or {}).get("spawned")
 
     if resume_checkpoint is not None:
         # Resume: replay the persisted plan verbatim — no planner LLM call.
         # dep_indices are already 0-based positions (persisted, not the raw
         # depends_on ordinal refs), so normalization is skipped
         # entirely, not just its LLM-facing caller.
-        plan_entries = resume_checkpoint.get("plan") or []
+        plan_entries = [dict(entry) for entry in resume_checkpoint.get("plan") or []]
         if not plan_entries:
             raise FlowResumeError("Checkpoint has an empty plan — nothing to resume.")
+        if graph_source is None and resume_checkpoint.get("version") == CHECKPOINT_VERSION:
+            recorded_ids = _read_planned_ids(plan_entries, spawned or [])
+            if recorded_ids:
+                for entry in plan_entries:
+                    del entry["node_id"]
         for entry in plan_entries:
             disabled = entry.get("profile_mcp_disabled", False)
             source = entry.get("profile_mcp_source")
@@ -6077,37 +6118,31 @@ async def _run_flow_inner(
                 f"BUDGET: at most {max_ops} ops total, INCLUDING any reactively "
                 "spawned follow-ups — plan tightly. "
             )
-        guidance = (
+        planning_guidance = (
             f"{role_roster(env.default_model_spec)}\n\n{mode_roster(env.pack)}\n\n"
             f"{budget_note}{team_guidance(team_attach or team_name)}"
         )
 
         progress("Planning DAG...")
         await _persist_session_phase(env, "planning")
-        try:
-            assignments = await plan(
-                env.orc_branch, prompt, roles=roster, dag=True, guidance=guidance, max_tasks=max_ops
-            )
-        except EmptyOutgoingContentError:
-            raise
-        except (ValueError, CLIInputRefusedError) as exc:
-            # plan() raises a bare ValueError when the orchestrator still
-            # overshoots max_tasks after the cap was stated in guidance —
-            # route it through the same clean-failure channel as every
-            # other plan-time failure in this function. A CLIInputRefusedError
-            # is what a request the CLI cannot take raises at construction, and
-            # it reaches here the same way.
-            raise FlowPlanError(str(exc)) from exc
-        if not assignments:
-            # Fail loud rather than silently exiting 0 with no work done.
-            _warn("Orchestrator returned no assignments; retrying once with a sharper instruction.")
+        for retry in (False, True):
+            if planner_deadline is not None and current_time() >= planner_deadline[0]:
+                raise LionTimeoutError(
+                    "Flow timed out before a plan was ready. No resumable checkpoint exists."
+                )
+            if retry:
+                _warn(
+                    "Orchestrator returned no assignments; retrying once with a sharper instruction."
+                )
             try:
                 assignments = await plan(
                     env.orc_branch,
                     prompt,
                     roles=roster,
                     dag=True,
-                    guidance=guidance
+                    guidance=planning_guidance
+                    if not retry
+                    else planning_guidance
                     + " Return ONLY the assignments list — do not perform the task.",
                     max_tasks=max_ops,
                 )
@@ -6115,6 +6150,8 @@ async def _run_flow_inner(
                 raise
             except (ValueError, CLIInputRefusedError) as exc:
                 raise FlowPlanError(str(exc)) from exc
+            if assignments:
+                break
         if not assignments:
             raise FlowPlanError(
                 "Orchestrator produced no usable plan (an empty TaskAssignment list) after a "
@@ -6281,7 +6318,7 @@ async def _run_flow_inner(
             ),
         }
 
-    restored_spawn_count = len((resume_checkpoint or {}).get("spawned") or [])
+    restored_spawn_count = len(spawned or [])
     max_spawn = _remaining_spawn_capacity(max_ops, len(assignments), restored_spawn_count)
     dag_state = await _build_dag(
         env,
@@ -6301,6 +6338,16 @@ async def _run_flow_inner(
     )
 
     if resume_checkpoint is not None:
+        if recorded_ids and spawned:
+            # Remap before dropping descendants of retried parents. The next writer
+            # must see these same references, including on an untimed resume.
+            remap = dict(zip(recorded_ids, map(str, dag_state.node_ids), strict=True))
+            spawned = [
+                {**row, "parent_id": remap[row["parent_id"]]}
+                if row.get("parent_id") in remap
+                else row
+                for row in spawned
+            ]
         _apply_checkpoint_precompletion(
             env,
             plan_result,
@@ -6308,9 +6355,9 @@ async def _run_flow_inner(
             resume_checkpoint.get("ops") or {},
             allow_degraded_context=allow_degraded_context,
             retry_failed=retry_failed,
-            checkpoint_spawned=resume_checkpoint.get("spawned") or None,
+            checkpoint_spawned=spawned or None,
         )
-        checkpoint_plan = [dict(entry) for entry in resume_checkpoint["plan"]]
+        checkpoint_plan = plan_entries
     else:
         checkpoint_plan = [
             {**assignments[i].model_dump(), "agent_id": agent_ids[i], "dep_indices": dep_indices[i]}
@@ -6349,6 +6396,8 @@ async def _run_flow_inner(
     # Preserve each planned worker's profile-origin refusal and its source.
     # A current profile can tighten a resumed plan, never loosen one.
     for i, agent_id in enumerate(agent_ids):
+        if recorded_ids or (graph_source is None and env.budget_deadline_epoch is not None):
+            checkpoint_plan[i]["node_id"] = str(dag_state.node_ids[i])
         source = dag_state.contained_worker_profiles.get(agent_id)
         if source is not None:
             checkpoint_plan[i]["profile_mcp_disabled"] = True
@@ -6367,11 +6416,10 @@ async def _run_flow_inner(
         checkpoint_flow_context=(
             resume_checkpoint.get("flow_context") if resume_checkpoint is not None else None
         ),
-        checkpoint_spawned_seed=(
-            resume_checkpoint.get("spawned") if resume_checkpoint is not None else None
-        ),
+        checkpoint_spawned_seed=spawned,
         checkpoint_items_seed=_checkpoint_items(resume_checkpoint),
         team_max_rounds=team_max_rounds,
+        **({"planner_deadline": planner_deadline} if planner_deadline else {}),
     )
 
     synthesis_result = None

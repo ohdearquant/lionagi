@@ -897,8 +897,11 @@ version or implement the journal.
 1. **Admission, drain and required phases.** An explicit flow or playbook deadline closes
    admission to every new assignment, including planner retries, reactive/team/escalation
    followups and requested synthesis. Assignments already invoked finish; then checkpoint
-   persistence settles and the run exits. Capacity waiters recheck admission after acquiring
-   capacity. No later phase may reopen expired admission or rerun still-pending worker nodes.
+   persistence settles and the run exits. The deadline sets no time bound on an invoked call:
+   a call that never returns keeps the run open until it is ended by external cancellation,
+   which stays a separate outcome from the deadline. Capacity waiters recheck admission
+   after acquiring capacity. No later phase may reopen expired admission or rerun
+   still-pending worker nodes.
    Requested synthesis counts as required work: if withheld, the run is interrupted even when
    every worker finished. Resume recomputes withheld synthesis from checkpointed worker results;
    it does not record a false completed synthesis result. With no required work withheld, a

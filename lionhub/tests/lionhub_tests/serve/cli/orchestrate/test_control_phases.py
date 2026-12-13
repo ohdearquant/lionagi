@@ -112,7 +112,6 @@ async def test_flow_finalization_clears_persisted_phase(db_path, tmp_path, monke
     env._run_manifest = {}
     env.orc_profile_name = None
     entered = asyncio.Event()
-    timeout_scope = flow.CancelScope()
 
     async def start(env, **kwargs):
         db = StateDB(db_path)
@@ -133,7 +132,7 @@ async def test_flow_finalization_clears_persisted_phase(db_path, tmp_path, monke
     async def held_plan(*args, **kwargs):
         entered.set()
         if outcome == "timed_out":
-            timeout_scope.cancel()
+            return []
         await asyncio.Event().wait()
 
     monkeypatch.setattr(flow, "setup_orchestration", AsyncMock(return_value=env))
@@ -141,7 +140,9 @@ async def test_flow_finalization_clears_persisted_phase(db_path, tmp_path, monke
     if outcome in {"cancelled", "timed_out"}:
         monkeypatch.setattr(flow, "plan", held_plan)
         if outcome == "timed_out":
-            monkeypatch.setattr(flow, "move_on_after", lambda seconds: timeout_scope)
+            # Let the first call finish after the deadline. The empty reply
+            # would trigger a retry if planning were still open.
+            monkeypatch.setattr(flow, "current_time", lambda: 1.0 if entered.is_set() else 0.0)
     else:
         monkeypatch.setattr(flow, "_run_flow_inner", inner)
     monkeypatch.setattr(
@@ -164,7 +165,7 @@ async def test_flow_finalization_clears_persisted_phase(db_path, tmp_path, monke
         with pytest.raises(flow.FlowPlanError):
             await task
     elif outcome == "timed_out":
-        with pytest.raises(flow.LionTimeoutError):
+        with pytest.raises(flow.LionTimeoutError, match="No resumable checkpoint"):
             await task
     else:
         assert await task == ("finished", "completed")
