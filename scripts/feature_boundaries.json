@@ -709,6 +709,10 @@
       "layer": "sdk",
       "owner": "model_invocation"
     },
+    "lionagi.service._http_attempts": {
+      "layer": "sdk",
+      "owner": "model_invocation"
+    },
     "lionagi.service._output_limit": {
       "layer": "sdk",
       "owner": "model_invocation"
