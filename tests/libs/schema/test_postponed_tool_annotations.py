@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import ModuleType
+
 from lionagi.libs.schema.function_to_schema import function_to_schema
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
@@ -50,25 +52,46 @@ def test_custom_parameter_matches_with_and_without_postponement():
     class MyModel:
         pass
 
+    models = ModuleType("models")
+    models.MyModel = MyModel
+
     # Compile the same fixed definition with and without this module's future flag.
-    source = "def sample(item: MyModel): pass"
-    concrete = {"MyModel": MyModel}
-    deferred = {"MyModel": MyModel}
+    source = "def sample(item: MyModel, other: models.MyModel): pass"
+    concrete = {"MyModel": MyModel, "models": models}
+    deferred = concrete.copy()
     exec(compile(source, "<concrete>", "exec", dont_inherit=True), concrete)
     exec(compile(source, "<postponed>", "exec"), deferred)
     assert concrete["sample"].__annotations__["item"] is MyModel
+    assert concrete["sample"].__annotations__["other"] is MyModel
     sample = deferred["sample"]
     assert sample.__annotations__["item"] == "MyModel"
+    assert sample.__annotations__["other"] == "models.MyModel"
 
     expected = function_to_schema(concrete["sample"])
-    assert expected["function"]["parameters"]["properties"]["item"]["type"] == "MyModel"
+    props = expected["function"]["parameters"]["properties"]
+    assert props["item"]["type"] == props["other"]["type"] == "MyModel"
     assert function_to_schema(sample) == expected
     sample.__annotations__["item"] = "'MyModel'"
+    sample.__annotations__["other"] = "'models.MyModel'"
     assert function_to_schema(sample) == expected
 
 
 def test_postponed_types_are_inferred_independently_without_evaluation(monkeypatch):
-    def sample(effect, missing, malformed, union, qualified, keyword, quoted, known: bool):
+    def sample(
+        effect,
+        missing,
+        malformed,
+        union,
+        qualified,
+        deep,
+        call,
+        result,
+        generic,
+        box,
+        keyword,
+        quoted,
+        known: bool,
+    ):
         pass
 
     calls = []
@@ -79,6 +102,11 @@ def test_postponed_types_are_inferred_independently_without_evaluation(monkeypat
         malformed="list[",
         union="list[int] | dict[str, str]",
         qualified="models.MyModel",
+        deep="a.b.MyModel",
+        call="mod.make()",
+        result="_probe().models.MyModel",
+        generic="models.Box[int]",
+        box="Box[int]",
         keyword="class",
         quoted="'int'",
     )
@@ -89,7 +117,12 @@ def test_postponed_types_are_inferred_independently_without_evaluation(monkeypat
         "missing": "Absent",
         "malformed": "string",
         "union": "string",
-        "qualified": "string",
+        "qualified": "MyModel",
+        "deep": "MyModel",
+        "call": "string",
+        "result": "string",
+        "generic": "string",
+        "box": "string",
         "keyword": "string",
         "quoted": "number",
         "known": "boolean",

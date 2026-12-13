@@ -83,6 +83,13 @@ def _postponed_type(annotation: str) -> str:
 
     if isinstance(node, ast.Name) and text.isidentifier():
         return py_json_msp.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        # Only follow plain names. A call or subscript can also have attributes.
+        root = node.value
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if isinstance(root, ast.Name):
+            return node.attr
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
         if node.value.id in ("list", "dict", "tuple"):
             return py_json_msp[node.value.id]
