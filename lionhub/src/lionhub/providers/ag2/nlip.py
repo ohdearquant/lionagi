@@ -197,7 +197,7 @@ async def _call_direct(
 logger = logging.getLogger("lionagi.providers.ag2.nlip")
 
 
-@AG2Configs.NLIP.register
+@AG2Configs.NLIP._declare
 class AG2NlipEndpoint(AgenticEndpoint):
     """Connects to a remote NLIP-compliant server and streams responses as StreamChunks."""
 

@@ -1962,6 +1962,64 @@ is current behavior, not the aspirational trust contract in ADR-0044.
 cross-cutting order without moving provider or filesystem effects into casts. Keeping Branch
 allocation here also gives emission grants one auditable construction point.
 
+#### Proposed amendment to D2 — applying effort to a supplied model
+
+A caller that prepared a model can tell `create_agent` whether it already applied the
+spec's effort. Add the keyword-only argument `effort_in_model: bool | UnsetType = Unset`
+alongside `chat_model`. It applies to this call alone. It leaves the spec's effort,
+recorded origins and saved settings unchanged.
+
+| Model at entry | Argument | Result |
+| --- | --- | --- |
+| `chat_model` supplied | `True` | Skip only effort application. The caller takes responsibility for the chat model and any separate parse model. |
+| `chat_model` supplied | `False` | Apply the ordinary effort rules even if the spec records that effort was already applied. |
+| `chat_model` supplied | Omitted | Honor the recorded `effort_in_model`. An absent record means false. |
+| No supplied model | Omitted | Keep the construction rules for a named model and the Branch default. Ignore any record about a supplied model. |
+| No supplied model | Either boolean | Raise `ValueError` naming `chat_model` and `effort_in_model`. |
+
+Omission and the existing `Unset` sentinel mean the same thing. A model is supplied when
+`chat_model is not None` on entry. Reject any other `effort_in_model` value, including `None` and
+the integers 0 and 1, with `TypeError`. Check the argument before loading settings,
+changing the spec or building a Branch.
+
+Under the ordinary rules, empty effort adds nothing. Keep provider validation, precedence
+and clamping. A change to a caller's model goes on a branch-local copy sharing its session
+and executor. Preserve the original when there is no update. A shared chat and parse model
+stays shared. Apply the same decision to an independent parse model. In every case keep
+the profile's sandbox and read restrictions, account rules and server selection.
+
+`li agent` passes `effort_in_model=True` for a model it prepared and continues to record
+the effort's origin. When switching accounts, pass the same explicit choice through
+`_prepare_supplied_agent_model` for each replacement the CLI prepares. A previous model's
+preparation alone says nothing about its replacement.
+
+**Compatibility.** Keep `AgentSpec.set_origins` and `setting_origins.effort_in_model`
+as documented in [the agent config reference](../api/agent-config.md). A normal load
+ignores origins. A trusted load accepts only a boolean for this key and defaults it to
+false. Saving writes it only when true. Recording an effort origin without the boolean
+clears it. Recording only the model origin preserves it. Direct assignment of effort,
+even to its existing value, makes it explicit and clears the record. A copy preserves
+the record unless it changes effort.
+
+For at least one full minor release with the new argument available, callers can still
+pass `_effort_in_supplied_model` to `AgentSpec`. It supplies the recorded choice, so
+`create_agent` honors it on omission and either explicit boolean overrides it for that
+call. Announce the deprecation in the API reference and release notes. Emit no runtime
+warning in this cycle. The generated constructor also receives this field on ordinary
+`dataclasses.replace` copies. For one prepared model, migrate to
+`await create_agent(spec, chat_model=model, effort_in_model=True)`. To save the choice
+with the spec, use `set_origins` with the effort's origin. After this cycle, removing
+the private constructor input requires a separate compatibility decision and release
+note. Keep one recorded choice with the origin. Never infer preparation from request fields.
+
+**Acceptance.** Exercise every row, both overrides of the opposite recorded choice, both
+load modes, invalid and missing keys, copies, direct assignment and the old constructor.
+Check warning behavior on construction and copy. Count effort applications on the first
+model and an account replacement. Verify effective chat and parse requests, the original
+model and continued profile enforcement. Show that a rejected argument runs no settings
+hook and that two calls sharing a spec can make different choices without changing its
+effort origin.
+
 ### D3 — prompt order and emission selection are deterministic
 
 **The prompt contract** (`lionagi/agent/spec.py` and `lionagi/agent/factory.py`):

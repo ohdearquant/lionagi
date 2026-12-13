@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any, ClassVar
 
 from lionagi.ln.concurrency import ConcurrencyEvent, Semaphore, create_task_group, sleep
@@ -100,6 +101,10 @@ class Processor(Observer):
     async def create(cls, **kwargs: Any) -> "Processor":
         return cls(**kwargs)
 
+    def _admission_scope(self) -> AbstractAsyncContextManager:
+        """Processors with concurrent withdrawal can guard the whole decision."""
+        return nullcontext()
+
     async def process(self) -> None:
         """Dequeue and process events up to available capacity; stops once all
         queued events have been deferred, to avoid busy-spin."""
@@ -109,19 +114,22 @@ class Processor(Observer):
 
         async with create_task_group() as tg:
             while self.available_capacity > 0 and not self.queue.empty():
-                next_event = await self.dequeue()
+                async with self._admission_scope():
+                    if self.queue.empty() or self.available_capacity <= 0:
+                        break
+                    next_event = await self.dequeue()
 
-                if not await self.request_permission(**next_event.request):
-                    if await self.handle_denied(next_event):
-                        events_processed += 1
-                        self._available_capacity -= 1
-                    else:
-                        # Deferred: re-enqueue for retry, don't consume capacity.
-                        await self.enqueue(next_event)
-                        deferred += 1
-                        if deferred >= self.queue.qsize():
-                            break
-                    continue
+                    if not await self.request_permission(**next_event.request):
+                        if await self.handle_denied(next_event):
+                            events_processed += 1
+                            self._available_capacity -= 1
+                        else:
+                            # Deferred: re-enqueue for retry, don't consume capacity.
+                            await self.enqueue(next_event)
+                            deferred += 1
+                            if deferred >= self.queue.qsize():
+                                break
+                        continue
 
                 if next_event.streaming:
 

@@ -19,6 +19,7 @@ selects the provider's only endpoint when it declares exactly one.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -421,6 +422,18 @@ def _longest_match(model_lower: str, windows: Mapping[str, int]) -> int | None:
     return best
 
 
+@dataclass(slots=True)
+class _ActivationState:
+    """Private to one composition. Declarations stay alive for its entire lifetime."""
+
+    condition: threading.Condition = field(default_factory=threading.Condition)
+    outcomes: dict[int, type | Exception] = field(default_factory=dict)
+    # Only the bundled registry translates factory errors and publishes classes.
+    automatic_failures: dict[int, Exception] = field(default_factory=dict)
+    owners: dict[int, int] = field(default_factory=dict)  # declaration id -> factory thread
+    waiting: dict[int, int] = field(default_factory=dict)  # thread -> awaited declaration id
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderCatalog:
     """An immutable, validated set of provider fragments from one source.
@@ -450,6 +463,9 @@ class ProviderCatalog:
         init=False, repr=False, compare=False
     )
     _window_scan: tuple[ProviderFragment, ...] = field(init=False, repr=False, compare=False)
+    _activation: _ActivationState = field(
+        default_factory=_ActivationState, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         _check_str("ProviderCatalog", "source", self.source)

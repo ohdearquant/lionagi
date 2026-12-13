@@ -379,13 +379,26 @@ value. The agent loads that run's own saved snapshot, and the submit handle
 reports the resolved branch ID. Branch IDs and branch prefixes also work and
 use the usual branch lookup. Run IDs must be complete.
 
-For a finished `agent.submit` job, `final` contains the last assistant reply
-captured for the leg that ended the job. `final_path` points to the UTF-8 file
-holding the same text in the server's configured runs directory. An automatic
-resume keeps the result under the original submitted run ID. If the file exceeds
-1 MiB, `final` is null and `final_path` still points to the full reply. Both fields
-are null while the job is live or when a reply file is unavailable. The
-`tail_chars` argument only affects the console tail.
+For a finished `agent.submit` job, `job.output` looks only at the last new
+assistant reply from the leg that ended the job. It skips copies made when
+folding context. If the reply contains any non-whitespace text, `final`
+preserves the whole text, including leading and trailing whitespace.
+`final_path` points to the UTF-8 file in the server's configured runs directory.
+An automatic resume keeps the result under the original submitted run ID.
+
+An empty or whitespace-only answer is preserved when the producer records
+that the reply supplied text and carried no tool call. An empty string gives
+`final: ""` and a zero-byte file. Whitespace is saved verbatim.
+
+A completed job can have no final answer. If the leg adds no reply, or its
+last reply is tool-only or has blank text without that evidence, both fields
+are null and there is no answer file. This includes blank replies from older
+records. An earlier reply never fills the gap. For a tool-only reply, the
+terminal notice can still write an empty `notify-final-response.txt`.
+
+If the answer file exceeds 1 MiB, `final` is null and `final_path` still points
+to the full reply. Both fields are null while the job is live or when the file
+is unavailable. The `tail_chars` argument only affects the console tail.
 
 For an `agent.submit` job, `transcript_path` names the run's saved branch, the
 JSON file that holds every message, including each tool call and its arguments.

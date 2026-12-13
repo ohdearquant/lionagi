@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import gc
 import warnings
+from unittest.mock import Mock
 
 import pytest
 
@@ -249,6 +250,7 @@ def test_explicit_selection_matches_the_automatic_path(manifest_catalog, no_plug
     # From here the process registry is empty: the explicit path must not read it.
     EndpointRegistry._entries = []
     EndpointRegistry._alias_owners = {}
+    EndpointRegistry._alias_sources = {}
     with _collection_held():
         explicit = {combo: _outcome(*combo, provider_catalog=manifest_catalog) for combo in combos}
 
@@ -545,3 +547,196 @@ def test_match_endpoint_passes_the_catalog_through():
         match_endpoint("nonesuch", "chat", provider_catalog=_acme_catalog())
     with pytest.raises(ProviderNotFoundError, match="declared endpoints: chat, embed"):
         match_endpoint("acme", "nonesuch", openai_compatible=True, provider_catalog=_acme_catalog())
+
+
+def _activation_catalog(factory):
+    return compose_provider_catalog(
+        [
+            _fragment(
+                "acme",
+                [
+                    _declaration("chat", factory, aliases=("c",)),
+                    _declaration("embed", lambda: _EmbedEndpoint),
+                ],
+                "chat",
+                aliases=("acme-ai",),
+            )
+        ],
+        source="explicit",
+    )
+
+
+def test_one_activation_shares_only_the_class_across_aliases(automatic_source_forbidden):
+    factory = Mock(return_value=_ChatEndpoint)
+    catalog = _activation_catalog(factory)
+    assert (
+        EndpointRegistry.declared_endpoint_class("acme", provider_catalog=catalog) is _ChatEndpoint
+    )
+    first = EndpointRegistry.match("ACME-AI", "c", provider_catalog=catalog, model="one")
+    second = EndpointRegistry.match("acme", "chat", provider_catalog=catalog, model="two")
+    assert first is not second
+    assert first.kwargs == {"model": "one"} and second.kwargs == {"model": "two"}
+    factory.assert_called_once_with()
+
+
+def test_activation_is_per_provider_even_with_equal_declarations(automatic_source_forbidden):
+    factory = Mock(side_effect=[_ChatEndpoint, _OnlyEndpoint, _ChatEndpoint])
+    catalog = compose_provider_catalog(
+        [_fragment(key, [_declaration("chat", factory)], "chat") for key in ("a", "b")],
+        source="explicit",
+    )
+    for key, cls in [("a", _ChatEndpoint), ("b", _OnlyEndpoint), ("a", _ChatEndpoint)]:
+        assert type(EndpointRegistry.match(key, provider_catalog=catalog)) is cls
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("probe_first", [False, True])
+def test_activation_failure_is_stable_only_in_one_composition(
+    automatic_source_forbidden, probe_first
+):
+    factory = Mock(side_effect=ImportError("not importable"))
+    first = _activation_catalog(factory)
+    other = compose_provider_catalog(first.providers, source=first.source)
+    assert other == first and other is not first
+    assert other.endpoint("acme") is first.endpoint("acme")
+    if probe_first:
+        assert EndpointRegistry.declared_endpoint_class("acme", provider_catalog=first) is None
+    with pytest.raises(ImportError, match="not importable"):
+        EndpointRegistry.match("ACME-AI", "c", provider_catalog=first)
+    factory.side_effect = None
+    factory.return_value = _ChatEndpoint
+    if probe_first:
+        assert (
+            EndpointRegistry.declared_endpoint_class("acme", provider_catalog=other)
+            is _ChatEndpoint
+        )
+    assert EndpointRegistry.declared_endpoint_class("acme", provider_catalog=first) is None
+    with pytest.raises(ImportError, match="not importable"):
+        EndpointRegistry.match("acme", "chat", provider_catalog=first)
+    assert type(EndpointRegistry.match("acme", "embed", provider_catalog=first)) is _EmbedEndpoint
+    assert EndpointRegistry.declared_endpoint_class("acme", provider_catalog=other) is _ChatEndpoint
+    assert type(EndpointRegistry.match("acme", provider_catalog=other)) is _ChatEndpoint
+    assert factory.call_count == 2
+    assert first == other
+    assert not first._activation.automatic_failures
+    assert not other._activation.automatic_failures
+
+
+def test_new_explicit_composition_retries_an_identical_declaration(automatic_source_forbidden):
+    factory = Mock(side_effect=[ImportError("first load"), _ChatEndpoint])
+    old = _activation_catalog(factory)
+    fresh = compose_provider_catalog(old.providers, source=old.source)
+    assert old.endpoint("acme") is fresh.endpoint("acme")
+    with pytest.raises(ImportError, match="first load"):
+        EndpointRegistry.match("acme", provider_catalog=old)
+    assert type(EndpointRegistry.match("acme", provider_catalog=fresh)) is _ChatEndpoint
+    with pytest.raises(ImportError, match="first load"):
+        EndpointRegistry.match("acme", provider_catalog=old)
+    assert factory.call_count == 2
+
+
+def test_explicit_failure_never_populates_the_default_failure_table(
+    automatic_source_forbidden,
+):
+    catalog = _activation_catalog(Mock(side_effect=ValueError("bad declaration")))
+    assert EndpointRegistry.declared_endpoint_class("acme", provider_catalog=catalog) is None
+    assert not catalog._activation.automatic_failures
+    with pytest.raises(ValueError, match="bad declaration"):
+        EndpointRegistry.match("acme", provider_catalog=catalog)
+    assert not catalog._activation.automatic_failures
+
+
+def test_activation_retries_an_interrupt_and_keeps_constructor_errors_local(
+    automatic_source_forbidden,
+):
+    class Interrupted(BaseException):
+        pass
+
+    class Rejecting(_ChatEndpoint):
+        def __init__(self, config, **kwargs):
+            if kwargs.get("invalid"):
+                raise ValueError("bad option")
+            super().__init__(config, **kwargs)
+
+    factory = Mock(side_effect=[Interrupted(), Rejecting, Rejecting])
+    catalog = _activation_catalog(factory)
+    with pytest.raises(Interrupted):
+        EndpointRegistry.match("acme", provider_catalog=catalog)
+    with pytest.raises(ValueError, match="bad option"):
+        EndpointRegistry.match("acme", provider_catalog=catalog, invalid=True)
+    assert type(EndpointRegistry.match("acme", provider_catalog=catalog)) is Rejecting
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_concurrent_selection_shares_one_activation(automatic_source_forbidden, fails):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, another, release = Event(), Event(), Event()
+
+    def load():
+        entered.set()
+        assert release.wait(5)
+        if fails:
+            raise ImportError("missing implementation")
+        return _ChatEndpoint
+
+    factory = Mock(side_effect=load)
+    catalog = _activation_catalog(factory)
+
+    def select(name, key):
+        if key == "c":
+            another.set()
+        return EndpointRegistry.match(name, key, provider_catalog=catalog, model=name)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            first = pool.submit(select, "acme", "chat")
+            assert entered.wait(5)
+            second = pool.submit(select, "acme-ai", "c")
+            assert another.wait(5)
+        finally:
+            release.set()
+        if fails:
+            for result in (first, second):
+                with pytest.raises(ImportError, match="missing implementation"):
+                    result.result(timeout=5)
+        else:
+            one, two = first.result(timeout=5), second.result(timeout=5)
+            assert type(one) is type(two) is _ChatEndpoint and one is not two
+            assert one.kwargs == {"model": "acme"}
+            assert two.kwargs == {"model": "acme-ai"}
+    factory.assert_called_once_with()
+
+
+@pytest.mark.parametrize("indirect", [False, True])
+def test_recursive_activation_reports_a_cycle(automatic_source_forbidden, indirect):
+    from lionagi._provider_errors import ProviderActivationError
+
+    calls = []
+
+    def chat():
+        calls.append("chat")
+        if calls.count("chat") > 1:
+            pytest.fail("a recursive lookup entered the same factory twice")
+        return EndpointRegistry.match(
+            "acme", "embed" if indirect else "c", provider_catalog=catalog
+        )
+
+    def embed():
+        calls.append("embed")
+        return EndpointRegistry.match("acme", "chat", provider_catalog=catalog)
+
+    endpoints = [_declaration("chat", chat, aliases=("c",)), _declaration("embed", embed)]
+    catalog = compose_provider_catalog([_fragment("acme", endpoints, "chat")], source="explicit")
+    for _ in range(2):
+        with pytest.raises(ProviderActivationError) as error:
+            EndpointRegistry.match("acme", provider_catalog=catalog)
+        assert error.value.reason == "cycle"
+        assert (error.value.provider, error.value.endpoint, error.value.source) == (
+            "acme",
+            "chat",
+            "explicit",
+        )
+    assert calls == (["chat", "embed"] if indirect else ["chat"])

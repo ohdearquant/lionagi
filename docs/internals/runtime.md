@@ -1530,17 +1530,16 @@ the safe, backward-compatible one, not the newer `developer` role.
 
 ### `groq/audio_transcription.py`, `openai/audio.py`, `openai/images.py`
 
-`_replayable_file_factory` retry-safety contract (identical helper duplicated in all three
-files): returns a zero-arg callable that produces a *fresh* file object for each retry
-attempt. Bytes/bytearray are snapshotted once and re-wrapped in a new `BytesIO` per attempt; a
-seekable stream is seeked back to its starting position before each attempt; a non-seekable
-stream cannot be replayed safely, so when a retry could occur (`require_replayable=True`) it
-raises before any network I/O rather than silently resending an exhausted stream (single-shot
-endpoints get the raw stream handed through once). The stream is snapshotted once and its
-position restored immediately — handing the *live* stream object to each attempt isn't
-sufficient, because an explicit `RetryConfig` retry re-invokes `_call`, which rebuilds this
-factory around the now-consumed stream (already at EOF), and would silently upload an empty
-file on retry without this snapshot.
+All three adapters import `_replayable_file_factory` from
+`lionhub.providers._multipart`. Its callable wraps a snapshot of bytes or a
+bytearray in a fresh `BytesIO` for each attempt. With retries enabled, the
+factory reads a seekable stream from its current position and restores the
+position immediately. Each attempt reads a fresh copy. This also lets a retry
+that calls `_call` again rebuild the factory from the same position.
+
+A non-seekable stream cannot be replayed. The factory rejects it before the
+first request when retries are possible. For a single attempt, the factory
+passes the original stream through.
 
 ### `openai/codex.py`
 
@@ -1611,8 +1610,23 @@ here too. Each activation is cached by the plugin registry itself, so
 repeated misses are cheap. A plugin supplying no matching provider (or none
 at all) leaves the fallback identical to the no-plugin case.
 `_revalidate_plugin_entry` keeps a plugin-sourced registry entry available
-only while its declared target remains trusted, removing it on
-`PluginActivationError`.
+only while its declared target remains trusted. A failed trust check removes
+all entries from that target.
+
+Provider activation reserves one (plugin, module path) pair. The module
+runs outside the registry lock. Its decorators stage private entries until
+the complete set passes a fresh collision check and publishes together.
+Unrelated targets can load concurrently. Listings see committed entries.
+A lookup skips a busy target, even before its first decorator runs.
+Revalidation defers a busy target without using or removing its entries.
+
+A direct `PluginRegistry.activate_target` on another thread waits up to
+one second (`_PROVIDER_WAIT_SECONDS`) for the same target, then rechecks
+trust and content before reusing the committed module. The loading thread
+never waits for itself. If the loader fails, the wait expires, or the
+result no longer matches, the caller gets a `PluginActivationError` naming
+the target. Transient contention is safe to retry and does not poison the
+activation cache.
 
 ### Retry & sentinel-exclusion contract (`connections/endpoint.py`, `providers.py`, `resilience.py`)
 

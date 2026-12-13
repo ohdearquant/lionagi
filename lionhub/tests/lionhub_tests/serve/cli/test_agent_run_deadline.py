@@ -106,10 +106,12 @@ def _deadlines(records: dict[str, list[dict]]) -> list[dict | None]:
 
 
 def _assert_shares(turn_timeouts: list[float | None], shares: list[float]) -> None:
-    """Each turn ran on what was left of its share: never more, and not much less."""
+    """Every turn gets a positive timeout bounded by its share."""
     assert len(turn_timeouts) == len(shares), turn_timeouts
-    for got, share in zip(turn_timeouts, shares):
-        assert got is not None and share - 0.5 < got <= share, (turn_timeouts, shares)
+    for index, (got, share) in enumerate(zip(turn_timeouts, shares, strict=True)):
+        # The handoff can spend most of the continuation window on a busy runner.
+        floor = share - 0.5 if index == 0 else 0.0
+        assert got is not None and floor < got <= share, (turn_timeouts, shares)
 
 
 def _slow_once(monkeypatch, name: str, seconds: float) -> None:
@@ -345,6 +347,22 @@ def test_the_continuation_runs_on_the_window_and_never_past_the_runs_end(entered
     assert continuation.run_ends_at == 400.0
     assert (continuation.attempt_seconds, continuation.continuation_window) == (60, None)
     assert continuation.attempt_ends_at == ends_at
+
+
+def test_a_slow_handoff_leaves_only_the_unspent_window_at_continuation_start(monkeypatch):
+    from types import SimpleNamespace
+
+    import lionhub.serve.cli.agent as agent_mod
+
+    first = agent_mod._RunDeadline.first_attempt(
+        entered_at=100.0, seconds=2, origin="profile", arm_continuation=True
+    )
+    # The first second elapsed and the handoff took another five eighths of a second.
+    entered_at = 101.625
+    continuation = first.continuation(entered_at=entered_at)
+    monkeypatch.setattr(agent_mod, "time", SimpleNamespace(monotonic=lambda: entered_at))
+
+    assert continuation.time_left() == 0.375
 
 
 def test_a_deadline_with_no_window_arms_no_continuation():

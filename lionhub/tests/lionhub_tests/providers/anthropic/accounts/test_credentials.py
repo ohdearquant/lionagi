@@ -262,18 +262,31 @@ async def test_a_lookup_cancelled_after_it_printed_the_value_leaves_it_in_no_fra
         "time.sleep(30)",
     )
     task = asyncio.ensure_future(resolve_account_key(KEY, _sources(lookup=lookup)))
-    # Cancelled only once the reader holds the value; a cancel that lands before the read
-    # would pass the checks below without testing anything.
-    for _ in range(500):
-        await asyncio.sleep(0.01)
-        reader = next((f for f in _awaited_frames() if f.f_code.co_name == "read_bounded"), None)
-        if reader is not None and VALUE.encode() in reader.f_locals["out"]:
-            break
-    else:
-        pytest.fail("the lookup never printed the value")
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError) as caught:
-        await task
+    try:
+        # all_tasks() can expose a scheduled reader before its first instruction.
+        # Cancel only after the buffer contains the value, never merely on startup.
+        for _ in range(500):
+            await asyncio.sleep(0.01)
+            reader = next(
+                (
+                    f
+                    for f in _awaited_frames()
+                    if f.f_code.co_name == "read_bounded"
+                    and VALUE.encode() in f.f_locals.get("out", b"")
+                ),
+                None,
+            )
+            if reader is not None:
+                break
+        else:
+            pytest.fail("the lookup never printed the value")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await task
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     held = [repr(local) for local in _frame_locals(caught.value)]
     held += [repr(local) for local in reader.f_locals.values()]
     assert held

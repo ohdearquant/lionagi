@@ -340,6 +340,7 @@ async def create_agent(
     trust_project_settings: bool = False,
     trusted_hook_modules: set[str] | frozenset[str] | None = None,
     chat_model: Any = None,
+    effort_in_model: bool | UnsetType = Unset,
     log_config: Any = None,
     resolved_mcp_servers: dict[str, Any] | None | UnsetType = Unset,
     resolved_mcp_explicit: bool = False,
@@ -423,7 +424,17 @@ async def create_agent(
     Declared ``spec.effort`` uses the resolved model's request fields. A
     supplied model gets a branch-local copy when applying the declaration,
     and a configured default model receives the declaration as it is built.
+    Pass ``effort_in_model=True`` if you already applied the effort to the
+    supplied chat and parse models. False uses the usual effort rules.
+    Omit it to follow the spec's recorded choice. Neither override changes
+    the spec or skips the profile's restrictions.
     """
+    if effort_in_model is not Unset:
+        if not isinstance(effort_in_model, bool):
+            raise TypeError("effort_in_model must be a boolean")
+        if chat_model is None:
+            raise ValueError("effort_in_model requires a supplied chat_model")
+
     spec = config
 
     if load_settings:
@@ -720,6 +731,7 @@ async def create_agent(
         spec,
         chat_model=chat_model,
         supplied_model=supplied_model,
+        effort_in_model=effort_in_model,
         sandbox_profile=sandbox_profile,
     )
     branch.metadata[CREATE_AGENT_BRANCH_ORIGIN_KEY] = True
@@ -833,6 +845,7 @@ def _prepare_agent_models(
     *,
     chat_model: Any,
     supplied_model: bool,
+    effort_in_model: bool | UnsetType = Unset,
     sandbox_profile: str | None,
 ) -> None:
     """Apply the spec's effort and the agent profile's sandbox to the models ``branch`` runs.
@@ -851,7 +864,7 @@ def _prepare_agent_models(
     if branch.parse_model is not original:
         # A serialized input can produce independent chat and parse models.
         models.append(branch.parse_model)
-    if spec._needs_model_effort(supplied_model=supplied_model):
+    if spec._needs_model_effort(supplied_model=supplied_model, effort_in_model=effort_in_model):
         for index, model in enumerate(models):
             update = _resolved_model_effort_kwargs(model, spec.effort, origin=spec._effort_origin)
             if not update:
@@ -895,6 +908,7 @@ def _prepare_supplied_agent_model(
     sandbox_profile: str | None,
     resolved_mcp_servers: dict[str, Any] | None,
     resolved_mcp_explicit: bool,
+    effort_in_model: bool | UnsetType = Unset,
 ) -> None:
     """Give the caller's model on ``branch`` what ``create_agent`` gives a supplied model.
 
@@ -914,6 +928,7 @@ def _prepare_supplied_agent_model(
         spec,
         chat_model=branch.chat_model,
         supplied_model=True,
+        effort_in_model=effort_in_model,
         sandbox_profile=sandbox_profile,
     )
     _forward_mcp_to_cli_request(

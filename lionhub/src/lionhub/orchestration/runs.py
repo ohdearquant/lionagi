@@ -1607,6 +1607,7 @@ def _resolve_project(project: str | None) -> tuple[str | None, str | None]:
 async def _flush_fanout_windows(ctx: dict, committed: list[str]) -> None:
     """Persist first starts and guarded terminal outcomes before the run-wide fallback."""
     db = ctx["db"]
+    failures: list[Exception] = []
     for window in ctx.pop("fanout_windows", {}).values():
         if "started_at" not in window and "ended_at" not in window:
             continue
@@ -1614,19 +1615,35 @@ async def _flush_fanout_windows(ctx: dict, committed: list[str]) -> None:
             _log.debug("Skipping observed fanout worker times without branch registration")
             continue
         branch_id = window["branch_id"]
-        await window["ensure"](committed)
-        if "started_at" in window:
-            await _teardown_write(
-                committed,
-                "update_branch",
-                db.update_branch(branch_id, started_at=window["started_at"]),
-            )
-        if "ended_at" in window:
-            await _teardown_write(
-                committed,
-                "finalize_branch",
-                db.finalize_branch(branch_id, status=window["status"], ended_at=window["ended_at"]),
-            )
+        try:
+            await window["ensure"](committed)
+            if "started_at" in window:
+                await _teardown_write(
+                    committed,
+                    "update_branch",
+                    db.update_branch(branch_id, started_at=window["started_at"]),
+                )
+            if "ended_at" in window:
+                await _teardown_write(
+                    committed,
+                    "finalize_branch",
+                    db.finalize_branch(
+                        branch_id, status=window["status"], ended_at=window["ended_at"]
+                    ),
+                )
+        except Exception as exc:  # noqa: BLE001 -- report every failure to teardown
+            from lionhub.state.compat import refusal_in
+
+            # Independent workers still have times to save. A store refusal stops all
+            # further writes (ADR-0128 D6), including when nested in a task group.
+            failures.append(exc)
+            if refusal_in(exc) is not None:
+                break
+
+    if len(failures) == 1:
+        raise failures[0]
+    if failures:
+        raise ExceptionGroup("Could not persist fanout worker times", failures)
 
 
 async def teardown_persist(

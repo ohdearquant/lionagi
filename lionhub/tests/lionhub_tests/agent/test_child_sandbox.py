@@ -1018,6 +1018,23 @@ def test_the_policy_is_read_from_the_global_settings_file(isolated_home, monkeyp
     assert "~/.npmrc" not in resolve_child_sandbox("builder").deny_read
 
 
+def test_missing_selected_settings_refuses_and_names_both_files(isolated_home, monkeypatch):
+    monkeypatch.setattr(child_sandbox, "_global_settings", _REAL_GLOBAL_SETTINGS)
+    home_file = isolated_home / ".lionagi" / "settings.yaml"
+    _write(home_file, "child_sandbox:\n  enabled: false\n")
+    selected = isolated_home / "other-release"
+    selected.mkdir()
+    monkeypatch.setenv("LIONAGI_HOME", str(selected))
+
+    with pytest.raises(ConfigurationError) as refused:
+        resolve_child_sandbox(None)
+
+    message = str(refused.value)
+    assert str(selected / "settings.yaml") in message
+    assert str(home_file) in message
+    assert not (selected / "settings.yaml").exists()
+
+
 def test_a_project_layer_key_is_ignored(tmp_path, monkeypatch):
     monkeypatch.setattr(child_sandbox, "_global_settings", _REAL_GLOBAL_SETTINGS)
     project = tmp_path / "project"

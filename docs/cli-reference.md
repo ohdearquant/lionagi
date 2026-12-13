@@ -180,7 +180,17 @@ One-shot agent turn or resumed conversation.
 
 ```bash
 li agent [model] prompt [flags]
+li agent [model] prompt --machine
 ```
+
+Use `--machine` to wait for one foreground invocation and read its JSON result. A
+successful read gives `run_id`, `earlier_run_ids`, `status`, `terminal` and `outcome`.
+An automatic continuation puts its own run ID last, in `run_id`. A manual resume
+starts a new list. Check the envelope even on a nonzero terminal exit. For example,
+a recorded timeout exits 124 with `ok: true` and `status: "timed_out"`. A handled
+refusal exits 0. After an allocation, look for the IDs in `error.detail` and check
+`li lifecycle <run-id> --machine` before submitting work again. See the Machine mode section below for
+startup exit 78.
 
 | Arg/Flag | Default | Notes |
 |----------|---------|-------|

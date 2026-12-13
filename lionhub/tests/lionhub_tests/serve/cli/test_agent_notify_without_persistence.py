@@ -198,17 +198,18 @@ async def test_agent_configured_exec_notice_uses_its_run_context(
     )
     monkeypatch.setattr("lionhub.state.compat.is_compatibility_store", lambda _db: True)
     monkeypatch.setattr(DEFAULT_TERMINAL_CALLBACKS, "_registrations", {})
+    settings = {
+        "notify": {
+            "on_terminal": {
+                "enabled": True,
+                "adapter": {"kind": "exec", "argv": ["capture-notify"]},
+            }
+        }
+    }
     monkeypatch.setattr(
         notify_settings,
-        "load_settings",
-        lambda **_: {
-            "notify": {
-                "on_terminal": {
-                    "enabled": True,
-                    "adapter": {"kind": "exec", "argv": ["capture-notify"]},
-                }
-            }
-        },
+        "settings_layers",
+        lambda project_dir, *, include_project: [(tmp_path / "settings.yaml", settings)],
     )
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()
@@ -430,6 +431,11 @@ async def test_a_leg_that_will_auto_resume_leaves_the_notice_to_the_resumed_leg(
     from lionhub.orchestration.runs import allocate_run as real_allocate_run
 
     monkeypatch.setattr(agent_mod, "allocate_run", real_allocate_run)
+    # The first operate call saves the branch and raises the timeout. Slow setup
+    # must not spend the deadline before either turn reaches that stub.
+    start = agent_mod.time.monotonic()
+    clock = SimpleNamespace(time=agent_mod.time.time, monotonic=lambda: start)
+    monkeypatch.setattr(agent_mod, "time", clock)
 
     marker = tmp_path / "notices.txt"
     script = _write_appending_notifier(tmp_path)
