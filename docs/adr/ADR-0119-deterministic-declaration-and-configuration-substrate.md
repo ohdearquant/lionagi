@@ -550,7 +550,7 @@ existing paths. **Precedence remains undecided until adoption of the target mate
 
 See `test_base_collision_tracks_the_field_and_validator_independently` and
 `test_filtering_a_collision_retains_the_base_without_the_declaration_validator` in
-[`test_legacy_declaration_characterization.py`](../../tests/adapters/test_legacy_declaration_characterization.py).
+`tests/adapters/test_legacy_declaration_characterization.py`.
 
 ### D6 — Registries are explicit immutable snapshots
 
