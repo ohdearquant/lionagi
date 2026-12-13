@@ -626,6 +626,11 @@ instance eligible. Never restart by replaying queued work, discarding
 another caller's event or clearing its charge. An admission begun before
 stop cannot enqueue or dispatch on a restarted worker.
 
+A fresh executor starts with its own configured request and token
+balances. Quotas belong to one controller, so this gives the caller the
+same credit as creating a new `iModel` with those limits. Shared and
+account-wide quotas remain out of scope.
+
 **Caller compatibility.** Define `AdmissionClosed(AdmissionError)` in
 `lionagi.service.rate_limited_processor`. Keep package-level exports
 unchanged. Refuse start and new admissions while stop is settling or if
@@ -663,7 +668,8 @@ An unexpected worker failure remains a separate D1 case.
 running executor. Review and test them separately in the following order.
 
 **1. Return only the slots a processing pass used.** A pass is one call
-to `Processor.process()`. A processing slot counts against
+to `Processor.process()`, including the call a direct `Executor.forward()`
+makes. A processing slot counts against
 `available_capacity`. Request credit, token credit and the execution
 semaphore have their own lifetimes. Each pass records its own slot
 decrements, including any terminal rejection that uses a slot. Requeueing
