@@ -236,6 +236,54 @@ breaking field removal/rename; adding a field (with a default) is non-breaking.
   summing only the well-shaped entries would silently undercount whatever
   the malformed entry actually spent.
 
+**Proposed correction for Claude Code native resume.** A branch can contain an initial
+successful call followed by a successful native resume of the same provider session.
+If the first result has already contributed to the branch, adding a restored cumulative
+result counts the first call twice.
+
+The [cost reference](https://code.claude.com/docs/en/agent-sdk/cost-tracking) describes
+restored totals from Claude Code 2.1.277 onward. The
+[init event](https://code.claude.com/docs/en/agent-sdk/typescript) identifies the CLI
+version. The following figures are provider estimates from a redacted recording of one
+session on Claude Code 2.1.346, using one model. Each call returned one result.
+
+| Report | Input | Output | Cache reads | One-hour writes | Estimated USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial result | 2 | 3 | 0 | 38,782 | 0.00775810 |
+| Resumed result including the first call | 4 | 6 | 23,258 | 54,344 | 0.01110478 |
+| Contribution of the second call | 2 | 3 | 23,258 | 15,562 | 0.00334668 |
+
+The two-turn branch total is the middle row. The last row's tokens agree with the
+second result's flat `usage`. Its dollar amount is the difference between the two
+`total_cost_usd` values. Keep the raw result fields unchanged.
+
+Use the init and successful result from each call, the call's own continuation and the
+reported session id. Verify that the first result starts the series, the resume names
+that session, the reported identities agree and the CLI version restores totals.
+Neither increasing numbers, a model name nor a session id left on a shared endpoint
+establishes a continuation.
+
+Count the first report once. For a verified continuation count only the increase in
+cumulative cost and each model's cumulative `modelUsage` input, output, cache reads
+and cache writes. A model new to a complete map contributes its own counts. Use the
+preceding complete report as the baseline. A missing model, an invalid count or a
+decreasing total breaks the comparison. Never clamp a decrease to zero. Preserve
+unknown cost separately from a measured zero.
+
+Compare the turn's flat cache-write split with the increase in whole-tree writes.
+Keep the existing lifetime checks. Count `num_turns` for the call and avoid adding
+flat tokens again. The run signal and multi-branch total use the same branch counts.
+Keep branches independent. This correction requires no historical rewrite, price
+calculation or storage change. Current behavior remains outside this scope.
+
+| Other case | Scope |
+| --- | --- |
+| Delta versions before 2.1.277 | not handled here |
+| Independent calls | not handled here |
+| Unknown scope, including missing identity, version, baseline or an ambiguous fork | not handled here |
+| Crash zero | not handled here |
+| `resume_failed` replay | not handled here |
+
 **`observer.py`** — `_PAYLOAD_BYTE_CAP` bounds the persisted `payload` JSON
 column in `session_signals`, not the SSE frame: the SSE generator wraps each
 row in an envelope (`data: ...\n\n` + row metadata) adding ~176 bytes of
