@@ -16,6 +16,7 @@ import anyio.lowlevel
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lionagi.ln.concurrency import CancelScope, get_cancelled_exc_class
+from lionagi.service import _http_attempts
 from lionagi.service.accounts._types import (
     _PROVIDER_ERROR_TYPES,
     _REJECTION_CLASSES,
@@ -678,13 +679,16 @@ async def _send_routed_messages(
     method: str,
     url: str,
     request_kwargs: dict[str, Any],
+    endpoint: Endpoint | None = None,
 ) -> Any:
     request_headers = {
         name: value for name, value in request_pairs if name.strip().lower() != "content-type"
     }
     request_headers["Content-Type"] = "application/json"
     request_headers["x-api-key"] = attempt.key.get_secret_value()
-    return await client.request(
+    return await _http_attempts._request(
+        endpoint,
+        client.request,
         method=method,
         url=url,
         headers=request_headers,
@@ -927,6 +931,7 @@ class AnthropicMessagesEndpoint(Endpoint):
                     client,
                     attempt,
                     request_pairs,
+                    endpoint=self,
                     method=method,
                     url=url,
                     request_kwargs=request_kwargs,
@@ -1139,7 +1144,9 @@ class AnthropicMessagesEndpoint(Endpoint):
             return stream, chunk
 
         try:
-            stream, first = await retry_with_backoff(
+            stream, first = await _http_attempts._retry(
+                self,
+                retry_with_backoff,
                 first_chunk,
                 retry_exceptions=(_RoutedRetryableError,),
                 exclude_exceptions=(_RoutedNoRetryError,),
@@ -1452,7 +1459,9 @@ class AnthropicMessagesEndpoint(Endpoint):
         try:
             async with self._create_http_session(session_kwargs, timeout=timeout) as client:
                 request_entered = True
-                async with client.stream(
+                async with _http_attempts._stream(
+                    self,
+                    client.stream,
                     method=method,
                     url=url,
                     headers=request_headers,

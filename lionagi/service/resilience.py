@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, NoReturn, TypeVar
 
 from lionagi.ln.concurrency import Lock
-from lionagi.ln.concurrency import retry as _canonical_retry
+from lionagi.ln.concurrency.patterns import _retry as _canonical_retry
 from lionagi.ln.types import Enum
 
 T = TypeVar("T")
@@ -292,6 +292,37 @@ async def retry_with_backoff(
     jitter_factor: float = 0.2,
     **kwargs: Any,
 ) -> T:
+    return await _retry_with_backoff(
+        None,
+        func,
+        *args,
+        retry_exceptions=retry_exceptions,
+        exclude_exceptions=exclude_exceptions,
+        max_retries=max_retries,
+        base_delay=base_delay,
+        max_delay=max_delay,
+        backoff_factor=backoff_factor,
+        jitter=jitter,
+        jitter_factor=jitter_factor,
+        **kwargs,
+    )
+
+
+async def _retry_with_backoff(
+    sleep: Callable[[float], Awaitable[None]] | None,
+    func: Callable[..., Awaitable[T]],
+    /,
+    *args: Any,
+    retry_exceptions: tuple[type[Exception], ...] | None = None,
+    exclude_exceptions: tuple[type[Exception], ...] = (),
+    max_retries: int = 3,
+    base_delay: float = 1.0,
+    max_delay: float = 60.0,
+    backoff_factor: float = 2.0,
+    jitter: bool = True,
+    jitter_factor: float = 0.2,
+    **kwargs: Any,
+) -> T:
     if retry_exceptions is None:
         retry_exceptions = _default_retry_exceptions()
 
@@ -316,6 +347,7 @@ async def retry_with_backoff(
         try:
             return await _canonical_retry(
                 _fn_guarded,
+                sleep=sleep,
                 attempts=max_retries + 1,
                 base_delay=base_delay,
                 max_delay=max_delay,
@@ -328,6 +360,7 @@ async def retry_with_backoff(
 
     return await _canonical_retry(
         _fn,
+        sleep=sleep,
         attempts=max_retries + 1,
         base_delay=base_delay,
         max_delay=max_delay,
