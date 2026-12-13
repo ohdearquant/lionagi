@@ -781,7 +781,7 @@ def _machine_agent(argv: list[str]) -> dict[str, Any]:
     if head[:1] == ["status"] or {"-h", "--help", "--list-profiles"}.intersection(head):
         raise invalid
 
-    from . import agent
+    agent = import_module(".agent", package=__package__)
 
     report = _Foreground()
     try:
