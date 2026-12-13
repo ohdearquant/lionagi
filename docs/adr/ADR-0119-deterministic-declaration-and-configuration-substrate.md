@@ -535,6 +535,23 @@ architecture does not extend them as a parallel declaration stack. Production us
 ReAct migrate to the neutral declaration plus adapter before the compatibility models are
 deprecated.
 
+**Observed field collision during migration.** Consider a base with `prefix: int = 0` and
+`value: int = Field(10, alias="inherited")`. Declare the same integer field `value` as
+required with alias `declared` and a validator that increments the parsed value.
+
+| Builder | Field in the result | Input | Dump with aliases |
+| --- | --- | --- | --- |
+| `OperableModel.new_model` | Required, alias `declared` | `{"declared": "4"}` | `{"prefix": 0, "declared": 5}` |
+| `PydanticSpecAdapter.create_model` | Default 10, alias `inherited` | `{"inherited": "4"}` | `{"prefix": 0, "inherited": 5}` |
+
+Both builders run the declared validator on supplied input. Filtering out the declaration
+retains the inherited field without that validator. These observations describe the two
+existing paths. **Precedence remains undecided until adoption of the target materializer.**
+
+See `test_base_collision_tracks_the_field_and_validator_independently` and
+`test_filtering_a_collision_retains_the_base_without_the_declaration_validator` in
+`tests/adapters/test_legacy_declaration_characterization.py`.
+
 ### D6 — Registries are explicit immutable snapshots
 
 A declaration module exports values. It does not mutate the active registry when imported.
@@ -682,6 +699,10 @@ The foundation suite adds the following required matrices.
 - current Pydantic output is characterized before adapter replacement;
 - persisted/wire payload fixtures are dual-read before old forms are removed;
 - a migration that changes canonical bytes increments the owning contract version.
+
+Two characterization gaps remain open for
+[validator lists](https://github.com/ohdearquant/lionagi/issues/5665)
+and [imports during field and model construction](https://github.com/ohdearquant/lionagi/issues/5666).
 
 ## Implementation sequence
 

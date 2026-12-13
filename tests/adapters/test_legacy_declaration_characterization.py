@@ -181,3 +181,77 @@ def test_base_collision_currently_has_different_precedence(route, expected):
     assert issubclass(model, Base)
     assert model().model_dump() == {"value": expected, "retained": "base"}
     assert Base().value == 10
+
+
+@pytest.mark.parametrize(
+    ("route", "wire", "required"),
+    [("legacy", "declared", True), ("spec", "inherited", False)],
+)
+def test_base_collision_tracks_the_field_and_validator_independently(route, wire, required):
+    from pydantic import Field
+
+    class Base(BaseModel):
+        prefix: int = 0
+        value: int = Field(10, alias="inherited", description="inherited")
+
+    seen = []
+
+    def increment(value):
+        seen.append(value)
+        return value + 1
+
+    field = FieldModel(
+        int, name="value", alias="declared", description="declared", validator=increment
+    )
+    model = _model(route, field, base_type=Base)
+    assert tuple(model.model_fields) == ("prefix", "value")
+    assert model.model_fields["value"].is_required() is required
+    schema = model.model_json_schema()
+    assert tuple(schema["properties"]) == ("prefix", wire)
+    assert schema["properties"][wire]["description"] == wire
+    assert schema.get("required", []) == ([wire] if required else [])
+    assert model.model_validate({wire: "4"}).model_dump(by_alias=True) == {"prefix": 0, wire: 5}
+    assert seen == [4]
+    with pytest.raises(ValidationError) as caught:
+        model.model_validate({wire: "bad"})
+    assert [(e["loc"], e["type"]) for e in caught.value.errors()] == [((wire,), "int_parsing")]
+    assert seen == [4]
+    assert Base().model_dump(by_alias=True) == {"prefix": 0, "inherited": 10}
+
+
+@pytest.mark.parametrize("route", ["legacy", "spec"])
+def test_filtering_a_collision_retains_the_base_without_the_declaration_validator(route):
+    class Base(BaseModel):
+        value: int = 17
+
+    def excluded(value):
+        raise AssertionError("an excluded declaration's validator ran")
+
+    fields = [
+        FieldModel(int, name="second"),
+        FieldModel(int, name="value", validator=excluded),
+        FieldModel(int, name="first"),
+    ]
+    if route == "legacy":
+        model = OperableModel(extra_fields=fields).new_model(
+            "Selected", use_fields=["first", "second"], base_type=Base
+        )
+    else:
+        model = PydanticSpecAdapter.create_model(
+            Operable(tuple(field.to_spec() for field in fields)),
+            "Selected",
+            exclude=["value"],
+            base_type=Base,
+        )
+    assert tuple(model.model_fields) == ("value", "second", "first")
+    assert model(first=1, second=2).model_dump(by_alias=True) == {
+        "value": 17,
+        "second": 2,
+        "first": 1,
+    }
+    assert model(first=1, second=2, value=8).model_dump(by_alias=True) == {
+        "value": 8,
+        "second": 2,
+        "first": 1,
+    }
+    assert model.model_json_schema()["required"] == ["second", "first"]
