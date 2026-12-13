@@ -158,7 +158,7 @@ operation routing uses `stream()`.
 |----------|-----------|-----------|-------------|-------|----------|
 | `CodexCLIEndpoint` | subprocess | no | yes | yes | yes |
 | `ClaudeCodeCLIEndpoint` | subprocess | yes, through request field `resume` | yes | yes | yes |
-| `GeminiCLIEndpoint` | subprocess | yes, through request field `resume` | no | yes | yes |
+| `GeminiCLIEndpoint` | subprocess | yes, through request field `resume` | yes, completed root steps | yes | yes |
 | `PiCLIEndpoint` | subprocess | no | yes | yes | yes |
 | `AG2BetaEndpoint` | in_process | no | yes | yes | stream-only |
 | `AG2GroupChatEndpoint` | in_process | no | yes | no | stream-only |
@@ -398,6 +398,37 @@ falls back to `ProviderError`.
 - **Consumer close.** `aclose()` follows the cancellation cleanup path but returns cleanly after
   resources are reaped. No chunk is yielded from `finally`.
 
+**Proposed amendment for Gemini tool events**
+
+The normalized Gemini adapter observes tool calls on the root conversation's
+stdout. A valid `init` supplies the root `conversation_id`. Publish it as the
+session id. Skip child conversations and in-progress (`ACTIVE`) steps. Only a
+complete `step_update` of type `tool` with state `DONE` can produce a pair.
+A tool step that ends in any other state, an error state included, produces
+no pair under this amendment, and its handling is decided when a real
+recording of one exists.
+Require a nonempty tool name, a mapping of `tool_info.parameters` and either
+`tool_info.output` or an explicit tool error. Mark only the latter as a failed
+tool result. Missing evidence never counts as a successful call.
+
+Emit adjacent `tool_use` and `tool_result` chunks with the same `tool_id`.
+Encode the provider's own step identity as the compact JSON array
+`[conversation_id,step_index]`. Require a nonempty string and a nonnegative
+integer, excluding booleans. The encoding is reversible. Ignore an exact repeat.
+If the same identity carries a different tool name, input, output or error,
+refuse the conflict as a protocol error. Refuse malformed root identities too.
+Do not include the event or its values in a protocol diagnostic.
+
+Use the established tool fields. Preserve the corresponding session entries and
+pass independent copies to the two callbacks (`id`, `name`, `input` for use and
+`tool_use_id`, `content`, `is_error` for result). Omit raw step metadata.
+Ignore intermediate text deltas and usage. Hold the nested terminal `result`
+until clean EOF and take the answer once, with the terminal usage and timing.
+Only a successful terminal report can establish the served model. The model
+named at initialization cannot establish it. Keep the existing flat JSON
+response path for compatible producers. Refuse mixed formats, missing native
+results, conflicting conversation ids and events after a terminal result.
+
 **Exact session semantics**
 
 - **Capability gate.** `iModel` injects stored state only when `capabilities.resumable=True` and
@@ -507,6 +538,26 @@ The inherited numeric values are part of the record:
 | 4 KiB | Stdout/stderr read size. | Inherited implementation value; no design rationale is recorded. It is not a total-output cap. |
 | 2 seconds | Extra wait for stderr drain after nonzero process exit. | Inherited; prevents diagnostics from blocking failure forever. The exact duration is not justified in source. |
 | 5 seconds | SIGTERM-to-SIGKILL grace for the process group. | Inherited; gives cooperative cleanup a chance before preventing an orphan. The exact duration is not justified in source. |
+
+**Proposed amendment for Gemini output selection**
+
+Keep `GeminiCodeRequest.as_cmd_args()` and direct calls to
+`stream_gemini_cli_events(request)` on `--output-format json`. Only
+`stream_gemini_cli` selects `--output-format stream-json` using a private flag on
+a shallow request copy. Keep the original request, serialized fields, model
+listing, confinement and process cleanup unchanged. Read no transcript files.
+MCP configuration is a separate decision.
+
+Until a fixture pins the exact output of a CLI below 1.1.8 rejecting
+`--output-format stream-json`, use the existing error path for a failed
+invocation. Never classify it as a version mismatch without that recording.
+Once the fixture exists, raise one nonretryable protocol error with the fixed
+message `Gemini stream-json requires agy 1.1.8 or later.` only for a rejection
+matching the recorded output.
+Never retry the turn in JSON mode. An unrelated exit, empty output or malformed
+event does not prove a version mismatch. The [print-mode guide](https://antigravity.google/docs/cli/headless/)
+and [v1.1.8 release notes](https://antigravity.google/docs/changelog/?tab=cli)
+document the format options. The recording in D6 supplies the wire examples.
 
 **Why this way.** These mechanics are identical across four adapters and have dedicated regression
 coverage. Centralizing them avoids four independent security and cancellation implementations.
@@ -626,6 +677,26 @@ The suite preserves the existing focused provider tests for command arguments, p
 benign end-of-stream classification, Gemini terminal JSON, Claude tail repair, Pi event mapping,
 AG2 agent task teardown, group-chat event projection, NLIP SSRF/retry behavior, and scripted output.
 Conformance tests add cross-adapter invariants; they do not replace grammar fixtures.
+
+**Proposed checks for Gemini tool events**
+
+Use an offline, value-redacted stdout recording from `agy 1.5.30`. Preserve the
+redaction declaration alongside it. The 13 lines contain one `init`, eleven
+`step_update` events and one nested `result`. The `read_file` step appears as
+`ACTIVE` and `DONE`. This recording contains no `ERROR` state. Label negative
+examples as synthetic. Check the following cases.
+
+- Replay the recording through the endpoint and a branch. Expect one linked
+  action request and response, one answer and the terminal usage. Verify chunk
+  order, callback isolation, session views and absence of raw step metadata.
+- Check an exact repeat and a conflicting repeat separately. Exercise child
+  events, malformed identities, an explicit tool failure, invalid terminal
+  sequences, cancellation and consumer close.
+- Check flat response compatibility, both argv paths and the unchanged request.
+- Check that an unrecognized failure of the stream-json invocation takes the
+  existing error path after one invocation, with no retry in JSON mode.
+- Once the D4 rejection fixture exists, check that its exact output raises the
+  fixed D4 error after a single invocation.
 
 **Why this way.** Per-provider tests can all pass while adapters disagree at the shared boundary.
 One suite pins the properties operations rely on, and capability predicates prevent it from forcing
