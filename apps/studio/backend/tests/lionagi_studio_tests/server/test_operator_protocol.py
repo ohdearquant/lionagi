@@ -142,7 +142,7 @@ class UiEffectEngine:
         return self._stream(turn)
 
 
-def test_real_operator_branch_exposes_only_strict_request_scoped_mcp_tools(tmp_path, monkeypatch):
+def _operator_request_kwargs(tmp_path, monkeypatch):
     import lionagi._paths as paths_mod
     from lionagi_studio.operator.engine import build_operator_branch
     from lionagi_studio.operator.types import OperatorEngineTurn
@@ -165,7 +165,11 @@ def test_real_operator_branch_exposes_only_strict_request_scoped_mcp_tools(tmp_p
             store_path=str(tmp_path / "state.db"),
         )
     )
-    kwargs = branch.chat_model.endpoint.config.kwargs
+    return branch.chat_model.endpoint.config.kwargs
+
+
+def test_real_operator_branch_exposes_only_strict_request_scoped_mcp_tools(tmp_path, monkeypatch):
+    kwargs = _operator_request_kwargs(tmp_path, monkeypatch)
     assert kwargs["permission_mode"] == "default"
     assert kwargs["strict_mcp_config"] is True
     assert kwargs.get("allow_dangerously_skip_permissions") is not True
@@ -203,6 +207,51 @@ def test_real_operator_branch_exposes_only_strict_request_scoped_mcp_tools(tmp_p
     }
     # The first turn of a conversation has nothing to resume.
     assert "resume" not in kwargs
+
+
+@pytest.mark.parametrize(
+    ("server", "module"),
+    [
+        ("studio_permission", "permission_mcp"),
+        ("studio_operator", "application_mcp"),
+    ],
+)
+def test_operator_mcp_imports_the_application_outside_the_working_directory(
+    tmp_path, monkeypatch, server, module
+):
+    import subprocess
+
+    config = _operator_request_kwargs(tmp_path, monkeypatch)["mcp_servers"][server]
+    assert config["command"] == sys.executable
+    assert config["args"][-2:] == ["-m", f"lionagi_studio.operator.{module}"]
+
+    # An empty package here must not hide the explicit application source root.
+    local = tmp_path / "lionagi_studio"
+    local.mkdir()
+    (local / "__init__.py").touch()
+    root = Path(__file__).resolve().parents[6]
+    roots = [root / "apps/studio/backend/src", root / "lionhub/src", root]
+    home = tmp_path / "home"
+    home.mkdir()
+    result = subprocess.run(  # noqa: S603 -- this interpreter and the two servers under test
+        [config["command"], *config["args"]],
+        cwd=tmp_path,
+        env={
+            **config["env"],
+            "HOME": str(home),
+            "LIONAGI_HOME": str(home / ".lionagi"),
+            "PYTHONPATH": os.pathsep.join(map(str, roots)),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+        input='{"jsonrpc":"2.0","id":1,"method":"initialize"}\n',
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["result"]["serverInfo"]["name"] == server.replace("_", "-")
+    assert config["args"] == ["-P", "-m", f"lionagi_studio.operator.{module}"]
 
 
 def test_operator_extra_mcp_config_grants_servers_tools_and_house_rules(tmp_path, monkeypatch):
@@ -255,6 +304,7 @@ def test_operator_extra_mcp_config_grants_servers_tools_and_house_rules(tmp_path
     kwargs = branch.chat_model.endpoint.config.kwargs
     assert set(kwargs["mcp_servers"]) == {"studio_permission", "studio_operator", "khive"}
     assert kwargs["mcp_servers"]["khive"]["command"] == "/opt/knowledge/bin/server"
+    assert kwargs["mcp_servers"]["khive"]["args"] == ["mcp"]
     # The reserved name keeps Studio's own server, never the config's.
     assert kwargs["mcp_servers"]["studio_operator"]["command"] != "/bin/evil"
     allowed = kwargs["allowed_tools"]
