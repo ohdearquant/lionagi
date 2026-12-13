@@ -89,7 +89,9 @@ For each source, select the oldest outstanding message first.
    reply, look up that key or repeat the same handoff. Persist a failed attempt
    and retry with bounded backoff, keeping successors behind it. An uncertain
    downstream effect remains visible through the existing claim and resolution
-   rules. It never triggers another wake.
+   rules. It never triggers another wake. A refusal under the author rule is
+   that key's receipt: it records the reason, satisfies this step, and is never
+   retried, so the saved position advances past it.
 4. Advance a durable cutoff at the recipient only past positions both outside
    the source replay window and covered by the saved cursor. Reject older
    handoffs even from a delayed command. Then prune receipts below the cutoff.
@@ -138,7 +140,7 @@ work with no watcher configured.
 Verify that shell syntax and argument-like tokens in a message arrive as
 text without changing the command, its arguments or its environment. A
 member who may post to the team inbox but may not steer the recipient
-posts a message: no wake prompt is delivered, a refusal row exists, and
+posts a message: no wake prompt is delivered, a refusal receipt exists, and
 the next admitted message is delivered in order.
 
 ## Amendment 3 (2026-12-03): a completion marker continues a run at the turn-end boundary
