@@ -1021,7 +1021,7 @@ _GEMINI_HANDLER_PARAMS = (
 )
 
 
-@GeminiCodeConfigs.CLI.register
+@GeminiCodeConfigs.CLI._declare
 class GeminiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     transport_arg_keys = _GEMINI_HANDLER_PARAMS
     _handler_params = _GEMINI_HANDLER_PARAMS

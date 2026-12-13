@@ -23,7 +23,7 @@ logger = logging.getLogger("lionagi.providers.ollama.chat")
 _HAS_OLLAMA = is_import_installed("ollama")
 
 
-@OllamaConfigs.CHAT.register
+@OllamaConfigs.CHAT._declare
 class OllamaChatEndpoint(Endpoint):
     """Ollama chat completion endpoint (OpenAI-compatible); pulls missing models automatically."""
 

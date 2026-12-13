@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from lionagi.config import settings
+from lionagi.ln import Unset
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.imodel import iModel
 from lionhub.agent.factory import _AgentSettingError, create_agent
@@ -280,3 +281,97 @@ async def test_run_wide_effort_is_checked_against_the_default_model(monkeypatch,
     with pytest.raises(_AgentSettingError, match=r"openai.*gpt-4\.1-mini.*high"):
         await run.make_agent("implementer")
     assert sent_payloads == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_effort_choice_belongs_to_one_call(sent_payloads, recorded):
+    spec = AgentSpec.compose("implementer", effort="high")
+    spec.set_origins(effort="profile", effort_in_model=recorded)
+    model = iModel(provider="openai", model=OPENAI_MODEL, reasoning_effort="low")
+    original = deepcopy(model.endpoint.config.kwargs)
+
+    for options, prepared in [
+        ({"effort_in_model": not recorded}, not recorded),
+        ({}, recorded),
+        ({"effort_in_model": Unset}, recorded),
+    ]:
+        branch = await create_agent(spec, chat_model=model, load_settings=False, **options)
+        assert (branch.chat_model is model) == prepared
+        assert branch.parse_model is branch.chat_model
+        assert branch.chat_model.executor is model.executor
+        await branch.chat_model.endpoint.call(CHAT_REQUEST)
+        assert sent_payloads[-1]["reasoning_effort"] == ("low" if prepared else "high")
+        assert model.endpoint.config.kwargs == original
+        assert (spec.effort, spec._effort_origin) == ("high", "profile")
+        assert spec._effort_in_supplied_model is recorded
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prepared", [True, False])
+async def test_independent_parse_model_follows_the_same_effort_choice(sent_payloads, prepared):
+    spec = AgentSpec.compose("implementer", effort="high")
+    spec.set_origins(effort="explicit", effort_in_model=not prepared)
+    supplied = iModel(provider="openai", model=OPENAI_MODEL, reasoning_effort="low").to_dict()
+    original = deepcopy(supplied)
+    branch = await create_agent(
+        spec, chat_model=supplied, effort_in_model=prepared, load_settings=False
+    )
+    assert branch.parse_model is not branch.chat_model
+    for model in (branch.chat_model, branch.parse_model):
+        await model.endpoint.call(CHAT_REQUEST)
+    assert [p["reasoning_effort"] for p in sent_payloads] == ["low" if prepared else "high"] * 2
+    assert supplied == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", [None, f"anthropic/{ANTHROPIC_MODEL}"])
+async def test_only_a_supplied_model_uses_the_saved_choice(sent_payloads, model):
+    spec = AgentSpec.compose("implementer", model=model, effort="high")
+    spec.set_origins(effort="explicit", effort_in_model=True)
+    branch = await create_agent(spec, load_settings=False)
+    await branch.chat_model.endpoint.call(CHAT_REQUEST)
+    assert sent_payloads[0]["output_config"]["effort"] == "high"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", [True, False, None, 0, 1, "false"])
+@pytest.mark.parametrize("model", [None, f"anthropic/{ANTHROPIC_MODEL}"])
+async def test_reject_invalid_effort_choice_before_settings(monkeypatch, choice, model):
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid choice reached settings or branch creation")
+
+    spec = AgentSpec.compose("implementer", model=model, effort="high")
+    spec.set_origins(effort="profile", effort_in_model=True)
+    monkeypatch.setattr("lionhub.agent.settings.load_settings", unexpected)
+    monkeypatch.setattr("lionhub.agent.settings.apply_hooks_from_settings", unexpected)
+    monkeypatch.setattr("lionhub.agent.factory.Branch", unexpected)
+    if isinstance(choice, bool):
+        with pytest.raises(ValueError, match="chat_model") as error:
+            await create_agent(spec, effort_in_model=choice)
+        assert "effort_in_model" in str(error.value)
+    else:
+        with pytest.raises(TypeError, match="effort_in_model.*bool"):
+            await create_agent(spec, chat_model=object() if model else None, effort_in_model=choice)
+    assert (spec.effort, spec._effort_origin, spec._effort_in_supplied_model) == (
+        "high",
+        "profile",
+        True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_legacy_prepared_constructor_and_copy_remain_quiet(sent_payloads):
+    import warnings
+    from dataclasses import replace
+
+    profile = AgentSpec.compose("implementer").profile
+    model = iModel(provider="openai", model=OPENAI_MODEL, reasoning_effort="low")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        spec = AgentSpec(profile=profile, effort="high", _effort_in_supplied_model=True)
+        copied = replace(spec)
+    for item, options in [(spec, {}), (copied, {"effort_in_model": False}), (copied, {})]:
+        branch = await create_agent(item, chat_model=model, load_settings=False, **options)
+        await branch.chat_model.endpoint.call(CHAT_REQUEST)
+    assert [p["reasoning_effort"] for p in sent_payloads] == ["low", "high", "low"]

@@ -18,6 +18,7 @@ from lionagi._provider_errors import ProviderActivationError, ProviderContractVe
 from lionagi.service.connections import _provider_compat
 from lionagi.service.connections import registry as _registry_mod
 from lionagi.service.connections.endpoint import Endpoint
+from lionagi.service.connections.provider_catalog import _ActivationState
 from lionagi.service.connections.registry import (
     EndpointRegistry,
     ProviderAliasCollisionError,
@@ -534,7 +535,8 @@ def _declared(calls, module, name="Endpoint", error=None):
 def _catalog_of(*providers):
     """A catalog of providers, each given as the declarations of its endpoints, in order."""
     return SimpleNamespace(
-        providers=tuple(SimpleNamespace(endpoints=tuple(group)) for group in providers)
+        _activation=_ActivationState(),
+        providers=tuple(SimpleNamespace(endpoints=tuple(group)) for group in providers),
     )
 
 
@@ -579,6 +581,7 @@ def test_cold_load_records_a_declaration_whose_module_fails_to_import_and_goes_o
     broken.key = "broken"
     # What the failure is translated from: the catalog's source and the provider's key.
     catalog = SimpleNamespace(
+        _activation=_ActivationState(),
         source="a stub source",
         providers=(
             SimpleNamespace(

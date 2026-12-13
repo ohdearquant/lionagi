@@ -22,7 +22,7 @@ __all__ = (
 )
 
 
-@OpenAIConfigs.AUDIO_SPEECH.register
+@OpenAIConfigs.AUDIO_SPEECH._declare
 class OpenaiAudioSpeechEndpoint(Endpoint):
     """TTS endpoint; returns raw audio bytes."""
 
@@ -51,7 +51,7 @@ class OpenaiAudioSpeechEndpoint(Endpoint):
         )
 
 
-@OpenAIConfigs.AUDIO_TRANSCRIPTION.register
+@OpenAIConfigs.AUDIO_TRANSCRIPTION._declare
 class OpenaiAudioTranscriptionEndpoint(Endpoint):
     """STT/Whisper endpoint; pass file bytes via kwargs, encodes as multipart/form-data."""
 

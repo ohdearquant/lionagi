@@ -51,7 +51,7 @@ class FirecrawlScrapeRequest(BaseModel):
     )
 
 
-@FirecrawlConfigs.SCRAPE.register
+@FirecrawlConfigs.SCRAPE._declare
 class FirecrawlScrapeEndpoint(Endpoint):
     def __init__(self, config: EndpointConfig = None, **kwargs):
         if config is None:

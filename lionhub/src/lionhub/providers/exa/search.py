@@ -67,7 +67,7 @@ class ExaSearchRequest(_ExaBase):
 __all__ = ("ExaSearchRequest", "ExaSearchEndpoint")
 
 
-@ExaConfigs.SEARCH.register
+@ExaConfigs.SEARCH._declare
 class ExaSearchEndpoint(Endpoint):
     def __init__(self, config: EndpointConfig = None, **kwargs):
         if config is None:

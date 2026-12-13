@@ -1207,3 +1207,46 @@ class TestPluginProviderBuiltinCollision:
 
         assert type(result).__name__ == "PluginProviderEndpoint"
         assert result.config.provider == "acme-llm"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Lookup before registration re-enters the provider module (issue 5647)",
+)
+@pytest.mark.parametrize("direct", [False, True], ids=["lookup", "direct"])
+def test_lookup_before_first_registration_does_not_reenter_the_same_module(
+    write_plugin, monkeypatch, direct
+):
+    # Share the trace across executions even if the loader replaces sys.modules[__name__].
+    visits = []
+    monkeypatch.setitem(sys.modules, "_early_lookup_trace", SimpleNamespace(visits=visits))
+    source = """\
+from _early_lookup_trace import visits
+from lionagi.service.connections.registry import EndpointRegistry, ProviderNotFoundError
+
+visits.append(__name__)
+if len(visits) == 1:  # Bound a regression to one extra execution.
+    try:
+        EndpointRegistry.match("unknown-during-activation", "chat")
+    except ProviderNotFoundError:
+        missed = True
+    else:
+        raise AssertionError("unexpected provider")
+"""
+    source += PROVIDER_MODULE.format(provider="early-owned")
+    name = "early-lookup"
+    target = "providers/endpoint.py"
+    write_plugin(name, MANIFEST.format(name=name), files={target: source})
+    _trust(name)
+
+    if direct:
+        PluginRegistry.activate_target(name, target)
+    else:
+        match_endpoint("early-owned", "chat")
+    assert visits == [_module_key(name)]
+    module = PluginRegistry.activate_target(name, target)
+    assert module.missed is True
+    assert sys.modules[_module_key(name)] is module
+    assert type(match_endpoint("early-owned", "chat")) is module.PluginProviderEndpoint
+    assert visits == [_module_key(name)]
+    assert sum(r["provider"] == "early-owned" for r in EndpointRegistry.list_providers()) == 1
