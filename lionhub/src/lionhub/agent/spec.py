@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
+from lionagi.ln.types import Unset, UnsetType
 from lionhub.agent.casts.pack import Pack
 from lionhub.agent.casts.profile import Profile
 
@@ -173,12 +174,16 @@ class AgentSpec(HooksMixin):
             self._effort_in_supplied_model = effort_in_model
         self._origin_values = (self.model, self.effort)
 
-    def _needs_model_effort(self, *, supplied_model: bool) -> bool:
+    def _needs_model_effort(
+        self, *, supplied_model: bool, effort_in_model: bool | UnsetType = Unset
+    ) -> bool:
         """A factory-built model already took its effort during construction."""
         if not self.effort:
             return False
         if supplied_model:
-            return not self._effort_in_supplied_model
+            if effort_in_model is Unset:
+                return not self._effort_in_supplied_model
+            return not effort_in_model
         return not self.model
 
     def __setattr__(self, name: str, value: Any) -> None:

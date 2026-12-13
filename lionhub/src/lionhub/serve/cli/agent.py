@@ -3535,6 +3535,7 @@ async def _run_agent(
                     branch = await create_agent(
                         spec,
                         chat_model=chat_model,
+                        effort_in_model=True,
                         log_config=DataLoggerConfig(auto_save_on_exit=False),
                         load_settings=False,
                         resolved_mcp_servers=handed_mcp_servers,
@@ -3551,6 +3552,7 @@ async def _run_agent(
                 launch_shape = functools.partial(
                     _prepare_supplied_agent_model,
                     spec=spec,
+                    effort_in_model=True,
                     sandbox_profile=agent_name or None,
                     resolved_mcp_servers=handed_mcp_servers,
                     resolved_mcp_explicit=mcp_resolution.explicit,
