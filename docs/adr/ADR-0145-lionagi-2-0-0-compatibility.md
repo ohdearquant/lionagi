@@ -60,7 +60,7 @@ Read `MOVED` as `(old, new, deprecated_in, removed_in)` records. The following c
 grouped by `deprecated_in` across all calls to `_moves`. Every `removed_in` is `2.0.0`
 ([`lionagi/_moved.py`:46–245][src-07]). Keep the original first-release labels in the migration data.
 
-| First deprecated | Rows to remove |
+| Declared deprecated_in | Rows to remove |
 |---|---:|
 | 0.37.0 | 12 |
 | 0.38.0 | 63 |
@@ -189,7 +189,7 @@ retain the repository and lifecycle boundaries in ADR-0123:417–432.
 | Scope, ADR-0123:189–191 | Allow a Branch-scoped in-memory `RunRepository` for chat without a durability claim. An ordinary low-level turn does not itself start a Run. |
 | D1, ADR-0123:223–234,250–253 | Create exactly one Run after invocation admission allows the request and before any compilation, provisioning or execution. Use the selected repository even for an ephemeral chat. |
 | D6, ADR-0123:514–540 | Nested model turns, parse repair, tools and delegated work within the admitted chat borrow its identity. Give each operation its own attempt identity. Only an independent admission starts another Run. Preserve the delegation edge for an independently governed child. |
-| D9, ADR-0123:596–617 | A continuation creates a new Run with an immutable `RunLineage(child_run_id, parent_run_id, "resume")` edge. Never reopen the terminal parent. Same-Session reuse cannot supply the child ID. |
+| D9, ADR-0123:596–617 | An explicit continuation of a named parent Run creates a new Run with an immutable `RunLineage(child_run_id, parent_run_id, "resume")` edge. Never reopen the terminal parent. Same-Session reuse cannot supply the child ID. |
 
 ```text
 independent call -> wait for Branch -> check requested store -> admission
@@ -206,10 +206,18 @@ context and never waits on its own outer call. Separate Branches need no common 
 1.5.0 on same-Branch overlap that 2.0.0 serializes it. Recommend awaiting completion or using
 separate Branches for independent concurrent work.
 
+The next independent chat call on a Branch starts a new Run. It rebuilds its context by
+replaying the Branch's recorded conversation. With the in-memory repository, the Branch's
+own conversation is the record replayed. This requires no checkpoint and never reopens a
+parent. The call records no lineage edge because it is an independent admission. Replaying
+conversation history does not execute the previous definition and inputs again under the
+D9 `replay` relation. Only an explicit continuation of a named parent Run records the
+`resume` edge.
+
 Admission refusal creates no Run. A failed repository creation prevents compilation and effects.
-A later compilation failure terminalizes the created Run. A continuation requires a verified
-parent in the selected repository. Missing history fails explicitly. No identity is inferred
-from a Branch, a Session, a path or a timestamp.
+A later compilation failure terminalizes the created Run. An explicit continuation of a named
+parent Run requires a verified parent in the selected repository. Missing history fails
+explicitly. No identity is inferred from a Branch, a Session, a path or a timestamp.
 
 Preserve the public return and message behavior of [`lionagi/session/branch.py`:1017–1080][src-41].
 `chat` appends no public message. `chat_and_record` delegates within the same admission and
