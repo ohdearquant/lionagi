@@ -168,6 +168,9 @@ class _ProviderLoad:
     published: bool = False
 
 
+_AliasSources = dict[str, set[tuple[str | None, str | None]]]
+
+
 class EndpointRegistry:
     _entries: ClassVar[list[_RegistryEntry]] = []
     _loaded: ClassVar[bool] = False
@@ -181,6 +184,8 @@ class EndpointRegistry:
     # alone owns half a dozen entries) while still catching a *different*
     # provider trying to claim a name or alias someone else already owns.
     _alias_owners: ClassVar[dict[str, str]] = {}
+    # Distinct targets can share a provider while declaring different subsets of its aliases.
+    _alias_sources: ClassVar[_AliasSources] = {}
 
     # The bundled-catalog providers whose activation failed in the last full load, in catalog
     # order. Only the full load (``_ensure_loaded``) fills it.
@@ -247,7 +252,7 @@ class EndpointRegistry:
             with cls._lock:
                 owners = pending.owners if pending else cls._alias_owners
                 entries = pending.entries if pending else cls._entries
-                cls._claim_provider_identity(owners, meta)
+                cls._claim_provider_identity(owners, entry, None if pending else cls._alias_sources)
                 entries.append(entry)
             return endpoint_cls
 
@@ -274,10 +279,12 @@ class EndpointRegistry:
                 f"under it"
             )
 
-    @staticmethod
-    def _claim_provider_identity(owners: dict[str, str], meta: EndpointMeta) -> None:
-        """Check every key before claiming any. Multiple endpoints can share one provider."""
-        provider, provider_aliases = meta.provider, meta.provider_aliases
+    @classmethod
+    def _claim_provider_identity(
+        cls, owners: dict[str, str], entry: _RegistryEntry, sources: _AliasSources | None
+    ) -> None:
+        """Check every key before claiming any. Staging never changes the published index."""
+        provider, provider_aliases = entry.meta.provider, entry.meta.provider_aliases
         for key in (provider, *provider_aliases):
             owner = owners.get(key)
             if owner is not None and owner != provider:
@@ -285,8 +292,17 @@ class EndpointRegistry:
                     f"provider alias {key!r} is already registered to provider "
                     f"{owner!r}; cannot also register it for provider {provider!r}"
                 )
-        for key in (provider, *provider_aliases):
-            owners.setdefault(key, provider)
+        cls._index_entry(owners, entry, sources)
+
+    @staticmethod
+    def _index_entry(
+        owners: dict[str, str], entry: _RegistryEntry, sources: _AliasSources | None
+    ) -> None:
+        source = (entry.plugin_name, entry.plugin_target)
+        for key in (entry.meta.provider, *entry.meta.provider_aliases):
+            owners.setdefault(key, entry.meta.provider)
+            if sources is not None:
+                sources.setdefault(key, set()).add(source)
 
     @classmethod
     def _remove_entries(cls, entries: list[_RegistryEntry]) -> None:
@@ -295,16 +311,21 @@ class EndpointRegistry:
         if not entries:
             return
         drop = {id(e) for e in entries}
-        cls._entries[:] = [e for e in cls._entries if id(e) not in drop]
-        cls._alias_owners = cls._owners_for(cls._entries)
+        kept = [e for e in cls._entries if id(e) not in drop]
+        sources: _AliasSources = {}
+        owners = cls._owners_for(kept, sources)
+        cls._entries[:] = kept
+        cls._alias_owners = owners
+        cls._alias_sources = sources
 
-    @staticmethod
-    def _owners_for(entries: list[_RegistryEntry]) -> dict[str, str]:
+    @classmethod
+    def _owners_for(
+        cls, entries: list[_RegistryEntry], sources: _AliasSources | None = None
+    ) -> dict[str, str]:
         """Keep the first owner of each surviving provider name and alias."""
         owners: dict[str, str] = {}
         for entry in entries:
-            for key in (entry.meta.provider, *entry.meta.provider_aliases):
-                owners.setdefault(key, entry.meta.provider)
+            cls._index_entry(owners, entry, sources)
         return owners
 
     @classmethod
@@ -507,8 +528,11 @@ class EndpointRegistry:
                     if publish:
                         meta = getattr(outcome, "_ENDPOINT_META", None)
                         if meta is not None and not any(e.cls is outcome for e in cls._entries):
-                            cls._claim_provider_identity(cls._alias_owners, meta)
-                            cls._entries.append(_RegistryEntry(meta, outcome))
+                            entry = _RegistryEntry(meta, outcome)
+                            cls._claim_provider_identity(
+                                cls._alias_owners, entry, cls._alias_sources
+                            )
+                            cls._entries.append(entry)
                     return outcome
                 except Exception as error:
                     outcome = error
@@ -701,9 +725,7 @@ class EndpointRegistry:
                 # A busy target keeps its claims for collision checks. They cannot
                 # authorize implicit generic routing until revalidation finishes.
                 if not cls._loading or any(
-                    (entry.plugin_name, entry.plugin_target) not in cls._loading
-                    and (name == entry.meta.provider or name in entry.meta.provider_aliases)
-                    for entry in cls._entries
+                    source not in cls._loading for source in cls._alias_sources.get(name, ())
                 ):
                     return True
         catalog, _ = cls._bundled_catalog()
@@ -990,12 +1012,14 @@ class EndpointRegistry:
             # any row, and keep the target's old position on revalidation.
             entries = [e for e in cls._entries if e not in old]
             position = next((i for i, e in enumerate(cls._entries) if e in old), len(entries))
-            owners = cls._owners_for(entries)
+            sources: _AliasSources = {}
+            owners = cls._owners_for(entries, sources)
             for entry in pending.entries:
-                cls._claim_provider_identity(owners, entry.meta)
+                cls._claim_provider_identity(owners, entry, sources)
             entries[position:position] = pending.entries
             cls._entries[:] = entries
             cls._alias_owners = owners
+            cls._alias_sources = sources
 
     @classmethod
     def _consult_plugin_providers(cls) -> bool:

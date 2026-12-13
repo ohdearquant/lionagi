@@ -130,6 +130,7 @@ def snapshot():
     return (
         tuple(EndpointRegistry._entries),
         dict(EndpointRegistry._alias_owners),
+        {key: sources.copy() for key, sources in EndpointRegistry._alias_sources.items()},
         EndpointRegistry._loaded,
     )
 
