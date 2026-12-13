@@ -431,6 +431,11 @@ async def test_a_leg_that_will_auto_resume_leaves_the_notice_to_the_resumed_leg(
     from lionhub.orchestration.runs import allocate_run as real_allocate_run
 
     monkeypatch.setattr(agent_mod, "allocate_run", real_allocate_run)
+    # The first operate call saves the branch and raises the timeout. Slow setup
+    # must not spend the deadline before either turn reaches that stub.
+    start = agent_mod.time.monotonic()
+    clock = SimpleNamespace(time=agent_mod.time.time, monotonic=lambda: start)
+    monkeypatch.setattr(agent_mod, "time", clock)
 
     marker = tmp_path / "notices.txt"
     script = _write_appending_notifier(tmp_path)
