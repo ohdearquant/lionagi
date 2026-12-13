@@ -36,7 +36,7 @@ from lionagi.ln._proc import (
 )
 from lionagi.ln.concurrency import CancelScope, get_cancelled_exc_class
 from lionagi.ln.concurrency.errors import shield_quietly
-from lionagi.settings import load_settings
+from lionagi.settings import merge_settings_layers, settings_layers
 
 from .callbacks import (
     DEFAULT_TERMINAL_CALLBACKS,
@@ -195,8 +195,17 @@ class _ResolutionReporter(Protocol):
 @dataclass(frozen=True)
 class _LegacyResolutionReporter:
     scope: str
+    filter_files: dict[Any, Path] | None = None
 
     def reject(self, reason: str, diagnostic: str, /, *args: Any) -> NotifyConfigResolution:
+        if reason == "filter_has_unknown_keys" and self.filter_files:
+            from lionagi.version import __version__
+
+            fields = tuple(
+                f"notify.on_terminal.filter.{key} in {self.filter_files[key]}" for key in args[0]
+            )
+            diagnostic += " Running lionagi %s."
+            args = (fields, __version__)
         logger.warning("notify.on_terminal (%s) " + diagnostic, self.scope, *args)
         return _rejected(reason)
 
@@ -231,6 +240,21 @@ def _raw_terminal_layer(settings: Any) -> tuple[Any, str | None]:
     if not isinstance(notify, dict):
         return None, "notify_not_mapping"
     return notify.get("on_terminal"), None
+
+
+def _filter_files(layers: list[tuple[Path, Any]]) -> dict[Any, Path]:
+    """Remember field declarations before merging nested mappings in place.
+
+    The last declaration wins even for an empty list or mapping, where
+    there are no value sources to inspect.
+    """
+    files = {}
+    for path, layer in layers:
+        terminal, _ = _raw_terminal_layer(layer)
+        filters = terminal.get("filter") if isinstance(terminal, dict) else None
+        if isinstance(filters, Mapping):
+            files.update(dict.fromkeys(filters, path))
+    return files
 
 
 def _resolve_durable_config(settings: Any, *, scope: str) -> NotifyConfigResolution:
@@ -379,13 +403,7 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
     """
     import copy
 
-    from lionagi.settings import (
-        merge_settings_layers,
-        project_search_dirs,
-        project_search_root,
-        settings_layers,
-        user_settings_path,
-    )
+    from lionagi.settings import project_search_dirs, project_search_root, user_settings_path
 
     notes = [_PER_RUN_NOTE]
     if os.environ.get("LIONAGI_MCP_NOTIFY_COMMAND"):
@@ -426,6 +444,7 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
     # The raw layers as read, for the durable classification: the merge below takes
     # mappings from the layers and merges into them.
     raw_layers = copy.deepcopy([layer for _path, layer in layers])
+    files = _filter_files(layers)
     merged, sources = merge_settings_layers(layers)
     notify = merged.get("notify")
     on_terminal = notify.get("on_terminal") if isinstance(notify, dict) else None
@@ -457,7 +476,7 @@ def explain_notify_settings(project_dir: str | Path | None = None) -> NotifySett
         inside_search_root=inside,
         on_terminal=on_terminal,
         sources=tuple(_flatten_sources(terminal_sources)) if terminal_sources is not None else (),
-        resolution=resolve_notify_config(settings=merged),
+        resolution=_resolve_settings(merged, files),
         durable=classify_notify_provenance(
             raw_layers[0], raw_layers[1] if len(raw_layers) > 1 else {}
         ),
@@ -480,9 +499,12 @@ def resolve_notify_config(
     if override is not None:
         return _resolve_shape(override, reporter=_LegacyResolutionReporter("override"))
 
+    files = None
     if settings is None:
         try:
-            settings = load_settings(project_dir=project_dir)
+            layers = settings_layers(project_dir, include_project=True)
+            files = _filter_files(layers)
+            settings, _ = merge_settings_layers(layers)
         except Exception as exc:  # noqa: BLE001 -- malformed settings must never affect the run
             from lionagi._lionagi_dir_trust import UntrustedLionagiDirError
 
@@ -492,11 +514,14 @@ def resolve_notify_config(
                 raise
             logger.warning("notify.on_terminal settings resolution failed: %s", exc)
             return _rejected("settings_load_failed")
-    notify_cfg = settings.get("notify") if isinstance(settings, dict) else None
-    source = notify_cfg.get("on_terminal") if isinstance(notify_cfg, dict) else None
+    return _resolve_settings(settings, files)
+
+
+def _resolve_settings(settings: Any, files: dict[Any, Path] | None) -> NotifyConfigResolution:
+    source, _ = _raw_terminal_layer(settings)
     if source is None:
-        return _NOT_CONFIGURED  # no notifier configured -- the documented default
-    return _resolve_shape(source, reporter=_LegacyResolutionReporter("settings"))
+        return _NOT_CONFIGURED
+    return _resolve_shape(source, reporter=_LegacyResolutionReporter("settings", files))
 
 
 def _resolve_shape(source: Any, *, reporter: _ResolutionReporter) -> NotifyConfigResolution:

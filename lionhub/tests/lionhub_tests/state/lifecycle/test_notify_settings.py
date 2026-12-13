@@ -472,11 +472,73 @@ def test_mapping_form_malformed_filter_ids_disabled_not_raised(caplog, filter_va
     assert any("filter.ids must be a list of strings" in r.message for r in caplog.records)
 
 
+@pytest.mark.parametrize("project_field", [False, True], ids=["user", "project"])
+def test_unknown_filter_field_names_source_and_running_version_in_one_warning(
+    tmp_path, monkeypatch, caplog, project_field
+):
+    from lionagi.version import __version__
+
+    home = tmp_path / "home" / ".lionagi"
+    project = tmp_path / "project"
+    home.mkdir(parents=True)
+    (project / ".lionagi").mkdir(parents=True)
+    (project / ".git").mkdir()
+    monkeypatch.setenv("HOME", str(home.parent))
+    monkeypatch.setenv("LIONAGI_HOME", str(home))
+    monkeypatch.setenv("LIONAGI_PROJECT_SEARCH_ROOT", str(project))
+    user_file = home / "settings.yaml"
+    project_file = project / ".lionagi" / "settings.yaml"
+    source, sibling = (project_file, user_file) if project_field else (user_file, project_file)
+    prefix = "notify:\n  on_terminal:\n    filter:\n"
+    source.write_text(prefix + "      future_option: private-value\n", encoding="utf-8")
+    sibling.write_text(prefix + "      kinds: [session]\n", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        resolved = resolve_notify_config(project_dir=str(project))
+
+    assert resolved.handler is None
+    assert resolved.reason == "filter_has_unknown_keys"
+    [message] = [r.getMessage() for r in caplog.records if "future_option" in r.getMessage()]
+    assert "notify.on_terminal.filter.future_option" in message
+    assert str(source) in message
+    assert str(sibling) not in message
+    assert __version__ in message
+    assert "private-value" not in caplog.text
+
+
+def test_unknown_filter_files_follow_field_declarations_even_for_empty_values(monkeypatch, caplog):
+    from lionagi.version import __version__
+
+    user = Path("user/settings.yaml")
+    project = Path("project/settings.yaml")
+    layers = [
+        (user, {"notify": {"on_terminal": {"filter": {"first": {}, "shared": "hidden"}}}}),
+        (project, {"notify": {"on_terminal": {"filter": {"last": [], "shared": []}}}}),
+    ]
+    reads = []
+
+    def read_once(project_dir, *, include_project):
+        reads.append((project_dir, include_project))
+        return layers
+
+    monkeypatch.setattr(notify_settings, "settings_layers", read_once)
+    with caplog.at_level(logging.WARNING):
+        resolved = resolve_notify_config(project_dir="project")
+    assert reads == [("project", True)]
+    assert resolved.reason == "filter_has_unknown_keys"
+    [message] = [r.getMessage() for r in caplog.records if "filter.first" in r.getMessage()]
+    for key, path in (("first", user), ("last", project), ("shared", project)):
+        assert f"notify.on_terminal.filter.{key} in {path}" in message
+    assert f"filter.shared in {user}" not in message
+    assert __version__ in message
+    assert "hidden" not in caplog.text
+
+
 def test_malformed_settings_never_raises(caplog, monkeypatch):
-    def _boom(project_dir=None):
+    def _boom(project_dir, *, include_project):
         raise ValueError("malformed yaml")
 
-    monkeypatch.setattr("lionhub.state.lifecycle.notify_settings.load_settings", _boom)
+    monkeypatch.setattr(notify_settings, "settings_layers", _boom)
     with caplog.at_level(logging.WARNING):
         resolved = resolve_notify_config()  # must not raise
     assert resolved.handler is None
@@ -1614,13 +1676,21 @@ def test_build_handler_callable_python_ref_still_resolves():
     assert handler is os.path.join
 
 
+def _use_settings_layer(monkeypatch, settings):
+    monkeypatch.setattr(
+        notify_settings,
+        "settings_layers",
+        lambda project_dir, *, include_project: [(Path("settings.yaml"), settings)],
+    )
+
+
 def test_register_settings_terminal_callback_bad_python_ref_never_raises(monkeypatch):
     # The exact regression this guards: a typo'd notify.on_terminal python
     # adapter must resolve to disabled at the bootstrap call site (CLI
     # startup / Studio lifespan), never raise and abort unrelated commands.
-    monkeypatch.setattr(
-        "lionhub.state.lifecycle.notify_settings.load_settings",
-        lambda project_dir=None: {
+    _use_settings_layer(
+        monkeypatch,
+        {
             "notify": {
                 "on_terminal": {
                     "enabled": True,
@@ -1641,9 +1711,9 @@ def test_register_settings_terminal_callback_non_callable_python_ref_disabled(mo
     # A well-formed, importable ref that just isn't callable (e.g. a data
     # attribute) must be rejected at bootstrap, not registered and left to
     # blow up every terminal-callback delivery downstream.
-    monkeypatch.setattr(
-        "lionhub.state.lifecycle.notify_settings.load_settings",
-        lambda project_dir=None: {
+    _use_settings_layer(
+        monkeypatch,
+        {
             "notify": {
                 "on_terminal": {
                     "enabled": True,
@@ -1666,9 +1736,9 @@ def test_register_settings_terminal_callback_malformed_filter_never_raises(monke
     # of a bare tuple(...) coercion, aborting CLI startup (lionhub/src/lionhub/serve/cli/main.py)
     # and Studio lifespan startup (apps/studio/backend/src/lionagi_studio/app.py) -- both call this
     # function once per process with no guard of their own around it.
-    monkeypatch.setattr(
-        "lionhub.state.lifecycle.notify_settings.load_settings",
-        lambda project_dir=None: {
+    _use_settings_layer(
+        monkeypatch,
+        {
             "notify": {
                 "on_terminal": {
                     "enabled": True,
@@ -1732,21 +1802,16 @@ async def test_exec_handler_argv_fn_and_env_fn_are_applied_per_call(monkeypatch)
 
 
 def test_register_settings_terminal_callback_installs_and_uninstalls(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        "lionhub.state.lifecycle.notify_settings.load_settings",
-        lambda project_dir=None: {
-            "notify": {"on_terminal": {"enabled": True, "adapter": {"kind": "exec", "argv": ["x"]}}}
-        },
+    _use_settings_layer(
+        monkeypatch,
+        {"notify": {"on_terminal": {"enabled": True, "adapter": {"kind": "exec", "argv": ["x"]}}}},
     )
     registry = TerminalCallbackRegistry()
     installed = register_settings_terminal_callback(registry, name="test.settings")
     assert installed is True
     assert "test.settings" in registry
 
-    monkeypatch.setattr(
-        "lionhub.state.lifecycle.notify_settings.load_settings",
-        lambda project_dir=None: {"notify": {"on_terminal": {"enabled": False}}},
-    )
+    _use_settings_layer(monkeypatch, {"notify": {"on_terminal": {"enabled": False}}})
     installed_again = register_settings_terminal_callback(registry, name="test.settings")
     assert installed_again is False
     assert "test.settings" not in registry
