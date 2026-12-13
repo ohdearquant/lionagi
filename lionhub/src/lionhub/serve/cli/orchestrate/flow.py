@@ -1193,6 +1193,8 @@ class _DagState:
     # agent_id → the earlier run's directory for each op a resumed checkpoint
     # completed; the op's checkpoint entry keeps naming it on every later resume.
     prior_artifact_dirs: dict[str, Path] = field(default_factory=dict)
+    # A retry can leave no children to restore. None means no filtering was needed.
+    retry_spawns: list[dict] | None = field(default=None, init=False, repr=False)
 
 
 @dataclass
@@ -3336,6 +3338,7 @@ def _apply_checkpoint_precompletion(
     rerun_node_ids = failed_node_ids | set(failed_spawned_ids)
     if checkpoint_spawned and rerun_node_ids:
         checkpoint_spawned = _drop_spawns_under_rerun_parents(checkpoint_spawned, rerun_node_ids)
+        dag_state.retry_spawns = checkpoint_spawned
     if checkpoint_spawned:
         _reconstruct_spawned_nodes(
             env,
@@ -3672,6 +3675,11 @@ async def _execute_dag(
     _checkpoint_writer: CheckpointWriter | None = None
     if checkpoint_config is not None:
         _ctx_lp = getattr(env, "_live_persist", None)
+        # Keep the incoming count and ordinals reserved for this run. Only the
+        # spawns rebuilt into the graph belong in the next checkpoint.
+        seed = dag_state.retry_spawns
+        if seed is None:
+            seed = checkpoint_spawned_seed or []
         _checkpoint_writer = CheckpointWriter(
             path=env.run.checkpoint_path,
             session_id=(_ctx_lp or {}).get("session_id") or "",
@@ -3683,7 +3691,7 @@ async def _execute_dag(
             # resume-of-a-resume can't silently lose context before the next flush.
             flow_context=dict(checkpoint_flow_context or {}),
             ops=dict(checkpoint_ops_seed or {}),
-            spawned=list(checkpoint_spawned_seed or []),
+            spawned=list(seed),
             **(checkpoint_items_seed or {}),
         )
         with contextlib.suppress(Exception):
