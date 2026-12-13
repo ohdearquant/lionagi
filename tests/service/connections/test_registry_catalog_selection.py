@@ -591,9 +591,8 @@ def test_activation_is_per_provider_even_with_equal_declarations(automatic_sourc
 
 @pytest.mark.parametrize("probe_first", [False, True])
 def test_activation_failure_is_stable_only_in_one_composition(
-    automatic_source_forbidden, monkeypatch, probe_first
+    automatic_source_forbidden, probe_first
 ):
-    monkeypatch.setattr(EndpointRegistry, "_activation_failures", {})
     factory = Mock(side_effect=ImportError("not importable"))
     first = _activation_catalog(factory)
     other = compose_provider_catalog(first.providers, source=first.source)
@@ -618,7 +617,8 @@ def test_activation_failure_is_stable_only_in_one_composition(
     assert type(EndpointRegistry.match("acme", provider_catalog=other)) is _ChatEndpoint
     assert factory.call_count == 2
     assert first == other
-    assert not EndpointRegistry._activation_failures
+    assert not first._activation.automatic_failures
+    assert not other._activation.automatic_failures
 
 
 def test_new_explicit_composition_retries_an_identical_declaration(automatic_source_forbidden):
@@ -635,15 +635,14 @@ def test_new_explicit_composition_retries_an_identical_declaration(automatic_sou
 
 
 def test_explicit_failure_never_populates_the_default_failure_table(
-    automatic_source_forbidden, monkeypatch
+    automatic_source_forbidden,
 ):
-    monkeypatch.setattr(EndpointRegistry, "_activation_failures", {})
     catalog = _activation_catalog(Mock(side_effect=ValueError("bad declaration")))
     assert EndpointRegistry.declared_endpoint_class("acme", provider_catalog=catalog) is None
-    assert not EndpointRegistry._activation_failures
+    assert not catalog._activation.automatic_failures
     with pytest.raises(ValueError, match="bad declaration"):
         EndpointRegistry.match("acme", provider_catalog=catalog)
-    assert not EndpointRegistry._activation_failures
+    assert not catalog._activation.automatic_failures
 
 
 def test_activation_retries_an_interrupt_and_keeps_constructor_errors_local(

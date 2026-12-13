@@ -428,6 +428,8 @@ class _ActivationState:
 
     condition: threading.Condition = field(default_factory=threading.Condition)
     outcomes: dict[int, type | Exception] = field(default_factory=dict)
+    # Only the bundled registry translates factory errors and publishes classes.
+    automatic_failures: dict[int, Exception] = field(default_factory=dict)
     owners: dict[int, int] = field(default_factory=dict)  # declaration id -> factory thread
     waiting: dict[int, int] = field(default_factory=dict)  # thread -> awaited declaration id
 
