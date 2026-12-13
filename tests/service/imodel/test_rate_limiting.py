@@ -335,8 +335,9 @@ async def test_call_larger_than_a_full_token_window_is_not_deferred(monkeypatch)
         assert (processor._available_requests, processor._available_tokens) == (1, 10)
         assert processor.queue.empty(), "no refresh can grant this request"
         assert task.done() and not task.cancelled()
-        # Pin the proposed refusal without importing a type that does not exist yet.
-        assert type(task.exception()).__name__ == "RequestExceedsTokenWindow"
+        from lionagi.service.rate_limited_processor import RequestExceedsTokenWindow
+
+        assert isinstance(task.exception(), RequestExceedsTokenWindow)
         assert call.id not in model.executor.pile
     finally:
         await _close_waiters(model, tasks)
@@ -599,3 +600,105 @@ async def test_refresh_winning_admission_keeps_the_single_charge_and_dispatch(
         returned.set()
         release.set()
         await _close_waiters(model, tasks)
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_queue_uses_the_expected_asyncio_storage_hooks():
+    """Fail explicitly if asyncio stops delegating storage to these private hooks."""
+    from lionagi.service.rate_limited_processor import RateLimitedAPIProcessor
+
+    processor = RateLimitedAPIProcessor(queue_capacity=1, capacity_refresh_time=60)
+    calls = []
+
+    class Probe(type(processor.queue)):
+        def _init(self, maxsize):
+            calls.append(("init", maxsize))
+            super()._init(maxsize)
+
+        def _put(self, item):
+            calls.append(("put", item))
+            super()._put(item)
+
+        def _get(self):
+            item = super()._get()
+            calls.append(("get", item))
+            return item
+
+    queue = Probe()
+    assert isinstance(queue, asyncio.Queue)
+    first, second = object(), object()
+    await queue.put(first)
+    queue.put_nowait(second)
+    assert queue.qsize() == 2 and not queue.full()
+    assert await queue.get() is first
+    assert queue.get_nowait() is second
+    assert calls == [("init", 0), ("put", first), ("put", second), ("get", first), ("get", second)]
+    queue.task_done()
+    queue.task_done()
+    await asyncio.wait_for(queue.join(), timeout=3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("depth", [1, 1024])
+async def test_withdraw_does_not_rotate_or_retain_waiting_calls(monkeypatch, depth):
+    import weakref
+
+    from lionagi.service.rate_limited_processor import RateLimitedAPIProcessor
+
+    class Waiting:
+        status = EventStatus.PENDING
+
+    processor = RateLimitedAPIProcessor(queue_capacity=1, capacity_refresh_time=60)
+    queue = processor.queue
+    live = [Waiting() for _ in range(depth)]
+    cancelled = Waiting()
+    ref = weakref.ref(cancelled)
+    middle = depth // 2
+    for item in live[:middle]:
+        await processor.enqueue(item)
+    await processor.enqueue(cancelled)
+    for item in live[middle:]:
+        assert processor.try_enqueue(item)
+
+    def rotated(*args):
+        pytest.fail("withdrawal dequeued or re-enqueued an event")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(queue, "_put", rotated)
+        scoped.setattr(queue, "_get", rotated)
+        assert await processor._withdraw(cancelled)
+        assert not await processor._withdraw(cancelled)
+    assert cancelled.status == EventStatus.CANCELLED and queue.qsize() == depth
+    del cancelled
+    assert ref() is None
+    for item in live:
+        assert queue.get_nowait() is item
+        queue.task_done()
+    assert queue.empty()
+    await asyncio.wait_for(queue.join(), timeout=3)
+
+
+@pytest.mark.asyncio
+async def test_withdraw_removes_only_queued_occurrences_of_the_same_object():
+    from types import SimpleNamespace
+
+    from lionagi.service.rate_limited_processor import RateLimitedAPIProcessor
+
+    processor = RateLimitedAPIProcessor(queue_capacity=2, capacity_refresh_time=60)
+    queue = processor.queue
+    target = SimpleNamespace(id="same", status=EventStatus.PENDING)
+    other = SimpleNamespace(id="same", status=EventStatus.PENDING)
+    assert target == other and target is not other
+    for item in (target, other, target, target):
+        await processor.enqueue(item)
+    assert await processor.dequeue() is target
+    queue.task_done()
+    # Requeue a deferred occurrence after the oldest ticket has left the queue.
+    await processor.enqueue(target)
+    assert await processor._withdraw(target)
+    assert target.status == EventStatus.CANCELLED
+    assert queue.qsize() == 1 and await processor.dequeue() is other
+    assert not await processor._withdraw(other) and other.status == EventStatus.PENDING
+    assert queue.empty()
+    queue.task_done()
+    await asyncio.wait_for(queue.join(), timeout=3)
