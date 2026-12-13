@@ -18,8 +18,12 @@ from lionhub.serve.cli.orchestrate._orchestration import OrchestrationEnv
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("superseded", [False, True], ids=["control", "child"])
-async def test_retry_then_resume_spawned_parent(tmp_path, monkeypatch, superseded):
+@pytest.mark.parametrize(
+    "superseded,replace_child",
+    [(False, False), (True, False), (True, True)],
+    ids=["control", "child", "replacement"],
+)
+async def test_retry_then_resume_spawned_parent(tmp_path, monkeypatch, superseded, replace_child):
     monkeypatch.chdir(tmp_path)
     parent, sibling, child = uuid4(), uuid4(), uuid4()
 
@@ -64,6 +68,10 @@ async def test_retry_then_resume_spawned_parent(tmp_path, monkeypatch, supersede
 
     async def finish(self):
         invoked.append(self.id)
+        if replace_child and self.id == parent:
+            return flow.SpawnRequest(
+                instruction="replacement", assignee="worker", independent=False
+            )
         await self._branch.msgs.a_add_message(assistant_response="fresh")
         return "fresh"
 
@@ -141,10 +149,17 @@ async def test_retry_then_resume_spawned_parent(tmp_path, monkeypatch, supersede
         saved = by_id(cp)
         assert cp["version"] == 2 and "node_id" not in cp["plan"][0]
         assert saved["spawn-1"]["status"] == "completed"
-        assert saved["spawn-1"]["response"] == "fresh"
         assert saved["spawn-3"]["response"] == "old-3"
         assert graphs[-1][sibling] == EventStatus.COMPLETED
-        assert invoked == [parent]
+        if replace_child:
+            replacement = saved["spawn-10"]
+            assert replacement["parent_id"] == str(parent)
+            assert replacement["status"] == "completed" and replacement["response"] == "fresh"
+            assert len(invoked) == 2 and invoked[0] == parent and invoked[1] != child
+            assert replacement["node_id"] == str(invoked[1])
+        else:
+            assert saved["spawn-1"]["response"] == "fresh"
+            assert invoked == [parent]
         if attempt == 1:
             assert graphs[-1][parent] == EventStatus.PENDING
             assert child not in graphs[-1]
@@ -154,7 +169,13 @@ async def test_retry_then_resume_spawned_parent(tmp_path, monkeypatch, supersede
         else:
             assert graphs[-1][parent] == EventStatus.COMPLETED
     assert child not in graphs[1], "second resume restored a child superseded during retry"
-    for snapshot in [*first_writes, first_result, saved]:
-        assert set(snapshot) == {"spawn-1", "spawn-3"}
-    assert capacities[1] == 3
-    assert starts[1] == 4
+    expected = {"spawn-1", "spawn-3"}
+    assert set(first_writes[0]) == expected
+    if replace_child:
+        expected.add("spawn-10")
+    for snapshot in [first_result, first_writes[1], saved]:
+        assert set(snapshot) == expected
+    # The retry reserves all incoming rows, including spawn-9. The next
+    # resume counts the retained rows and any replacement, with no spawn-9.
+    assert capacities[1] == (2 if replace_child else 3)
+    assert starts[1] == (11 if replace_child else 4)
