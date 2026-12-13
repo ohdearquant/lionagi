@@ -939,7 +939,7 @@ server name that is unknown or absent must be
 refused. A required control that an adapter cannot enforce remains subject to D8's refusal before
 spawn.
 
-## Accepted amendment — D6 per-leg MCP attribution and preflight
+## Accepted amendment to D6 for per-leg MCP attribution and preflight
 
 **Status: Accepted.** This amendment applies D6 and D8 to the optional strict preflight requested
 in [#2956](https://github.com/ohdearquant/lionagi/issues/2956). Existing launches continue to use
