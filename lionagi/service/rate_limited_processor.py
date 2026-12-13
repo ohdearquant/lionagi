@@ -3,11 +3,14 @@
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from typing_extensions import Self, override
 
 from lionagi.ln.concurrency import Lock, get_cancelled_exc_class, sleep
+from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.types import Executor, Processor
 
 from .connections.api_calling import APICalling
@@ -15,7 +18,17 @@ from .connections.api_calling import APICalling
 __all__ = (
     "RateLimitedAPIProcessor",
     "RateLimitedAPIExecutor",
+    "AdmissionError",
+    "RequestExceedsTokenWindow",
 )
+
+
+class AdmissionError(RuntimeError):
+    """A request was refused before dispatch."""
+
+
+class RequestExceedsTokenWindow(AdmissionError):  # noqa: N818
+    """The request needs more tokens than a full window provides."""
 
 
 class RateLimitedAPIProcessor(Processor):
@@ -42,6 +55,7 @@ class RateLimitedAPIProcessor(Processor):
         self._available_tokens = self.limit_tokens
         self._rate_limit_replenisher_task: asyncio.Task | None = None
         self._lock = Lock()
+        self._deciding: asyncio.Task | None = None
 
     async def start_replenishing(self):
         """Start replenishing rate limit capacities at regular intervals. See
@@ -106,6 +120,38 @@ class RateLimitedAPIProcessor(Processor):
         return self
 
     @override
+    @asynccontextmanager
+    async def _admission_scope(self) -> AsyncIterator[None]:
+        # process() calls the same public permission check as standalone callers.
+        # Only the task already deciding this event can reuse its lock.
+        task = asyncio.current_task()
+        if self._deciding is task:
+            yield
+            return
+        async with self._lock:
+            self._deciding = task
+            try:
+                yield
+            finally:
+                self._deciding = None
+
+    async def _withdraw(self, call: APICalling) -> bool:
+        """Remove only a still-queued call. An admitted call belongs to dispatch."""
+        async with self._lock:
+            removed = False
+            # A single rotation preserves FIFO order without accessing queue internals.
+            for _ in range(self.queue.qsize()):
+                event = self.queue.get_nowait()
+                if event is call:
+                    removed = True
+                else:
+                    self.queue.put_nowait(event)
+                self.queue.task_done()
+            if removed and call.status == EventStatus.PENDING:
+                call.status = EventStatus.CANCELLED
+            return removed
+
+    @override
     async def request_permission(self, required_tokens: int | None = None, **kwargs: Any) -> bool:
         # No request or token limit is configured, so every event may run. Queue
         # occupancy is not a limit: process() bounds each pass by
@@ -114,7 +160,7 @@ class RateLimitedAPIProcessor(Processor):
         if self._available_requests is None and self._available_tokens is None:
             return True
 
-        async with self._lock:
+        async with self._admission_scope():
             # Check both limits before decrementing either to avoid
             # leaking request budget when token check fails.
             if self._available_requests is not None:
