@@ -554,7 +554,7 @@ li o flow [model] prompt [flags]
 | `--team-max-rounds N` | `2` | Extra reactive wake-up rounds for unread teammate messages after active workers finish |
 | `--workers M1,M2,...` | none | Mixed worker model pool; preserves each role's profile and overrides model routing |
 | `--pack PATH` | none | Per-role routing pack used when `--workers` is absent |
-| `--max-ops N` | `0` | Shared cap for planned and reactive ops (`0` = no shared ceiling; reactive spawns are capped at 20); `--max-agents` is deprecated |
+| `--max-ops N` | `0` | Limit on planned and spawned operations in the run's graph. Children replaced by a retried parent stop counting on the next resume. `0` sets no shared cap and limits reactive spawns to 20. `--max-agents` is deprecated. |
 | `--reactive MODE` | `all` | Roles allowed to emit `SpawnRequest`: `all`, `off`, or a comma-separated role list |
 | `--resume ID` | none | Restart a checkpointed flow without re-planning; does not read other planning flags |
 | `--allow-degraded-context` | false | Permit resumed inherited-context operations to run with empty predecessor history |
