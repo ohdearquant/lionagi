@@ -314,7 +314,8 @@ exclude = [
     "*.pyc",
     "__pycache__",
     "temp_logs/*",
-    "logs/*"
+    "logs/*",
+    "apps/studio/frontend/*"
 ]
 
 [tool.pyright]
