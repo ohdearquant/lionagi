@@ -567,13 +567,14 @@ clear stale served-model metadata and re-raise the original cancellation.
 Finish this cleanup before handing control back to the caller. Leave the order
 and eligibility of other waiters intact. They may share the same executor.
 
-A refresh may have taken the event off the queue to check permission. The
-permission check and withdrawal must agree on which happened first. A
-withdrawal that wins prevents a late requeue, quota charge or dispatch,
-including when the check was already waiting for the limiter lock. A stale
-entry must never consume a later window. When admission wins first, the
-existing in-flight cancellation behavior applies. Preserve an already terminal
-result. Do not refund a provider attempt.
+Admission and withdrawal take the same limiter lock. The first to change the
+waiting event under that lock wins. Admission takes effect when it dequeues
+the event and charges the available quotas in one step, committing the event
+to a single dispatch. A check that cannot admit the event leaves it waiting.
+If withdrawal wins, it removes the event under the lock. A refresh cannot
+requeue, charge or dispatch it. If admission wins, withdrawal cannot undo the
+charge or schedule another dispatch. Existing in-flight cancellation rules
+apply. Preserve an already terminal result and never refund a provider attempt.
 
 **Checks.** Use a synthetic endpoint and synchronization points. Exercise a
 call that fits exactly, a temporary shortfall and a request one token over a
