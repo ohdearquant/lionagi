@@ -602,7 +602,7 @@ base and declared fields remain outside its scope.
 | Operation | Target owner | Migration required |
 | --- | --- | --- |
 | `PydanticSpecAdapter.create_field(spec)` | The Pydantic adapter converts the selected `Spec` directly to `FieldInfo` | Remove the call through `FieldModel` |
-| `PydanticSpecAdapter.create_model(op, name)` | The same adapter combines selected fields and their validators in a target-owned builder | Move the low-level constructor out of `models._build_model` and keep a legacy wrapper |
+| `PydanticSpecAdapter.create_model(op, model_name)` | The same adapter combines selected fields and their validators in a target-owned builder | Move the low-level constructor out of `models._build_model` and keep a legacy wrapper |
 
 Importing the adapter alone already works without the legacy layer. Each invocation
 today still loads that layer. Moving the imports inside the methods delays this
