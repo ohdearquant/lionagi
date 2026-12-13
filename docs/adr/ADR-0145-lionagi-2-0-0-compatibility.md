@@ -98,16 +98,20 @@ through 2.0.0 sets no later removal date.
 
 | Affected use | 2.0.0 disposition and migration | Evidence |
 |---|---|---|
+| Nine lazy names on `lionagi` in `_LAZY_MAP` | Remove the root exports `LNDLOutput`, `LNDLError`, `MissingLvarError`, `MissingFieldError`, `TypeMismatchError`, `InvalidConstructorError`, `get_lndl_system_prompt`, `extract_lndl_blocks` and `normalize_lndl_text`. Import each from `lionhub.lndl`. Record each symbol mapping in D2. Capture a D3 warning for each root import in a fresh process, including after loading the destination first. The `lionagi.lndl` module row already counts toward 99. | [`lionagi/__init__.py`:85–94][src-48], [L107–119][src-49], [L146–180][src-50], [`lionagi/_moved.py`:69][src-51], [`lionhub/src/lionhub/lndl/__init__.py`:51–100][src-52] |
+| Five `lionagi._auto` catalog forwards in `_DEPRECATED_ALIASES` | Remove the forwards for `build_cli_parser`, `command_exists`, `iter_cli_seeds`, `load_cli_command` and `seed_for`. Import each from `lionhub.serve.cli.catalog`. Expand all five as exact D2 symbol mappings before the broader module move to `lionhub.serve.cli.registration`. For each old attribute, capture the warning naming the symbol, its catalog target and 2.0.0. | [`lionagi/_moved.py`:229][src-53], [`lionhub/src/lionhub/serve/cli/registration.py`:168–198][src-54], [`lionhub/src/lionhub/serve/cli/catalog.py`:22–28][src-55] |
 | `Step.request_operative` with `parse_kwargs`, `exclude_fields`, `field_descriptions`, `config_dict`, `doc`, `new_model_name`, `parameter_fields` or `request_params` | Remove these eight ignored arguments. Omit them. Correct the stale `v0.29.0` warning in 1.x. Retain `operative_name` and `field_models`. | [`lionagi/operations/operate/step.py`:18–86][src-18] |
 | `log_tool_use` | Remove. Await `log_tool_call` with the same tool name, action and arguments. | [`lionagi/hooks/builtins.py`:82–112][src-19] |
 | `lionagi.ln.to_uuid` | Keep through 2.0.0. Raw IDs and objects exposing `id` need different migration advice, respectively `lionagi.protocols.ids.to_uuid` and `lionagi.protocols.ids.canonical_id`. Do not mechanically rename calls. | [`lionagi/ln/_utils.py`:430–450][src-20], [`lionagi/protocols/ids.py`:19–33][src-21] |
 | Unknown provider inferred to be OpenAI-compatible from `base_url` | Remove implicit selection. Request `openai_compatible=True` explicitly. A missing or broken declared provider must still fail. | [`lionagi/service/connections/registry.py`:662–699][src-22], ADR-0140:112 |
-| `CLIEndpoint` via `lionagi.service.connections.cli_endpoint` or `lionagi.service.connections` | Remove both names. Import `AgenticEndpoint` from `lionagi.service.connections`. Verify both import forms. | [`lionagi/service/connections/cli_endpoint.py`:7–18][src-23], [`lionagi/service/connections/__init__.py`:43–58][src-24] |
+| `CLIEndpoint` via `lionagi.service.connections.cli_endpoint` or `lionagi.service.connections` | Keep both names through 2.0.0. Import `AgenticEndpoint` from `lionagi.service.connections` to migrate. Verify both old import forms. The warnings name no date. Apply D3 in 1.5.0 or a later 1.x release with a later minor release as the removal target. | [`lionagi/service/connections/cli_endpoint.py`:7–18][src-23], [`lionagi/service/connections/__init__.py`:43–58][src-24] |
 | Free `lionagi.protocols.messages.create_message` | Remove. Call `MessageManager.create_message`. | [`lionagi/protocols/messages/manager.py`:302–320][src-25], [L594–627][src-26] |
 | `adapt_legacy_hook` | Remove. Use `adapt_tool_hook(control, hook)`. | [`lionagi/protocols/action/gate.py`:112–123][src-27] |
+| `SessionObserver.bind_db_persistence` without `db` or with `db=None` | Require an open store in 2.0.0. Reject both forms before changing a binding. Pass `db=store` with an open `lionhub.state.db.StateDB`. Through 1.x each form binds no sink and logs one WARNING. Capture both cases and add the 2.0.0 deadline to the released warning. | [`lionagi/session/observer.py`:517–536][src-56], [L545–561][src-57], ADR-0136:480–488 |
 | Filtering emitted events through a Session gate | Keep through 2.0.0. The event stays in the flow even when dispatch is suppressed. Require equivalent observation and failure behavior before a later change to route predicates or subscribers. | [`lionagi/session/observer.py`:405–430][src-28] |
 | `Session.remove_branch(delete=...)` and `exclude_clone` or `exclude_load` on `Session.to_df` and `Session.concat_messages` | Remove those five inert argument uses. Omit the arguments. | [`lionagi/session/session.py`:246–253][src-29], [L327–350][src-30], [L462–470][src-31] |
-| `Branch` constructor arguments `system_template` and `system_template_context` | Remove both inert inputs. Omit them. Render any intended content before the call. | [`lionagi/session/branch.py`:160–180][src-32], [L191–213][src-33] |
+| Existing `lionagi` extras `sqlite`, `postgres`, `mcp`, `studio` and `all` | Keep all five spellings. Each installs compatible `lionhub`. `sqlite` provides the hub store, SQLAlchemy asyncio and aiosqlite. `postgres` adds `pydapter[postgres]` and asyncpg for PostgreSQL. `mcp` includes the client and hub server dependencies FastMCP, MCP and Starlette. `studio` provides the daemon dependencies FastAPI, Uvicorn, Starlette and croniter. `all` combines these four with `ollama`, `rich`, `graph`, `xml` and `ag2`. Neither `studio` nor `all` includes the application. In both 1.x environments exercise the bundled Studio launch and capture the D3 warning naming the separate application installation and 2.0.0. | [`pyproject.toml`:30–40][src-58], [L100–112][src-59], [L122–134][src-60], [L148–165][src-61], ADR-0136:480–503, ADR-0138:63,75–79 |
+| `Branch` constructor arguments `system_template` and `system_template_context` | Keep both inert inputs through 2.0.0. Omit them and render any intended content before the call. The warnings name no date. Apply D3 in 1.5.0 or a later 1.x release with a later minor release as the removal target. | [`lionagi/session/branch.py`:160–180][src-32], [L191–213][src-33] |
 
 Reject removed arguments by name and reject obsolete positional forms. Never shift an existing
 argument into a different slot or swallow a removed name through `**kwargs`. Retain the
@@ -294,6 +298,7 @@ the full ADR-0139 D6 matrix, including these cases.
 | New 2.0 core, or plain core upgrade from bundled 1.x | Core alone. No hub, Studio or `li` stub. Old bundled files and launcher gone. |
 | Fresh hub, hub after completed core upgrade, or compatible core then hub | One hub-owned launcher and working CLI. |
 | Fresh `lionagi[cli]`, upgrade from bundled 1.x with that extra, or extra with compatible hub present | Same installed ownership as a hub install. No second launcher. Preserve an already compatible hub. |
+| Fresh install and upgrade from bundled 1.x for each of `lionagi[sqlite]`, `lionagi[postgres]`, `lionagi[mcp]`, `lionagi[studio]` and `lionagi[all]` | Verify the D1 dependencies and each capability, one hub-owned launcher and no Studio application. For `studio` and `all` check that a missing application produces the installation diagnostic before startup. |
 | Upgrade both split packages or repair the supported pair | One compatible pair, one script owner. |
 | Remove hub and keep core | Hub files and launcher gone. Core-only chat works. |
 | Remove core and keep hub, then restore core | Dependency check detects the missing core. Restoring it repairs CLI use without acquiring its launcher. |
@@ -405,3 +410,17 @@ and publish the complete candidate only after the split and Studio exclusion pas
 [src-45]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/_moved.py#L403-L505
 [src-46]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/__init__.py#L8-L13
 [src-47]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/protocols/generic/element.py#L14
+[src-48]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/__init__.py#L85-L94
+[src-49]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/__init__.py#L107-L119
+[src-50]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/__init__.py#L146-L180
+[src-51]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/_moved.py#L69
+[src-52]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionhub/src/lionhub/lndl/__init__.py#L51-L100
+[src-53]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/_moved.py#L229
+[src-54]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionhub/src/lionhub/serve/cli/registration.py#L168-L198
+[src-55]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionhub/src/lionhub/serve/cli/catalog.py#L22-L28
+[src-56]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/session/observer.py#L517-L536
+[src-57]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/lionagi/session/observer.py#L545-L561
+[src-58]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/pyproject.toml#L30-L40
+[src-59]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/pyproject.toml#L100-L112
+[src-60]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/pyproject.toml#L122-L134
+[src-61]: https://github.com/ohdearquant/lionagi/blob/a11bb2b264ec547d097e014cdd9271a74dcbbd5e/pyproject.toml#L148-L165
