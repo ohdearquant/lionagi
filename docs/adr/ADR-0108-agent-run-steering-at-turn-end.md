@@ -29,12 +29,18 @@ row, so its name or row alone cannot prove which launch is receiving. For a chan
 launch, explicitly bind new deliveries to that launch. Never redirect an unresolved
 handoff to a new launch.
 
-A team inbox supplies ordinary messages addressed to the member or broadcast to
-the team. Keep lifecycle signals out of the feed. Read a snapshot in append
-order under the existing lock and release it before handing anything off. Keep
-the message ID. The coordinator's consuming read drops IDs and marks mail read
-before handing it to a round. Neither that operation nor a human's read mark
-can stand in for delivery. Preserve both existing behaviors.
+A team inbox supplies ordinary messages addressed to the member or
+broadcast to the team. Keep lifecycle signals out of the feed. Read a
+snapshot in append order under the existing lock and release it before
+handing anything off. Keep the message ID. The coordinator's consuming
+read drops IDs and marks mail read before handing it to a round. Neither
+that operation nor a human's read mark can stand in for delivery.
+Preserve both existing behaviors. Delivery acts with the operator's
+authority, so admit a message only when its authenticated author may
+steer the recipient under the existing control admission rules; record
+the author on the receipt, and refuse a message whose author cannot be
+established. A refused message is recorded with its reason and does not
+block the messages ordered after it.
 
 Every reader must supply stable, non-reused IDs and replay in source order
 from a durable position. Require a finite replay window in records and a
@@ -130,7 +136,10 @@ claim result, a stale heartbeat and simultaneous note edits. Show failure and
 recovery through the CLI. Verify that ordinary steering and team rounds still
 work with no watcher configured.
 Verify that shell syntax and argument-like tokens in a message arrive as
-text without changing the command, its arguments or its environment.
+text without changing the command, its arguments or its environment. A
+member who may post to the team inbox but may not steer the recipient
+posts a message: no wake prompt is delivered, a refusal row exists, and
+the next admitted message is delivered in order.
 
 ## Amendment 3 (2026-12-03): a completion marker continues a run at the turn-end boundary
 
