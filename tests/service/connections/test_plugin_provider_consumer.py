@@ -835,6 +835,325 @@ class TestPluginProviderRevalidationCaching:
         assert type(second).__name__ == "Endpoint"
 
 
+@pytest.mark.parametrize("direct", [False, True], ids=["lookup", "direct"])
+@pytest.mark.parametrize("operation", ["listing", "same", "unrelated", "consult"])
+def test_provider_import_can_join_registry_worker(write_plugin, monkeypatch, direct, operation):
+    name = "joining-plugin"
+    other = "other-plugin"
+    target = "providers/endpoint.py"
+    started = threading.Event()
+    visits = []
+    finished = []
+    errors = []
+    results = []
+
+    def work():
+        started.set()
+        try:
+            if operation == "listing":
+                results.append(EndpointRegistry.list_providers())
+            elif operation == "consult":
+                results.append(EndpointRegistry._consult_plugin_providers())
+            else:
+                requested = name if operation == "same" else other
+                results.append(PluginRegistry.activate_target(requested, target))
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=work, daemon=True)
+
+    def join_worker(module_name):
+        visits.append(module_name)
+        if len(visits) != 1:
+            return  # Bound a broken loader to a single extra execution.
+        if operation == "listing":
+            # The fixture warmed the catalog. Exercise the first listing's publication lock.
+            monkeypatch.setattr(EndpointRegistry, "_loaded", False)
+            monkeypatch.setattr(EndpointRegistry, "_failed", EndpointRegistry._failed)
+        worker.start()
+        assert started.wait(timeout=5)
+        worker.join(timeout=2)
+        finished.append(not worker.is_alive())
+
+    monkeypatch.setitem(sys.modules, "_joined_trace", SimpleNamespace(join_worker=join_worker))
+    source = PROVIDER_MODULE.format(provider="joining-owned")
+    source += "from _joined_trace import join_worker\njoin_worker(__name__)\n"
+    write_plugin(name, MANIFEST.format(name=name), files={target: source})
+    _trust(name)
+    if operation == "unrelated":
+        _write_provider_plugin(write_plugin, other, provider="other-owned")
+        assert PluginRegistry.active_provider_targets() == [(name, target), (other, target)]
+
+    try:
+        if direct:
+            PluginRegistry.activate_target(name, target)
+        else:
+            match_endpoint("joining-owned", "chat")
+    finally:
+        if worker.ident is not None:
+            worker.join(timeout=5)
+            assert not worker.is_alive()
+
+    assert finished == [True], "the worker was still blocked when the module had to return"
+    assert visits == [_module_key(name)]
+    if operation == "same":
+        # A completed module cannot be returned to a worker joined by its own import.
+        assert not results
+        (error,) = errors
+        assert isinstance(error, PluginActivationError)
+        assert (error.plugin_name, error.target) == (name, target)
+    else:
+        assert not errors
+        (result,) = results
+        if operation == "listing":
+            assert not any(row["provider"] == "joining-owned" for row in result)
+        elif operation == "consult":
+            assert result is False
+        else:
+            assert result is PluginRegistry.activate_target(other, target)
+            assert type(match_endpoint("other-owned", "chat")) is result.PluginProviderEndpoint
+
+    module = PluginRegistry.activate_target(name, target)
+    assert module is sys.modules[_module_key(name)]
+    assert type(match_endpoint("joining-owned", "chat")) is module.PluginProviderEndpoint
+    assert sum(row["provider"] == "joining-owned" for row in EndpointRegistry.list_providers()) == 1
+    assert visits == [_module_key(name)]
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "failure"])
+def test_direct_contender_observes_the_holders_outcome(write_plugin, monkeypatch, fail):
+    from lionagi.plugins import registry
+
+    name = "contended"
+    target = "providers/endpoint.py"
+    entered = threading.Event()
+    release = threading.Event()
+    verified = threading.Event()
+    done = threading.Event()
+    outcomes = {}
+    visits = []
+
+    def pause():
+        visits.append(threading.get_ident())
+        entered.set()
+        if not release.wait(timeout=8):
+            raise TimeoutError("test never released the provider")
+        if fail:
+            raise RuntimeError("holder rejected")
+
+    def activate(key):
+        try:
+            outcomes[key] = PluginRegistry.activate_target(name, target)
+        except BaseException as exc:
+            outcomes[key] = exc
+        finally:
+            if key == "contender":
+                done.set()
+
+    holder = threading.Thread(target=activate, args=("holder",), daemon=True)
+    contender = threading.Thread(target=activate, args=("contender",), daemon=True)
+    read = registry._read_and_verify_target_bytes
+
+    def track_read(**kwargs):
+        value = read(**kwargs)
+        if threading.current_thread() is contender:
+            verified.set()
+        return value
+
+    monkeypatch.setattr(registry, "_read_and_verify_target_bytes", track_read)
+    monkeypatch.setitem(sys.modules, "_contended_trace", SimpleNamespace(pause=pause))
+    source = PROVIDER_MODULE.format(provider="contended-owner")
+    source += "from _contended_trace import pause\npause()\n"
+    write_plugin(name, MANIFEST.format(name=name), files={target: source})
+    _trust(name)
+    holder.start()
+    try:
+        assert entered.wait(timeout=5)
+        contender.start()
+        assert verified.wait(timeout=5)
+        assert not done.wait(timeout=0.1), "contender did not wait for publication"
+    finally:
+        release.set()
+        holder.join(timeout=5)
+        if contender.ident is not None:
+            contender.join(timeout=5)
+    assert not holder.is_alive() and not contender.is_alive()
+    assert visits == [holder.ident]
+    assert set(outcomes) == {"holder", "contender"}
+    if fail:
+        for error in outcomes.values():
+            assert isinstance(error, PluginActivationError)
+            assert (error.plugin_name, error.target) == (name, target)
+        assert _module_key(name) not in sys.modules
+        assert "contended-owner" not in EndpointRegistry._alias_owners
+    else:
+        module = outcomes["holder"]
+        assert module is outcomes["contender"] is sys.modules[_module_key(name)]
+        assert type(match_endpoint("contended-owner", "chat")) is module.PluginProviderEndpoint
+        assert (
+            sum(r["provider"] == "contended-owner" for r in EndpointRegistry.list_providers()) == 1
+        )
+
+
+def test_interrupted_provider_can_be_activated_again(write_plugin, monkeypatch):
+    class Interrupt(BaseException):
+        pass
+
+    visits = []
+
+    def attempt():
+        visits.append(True)
+        if len(visits) == 1:
+            raise Interrupt
+
+    name = "interrupted-provider"
+    target = "providers/endpoint.py"
+    monkeypatch.setitem(sys.modules, "_interrupted_trace", SimpleNamespace(attempt=attempt))
+    source = PROVIDER_MODULE.format(provider="interrupted-owner")
+    source += "from _interrupted_trace import attempt\nattempt()\n"
+    write_plugin(name, MANIFEST.format(name=name), files={target: source})
+    _trust(name)
+    with pytest.raises(Interrupt):
+        PluginRegistry.activate_target(name, target)
+    assert _module_key(name) not in sys.modules
+    assert "interrupted-owner" not in EndpointRegistry._alias_owners
+    module = PluginRegistry.activate_target(name, target)
+    assert type(match_endpoint("interrupted-owner", "chat")) is module.PluginProviderEndpoint
+    assert len(visits) == 2
+
+
+def test_late_alias_conflict_discards_the_whole_activating_module(write_plugin, monkeypatch):
+    target = "providers/endpoint.py"
+    first, second = "late-publisher", "early-publisher"
+    entered = threading.Event()
+    release = threading.Event()
+    outcomes = {}
+
+    def pause():
+        entered.set()
+        if not release.wait(timeout=8):
+            raise TimeoutError("test never released the first module")
+
+    monkeypatch.setitem(sys.modules, "_publish_trace", SimpleNamespace(pause=pause))
+    for name in (first, second):
+        source = PROVIDER_MODULE.format(provider=f"{name}-prefix")
+        source += f"""
+@register_endpoint(provider="{name}", endpoint="chat", provider_aliases=["shared-claim"])
+class Claim(Endpoint):
+    pass
+"""
+        if name == first:
+            source += "from _publish_trace import pause\npause()\n"
+        write_plugin(name, MANIFEST.format(name=name), files={target: source})
+        _trust(name)
+
+    def activate(name):
+        try:
+            outcomes[name] = PluginRegistry.activate_target(name, target)
+        except BaseException as exc:
+            outcomes[name] = exc
+
+    loser = threading.Thread(target=activate, args=(first,), daemon=True)
+    winner = threading.Thread(target=activate, args=(second,), daemon=True)
+    loser.start()
+    try:
+        assert entered.wait(timeout=5)
+        winner.start()
+        winner.join(timeout=3)
+        assert not winner.is_alive(), "unrelated module waited for the first to publish"
+        assert outcomes[second] is sys.modules[_module_key(second)]
+        assert EndpointRegistry.canonical_provider("shared-claim") == second
+        assert f"{first}-prefix" not in EndpointRegistry._alias_owners
+    finally:
+        release.set()
+        loser.join(timeout=5)
+        if winner.ident is not None:
+            winner.join(timeout=5)
+    assert not loser.is_alive() and not winner.is_alive()
+    error = outcomes[first]
+    assert isinstance(error, PluginActivationError)
+    assert (error.plugin_name, error.target) == (first, target)
+    assert "shared-claim" in str(error)
+    assert _module_key(first) not in sys.modules
+    assert EndpointRegistry.canonical_provider("shared-claim") == second
+    assert type(match_endpoint("shared-claim", "chat")) is outcomes[second].Claim
+    assert [
+        (e.plugin_name, e.meta.provider)
+        for e in EndpointRegistry._entries
+        if e.plugin_name in (first, second)
+    ] == [(second, f"{second}-prefix"), (second, second)]
+    assert first not in EndpointRegistry._alias_owners
+    assert f"{first}-prefix" not in EndpointRegistry._alias_owners
+
+
+def test_busy_revalidation_defers_without_using_or_evicting_the_previous_rows(
+    write_plugin, monkeypatch
+):
+    name = "busy-reload"
+    target = "providers/endpoint.py"
+    results = []
+    errors = []
+    visits = []
+    joined = []
+
+    def owned():
+        return tuple(e for e in EndpointRegistry._entries if e.plugin_name == name)
+
+    def lookup():
+        try:
+            for provider in ("busy-owner", "busy-alias"):
+                with pytest.raises(ProviderNotFoundError):
+                    match_endpoint(provider, "chat")
+                generic = match_endpoint(provider, "chat", openai_compatible=True)
+                assert type(generic).__name__ == "Endpoint"
+                assert generic.config.provider == provider
+                assert owned() == previous
+            results.append(owned())
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=lookup, daemon=True)
+
+    def on_import():
+        visits.append(True)
+        if len(visits) == 2:
+            worker.start()
+            worker.join(timeout=2)
+            joined.append(not worker.is_alive())
+
+    monkeypatch.setitem(sys.modules, "_reload_trace", SimpleNamespace(on_import=on_import))
+    source = PROVIDER_MODULE.format(provider="busy-owner")
+    source += """
+@register_endpoint(provider="busy-sibling", endpoint="chat", provider_aliases=["busy-alias"])
+class Sibling(Endpoint):
+    pass
+
+from _reload_trace import on_import
+on_import()
+"""
+    write_plugin(name, MANIFEST.format(name=name), files={target: source})
+    _trust(name)
+    old = match_endpoint("busy-owner", "chat")
+    previous = owned()
+    assert len(previous) == 2
+    PluginRegistry.reset()
+    try:
+        replacement = match_endpoint("busy-owner", "chat")
+    finally:
+        if worker.ident is not None:
+            worker.join(timeout=5)
+            assert not worker.is_alive()
+    assert joined == [True]
+    assert errors == []
+    assert results == [previous]
+    assert len(visits) == 2
+    current = PluginRegistry.activate_target(name, target)
+    assert type(replacement) is current.PluginProviderEndpoint
+    assert type(replacement) is not type(old)
+    assert type(match_endpoint("busy-alias", "chat")) is current.Sibling
+    assert len(owned()) == 2
+
+
 class TestPluginProviderConsultConcurrency:
     def test_activation_can_issue_nested_unmatched_lookup(self, monkeypatch):
         nested_results = []
@@ -880,11 +1199,11 @@ class TestPluginProviderConsultConcurrency:
         )
         assert errors == []
         assert thread_results == [True]
-        assert activation_calls == 2
+        assert activation_calls == 1
         assert len(nested_results) == 1
         assert nested_results[0].config.provider == "nested-missing"
 
-    def test_activation_and_collision_filtering_are_serialized(self, monkeypatch):
+    def test_consultations_can_overlap_before_publication(self, monkeypatch):
         first_inside_activation = threading.Event()
         release_first = threading.Event()
         second_attempting_consult = threading.Event()
@@ -910,7 +1229,7 @@ class TestPluginProviderConsultConcurrency:
             EndpointRegistry.register(provider=provider, endpoint="chat")(endpoint_cls)
             if threading.current_thread().name == "registry-first":
                 first_inside_activation.set()
-                if not release_first.wait(timeout=5):
+                if not release_first.wait(timeout=8):
                     raise TimeoutError("timed out waiting to finish the first activation")
             else:
                 second_inside_activation.set()
@@ -941,8 +1260,13 @@ class TestPluginProviderConsultConcurrency:
         second.start()
         assert second_attempting_consult.wait(timeout=5)
         try:
-            assert not second_inside_activation.wait(timeout=0.5), (
-                "a second consultation entered activation before the first mutation completed"
+            assert second_inside_activation.wait(timeout=3), (
+                "a second consultation could not stage its own registration"
+            )
+            assert "thread-first-provider" not in EndpointRegistry._alias_owners
+            assert all(
+                entry.meta.provider != "thread-first-provider"
+                for entry in EndpointRegistry._entries
             )
         finally:
             release_first.set()
@@ -1209,10 +1533,6 @@ class TestPluginProviderBuiltinCollision:
         assert result.config.provider == "acme-llm"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Lookup before registration re-enters the provider module (issue 5647)",
-)
 @pytest.mark.parametrize("direct", [False, True], ids=["lookup", "direct"])
 def test_lookup_before_first_registration_does_not_reenter_the_same_module(
     write_plugin, monkeypatch, direct
