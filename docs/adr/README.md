@@ -325,6 +325,8 @@ its area block.
   lionagi: order, the internal actor, and consolidation (sequential number; see Numbering)
 - [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) — Moving the packages built on the
   core into lionhub, and removing their old import paths in 2.0 (sequential number; see Numbering)
+- [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) LionAGI 2.0.0 compatibility and migration
+  (sequential number, see Numbering)
 
 ### substrates (0090-0095)
 
