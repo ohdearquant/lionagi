@@ -574,8 +574,66 @@ async def test_auto_resume_real_teardown_no_terminal_guard_rejection(
     }
 
 
+_MCP_REPLY_SAMPLES = {
+    "raw-empty": ("", ""),
+    "raw-whitespace": (" \t\n ", " \t\n "),
+    "typed-default": (None, ""),
+    "typed-whitespace": (None, " \t"),
+    "content-empty": ({"content": ""}, ""),
+    "messages-empty": ({"content": [{"type": "text", "text": ""}]}, ""),
+    "messages-no-block": ({"content": []}, ""),
+    "messages-thinking": ({"content": [{"type": "thinking", "thinking": "hidden"}]}, ""),
+    "messages-tool": (
+        {"content": [{"type": "tool_use", "id": "test", "name": "sample", "input": {}}]},
+        "",
+    ),
+    "messages-tool-empty": (
+        {"content": [{"type": "text", "text": ""}, {"type": "tool_use", "id": "test"}]},
+        "",
+    ),
+    "messages-mixed": (
+        {"content": [{"type": "tool_use", "id": "test"}, {"type": "text", "text": " real "}]},
+        " real ",
+    ),
+    "chat-empty": ({"choices": [{"message": {"content": ""}}]}, ""),
+    "chat-null": ({"choices": [{"message": {"content": None}}]}, ""),
+    "chat-tool-null": (
+        {"choices": [{"message": {"content": None, "tool_calls": [{"id": "test"}]}}]},
+        "",
+    ),
+    "chat-tool-space": (
+        {"choices": [{"message": {"content": " ", "tool_calls": [{"id": "test"}]}}]},
+        " ",
+    ),
+    "delta-empty": ({"choices": [{"delta": {"content": ""}}]}, ""),
+    "outputs-empty": (
+        {"output": [{"type": "message", "content": [{"type": "output_text", "text": ""}]}]},
+        "",
+    ),
+    "outputs-no-text": (
+        {"output": [{"type": "message", "content": [{"type": "output_text"}]}]},
+        "",
+    ),
+    "outputs-tool": ({"output": [{"type": "function_call", "name": "sample"}]}, ""),
+    "result-empty": ({"result": ""}, ""),
+    "list-empty": (["", ""], ""),
+    "unknown-raw": ({"unrecognized": ""}, ""),
+}
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reply_state", ["fresh-reply", "empty-resume", "write-error"])
+@pytest.mark.parametrize(
+    "reply_state",
+    [
+        "fresh-reply",
+        "empty-resume",
+        "write-error",
+        "over-limit",
+        "no-message",
+        "action-only",
+        *_MCP_REPLY_SAMPLES,
+    ],
+)
 async def test_mcp_job_output_uses_only_the_terminal_leg_reply(monkeypatch, tmp_path, reply_state):
     from lionagi import Branch
     from lionagi.protocols.messages import AssistantResponse
@@ -638,6 +696,9 @@ async def test_mcp_job_output_uses_only_the_terminal_leg_reply(monkeypatch, tmp_
     console.write_text("resuming\nformatted terminal summary\n", encoding="utf-8")
     artifact = runs_root / run_id / "job-final-response.md"
     final = "  The resumed answer ✓.\nThe second line stays.\n"
+    published = {"fresh-reply": final, "over-limit": final, "messages-mixed": " real "}
+    if reply_state == "over-limit":
+        monkeypatch.setattr(jobs, "_MAX_FINAL_RESPONSE_BYTES", len(final.encode("utf-8")) - 1)
     leg_ids = []
     terminal_deferred = []
     if reply_state == "write-error":
@@ -671,6 +732,28 @@ async def test_mcp_job_output_uses_only_the_terminal_leg_reply(monkeypatch, tmp_
         assert branch.msgs.last_response.response == "Interim answer before timeout."
         if reply_state == "empty-resume":
             return ""
+        if reply_state in _MCP_REPLY_SAMPLES or reply_state in {"no-message", "action-only"}:
+            before = {m.id for m in branch.msgs.messages}
+            expected = []
+            if reply_state == "action-only":
+                request_message = await branch.msgs.a_add_message(
+                    action_function="sample", action_arguments={"value": 1}
+                )
+                assert request_message.function == "sample"
+            elif reply_state in _MCP_REPLY_SAMPLES:
+                raw, text = _MCP_REPLY_SAMPLES[reply_state]
+                if raw is None:
+                    message = AssistantResponse(content={"assistant_response": text})
+                    assert "model_response" not in message.metadata
+                else:
+                    message = AssistantResponse.from_response(raw)
+                    assert message.model_response == raw
+                added = await branch.msgs.a_add_message(assistant_response=message)
+                assert added.id == message.id and branch.msgs.last_response.id == message.id
+                expected.append(text)
+            replies = agent_cli._new_assistant_replies(branch, before)
+            assert [message.response for message in replies] == expected
+            return "formatted terminal summary"
         reply = await branch.msgs.a_add_message(assistant_response=final)
         await branch.msgs.a_add_message(
             assistant_response=AssistantResponse(
@@ -685,8 +768,8 @@ async def test_mcp_job_output_uses_only_the_terminal_leg_reply(monkeypatch, tmp_
     async def observe_teardown(*args, **kwargs):
         deferred = kwargs["defer_terminal"]
         terminal_deferred.append(deferred)
-        if reply_state == "fresh-reply" and not deferred:
-            assert artifact.read_bytes() == final.encode("utf-8")
+        if reply_state in published and not deferred:
+            assert artifact.read_bytes() == published[reply_state].encode("utf-8")
         else:
             assert not artifact.exists()
         return await real_teardown(*args, **kwargs)
@@ -709,10 +792,11 @@ async def test_mcp_job_output_uses_only_the_terminal_leg_reply(monkeypatch, tmp_
     assert view["known"] and view["terminal"] and view["status"] == status
     assert view["console"] == "summary\n"
     assert view["run_dir"] == str(artifact.parent)
-    assert view["final"] == (final if reply_state == "fresh-reply" else None)
-    assert view["final_path"] == (str(artifact) if reply_state == "fresh-reply" else None)
-    if reply_state == "fresh-reply":
-        assert Path(view["final_path"]).read_bytes() == view["final"].encode("utf-8")
+    assert view["final"] == (None if reply_state == "over-limit" else published.get(reply_state))
+    assert view["final_path"] == (str(artifact) if reply_state in published else None)
+    assert artifact.exists() is (reply_state in published)
+    if reply_state in published:
+        assert Path(view["final_path"]).read_bytes() == published[reply_state].encode("utf-8")
     assert not (config.run_dir(leg_ids[1]) / artifact.name).exists()
 
 
