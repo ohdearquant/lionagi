@@ -172,6 +172,35 @@ def test_codex_reads_the_tail_and_drops_the_line_it_began_inside(tmp_path, monke
     assert codex_usage(tmp_path)["reason_code"] == REASON_NOT_FOUND
 
 
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize(
+    ("offset", "earlier"),
+    [(-1, False), (0, False), (1, False), (0, True)],
+    ids=["partial", "exact", "preceding-lf", "two-reports"],
+)
+def test_codex_usage_at_the_start_of_the_rollout_tail(
+    tmp_path, monkeypatch, ending, offset, earlier
+):
+    # Starting one byte inside this line leaves valid JSON but only part of the line.
+    latest = _codex_record(primary={"used_percent": 7.0, "window_minutes": 10080})
+    tail = b" " + json.dumps(latest).encode() + ending
+    if earlier:
+        old = _codex_record(primary={"used_percent": 90.0, "window_minutes": 10080})
+        tail = json.dumps(old).encode() + ending + tail
+    path = tmp_path / "sessions" / "rollout-test.jsonl"
+    path.parent.mkdir()
+    path.write_bytes(b"{}" + ending + tail)
+    monkeypatch.setattr(_account_usage, "CODEX_TAIL_BYTES", len(tail) + offset)
+
+    usage = codex_usage(tmp_path)
+    if offset < 0:
+        assert usage["available"] is False
+        assert usage["reason_code"] == REASON_NOT_FOUND
+    else:
+        assert usage["available"] is True
+        assert usage["value"]["windows"][0]["used_percent"] == 7.0
+
+
 def test_codex_without_a_rollout_or_a_record_is_not_found(tmp_path):
     usage = codex_usage(tmp_path)
     assert (usage["available"], usage["reason_code"]) == (False, REASON_NOT_FOUND)
