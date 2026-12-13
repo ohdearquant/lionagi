@@ -177,10 +177,9 @@ class EndpointRegistry:
     # order. Only the full load (``_ensure_loaded``) fills it.
     _failed: ClassVar[tuple[_FailedProvider, ...]] = ()
 
-    # The failure of each bundled-catalog declaration whose factory raised, whether a selection
-    # or the full load called it, keyed by ``id(declaration)``. The declaration rides along so
-    # the id stays unique while the failure is kept.
-    _activation_failures: ClassVar[dict[int, tuple[EndpointDeclaration, Exception]]] = {}
+    # Typed failures on the automatic path only. Recomposition can reuse
+    # declaration objects, so check the identity of their catalog as well.
+    _activation_failures: ClassVar[dict[int, tuple[ProviderCatalog, Exception]]] = {}
 
     @classmethod
     def register(
@@ -422,6 +421,62 @@ class EndpointRegistry:
             raise absent from error
 
     @classmethod
+    def _factory_result(
+        cls, catalog: ProviderCatalog, fragment: ProviderFragment, declaration: EndpointDeclaration
+    ) -> type | Exception:
+        """Share the class or original failure within this composition.
+
+        A validated catalog retains each declaration exactly once. Its identity
+        covers all aliases, including the default, without conflating equal
+        declarations owned by different providers.
+        """
+        state = catalog._activation
+        key = id(declaration)
+        caller = threading.get_ident()
+        with state.condition:
+            while key in state.owners:
+                # Follow the wait chain before adding an edge. A factory can select
+                # another endpoint whose owner is already waiting for this thread.
+                owner = state.owners[key]
+                while owner != caller:
+                    pending = state.waiting.get(owner)
+                    if pending is None or pending not in state.owners:
+                        break
+                    owner = state.owners[pending]
+                else:
+                    from lionagi._provider_errors import ProviderActivationError
+
+                    raise ProviderActivationError(
+                        provider=fragment.key,
+                        endpoint=declaration.key,
+                        source=catalog.source,
+                        reason="cycle",
+                    )
+                state.waiting[caller] = key
+                try:
+                    state.condition.wait()
+                finally:
+                    del state.waiting[caller]
+            if key in state.outcomes:
+                return state.outcomes[key]
+            state.owners[key] = caller
+
+        # Run third-party code outside the condition. An interrupt leaves no
+        # outcome, so a waiting caller can become the new owner.
+        try:
+            try:
+                outcome = declaration.factory()
+            except Exception as error:
+                outcome = error.with_traceback(None)
+            with state.condition:
+                state.outcomes[key] = outcome
+            return outcome
+        finally:
+            with state.condition:
+                del state.owners[key]
+                state.condition.notify_all()
+
+    @classmethod
     def _activate(
         cls,
         catalog: ProviderCatalog,
@@ -430,30 +485,34 @@ class EndpointRegistry:
         *,
         publish: bool = False,
     ) -> type:
-        """Call ``declaration``'s factory and return the endpoint class it names.
+        """Adapt the shared result for the bundled registry.
 
-        Only the full listing publishes classes, with the registry lock held. A name
-        collision there is an activation failure just as it was during import. The typed
-        error is kept for ``declaration``, logged once, and raised as a copy on this
-        and every later activation, whether a selection or the full load makes it, so the factory
-        is not called again and no traceback or exception object is shared between callers. Only
-        ``Exception`` is translated; an interrupt passes through and is not kept."""
+        Only a full listing publishes classes under the registry lock. A
+        publication failure belongs to this facade. An explicit selection
+        still sees the original factory result.
+        """
         key = id(declaration)
+        outcome = cls._factory_result(catalog, fragment, declaration)
         kept = cls._activation_failures.get(key)
-        if kept is None:
-            try:
-                implementation = declaration.factory()
-                if publish:
-                    meta = getattr(implementation, "_ENDPOINT_META", None)
-                    if meta is not None and not any(e.cls is implementation for e in cls._entries):
-                        cls._claim_provider_identity(cls._alias_owners, meta)
-                        cls._entries.append(_RegistryEntry(meta, implementation))
-                return implementation
-            except Exception as error:
-                failure = cls._activation_failure(catalog, fragment, declaration, error)
+        if kept is None or kept[0] is not catalog:
+            if not isinstance(outcome, Exception):
+                try:
+                    if publish:
+                        meta = getattr(outcome, "_ENDPOINT_META", None)
+                        if meta is not None and not any(e.cls is outcome for e in cls._entries):
+                            cls._claim_provider_identity(cls._alias_owners, meta)
+                            cls._entries.append(_RegistryEntry(meta, outcome))
+                    return outcome
+                except Exception as error:
+                    outcome = error
+            failure = cls._activation_failure(catalog, fragment, declaration, outcome)
             failure.with_traceback(None)
-            kept = cls._activation_failures.setdefault(key, (declaration, failure))
-            if kept[1] is failure:
+            with catalog._activation.condition:
+                kept = cls._activation_failures.get(key)
+                first = kept is None or kept[0] is not catalog
+                if first:
+                    kept = cls._activation_failures[key] = (catalog, failure)
+            if first:
                 cls._log_activation_failure(fragment, declaration, failure)
         raise copy(kept[1], deep=False) from kept[1].__cause__
 
@@ -557,13 +616,19 @@ class EndpointRegistry:
         """Build the endpoint ``catalog`` declares for ``provider`` and ``endpoint``: the
         declaration :meth:`ProviderCatalog.endpoint` selects. ``None`` when the catalog
         declares no such provider, or declares several endpoints for it and none matches the
-        named one. The declaration's ``factory()`` runs outside any ``try``, so an exception
-        it raises, ``ImportError`` included, reaches the caller instead of selecting another
-        declaration."""
+        named one. In 1.x explicit selection propagates the factory's own
+        exception type. Each construction gets the current call's options."""
         declaration = catalog.endpoint(provider, endpoint)
         if declaration is None:
             return None
-        return declaration.factory()(None, **kwargs)
+        outcome = cls._factory_result(catalog, catalog.fragment(provider), declaration)
+        if isinstance(outcome, Exception):
+            try:
+                failure = copy(outcome, deep=False)
+            except Exception:  # A custom exception may reject copying.
+                failure = outcome
+            raise failure.with_traceback(None) from outcome.__cause__
+        return outcome(None, **kwargs)
 
     @classmethod
     def _generic_endpoint(
@@ -984,6 +1049,13 @@ class EndpointRegistry:
         need and never do."""
         if cls._loaded:
             return
+        # A concurrent selection may own a factory which itself needs to
+        # register something. Resolve the inputs before locking publication.
+        catalog, unavailable = cls._bundled_catalog()
+        if catalog is not None:
+            for provider in catalog.providers:
+                for declaration in provider.endpoints:
+                    cls._factory_result(catalog, provider, declaration)
         with cls._lock:
             if cls._loaded:
                 return
@@ -994,7 +1066,6 @@ class EndpointRegistry:
             # individual selections leave it alone. Keep the first failure per provider
             # while allowing healthy siblings to appear in the listing.
             failed: list[_FailedProvider] = []
-            catalog, unavailable = cls._bundled_catalog()
             if catalog is None:
                 logger.warning(
                     "built-in providers were not registered: "
@@ -1064,7 +1135,7 @@ class EndpointRegistry:
         ``provider`` and ``endpoint`` are matched as :meth:`ProviderCatalog.endpoint` matches
         them. Only the selected declaration's implementation is imported. ``None`` when the
         catalog cannot load, declares no such endpoint, or the declaration cannot activate: that
-        failure is kept as :meth:`_activate` keeps it, so the selection that follows raises it.
+        failure stays in this composition for a later selection to raise.
         """
         from lionagi._feature_errors import MissingFeatureError
         from lionagi._provider_errors import ProviderActivationError
@@ -1077,6 +1148,9 @@ class EndpointRegistry:
         if declaration is None:
             return None
         try:
+            if provider_catalog is not None:
+                outcome = cls._factory_result(catalog, fragment, declaration)
+                return None if isinstance(outcome, Exception) else outcome
             return cls._activate(catalog, fragment, declaration)
         except (MissingFeatureError, ProviderActivationError):
             return None
