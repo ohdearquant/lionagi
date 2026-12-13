@@ -11,6 +11,7 @@ from typing_extensions import Self
 
 from lionagi._errors import ProviderStreamError
 
+from .. import _http_attempts
 from .._api_telemetry import (
     InputDecision,
     RequestFrame,
@@ -338,6 +339,7 @@ class APICalling(HookedEvent):
             activate_request(self._telemetry_frame),
             activate_call(self._prompt_cache_call),
             observe_cache_source() as source,
+            _http_attempts._History(self).offer(self),
         ):
             self._note_direct_attempt()
             endpoint_call = self.endpoint.call
@@ -370,6 +372,7 @@ class APICalling(HookedEvent):
             {"_routing_scope": self._routing_scope} if self._routing_scope is not None else {}
         )
         failure: StreamChunk | None = None
+        history = _http_attempts._History(self)
         mark_dispatch(self._telemetry_frame)
         with activate_request(self._telemetry_frame), activate_call(self._prompt_cache_call):
             self._note_direct_attempt()
@@ -382,7 +385,7 @@ class APICalling(HookedEvent):
         unwinding = False
         try:
             while True:
-                with activate_request(self._telemetry_frame):
+                with activate_request(self._telemetry_frame), history.offer(self):
                     try:
                         i = await source.__anext__()
                     except StopAsyncIteration:
@@ -397,7 +400,7 @@ class APICalling(HookedEvent):
         finally:
             try:
                 if close := getattr(source, "aclose", None):
-                    with activate_request(self._telemetry_frame):
+                    with activate_request(self._telemetry_frame), history.offer(self):
                         await close()
             except Exception:
                 if not unwinding:

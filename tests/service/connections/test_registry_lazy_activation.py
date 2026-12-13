@@ -918,6 +918,11 @@ def _alpha_with_a_registering_b(monkeypatch):
     """Install ``alpha``, whose ``a`` factory raises and whose ``b`` factory registers a real
     endpoint entry, beside a healthy ``beta``. Returns the factory call log."""
     monkeypatch.setattr(EndpointRegistry, "_alias_owners", dict(EndpointRegistry._alias_owners))
+    monkeypatch.setattr(
+        EndpointRegistry,
+        "_alias_sources",
+        {key: sources.copy() for key, sources in EndpointRegistry._alias_sources.items()},
+    )
     calls = []
 
     def register_b():
@@ -1123,6 +1128,7 @@ def _empty_registry(monkeypatch):
     """Leave nothing registered, so a built-in name can only come from the catalog."""
     monkeypatch.setattr(EndpointRegistry, "_entries", [])
     monkeypatch.setattr(EndpointRegistry, "_alias_owners", {})
+    monkeypatch.setattr(EndpointRegistry, "_alias_sources", {})
 
 
 def _contract_version_error():

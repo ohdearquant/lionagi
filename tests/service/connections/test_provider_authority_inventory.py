@@ -46,6 +46,7 @@ def registry_state(registry):
     return {
         "entries": tuple(registry._entries),
         "alias_owners": registry._alias_owners.copy(),
+        "alias_sources": {k: v.copy() for k, v in registry._alias_sources.items()},
         "loaded": registry._loaded,
         "failed": registry._failed,
         "catalog": id(catalog),
@@ -65,6 +66,7 @@ if sys.argv[1] == "registry-first":
     registry = EndpointRegistry
     registry._entries.append(object())
     registry._alias_owners["inventory-probe"] = "inventoried"
+    registry._alias_sources["inventory-probe"] = {("inventory-probe", "inventory.probe")}
     registry._failed = (object(),)
     declaration = object()
     catalog = compose_provider_catalog([], source="inventory probe")

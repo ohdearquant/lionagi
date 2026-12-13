@@ -105,6 +105,15 @@ class ToolTarget:
     target: str
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _VerifiedTarget:
+    plugin: DiscoveredPlugin
+    module_path: str
+    attr: str | None
+    source_bytes: bytes
+    source_hash: str
+
+
 class PluginToolCollisionError(RuntimeError):
     """ADR-0088 D6: two enabled plugins declare the same non-namespaced tool
     name (called bare, no namespace to disambiguate) — a hard error, not a shadow."""
@@ -580,9 +589,7 @@ class PluginRegistry:
         return ToolTarget(plugin_name=plugin_name, target=target)
 
     @classmethod
-    def _verified_target(
-        cls, plugin_name: str, target: str
-    ) -> tuple[DiscoveredPlugin, str, str | None, bytes, str]:
+    def _verified_target(cls, plugin_name: str, target: str) -> _VerifiedTarget:
         records = cls._ensure_loaded()
         record = cls.get(plugin_name)
         if record is None or sum(item.name == plugin_name for item in records) != 1:
@@ -658,7 +665,13 @@ class PluginRegistry:
             msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {exc}"
             raise PluginActivationError(plugin_name, target, msg) from exc
 
-        return fresh, module_path, attr, source_bytes, source_hash
+        return _VerifiedTarget(
+            plugin=fresh,
+            module_path=module_path,
+            attr=attr,
+            source_bytes=source_bytes,
+            source_hash=source_hash,
+        )
 
     @classmethod
     def activate_target(cls, plugin_name: str, target: str) -> Any:
@@ -669,12 +682,11 @@ class PluginRegistry:
         verdict. See docs/internals/runtime.md for the single-read and
         cache-key contract.
         """
-        fresh, module_path, attr, source_bytes, source_hash = cls._verified_target(
-            plugin_name, target
-        )
+        verified = cls._verified_target(plugin_name, target)
+        source_hash = verified.source_hash
         # Only provider targets are modules. Direct activation and revalidation
         # must give their decorators the same lifetime as a registry lookup.
-        if attr is None:
+        if verified.attr is None:
             from lionagi.service.connections.registry import EndpointRegistry
 
             registry = EndpointRegistry
@@ -694,7 +706,7 @@ class PluginRegistry:
                     and busy.digest == source_hash
                 ):
                     # A trust setting, manifest or target can change during the wait.
-                    *_, current_hash = cls._verified_target(plugin_name, target)
+                    current_hash = cls._verified_target(plugin_name, target).source_hash
                     published = cls._activation_cache.get(cache_key)
                     if current_hash == source_hash and published is not None:
                         return published
@@ -706,7 +718,7 @@ class PluginRegistry:
             if cache_key in cls._activation_cache:
                 return cls._activation_cache[cache_key]
 
-            module_key = f"_lionagi_plugin_{plugin_name}__{module_path.replace('/', '_')}"
+            module_key = f"_lionagi_plugin_{plugin_name}__{verified.module_path.replace('/', '_')}"
             module = None
             try:
                 with (
@@ -715,11 +727,11 @@ class PluginRegistry:
                     else nullcontext()
                 ):
                     module = _exec_bundle_module(
-                        source_bytes,
-                        file_path=fresh.bundle_dir / module_path,
+                        verified.source_bytes,
+                        file_path=verified.plugin.bundle_dir / verified.module_path,
                         module_key=module_key,
                     )
-                    result: Any = getattr(module, attr) if attr else module
+                    result: Any = getattr(module, verified.attr) if verified.attr else module
             except BaseException as exc:
                 # The module can finish executing and still lose an alias at publication.
                 if registry and module is not None and sys.modules.get(module_key) is module:
@@ -727,7 +739,7 @@ class PluginRegistry:
                 if not isinstance(exc, Exception):
                     raise
                 detail = str(exc)
-                msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {detail}"
+                msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({verified.plugin.manifest_path}): {detail}"
                 if isinstance(exc, _ProviderContentionError):
                     raise _ProviderContentionError(plugin_name, target, msg) from exc
                 # Retain the diagnostic without keeping the plugin exception's traceback and locals.
