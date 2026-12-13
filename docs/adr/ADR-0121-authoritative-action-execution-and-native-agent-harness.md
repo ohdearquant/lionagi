@@ -939,11 +939,11 @@ server name that is unknown or absent must be
 refused. A required control that an adapter cannot enforce remains subject to D8's refusal before
 spawn.
 
-## Proposed amendment — D6 per-leg MCP attribution and preflight
+## Accepted amendment — D6 per-leg MCP attribution and preflight
 
-**Status: Proposed.** This amendment applies D6 and D8 to the optional strict preflight requested
-in [#2956](https://github.com/ohdearquant/lionagi/issues/2956). It requires project review and
-signature before implementation. Existing launches continue to use their current admission rules.
+**Status: Accepted.** This amendment applies D6 and D8 to the optional strict preflight requested
+in [#2956](https://github.com/ohdearquant/lionagi/issues/2956). Existing launches continue to use
+their current admission rules.
 
 **When refusal takes effect.** Strict preflight has two phases.
 
@@ -964,11 +964,16 @@ signature before implementation. Existing launches continue to use their current
 
 **Who can attest.** The D6 spawning adapter produces the D8 `CapabilityReport` from the same
 child leg and receiving server connection that the check covers. The child keeps that report,
-keyed by its minted actor, with the server and leg it describes. The adapter writes the report;
-the leg's model and the tools it runs cannot write or edit it, and a report from any other
-writer reads as unavailable. Parent `job.status` aggregates
-the child reports and retains each denial or degradation reason. It cannot substitute its own
-probe, another child's result, a declared server list, or an actor string written to a launch
+keyed by its minted actor, with the server and leg it describes. The adapter writes the report
+and holds it in its own process, or the parent holds it in a private descriptor or record.
+The leg's model and tools have no write access to that storage. Without a filesystem sandbox,
+a tool can write any file its user can write. Never store the report at a path within the
+leg's writable reach. A report discovered at a path or supplied by another writer counts as
+unavailable.
+
+Parent `job.status` aggregates the child reports and retains each denial or degradation
+reason. It cannot substitute its own probe, another child's result, a declared server list,
+or an actor string written to a launch
 configuration. The same actor can be minted for multiple runs, so the report must stay with the
 particular child that produced it. The child attests after its process starts and before its
 first model call, because the actor, route and counts it reports exist only once its server
@@ -1014,6 +1019,7 @@ It does not decide acceptance item 4 of #2956, which #4499 owns.
 | Known planner or role requires an attributable actor or matching fingerprint and gets an unattributed actor, mismatch or unavailable report | Parent identifies the failed leg and server. Planner call count is zero. |
 | Paid planner selects a new role whose required daemon route falls back | Its child records denial before its model call or governed start. Parent reports the denial alongside any planner cost. |
 | Two children share a minted actor and only one attests successfully | Each leg retains its own result. Parent aggregation cannot use one result for both. |
+| A leg tool writes a well-formed report for its own leg | The parent records that leg's report as unavailable. A required observation therefore denies admission. |
 | Bridge counters are zero or a different client reports a matching actor | The required same-leg observation is still unsupported. |
 | Optional post-profile count is unavailable under an explicit degradation opt-in | The report names the weaker claim and its reason. Verified zero, a declared exclusion and a legacy unknown remain distinguishable. |
 
