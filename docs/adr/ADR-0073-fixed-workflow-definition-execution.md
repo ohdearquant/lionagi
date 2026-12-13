@@ -45,9 +45,9 @@ file-oriented fields, and a workflow definition is a database-current JSON graph
   binding. The encoding is written once in code and pinned by a test. Specs equal after this
   encoding hash the same; any changed value hashes differently.
 - Create writes revision 1. Update appends revision N+1 and moves head in one transaction. An update
-  may carry `expected_revision`. The rules apply in order: an `expected_revision` that is not
-  head's revision, behind head or beyond it, is answered 409 and nothing is written; then an update
-  whose `content_hash` equals head's appends nothing and returns head with its revision. Of two
+  may carry `expected_revision`. First, if the supplied revision differs from head's revision,
+  return 409 and write nothing. Then, if the `content_hash` equals the head's hash, append nothing
+  and return the head with its revision. Of two
   concurrent saves carrying the same `expected_revision`, at most one appends, and when both change
   the spec the other is answered 409: never two rows with one revision and never a lost update. An
   update without `expected_revision` skips the first rule; when its hash differs from head's it
@@ -186,6 +186,140 @@ Acceptance, in the implementing changes' tests:
   than the prompt limit is returned;
 - no runtime value appears in a revision or in the early graph;
 - version 1 specs and existing playbooks behave as today, with playbook warnings.
+
+### Amendment 1 addendum on revision storage and input binding
+
+**Status: Proposed (2026-12-13).**
+
+These rules cover create, update, preflight (`check-run`) and run. They preserve the revision
+format and both workflow versions. Section 7 narrows A2's default for playbooks.
+
+#### 1. Duplicate object names
+
+Before building a mapping, reject repeated names within any one object, from the envelope down.
+Compare decoded names exactly, even when the escapes differ or the values agree. An API given a
+mapping validates that mapping.
+
+Refuse the whole request and report the location without the value. Leave the head and history
+unchanged, create no session and start no model work. This also covers scalar and size refusals.
+
+**Check.** Send raw bytes with both `"a"` and `"\u0061"` in one object and at a nested level. A
+dictionary made by the test client cannot express this case. The same name in two sibling objects
+must pass. Include the expected revision and expected profiles in these probes.
+
+#### 2. Scalar values
+
+Require UTF-8 and Unicode scalar values in keys and strings. Decode a valid surrogate pair as
+one scalar. Reject unpaired halves, NaN, either infinity and floating-point overflow. Check
+defaults and supplied bindings alike. Keep code point order without case folding or normalization.
+
+**Check.** Invalid bytes, each unpaired half, a valid pair and its literal UTF-8 equivalent,
+nonfinite tokens, `1e999`, zero, negative zero and a finite fraction. Confirm no model work
+follows refusal. A well-formed equivalent pair hashes identically.
+
+#### 3. Numbers and hashes
+
+Hash the validated, parsed spec in canonical UTF-8. Preserve integer tokens exactly, writing
+their decimal value without a float conversion. Keep type and range checks. Never coerce numbers
+to strings. Clients without exact integers must use the server hash and resubmit the original
+tokens or refuse the edit.
+
+Encode a token already parsed as a float from its parsed value. Use integer spelling for integral
+values, including both signs of zero. Otherwise use the shortest round-trip digits and the shorter
+of plain and unpadded exponent forms, preferring plain on a tie. Preserve historical hashes.
+
+**Check.** Compare the integer tokens 9007199254740991, 9007199254740992 and 9007199254740993,
+including negative counterparts. The three integers must remain distinct. Test 1 and 1.0 for
+equality and separately record what an already-rounded floating input means. A digest cannot
+reconstruct bits a caller lost. Compare byte sequences as well as hashes across readers.
+
+#### 4. History and contention
+
+Serialize writers before reading the revision and hash. SQLite begins an immediate transaction.
+PostgreSQL locks the definition, then reads its head in a fresh statement. Unguarded writers
+compare against the preceding writer's head. Append and move the head atomically. Index
+`(workflow_def_id, content_hash, revision)` to find the newest matching revision. Migrate
+in primary key order, at most 200 definitions per batch.
+
+Keep every revision, referenced or otherwise, regardless of count, age, deletion or later edits.
+There is no total growth quota. A future deployment quota needs a separate decision, must follow
+conflict and no-op resolution and must keep over-quota history readable.
+
+**Check.** A guarded stale save with an otherwise identical hash, two unguarded concurrent
+changes, unchanged head at a limit, A→B→A, deletion and name reuse, read by historical hash and
+runs pinned across edits. Require same behavior for each supported store.
+
+#### 5. Run detail
+
+Keep the response shape. For a run with a recorded revision, show this explanation.
+
+> This run recorded the saved workflow revision. Models, profiles, tools and engine settings can change independently.
+
+Use “verified” only after a successful digest comparison. Show other dependencies only where
+recorded. Leave legacy runs unpinned. Never infer a historical revision from today's head.
+
+**Check.** Edit a referenced engine without changing the spec, edit a separately guarded profile,
+delete the definition and view a pre-migration run. Show which facts were recorded and which
+comparisons actually ran.
+
+#### 6. Size limits
+
+The largest supported saved fixture, the approval case of
+`test_pinned_profile_turns_and_transitive_gate`, measures **795 bytes** in canonical UTF-8.
+Its four nodes and three edges yield `judgement` and an optional `downstream` string.
+
+Use 1 MiB per spec if the largest fixture is at most 256 KiB. Otherwise round four times the
+largest size up to a power of two. Allow twice the spec limit per request. Both limits are
+inclusive.
+
+- **2 MiB (2,097,152 bytes) per HTTP request.** Count the full body after decompression and before
+  JSON parsing, including whitespace, `expected_spec`, `expected_profiles` and `inputs`. Measure the
+  bytes received even for chunked requests or an absent length. Refuse excess before store or
+  provider work.
+- **1 MiB (1,048,576 bytes) per saved spec.** Check the canonical bytes before appending a revision,
+  including the first. Apply the same limit to non-HTTP saves. Keep existing revisions readable.
+
+Keep all existing limits, including 200 nodes and 400 edges. An input's `max_items` bounds its
+immediate object keys or array elements. Allow up to 4,096 values including the root and up to
+32 levels per input. Keys count toward the character limit. Check encoded inputs and the assembled
+prompt against `MAX_SPEC_PROMPT_CHARS` (262,144 characters). Preserve the separate predecessor
+and output rules in A2.
+
+**Check.** Verify values just below, at and above both thresholds. Include a tiny template with a
+very wide object, multibyte keys, extra whitespace, multiple individually valid fields and many
+small nodes. A refusal must leave no partial revision, admission or echoed input. Preserve all
+permitted requests and historical reads.
+
+#### 7. Playbooks that receive another principal's input
+
+Local playbooks keep today's default for the owner's own input. Even local processes can carry
+someone else's data. Currently undeclared or unbound placeholders warn and stay literal unless
+`strict_args: true` makes them errors.
+
+| Entry point | Who supplies the input | Current binding mode |
+| --- | --- | --- |
+| `li play`, `li o flow -p` or `-f` | Caller forwarding another user's arguments, text or spec | CLI applies declarations, defaults and template mode. Positional text fills `{input}` or follows a prompt without placeholders. |
+| MCP `play.submit` or `flow.submit` with playbook or file | Client or agent | Named playbooks project declared flags. CLI binds the resolved spec. |
+| `POST /api/launches/` with `play` | Client supplying arguments, prompt or extra positionals | Scalars become CLI flags. False flags and empty prompts are omitted. |
+| Studio Operator `launch_playbook` | Model proposing values for human approval | Checks names and placeholder coverage, rechecks version on approval, then uses the daemon. A declaration can pass coverage without a value. |
+| Scheduled or chained play through CLI, MCP or daemon | Schedule author or event source such as a GitHub contributor | Trigger fields fill `{{name}}` in the prompt before CLI binding. Children can inherit context. Target arguments become flags. |
+| Worker running a submitted play task | Task submitter | Stored arguments become a play command with empty trigger context. |
+| `flow_yaml` on launch, schedule or worker | YAML author | CLI takes the prompt and defaults from the file without positional input. |
+| `github_pr` on any path | Caller choosing the target and pull request contributors | Runner resolves the target and fetches the built-ins `pr_meta` and `pr_diff` before template binding. |
+
+Give affected callers a migration notice covering declarations, defaults and testing with
+`strict_args: true`. Then require strict binding on the listed paths when another principal supplies
+input, even if the flag is absent or false. A wider change needs a separate decision.
+
+Before dispatch check the actual playbook and final arguments, even after schema projection or
+approval. Refuse undeclared or unbound names. Keep existing types (`str`, `int`, `float`, `bool`)
+and applicable built-ins. Preserve false, zero and empty values through each handoff. Render once
+and check the assembled prompt before model work. Literal data can influence a model. Binding offers
+no defense against prompt injection. Control model and tool permissions separately.
+
+**Check.** Undeclared, unbound, defaulted, false and zero values in local and externally supplied
+cases. Confirm that the same rejection occurs before model work across launch channels and that
+model capabilities remain independently controlled.
 
 ## Amendment 2 (2026-11-29) — agent and gate nodes in a version 2 spec
 
