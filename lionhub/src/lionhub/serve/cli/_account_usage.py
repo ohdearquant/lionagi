@@ -104,10 +104,10 @@ def _newest_token_count(path: Path) -> dict[str, Any] | None:
     with path.open("rb") as handle:
         size = handle.seek(0, os.SEEK_END)
         start = max(0, size - CODEX_TAIL_BYTES)
-        handle.seek(start)
-        lines = handle.read().split(b"\n")
-    if start > 0:
-        # The read began inside a line.
+        handle.seek(start - 1 if start else 0)
+        partial = start > 0 and handle.read(1) != b"\n"
+        lines = handle.read(size - start).split(b"\n")
+    if partial:
         lines = lines[1:]
     for raw in reversed(lines):
         if b"token_count" not in raw:
