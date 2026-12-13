@@ -177,10 +177,6 @@ class EndpointRegistry:
     # order. Only the full load (``_ensure_loaded``) fills it.
     _failed: ClassVar[tuple[_FailedProvider, ...]] = ()
 
-    # Typed failures on the automatic path only. Recomposition can reuse
-    # declaration objects, so check the identity of their catalog as well.
-    _activation_failures: ClassVar[dict[int, tuple[ProviderCatalog, Exception]]] = {}
-
     @classmethod
     def register(
         cls,
@@ -493,8 +489,10 @@ class EndpointRegistry:
         """
         key = id(declaration)
         outcome = cls._factory_result(catalog, fragment, declaration)
-        kept = cls._activation_failures.get(key)
-        if kept is None or kept[0] is not catalog:
+        state = catalog._activation
+        with state.condition:
+            kept = state.automatic_failures.get(key)
+        if kept is None:
             if not isinstance(outcome, Exception):
                 try:
                     if publish:
@@ -507,14 +505,12 @@ class EndpointRegistry:
                     outcome = error
             failure = cls._activation_failure(catalog, fragment, declaration, outcome)
             failure.with_traceback(None)
-            with catalog._activation.condition:
-                kept = cls._activation_failures.get(key)
-                first = kept is None or kept[0] is not catalog
-                if first:
-                    kept = cls._activation_failures[key] = (catalog, failure)
+            with state.condition:
+                first = key not in state.automatic_failures
+                kept = state.automatic_failures.setdefault(key, failure)
             if first:
                 cls._log_activation_failure(fragment, declaration, failure)
-        raise copy(kept[1], deep=False) from kept[1].__cause__
+        raise copy(kept, deep=False) from kept.__cause__
 
     @classmethod
     def _activation_failure(

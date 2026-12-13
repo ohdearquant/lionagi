@@ -572,10 +572,8 @@ def test_cold_load_records_a_declaration_whose_module_fails_to_import_and_goes_o
     monkeypatch, cold_registry, caplog
 ):
     calls = cold_registry
-    # The load fills the record of failed providers and the per-declaration failure cache;
-    # both are put back when the test ends.
+    # The fresh catalog below owns its own per-declaration failures.
     monkeypatch.setattr(EndpointRegistry, "_failed", ())
-    monkeypatch.setattr(EndpointRegistry, "_activation_failures", {})
     failure = ImportError("No module named 'a_missing_provider_dependency'")
     broken = _declared(calls, "stub_providers.beta.broken", name="BrokenEndpoint", error=failure)
     broken.key = "broken"

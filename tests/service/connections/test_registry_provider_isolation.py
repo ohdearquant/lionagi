@@ -61,7 +61,8 @@ def _preserved_registry():
     loaded = EndpointRegistry._loaded
     owners = dict(EndpointRegistry._alias_owners)
     failed = EndpointRegistry._failed
-    activation_failures = EndpointRegistry._activation_failures.copy()
+    activation = _provider_compat.default_provider_catalog()._activation
+    activation_failures = activation.automatic_failures.copy()
     try:
         yield
     finally:
@@ -69,7 +70,7 @@ def _preserved_registry():
         EndpointRegistry._loaded = loaded
         EndpointRegistry._alias_owners = owners
         EndpointRegistry._failed = failed
-        EndpointRegistry._activation_failures = activation_failures
+        activation.automatic_failures = activation_failures
 
 
 @pytest.fixture(autouse=True)
@@ -138,7 +139,6 @@ def _install_failed_registry(monkeypatch, caplog, cases, failures):
                     entries=tuple(EndpointRegistry._entries),
                     owners=EndpointRegistry._alias_owners.copy(),
                     failed=EndpointRegistry._failed,
-                    activation_failures=EndpointRegistry._activation_failures.copy(),
                 )
         finally:
             manifest.get_provider_manifest.cache_clear()
@@ -148,7 +148,8 @@ def _install_failed_registry(monkeypatch, caplog, cases, failures):
     monkeypatch.setattr(EndpointRegistry, "_entries", [copy.copy(e) for e in state.entries])
     monkeypatch.setattr(EndpointRegistry, "_alias_owners", state.owners.copy())
     monkeypatch.setattr(EndpointRegistry, "_failed", state.failed)
-    monkeypatch.setattr(EndpointRegistry, "_activation_failures", state.activation_failures.copy())
+    activation = state.catalog._activation
+    monkeypatch.setattr(activation, "automatic_failures", activation.automatic_failures.copy())
     return state
 
 
