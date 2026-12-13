@@ -571,8 +571,10 @@ def test_unreadable_notify_settings_are_recorded_as_a_failure(job, monkeypatch):
 def _settings_notifier(monkeypatch, on_terminal):
     """Drive the real resolver with *on_terminal* as lionagi's own setting."""
     monkeypatch.setattr(
-        "lionhub.state.lifecycle.notify_settings.load_settings",
-        lambda project_dir=None: {"notify": {"on_terminal": on_terminal}},
+        "lionhub.state.lifecycle.notify_settings.settings_layers",
+        lambda project_dir, *, include_project: [
+            (Path("settings.yaml"), {"notify": {"on_terminal": on_terminal}})
+        ],
     )
 
 

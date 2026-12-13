@@ -42,12 +42,14 @@ def reject_thread(*args, **kwargs):
 
 
 def registry_state(registry):
+    catalog = _provider_compat.default_provider_catalog()
     return {
         "entries": tuple(registry._entries),
         "alias_owners": registry._alias_owners.copy(),
         "loaded": registry._loaded,
         "failed": registry._failed,
-        "activation_failures": registry._activation_failures.copy(),
+        "catalog": id(catalog),
+        "activation_failures": catalog._activation.automatic_failures.copy(),
         "plugin_registration": vars(registry._plugin_registration).copy(),
     }
 
@@ -55,6 +57,8 @@ def registry_state(registry):
 blocker = RefuseProductImports()
 sys.meta_path.insert(0, blocker)
 if sys.argv[1] == "registry-first":
+    from lionagi.service.connections import _provider_compat
+    from lionagi.service.connections.provider_catalog import compose_provider_catalog
     from lionagi.service.connections.registry import EndpointRegistry
 
     # This is a private interpreter. Seed the imperative state without activating a provider.
@@ -63,7 +67,9 @@ if sys.argv[1] == "registry-first":
     registry._alias_owners["inventory-probe"] = "inventoried"
     registry._failed = (object(),)
     declaration = object()
-    registry._activation_failures[id(declaration)] = (declaration, RuntimeError("inventory probe"))
+    catalog = compose_provider_catalog([], source="inventory probe")
+    catalog._activation.automatic_failures[id(declaration)] = RuntimeError("inventory probe")
+    _provider_compat._outcome = catalog
     registry._plugin_registration.provenance = ("inventory-probe", "inventory.probe")
     captured = registry_state(registry)
 else:

@@ -655,6 +655,68 @@ def test_other_declarations_and_providers_stay_usable_after_a_failure(monkeypatc
     assert calls == ["alpha/a", "alpha/b", "beta/x"]
 
 
+def test_replacing_a_failed_catalog_releases_it_and_keeps_live_failures(monkeypatch):
+    import gc
+    import weakref
+
+    from lionagi.service.connections import provider_catalog
+
+    class TrackedCatalog(provider_catalog.ProviderCatalog):
+        __slots__ = ("__weakref__",)
+
+    # Give this test a weak reference without changing the public catalog.
+    monkeypatch.setattr(provider_catalog, "ProviderCatalog", TrackedCatalog)
+    calls = []
+
+    def compose(label, error):
+        endpoint = _declaration("a", _raising(calls, label, error))
+        return compose_provider_catalog([_fragment("alpha", [endpoint])], source=_SOURCE)
+
+    def expect_failure(error):
+        with pytest.raises(ProviderActivationError) as raised:
+            EndpointRegistry.match("alpha")
+        assert raised.value.__cause__ is error
+        assert raised.value.reason == "activation_failed"
+
+    old_error = RuntimeError("old factory")
+    current = compose("old", old_error)
+    previous = weakref.ref(current)
+    # Replace the value in one closure. A second monkeypatch would retain the first.
+    monkeypatch.setattr(_provider_compat, "default_provider_catalog", lambda: current)
+    expect_failure(old_error)
+    expect_failure(old_error)
+    assert calls == ["old"]
+
+    new_error = RuntimeError("new factory")
+    current = compose("new", new_error)
+    expect_failure(new_error)
+    gc.collect()
+    assert previous() is None
+    expect_failure(new_error)
+    assert calls == ["old", "new"]
+
+
+def test_two_live_compositions_warn_once_each_for_one_declaration(monkeypatch, caplog):
+    calls = []
+    fragment = _fragment("alpha", [_declaration("a", _raising(calls, "a", RuntimeError()))])
+    first = compose_provider_catalog([fragment], source=_SOURCE)
+    second = compose_provider_catalog([fragment], source=_SOURCE)
+    current = first
+    monkeypatch.setattr(_provider_compat, "default_provider_catalog", lambda: current)
+
+    with caplog.at_level(logging.WARNING, logger=registry_module.logger.name):
+        for current in (first, second, first, second):
+            with pytest.raises(ProviderActivationError):
+                EndpointRegistry.match("alpha")
+    assert calls == ["a", "a"]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == registry_module.logger.name and record.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 2
+
+
 def test_a_failure_is_cached_per_declaration_and_warns_once(monkeypatch, caplog):
     error = RuntimeError("the factory has a defect")
     calls = _failing_alpha(monkeypatch, error)
@@ -681,13 +743,12 @@ def test_a_failure_is_cached_per_declaration_and_warns_once(monkeypatch, caplog)
 def cold_registry(monkeypatch):
     """Make the next listing a cold load of whatever catalog the test installs.
 
-    The loaded flag, the record of failed providers, the entry list and the per-declaration
-    failure cache are replaced for the test and put back afterwards.
+    Restore the loaded flag, the failed providers and the entry list afterwards.
+    Each installed catalog has its own record of activation failures.
     """
     monkeypatch.setattr(EndpointRegistry, "_loaded", False)
     monkeypatch.setattr(EndpointRegistry, "_failed", ())
     monkeypatch.setattr(EndpointRegistry, "_entries", list(EndpointRegistry._entries))
-    monkeypatch.setattr(EndpointRegistry, "_activation_failures", {})
 
 
 @pytest.mark.parametrize("listing_first", [False, True])
@@ -730,7 +791,7 @@ def test_one_failure_has_two_presentations_and_recomposition_retries(
 
     if explicit_first:
         explicit()
-        assert not EndpointRegistry._activation_failures
+        assert not catalog._activation.automatic_failures
     with pytest.raises(ProviderActivationError) as typed:
         EndpointRegistry.match("alpha")
     assert typed.value.__cause__ is original
