@@ -15,6 +15,7 @@ from pydantic import BaseModel, SecretStr, ValidationError
 
 from lionagi._errors import CredentialMissingError, InputTokenCapError
 from lionagi.ln import is_coro_func, now_utc
+from lionagi.ln.concurrency import shield
 from lionagi.ln.concurrency._compat import BaseExceptionGroup, ExceptionGroup
 from lionagi.protocols.generic import Event, EventStatus, Execution, Log
 from lionagi.protocols.ids import to_uuid
@@ -36,7 +37,7 @@ from .hooks import (
     HookRegistry,
     global_hook_logger,
 )
-from .rate_limited_processor import RateLimitedAPIExecutor
+from .rate_limited_processor import RateLimitedAPIExecutor, RequestExceedsTokenWindow
 from .types import StreamChunk
 
 if TYPE_CHECKING:
@@ -1058,6 +1059,7 @@ class iModel:  # noqa: N801
 
     async def _invoke_impl(self, api_call: APICalling = None, **kw) -> APICalling:
         validation_details = None
+        queued_at = None
         try:
             restored_resume = None
             agentic = isinstance(self.endpoint, AgenticEndpoint)
@@ -1076,14 +1078,24 @@ class iModel:  # noqa: N801
             if self.executor.processor is None or self.executor.processor.is_stopped():
                 await self.executor.start()
 
+            processor = self.executor.processor
+            limit = processor.limit_tokens
+            if limit is not None and limit > 0:
+                estimate = api_call.required_tokens
+                if estimate is not None and estimate > limit:
+                    raise RequestExceedsTokenWindow(
+                        f"Estimated request of {estimate} tokens exceeds the full window of {limit} tokens."
+                    )
+
             # Only this call: forward() would also send every call another caller appended
             # and has not forwarded yet. Taking it out of pending keeps a later forward()
             # from queueing it a second time.
             await self.executor.pile.ainclude(api_call)
             self.executor.pending.exclude(api_call.id)
             self.calls_sent += 1
-            await self.executor.processor.enqueue(api_call)
-            await self.executor.processor.process()
+            await processor.enqueue(api_call)
+            queued_at = processor
+            await processor.process()
 
             if api_call.status in (
                 EventStatus.PROCESSING,
@@ -1147,7 +1159,7 @@ class iModel:  # noqa: N801
                     self.endpoint.session_id = response["session_id"]
 
             return completed_call
-        except (CredentialMissingError, InputTokenCapError):
+        except (CredentialMissingError, InputTokenCapError, RequestExceedsTokenWindow):
             # Preserve typed pre-send refusals instead of hiding them in the generic wrapper.
             raise
         except Exception as e:
@@ -1159,9 +1171,14 @@ class iModel:  # noqa: N801
                 if api_call is not None:
                     self._store_served_model(api_call, None)
                 raise ValueError(f"Failed to invoke API call: {e}") from e
-        except BaseException:
+        except BaseException as exc:
             # Cancelled (a caller's timeout included) before any response was read.
             if api_call is not None:
+                if queued_at is not None and isinstance(exc, asyncio.CancelledError):
+                    if await shield(queued_at._withdraw, api_call):
+                        self.executor.pending.exclude(api_call.id)
+                        if self.executor.pile.get(api_call.id, None) is api_call:
+                            self.executor.pile.pop(api_call.id)
                 self._store_served_model(api_call, None)
             raise
         if validation_details is not None:

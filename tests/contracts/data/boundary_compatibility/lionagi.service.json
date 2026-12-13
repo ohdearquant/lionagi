@@ -113,7 +113,7 @@
       "def __getattr__(name: str) -> Any:\n    if name in _MODEL_SPEC_NAMES:\n        import importlib\n\n        return getattr(importlib.import_module(_MODEL_SPEC_OLD_MODULE), name)\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
     ],
     "lionagi/service/rate_limited_processor.py": [
-      "__all__ = (\n    \"RateLimitedAPIProcessor\",\n    \"RateLimitedAPIExecutor\",\n)"
+      "__all__ = (\n    \"RateLimitedAPIProcessor\",\n    \"RateLimitedAPIExecutor\",\n    \"AdmissionError\",\n    \"RequestExceedsTokenWindow\",\n)"
     ],
     "lionagi/service/types/__init__.py": [
       "from .cli_session import CLISession",
@@ -283,8 +283,10 @@
       "split_effort_suffix"
     ],
     "lionagi/service/rate_limited_processor.py": [
+      "AdmissionError",
       "RateLimitedAPIExecutor",
-      "RateLimitedAPIProcessor"
+      "RateLimitedAPIProcessor",
+      "RequestExceedsTokenWindow"
     ],
     "lionagi/service/resilience.py": [
       "APIClientError",
