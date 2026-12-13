@@ -85,6 +85,9 @@ For each source, select the oldest outstanding message first.
    2 and 4. A new random control ID on each retry cannot satisfy this rule. An
    external recipient must implement the same durable, queryable receipt contract.
    A successful command exit alone is insufficient.
+   The recipient claims the key atomically in that commit: a commit that finds a
+   receipt already stored for the key writes nothing and answers as step 1 does,
+   so overlapping handoffs of one key are accepted once.
 3. Advance the saved source position only after a matching receipt. On a lost
    reply, look up that key or repeat the same handoff. Persist a failed attempt
    and retry with bounded backoff, keeping successors behind it. An uncertain
