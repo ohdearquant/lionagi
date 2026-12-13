@@ -783,6 +783,29 @@ or a module by name in any of these forms. This is a closed list.
 Recognize each listed flag in all equivalent spellings the interpreter accepts, including
 long aliases, combined short options and flags with attached values.
 
+Apply the same check to additional code selected by an option. Keep the interpreter
+list closed. For each listed interpreter, parse its effective options using the selected
+version's rules at approval and again at dispatch. Include options introduced by
+`env` or a version launcher, even through nested launchers, argument splitting,
+configuration files or environment assignments in the command. Resolve the working
+directory and the actual interpreter. Do this without running project code.
+
+Withhold approval if an option can load code whose exact input and use the dispatcher
+cannot bind. This includes preload modules, loaders, startup files, snapshots and options
+that supply further options. Also withhold approval when an option takes code from
+standard input. Covering the main script alone is insufficient. Merely
+hashing an option value or copying a file while the interpreter still resolves the
+original name cannot satisfy the rule. Use the same resolved-path and private-copy
+rules as for other covered files. If resolving option semantics, locating every input
+or substituting an approved path is ambiguous, withhold approval. At dispatch, a
+failed check excludes the entire project layer before its first entry. Preserve the
+unconditional refusals for inline code and named modules above.
+
+Stop interpreting options where that interpreter stops. A script argument with the
+same text as an interpreter option is still a script argument. File arguments remain
+subject to the existing file checks. This rule covers command-supplied startup options.
+It does not attest to a program's later imports or the user's ambient environment.
+
 Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
 item contains the command hash, argument position (zero for the executable), resolved
 project-relative file name and SHA-256 of the opened regular file. For external destinations
@@ -873,6 +896,56 @@ version launcher. Include `node --eval`, `node --print`, `bash -lc`, `sh -ec`, `
 entry withheld under this list, change the project module or file it would load without
 changing settings. Verify that the entry still has no approval and does not run. Verify
 that a bound script cannot fall back to an original sibling.
+
+Use a separate case for each spelling below on versions that accept it. Supply a
+code input that cannot be bound. Keep the main script unchanged where there is one.
+Exercise the interpreter rows directly, through `env` and through a version launcher.
+Include each supported separate, attached, equals, alias and combined form, repeated
+options with only the last input unbound, and nested launchers. Include a preload before
+a bound script, as in `node --require ./hooks/preload.js ./hooks/check.js`. These are
+minimum tests. Check every code-loading option of a listed interpreter.
+
+| Command | Spelling | Additional input |
+| --- | --- | --- |
+| [Node.js](https://nodejs.org/api/cli.html) | `--require` | Preloaded module |
+| Node.js | `-r` | Preloaded module |
+| Node.js | `--import` | Imported module |
+| Node.js | `--loader` | Loader module |
+| Node.js | `--experimental-loader` | Loader module |
+| Node.js | `--snapshot-blob` | Restored code |
+| Node.js | `--run` | A script selected from package metadata |
+| Node.js | `--test` | Discovered test files |
+| Node.js | `--test-global-setup` | Test setup module |
+| Node.js | `--test-reporter` | [Custom reporter module](https://nodejs.org/api/test.html#custom-reporters) |
+| Node.js | `--env-file` | File setting `NODE_OPTIONS` |
+| Node.js | `--env-file-if-exists` | Present file setting `NODE_OPTIONS` |
+| Node.js | `--config-file` | Configuration selecting a preload |
+| Node.js | `--experimental-config-file` | Configuration selecting a preload |
+| Node.js | `--experimental-default-config-file` | Default configuration selecting a preload |
+| [Python](https://docs.python.org/3/using/cmdline.html) and Python 3 | `-X presite=module` | Startup module on builds supporting it |
+| Python and Python 3 | `-Xpresite=module` | Same startup module |
+| [Bash](https://manpages.debian.org/unstable/bash/bash.1.en.html) | `--rcfile` | Interactive startup file |
+| Bash | `--init-file` | Interactive startup file |
+| Bash | `--debugger` | Debugger startup profile |
+| Bash | `--login` | Login profile |
+| Bash and zsh | `-l` | Login profile |
+| `sh`, Bash and zsh | `-s` | Commands from standard input |
+| `sh`, Bash and [zsh](https://zsh.sourceforge.io/Doc/Release/Files.html) | `-i` | Interactive startup file selected through the launcher |
+| [env](https://man7.org/linux/man-pages/man1/env.1.html) | `-S` | Split arguments selecting a preload |
+| env | `--split-string` | Split arguments selecting a preload |
+| env | `-a` | Argument zero selecting a different startup profile |
+| env | `--argv0` | Argument zero selecting a different startup profile |
+| env | `-C` | Changed working directory selecting a different startup file |
+| env | `--chdir` | Changed working directory selecting a different startup file |
+| [uv run](https://docs.astral.sh/uv/reference/cli/#uv-run) | `--env-file` | File supplying interpreter startup options |
+
+For each refusal verify that neither a prior approval nor a change to the additional
+input permits execution. Include command assignments to `NODE_OPTIONS`,
+`PYTHON_PRESITE`, `BASH_ENV`, `ENV` and `ZDOTDIR` where effective. Check an
+unresolved launcher and a launcher that changes the effective interpreter. As controls,
+approve an otherwise eligible bound script with a passive option and one with a
+flag-like argument after the script name. Verify that the argument reaches the script
+unchanged and no project startup code runs.
 
 Keep settings bytes fixed while changing a program or a script passed to an interpreter.
 Replace each original after verification and before use, including in-place and link changes.
