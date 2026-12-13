@@ -1474,7 +1474,7 @@ _CLAUDE_HANDLER_PARAMS = (
 _LAUNCH_PROFILE_STATE = "sandbox_launch_profile"
 
 
-@ClaudeCodeConfigs.CLI.register
+@ClaudeCodeConfigs.CLI._declare
 class ClaudeCodeCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     transport_arg_keys = _CLAUDE_HANDLER_PARAMS
     _handler_params = _CLAUDE_HANDLER_PARAMS

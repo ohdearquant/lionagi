@@ -35,6 +35,7 @@ from lionagi._provider_errors import ProviderActivationError, ProviderContractVe
 from lionagi.service.connections import _provider_compat
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.match_endpoint import match_endpoint
+from lionagi.service.connections.provider_catalog import _ActivationState
 from lionagi.service.connections.registry import (
     EndpointRegistry,
     ProviderAliasCollisionError,
@@ -512,6 +513,7 @@ class _StubCatalog:
     source = "a stub catalog"
 
     def __init__(self, declared):
+        self._activation = _ActivationState()
         self._declared = {name: _StubDeclaration(cls) for name, cls in declared.items()}
         self.fragment_calls = []
         self.endpoint_calls = []

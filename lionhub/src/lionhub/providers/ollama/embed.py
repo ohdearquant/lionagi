@@ -45,7 +45,7 @@ __all__ = ("OllamaEmbedRequest", "OllamaEmbedEndpoint")
 _HAS_OLLAMA = is_import_installed("ollama")
 
 
-@OllamaConfigs.EMBED.register
+@OllamaConfigs.EMBED._declare
 class OllamaEmbedEndpoint(Endpoint):
     """Ollama native /api/embeddings endpoint; supports keep_alive and options."""
 

@@ -86,7 +86,7 @@ def normalize_deepseek_usage(response: Any) -> Any:
     return response
 
 
-@DeepSeekConfigs.CHAT.register
+@DeepSeekConfigs.CHAT._declare
 class DeepseekChatEndpoint(Endpoint):
     def __init__(self, config=None, **kwargs):
         if config is None:

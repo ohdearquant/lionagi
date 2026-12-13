@@ -128,6 +128,21 @@ def test_unsupported_settings_name_translations_are_explicitly_refused(shape):
         credential_env_names(settings_type=metadata)
 
 
+def test_builtin_provider_credential_names_are_filtered_without_registration():
+    from lionagi.config import AppSettings
+    from lionhub.providers.manifest import get_provider_manifest
+    from lionhub.tools.command_env import credential_env_names
+
+    declared = {
+        name.upper()
+        for provider in get_provider_manifest().fragments
+        for endpoint in provider.endpoints
+        if (name := endpoint.settings["api_key_env"]) is not None
+    }
+    assert len(declared) == 11
+    assert declared <= credential_env_names(settings_type=AppSettings)
+
+
 def test_owned_sources_supply_names_without_constructing_or_resolving_secrets(monkeypatch):
     import lionagi._settings as settings_source
     import lionagi.config as config

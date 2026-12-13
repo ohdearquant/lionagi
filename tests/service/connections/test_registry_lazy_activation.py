@@ -504,17 +504,27 @@ def test_a_selection_runs_only_the_selected_factory(monkeypatch):
     beta = _fragment("beta", [_declaration("x", _factory(calls, "beta/x"))])
     _install(monkeypatch, alpha, beta)
 
-    assert type(match_endpoint("alpha", "b", model="a-model")) is _Stub
+    first = match_endpoint("alpha", "b", model="a-model")
+    assert type(first) is _Stub and first.config is None
+    assert first.kwargs == {"model": "a-model"}
     assert calls == ["alpha/b"]
     result = match_endpoint("ALP", "first")
     assert type(result) is _Stub
     assert result.config is None
     assert calls == ["alpha/b", "alpha/a"]
-    match_endpoint("alpha", "")
-    assert calls == ["alpha/b", "alpha/a", "alpha/a"]
+    default = match_endpoint("alpha", "", model="another-model")
+    assert type(default) is _Stub and default.config is None
+    assert default.kwargs == {"model": "another-model"} and result.kwargs == {}
+    again = match_endpoint("alpha", "")
+    assert type(again) is _Stub and again.config is None and again.kwargs == {}
+    assert calls == ["alpha/b", "alpha/a"]
     # A provider declaring one endpoint selects it for any endpoint name.
-    match_endpoint("beta", "any/endpoint")
-    assert calls == ["alpha/b", "alpha/a", "alpha/a", "beta/x"]
+    other = match_endpoint("beta", "any/endpoint")
+    assert type(other) is _Stub and other.config is None and other.kwargs == {}
+    assert len({id(item) for item in (first, result, default, again, other)}) == 5
+    assert first.kwargs == {"model": "a-model"}
+    assert default.kwargs == {"model": "another-model"} and result.kwargs == {}
+    assert calls == ["alpha/b", "alpha/a", "beta/x"]
 
 
 def test_an_endpoint_a_healthy_provider_does_not_declare_routes_to_the_generic_endpoint(
@@ -678,6 +688,136 @@ def cold_registry(monkeypatch):
     monkeypatch.setattr(EndpointRegistry, "_failed", ())
     monkeypatch.setattr(EndpointRegistry, "_entries", list(EndpointRegistry._entries))
     monkeypatch.setattr(EndpointRegistry, "_activation_failures", {})
+
+
+@pytest.mark.parametrize("listing_first", [False, True])
+def test_class_is_shared_by_listing_probe_and_both_selection_paths(
+    monkeypatch, cold_registry, listing_first
+):
+    calls = []
+    fragment = _fragment("alpha", [_declaration("a", _factory(calls, "a"))])
+    catalog = _install(monkeypatch, fragment)
+    if listing_first:
+        EndpointRegistry.list_providers()
+    assert EndpointRegistry.declared_endpoint_class("alpha") is _Stub
+    explicit = EndpointRegistry.match("alpha", provider_catalog=catalog, model="one")
+    if not listing_first:
+        EndpointRegistry.list_providers()
+    automatic = EndpointRegistry.match("alpha", model="two")
+    assert explicit is not automatic
+    assert explicit.kwargs == {"model": "one"}
+    assert automatic.kwargs == {"model": "two"}
+    assert calls == ["a"]
+
+
+@pytest.mark.parametrize("explicit_first", [False, True])
+def test_one_failure_has_two_presentations_and_recomposition_retries(
+    monkeypatch, cold_registry, explicit_first
+):
+    calls = []
+    original = ImportError("broken import")
+    root = ValueError("cause")
+    original.__cause__ = root
+    declaration = _declaration("a", _raising(calls, "a", original))
+    fragment = _fragment("alpha", [declaration])
+    catalog = _install(monkeypatch, fragment)
+
+    def explicit():
+        with pytest.raises(ImportError, match="broken import") as exc:
+            EndpointRegistry.match("alpha", provider_catalog=catalog)
+        assert exc.value.__cause__ is root
+        return exc.value
+
+    if explicit_first:
+        explicit()
+        assert not EndpointRegistry._activation_failures
+    with pytest.raises(ProviderActivationError) as typed:
+        EndpointRegistry.match("alpha")
+    assert typed.value.__cause__ is original
+    assert explicit() is not explicit()
+    assert EndpointRegistry.declared_endpoint_class("alpha", provider_catalog=catalog) is None
+    assert calls == ["a"]
+    _install(monkeypatch, fragment)
+    with pytest.raises(ProviderActivationError) as retried:
+        EndpointRegistry.match("alpha")
+    assert retried.value.__cause__ is original
+    assert calls == ["a", "a"]
+
+
+def test_activation_wait_cycle_across_two_threads_terminates(monkeypatch):
+    from queue import Queue
+    from threading import Barrier, Thread
+
+    ready = Barrier(2, timeout=5)
+    errors = Queue()
+
+    def activate(other):
+        ready.wait()
+        return EndpointRegistry.match("alpha", other, provider_catalog=catalog)
+
+    catalog = _install(
+        monkeypatch,
+        _fragment(
+            "alpha",
+            [
+                _declaration("a", lambda: activate("b")),
+                _declaration("b", lambda: activate("a")),
+            ],
+        ),
+    )
+
+    def select(endpoint):
+        try:
+            EndpointRegistry.match("alpha", endpoint, provider_catalog=catalog)
+        except ProviderActivationError as error:
+            errors.put(error)
+
+    workers = [Thread(target=select, args=(key,), daemon=True) for key in ("a", "b")]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(10)
+        assert not worker.is_alive()
+    failures = [errors.get_nowait() for _ in workers]
+    assert all(error.reason == "cycle" and error.provider == "alpha" for error in failures)
+    assert failures[0].endpoint == failures[1].endpoint in {"a", "b"}
+
+
+def test_listing_runs_a_factory_outside_the_publication_lock(monkeypatch, cold_registry):
+    from threading import Event, Thread
+
+    acquired = Event()
+
+    def take_lock():
+        with EndpointRegistry._lock:
+            acquired.set()
+
+    def factory():
+        worker = Thread(target=take_lock, daemon=True)
+        worker.start()
+        worker.join(5)
+        assert acquired.is_set()
+        return _Stub
+
+    _install(monkeypatch, _fragment("alpha", [_declaration("a", factory)]))
+    assert EndpointRegistry.failed_providers() == []
+    assert EndpointRegistry.declared_endpoint_class("alpha") is _Stub
+
+
+def test_explicit_failure_keeps_a_keyword_only_exception_type(monkeypatch):
+    class Defect(Exception):
+        def __init__(self, *, reason):
+            self.reason = reason
+            super().__init__(reason)
+
+    calls = []
+    factory = _raising(calls, "a", Defect(reason="could not import"))
+    catalog = _install(monkeypatch, _fragment("alpha", [_declaration("a", factory)]))
+    for _ in range(2):
+        with pytest.raises(Defect, match="could not import") as raised:
+            EndpointRegistry.match("alpha", provider_catalog=catalog)
+        assert raised.value.reason == "could not import"
+    assert calls == ["a"]
 
 
 def _warnings(caplog):
