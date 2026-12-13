@@ -818,7 +818,6 @@ class EndpointRegistry:
             return True
 
         from lionagi.plugins import PluginActivationError, PluginRegistry
-        from lionagi.plugins.registry import _ProviderContentionError
 
         source = (entry.plugin_name, entry.plugin_target)
         with cls._lock:
@@ -853,9 +852,9 @@ class EndpointRegistry:
                 entry._validated_stat = cls._plugin_entry_stat(*source)
                 entry._validated_digest = cls._plugin_entry_digest(*source)
                 return True
-        except _ProviderContentionError:
-            return False
-        except PluginActivationError:
+        except PluginActivationError as exc:
+            if PluginRegistry._is_provider_contention(exc):
+                return False
             with cls._lock:
                 if source not in cls._loading and entry in cls._entries:
                     # Evict all siblings of the failed target, never a replacement.
