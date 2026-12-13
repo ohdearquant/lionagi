@@ -258,7 +258,7 @@ FIELD_CASES: dict[str, tuple[object, object, object]] = {
     "reasoning_effort": (
         _TextThatReadsAsSomethingElse("high"),
         "high",
-        lambda s: f"reasoning_effort={toml_override_value(s.reasoning_effort)}",
+        lambda s: f"model_reasoning_effort={toml_override_value(s.reasoning_effort)}",
     ),
     "plan_mode_reasoning_effort": (
         _TextThatReadsAsSomethingElse("low"),
