@@ -574,7 +574,16 @@ async def test_auto_resume_real_teardown_no_terminal_guard_rejection(
     }
 
 
+_UNVERIFIED_BLANKS = {
+    "legacy-raw": {},
+    "missing-call-flag": {"reply_evidence": {"text_present": True}},
+    "numeric-flags": {"reply_evidence": {"text_present": 1, "tool_call": 0}},
+    "not-a-record": {"reply_evidence": "answer"},
+}
+
+
 _MCP_REPLY_SAMPLES = {
+    **dict.fromkeys(_UNVERIFIED_BLANKS, (None, "")),
     "raw-empty": ("", ""),
     "raw-whitespace": (" \t\n ", " \t\n "),
     "typed-default": (None, ""),
@@ -615,6 +624,22 @@ _MCP_REPLY_SAMPLES = {
         "",
     ),
     "outputs-tool": ({"output": [{"type": "function_call", "name": "sample"}]}, ""),
+    "outputs-placeholder": (
+        {
+            "output": [
+                {"type": "message", "content": [{"type": "output_text", "text": ""}]},
+                {"type": "function_call", "name": "sample"},
+            ]
+        },
+        "",
+    ),
+    "delta-tool": (
+        [
+            {"choices": [{"delta": {"content": ""}}]},
+            {"choices": [{"delta": {"tool_calls": [{"id": "x"}]}}]},
+        ],
+        "",
+    ),
     "result-empty": ({"result": ""}, ""),
     "list-empty": (["", ""], ""),
     "unknown-raw": ({"unrecognized": ""}, ""),
@@ -696,7 +721,20 @@ async def test_mcp_job_output_uses_only_the_terminal_leg_reply(monkeypatch, tmp_
     console.write_text("resuming\nformatted terminal summary\n", encoding="utf-8")
     artifact = runs_root / run_id / "job-final-response.md"
     final = "  The resumed answer ✓.\nThe second line stays.\n"
-    published = {"fresh-reply": final, "over-limit": final, "messages-mixed": " real "}
+    published = {
+        "fresh-reply": final,
+        "over-limit": final,
+        "raw-empty": "",
+        "raw-whitespace": " \t\n ",
+        "content-empty": "",
+        "messages-empty": "",
+        "messages-mixed": " real ",
+        "chat-empty": "",
+        "delta-empty": "",
+        "outputs-empty": "",
+        "result-empty": "",
+        "list-empty": "",
+    }
     if reply_state == "over-limit":
         monkeypatch.setattr(jobs, "_MAX_FINAL_RESPONSE_BYTES", len(final.encode("utf-8")) - 1)
     leg_ids = []
@@ -741,10 +779,17 @@ async def test_mcp_job_output_uses_only_the_terminal_leg_reply(monkeypatch, tmp_
                 )
                 assert request_message.function == "sample"
             elif reply_state in _MCP_REPLY_SAMPLES:
+                if reply_state == "outputs-placeholder":
+                    await branch.msgs.a_add_message(assistant_response="Earlier text")
+                    expected.append("Earlier text")
                 raw, text = _MCP_REPLY_SAMPLES[reply_state]
                 if raw is None:
                     message = AssistantResponse(content={"assistant_response": text})
                     assert "model_response" not in message.metadata
+                    if reply_state in _UNVERIFIED_BLANKS:
+                        message.metadata.update(
+                            model_response={"content": ""}, **_UNVERIFIED_BLANKS[reply_state]
+                        )
                 else:
                     message = AssistantResponse.from_response(raw)
                     assert message.model_response == raw
