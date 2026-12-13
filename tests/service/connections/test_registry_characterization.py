@@ -18,6 +18,7 @@ from lionagi.service.connections.registry import EndpointRegistry, EndpointType
 def registry(monkeypatch):
     monkeypatch.setattr(EndpointRegistry, "_entries", [])
     monkeypatch.setattr(EndpointRegistry, "_alias_owners", {})
+    monkeypatch.setattr(EndpointRegistry, "_alias_sources", {})
     monkeypatch.setattr(EndpointRegistry, "_loaded", True)
     monkeypatch.setattr(EndpointRegistry._plugin_registration, "provenance", None, raising=False)
     return EndpointRegistry

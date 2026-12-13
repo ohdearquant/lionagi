@@ -250,6 +250,7 @@ def test_explicit_selection_matches_the_automatic_path(manifest_catalog, no_plug
     # From here the process registry is empty: the explicit path must not read it.
     EndpointRegistry._entries = []
     EndpointRegistry._alias_owners = {}
+    EndpointRegistry._alias_sources = {}
     with _collection_held():
         explicit = {combo: _outcome(*combo, provider_catalog=manifest_catalog) for combo in combos}
 

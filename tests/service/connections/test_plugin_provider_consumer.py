@@ -82,11 +82,15 @@ def _isolate_endpoint_registry():
     EndpointRegistry._ensure_loaded()
     saved_entries = list(EndpointRegistry._entries)
     saved_owners = EndpointRegistry._alias_owners.copy()
+    saved_sources = {
+        key: sources.copy() for key, sources in EndpointRegistry._alias_sources.items()
+    }
     saved_loaded = EndpointRegistry._loaded
     _clear_plugin_modules()
     yield
     EndpointRegistry._entries = saved_entries
     EndpointRegistry._alias_owners = saved_owners
+    EndpointRegistry._alias_sources = saved_sources
     EndpointRegistry._loaded = saved_loaded
     _clear_plugin_modules()
 
@@ -1570,3 +1574,96 @@ if len(visits) == 1:  # Bound a regression to one extra execution.
     assert type(match_endpoint("early-owned", "chat")) is module.PluginProviderEndpoint
     assert visits == [_module_key(name)]
     assert sum(r["provider"] == "early-owned" for r in EndpointRegistry.list_providers()) == 1
+
+
+def test_verified_target_names_the_bytes_used_for_activation(write_plugin):
+    from dataclasses import FrozenInstanceError
+
+    from lionagi.ln import compute_hash
+
+    name, target = "verified-fields", "providers/endpoint.py"
+    bundle = _write_provider_plugin(write_plugin, name)
+    verified = PluginRegistry._verified_target(name, target)
+    assert verified.plugin.dir_name == name
+    assert verified.module_path == target and verified.attr is None
+    assert verified.source_bytes == (bundle / target).read_bytes()
+    assert verified.source_hash == compute_hash(verified.source_bytes, max_bytes=None)
+    with pytest.raises(FrozenInstanceError):
+        verified.source_hash = "changed"
+
+
+@pytest.fixture
+def shared_provider():
+    """Two targets share one canonical name and only one of their aliases."""
+
+    class Registry(EndpointRegistry):
+        _entries = []
+        _loading = {}
+        _alias_owners = {}
+        _alias_sources = {}
+
+        @classmethod
+        def _bundled_catalog(cls):
+            return None, None
+
+    def publish(source, *aliases):
+        with Registry._provider_slot(*source), Registry._registering_provider(*source):
+            Registry.register("joint", source[0], provider_aliases=list(aliases))(
+                type("Shared", (), {})
+            )
+
+    left = ("left", "a.py")
+    right = ("right", "b.py")
+    publish(left, "both", "left-only")
+    publish(right, "both", "right-only")
+    return Registry, publish, left, right
+
+
+def test_visibility_during_activation_never_traverses_other_endpoints(shared_provider, monkeypatch):
+    registry, _, left, right = shared_provider
+    registry.register("direct", "chat", provider_aliases=["local"])(type("Local", (), {}))
+
+    class NoScan(list):
+        def __iter__(self):
+            raise AssertionError("scanned the endpoint list")
+
+        def __getitem__(self, index):
+            raise AssertionError("indexed the endpoint list")
+
+    monkeypatch.setattr(registry, "_entries", NoScan(registry._entries))
+    known = registry._is_known_provider
+    with registry._provider_slot(*left):
+        assert not known("LEFT-only")
+        assert known("Joint") and known("both") and known("right-only")
+        assert known("LOCAL")
+        with registry._provider_slot(*right):
+            assert not known("joint") and not known("both")
+            assert not known("right-only")
+            assert known("local")
+            catalog = SimpleNamespace(fragment=lambda name: object() if name == "both" else None)
+            with monkeypatch.context() as scoped:
+                scoped.setattr(
+                    registry, "_bundled_catalog", classmethod(lambda cls: (catalog, None))
+                )
+                assert known("both") and not known("joint")
+        assert known("both") and not known("left-only")
+    assert known("left-only")
+
+
+def test_visibility_follows_published_aliases_through_reload_and_removal(shared_provider):
+    registry, publish, left, right = shared_provider
+    known = registry._is_known_provider
+    with pytest.raises(RuntimeError, match="unpublished"):
+        with registry._provider_slot(*left), registry._registering_provider(*left):
+            registry.register("joint", "new", provider_aliases=["new"])(type("Pending", (), {}))
+            assert not known("new") and not known("left-only")
+            raise RuntimeError("unpublished")
+    assert known("left-only") and not known("new")
+    publish(left, "new")
+    with registry._provider_slot(*right):
+        assert known("joint") and known("new")
+        assert not known("left-only") and not known("both")
+        with registry._lock:
+            registry._remove_entries([e for e in registry._entries if e.plugin_name == left[0]])
+        assert not known("joint") and not known("new")
+    assert known("joint") and known("both") and not known("new")
