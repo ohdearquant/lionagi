@@ -172,6 +172,45 @@ jobs:
     # no-extras checks above: the test runner's sync adds every extra to .venv.
     - name: Build the wheel
       run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+    # The release builds the source archive first and the wheel from it. Build both
+    # that way and read their member lists: the source archive holds no web client
+    # files, and its wheel matches the wheel built from the checkout above.
+    - name: Build both archives the way the release does and read their members
+      run: |
+        out="$RUNNER_TEMP/release-dist"
+        uv build --out-dir "$out"
+        set -- "$out"/lionagi-*.tar.gz
+        test "$#" -eq 1
+        sdist=$1
+        set -- "$out"/lionagi-*.whl
+        test "$#" -eq 1
+        release_wheel=$1
+        set -- "$RUNNER_TEMP"/dist/lionagi-*.whl
+        test "$#" -eq 1
+        python3 - "$sdist" "$release_wheel" "$1" <<'PY'
+        import sys
+        import tarfile
+        import zipfile
+
+        sdist, release_wheel, checkout_wheel = sys.argv[1:]
+        with tarfile.open(sdist) as archive:
+            names = sorted(m.name.split("/", 1)[1] for m in archive.getmembers() if m.isfile())
+        print(f"source archive: {len(names)} files")
+        for name in names:
+            print(f"  {name}")
+        assert "pyproject.toml" in names, "the source archive has no pyproject.toml"
+        client = [n for n in names if n.startswith("apps/studio/frontend/")]
+        assert not client, f"the source archive carries {len(client)} web client files"
+
+        def members(path):
+            with zipfile.ZipFile(path) as wheel:
+                return sorted(wheel.namelist())
+
+        built, checkout = members(release_wheel), members(checkout_wheel)
+        print(f"wheel from the source archive: {len(built)} members; from the checkout: {len(checkout)}")
+        assert built == checkout, sorted(set(built) ^ set(checkout))
+        print("both archives read: no web client files, wheels match member for member")
+        PY
     - name: Install the wheel with the studio extra into a new environment
       working-directory: ${{ runner.temp }}
       run: |
