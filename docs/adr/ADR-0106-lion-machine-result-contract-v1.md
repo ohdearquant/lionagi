@@ -775,6 +775,40 @@ a different framing and lifecycle protocol, and it breaks D1's "exactly one JSON
 on stdout" invariant, which is the single property that makes the current shape
 trivially parseable. It should not be weakened until a consumer genuinely needs it.
 
+## Proposed amendment to ADR-0106 D4 and D6 (What a terminal result describes)
+
+A result answers for one identified job, session, invocation, or occurrence. Reusing a session
+does not turn a later attempt into an update of a finished job. A session ID, a run ID, an
+invocation ID and an occurrence ID need not describe the same attempt. Preserve the requested
+identity and kind when comparing results. A missing relationship supplies no evidence of
+success or failure.
+
+A job keeps its first durable end under ADR-0107, including an indeterminate end. A later
+observation of a session, a process or the raw manifest cannot replace that end. Resolve an
+unfinished job through the existing lifecycle and reaping rules. A process observation alone
+cannot prove success. Only compare reports as contradictory for the same attempt when the link
+to that attempt is established.
+
+An entity read retains that entity's own status and the success rules of ADR-0035. A missing
+status field, a session still unclassified under ADR-0057 D1, or a failed read cannot prove a
+successful end. A historical display default is insufficient evidence for terminal results.
+The daemon session list, detail, completed filter and count, artifact verification and stream
+state treat a NULL status as completed, a recorded departure from this rule that stays in
+place until a separate decision and that no consumer may cite as proof of a successful end.
+This amendment changes no existing display, filter, schema or response shape.
+
+An attempt result, the persisted session transition and an invocation result answer separate
+questions. An invocation may record failure before every child ends. The lifecycle summary
+still waits for every recorded child. The grade of a scheduled occurrence remains distinct
+from its stored status. Preserve each caller's current precedence, evidence, uncertainty and
+redaction. Do not apply a single status order to those answers.
+
+Tests must distinguish a missing key from a nullable status, an earlier job from a reopened
+session, a prior terminal row from a concurrent transition, and a recorded end from a live
+observation. Include a failed and a cancelled child in both orders, a pending child, a lost
+terminal write and a previously reaped job. Existing wait, foreground, list and status
+consumers keep their contracts.
+
 ## Amendment — a foreground result for `li agent --machine`
 
 **Status: Accepted.** This extends D1, D3, D4, D6 and D8 for one new command in v1.
