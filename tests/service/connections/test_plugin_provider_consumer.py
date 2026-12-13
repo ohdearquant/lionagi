@@ -1667,3 +1667,81 @@ def test_visibility_follows_published_aliases_through_reload_and_removal(shared_
             registry._remove_entries([e for e in registry._entries if e.plugin_name == left[0]])
         assert not known("joint") and not known("new")
     assert known("joint") and known("both") and not known("new")
+
+
+@pytest.mark.parametrize("failure", ["contention", "activation"])
+@pytest.mark.parametrize("after_release", ["idle", "reloading", "replaced"])
+def test_failed_revalidation_releases_waiters_and_respects_new_owner(
+    shared_provider, monkeypatch, failure, after_release
+):
+    from contextlib import ExitStack, contextmanager
+
+    from lionagi.plugins.registry import _ProviderContentionError
+
+    registry, _, left, right = shared_provider
+    reserve = registry._provider_slot
+    seen = []
+
+    def install():
+        with reserve(*left) as busy, registry._registering_provider(*left):
+            assert busy is None
+            registry.register("joint", "left", provider_aliases=["both", "left-only"])(
+                type("Left", (), {})
+            )
+            registry.register("sibling", "chat", provider_aliases=["peer"])(type("Sibling", (), {}))
+
+    install()
+    original, sibling, other = registry._entries
+    error = _ProviderContentionError if failure == "contention" else PluginActivationError
+
+    def fail(cls, *source):
+        assert source == left
+        with reserve(*left) as waiter:
+            assert waiter is registry._loading[left]
+            assert not waiter.done.is_set()
+            seen.append(waiter)
+        raise error(*left, "test failure")
+
+    @contextmanager
+    def release(cls, *source):
+        try:
+            with reserve(*source) as busy:
+                yield busy
+        finally:
+            # Place a second load between release and the exception handler.
+            if after_release == "reloading":
+                assert pending.enter_context(reserve(*left)) is None
+            elif after_release == "replaced":
+                install()
+                replacements.extend(registry._entries[:2])
+
+    replacements = []
+    monkeypatch.setattr(registry, "_plugin_entry_stat", classmethod(lambda cls, *args: None))
+    monkeypatch.setattr(registry, "_provider_slot", classmethod(release))
+    monkeypatch.setattr(PluginRegistry, "activate_target", classmethod(fail))
+    with ExitStack() as pending:
+        assert registry._revalidate_plugin_entry(original) is False
+        (claim,) = seen
+        assert claim.done.is_set() and not claim.published
+        if after_release == "reloading":
+            assert registry._loading[left] is not claim
+            assert not registry._loading[left].done.is_set()
+        else:
+            assert not registry._loading
+
+    assert not registry._loading
+    evicted = failure == "activation" and after_release == "idle"
+    expected = [] if evicted else [original, sibling]
+    if after_release == "replaced":
+        assert len(replacements) == 2
+        assert replacements[0] is not original and replacements[1] is not sibling
+        expected = replacements
+    assert all(a is b for a, b in zip(registry._entries, [*expected, other], strict=True))
+    both = {right} if evicted else {left, right}
+    sources = {"joint": both, "both": both, "right-only": {right}}
+    owners = dict.fromkeys(sources, "joint")
+    if not evicted:
+        sources.update({"left-only": {left}, "sibling": {left}, "peer": {left}})
+        owners.update({"left-only": "joint", "sibling": "sibling", "peer": "sibling"})
+    assert registry._alias_sources == sources
+    assert registry._alias_owners == owners

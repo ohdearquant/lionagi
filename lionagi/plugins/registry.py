@@ -749,3 +749,8 @@ class PluginRegistry:
 
             cls._activation_cache[cache_key] = result
             return result
+
+    @staticmethod
+    def _is_provider_contention(error: PluginActivationError) -> bool:
+        """Match the exception class that signals a temporary provider conflict."""
+        return issubclass(type(error), _ProviderContentionError)
