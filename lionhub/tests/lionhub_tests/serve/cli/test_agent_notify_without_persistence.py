@@ -198,17 +198,18 @@ async def test_agent_configured_exec_notice_uses_its_run_context(
     )
     monkeypatch.setattr("lionhub.state.compat.is_compatibility_store", lambda _db: True)
     monkeypatch.setattr(DEFAULT_TERMINAL_CALLBACKS, "_registrations", {})
+    settings = {
+        "notify": {
+            "on_terminal": {
+                "enabled": True,
+                "adapter": {"kind": "exec", "argv": ["capture-notify"]},
+            }
+        }
+    }
     monkeypatch.setattr(
         notify_settings,
-        "load_settings",
-        lambda **_: {
-            "notify": {
-                "on_terminal": {
-                    "enabled": True,
-                    "adapter": {"kind": "exec", "argv": ["capture-notify"]},
-                }
-            }
-        },
+        "settings_layers",
+        lambda project_dir, *, include_project: [(tmp_path / "settings.yaml", settings)],
     )
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()

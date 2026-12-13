@@ -199,7 +199,7 @@ class _LegacyResolutionReporter:
 
     def reject(self, reason: str, diagnostic: str, /, *args: Any) -> NotifyConfigResolution:
         if reason == "filter_has_unknown_keys" and self.filter_files:
-            from lionagi.version import __version__
+            from lionagi import __version__
 
             fields = tuple(
                 f"notify.on_terminal.filter.{key} in {self.filter_files[key]}" for key in args[0]
