@@ -963,7 +963,7 @@ class EndpointRegistry:
                 # A nested lookup used to find the unfinished target's first entry.
                 # Skip that target without making its private rows visible.
                 if any(
-                    item.source == (plugin_name, module) and item.entries
+                    item.source == (plugin_name, module)
                     for item in getattr(cls._plugin_registration, "active", ())
                 ):
                     continue
