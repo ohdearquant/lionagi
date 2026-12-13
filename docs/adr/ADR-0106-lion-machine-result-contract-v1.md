@@ -775,9 +775,9 @@ a different framing and lifecycle protocol, and it breaks D1's "exactly one JSON
 on stdout" invariant, which is the single property that makes the current shape
 trivially parseable. It should not be weakened until a consumer genuinely needs it.
 
-## Proposed amendment — a foreground result for `li agent --machine`
+## Amendment — a foreground result for `li agent --machine`
 
-**Status: Proposed.** This extends D1, D3, D4, D6 and D8 for one new command in v1.
+**Status: Accepted.** This extends D1, D3, D4, D6 and D8 for one new command in v1.
 It adds a narrow exception to D8 for an observed terminal result. All existing machine
 commands keep their wire and exit contracts.
 
@@ -845,7 +845,7 @@ post-allocation errors on this command. Never substitute an earlier leg's result
 
 If the final lifecycle row is missing, unreadable or ambiguous, or its terminal
 write was lost, return `ok: false`, `data: null` and `error.kind: "unavailable"`.
-Include the IDs and one diagnostic reason in `error.detail`. Use `terminal_write_lost`
+Include both ID fields and a `reason_code` in `error.detail`. Use `terminal_write_lost`
 first for a recorded loss, then `missing` or `unreadable` for read failures, then
 `ambiguous` for an unconfirmed nonterminal row. Keep prompts, provider
 output, transcripts, arguments, exception text, paths and credentials out of the
