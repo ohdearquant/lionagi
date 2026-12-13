@@ -9,6 +9,129 @@
 - **Date**: 2026-08-01
 - **Relations**: extends ADR-0069
 
+## Proposed amendment 4 (2026-12-13) for delivery from an inbox
+
+**Proposed.** Existing control admission and claim rules remain in force.
+An operator can follow an inbox for a named running session. The watcher delivers
+a wake prompt in source order, resumes after interruption, exposes a heartbeat and
+keeps a short, separately editable loop note. Delivery means the live recipient
+durably accepted that prompt once. Showing it to the model, acting on it and
+reporting the outcome are later steps. Amendment 1 still governs a consumer that
+vanishes while applying a control.
+
+### Source and destination
+
+Bind the watch to an authorized source, its generation, a recipient and a stable
+destination identity. Resolve the name at setup. On each new admission, require
+the same live destination, scope and eligible consumer. A name reused by another
+session cannot inherit mail or a note. ADR-0143 lets a resumed session reuse a
+row, so its name or row alone cannot prove which launch is receiving. For a changed
+launch, explicitly bind new deliveries to that launch. Never redirect an unresolved
+handoff to a new launch.
+
+A team inbox supplies ordinary messages addressed to the member or broadcast to
+the team. Keep lifecycle signals out of the feed. Read a snapshot in append
+order under the existing lock and release it before handing anything off. Keep
+the message ID. The coordinator's consuming read drops IDs and marks mail read
+before handing it to a round. Neither that operation nor a human's read mark
+can stand in for delivery. Preserve both existing behaviors.
+
+Every reader must supply stable, non-reused IDs and replay in source order
+from a durable position. Require a finite replay window in records and a
+durable oldest position that can only advance within one generation. Refuse
+setup without these bounds. For a team file, the reader can expose a bounded
+suffix of the append log without changing the file or human read marks.
+Use an explicit initial position or the oldest retained record for a new
+watch. A reset, gap or unavailable saved position stops new deliveries with
+a visible reason. Never jump to the newest item.
+Treat message text as data. Only operator configuration chooses the reader,
+destination and delivery command. Bound each record, batch and command duration.
+Reject invalid input before invoking delivery and omit message bodies and
+command output from diagnostics.
+Run the delivery command as an argument vector without a shell under the
+operator's own authority. Pass message text and the rendered prompt only
+through standard input or a file the watcher owns. Neither belongs in an
+argument or environment variable. Bound the command's output and never
+deliver it to the session.
+
+### One acceptance per message
+
+Use the source identity including generation, message ID and destination identity
+as the key. Render the prompt deterministically from the immutable source
+record, bound destination and pinned template revision. Exclude mutable read
+marks, the clock, heartbeat and pending count. Persist this revision, the key,
+position and prompt fingerprint before handoff. Retrying must use the same
+bytes even if the template changes. A changed record cannot replace a pending
+one.
+
+Hold a renewable lease per destination. A takeover increases a durable lease
+number. Guard every pending write and cursor advance with the current number
+and position. A successor must resolve the stored handoff before selecting
+the next record. A stale command in flight can only repeat that handoff.
+For each source, select the oldest outstanding message first.
+
+1. Look up a prior receipt under the same authority. Return it for the same key
+   and prompt even if the session has since ended. Different content for a used
+   key is a conflict. No duplicate enqueue or redirection.
+2. For a new key, check the live recipient and commit the prompt and receipt
+   together. For an eligible local consumer, the existing message control is the
+   handoff. Reuse the per-verb admission checks and turn boundaries of Decisions
+   2 and 4. A new random control ID on each retry cannot satisfy this rule. An
+   external recipient must implement the same durable, queryable receipt contract.
+   A successful command exit alone is insufficient.
+3. Advance the saved source position only after a matching receipt. On a lost
+   reply, look up that key or repeat the same handoff. Persist a failed attempt
+   and retry with bounded backoff, keeping successors behind it. An uncertain
+   downstream effect remains visible through the existing claim and resolution
+   rules. It never triggers another wake.
+4. Advance a durable cutoff at the recipient only past positions both outside
+   the source replay window and covered by the saved cursor. Reject older
+   handoffs even from a delayed command. Then prune receipts below the cutoff.
+   A pending receipt survives until resolved. If the window overtakes a pending
+   position, look up that receipt before reporting a gap. Never assume acceptance.
+   Bound stored receipts per source and destination to the window size plus
+   one pending receipt. Stop new admissions if cleanup cannot keep this bound.
+   No ordering across unrelated sources is implied.
+
+The CLI reports the bound target, last receipt, pending position, failure state
+and heartbeat without embedding the prompt. Heartbeat advances during idle and
+backoff periods. A monitor can distinguish a stale watcher from a live watcher
+waiting to retry. A heartbeat never acknowledges mail.
+
+### Loop note
+
+The session or an authorized operator can read and replace its loop note
+through the same CLI.
+Use a bounded text value and a revision check to reject stale writes. A note
+update cannot move the cursor, change a receipt or trigger delivery.
+
+### Failure examples and acceptance checks
+
+Take messages A, B and C for one destination. Mark A read and crash before
+acceptance. Reading only unread mail on restart produces B, C. Reverse those
+two writes and lose the reply after A is accepted. Retrying without a durable
+recipient receipt produces A, A, B, C. With an atomic receipt, the second
+handoff of A instead finds the first acceptance.
+
+A finite model enumerated every sequence of zero through four choices followed
+by a successful drain. Each choice interrupts before acceptance, rejects the
+handoff, loses the reply after acceptance, interrupts before the cursor save or
+completes that save. Across 781 sequences, read-first lost mail in 606 and
+save-after without a receipt repeated mail in 658. All 781 receipt sequences
+accepted A, B and C once in order. These counts describe the model. They assume
+one ordered reader, stable retention and atomic recipient storage.
+
+Before implementation is accepted, repeat both failures with a restart on SQLite
+and PostgreSQL and a fake outside recipient. Include two competing watchers,
+a stale lease, template changes, a delayed command after pruning, duplicate
+and conflicting IDs, a human read during a handoff, a broadcast, a
+failed command, a missing source position, a dead or replaced session, a late
+claim result, a stale heartbeat and simultaneous note edits. Show failure and
+recovery through the CLI. Verify that ordinary steering and team rounds still
+work with no watcher configured.
+Verify that shell syntax and argument-like tokens in a message arrive as
+text without changing the command, its arguments or its environment.
+
 ## Amendment 3 (2026-12-03): a completion marker continues a run at the turn-end boundary
 
 A CLI-provider run ends when the provider's turn ends, which is when the model answers without a
