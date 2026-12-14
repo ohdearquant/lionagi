@@ -45,9 +45,9 @@ file-oriented fields, and a workflow definition is a database-current JSON graph
   binding. The encoding is written once in code and pinned by a test. Specs equal after this
   encoding hash the same; any changed value hashes differently.
 - Create writes revision 1. Update appends revision N+1 and moves head in one transaction. An update
-  may carry `expected_revision`. First, if the supplied revision differs from head's revision,
-  return 409 and write nothing. Then, if the `content_hash` equals the head's hash, append nothing
-  and return the head with its revision. Of two
+  may carry `expected_revision`. The rules apply in order: an `expected_revision` that is not
+  head's revision, behind head or beyond it, is answered 409 and nothing is written; then an update
+  whose `content_hash` equals head's appends nothing and returns head with its revision. Of two
   concurrent saves carrying the same `expected_revision`, at most one appends, and when both change
   the spec the other is answered 409: never two rows with one revision and never a lost update. An
   update without `expected_revision` skips the first rule; when its hash differs from head's it
@@ -224,9 +224,10 @@ their decimal value without a float conversion. Keep type and range checks. Neve
 to strings. Clients without exact integers must use the server hash and resubmit the original
 tokens or refuse the edit.
 
-Encode a token already parsed as a float from its parsed value. Use integer spelling for integral
-values, including both signs of zero. Otherwise use the shortest round-trip digits and the shorter
-of plain and unpadded exponent forms, preferring plain on a tie. Preserve historical hashes.
+For a float, encode the parsed value. Write every integral float as a decimal integer regardless
+of magnitude, including `1e300`. Both `-0.0` and `0.0` encode to the single byte `0` (hex `30`).
+For a nonintegral float, use the shortest round-trip digits and the shorter of plain and unpadded
+exponent forms, preferring plain on a tie. Preserve historical hashes.
 
 **Check.** Compare the integer tokens 9007199254740991, 9007199254740992 and 9007199254740993,
 including negative counterparts. The three integers must remain distinct. Test 1 and 1.0 for
@@ -290,26 +291,27 @@ very wide object, multibyte keys, extra whitespace, multiple individually valid 
 small nodes. A refusal must leave no partial revision, admission or echoed input. Preserve all
 permitted requests and historical reads.
 
-#### 7. Playbooks that receive another principal's input
+#### 7. Playbook binding by entry point
 
-Local playbooks keep today's default for the owner's own input. Even local processes can carry
-someone else's data. Currently undeclared or unbound placeholders warn and stay literal unless
-`strict_args: true` makes them errors.
+Currently undeclared or unbound placeholders warn and stay literal unless `strict_args: true`
+makes them errors. The last column says when the entry point must force strict binding.
 
-| Entry point | Who supplies the input | Current binding mode |
-| --- | --- | --- |
-| `li play`, `li o flow -p` or `-f` | Caller forwarding another user's arguments, text or spec | CLI applies declarations, defaults and template mode. Positional text fills `{input}` or follows a prompt without placeholders. |
-| MCP `play.submit` or `flow.submit` with playbook or file | Client or agent | Named playbooks project declared flags. CLI binds the resolved spec. |
-| `POST /api/launches/` with `play` | Client supplying arguments, prompt or extra positionals | Scalars become CLI flags. False flags and empty prompts are omitted. |
-| Studio Operator `launch_playbook` | Model proposing values for human approval | Checks names and placeholder coverage, rechecks version on approval, then uses the daemon. A declaration can pass coverage without a value. |
-| Scheduled or chained play through CLI, MCP or daemon | Schedule author or event source such as a GitHub contributor | Trigger fields fill `{{name}}` in the prompt before CLI binding. Children can inherit context. Target arguments become flags. |
-| Worker running a submitted play task | Task submitter | Stored arguments become a play command with empty trigger context. |
-| `flow_yaml` on launch, schedule or worker | YAML author | CLI takes the prompt and defaults from the file without positional input. |
-| `github_pr` on any path | Caller choosing the target and pull request contributors | Runner resolves the target and fetches the built-ins `pr_meta` and `pr_diff` before template binding. |
+| Entry point | Who supplies the input | Current binding mode | Strict after the notice |
+| --- | --- | --- | --- |
+| Direct local `li play` or `li o flow -p` or `-f`, without `github_pr` | Local caller | CLI applies declarations, defaults and template mode. Positional text fills `{input}` or follows a prompt without placeholders. | never |
+| MCP `play.submit` or `flow.submit` with playbook or file | Client or agent | Named playbooks project declared flags. CLI binds the resolved spec. | always |
+| `POST /api/launches/` with `play` | Client supplying arguments, prompt or extra positionals | Scalars become CLI flags. False flags and empty prompts are omitted. | always |
+| Studio Operator `launch_playbook` | Model proposing values for human approval | Checks names and placeholder coverage, rechecks version on approval, then uses the daemon. A declaration can pass coverage without a value. | always |
+| Scheduled or chained play through CLI, MCP or daemon | Schedule author or event source such as a GitHub contributor | Trigger fields fill `{{name}}` in the prompt before CLI binding. Children can inherit context. Target arguments become flags. | always |
+| Worker running a submitted play task | Task submitter | Stored arguments become a play command with empty trigger context. | always |
+| `flow_yaml` on launch, schedule or worker | YAML author | CLI takes the prompt and defaults from the file without positional input. | always |
+| `github_pr` on any path | Caller choosing the target and pull request contributors | Runner resolves the target and fetches the built-ins `pr_meta` and `pr_diff` before template binding. | always |
 
 Give affected callers a migration notice covering declarations, defaults and testing with
-`strict_args: true`. Then require strict binding on the listed paths when another principal supplies
-input, even if the flag is absent or false. A wider change needs a separate decision.
+`strict_args: true`. After the notice, each forwarding caller passes strict mode through the CLI
+to the binder even if the flag is absent or false. The CLI also forces strict mode whenever the
+resolved spec contains a non-null `github_pr`, including on a direct local run. All other direct
+local runs retain today's default and honor the playbook's `strict_args` setting.
 
 Before dispatch check the actual playbook and final arguments, even after schema projection or
 approval. Refuse undeclared or unbound names. Keep existing types (`str`, `int`, `float`, `bool`)
