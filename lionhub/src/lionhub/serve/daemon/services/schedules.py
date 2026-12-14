@@ -23,6 +23,11 @@ from sqlalchemy.exc import IntegrityError as SAIntegrityError
 from lionagi.ln import json_dumps, short_id
 from lionhub.orchestration.flow.spec import normalize_flow_spec_keys as normalize_flow_spec_keys
 from lionhub.orchestration.flow.spec import validate_flow_spec_fields as validate_flow_spec_fields
+from lionhub.orchestration.schedule.parsing import (
+    _LIST_LIMIT_DEFAULT,
+    _LIST_LIMIT_MAX,
+    _LIST_LIMIT_MIN,
+)
 from lionhub.orchestration.schedule.validation import (
     _GITHUB_FILTER_ALLOWED_EVENTS as _GITHUB_FILTER_ALLOWED_EVENTS,
 )
@@ -1816,7 +1821,7 @@ async def list_schedules_route(
     trigger_type: str | None = None,
     project: str | None = None,
     include_recent_runs: bool = False,
-    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    limit: Annotated[int, Query(ge=_LIST_LIMIT_MIN, le=_LIST_LIMIT_MAX)] = _LIST_LIMIT_DEFAULT,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ) -> dict[str, Any]:
     rows, total = [], 0

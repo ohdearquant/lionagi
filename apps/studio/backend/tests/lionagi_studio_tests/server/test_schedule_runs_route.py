@@ -614,6 +614,19 @@ def _seed_capped_schedule_with_run(monkeypatch, db_path: Path) -> str:
     return asyncio.run(seed())
 
 
+def test_schedule_list_route_uses_the_cli_page_size_bounds():
+    from lionhub.orchestration.schedule import parsing
+    from lionhub.serve.daemon.services.schedules import list_schedules_route
+
+    app = fastapi.FastAPI()
+    app.get("/schedules/")(list_schedules_route)
+    params = app.openapi()["paths"]["/schedules/"]["get"]["parameters"]
+    limit = next(p["schema"] for p in params if p["name"] == "limit")
+    assert limit["minimum"] == parsing._LIST_LIMIT_MIN
+    assert limit["maximum"] == parsing._LIST_LIMIT_MAX
+    assert limit["default"] == parsing._LIST_LIMIT_DEFAULT
+
+
 def test_schedule_pages_count_the_filtered_rows_and_break_update_ties(tmp_path, monkeypatch):
     path = tmp_path / "state.db"
     monkeypatch.setattr(state_db_mod, "settings", SimpleNamespace(LIONAGI_STATE_DB_URL=None))
