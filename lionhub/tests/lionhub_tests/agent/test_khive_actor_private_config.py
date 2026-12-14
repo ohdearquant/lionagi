@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -27,6 +28,7 @@ from lionhub.agent.khive_actor import (
     MINTED_CHILD_ACTOR_ENV,
     PRIVATE_CONFIG_DIRECTORY,
     attribute_khive_servers,
+    khive_requires_attribution,
     private_khive_config,
     run_khive_actor,
 )
@@ -189,6 +191,114 @@ def test_with_no_config_anywhere_the_copy_holds_no_table(tmp_path):
     assert _read(copy) == {}
 
 
+def test_khive_discovery_version():
+    reference = Path(__file__).resolve().parents[4] / "docs/internals/mcp.md"
+    release = "[khive v0.19.0](https://github.com/ohdearquant/khive/tree/"
+    commit = "eebe8474901278ec147132adf9b13a9aaab380a6"
+    assert f"{release}{commit})" in reference.read_text(encoding="utf-8"), (
+        "Re-record the discovery cases from the new khive resolver and update the pin"
+    )
+
+
+# Recorded from ohdearquant/khive v0.19.0 (eebe8474901278ec147132adf9b13a9aaab380a6).
+# Re-record on a resolver change. See crates/khive-runtime/src/engine_config.rs
+# (load_with_roots_and_source, project_config_anchor_dir, require_attributed_in_tiers),
+# engine_config_tests.rs:882–1097,2740–2955 and khive-mcp/src/serve/runtime_config.rs:244–246.
+@pytest.mark.parametrize(
+    "database, files, strict, selected, required",
+    (
+        (None, "", None, None, False),
+        (None, "named", "named", "named", True),
+        (None, "project", None, "project", False),
+        (None, "local", None, "local", False),
+        (None, "home", None, "home", False),
+        (None, "project local home", "local", "project", True),
+        (None, "local home", "home", "local", True),
+        ("store/.khive/data.db", "anchor", None, "anchor", False),
+        ("store/data.db", "anchor sibling local home", "sibling", "anchor", False),
+        ("store/data.db", "project anchor home", "anchor", "project", True),
+        ("store/data.db", "anchor local home", "local", "anchor", True),
+        ("store/data.db", "local home", "local", "home", True),
+        ("store/data.db", "local", "local", None, True),
+        ("store/data.db", "named project anchor local home", "anchor", "named", False),
+        (":memory:", "local home", None, "local", False),
+        ("~/store/data.db", "expanded local home", None, "expanded", False),
+        ("store/.khive/data.db", "anchor local home", "home", "anchor", True),
+    ),
+)
+def test_khive_0_19_0_discovery(
+    tmp_path, _clean_env, monkeypatch, database, files, strict, selected, required
+):
+    """Match the file selected for its tables and the wider search for attribution."""
+    project = tmp_path / "project"
+    project.mkdir()
+    paths = {
+        "named": project / "named.toml",
+        "project": project / "khive.toml",
+        "local": project / ".khive/config.toml",
+        "anchor": project / "store/.khive/config.toml",
+        "sibling": project / "store/config.toml",
+        "expanded": _clean_env / "store/.khive/config.toml",
+        "home": _clean_env / ".khive/config.toml",
+    }
+    if database:
+        monkeypatch.setenv("KHIVE_DB", database)
+    if "named" in files.split():
+        monkeypatch.setenv("KHIVE_CONFIG", "named.toml")
+    for name in files.split():
+        path = paths[name]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f'[actor]\nid = "agent:{name}"\nrequire_attributed = {str(name == strict).lower()}\n'
+        )
+
+    actor = _read(private_khive_config(project)).get("actor", {})
+    assert actor.get("id") == (f"agent:{selected}" if selected else None)
+    assert actor.get("require_attributed", False) is required
+    assert khive_requires_attribution(project) is required
+
+
+def test_an_existing_database_link_anchors_discovery_at_its_target(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    store = tmp_path / "store"
+    (store / ".khive").mkdir(parents=True)
+    database = store / "data.db"
+    database.touch()
+    (project / "link.db").symlink_to(database)
+    (store / ".khive/config.toml").write_text('[actor]\nid = "agent:target"\n')
+    monkeypatch.setenv("KHIVE_DB", "link.db")
+
+    assert _read(private_khive_config(project)) == {"actor": {"id": "agent:target"}}
+
+
+def test_attribution_checks_the_local_file_before_home_with_an_external_store(
+    parent, _clean_env, monkeypatch, tmp_path
+):
+    store = tmp_path / "store/.khive"
+    store.mkdir(parents=True)
+    (store / "config.toml").write_text('[actor]\nid = "agent:store"\n')
+    (parent / ".khive/config.toml").write_text("[actor]\nrequire_attributed = true\n")
+    (_clean_env / ".khive").mkdir()
+    (_clean_env / ".khive/config.toml").write_text("[actor\n")
+    monkeypatch.setenv("KHIVE_DB", str(store / "data.db"))
+
+    assert _read(private_khive_config(parent))["actor"]["require_attributed"] is True
+    assert khive_requires_attribution(parent) is True
+
+
+def test_a_strict_home_source_does_not_skip_an_earlier_invalid_local_config(
+    parent, _clean_env, monkeypatch, tmp_path
+):
+    (parent / ".khive/config.toml").write_text("[actor\n")
+    (_clean_env / ".khive").mkdir()
+    (_clean_env / ".khive/config.toml").write_text("[actor]\nrequire_attributed = true\n")
+    monkeypatch.setenv("KHIVE_DB", str(tmp_path / "store/data.db"))
+
+    with pytest.raises(ConfigurationError, match="cannot be copied"):
+        private_khive_config(parent)
+
+
 def test_an_inherited_khive_config_is_the_file_copied(parent, tmp_path, monkeypatch):
     named = tmp_path / "named.toml"
     named.write_text('[actor]\nid = "agent:named"\n')
@@ -205,8 +315,8 @@ def test_an_inherited_khive_config_naming_no_file_is_refused(parent, tmp_path, m
 
 
 def test_an_inherited_khive_db_reads_the_config_beside_the_database(parent, tmp_path, monkeypatch):
-    store = tmp_path / "store"
-    store.mkdir()
+    store = tmp_path / "store" / ".khive"
+    store.mkdir(parents=True)
     (store / "config.toml").write_text('[actor]\nid = "agent:store"\n')
     monkeypatch.setenv("KHIVE_DB", str(store / "store.db"))
 
@@ -278,6 +388,61 @@ def test_an_actor_table_written_as_dotted_keys_cannot_take_require_attributed(pa
 
 
 # --- the file itself ----------------------------------------------------------------------
+
+
+def test_private_copy_count_warns_at_the_threshold_without_removing_or_refusing(
+    parent, tmp_path, monkeypatch, caplog
+):
+    from lionhub.agent import khive_actor
+
+    home = tmp_path / "home"
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
+    monkeypatch.setattr(khive_actor, "_PRIVATE_COPY_WARNING", 2, raising=False)
+    copies = home / PRIVATE_CONFIG_DIRECTORY
+    copies.mkdir(mode=0o700, parents=True)
+    (copies / "unrelated.toml").write_text("unrelated")
+    (copies / "staging.tmp").touch()
+    (copies / ("a" * 64 + ".toml")).symlink_to(copies / "unrelated.toml")
+    (copies / ("b" * 64 + ".toml")).mkdir()
+    source = parent / ".khive" / "config.toml"
+
+    first = private_khive_config(parent)
+    assert private_khive_config(parent) == first
+    assert not [r for r in caplog.records if r.name == khive_actor.__name__]
+    source.write_text(_PARENT + "# private variation\n")
+    second = private_khive_config(parent)
+    assert second != first
+    assert private_khive_config(parent) == second
+    source.write_text(_PARENT + "# another variation\n")
+    third = private_khive_config(parent)
+    assert len({first, second, third}) == 3
+    assert all(stat.S_IMODE(os.stat(path).st_mode) == 0o400 for path in (first, second, third))
+    warnings = [r.getMessage() for r in caplog.records if r.name == khive_actor.__name__]
+    assert warnings == [
+        "Private khive config count is 2 (warning threshold 2). "
+        "Keep copies available for servers that may restart."
+    ]
+    assert str(home) not in caplog.text and "private variation" not in caplog.text
+
+
+def test_private_copy_count_on_reuse_retries_a_failed_scan(parent, tmp_path, monkeypatch, caplog):
+    from lionhub.agent import khive_actor
+
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", tmp_path / "home")
+    monkeypatch.setattr(khive_actor, "_PRIVATE_COPY_WARNING", 1, raising=False)
+
+    def unreadable(_directory):
+        raise PermissionError("private directory detail")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", unreadable)
+        first = private_khive_config(parent)
+    assert "private directory detail" not in caplog.text
+    assert private_khive_config(parent) == first
+    assert "Private khive config count is 1" in caplog.text
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", tmp_path / "another-home")
+    assert private_khive_config(parent) != first
+    assert caplog.text.count("Private khive config count is 1") == 2
 
 
 def test_the_copy_is_read_only_in_a_private_directory_and_written_once(parent, tmp_path):

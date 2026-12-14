@@ -28,7 +28,7 @@ import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import yaml
 
@@ -335,13 +335,15 @@ def _poll_seconds(value: str) -> float:
     return seconds
 
 
-def _cancel_after(remote: Remote, inv_id: str, reason: str) -> RemoteError:
-    """Cancel *inv_id* and return the error to raise, saying whether the cancel went through."""
+def _cancel_and_raise(remote: Remote, inv_id: str, reason: str) -> Never:
+    """Ask the host to cancel *inv_id*, then raise with the outcome."""
     try:
         _call(remote, "POST", f"/api/invocations/{inv_id}/cancel")
     except RemoteError as exc:
-        return RemoteError(f"{reason}; cancelling launch {inv_id} failed, it may still run: {exc}")
-    return RemoteError(f"{reason}; launch {inv_id} cancelled")
+        raise RemoteError(
+            f"{reason}; cancelling launch {inv_id} failed, it may still run: {exc}"
+        ) from None
+    raise RemoteError(f"{reason}; launch {inv_id} cancelled")
 
 
 def _sha256_file(path: Path) -> str:
@@ -408,17 +410,17 @@ def _launch(remote: Remote, args: argparse.Namespace) -> str:
     if not isinstance(inv_id, str) or not _INVOCATION_ID.fullmatch(inv_id):
         raise RemoteError(f"remote {remote.name!r} returned no invocation id")
     if started.get("action_head") != args.head:
-        raise _cancel_after(
+        _cancel_and_raise(
             remote, inv_id, f"remote {remote.name!r} did not confirm head {args.head}"
         )
     if args.account is not None and started.get("action_account") != args.account:
-        raise _cancel_after(
+        _cancel_and_raise(
             remote, inv_id, f"remote {remote.name!r} did not confirm account {args.account!r}"
         )
     if inputs and started.get("action_inputs") != inputs:
-        raise _cancel_after(remote, inv_id, f"remote {remote.name!r} did not confirm the inputs")
+        _cancel_and_raise(remote, inv_id, f"remote {remote.name!r} did not confirm the inputs")
     if outputs and started.get("action_outputs") != outputs:
-        raise _cancel_after(remote, inv_id, f"remote {remote.name!r} did not confirm the outputs")
+        _cancel_and_raise(remote, inv_id, f"remote {remote.name!r} did not confirm the outputs")
     return inv_id
 
 

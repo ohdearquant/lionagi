@@ -487,6 +487,62 @@ def test_omitted_cache_counts_are_zero_only_when_the_request_could_not_cache():
     assert price_usage(REV, _FIVE, "claude-opus-5-5", no_reads) is None
 
 
+@pytest.mark.parametrize(
+    ("speed", "geo", "cost"),
+    [
+        (None, "global", 897_600),
+        ("standard", "us", 987_360),
+        ("fast", "global", 1_795_200),
+        ("fast", "us", 1_974_720),
+    ],
+    ids=["null", "standard-us", "fast", "fast-us"],
+)
+def test_opus_response_speed_prices_all_five_categories(speed, geo, cost):
+    usage = {
+        "input_tokens": 101,
+        "output_tokens": 19,
+        "cache_read_input_tokens": 13,
+        "cache_creation_input_tokens": 18,
+        "cache_creation": {"ephemeral_5m_input_tokens": 11, "ephemeral_1h_input_tokens": 7},
+        "speed": speed,
+        "inference_geo": geo,
+    }
+    priced = price_usage(REV, _FIVE | _HOUR, "claude-opus-5-5", usage)
+    assert priced is not None and priced.cost_nusd == cost
+
+
+def test_fast_response_rates_are_specific_to_the_revision_and_exact_model():
+    model = "claude-opus-5-5"
+    usage = {"input_tokens": 1, "output_tokens": 1, "speed": "fast"}
+    unknown = UnknownOutcome("unpriced_speed")
+    for name in ("anthropic-20261012", "anthropic-20261108"):
+        old = revision_by_id(name)
+        assert old is not REV
+        assert usage_outcome(old, _NONE, model, usage) == unknown
+    assert REV.models == revision_by_id("anthropic-20261108").models
+    for other in REV.models.keys() - {model}:
+        assert usage_outcome(REV, _NONE, other, usage) == unknown
+    for speed in ("future", "FAST", True, [], {}):
+        assert usage_outcome(REV, _NONE, model, {**usage, "speed": speed}) == unknown
+    assert usage_outcome(REV, _NONE, model + "-alias", usage) == UnknownOutcome("unpriced_model")
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"inference_geo": "eu"}, "unpriced_region"),
+        ({"service_tier": "priority"}, "unpriced_tier"),
+        ({"cache_creation_input_tokens": 1}, "usage_incomplete"),
+        ({"server_tool_use": {"web_search_requests": 1}}, "unpriced_server_tool"),
+        ({"output_tokens": 2**63 // 40_000 + 1}, "usage_incomplete"),
+    ],
+    ids=["region", "tier", "cache", "tool", "overflow"],
+)
+def test_fast_response_keeps_other_pricing_checks(change, reason):
+    usage = {"input_tokens": 1, "output_tokens": 1, "speed": "fast", **change}
+    assert usage_outcome(REV, _NONE, "claude-opus-5-5", usage) == UnknownOutcome(reason)
+
+
 _NAMED_46 = "f" * 46
 
 
@@ -557,9 +613,10 @@ def test_incomplete_or_unpriced_usage_leaves_the_cost_unknown_and_says_why(chang
     assert usage_outcome(REV, _FIVE, "claude-opus-5-5", usage) == price_usage(
         REV, _FIVE, "claude-opus-5-5", usage
     )
+    revision = revision_by_id("anthropic-20261108") if change == {"speed": "fast"} else REV
     usage.update(change)
-    assert price_usage(REV, _FIVE, "claude-opus-5-5", usage) is None
-    assert usage_outcome(REV, _FIVE, "claude-opus-5-5", usage) == UnknownOutcome(reason)
+    assert price_usage(revision, _FIVE, "claude-opus-5-5", usage) is None
+    assert usage_outcome(revision, _FIVE, "claude-opus-5-5", usage) == UnknownOutcome(reason)
     # The ledger refuses a reason outside its grammar, so every reason has to fit it.
     assert _validate_reason(reason) == reason
 

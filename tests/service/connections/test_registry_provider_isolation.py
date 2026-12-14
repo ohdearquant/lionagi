@@ -60,16 +60,19 @@ def _preserved_registry():
     entries = list(EndpointRegistry._entries)
     loaded = EndpointRegistry._loaded
     owners = dict(EndpointRegistry._alias_owners)
+    sources = copy.deepcopy(EndpointRegistry._alias_sources)
     failed = EndpointRegistry._failed
-    activation_failures = EndpointRegistry._activation_failures.copy()
+    activation = _provider_compat.default_provider_catalog()._activation
+    activation_failures = activation.automatic_failures.copy()
     try:
         yield
     finally:
         EndpointRegistry._entries = entries
         EndpointRegistry._loaded = loaded
         EndpointRegistry._alias_owners = owners
+        EndpointRegistry._alias_sources = sources
         EndpointRegistry._failed = failed
-        EndpointRegistry._activation_failures = activation_failures
+        activation.automatic_failures = activation_failures
 
 
 @pytest.fixture(autouse=True)
@@ -137,8 +140,8 @@ def _install_failed_registry(monkeypatch, caplog, cases, failures):
                     catalog=_provider_compat.default_provider_catalog(),
                     entries=tuple(EndpointRegistry._entries),
                     owners=EndpointRegistry._alias_owners.copy(),
+                    sources=copy.deepcopy(EndpointRegistry._alias_sources),
                     failed=EndpointRegistry._failed,
-                    activation_failures=EndpointRegistry._activation_failures.copy(),
                 )
         finally:
             manifest.get_provider_manifest.cache_clear()
@@ -147,8 +150,10 @@ def _install_failed_registry(monkeypatch, caplog, cases, failures):
     monkeypatch.setattr(_provider_compat, "_outcome", state.catalog)
     monkeypatch.setattr(EndpointRegistry, "_entries", [copy.copy(e) for e in state.entries])
     monkeypatch.setattr(EndpointRegistry, "_alias_owners", state.owners.copy())
+    monkeypatch.setattr(EndpointRegistry, "_alias_sources", copy.deepcopy(state.sources))
     monkeypatch.setattr(EndpointRegistry, "_failed", state.failed)
-    monkeypatch.setattr(EndpointRegistry, "_activation_failures", state.activation_failures.copy())
+    activation = state.catalog._activation
+    monkeypatch.setattr(activation, "automatic_failures", activation.automatic_failures.copy())
     return state
 
 
@@ -319,6 +324,7 @@ def test_the_preserved_registry_restores_the_record_of_failed_providers():
         list(EndpointRegistry._entries),
         EndpointRegistry._loaded,
         dict(EndpointRegistry._alias_owners),
+        copy.deepcopy(EndpointRegistry._alias_sources),
         EndpointRegistry._failed,
     )
     recorded = registry_module._FailedProvider(
@@ -332,11 +338,13 @@ def test_the_preserved_registry_restores_the_record_of_failed_providers():
         EndpointRegistry._entries = []
         EndpointRegistry._loaded = False
         EndpointRegistry._alias_owners = {}
+        EndpointRegistry._alias_sources = {}
         EndpointRegistry._failed = (recorded,)
     assert (
         EndpointRegistry._entries,
         EndpointRegistry._loaded,
         EndpointRegistry._alias_owners,
+        EndpointRegistry._alias_sources,
         EndpointRegistry._failed,
     ) == before
     assert EndpointRegistry.failed_providers() == []

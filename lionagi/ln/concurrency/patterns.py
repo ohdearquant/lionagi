@@ -234,6 +234,32 @@ async def retry(
 
     Exceptions matching exclude propagate immediately without another attempt or delay.
     """
+    return await _retry(
+        fn,
+        attempts=attempts,
+        base_delay=base_delay,
+        max_delay=max_delay,
+        backoff_factor=backoff_factor,
+        retry_on=retry_on,
+        jitter=jitter,
+        exclude=exclude,
+    )
+
+
+async def _retry(
+    fn: Callable[[], Awaitable[T]],
+    *,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
+    attempts: int,
+    base_delay: float,
+    max_delay: float,
+    backoff_factor: float,
+    retry_on: tuple[type[BaseException], ...],
+    jitter: float,
+    exclude: tuple[type[BaseException], ...] = (),
+) -> T:
+    if sleep is None:
+        sleep = anyio.sleep
     if attempts < 1:
         raise ValueError("attempts must be >= 1")
     if base_delay <= 0:
@@ -270,8 +296,8 @@ async def retry(
                 if remaining <= 0:
                     raise
                 with move_on_at(deadline):
-                    await anyio.sleep(delay)
+                    await sleep(delay)
                 if current_time() >= deadline:
                     raise
             else:
-                await anyio.sleep(delay)
+                await sleep(delay)

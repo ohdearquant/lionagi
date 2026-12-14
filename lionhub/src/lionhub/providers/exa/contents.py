@@ -35,7 +35,7 @@ class ExaContentsRequest(BaseModel):
 __all__ = ("ExaContentsRequest", "ExaContentsEndpoint")
 
 
-@ExaConfigs.CONTENTS.register
+@ExaConfigs.CONTENTS._declare
 class ExaContentsEndpoint(Endpoint):
     """Exa contents endpoint — extract page text, highlights, and summaries from URLs."""
 

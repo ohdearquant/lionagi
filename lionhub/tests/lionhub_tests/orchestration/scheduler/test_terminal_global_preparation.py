@@ -42,11 +42,11 @@ class FakeDB:
         return {"session_id": None}
 
     async def fetch_one(self, _query, _params):
-        if self.scenario == "ambiguous_project":
-            return {"total": 2, "present": 2, "distinct_projects": 2}
-        if self.scenario == "no_session":
-            return {"total": 0, "present": 0, "distinct_projects": 0}
-        return {"total": 1, "present": 0, "distinct_projects": 0}
+        return {
+            "has_project": self.scenario == "ambiguous_project",
+            "has_null": self.scenario == "null_project",
+            "has_other": self.scenario == "ambiguous_project",
+        }
 
 
 def _row(kind):

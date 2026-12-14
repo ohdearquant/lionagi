@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator
 from lionagi.ln import compute_hash
 from lionhub.orchestration.state_store import open_db as _open_db
 from lionhub.orchestration.state_store import require_file_store, store_path
+from lionhub.serve.daemon.credential import daemon_token
 from lionhub.serve.daemon.launch_access import (
     DECISION_TOKEN_HEADER,
     DecisionPrincipal,
@@ -145,7 +146,7 @@ def _require_human_principal(request: Request) -> None:
             status_code=403,
             detail="approvals may only be granted or denied by the human operator principal",
         )
-    token = os.getenv("LIONAGI_STUDIO_AUTH_TOKEN")
+    token = daemon_token()
     if not token:
         raise HTTPException(
             status_code=403,
@@ -170,7 +171,7 @@ def _require_daemon_credential(request: Request) -> None:
     as granting is. Checked here as well as by the admission middleware, so the route does
     not depend on the middleware's order or on the token mode it runs in.
     """
-    token = os.getenv("LIONAGI_STUDIO_AUTH_TOKEN")
+    token = daemon_token()
     if not token:
         raise HTTPException(
             status_code=403,

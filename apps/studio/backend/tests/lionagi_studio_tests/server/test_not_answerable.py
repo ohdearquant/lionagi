@@ -190,7 +190,51 @@ def test_readiness_route_stays_200_when_store_is_server_backed(tmp_path, monkeyp
 
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] in {"unavailable", "healthy", "slow"}
+    assert body["status"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "store",
+    ["postgresql://example.invalid/db", ":memory:", "file"],
+    ids=["server", "memory", "configured-file"],
+)
+def test_readiness_never_probes_an_unrelated_default_file(tmp_path, monkeypatch, store):
+    """A readable old state.db could answer the probe after a change of store."""
+    import sqlite3
+    from contextlib import closing
+
+    import aiosqlite
+
+    from lionhub.orchestration.scheduler.engine import scheduler
+
+    default = tmp_path / "state.db"
+    configured = tmp_path / "configured.db"
+    for path in (default, configured):
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE sessions (id TEXT, updated_at INTEGER)")
+            db.execute("INSERT INTO sessions VALUES ('old', 1)")
+    file_store = store == "file"
+    _configure(monkeypatch, default=default, url=str(configured) if file_store else store)
+    monkeypatch.setattr(scheduler, "health", lambda: {"ready": True})
+    opened = []
+    connect = aiosqlite.connect
+
+    def record(database, *args, **kwargs):
+        opened.append(Path(database))
+        return connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(aiosqlite, "connect", record)
+    response = _client().get("/api/admin/readiness")
+    assert response.status_code == 200
+    assert opened == ([configured] if file_store else [])
+    body = response.json()
+    assert body["store_present"] is file_store
+    assert body["status"] == ("healthy" if file_store else "unavailable")
+    if not file_store:
+        assert body["latency_ms"] is None
+        assert body["detail"]
+        assert "example.invalid" not in response.text
+        assert default.name not in response.text
 
 
 # ── Startup must reach the routes that do the refusing ──────────────────────

@@ -12,12 +12,12 @@ to the page's origin, which the two Operator decision routes read.
 
 from __future__ import annotations
 
-import os
 from functools import partial as _partial
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
+from lionhub.serve.daemon.credential import daemon_token
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.settings import CORS_ORIGINS
 
@@ -91,7 +91,7 @@ async def redeem_pairing_code_route(request: Request, body: PairRequest) -> dict
                 "did not issue it. Run `li studio` again to open Studio."
             ),
         )
-    configured = os.getenv("LIONAGI_STUDIO_AUTH_TOKEN")
+    configured = daemon_token()
     return {
         "token": configured or grant.bearer,
         "token_source": "configured" if configured else "launch",

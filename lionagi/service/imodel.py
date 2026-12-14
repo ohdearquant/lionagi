@@ -15,12 +15,13 @@ from pydantic import BaseModel, SecretStr, ValidationError
 
 from lionagi._errors import CredentialMissingError, InputTokenCapError
 from lionagi.ln import is_coro_func, now_utc
+from lionagi.ln.concurrency import shield
 from lionagi.ln.concurrency._compat import BaseExceptionGroup, ExceptionGroup
 from lionagi.protocols.generic import Event, EventStatus, Execution, Log
 from lionagi.protocols.ids import to_uuid
 
 from ._api_telemetry import _record_response_usage, record_served_model
-from .accounts._usage_shape import _read_usage_count
+from .accounts._usage_shape import _MessageUsage, _read_usage_count
 from .connections import AgenticEndpoint, APICalling, Endpoint, match_endpoint
 from .connections.agentic_endpoint import _UNHELD_SESSION_TEXT
 from .connections.endpoint import (
@@ -36,7 +37,7 @@ from .hooks import (
     HookRegistry,
     global_hook_logger,
 )
-from .rate_limited_processor import RateLimitedAPIExecutor
+from .rate_limited_processor import RateLimitedAPIExecutor, RequestExceedsTokenWindow
 from .types import StreamChunk
 
 if TYPE_CHECKING:
@@ -284,7 +285,9 @@ def reported_input_tokens(usage: Any) -> int | None:
     )
 
 
-def _merge_streamed_usage(usage: dict[str, Any], chunk: Any) -> None:
+def _merge_streamed_usage(
+    usage: dict[str, Any], chunk: Any, messages: _MessageUsage | None = None
+) -> None:
     """Fold the usage block one streamed event carries into ``usage``.
 
     The Messages API reports the input counts on ``message_start`` (under ``message``) and
@@ -303,6 +306,9 @@ def _merge_streamed_usage(usage: dict[str, Any], chunk: Any) -> None:
         chunk = chunk.metadata.get("raw") if isinstance(chunk.metadata, dict) else None
     if not isinstance(chunk, dict):
         return
+    if messages is not None:
+        kind = chunk.get("type")
+        messages._observe_usage(kind, chunk.get("message") if kind == "message_start" else chunk)
     for holder in (chunk, chunk.get("message"), chunk.get("response")):
         block = holder.get("usage") if isinstance(holder, dict) else None
         if not isinstance(block, dict):
@@ -950,6 +956,13 @@ class iModel:  # noqa: N801
         failed = False
         validation_details = None
         agentic = isinstance(self.endpoint, AgenticEndpoint)
+        config = getattr(api_call.endpoint, "config", None)
+        messages = (
+            _MessageUsage()
+            if getattr(config, "provider", None) == "anthropic"
+            and getattr(config, "endpoint", None) == "messages"
+            else None
+        )
         try:
             await self.executor.pile.ainclude(api_call)
             if self.executor.processor is None or self.executor.processor.is_stopped():
@@ -968,7 +981,7 @@ class iModel:  # noqa: N801
                             reported_model = self._reported_served_model(i)
                             if reported_model is not None:
                                 served_model = reported_model
-                        _merge_streamed_usage(usage, i)
+                        _merge_streamed_usage(usage, i, messages)
                         if agentic and (session_id := _reported_session_id(i)):
                             # The session or thread id the CLI reported for this call.
                             api_call.metadata["provider_session_id"] = session_id
@@ -1013,7 +1026,10 @@ class iModel:  # noqa: N801
             raise ValueError(f"Failed to stream API call: {stream_error}") from stream_error
         if not failed and api_call.status == EventStatus.COMPLETED:
             self._calibrate_input_scale(api_call, usage)
-            # Endpoint.stream has no local response-cache branch.
+            # Only the estimate depends on a complete, consistent nonstandard stream.
+            # Token counts and the reported model remain observable on their own.
+            if messages is not None and not messages._can_estimate(served_model, usage):
+                served_model = None
             self._observe_response_usage(api_call, served_model, usage)
 
     @staticmethod
@@ -1058,6 +1074,7 @@ class iModel:  # noqa: N801
 
     async def _invoke_impl(self, api_call: APICalling = None, **kw) -> APICalling:
         validation_details = None
+        queued_at = None
         try:
             restored_resume = None
             agentic = isinstance(self.endpoint, AgenticEndpoint)
@@ -1076,14 +1093,24 @@ class iModel:  # noqa: N801
             if self.executor.processor is None or self.executor.processor.is_stopped():
                 await self.executor.start()
 
+            processor = self.executor.processor
+            limit = processor.limit_tokens
+            if limit is not None and limit > 0:
+                estimate = api_call.required_tokens
+                if estimate is not None and estimate > limit:
+                    raise RequestExceedsTokenWindow(
+                        f"Estimated request of {estimate} tokens exceeds the full window of {limit} tokens."
+                    )
+
             # Only this call: forward() would also send every call another caller appended
             # and has not forwarded yet. Taking it out of pending keeps a later forward()
             # from queueing it a second time.
             await self.executor.pile.ainclude(api_call)
             self.executor.pending.exclude(api_call.id)
             self.calls_sent += 1
-            await self.executor.processor.enqueue(api_call)
-            await self.executor.processor.process()
+            await processor.enqueue(api_call)
+            queued_at = processor
+            await processor.process()
 
             if api_call.status in (
                 EventStatus.PROCESSING,
@@ -1147,7 +1174,7 @@ class iModel:  # noqa: N801
                     self.endpoint.session_id = response["session_id"]
 
             return completed_call
-        except (CredentialMissingError, InputTokenCapError):
+        except (CredentialMissingError, InputTokenCapError, RequestExceedsTokenWindow):
             # Preserve typed pre-send refusals instead of hiding them in the generic wrapper.
             raise
         except Exception as e:
@@ -1159,9 +1186,14 @@ class iModel:  # noqa: N801
                 if api_call is not None:
                     self._store_served_model(api_call, None)
                 raise ValueError(f"Failed to invoke API call: {e}") from e
-        except BaseException:
+        except BaseException as exc:
             # Cancelled (a caller's timeout included) before any response was read.
             if api_call is not None:
+                if queued_at is not None and isinstance(exc, asyncio.CancelledError):
+                    if await shield(queued_at._withdraw, api_call):
+                        self.executor.pending.exclude(api_call.id)
+                        if self.executor.pile.get(api_call.id, None) is api_call:
+                            self.executor.pile.pop(api_call.id)
                 self._store_served_model(api_call, None)
             raise
         if validation_details is not None:

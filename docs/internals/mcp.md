@@ -5,6 +5,21 @@ rationale that used to live as long-form comments/docstrings in `lionhub/src/lio
 `lionagi/hooks/`, and `lionagi/plugins/`. The source now carries a 1-2 line pointer;
 this file carries the substance. Organized by module path.
 
+## Child server configuration
+
+The discovery reference is [khive v0.19.0](https://github.com/ohdearquant/khive/tree/eebe8474901278ec147132adf9b13a9aaab380a6).
+When changing this reference, record the layouts again from khive's resolver in
+`lionhub/tests/lionhub_tests/agent/test_khive_actor_private_config.py`.
+
+An inherited `KHIVE_CONFIG` selects one file. Otherwise a child server's private copy
+uses the first existing file among `khive.toml` in the server's working directory,
+the database's `.khive/config.toml` and `$HOME/.khive/config.toml`. When the database
+already lives in `.khive`, its sibling `config.toml` is the middle file. Without a
+database override, or with `:memory:`, use `.khive/config.toml` in the working directory.
+The search for `[actor].require_attributed` also considers the working directory's
+`.khive/config.toml` before the home file, even with a database elsewhere. An explicit
+`KHIVE_CONFIG` limits both searches to that file.
+
 ## lionhub/src/lionhub/serve/mcp/
 
 ### `mcp/jobs.py`
@@ -531,6 +546,16 @@ running past its deadline. A stopped delivery is not `failed`: a notifier can
 send the notice and then hang, and `failed` reads as an instruction to send it
 again. Inspect or reconcile an `unknown` rather than treating it as either
 success or a clean non-delivery.
+
+When a running delivery times out, `job.status` can include
+`notify_delivery.process_cleanup`. The same observation appears as
+`process_cleanup` on its `job.list` row. `confirmed_empty` means the group
+was identified at launch and the kernel reported it empty after termination
+within the existing reap budget. `unconfirmed` covers missing ownership,
+an unreadable check, remaining members or an exhausted budget. Absence
+means no observation, including for older records and launch failures.
+The delivery stays `unknown` in either case. Neither value authorizes
+another signal or a resend.
 
 #### signal-leader-group-safety
 

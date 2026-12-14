@@ -13,6 +13,7 @@ success — which a synthesis pass would then read as content.
 from __future__ import annotations
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
@@ -32,6 +33,7 @@ from lionhub.serve.cli.orchestrate.fanout import (
 )
 from tests._fanout_test_support import _completed as _completed
 from tests._fanout_test_support import _failed as _failed
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 
 def _fanout_env(tmp_path) -> tuple[OrchestrationEnv, RunDir, Session]:
@@ -72,6 +74,8 @@ def _wire_fanout(monkeypatch, env, assignments, run_dag, warnings=None, progress
     async def build_worker(env, *, explicit_name, **kwargs):
         branch = Branch(name=explicit_name)
         env.session.include_branches(branch)
+        if env._live_persist is not None:
+            fanout_module.register_branch_hook(env._live_persist, branch)
         return branch, "codex/model", None, False
 
     engine_run = type("EngineRunStub", (), {"run_dag": staticmethod(run_dag)})()
@@ -156,6 +160,209 @@ def _workers_then_synthesis(session, synthesis_response: str, *, assistant_text:
 
     run_dag.passes = passes
     return run_dag
+
+
+@pytest.mark.parametrize("missing", ["ensure", "branch_id"])
+async def test_fanout_skips_an_observation_without_branch_registration(missing, caplog):
+    from lionhub.orchestration.runs import _flush_fanout_windows
+
+    ensure = AsyncMock()
+    partial = {"branch_id": "unregistered", "ensure": ensure, "started_at": 10.0}
+    del partial[missing]
+    worker = {"branch_id": "worker", "ensure": ensure, "started_at": 11.0}
+    db = AsyncMock()
+    ctx = {"db": db, "fanout_windows": {"first": partial, "second": worker}}
+    committed = []
+
+    with caplog.at_level(logging.DEBUG, logger="lionagi.cli"):
+        await _flush_fanout_windows(ctx, committed)
+        await _flush_fanout_windows(ctx, committed)
+
+    ensure.assert_awaited_once_with(committed)
+    db.update_branch.assert_awaited_once_with("worker", started_at=11.0)
+    db.finalize_branch.assert_not_awaited()
+    assert committed == ["update_branch"]
+    message = "Skipping observed fanout worker times without branch registration"
+    assert caplog.record_tuples.count(("lionagi.cli", logging.DEBUG, message)) == 1
+
+
+async def test_fanout_persists_the_next_worker_when_the_first_row_cannot_be_ensured(
+    temp_db_path_without_url,
+):
+    from lionhub.orchestration.runs import _flush_fanout_windows
+    from lionhub.state.db import StateDB
+    from tests._state_seed import seed_progression_session
+
+    problem = RuntimeError("could not create the first row")
+    first = AsyncMock(side_effect=problem)
+    async with StateDB(temp_db_path_without_url) as db:
+        await seed_progression_session(
+            db,
+            id="run",
+            progression_id="run-progress",
+            invocation_kind="fanout",
+            status="running",
+            started_at=1.0,
+        )
+
+        async def ensure_second(committed):
+            await db.create_progression("worker-progress")
+            await db.create_branch(
+                {"id": "second", "session_id": "run", "progression_id": "worker-progress"}
+            )
+
+        windows = {
+            "one": {"branch_id": "first", "ensure": first, "started_at": 10.0},
+            "two": {
+                "branch_id": "second",
+                "ensure": ensure_second,
+                "started_at": 11.0,
+                "ended_at": 14.0,
+                "status": "completed",
+            },
+        }
+        ctx = {"db": db, "fanout_windows": windows}
+        committed = []
+        with pytest.raises(RuntimeError) as raised:
+            await _flush_fanout_windows(ctx, committed)
+        assert raised.value is problem
+        await _flush_fanout_windows(ctx, committed)
+        first.assert_awaited_once_with(committed)
+        assert committed == ["update_branch", "finalize_branch"]
+
+    async with StateDB(temp_db_path_without_url) as reopened:
+        row = await reopened.get_branch("second")
+        assert row is not None
+        assert (row["started_at"], row["ended_at"], row["status"]) == (11.0, 14.0, "completed")
+
+
+@pytest.mark.parametrize("operation", ["update_branch", "finalize_branch"])
+async def test_fanout_worker_write_failure_does_not_drop_later_times(operation):
+    from lionhub.orchestration.runs import _flush_fanout_windows
+
+    db = AsyncMock()
+    error = ValueError("first write failed")
+    getattr(db, operation).side_effect = [error, None]
+    windows = {
+        name: {
+            "branch_id": name,
+            "ensure": AsyncMock(),
+            "started_at": at,
+            "ended_at": at + 2,
+            "status": "failed",
+        }
+        for name, at in (("first", 1.0), ("second", 4.0))
+    }
+    committed = []
+    with pytest.raises(ValueError) as raised:
+        await _flush_fanout_windows({"db": db, "fanout_windows": windows}, committed)
+    assert raised.value is error
+    db.update_branch.assert_awaited_with("second", started_at=4.0)
+    db.finalize_branch.assert_awaited_with("second", status="failed", ended_at=6.0)
+    earlier = ["update_branch"] if operation == "finalize_branch" else []
+    assert committed == [*earlier, "update_branch", "finalize_branch"]
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_fanout_stops_on_store_refusal_or_cancellation(cancelled):
+    from lionhub.orchestration.runs import _flush_fanout_windows
+    from lionhub.state.compat import StateCompatibilityRefused
+
+    refusal = StateCompatibilityRefused("create_branch", "profile", "outside profile")
+    error = asyncio.CancelledError() if cancelled else ExceptionGroup("refused", [refusal])
+    second = AsyncMock()
+    windows = {
+        "one": {"branch_id": "first", "ensure": AsyncMock(side_effect=error), "started_at": 1.0},
+        "two": {"branch_id": "second", "ensure": second, "started_at": 2.0},
+    }
+    with pytest.raises(type(error)) as raised:
+        await _flush_fanout_windows({"db": AsyncMock(), "fanout_windows": windows}, [])
+    assert raised.value is error
+    second.assert_not_awaited()
+
+
+async def test_fanout_teardown_recognizes_a_store_failure_after_an_unrelated_error():
+    import sqlite3
+
+    from lionhub.orchestration.runs import teardown_persist
+
+    db = AsyncMock()
+    db.get_session.return_value = {"status": "running"}
+    store_error = sqlite3.OperationalError("write failed")
+    windows = {
+        name: {"branch_id": name, "ensure": AsyncMock(side_effect=error), "started_at": 1.0}
+        for name, error in (("one", ValueError("bad row")), ("two", store_error))
+    }
+    ctx = {"db": db, "fanout_windows": windows, "session_id": "run", "shared_db_registered": False}
+    assert await teardown_persist(ctx) == "running"
+    assert ctx["teardown_store_error"] is store_error
+    db.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("run_status", ["failed", "cancelled"])
+async def test_fanout_keeps_each_workers_observed_times(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, temp_db_path_without_url, run_status
+):
+    from lionagi.protocols.messages.manager import MessageManager
+    from lionagi.session.signal import NodeCancelled, NodeStarted
+    from lionhub.serve.cli.orchestrate._orchestration import start_live_persist, stop_live_persist
+    from lionhub.state.db import StateDB
+
+    env, _, session = _fanout_env(tmp_path)
+    assignments = [TaskAssignment(task=str(i), assignee="worker") for i in range(6)]
+    ids: list[str] = []
+
+    async def run_dag(graph, **kwargs):
+        nodes = list(graph.internal_nodes.values())
+        ids.extend(str(node.branch_id) for node in nodes)
+        ctx = env._live_persist
+        handlers = {str(branch.id): handle for branch, handle in ctx["hooks"]}
+
+        async def emit(event, worker, at):
+            # An identical name on every event cannot identify its worker.
+            await session.emit(event(op_id=str(nodes[worker].id), name="worker", created_at=at))
+
+        await emit(NodeStarted, 0, 10.0)
+        await emit(NodeStarted, 1, 11.0)
+        await emit(NodeStarted, 0, 12.0)
+        await emit(NodeStarted, 2, 13.0)
+        await emit(NodeStarted, 3, 14.0)
+        assert await ctx["db"].get_branch(ids[0]) is None
+        await handlers[ids[0]](
+            MessageManager.create_instruction(instruction="work", sender="u", recipient=ids[0])
+        )
+        await emit(NodeFailed, 1, 15.0)  # No message ever arrives.
+        await emit(NodeCompleted, 0, 16.0)
+        await emit(NodeCancelled, 2, 17.0)
+        await emit(NodeCancelled, 4, 18.0)  # Never started.
+        await emit(NodeCancelled, 0, 19.0)
+        await emit(NodeStarted, 1, 20.0)
+        await session.emit(NodeStarted(op_id="unknown", name="worker", created_at=21.0))
+        return {"operation_results": {nodes[0].id: "saved"}}
+
+    _wire_fanout(monkeypatch, env, assignments, run_dag)
+    await start_live_persist(env, invocation_kind="fanout")
+    try:
+        await fanout_module._run_fanout_inner("codex/model", "work", env=env, num_workers=6)
+    finally:
+        await stop_live_persist(env, status=run_status)
+
+    async with StateDB(temp_db_path_without_url) as db:
+        assert not await db.finalize_branch(ids[0], status="failed", ended_at=22.0)
+        rows = {row["id"]: row for row in await db.list_branches(str(session.id))}
+    assert set(rows) == set(ids[:5])  # The sixth worker had no signal and no message.
+    first, second, cancelled, interrupted, queued = (rows[bid] for bid in ids[:5])
+
+    def window(row):
+        return row["started_at"], row["ended_at"], row["status"]
+
+    assert window(first) == (10.0, 16.0, "completed")
+    assert window(second) == (11.0, 15.0, "failed")
+    assert first["started_at"] < second["started_at"] < second["ended_at"] < first["ended_at"]
+    assert window(cancelled) == (13.0, 17.0, "cancelled")
+    assert window(queued) == (None, 18.0, "cancelled")
+    assert interrupted["status"] == run_status and interrupted["started_at"] == 14.0
+    assert interrupted["ended_at"] is not None
 
 
 async def test_a_failed_worker_flips_terminal_status_and_renders_its_marker(
