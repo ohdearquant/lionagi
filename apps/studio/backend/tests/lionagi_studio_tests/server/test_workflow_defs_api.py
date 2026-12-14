@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 import lionhub.state.db as state_db_mod
+from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 aiosqlite = pytest.importorskip("aiosqlite", reason="aiosqlite not installed")
 pytest.importorskip("fastapi", reason="studio extra not installed")
@@ -646,6 +647,31 @@ async def test_workflow_mappings_reject_invalid_scalars_before_effects(patched_s
     setup.assert_not_awaited()
 
 
+async def test_workflow_integer_and_rounded_decimal_have_different_hashes(patched_svc):
+    from hashlib import sha256
+
+    exact = b'{"value":9007199254740993,"version":1}'
+    rounded = b'{"value":9007199254740992,"version":1}'
+    decimal = b'{"value":9007199254740993.0,"version":1}'
+    async with _workflow_http() as client:
+        created = await client.post(
+            "/api/workflow-defs/", content=b'{"name":"numbers","spec_json":' + exact + b"}"
+        )
+        assert created.status_code == 201
+        path = f"/api/workflow-defs/{created.json()['id']}"
+        first = (await client.get(path)).json()
+        assert first["spec_json"]["value"] == 9007199254740993
+        assert first["content_hash"] == sha256(exact).hexdigest()
+        for body in (decimal, rounded):
+            result = await client.put(path, content=b'{"spec_json":' + body + b"}")
+            assert result.status_code == 200 and result.json()["revision"] == 2
+            head = (await client.get(path)).json()
+            assert head["spec_json"]["value"] == 9007199254740992
+            assert head["content_hash"] == sha256(rounded).hexdigest()
+        old = (await client.get(path, params={"content_hash": first["content_hash"]})).json()
+        assert old["spec_json"] == first["spec_json"] and old["revision"] == 1
+
+
 async def test_workflow_escape_pair_and_literal_have_one_revision(patched_svc):
     import json
 
@@ -725,6 +751,124 @@ async def test_workflow_request_keeps_body_validation(patched_svc, raw):
     assert response.status_code == 422
     error = response.json()["detail"][0]
     assert error["loc"][0] == "body" and error["msg"] != "Duplicate JSON name"
+
+
+@pytest.mark.parametrize("size", [2_097_151, 2_097_152])
+async def test_workflow_request_allows_the_full_body_budget(
+    patched_svc, temp_db_path_without_url, size
+):
+    svc, _ = patched_svc
+    body = b'{"name":"edge"}'
+
+    async def chunks():
+        yield body
+        yield b" " * (size - len(body))
+
+    async with _workflow_http() as client:
+        response = await client.post(
+            "/api/workflow-defs/", content=chunks(), headers={"Content-Encoding": "Identity"}
+        )
+    assert response.status_code == 201, response.text
+    assert (await svc.get_workflow_def(response.json()["id"]))["revision"] == 1
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "headers"),
+    [
+        ("POST", "", {}),
+        ("PUT", "id", {"Content-Length": "1"}),
+        ("POST", "id/check-run", {}),
+        ("POST", "id/run", {"Content-Length": "2097152"}),
+    ],
+    ids=["create", "update", "check", "run"],
+)
+async def test_workflow_body_limit_precedes_json_store_and_execution(
+    patched_svc, monkeypatch, method, path, headers
+):
+    from unittest.mock import AsyncMock, Mock
+
+    from lionagi_studio.services import workflow_run
+
+    svc, _ = patched_svc
+    parse, store, run = AsyncMock(), Mock(), AsyncMock()
+    monkeypatch.setattr(svc._WorkflowRequest, "json", parse)
+    monkeypatch.setattr(svc, "StateDB", store)
+    monkeypatch.setattr(workflow_run, "run_workflow_def", run)
+
+    async def chunks():
+        body = b'{"inputs":{"topic":"private"},"expected_spec":{},"expected_profiles":{}}'
+        yield body
+        yield b" " * (2_097_152 - len(body))
+        yield b" "
+
+    async with _workflow_http() as client:
+        response = await client.request(
+            method, "/api/workflow-defs/" + path, content=chunks(), headers=headers
+        )
+    assert response.status_code == 413
+    assert response.json() == {"detail": "Workflow request exceeds 2097152 bytes"}
+    parse.assert_not_awaited()
+    store.assert_not_called()
+    run.assert_not_awaited()
+
+
+async def test_workflow_stops_reading_on_unsupported_encoding_or_first_excess_byte():
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from lionagi_studio.services.workflow_defs import _WorkflowRequest
+
+    scope = {
+        "type": "http",
+        "headers": [(b"content-encoding", b"identity"), (b"content-encoding", b"gzip")],
+    }
+    receive = AsyncMock(side_effect=AssertionError("read an unsupported request"))
+    with pytest.raises(HTTPException) as failure:
+        await _WorkflowRequest(scope, receive).body()
+    assert failure.value.status_code == 415
+    assert "identity" in failure.value.detail
+    receive.assert_not_awaited()
+
+    events = [
+        {"type": "http.request", "body": chunk, "more_body": True}
+        for chunk in (b"x" * 2_097_152, b"x")
+    ]
+    receive = AsyncMock(side_effect=events)
+    with pytest.raises(HTTPException) as failure:
+        await _WorkflowRequest({"type": "http", "headers": []}, receive).body()
+    assert failure.value.status_code == 413
+    assert receive.await_count == 2
+
+
+async def test_workflow_rejects_many_small_nodes_as_one_oversized_spec(
+    patched_svc, temp_db_path_without_url
+):
+    import json
+
+    svc, _ = patched_svc
+    created = await svc.create_workflow_def({"name": "original"})
+    def_id = created["id"]
+    nodes = [
+        {
+            "id": f"n{i}",
+            "kind": "chat",
+            "pos": {"x": i, "y": 0},
+            "config": {"prompt": "private" + "é" * 2700},
+        }
+        for i in range(200)
+    ]
+    body = json.dumps(
+        {"name": "changed", "spec_json": _spec(nodes=nodes, edges=[])}, ensure_ascii=False
+    ).encode()
+    assert len(body) < 2_097_152
+    async with _workflow_http() as client:
+        for method, suffix in (("POST", ""), ("PUT", def_id)):
+            result = await client.request(method, "/api/workflow-defs/" + suffix, content=body)
+            assert result.status_code == 422
+            assert result.json() == {"detail": "Workflow spec exceeds 1048576 UTF-8 bytes"}
+    assert [d["name"] for d in await svc.list_workflow_defs()] == ["original"]
+    assert await svc.get_workflow_def(def_id, revision=2) is None
 
 
 async def test_two_http_editors_share_one_successor(patched_svc):

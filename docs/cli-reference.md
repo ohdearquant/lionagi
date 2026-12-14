@@ -728,6 +728,38 @@ Inside `prompt:`, three rules:
 3. If the template has no `{...}` placeholders, the positional text is
    appended after a blank line.
 
+### Prepare for strict argument checks on forwarded runs
+
+A future release will reject undeclared or unbound playbook placeholders
+before model work. These paths will enforce the checks even with
+`strict_args: false`.
+
+- MCP `play.submit` and `flow.submit` with a playbook or file
+- Daemon launches, Studio Operator `launch_playbook`, schedules, chains
+  and worker tasks, including forwarded `flow_yaml` files
+- Any run with a non-null `github_pr`, including a local run
+
+Other direct `li play`, `li o flow -p` and `li o flow -f` runs will keep
+honoring the playbook's `strict_args` setting and its default of `false`.
+
+1. Declare each custom placeholder under `args` with its type (`str`,
+   `int`, `float` or `bool`). Supply a value or a suitable default for each.
+   In the audit example, `{mode}` defaults to `dry`.
+2. Supply positional text for `{input}`. For a file that runs without
+   positional text, use a declared argument with a default instead.
+   Only a pull request run supplies `{pr_meta}` and `{pr_diff}`.
+3. Test with `strict_args: true` at the top level of the playbook. Try
+   each launch path with overrides and defaults. Omit a required value
+   and check that the run stops. Verify that `false`, `0` and `""` reach
+   the prompt as intended. Some launchers currently omit false flags
+   or empty inputs.
+
+If an existing schedule stored an explicit `false` for a boolean argument
+whose default is `true`, the playbook will run with `false`.
+
+Binding checks names and values. Keep model and tool permissions limited
+because supplied text can still influence the model.
+
 ### Invocation
 
 ```bash
