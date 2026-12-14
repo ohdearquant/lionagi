@@ -5299,7 +5299,7 @@ async def _synthesize(
     if admission_deadline is not None:
         from lionagi.operations.flow import _FlowAdmission
 
-        admission = _FlowAdmission(admission_deadline, {})
+        admission = _FlowAdmission(admission_deadline, {}, settled_inputs_for=synth_node)
     synth_exc: BaseException | None = None
     try:
         synth_result_raw = await exec_result.engine_run.run_dag(
@@ -6685,8 +6685,6 @@ async def _run_flow_inner(
         and (with_synthesis or exec_result.n_spawned)
         and exec_result.agent_results
     ):
-        if admission_deadline is not None and current_time() >= admission_deadline:
-            raise LionTimeoutError("Flow timed out before synthesis.")
         synthesis_result = await _synthesize(
             env,
             prompt,

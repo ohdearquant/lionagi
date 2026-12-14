@@ -39,6 +39,8 @@ from .test_flow_written_graph import _node, _source
         "written",
         "synthesis",
         "phase",
+        "gate_worker",
+        "gate_phase",
         "invoked",
         "failed",
     ],
@@ -48,6 +50,7 @@ def test_completion_and_required_synthesis(case, run_root, monkeypatch):
     run = env.run
     invoke_id = str(uuid4())
     calls, crossed, observed = [], [], {}
+    rejected = case in ("gate_worker", "gate_phase")
     written = case == "written"
     graph = _source(run_root, [_node("alpha")]) if written else None
     record = flow.CheckpointWriter.record
@@ -73,7 +76,9 @@ def test_completion_and_required_synthesis(case, run_root, monkeypatch):
         calls.append(name)
         if name == "alpha":
             observed["session_id"] = env._live_persist["session_id"]
-            if case in ("last", "play", "play_pending", "written"):
+            if rejected:
+                node.metadata["is_gate"] = True
+            if case in ("last", "play", "play_pending", "written", "gate_worker"):
                 await cross("worker")
         elif case in ("invoked", "failed"):
             await cross("synthesis")
@@ -81,7 +86,7 @@ def test_completion_and_required_synthesis(case, run_root, monkeypatch):
                 raise ValueError("synthesis failed late")
         answer = "answer from " + name
         await node._branch.msgs.a_add_message(assistant_response=answer)
-        return answer
+        return {"gate_verdict": "reject"} if rejected and name == "alpha" else answer
 
     async def save(writer, name, **fields):
         if case in ("settled", "synthesis") and not crossed:
@@ -90,7 +95,7 @@ def test_completion_and_required_synthesis(case, run_root, monkeypatch):
 
     async def entering(environment, name):
         await phase(environment, name)
-        if case == "phase" and name == "synthesizing":
+        if case in ("phase", "gate_phase") and name == "synthesizing":
             await cross("setup")
 
     monkeypatch.setattr(flow, "setup_orchestration", setup)
@@ -113,7 +118,8 @@ def test_completion_and_required_synthesis(case, run_root, monkeypatch):
                     invocation_id=invoke_id,
                     graph_source=graph,
                     playbook_name="sample" if case.startswith("play") else None,
-                    with_synthesis=case in ("synthesis", "phase", "invoked", "failed", "written"),
+                    with_synthesis=rejected
+                    or case in ("synthesis", "phase", "invoked", "failed", "written"),
                     no_mcp_config=True,
                     reactive_spec="off",
                     timeout=2,
@@ -144,7 +150,18 @@ def test_completion_and_required_synthesis(case, run_root, monkeypatch):
     assert saved["version"] == (4 if written else 2)
     assert list(saved["ops"]) == ["alpha"]
     assert saved["ops"]["alpha"]["status"] == "completed"
-    assert saved["ops"]["alpha"]["response"] == "answer from alpha"
+    if rejected:
+        assert saved["ops"]["alpha"]["response"] == {"gate_verdict": "reject"}
+        assert observed["session"]["status_reason_code"] == RunReasons.COMPLETED_GATE_REJECTED
+        assert inv["status_reason_code"] == RunReasons.COMPLETED_GATE_REJECTED
+        skipped = [
+            op
+            for op in env.builder.get_graph().internal_nodes.values()
+            if op.metadata.get("skip_reason_gate_id")
+        ]
+        assert len(skipped) == 1 and skipped[0].execution.status.value == "skipped"
+    else:
+        assert saved["ops"]["alpha"]["response"] == "answer from alpha"
     if case == "failed":
         assert calls == ["alpha", "orchestrator"] and not run.synthesis_path.exists()
         assert result is None and code == 1 and status == "failed" and "timeout" not in observed

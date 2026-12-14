@@ -198,6 +198,7 @@ class _FlowAdmission(dict):
 
     deadline: float | None
     replacements: dict[UUID, UUID]
+    settled_inputs_for: UUID | None = None
     deferred: set[UUID] = field(default_factory=set, init=False)
 
 
@@ -796,10 +797,15 @@ class DependencyAwareExecutor:
 
         settle = True
         try:
-            if self._defer_if_expired(operation):
+            # A separate synthesis pass has only settled inputs. Resolve its gate veto
+            # before deciding whether the deadline withheld an invocation (ADR-0069 A3).
+            settled = (
+                self._admission is not None and self._admission.settled_inputs_for == operation.id
+            )
+            if not settled and self._defer_if_expired(operation):
                 return
             should_execute = await self._check_edge_conditions(operation)
-            if self._defer_if_expired(operation):
+            if (should_execute or not settled) and self._defer_if_expired(operation):
                 return
 
             if not should_execute:

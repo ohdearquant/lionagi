@@ -70,10 +70,11 @@ def replay(run_root, monkeypatch):
         if name == "executing" and replay.defer_all:
             replay.expired = True
 
-    async def synthesize(*args, **kwargs):
-        replay.syntheses += 1
-
     async def finish(node):
+        # Count actual invocations, including the executor's admission and gate checks.
+        if node._branch is replay.env.orc_branch:
+            replay.syntheses += 1
+            return "synthesis"
         replay.calls.append(node)
         await node._branch.msgs.a_add_message(assistant_response="answer")
         return replay.response(node)
@@ -120,7 +121,6 @@ def replay(run_root, monkeypatch):
     monkeypatch.setattr(flow, "current_time", clock)
     monkeypatch.setattr(flow, "_persist_session_phase", check_phase)
     monkeypatch.setattr(flow, "plan", planning)
-    monkeypatch.setattr(flow, "_synthesize", synthesize)
     monkeypatch.setattr(flow, "_finalize_flow", lambda *args, **kwargs: "done")
     monkeypatch.setattr(Operation, "_invoke", finish)
     return replay
