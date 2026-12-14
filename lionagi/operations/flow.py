@@ -193,7 +193,7 @@ class FlowEvent:
 
 
 @dataclass(eq=False, repr=False)
-class _FlowAdmission(dict[str, Any]):
+class _FlowAdmission(dict):
     """The CLI passes admission state alongside the shared executor reference."""
 
     deadline: float | None

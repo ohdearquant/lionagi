@@ -3258,7 +3258,8 @@ def _reconstruct_spawned_nodes(
     for row in retries:
         anchor = to_uuid(row["parent_id"])
         retry = built[row["node_id"]]
-        graph.splice_after(anchor, retry)[0].label = ["escalation"]
+        edge = graph.splice_after(anchor, retry)[0]
+        edge.label = ["escalation"]
         dag_state.replacements[anchor] = retry.id
     for row in checkpoint_spawned:
         if not row.get("parent_id") or "escalated_from" in row:
