@@ -28,3 +28,20 @@ def test_monitor_help_explains_flow_entity_types():
     controls = reference.split("### `li o ctl`", 1)[1].split("\n---", 1)[0]
     assert "li monitor --type session" in controls
     assert "Flow runs are sessions" in controls
+
+
+def test_flow_and_play_cutoffs_match_the_reference():
+    from lionhub.serve.cli.main import _handle_play_shortcut
+    from lionhub.serve.cli.orchestrate import add_orchestrate_subparser
+
+    parser = argparse.ArgumentParser()
+    add_orchestrate_subparser(parser.add_subparsers())
+    reference = (Path(__file__).parents[2] / "docs" / "cli-reference.md").read_text()
+    for command, seconds in (
+        (["o", "flow", "--timeout", "600", "--deadline-grace", "30"], 30),
+        (["play", "review", "--timeout", "600", "--deadline-grace", "0"], 0),
+    ):
+        assert "li " + " ".join(command) in reference
+        args = parser.parse_args(_handle_play_shortcut(command))
+        assert args.timeout == 600 and args.deadline_grace == seconds
+    assert parser.parse_args(["o", "flow", "--timeout", "600"]).deadline_grace is None

@@ -169,6 +169,8 @@ class CheckpointWriter:
     manifest_revision: int = 0
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     _seq: int = field(default=0, repr=False, compare=False)
+    _deadline: Any = field(default=None, init=False, repr=False, compare=False)
+    _confirmed: bool = field(default=False, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         # A written graph's run is the only writer of version 4 (ADR-0069 Amendment 4 G4),
@@ -414,6 +416,9 @@ class CheckpointWriter:
             elif inputs is not None:
                 entry["inputs"] = inputs
             await self._write_locked(ops={**self.ops, agent_id: entry})
+            run = self._deadline
+            if run is not None and agent_id in run.commands:
+                run.unlaunched[run.commands[agent_id]] = (agent_id, execution, entry, prior)
             return execution
 
     async def record_group(self, agent_id: str, group: dict[str, Any]) -> None:
@@ -484,6 +489,36 @@ class CheckpointWriter:
         async with self._lock:
             await self._write_locked()
 
+    async def finish_deadline(self, run) -> None:
+        """Withdraw only starts still owned here, under the run's execution lease."""
+        async with self._lock:
+            if self._deadline is not run:
+                raise RuntimeError("The flow no longer owns its writer.")
+            if not self._confirmed or run.phase == "first_checkpoint":
+                run.report["checkpoint"] = "unconfirmed"
+                return
+            ops = self.ops.copy()
+            for node, (agent, execution, entry, prior) in run.unlaunched.items():
+                if (
+                    run.commands.get(agent) != node
+                    or ops.get(agent) is not entry
+                    or entry.get("status") != "started"
+                    or entry.get("agent_id") != agent
+                    or entry.get("execution") != execution
+                    or "group" in entry
+                ):
+                    # An unproven start stays subject to H9. Absence of a
+                    # group is never the evidence that launch was withheld.
+                    run.report.setdefault("uncertain_starts", []).append(str(node))
+                    continue
+                if prior is None:
+                    del ops[agent]
+                else:
+                    ops[agent] = prior
+            run.report["checkpoint"] = "confirmed"
+            if run.stopped is not None or run.unlaunched:
+                await self._write_locked(ops=ops, terminal=run)
+
     async def _write_locked(
         self,
         *,
@@ -495,15 +530,21 @@ class CheckpointWriter:
         items: dict[str, dict[str, Any]] | None = None,
         item_events: list[dict[str, Any]] | None = None,
         manifest_revision: int | None = None,
+        terminal: Any = None,
     ) -> None:
         """Write the whole checkpoint with each given part in place of the writer's own, and
         take each part only once the write has succeeded: a write that raises leaves the
         writer as it was, so no later write carries a transition whose own write failed
         (ADR-0069 Amendment 6 H9)."""
+        run = self._deadline
+        if run is not None and terminal is not run:
+            run.check()
         self._seq += 1
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(f"checkpoint.{self._seq}.tmp")
         state = self.to_dict()
+        if terminal is not None and terminal.stopped is not None:
+            state["flow_deadline"] = terminal.report
         parts = (
             ("plan", plan),
             ("ops", ops),
@@ -527,7 +568,6 @@ class CheckpointWriter:
         payload = json.dumps(state, default=str)
         if state["version"] != GRAPH_V2_CHECKPOINT_VERSION:
             tmp.write_text(payload)
-            os.replace(tmp, self.path)
         else:
             # A version 5 transition is on disk before the op or its dependent is released
             # (H9): the file's bytes, then the rename in its directory.
@@ -535,8 +575,19 @@ class CheckpointWriter:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(tmp, self.path)
+        if run is not None and terminal is not run:
+            try:
+                run.check()
+            except asyncio.CancelledError:
+                tmp.unlink(missing_ok=True)
+                raise
+        self._confirmed = False
+        os.replace(tmp, self.path)
+        if state["version"] == GRAPH_V2_CHECKPOINT_VERSION:
             _fsync_directory(self.path.parent)
+        if run is not None and terminal is not run:
+            run.check()
+        self._confirmed = True
         self.plan = state["plan"]
         self.ops = state["ops"]
         self.spawned = state["spawned"]
@@ -625,7 +676,33 @@ def _load_checkpoint_for_run(target: str) -> tuple[RunDir, dict[str, Any]] | Non
     if run_dir is None:
         return None
     if run_dir.checkpoint_path.exists():
-        return run_dir, load_checkpoint(run_dir.checkpoint_path)
+        checkpoint = load_checkpoint(run_dir.checkpoint_path)
+        if not isinstance(checkpoint, dict):
+            return run_dir, checkpoint
+        saved = checkpoint.get("flow_deadline")
+        config = checkpoint.get("config")
+        if saved is not None or (
+            isinstance(config, dict) and config.get("deadline_grace") is not None
+        ):
+            try:
+                reported = run_dir.read_manifest().get("flow_deadline")
+            except (OSError, ValueError, AttributeError) as exc:
+                raise FlowResumeError("Cannot verify the flow deadline decision.") from exc
+            if (
+                saved is not None
+                or isinstance(reported, dict)
+                and (reported.get("limit") == "B" or reported.get("checkpoint") == "unconfirmed")
+            ):
+                if (
+                    not isinstance(saved, dict)
+                    or saved.get("limit") != "B"
+                    or saved.get("checkpoint") != "confirmed"
+                    or saved != reported
+                ):
+                    raise FlowResumeError(
+                        "Missing or conflicting deadline decision. Cannot resume."
+                    )
+        return run_dir, checkpoint
     _raise_if_persistence_degraded(run_dir)
     return None
 

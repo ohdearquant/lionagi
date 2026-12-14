@@ -198,6 +198,7 @@ ORCHESTRATE_FLOW_FLAGS = [
     "--bypass",
     "--correlation-id",
     "--cwd",
+    "--deadline-grace",
     "--dry-run",
     "--effort",
     "--fast",

@@ -17,6 +17,7 @@ from datetime import datetime
 from urllib.parse import unquote_to_bytes
 
 from lionagi.ln.concurrency import sleep
+from lionagi.service._admission_notice import _flow_attempt
 
 from .resilience import _retry_with_backoff
 
@@ -317,7 +318,7 @@ def _send(endpoint):
 
 
 async def _request(endpoint, send, /, **kwargs):
-    with _send(endpoint) as observe:
+    with _send(endpoint) as observe, _flow_attempt("http"):
         response = await send(**kwargs)
         observe(response)
         return response
@@ -325,7 +326,7 @@ async def _request(endpoint, send, /, **kwargs):
 
 @asynccontextmanager
 async def _stream(endpoint, open_stream, /, **kwargs):
-    with _send(endpoint) as observe:
+    with _send(endpoint) as observe, _flow_attempt("http"):
         async with open_stream(**kwargs) as response:
             observe(response)
             yield response
