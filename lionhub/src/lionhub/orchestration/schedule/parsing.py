@@ -511,7 +511,7 @@ def build_create_body(args: argparse.Namespace) -> tuple[dict[str, Any] | None, 
         if args.max_tokens <= 0:
             return None, f"--max-tokens must be a positive integer, got {args.max_tokens}."
         body["budget_tokens"] = args.max_tokens
-    if args.prompt:
+    if args.prompt or (action_kind == "play" and args.prompt == ""):
         body["action_prompt"] = args.prompt
     if args.model:
         body["action_model"] = args.model

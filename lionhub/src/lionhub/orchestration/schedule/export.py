@@ -257,11 +257,10 @@ def _convert_legacy_target(row: dict[str, Any], *, flows_dir: Path, manifest_dir
             raise ValueError("action_kind='play' row has no action_playbook")
         if row.get("action_prompt"):
             raise ValueError(
-                "action_kind='play' row has an action_prompt, which the scheduled launch "
-                "passes to the play, but a playbook target has no field to carry it -- "
-                "dropping it would silently change fire behavior"
+                "action_kind='play' row has a non-empty action_prompt that a playbook "
+                "target cannot carry. Dropping it would change the launch."
             )
-        return PlaybookTarget(kind="playbook", name=name, args={})
+        return PlaybookTarget(kind="playbook", name=name, prompt=row.get("action_prompt"))
     if kind == "flow_yaml":
         content = row.get("action_flow_yaml")
         if not content:
@@ -495,6 +494,14 @@ def build_managed_export_document(
         # and written back as it was it would resolve differently on re-apply.
         execution["project"] = row.get("action_project") or None
         authored["execution"] = execution
+        # An older authored spec cannot record a stored empty play input.
+        target = authored.get("target")
+        if (
+            isinstance(target, dict)
+            and target.get("kind") == "playbook"
+            and row.get("action_prompt") == ""
+        ):
+            authored["target"] = {**target, "prompt": ""}
         try:
             member = ScheduleMember.model_validate(authored)
             # Apply refuses a playbook the launch would refuse, a `li play` subcommand among them,

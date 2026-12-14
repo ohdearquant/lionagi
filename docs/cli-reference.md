@@ -757,6 +757,10 @@ honoring the playbook's `strict_args` setting and its default of `false`.
 If an existing schedule stored an explicit `false` for a boolean argument
 whose default is `true`, the playbook will run with `false`.
 
+If `li schedule apply --dry-run` reports an empty stored `action_prompt`,
+add `prompt: ""` under the playbook's `target` to preserve that input
+without rewriting the row.
+
 Binding checks names and values. Keep model and tool permissions limited
 because supplied text can still influence the model.
 

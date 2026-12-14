@@ -334,6 +334,14 @@ non-empty inline YAML. `max_runs`, `budget_usd`, and `budget_tokens` must be pos
 `rate_limit` must contain positive `max_fires` and `window_sec` integers. Cron expressions are
 interpreted in `SCHEDULER_TZ`, while `next_fire_at` remains a UTC epoch.
 
+A ScheduleSet playbook target accepts an optional `prompt` of `""` or `null`. The empty string
+supplies an empty positional input. Omission and `null` supply no input and retain the existing
+resolved target and digest. Non-empty text stays outside this field because it would introduce
+a second way to supply task text alongside the playbook's declared arguments. Export and
+adoption preserve an explicit empty input. Omitting the field never clears a stored empty input
+or rewrites the row. Apply reports `action_prompt` and asks for `prompt: ""` under `target`.
+Adding that line to describe an existing empty input leaves the row and its digest unchanged.
+
 The declarative ScheduleSet path resolves an `at` trigger's RFC 3339 timestamp before persistence.
 It stores its resolved due instant in `next_fire_at` and forces `max_runs = 1`. After the due fire,
 the scheduler persists `next_fire_at = NULL`: an `at` trigger has no subsequent occurrence after
