@@ -598,12 +598,17 @@ def suggest_schedule_flag(token: str) -> str | None:
     return matches[0] if matches else None
 
 
+_LIST_LIMIT_MIN = 1
+_LIST_LIMIT_MAX = 200
+_LIST_LIMIT_DEFAULT = 100
+
+
 def _schedule_list_path(args: argparse.Namespace) -> str:
-    if not 1 <= args.limit <= 200:
-        raise ValueError("--limit must be between 1 and 200")
+    if not _LIST_LIMIT_MIN <= args.limit <= _LIST_LIMIT_MAX:
+        raise ValueError(f"--limit must be between {_LIST_LIMIT_MIN} and {_LIST_LIMIT_MAX}")
     if not 0 <= args.offset < 2**63:
         raise ValueError("--offset must be between 0 and 9223372036854775807")
-    if args.limit == 100 and args.offset == 0:
+    if args.limit == _LIST_LIMIT_DEFAULT and args.offset == 0:
         return "/"
     return f"/?limit={args.limit}&offset={args.offset}"
 
@@ -615,7 +620,7 @@ def _schedule_list_result(args: argparse.Namespace, result: dict | None) -> dict
     total, truncated = result.get("total"), result.get("truncated")
     if total is None and truncated is None:
         # Older daemons ignore unknown query parameters and return page one.
-        if args.offset or args.limit != 100:
+        if args.offset or args.limit != _LIST_LIMIT_DEFAULT:
             raise ValueError("Update the running daemon to request a schedule page.")
     elif (
         type(total) is not int
@@ -654,9 +659,12 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
     list_p.add_argument(
         "--limit",
         type=int,
-        default=100,
+        default=_LIST_LIMIT_DEFAULT,
         metavar="N",
-        help="Maximum schedules to return, 1-200 (default 100).",
+        help=(
+            f"Maximum schedules to return, {_LIST_LIMIT_MIN}-{_LIST_LIMIT_MAX} "
+            f"(default {_LIST_LIMIT_DEFAULT})."
+        ),
     )
     list_p.add_argument(
         "--offset",
