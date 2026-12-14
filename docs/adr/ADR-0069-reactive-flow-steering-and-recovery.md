@@ -1114,7 +1114,8 @@ before starting work. No automatic caller may supply this flag. The daemon never
 sets it on its own.
 
 Use the identity authenticated by the entry point. For a foreground CLI release,
-record the OS user running the command. The local OS account is the authorization
+record the OS user running the command. Store it in the run's existing record,
+with no new file or table. The local OS account is the authorization
 boundary. Running the CLI against the run's state already requires write access
 to its records. A release grants no additional access. If the CLI cannot open
 that state for writing, refuse the release before doing any work.
