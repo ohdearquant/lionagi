@@ -98,7 +98,7 @@ Provider selection during `iModel` construction is the public failure boundary. 
 |---|---|
 | Complete 1.x wheel, supported provider and dependencies | Existing constructor call selects the same endpoint without caller registration or prior hub import. |
 | Hub physically absent from a 1.x installation | `MissingFeatureError(ImportError)` with `feature=providers`, requested provider, missing distribution `lionagi`, and guidance to repair the matching `lionagi` installation. This is an incomplete bundled installation, not an optional hub extra. |
-| Declared optional dependency absent | `MissingFeatureError` naming selected provider/endpoint, declared distribution and exact supported install hint. Other providers remain usable. |
+| Declared optional dependency absent | `MissingFeatureError` naming selected provider/endpoint, declared distribution and exact supported install hint. Quote package extras for the shell, as in `pip install "lionagi[ollama]"`. Other providers remain usable. |
 | Internal import failure, syntax error or factory defect | `ProviderActivationError(RuntimeError)` with provider, endpoint, source, reason `activation_failed`, and original exception chained. Do not advise installing an extra. |
 | Unsupported contract | `ProviderContractVersionError`, before activation. |
 | Unknown provider after permitted plugin discovery | Existing `ProviderNotFoundError`, with registered/declaration keys and composition guidance. |
