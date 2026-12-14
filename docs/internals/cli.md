@@ -946,6 +946,15 @@ If even the first ref can't fit, injection is skipped entirely.
 
 ## `lionhub/src/lionhub/orchestration/spawn.py` — agent profile parsing
 
+`lionhub.orchestration.spawn` exports `load_agent_profile` and `AgentProfileNotFoundError`.
+The loaded profile's read-only `source_path` is the absolute `Path` the loader read, including
+the selected symlink spelling. The same search selects project, user and active plugin files.
+Only the loaded object carries this path. Its raw `vars(profile)` includes a private
+`_source_path` entry. The dataclass fields, representation and equality exclude it.
+`dataclasses.asdict`, `profile_config` and pickle omit the path. A profile built by hand,
+restored from pickle or copied with `copy.copy`, `copy.deepcopy` or `dataclasses.replace`
+has `source_path=None` because the loader did not read a file for that instance.
+
 **`_parse_profile_timeout`** — agent profile timeout field validation. Only a genuine positive
 int is accepted — YAML booleans (`True`/`False` are ints in Python) and floats (which `int()`
 would silently truncate) are rejected rather than coerced.
