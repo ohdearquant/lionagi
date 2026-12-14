@@ -509,7 +509,7 @@ async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(
     ],
 )
 async def test_postgresql_prune_waits_for_an_uncommitted_registration(
-    pg_url, monkeypatch, tmp_path, entry
+    pg_url, monkeypatch, tmp_path, entry, caplog
 ):
     """The consumer lock makes the debt check see a consumer registered while prune waits."""
     from lionhub.serve.cli.state import _prune
@@ -555,6 +555,7 @@ async def test_postgresql_prune_waits_for_an_uncommitted_registration(
             if entry == "cli":
                 work = _prune(keep_days=30, keep_n=0, dry_run=False)
             elif entry == "schedule-run":
+                caplog.set_level(logging.INFO, logger=db_maintenance._log.name)
                 work = db_maintenance.prune_old_data(keep_days=30)
             else:
                 work = db_maintenance.prune_terminal_sessions_by_id(["late-consumer"])
@@ -566,6 +567,15 @@ async def test_postgresql_prune_waits_for_an_uncommitted_registration(
                     assert result["sessions_retained_for_delivery"] == 1 and result["sessions"] == 0
                 elif entry == "schedule-run":
                     assert result["runs_pruned"] == 0
+                    consumer, delivery = [
+                        r.args
+                        for r in caplog.records
+                        if r.msg.startswith("PostgreSQL run prune lock:")
+                    ]
+                    assert consumer[:2] == ("terminal_consumers", 1)
+                    assert delivery[:2] == ("terminal_deliveries", 1)
+                    assert consumer[2] > 0 and delivery[2] >= 0
+                    assert consumer[3] >= delivery[3] > 0
                 else:
                     assert result == 0
 
