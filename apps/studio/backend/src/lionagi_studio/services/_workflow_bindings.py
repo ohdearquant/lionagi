@@ -85,6 +85,8 @@ def _check_json(
     Nesting is always bounded: the canonical encoder and the run route's response encoder
     recurse once per level, and a deeper value fails inside them instead of here.
     """
+    from .workflow_defs import _SURROGATE
+
     if kind is not None and type(value) not in _TYPES[kind]:
         raise ValueError(f"{label} must have type {kind}")
     size = 0
@@ -101,11 +103,15 @@ def _check_json(
             for key in item:
                 if not isinstance(key, str):
                     raise ValueError(f"{label} must have string object keys")
+                if _SURROGATE.search(key):
+                    raise ValueError(f"{label} must contain Unicode scalar values")
                 size += len(key)
             pending.extend((child, depth + 1) for child in reversed(item.values()))
         elif type(item) is list:
             pending.extend((child, depth + 1) for child in reversed(item))
         elif isinstance(item, str):
+            if _SURROGATE.search(item):
+                raise ValueError(f"{label} must contain Unicode scalar values")
             size += len(item)
         elif type(item) is int:
             if item.bit_length() > 4096:

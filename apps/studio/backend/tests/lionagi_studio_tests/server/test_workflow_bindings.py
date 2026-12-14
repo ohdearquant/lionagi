@@ -90,6 +90,45 @@ async def test_invalid_field_reports_node_before_admission(
     setup.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        ("string", "private\ud800"),
+        ("object", {"private\udc00": "text"}),
+        ("array", [{"name": "private\udfff"}]),
+        ("number", float("nan")),
+        ("number", float("inf")),
+        ("number", float("-inf")),
+    ],
+    ids=["high", "key", "nested-low", "nan", "positive", "negative"],
+)
+def test_workflow_default_and_input_reject_the_same_scalars(kind, value):
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+
+    definition = spec()
+    definition["inputs"]["topic"] = {"type": kind, "default": value}
+    with pytest.raises(ValueError, match="topic") as default:
+        workflow_defs._validate_spec(definition)
+    assert "private" not in str(default.value)
+    definition["inputs"]["topic"] = {"type": kind, "required": True}
+    with pytest.raises(WorkflowCompileError, match="topic") as supplied:
+        _bind_inputs(definition, {"topic": value})
+    assert supplied.value.node_id == "review"
+    assert "private" not in supplied.value.message
+
+
+def test_workflow_finite_defaults_match_supplied_inputs():
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+
+    definition = spec()
+    values = [0, -0.0, 0.125, "\U0001f310"]
+    definition["inputs"]["topic"] = {"type": "array", "default": values}
+    workflow_defs._validate_spec(definition)
+    bound = _bind_inputs(definition, {})
+    assert bound == _bind_inputs(definition, {"topic": values})
+    assert bound["nodes"][0]["config"]["prompt"] == 'Review [0,0,0.125,"\U0001f310"]'
+
+
 def test_binding_is_literal_canonical_and_preserves_falsy_inputs():
     from lionagi_studio.services._workflow_bindings import _bind_inputs
 
