@@ -143,9 +143,15 @@ async def _compile_revision(
 
     # Every route validates the stored spec before compiling, so a direct run refuses what
     # check-run refuses. ``expected_spec`` only adds the stale-revision comparison.
-    from .workflow_defs import _validate_spec
+    from .workflow_defs import _check_scalars, _validate_spec
 
     try:
+        _check_scalars(expected_spec)
+        # Typed inputs are checked with their owning node and declared bounds.
+        if spec.get("version") != 2:
+            _check_scalars(inputs)
+        elif inputs:
+            _check_scalars(tuple(inputs))
         if (
             expected_spec is not None
             and canonical_workflow_json(expected_spec) != revision.canonical_spec
@@ -206,6 +212,13 @@ async def run_workflow_def(
             revision = await db.resolve_workflow_revision(def_id)
     if revision is None:
         raise WorkflowNotFoundError(f"Workflow definition {def_id!r} not found")
+
+    from .workflow_defs import _check_scalars
+
+    try:
+        _check_scalars((_expected_profiles, base_dir))
+    except ValueError as exc:
+        raise WorkflowCompileError(str(exc)) from None
 
     session = _session
 

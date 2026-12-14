@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
+import json
+import math
+import re
 import sqlite3
 import time
 from functools import partial as _partial
 from typing import Any
 
-from fastapi import HTTPException, Query
+from fastapi import HTTPException, Query, Request
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
@@ -181,6 +185,7 @@ async def get_workflow_def(
 
 
 async def create_workflow_def(data: dict[str, Any]) -> dict[str, Any]:
+    _check_scalars(data)
     name = data.get("name", "").strip()
     _validate_name(name)
     _validate_spec(data.get("spec_json"))
@@ -204,6 +209,7 @@ async def create_workflow_def(data: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _save_workflow_def(def_id: str, fields: dict[str, Any]) -> int | None:
+    _check_scalars(fields)
     if "name" in fields:
         fields = {**fields, "name": fields["name"].strip()}
         _validate_name(fields["name"])
@@ -226,6 +232,89 @@ async def update_workflow_def(def_id: str, fields: dict[str, Any]) -> bool:
 async def delete_workflow_def(def_id: str) -> bool:
     async with StateDB() as db:
         return await db.delete_workflow_def(def_id)
+
+
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _scalar_error(value: Any) -> str | None:
+    if isinstance(value, str) and _SURROGATE.search(value):
+        return "Expected Unicode scalar values"
+    if isinstance(value, float) and not math.isfinite(value):
+        return "Expected a finite JSON number"
+    return None
+
+
+def _check_scalars(value: Any) -> None:
+    """Direct callers supply decoded mappings. Leave their containers intact."""
+    pending = [value]
+    visited = set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (dict, list, tuple)):
+            if id(item) in visited:
+                continue
+            visited.add(id(item))
+            pending.extend(item)
+            if isinstance(item, dict):
+                pending.extend(item.values())
+        elif error := _scalar_error(item):
+            raise ValueError(error)
+
+
+def _body_error(path: tuple[str | int, ...], message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail=[{"loc": list(path), "msg": message, "type": "value_error"}],
+    )
+
+
+def _workflow_value(value: Any, path: tuple[str | int, ...]) -> Any:
+    """Check names before including them in a location or building a mapping."""
+    if isinstance(value, tuple):
+        seen = set()
+        for name, _ in value:
+            if _SURROGATE.search(name):
+                raise _body_error(path, "Invalid Unicode object name")
+            if name in seen:
+                raise _body_error((*path, name), "Duplicate JSON name")
+            seen.add(name)
+        return {name: _workflow_value(item, (*path, name)) for name, item in value}
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            value[index] = _workflow_value(item, (*path, index))
+    elif error := _scalar_error(value):
+        raise _body_error(path, error)
+    return value
+
+
+class _WorkflowRequest(Request):
+    async def json(self) -> Any:
+        # Arrays remain lists. Keep object members in order until each key is checked.
+        if not hasattr(self, "_json"):
+            try:
+                text = (await self.body()).decode("utf-8-sig")
+            except UnicodeDecodeError:
+                raise _body_error(("body",), "Expected UTF-8 JSON") from None
+            pairs = json.loads(text, object_pairs_hook=tuple)
+            self._json = _workflow_value(pairs, ("body",))
+        return self._json
+
+
+class _WorkflowRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def read_body(request: Request):
+            return await handle(_WorkflowRequest(request.scope, request.receive))
+
+        return read_body
+
+
+def _workflow_body(handler):
+    # FastAPI decodes JSON before it evaluates dependencies or validates the model.
+    handler._studio_route_class = _WorkflowRoute
+    return handler
 
 
 class _WorkflowWriteRequest(BaseModel):
@@ -264,6 +353,7 @@ async def list_workflow_defs_route(
 
 
 @_post("/workflow-defs/", status_code=201, name="create_workflow_def")
+@_workflow_body
 async def create_workflow_def_route(body: CreateWorkflowDefRequest) -> dict[str, Any]:
     try:
         return await create_workflow_def(body.model_dump(exclude_none=True))
@@ -308,6 +398,7 @@ async def get_workflow_def_route(
 @studio_route(
     "/workflow-defs/{def_id}", method="PUT", area="workflow-defs", name="update_workflow_def"
 )
+@_workflow_body
 async def update_workflow_def_route(def_id: str, body: UpdateWorkflowDefRequest) -> dict[str, Any]:
     """Save a definition and return its head revision.
 
@@ -350,12 +441,14 @@ class RunWorkflowDefRequest(BaseModel):
     area="workflow-defs",
     name="check_workflow_run",
 )
+@_workflow_body
 async def check_workflow_run_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
     """Compile the supplied run arguments against the saved definition without starting a session."""
     return await _workflow_request(def_id, body, check_only=True)
 
 
 @_post("/workflow-defs/{def_id}/run", status_code=202, name="run_workflow_def")
+@_workflow_body
 async def run_workflow_def_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
     """Compile *def_id* and execute it via Session.flow; returns {run_id, status}.
 
