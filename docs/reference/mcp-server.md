@@ -213,7 +213,7 @@ python -c "from lionhub.serve.mcp import verbs as v; print(len(v.VERBS)); [print
 | `schedule.export` | Convert schedule rows into ScheduleSet documents, returned inline. |
 | `schedule.get` | One schedule in full, including its ten most recent runs. |
 | `schedule.limits` | The global concurrent-fire cap and how many fires are in flight now. |
-| `schedule.list` | Every schedule this Studio holds, with its trigger and enabled state. |
+| `schedule.list` | One page of schedules, newest first, with the matching total and whether rows were omitted. |
 | `schedule.runs` | Runs of one schedule, newest first, optionally filtered by status. |
 | `schedule.status` | Did it work: the schedule header, its latest run, and that run's verdict. |
 | `schedule.trigger` | Fire a schedule now: reports the run id allocated, never that the run ran. |

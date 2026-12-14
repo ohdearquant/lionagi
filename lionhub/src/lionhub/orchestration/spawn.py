@@ -1047,6 +1047,21 @@ class AgentProfile:
     ``Completion: incomplete``, and end one that reports ``incomplete`` as failed
     (``lionhub.orchestration.completion_status``, ADR-0064)."""
 
+    @property
+    def source_path(self) -> Path | None:
+        """Absolute file selected by the loader, or None for a profile built by hand."""
+        return getattr(self, "_source_path", None)
+
+    def __getstate__(self):
+        """Omit the local filename from copies and pickles, preserving subclass slots."""
+        state = super().__getstate__()
+        values = state[0] if isinstance(state, tuple) else state
+        if not isinstance(values, dict) or "_source_path" not in values:
+            return state
+        values = values.copy()
+        del values["_source_path"]
+        return (values, state[1]) if isinstance(state, tuple) else values
+
 
 def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
     """Refuse a profile that declares ``scratch`` as an orchestrator or worker.
@@ -1370,12 +1385,14 @@ def _load_agent_profile(
                 if not is_user_lionagi_dir(d):
                     _refuse_profile_account(name, path, profile)
                     _refuse_shadowing_an_account(name, path)
+                profile._source_path = path.absolute()
                 return profile
 
     plugin_path = _resolve_plugin_profile_path(name)
     if plugin_path is not None:
         profile = _parse_profile(name, read_text(plugin_path))
         _refuse_profile_account(name, plugin_path, profile)
+        profile._source_path = plugin_path.absolute()
         return profile
 
     if not dirs and not plugin_token:

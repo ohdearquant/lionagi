@@ -295,13 +295,28 @@ prove it per task rather than argue it in general.
 ## Did it work?
 
 ```bash
-li schedule list                 # everything, with enabled state and trigger kind
+li schedule list                 # first 100 schedules, newest update first
+li schedule list --offset 100    # next 100
 li schedule status <id>          # "did it work" summary for one schedule
 li schedule runs <id> --limit 10 # recent runs
 li schedule run <run-id>         # one run in detail
 li schedule trigger <id>         # fire now, without waiting for the trigger
 li monitor run <run-id>          # block until a run reaches a terminal state
 ```
+
+Use `--limit` to choose a page size from 1 to 200 and `--offset` to skip rows,
+starting at zero. Both `li schedule list` and `li --machine schedule list`
+use the same order. Schedules with equal update times sort by ID. If schedules
+change while you page through them, start over to get the new ordering.
+
+`GET /api/schedules/` accepts the same `limit` and `offset` query parameters.
+The default is 100 rows at offset 0. The `enabled`, `trigger_type` and `project`
+filters apply before counting. The API and machine output include `total`
+and `truncated`. The latter is true whenever the page omits matching rows,
+including rows before the offset. The machine field `count` counts only the
+rows returned. Add `count` to the offset to get the next page, stopping when
+the sum reaches `total`. With an older daemon both new fields are null and a
+request for a different page is refused.
 
 For runs nobody watches live, make artifact presence part of your triage: a
 `completed` status with a missing artifact is the classic silent failure of any

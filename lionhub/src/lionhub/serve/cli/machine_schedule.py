@@ -231,10 +231,18 @@ def _resolved_next_fire(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _list(argv: list[str]) -> dict[str, Any]:
-    _parse("list", argv, unhonoured={})
-    result = _studio("/") or {}
-    schedules = result.get("schedules") or []
-    return {"schedules": schedules, "count": len(schedules)}
+    from lionhub.orchestration.schedule.parsing import _schedule_list_path, _schedule_list_result
+
+    args = _parse("list", argv, unhonoured={})
+    try:
+        path = _schedule_list_path(args)
+    except ValueError as exc:
+        raise MachineError("invalid_input", str(exc)) from exc
+    result = _studio(path)
+    try:
+        return _schedule_list_result(args, result)
+    except ValueError as exc:
+        raise MachineError("unavailable", str(exc)) from exc
 
 
 def _get(argv: list[str]) -> dict[str, Any]:

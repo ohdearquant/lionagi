@@ -186,7 +186,7 @@ Lion Studio can fire agent work on a schedule. The scheduler engine (`lionhub/sr
 **CLI** (`lionhub/src/lionhub/serve/cli/schedule.py`):
 
 ```bash
-li schedule list                                      # List all schedules
+li schedule list                                      # First 100 schedules, newest update first
 li schedule create nightly --trigger cron \
     --cron "0 0 * * *" --action play \
     --playbook perf-opt                               # Cron schedule

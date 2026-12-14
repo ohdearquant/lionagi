@@ -168,23 +168,27 @@ class FunctionCalling(Event):
 
         Arguments nested too deeply for the serializer (orjson refuses more
         than 255 levels, and a still deeper structure can exhaust the
-        interpreter stack) are recorded as a value-free placeholder instead of
-        failing the whole serialization. Any other serialization error still
-        propagates.
+        interpreter stack) are recorded as a value-free placeholder. If the
+        serializer rejects a bytearray, record "<unserializable>" for the
+        arguments. Other serialization errors propagate.
         """
         try:
             dict_ = super().to_dict(*args, **kw)
+            arguments = self.arguments
         except (RecursionError, TypeError) as exc:
-            if isinstance(exc, TypeError) and (
-                type(exc) is not TypeError or exc.args != ("Recursion limit reached",)
+            if isinstance(exc, RecursionError) or (
+                type(exc) is TypeError and exc.args == ("Recursion limit reached",)
             ):
+                arguments = ARGUMENTS_TOO_DEEP
+            elif type(exc) is TypeError and exc.args == (
+                "Type is not JSON serializable: bytearray",
+            ):
+                arguments = "<unserializable>"
+            else:
                 raise
-            # Serialize the rest of the call with its arguments left out.
+            # Errors outside the arguments still surface on this pass.
             without_arguments = self.model_copy(update={"arguments": {}})
             dict_ = super(FunctionCalling, without_arguments).to_dict(*args, **kw)
-            dict_["function"] = self.function
-            dict_["arguments"] = ARGUMENTS_TOO_DEEP
-            return dict_
         dict_["function"] = self.function
-        dict_["arguments"] = self.arguments
+        dict_["arguments"] = arguments
         return dict_

@@ -235,7 +235,7 @@ class _Request(BaseModel):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("window", ["unchanged", "admission", "final"])
 @pytest.mark.parametrize("form", ["bytearray", "set", "model", "extra", "dataclass"])
-async def test_gate_checks_shared_values_at_both_decisions(window, form, monkeypatch):
+async def test_gate_checks_shared_values_at_both_decisions(window, form):
     payload = {
         "bytearray": bytearray(b"a"),
         "set": {1},
@@ -280,12 +280,6 @@ async def test_gate_checks_shared_values_at_both_decisions(window, form, monkeyp
         bus = HookBus()
         bus.on(HookPoint.TOOL_PRE, lambda **kw: mutate())
         branch._hooks = bus
-    if form == "bytearray" and window == "unchanged":
-        # The event log cannot encode a bytearray after a successful call.
-        async def skip_persistence(*args):
-            return []
-
-        monkeypatch.setattr(Branch, "emit_and_log", skip_persistence)
 
     result = await _act(branch, {"function": "access", "arguments": {"payload": payload}})
     await branch.drain_signals()
@@ -295,6 +289,14 @@ async def test_gate_checks_shared_values_at_both_decisions(window, form, monkeyp
         assert calls == [payload] and calls[0] is payload
         assert result.output == "read"
         assert not session.observer.by_type(GateDenied)
+        if form == "bytearray":
+            entries = [
+                log.content for log in branch.logs if log.content.get("function") == "access"
+            ]
+            assert len(entries) == 1
+            assert entries[0]["arguments"] == "<unserializable>"
+            assert entries[0]["execution"]["response"] == "read"
+            assert [m.output for m in branch.messages if isinstance(m, ActionResponse)] == ["read"]
     else:
         assert changed == [True]
         assert not calls
