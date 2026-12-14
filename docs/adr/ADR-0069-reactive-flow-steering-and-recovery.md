@@ -1044,6 +1044,227 @@ preserving pending/completed/failed retry metadata through replacement and compa
 whole-resume refusal and failure reporting; neither storage format settles Amendment 1's separate
 artifact/output questions by recorded status alone.
 
+### Proposal to bound the wait in items 1 and 8
+
+This is a **proposal**. The accepted deadline rules above still apply. In particular, an
+invoked planner or worker can currently keep the run open until external cancellation.
+The proposed change would limit the wait for an invoked call and for persistence. It would
+leave the admission deadline, the planner's one permitted retry and the synthesis rule in
+item 7 intact.
+
+#### One grace period
+
+Keep the current clock start after live setup. For a timed flow or playbook, let `D` be
+the absolute monotonic deadline, `G` the grace period and `B = D + G` the cutoff for
+awaiting a result. At `D` close admission to all new assignments, including a planner retry
+and synthesis. Before `B` allow work already invoked to settle and save its result. At
+`B` stop waiting for a result. A phase change, retry, sibling call, save, cleanup or
+restart grants no more time. A reply first observed at or after `B` is late. This rule
+takes precedence. With positive grace, a reply at `D` can be saved but cannot reopen
+admission. With zero grace, `B = D` and a reply at `D` is late. Untimed runs keep
+their existing behavior.
+Written graphs under item 9 (checkpoint versions 4 and 5) take the same bound.
+
+Use one finite default. A caller may shorten it down to zero. Reject a negative, nonfinite
+or longer value before starting work. Measure the time to settle after admission closes
+before choosing a default. Include successful long calls, worker setup, large saves,
+provider cleanup and the slowest supported stores. Publish the distribution and how often
+each candidate limit would have interrupted a successful run.
+
+#### Outcomes and recovery
+
+In the table, **T** means `timed_out`, `run.timed_out.deadline`, `LionTimeoutError` and
+exit 124. **F** means `failed` and exit 1 for a known operation or storage failure. **H**
+means T with a visible hold that blocks resume by default. H is shorthand here. It
+adds no terminal status. A normal completion exits 0.
+
+| Where admission closes | Returns within grace | Still unsettled at the bound | Replay |
+|---|---|---|---|
+| Planning phase write | T. Never call the planner. | T. The phase is advisory. Ignore a late change. | No plan. Report no checkpoint and allow a new run. |
+| Planner, including its one allowed retry | Valid nonempty plan goes to setup and first save. First empty with retry withheld gives T. Invalid plan, cycle, excess assignments or a second empty gives F. | H if the call cannot be accounted for. If confirmed stopped without a usable result, T. | A release cannot supply a missing plan. Resume never calls the planner. |
+| Building the DAG or setting up workers | Finish the minimum safe preparation to save a valid plan. Start no worker. A preparation error gives F. | T if setup is known stopped and no writer or external action remains. Otherwise H. | No checkpoint claim from a plan in memory. Preserve verified earlier input on a resumed run. |
+| First checkpoint flush | Acknowledged plan gives T. No worker outcomes. A reported write failure gives F. | H if publication is uncertain. T if definitely never published and the writer cannot return. | Only an acknowledged complete plan can resume with zero completed workers. |
+| Worker, reactive child, team round or retry | Keep each completion or failure. Save never-invoked intent under A3. Failure gives F. With required work left, T. Otherwise finish normally. | H for an invoked call with unknown effects, including a version 5 agent. Stricter than external cancellation because the provider or a tool may already have acted. | A hold blocks automatic restart, including under H9. After operator release use the external cancellation rules. Missing evidence of completion alone cannot authorize a second call. |
+| Result save or final publication | Use the actual outcome once committed. Saving past the deadline alone does not make a finished run time out. | H if a result or save is unresolved. A known failure gives F and holds unsafe replay. | A release still requires a verified checkpoint. Never silently fall back to an older snapshot. |
+| Synthesis | If required and withheld, T. If invoked and successful, finish once saved. An error gives F. | H for an invoked synthesis with no known result. | Recompute withheld synthesis from saved workers. Require release before repeating an unresolved call. Keep item 7's selection rule including restored spawns. |
+
+Preserve a known failure and external cancellation, including 130 for SIGINT and 143
+for system cancellation. Today, after either interruption a planned worker with no
+recorded outcome can run again from the saved plan. Completed work stays completed and
+a recorded failure requires `--retry-failed`. A version 4 graph reruns unfinished nodes
+after the digest check. Under H9 an unended `started` agent runs from its start with a
+new execution number. Only an unended command becomes `uncertain`. Keep those rules for
+external interruption. At `B` an automatic deadline could otherwise cause the same
+external effect twice. As explained under “Mid-provider cancellation”, providers and
+tools offer no general way to undo it. Never convert an invoked operation with an unknown
+result to pending work.
+
+Report the boolean `resume_hold` in the CLI result, daemon response and run manifest.
+Use the same value on the session, invocation and any checkpoint. Ordinary T has
+`false` and H has `true`. A known failure keeps F even when replay is unsafe and the
+field is true. Print the affected operation or write and the risk without payloads.
+Refuse direct and indirect resume by default, including `--retry-failed`. No timeout,
+later reply or automatic path can release a hold. Without a plan, keep item 8's
+no-checkpoint report and never invent a plan to carry the field.
+
+An operator can explicitly pass `--release-hold OPERATION` with `--resume`, naming
+the held operation exactly as reported, including its attempt. For several holds,
+require the flag once per held operation. Refuse missing, unknown or stale names
+before starting work. No automatic caller may supply this flag. The daemon never
+sets it on its own.
+
+Use the identity authenticated by the entry point. For a foreground CLI release,
+record the OS user running the command. Store it in the run's existing record,
+with no new file or table. The local OS account is the authorization
+boundary. Running the CLI against the run's state already requires write access
+to its records. A release grants no additional access. If the CLI cannot open
+that state for writing, refuse the release before doing any work.
+
+On a daemon route, accept a release only from an authenticated caller with
+operator permission. Refuse all other callers before doing any work. Record
+the authenticated caller. Never take the operator's identity from an argument
+or request field.
+
+Before proceeding, print a warning that repeating the named operation may repeat its
+external effects. Under exclusive ownership, verify the current holds and durably
+record on the lineage which operations the operator released, who released them
+and when. Refuse to proceed if that record cannot be confirmed. Preserve the original
+outcome and hold in the history. A release applies only to the named holds on this
+attempt and cannot authorize a later one.
+
+Then resume under the same rules as after external cancellation. Keep completed
+workers. A release cannot bypass checkpoint validation, the source digest check,
+the execution lease, H9's command group and repair rules or a separate requirement
+for `--retry-failed`.
+
+#### Stage 1. The run's own event loop
+
+Arm a monotonic timer on the run's loop before the first planning phase write. Cover
+resume setup, calls, saves and final publication. At the first opportunity at or after
+`B`, stop awaiting outstanding work. Check the clock on each return too. Decide the
+outcome once, close the writer to late results under its lock and request cancellation.
+Do not wait for a provider to acknowledge cancellation before deciding. Never let a late
+reply, save or cleanup replace the decision or admit new work.
+
+For a live command group, begin H3 cancellation at `B` unless its own deadline or a
+cancellation did so first. Send SIGTERM, then SIGKILL after one second under the same
+identity checks, pipe limits and group accounting. Keep the existing cleanup clock if
+termination has begun. Do not abandon the group or extend the wait for its result.
+Use H9 if launch or group identity is uncertain. Cleanup cannot lift a hold.
+
+Write the decision using the ordinary serialized checkpoint write and terminal reports.
+Keep confirmed outcomes, source digests and counters. With a plan, persist the hold in
+that same checkpoint before offering any recovery. Without one, use the run manifest.
+Check the recorded holds and explicit releases on the run and its resume chain before
+treating any generation as runnable. Refuse a missing or conflicting decision on a run known to
+have reached the bound. If the final write fails, report the persistence failure and
+what was actually saved. Never promise a resumable checkpoint on that path.
+
+This bounds the wait for an awaited call or save while the loop runs. It gives no
+elapsed-time guarantee while the loop or writer is blocked. A synchronous replacement,
+an outstanding writer holding the lock, final recording, process cleanup or a task
+that resists cancellation at shutdown can delay exit. Measure decision time and exit
+time separately.
+
+A crash before the decision is durable leaves only the previously written records.
+Stage 1 provides at-least-once delivery for an invoked graph call. On a graph
+with no record before invocation, resume reruns a call that started but whose
+result was never saved. This can repeat an external effect even when the caller
+does not know whether it occurred. For each crash, only calls that had started
+without a durably saved result at that instant are subject to replay, each at
+most once per resume.
+
+The same risk exists after any process termination. Stage 1 leaves that replay
+window unchanged. A version 5 command group already has a `started` record and
+follows H9. Operations that cannot tolerate a repeat need the durable reservation
+described for stage 2.
+
+Stage 1 adds no separate reservation or recovery entry. It cannot make an old
+reader understand an optional field. Do not offer this mode on a store where a
+reader can bypass a hold. Test actual refusal before enabling it.
+
+#### Process boundaries and a possible second stage
+
+In the foreground CLI, `_run_orch_command` runs the flow in the CLI process. A
+watchdog thread calling an immediate process exit would kill the caller along with the
+run. It could skip the last checkpoint and leave a command group live. It also depends
+on the thread being scheduled. A detached CLI launch already creates a child, but its
+submitting process returns.
+
+For a daemon launch, including flow resume, `launches._spawn_detached` uses
+`spawn_and_wait` to run the CLI as a child. Killing the daemon from a watchdog would
+drop unrelated work. Killing only the child has the same lost-write and live-group
+risks as in the foreground. The daemon parent could supervise that child if it knew
+the run's actual deadline, outstanding effects and durable result. A child exit
+code alone cannot convey that information.
+
+Open stage 2 as a separate amendment only with measurements of how often a loop or
+writer blocks past a deadline, for how long and on which surface. It would consider
+a parent process for the foreground CLI and the existing parent for daemon launches.
+The parent could enforce an independent deadline, reserve a lineage durably before
+launch and accept only a fully acknowledged checkpoint generation. It would need
+a recovery entry that prevents old readers from replaying a held generation, rules
+for a lost acknowledgement or supervisor restart and a reader rollout. None of
+those changes is part of stage 1.
+
+#### A command withheld before invocation on graph version 2
+
+H9 requires a version 5 checkpoint to record `started` before a command can run. The
+start hook can save that transition and return after admission closes. If the sole launch
+owner still holds the execution lease and can prove it never passed the command to the
+launcher, it must revoke that launch and withdraw the start. The absence of a recorded
+process group alone proves nothing. A launched command may have stopped reporting
+between launch and the group write.
+
+Under the writer lock, verify the same command identity, execution number and owner.
+In one synchronized replacement restore its exact pre-start entry, or remove the new
+entry if none existed. Restore only the changes attributable to that start, including
+the execution and repair counts, inputs, loop decision and any unissued item event.
+Retain unrelated completions. The restored checkpoint is itself the record of withdrawal
+once the file and its directory are both synchronized. Emit no command
+result, failure or successful item event. A command withheld on its first attempt is
+again unstarted. A previous failure keeps its outcome and still requires explicit
+retry. A withheld repair consumes no attempt.
+
+If proof is missing, keep H9's handling of an unended start. If withdrawal at the
+bound cannot be confirmed, hold replay for operator release. Never manufacture
+`group_gone` or clear a genuinely uncertain command. Keep the source digest,
+execution lease, retry and repair rules in H9. The proposed withdrawal adds no
+pending command status to version 5.
+
+#### Proposed rules and boundary tests
+
+1. Choose the default from the measurements. Callers can only shorten it.
+2. Confirm the stricter rule at the bound, explicit release, reporting and command cleanup.
+3. Confirm stage 1 and the proof needed to withdraw a command start. Require evidence
+   of blocking before considering supervision in a separate amendment.
+
+Exercise every row immediately before, at and after each boundary. At `D` save a
+reply with positive grace and reject the same reply with zero grace. Block one worker
+as a sibling finishes. Stop the writer before replacement, lose its acknowledgement
+just after replacement and block the event loop through `B`. Restart the owner and
+attempt recovery through the CLI, daemon and earlier readers. For stage 1 check the
+decision and actual exit times, including the absence of a bound on a blocked loop or
+writer. Check one terminal outcome, no late overwrite, no duplicate effect and no
+promised resume on uncertainty. Separately, crash before the hold is durable.
+Check for replay without a prior record and H9 handling with a recorded command
+start. Crash with two graph calls in flight and one result already saved from a
+third call, then resume and count one rerun of each unfinished call and none of
+the third. Test the operator boundary separately. Deny the foreground OS account
+write access to the run's state and check that the CLI refuses the release before
+any work, leaving the hold intact.
+
+| Resume of a held worker | Expected behavior |
+|---|---|
+| Without the flag, with `--retry-failed` alone, from the daemon without an explicit release, or with a stale or wrong name | Refuse before launch. Leave the hold in place. |
+| Daemon release without operator permission, then with permission, both naming a different user in the request | Refuse the first before any work. For the second, record only the authenticated operator. Never record the supplied identity. |
+| With `--release-hold OPERATION` naming the current hold | Print the repeat-effect warning and record the operation, operator and time on the lineage before resuming. Keep completed siblings. Verify that the record survives restart. |
+| Release write fails, or a later attempt holds the same operation | Refuse before launch. No previous release applies. |
+
+For a command, cross `D` in its start hook, repeat during a repair and on an explicit
+retry, and interrupt each side of withdrawal. Compare a real launch interrupted before
+the group write. Only a proven withdrawal may restore the prior state.
+
 ## Amendment 4 (2026-11-23) — a flow can run a written graph with no planner
 
 **Status**: Accepted (2026-11-29). Implemented by #4773, which added the graph loader,
