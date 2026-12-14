@@ -1113,6 +1113,12 @@ require the flag once per held operation. Refuse missing, unknown or stale names
 before starting work. No automatic caller may supply this flag. The daemon never
 sets it on its own.
 
+Use the identity authenticated by the entry point. For a foreground CLI release,
+record the OS user running the command. On a daemon route, accept a release only
+from an authenticated caller with operator permission. Refuse all other callers
+before doing any work. Record the authenticated caller. Never take the operator's
+identity from an argument or request field.
+
 Before proceeding, print a warning that repeating the named operation may repeat its
 external effects. Under exclusive ownership, verify the current holds and durably
 record on the lineage which operations the operator released, who released them
@@ -1152,10 +1158,18 @@ This bounds the wait for an awaited call or save while the loop runs. It gives n
 elapsed-time guarantee while the loop or writer is blocked. A synchronous replacement,
 an outstanding writer holding the lock, final recording, process cleanup or a task
 that resists cancellation at shutdown can delay exit. Measure decision time and exit
-time separately. A crash before the decision is durable leaves only the previously
-written records. Stage 1 cannot make an old reader understand an optional field.
-Do not offer this mode on a store where a reader can bypass a hold. Test actual
-refusal before enabling it. Stage 1 needs no separate reservation or recovery entry.
+time separately.
+
+A crash before the decision is durable leaves only the previously written records.
+On a graph with no record before invocation, resume reruns a call that started but
+whose result was never saved. This can repeat an external effect, just as after
+any other process termination. Stage 1 leaves that replay window unchanged. A
+version 5 command group already has a `started` record and follows H9. Preventing
+replay across the gap would require the durable reservation described for stage 2.
+
+Stage 1 adds no separate reservation or recovery entry. It cannot make an old
+reader understand an optional field. Do not offer this mode on a store where a
+reader can bypass a hold. Test actual refusal before enabling it.
 
 #### Process boundaries and a possible second stage
 
@@ -1220,11 +1234,14 @@ just after replacement and block the event loop through `B`. Restart the owner a
 attempt recovery through the CLI, daemon and earlier readers. For stage 1 check the
 decision and actual exit times, including the absence of a bound on a blocked loop or
 writer. Check one terminal outcome, no late overwrite, no duplicate effect and no
-promised resume on uncertainty. Test the operator boundary separately.
+promised resume on uncertainty. Separately, crash before the hold is durable.
+Check for replay without a prior record and H9 handling with a recorded command
+start. Test the operator boundary separately.
 
 | Resume of a held worker | Expected behavior |
 |---|---|
 | Without the flag, with `--retry-failed` alone, from the daemon without an explicit release, or with a stale or wrong name | Refuse before launch. Leave the hold in place. |
+| Daemon release without operator permission, then with permission, both naming a different user in the request | Refuse the first before any work. For the second, record only the authenticated operator. Never record the supplied identity. |
 | With `--release-hold OPERATION` naming the current hold | Print the repeat-effect warning and record the operation, operator and time on the lineage before resuming. Keep completed siblings. Verify that the record survives restart. |
 | Release write fails, or a later attempt holds the same operation | Refuse before launch. No previous release applies. |
 
