@@ -68,19 +68,22 @@ async def test_retained_reference_queries_avoid_correlated_outbox_scan_and_prese
     assert result["skipped_sessions"] == 6
     assert result["skipped_by_reference"] == dict.fromkeys(TABLES, 2)
     await _check_rows(ids, before, dry_run=dry_run)
-    assert len(plans) == 2, plans
-    for statement, plan in plans:
-        nodes = {node_id: (parent_id, detail) for node_id, parent_id, detail in plan}
-        outbox_scans = [
-            node_id
-            for node_id, _parent_id, detail in plan
-            if detail.upper().startswith("SCAN DISPATCH_OUTBOX")
-        ]
-        assert any("dispatch_outbox" in detail for _, _, detail in plan), (statement, plan)
-        for node_id in outbox_scans:
-            parent_id = nodes[node_id][0]
-            seen = set()
-            while parent_id in nodes and parent_id not in seen:
-                seen.add(parent_id)
-                parent_id, detail = nodes[parent_id]
-                assert "CORRELATED" not in detail.upper(), (statement, plan)
+    # The skipped count comes from the original and final victim counts. Only the
+    # DELETE needs to evaluate the reference predicate, including during a preview.
+    assert len(plans) == 1, plans
+    statement, plan = plans[0]
+    assert statement.lstrip().startswith("DELETE FROM temp.prune_victims WHERE "), statement
+    nodes = {node_id: (parent_id, detail) for node_id, parent_id, detail in plan}
+    outbox_scans = [
+        node_id
+        for node_id, _parent_id, detail in plan
+        if detail.upper().startswith("SCAN DISPATCH_OUTBOX")
+    ]
+    assert any("dispatch_outbox" in detail for _, _, detail in plan), (statement, plan)
+    for node_id in outbox_scans:
+        parent_id = nodes[node_id][0]
+        seen = set()
+        while parent_id in nodes and parent_id not in seen:
+            seen.add(parent_id)
+            parent_id, detail = nodes[parent_id]
+            assert "CORRELATED" not in detail.upper(), (statement, plan)
