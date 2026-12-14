@@ -6,7 +6,7 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from lionagi.service.providers import EFFORT_LEVELS
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
@@ -135,11 +135,28 @@ def flow_spec_yaml_key(key: str) -> str:
 
 def load_flow_spec(path: str | Path) -> dict[str, Any]:
     """Load and normalize one YAML or JSON flow spec."""
-    spec_path = Path(path).expanduser()
+    return _read_flow_spec(Path(path).expanduser())
+
+
+class _ApprovedPlaybook(NamedTuple):
+    qualified_name: str
+    path: Path
+    spec: dict
+
+
+def _read_flow_spec(spec_path: Path, version: str | None = None) -> dict[str, Any]:
     if not spec_path.is_file():
         raise ValueError(f"spec file not found: {spec_path}")
     try:
-        text = spec_path.read_text()
+        if version is None:
+            text = spec_path.read_text()
+        else:
+            from hashlib import sha256
+
+            raw = spec_path.read_bytes()
+            if version != f"sha256:{sha256(raw).hexdigest()}":
+                raise ValueError("Playbook version changed")
+            text = raw.decode("utf-8")
         suffix = spec_path.suffix.lower()
         if suffix in (".yaml", ".yml"):
             import yaml

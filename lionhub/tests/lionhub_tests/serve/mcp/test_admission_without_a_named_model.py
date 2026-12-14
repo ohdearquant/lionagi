@@ -338,6 +338,7 @@ def test_mcp_submits_preserve_values_and_force_strict_binding(
             params["sample"] = value
         schema = call(help={"verb": op, "playbook": "check_values"})
         assert "playbook.args" not in json.dumps(schema)
+        assert "playbook.version" not in json.dumps(schema)
         spawned.argv = None
         answer = call(ops=[spawn_op(op, params, "check_values")])["ops"][0]
         assert answer["ok"] is True, answer
