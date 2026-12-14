@@ -478,10 +478,10 @@ def _run(argv: list[str] | None = None) -> int:
         tail = _argv[2:]
         forwarded = None
         if sub_name == "flow":
-            from lionhub.orchestration.flow.spec import _take_playbook_args
+            from lionhub.orchestration.flow.spec import take_playbook_args
 
             try:
-                forwarded = _take_playbook_args(tail)
+                forwarded = take_playbook_args(tail)
             except ValueError as exc:
                 log_error(str(exc))
                 return 1

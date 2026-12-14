@@ -318,7 +318,7 @@ def test_github_pr_checks_the_effective_prompt(
         args = {} if value is None else {"sample": value}
         if value is False:
             fields["sample"]["default"] = True
-        command = ["play", "review", flow_spec._forward_playbook_args(args)]
+        command = ["play", "review", flow_spec.forward_playbook_args(args)]
     else:
         command = ["play", "review"] if source == "play" else ["o", "flow", "-p", "review"]
         if value is not None and value is not False:

@@ -717,7 +717,7 @@ for types, bounds, and runtime effects. Quote `reactive: "off"`; bare YAML
 checked by `_validate_args_schema`, which fails the run on a malformed schema,
 and is turned into parser flags by `inject_playbook_schema_into_parser`. When
 `args` is absent, `argument-hint` is parsed into the same schema shape by
-`_parse_argument_hint`. The discovered playbook name comes from the filename.
+`parse_argument_hint`. The discovered playbook name comes from the filename.
 
 ### Template interpolation
 

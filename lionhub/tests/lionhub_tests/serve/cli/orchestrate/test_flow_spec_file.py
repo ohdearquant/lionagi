@@ -11,11 +11,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import yaml
 
+from lionhub.orchestration.flow.spec import coerce_arg_value, parse_argument_hint
 from lionhub.serve.cli.orchestrate import (
-    _coerce_arg_value,
     _interpolate_prompt,
     _load_flow_spec,
-    _parse_argument_hint,
     _resolve_playbook_path,
     add_orchestrate_subparser,
     inject_playbook_schema_into_parser,
@@ -335,15 +334,15 @@ class TestResolvePlaybookPath:
 
 class TestArgumentHintParser:
     def test_bool_flag(self):
-        schema = _parse_argument_hint("[--poll]")
+        schema = parse_argument_hint("[--poll]")
         assert schema == {"poll": {"type": "bool", "default": False}}
 
     def test_value_flag(self):
-        schema = _parse_argument_hint("[--tabs N]")
+        schema = parse_argument_hint("[--tabs N]")
         assert schema == {"tabs": {"type": "str", "default": None}}
 
     def test_mixed_flags(self):
-        schema = _parse_argument_hint("[--tabs N] [--poll] [--harvest] [--status]")
+        schema = parse_argument_hint("[--tabs N] [--poll] [--harvest] [--status]")
         assert set(schema.keys()) == {"tabs", "poll", "harvest", "status"}
         assert schema["tabs"]["type"] == "str"
         assert schema["poll"]["type"] == "bool"
@@ -351,12 +350,12 @@ class TestArgumentHintParser:
         assert schema["status"]["type"] == "bool"
 
     def test_dashed_flag_converts_underscores(self):
-        schema = _parse_argument_hint("[--dry-run]")
+        schema = parse_argument_hint("[--dry-run]")
         assert "dry_run" in schema
 
     def test_empty_hint(self):
-        assert _parse_argument_hint("") == {}
-        assert _parse_argument_hint(None) == {}
+        assert parse_argument_hint("") == {}
+        assert parse_argument_hint(None) == {}
 
 
 # Type coercion
@@ -364,23 +363,23 @@ class TestArgumentHintParser:
 
 class TestCoerceArgValue:
     def test_int_coercion(self):
-        v, err = _coerce_arg_value("n", "5", "int")
+        v, err = coerce_arg_value("n", "5", "int")
         assert err is None and v == 5
 
     def test_int_coercion_fails(self):
-        v, err = _coerce_arg_value("n", "abc", "int")
+        v, err = coerce_arg_value("n", "abc", "int")
         assert v is None and "int" in err
 
     def test_bool_coercion(self):
-        v, err = _coerce_arg_value("flag", True, "bool")
+        v, err = coerce_arg_value("flag", True, "bool")
         assert err is None and v is True
 
     def test_str_coercion(self):
-        v, err = _coerce_arg_value("s", 42, "str")
+        v, err = coerce_arg_value("s", 42, "str")
         assert err is None and v == "42"
 
     def test_none_passthrough(self):
-        v, err = _coerce_arg_value("n", None, "int")
+        v, err = coerce_arg_value("n", None, "int")
         assert err is None and v is None
 
 

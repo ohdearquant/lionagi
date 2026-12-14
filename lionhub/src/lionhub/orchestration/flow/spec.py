@@ -82,14 +82,14 @@ def _check_playbook_arg_size(raw: str) -> None:
         raise ValueError("Playbook arguments exceed 64 KiB")
 
 
-def _forward_playbook_args(values: dict) -> str:
+def forward_playbook_args(values: dict) -> str:
     payload = _playbook_arg_map(values.items())
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     _check_playbook_arg_size(raw)
     return f"{_PLAYBOOK_ARGS}={raw}"
 
 
-def _take_playbook_args(argv: list[str]) -> dict | None:
+def take_playbook_args(argv: list[str]) -> dict | None:
     """Consume a single option from the private copy of the flow command line."""
     values = None
     for i, arg in enumerate(argv):
@@ -113,7 +113,7 @@ def _take_playbook_args(argv: list[str]) -> dict | None:
     return values
 
 
-def _parse_argument_hint(hint: str) -> dict:
+def parse_argument_hint(hint: str) -> dict:
     """Parse CC-style argument-hint string into an args schema."""
     import re
 
@@ -129,7 +129,7 @@ def _parse_argument_hint(hint: str) -> dict:
     return schema
 
 
-def _coerce_arg_value(name: str, value, type_str: str):
+def coerce_arg_value(name: str, value, type_str: str):
     if value is None:
         return None, None
     if type_str == "bool":
@@ -149,7 +149,7 @@ def _coerce_arg_value(name: str, value, type_str: str):
     return value, None
 
 
-def _derive_args_schema_from_spec(spec: dict) -> dict:
+def derive_args_schema_from_spec(spec: dict) -> dict:
     if isinstance(spec.get("args"), dict):
         schema: dict = {}
         for name, field in spec["args"].items():
@@ -162,11 +162,11 @@ def _derive_args_schema_from_spec(spec: dict) -> dict:
             }
         return schema
     if spec.get("argument-hint"):
-        return _parse_argument_hint(spec["argument-hint"])
+        return parse_argument_hint(spec["argument-hint"])
     return {}
 
 
-def _playbook_values(schema: dict, supplied: dict, *, forwarded: bool) -> dict:
+def playbook_values(schema: dict, supplied: dict, *, forwarded: bool) -> dict:
     """Apply defaults and coerce supplied values using the declared types."""
     values = {}
     for name, field in schema.items():
@@ -185,7 +185,7 @@ def _playbook_values(schema: dict, supplied: dict, *, forwarded: bool) -> dict:
                 raise ValueError(f"Unexpected boolean playbook argument {name!r}")
             else:
                 raw = str(raw)
-        value, err = _coerce_arg_value(name, raw, kind)
+        value, err = coerce_arg_value(name, raw, kind)
         if forwarded and (err or isinstance(value, float) and not math.isfinite(value)):
             raise ValueError(f"Invalid playbook argument {name!r}")
         if err:
@@ -216,16 +216,16 @@ def flow_spec_yaml_key(key: str) -> str:
 
 def load_flow_spec(path: str | Path) -> dict[str, Any]:
     """Load and normalize one YAML or JSON flow spec."""
-    return _read_flow_spec(Path(path).expanduser())
+    return read_flow_spec(Path(path).expanduser())
 
 
-class _ApprovedPlaybook(NamedTuple):
+class ApprovedPlaybook(NamedTuple):
     qualified_name: str
     path: Path
     spec: dict
 
 
-def _read_flow_spec(spec_path: Path, version: str | None = None) -> dict[str, Any]:
+def read_flow_spec(spec_path: Path, version: str | None = None) -> dict[str, Any]:
     if not spec_path.is_file():
         raise ValueError(f"spec file not found: {spec_path}")
     try:
