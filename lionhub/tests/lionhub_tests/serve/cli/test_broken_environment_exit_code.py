@@ -111,13 +111,13 @@ MISSING_FEATURES = {
         lambda: MissingFeatureError(
             feature="providers",
             missing_distribution="ollama",
-            install_hint="pip install lionagi[ollama]",
+            install_hint='pip install "lionagi[ollama]"',
             provider="ollama",
             endpoint="chat/completions",
             reason="missing_dependency",
             import_root="ollama",
         ),
-        ("ollama", "pip install lionagi[ollama]"),
+        ("ollama", 'pip install "lionagi[ollama]"'),
     ),
     "provider-hub": (
         lambda: MissingFeatureError(
@@ -183,7 +183,7 @@ REPORTED_REQUIREMENTS = {
     "install-command-hint": (
         MISSING_FEATURES["optional-dependency"][0],
         "ollama",
-        " Guidance: pip install lionagi[ollama]",
+        ' Guidance: pip install "lionagi[ollama]"',
     ),
     "sentence-hint": (
         MISSING_FEATURES["provider-hub"][0],
@@ -316,7 +316,7 @@ def test_li_agent_exits_78_when_the_ollama_package_is_absent(tmp_path):
     assert proc.returncode == EXIT_CODE_ENVIRONMENT_ERROR, proc.stderr
     last_line = [line for line in proc.stderr.splitlines() if line.strip()][-1]
     assert "ollama" in last_line
-    assert "pip install lionagi[ollama]" in last_line
+    assert 'pip install "lionagi[ollama]"' in last_line
     assert "No run was started" in last_line
     assert not (tmp_path / ".lionagi" / "runs").exists()
 

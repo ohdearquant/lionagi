@@ -98,8 +98,9 @@ class TestOllamaEndpointConfiguration:
     def test_ollama_chat_endpoint_init_missing_package(self):
         from lionhub.providers.ollama.chat import OllamaChatEndpoint
 
-        with pytest.raises(ModuleNotFoundError, match="ollama is not installed"):
+        with pytest.raises(ModuleNotFoundError, match="ollama is not installed") as exc:
             OllamaChatEndpoint()
+        assert 'pip install "lionagi[ollama]"' in str(exc.value)
 
     @patch("lionhub.providers.ollama.chat._HAS_OLLAMA", True)
     def test_ollama_chat_endpoint_removes_api_key(self):

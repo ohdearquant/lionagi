@@ -384,7 +384,7 @@ def test_an_absent_declared_dependency_of_a_built_in_provider_raises_a_missing_f
         "feature": "providers",
         "provider": "ollama",
         "distribution": "ollama",
-        "hint": "pip install lionagi[ollama]",
+        "hint": 'pip install "lionagi[ollama]"',
         "source": "lionhub.providers",
         "name": "ollama",
         "type": "MissingFeatureError",

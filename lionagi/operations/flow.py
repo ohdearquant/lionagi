@@ -696,7 +696,8 @@ class DependencyAwareExecutor:
 
         branch = self.operation_branches.get(operation.id, self.session.default_branch)
         branch_name, name_is_fallback = self._branch_display_name(operation, branch)
-        elapsed = _time.monotonic() - self._op_start_times.get(operation.id, _time.monotonic())
+        now = _time.monotonic()
+        elapsed = now - self._op_start_times.get(operation.id, now)
         self._emit_terminal_once(operation, branch_name, status, elapsed, name_is_fallback)
 
     def _restored_failure_origins(self, operation: Operation) -> list[dict[str, str]]:
@@ -870,6 +871,16 @@ class DependencyAwareExecutor:
 
                 branch = self.operation_branches.get(operation.id, self.session.default_branch)
                 branch_name, name_is_fallback = self._branch_display_name(operation, branch)
+                operation._branch = branch
+
+                # The hook can suspend past the deadline. Announce only an admitted call.
+                if self._on_operation_starting is not None:
+                    try:
+                        await self._on_operation_starting(operation)
+                    except Exception as exc:
+                        raise _HookError(exc) from exc
+                if self._defer_if_expired(operation):
+                    return
 
                 import time as _time
 
@@ -880,15 +891,8 @@ class DependencyAwareExecutor:
                 if self.verbose:
                     logger.debug("Executing operation: %s", branch_name)
 
-                operation._branch = branch
+                # A steer can arrive during the hook or in the started callback itself.
                 self._render_pending_operator_steers(operation)
-                if self._on_operation_starting is not None:
-                    try:
-                        await self._on_operation_starting(operation)
-                    except Exception as exc:
-                        raise _HookError(exc) from exc
-                if self._defer_if_expired(operation):
-                    return
                 await operation.invoke()
 
                 elapsed = _time.monotonic() - self._op_start_times.get(
