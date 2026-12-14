@@ -73,6 +73,10 @@ def _run_and_capture(monkeypatch, args: argparse.Namespace) -> tuple[str, str, s
         captured["method"] = req.get_method()
         captured["path"] = urlsplit(req.full_url).path
         captured["content_type"] = req.get_header("Content-type")
+        if args.schedule_action == "list":
+            return _FakeResponse(
+                b'{"schedules":[],"limit":100,"offset":0,"total":0,"truncated":false}'
+            )
         return _FakeResponse(b"{}")
 
     monkeypatch.setattr("lionagi.ln._ssrf.open_url", _fake_urlopen)
