@@ -95,21 +95,20 @@ def replay(run_root, monkeypatch):
         replay.deadline = anyio.current_time() + 60
         if timed:
             replay.env.budget_deadline_epoch = time.time() + 60
-        with anyio.CancelScope() as scope:
-            await asyncio.wait_for(
-                flow._run_flow_inner(
-                    "test/model",
-                    "work",
-                    env=replay.env,
-                    reactive_spec="all",
-                    max_concurrent=1,
-                    resume_checkpoint=saved,
-                    retry_failed=retry,
-                    checkpoint_config=_pair()["config"],
-                    **({"planner_deadline": (replay.deadline, scope)} if timed else {}),
-                ),
-                timeout=10,
-            )
+        await asyncio.wait_for(
+            flow._run_flow_inner(
+                "test/model",
+                "work",
+                env=replay.env,
+                reactive_spec="all",
+                max_concurrent=1,
+                resume_checkpoint=saved,
+                retry_failed=retry,
+                checkpoint_config=_pair()["config"],
+                admission_deadline=replay.deadline if timed else None,
+            ),
+            timeout=10,
+        )
         return checkpoint.load_checkpoint(replay.env.run.checkpoint_path)
 
     monkeypatch.setattr(checkpoint.CheckpointWriter, "_write_locked", observe)
