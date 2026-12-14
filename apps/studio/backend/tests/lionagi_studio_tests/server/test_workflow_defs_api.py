@@ -427,6 +427,165 @@ async def test_revision_metadata_is_kept_only_with_a_new_revision(patched_svc):
     assert revision["source_kind"] is None
 
 
+def _workflow_http():
+    import httpx
+
+    from lionagi_studio.app import app
+
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://127.0.0.1:8765",
+        headers={"Content-Type": "application/json"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "raw", "location"),
+    [
+        ("create", rb'{"name":"first","na\u006de":"second"}', ["name"]),
+        ("create", rb'{"name":"new","a":true,"\u0061":true}', ["a"]),
+        (
+            "create",
+            rb'{"name":"new","spec_json":{"version":1,"a":1,"\u0061":2}}',
+            ["spec_json", "a"],
+        ),
+        (
+            "update",
+            rb'{"expected_revision":8,"expected_\u0072evision":1,"name":"renamed"}',
+            ["expected_revision"],
+        ),
+        (
+            "update",
+            rb'{"spec_json":{"version":1,"nodes":[{"id":"a","kind":"input","id":"b"}]}}',
+            ["spec_json", "nodes", 0, "id"],
+        ),
+        (
+            "check-run",
+            rb'{"inputs":{"a":"private","\u0061":"same"}}',
+            ["inputs", "a"],
+        ),
+        (
+            "check-run",
+            rb'{"expected_profiles":{"n":{"a":0,"\u0061":0}}}',
+            ["expected_profiles", "n", "a"],
+        ),
+        (
+            "run",
+            rb'{"expected_spec":{"nodes":[{},{"a":false,"\u0061":true}]}}',
+            ["expected_spec", "nodes", 1, "a"],
+        ),
+        (
+            "run",
+            rb'{"expected_profiles":{},"expected_\u0070rofiles":{}}',
+            ["expected_profiles"],
+        ),
+        (
+            "run",
+            rb'{"inputs":{"a":0,"b":[{"a":"private","\u0061":"private"}]}}',
+            ["inputs", "b", 0, "a"],
+        ),
+    ],
+    ids=[
+        "escaped-name",
+        "ignored-equal",
+        "create-spec",
+        "revision",
+        "update-node",
+        "check-inputs",
+        "check-profile",
+        "run-expected-spec",
+        "run-profiles",
+        "run-inputs",
+    ],
+)
+async def test_repeated_workflow_name_refused_before_effects(
+    patched_svc, monkeypatch, action, raw, location
+):
+    from unittest.mock import AsyncMock
+
+    from lionagi_studio.services import workflow_run
+
+    svc, _ = patched_svc
+    execute = AsyncMock(return_value={"ready": True})
+    monkeypatch.setattr(workflow_run, "run_workflow_def", execute)
+    created = await svc.create_workflow_def({"name": "original", "spec_json": _spec()})
+    def_id = created["id"]
+    before = await svc.list_workflow_defs()
+    head = await svc.get_workflow_def(def_id)
+    first = await svc.get_workflow_def(def_id, revision=1)
+    assert head and first
+    path = "/api/workflow-defs/"
+    if action != "create":
+        path += def_id
+    if action in ("run", "check-run"):
+        path += "/" + action
+    async with _workflow_http() as client:
+        response = await client.request("PUT" if action == "update" else "POST", path, content=raw)
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": [
+            {"loc": ["body", *location], "msg": "Duplicate JSON name", "type": "value_error"}
+        ]
+    }
+    execute.assert_not_called()
+    assert await svc.list_workflow_defs() == before
+    assert await svc.get_workflow_def(def_id) == head
+    assert await svc.get_workflow_def(def_id, revision=1) == first
+    assert await svc.get_workflow_def(def_id, revision=2) is None
+    async with state_db_mod.StateDB() as db:
+        assert await db.list_sessions() == []
+
+
+async def test_workflow_names_are_scoped_to_one_object(patched_svc, monkeypatch):
+    import json
+    from unittest.mock import AsyncMock
+
+    from lionagi_studio.services import workflow_run
+
+    execute = AsyncMock(return_value={"ready": True})
+    monkeypatch.setattr(workflow_run, "run_workflow_def", execute)
+    raw = (
+        rb'{"inputs":{"a":1,"A":2,"\u00e9":3,"e\u0301":4},'
+        rb'"expected_profiles":{"left":{"a":0},"right":{"\u0061":false}}}'
+    )
+    decodes = []
+    loads = json.loads
+
+    def observe(data, *args, **kwargs):
+        if data == raw or data == raw.decode():
+            decodes.append(data)
+        return loads(data, *args, **kwargs)
+
+    async def pieces():
+        yield raw[:11]
+        yield raw[11:]
+
+    monkeypatch.setattr(json, "loads", observe)
+    async with _workflow_http() as client:
+        response = await client.post("/api/workflow-defs/id/check-run", content=pieces())
+    assert response.status_code == 200
+    assert len(decodes) == 1
+    execute.assert_awaited_once_with(
+        "id",
+        {"a": 1, "A": 2, "é": 3, "e\u0301": 4},
+        base_dir=None,
+        _check_only=True,
+        _expected_spec=None,
+        _expected_profiles={"left": {"a": 0}, "right": {"a": False}},
+    )
+
+
+@pytest.mark.parametrize(
+    "raw", [b"", b'{"inputs":', b'{"inputs":"wrong type"}'], ids=["missing", "syntax", "type"]
+)
+async def test_workflow_request_keeps_body_validation(patched_svc, raw):
+    async with _workflow_http() as client:
+        response = await client.post("/api/workflow-defs/id/check-run", content=raw)
+    assert response.status_code == 422
+    error = response.json()["detail"][0]
+    assert error["loc"][0] == "body" and error["msg"] != "Duplicate JSON name"
+
+
 async def test_two_http_editors_share_one_successor(patched_svc):
     import asyncio
 

@@ -757,9 +757,10 @@ def _mount_routes(application: FastAPI, *inventories: tuple[RouteModule, ...]) -
         key=lambda route: (position[route.handler.__module__], route.order),
     )
     for _route in served:
-        application.add_api_route(
+        application.router.add_api_route(
             f"/api{_route.path}",
             _route.handler,
+            route_class_override=getattr(_route.handler, "_studio_route_class", None),
             methods=[_route.method],
             **(
                 {"response_model": _route.response_model}
