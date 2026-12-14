@@ -80,7 +80,9 @@ its profile names; a launch whose response does not confirm the account is cance
 `--input LOCAL PATH`, repeatable, hands the leg the file `LOCAL` at `PATH` in its worktree (see
 "What a leg is handed"). `li remote run` hashes the file, asks the host whether it holds that
 digest, uploads it only when it does not, and cancels a launch whose response does not confirm
-the inputs.
+the inputs. The checks and uploads for one launch share a connection while the host keeps
+it open. The next request after a clean close reconnects and repeats the peer check. A failed
+upload stops the launch without retrying the request.
 `--output PATH`, repeatable, brings back the file the leg leaves at `PATH` in its worktree (see
 "What a leg hands back"). `li remote run` cancels a launch whose response does not confirm the
 outputs, and after the leg ends writes each one under `--output-dir` (default: the artifacts
