@@ -479,7 +479,7 @@ def _interpolate_prompt(
     if positional is not None:
         ctx["input"] = positional
     names = _placeholder_names(template)
-    if not names and positional is not None:
+    if not names and positional:
         return template + "\n\n" + positional
     declared = (set(ctx) if declared is None else declared) | {"input"}
     for name in sorted(names - (declared & ctx.keys())):

@@ -120,6 +120,16 @@ def test_forwarded_input_keeps_presence(check, route, value):
     check(route, action, {"prompt": "value={input}"}, None if value is None else f"value={value}")
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", "Report"), (" ", "Report\n\n "), ("details", "Report\n\ndetails")],
+    ids=["empty", "space", "text"],
+)
+def test_scheduled_play_appends_only_nonempty_input_to_a_fixed_prompt(check, value, expected):
+    action = {"action_kind": "play", "action_playbook": "check_values", "action_prompt": value}
+    check("schedule", action, {"prompt": "Report"}, expected)
+
+
 @pytest.mark.parametrize("value", ["", "{input} {{payload}}"], ids=["empty", "literal"])
 def test_event_renders_once_and_matches_the_invocation(check, value):
     action = {
