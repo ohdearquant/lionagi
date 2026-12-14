@@ -698,6 +698,44 @@ def test_schedule_list_dispatches_to_api(monkeypatch):
     assert result == 0
 
 
+def test_schedule_list_only_shows_page_hints_when_rows_are_omitted(monkeypatch, capsys):
+    import lionhub.serve.cli.schedule as sched_mod
+
+    calls = []
+    row = {"id": "s1", "name": "daily", "enabled": True, "trigger_type": "cron"}
+    body = {"schedules": [row], "total": 1, "truncated": False}
+
+    def api(path):
+        calls.append(path)
+        return body
+
+    monkeypatch.setattr(sched_mod, "_api", api)
+    assert _run_schedule_args(["list"]) == 0 and calls == ["/"]
+    assert capsys.readouterr().out == f"  s1  {'daily':<30} [enabled]  cron\n"
+    body.update(total=3, truncated=True)
+    assert _run_schedule_args(["list", "--limit", "1", "--offset", "1"]) == 0
+    assert calls[-1] == "/?limit=1&offset=1"
+    out = capsys.readouterr().out
+    assert "Omitted 2" in out and "--offset 0" in out and "--offset 2" in out
+    body["schedules"] = []
+    assert _run_schedule_args(["list", "--offset", "300"]) == 0
+    out = capsys.readouterr().out
+    assert "Omitted 3" in out and "--offset 0" in out and "(no schedules)" not in out
+    body.update(total=0, truncated=False)
+    assert _run_schedule_args(["list"]) == 0 and capsys.readouterr().out == "(no schedules)\n"
+
+
+@pytest.mark.parametrize(
+    "flag,value", [("--limit", 0), ("--limit", 201), ("--offset", -1), ("--offset", 2**63)]
+)
+def test_schedule_list_validates_before_contacting_studio(monkeypatch, capsys, flag, value):
+    import lionhub.serve.cli.schedule as sched_mod
+
+    monkeypatch.setattr(sched_mod, "_api", lambda path: pytest.fail("invalid page sent"))
+    assert _run_schedule_args(["list", flag, str(value)]) == 1
+    assert flag in capsys.readouterr().err
+
+
 def test_schedule_list_api_error_returns_1(monkeypatch):
     """When _api returns None (network error), run_schedule returns 1."""
     import lionhub.serve.cli.schedule as sched_mod

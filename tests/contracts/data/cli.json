@@ -2517,7 +2517,29 @@
         "list": {
           "prog": "li schedule list",
           "actions": [
-            "@fixture/help-option"
+            "@fixture/help-option",
+            {
+              "option_strings": [
+                "--limit"
+              ],
+              "dest": "limit",
+              "required": false,
+              "nargs": null,
+              "default": 100,
+              "choices": null,
+              "help": "Maximum schedules to return, 1-200 (default 100)."
+            },
+            {
+              "option_strings": [
+                "--offset"
+              ],
+              "dest": "offset",
+              "required": false,
+              "nargs": null,
+              "default": 0,
+              "choices": null,
+              "help": "Number of matching schedules to skip (default 0)."
+            }
           ],
           "subparsers": {}
         },

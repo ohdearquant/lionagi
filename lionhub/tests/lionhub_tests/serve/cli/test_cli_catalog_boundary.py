@@ -357,7 +357,7 @@ base URL.
 
 positional arguments:
   {list,get,limits,create,validate,apply,export,enable,disable,delete,trigger,runs,run,status}
-    list                List all schedules.
+    list                List a page of schedules.
     get                 Show schedule details.
     limits              Show the global concurrent-fire cap and current in-
                         flight count.
