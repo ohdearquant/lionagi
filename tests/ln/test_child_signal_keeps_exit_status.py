@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 
 import psutil
 import pytest
@@ -71,14 +72,18 @@ async def test_ending_an_asyncio_child_signals_it_without_polling_it(monkeypatch
         return real_poll(self)
 
     try:
-        monkeypatch.setattr(subprocess.Popen, "poll", _poll)
-        await aterminate_process_group(proc, grace=grace)
-        assert polled == []
+        with monkeypatch.context() as patch:
+            patch.setattr(subprocess.Popen, "poll", _poll)
+            await aterminate_process_group(proc, grace=grace)
+            assert polled == []
+        # A cleanup signal must never supply the exit status under test.
+        assert await asyncio.wait_for(proc.wait(), timeout=10.0) == expected
     finally:
-        monkeypatch.undo()
         if proc.returncode is None:
-            os.kill(proc.pid, signal.SIGKILL)
-    assert await asyncio.wait_for(proc.wait(), timeout=10.0) == expected
+            # The watcher can reap the child before the loop sets returncode.
+            with suppress(ProcessLookupError):
+                os.kill(proc.pid, signal.SIGKILL)
+            await asyncio.wait_for(proc.wait(), timeout=10.0)
 
 
 @pytest.mark.asyncio
