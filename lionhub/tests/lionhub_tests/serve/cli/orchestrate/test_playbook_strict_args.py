@@ -204,3 +204,56 @@ def test_forwarding_option_stays_out_of_flow_help(capsys):
     help_text = capsys.readouterr().out
     assert "--playbook" in help_text
     assert "--playbook.args" not in help_text
+
+
+@pytest.mark.parametrize(
+    ("field", "values", "expected"),
+    [
+        (None, {"sample": "value"}, None),
+        ({}, {}, None),
+        ({"default": "dry"}, {}, "dry"),
+        ({"default": "dry"}, {"sample": "full"}, "full"),
+        ({"type": "bool", "default": True}, {"sample": False}, "False"),
+        ({"type": "int", "default": 1}, {"sample": 0}, "0"),
+        ({"default": "dry"}, {"sample": ""}, ""),
+        ({}, {"sample": "{other}"}, "{other}"),
+    ],
+    ids=["undeclared", "unbound", "default", "override", "false", "zero", "empty", "literal"],
+)
+def test_forwarded_flow_file_checks_its_own_declarations(
+    tmp_path, monkeypatch, field, values, expected
+):
+    import json
+    from unittest.mock import AsyncMock
+
+    from lionhub.orchestration.flow.spec import _forward_playbook_args
+    from lionhub.serve.cli import orchestrate
+    from lionhub.serve.cli.main import main
+
+    path = tmp_path / "review.yaml"
+    fields = {} if field is None else {"sample": field}
+    path.write_text(json.dumps({"args": fields, "prompt": "value={sample}", "strict_args": False}))
+    run = AsyncMock(return_value=("ok", "completed"))
+    monkeypatch.setattr(orchestrate, "_run_flow", run)
+    code = main(["orchestrate", "flow", _forward_playbook_args(values), "-f", str(path)])
+    if expected is None:
+        assert code == 1
+        run.assert_not_called()
+    else:
+        assert code == 0
+        run.assert_awaited_once()
+        assert run.await_args.kwargs["prompt"] == f"value={expected}"
+
+
+def test_forwarded_file_keeps_builtin_options_separate(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from lionhub.serve.cli import orchestrate
+    from lionhub.serve.cli.main import main
+
+    path = tmp_path / "flow.yaml"
+    path.write_text("prompt: work\nargs:\n  workers: {type: int}\n")
+    run = AsyncMock(return_value=("ok", "completed"))
+    monkeypatch.setattr(orchestrate, "_run_flow", run)
+    assert main(["o", "flow", "-f", str(path), '--playbook.args={"workers":2}']) == 1
+    run.assert_not_called()

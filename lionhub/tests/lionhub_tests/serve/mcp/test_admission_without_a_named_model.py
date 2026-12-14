@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from lionhub.serve.mcp import dispatch, jobs
+from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
 from tests._mcp_config_test_support import submit_dir as submit_dir
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from lionhub.serve.mcp import config, dispatch, jobs
+from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
 
 
 class _FakeProcess:
@@ -397,6 +398,7 @@ def test_flow_spec_contained_orchestrator_discards_ambient_snapshot(
 ):
     from lionhub.orchestration.runs import RunDir
     from lionhub.serve.cli import orchestrate
+    from lionhub.serve.cli.main import main
     from lionhub.serve.cli.orchestrate import _orchestration as orch
 
     cwd, spawned = submission
@@ -407,9 +409,8 @@ def test_flow_spec_contained_orchestrator_discards_ambient_snapshot(
     assert result["result"]["declared_mcp_servers"] == ["ambient"]
     assert "--mcp-submit-snapshot" in spawned[0]
 
-    parser = argparse.ArgumentParser()
-    orchestrate.add_orchestrate_subparser(parser.add_subparsers(dest="command", required=True))
-    parsed = parser.parse_args(spawned[0][1:])
+    assert spawned[0][1:3] == ["orchestrate", "flow"]
+    assert spawned[0].count("--playbook.args={}") == 1
     captured = []
 
     def allocate(save_dir=None, run_id=None):
@@ -423,6 +424,10 @@ def test_flow_spec_contained_orchestrator_discards_ambient_snapshot(
     monkeypatch.setattr(orch, "allocate_run", allocate)
 
     async def capture_flow(**kwargs):
+        assert (
+            kwargs["mcp_submit_snapshot"]
+            == spawned[0][spawned[0].index("--mcp-submit-snapshot") + 1]
+        )
         env = await orch.setup_orchestration(
             pattern_name="Flow",
             model_spec=kwargs["model_spec"],
@@ -441,7 +446,7 @@ def test_flow_spec_contained_orchestrator_discards_ambient_snapshot(
         return "ok", "completed"
 
     monkeypatch.setattr(orchestrate, "_run_flow", capture_flow)
-    assert orchestrate.run_orchestrate(parsed) == 0
+    assert main(spawned[0][1:]) == 0
     assert len(captured) == 1
     assert captured[0].orc_profile.name == "isolated"
     assert captured[0].mcp_servers == {}
