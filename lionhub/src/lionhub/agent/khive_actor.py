@@ -136,9 +136,6 @@ _REQUIRE_LINE = re.compile(r"^\s*require_attributed\s*=")
 # The directory under the lionagi home that holds the private copies of khive configs.
 PRIVATE_CONFIG_DIRECTORY = "khive-configs"
 _private_lock = threading.Lock()
-_PRIVATE_COPY_WARNING = 4096
-# Keep only the current directory and the number of publications until its next count.
-_private_copy_check: tuple[str, int] | None = None
 _ANONYMOUS_ACTOR = "agent:anonymous"
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -262,32 +259,25 @@ def _server_config_tiers(directory: str) -> list[str]:
 
     In khive's order; the server reads the first that exists. An inherited ``KHIVE_CONFIG`` is
     the only one when it is set. Otherwise ``<directory>/khive.toml``, then
-    ``.khive/config.toml`` under the database's parent, then ``$HOME/.khive/config.toml``.
-    An existing database anchors discovery at its real path. A database already in
-    ``.khive`` uses that directory directly. With no ``KHIVE_DB`` or with ``:memory:``,
-    the middle file is ``<directory>/.khive/config.toml``. Attribution removes these
-    names from the server entry's own env, so the server inherits them from this process.
+    ``<database directory>/config.toml`` when ``KHIVE_DB`` is inherited or
+    ``<directory>/.khive/config.toml`` when it is not, then ``$HOME/.khive/config.toml``. The
+    server inherits these names from this process: attribution removes them from a server
+    entry's own env.
     """
     explicit = os.environ.get("KHIVE_CONFIG")
     if explicit:
         return [os.path.join(directory, explicit)]
     tiers = [os.path.join(directory, _PROJECT_CONFIG)]
-    home = os.environ.get("HOME")
     database = os.environ.get("KHIVE_DB")
-    if database and database != ":memory:":
-        if database == "~" or database.startswith("~/"):
-            database = (home if home is not None else ".") + database[1:]
-        path = os.path.join(directory, database)
-        # khive keeps the supplied path, including any links, if the database is absent.
-        with contextlib.suppress(OSError):
-            path = os.path.realpath(path, strict=True)
-        parent = os.path.dirname(path)
-        filename = "config.toml" if os.path.basename(parent) == ".khive" else ACTOR_CONFIG_PATH
-        tiers.append(os.path.join(parent, filename))
+    if database:
+        tiers.append(
+            os.path.join(os.path.dirname(os.path.join(directory, database)), "config.toml")
+        )
     else:
         tiers.append(os.path.join(directory, ACTOR_CONFIG_PATH))
+    home = os.environ.get("HOME")
     if home:
-        tiers.append(os.path.join(directory, home, ACTOR_CONFIG_PATH))
+        tiers.append(os.path.join(home, ACTOR_CONFIG_PATH))
     return tiers
 
 
@@ -297,7 +287,7 @@ def _attribution_tiers(directory: str) -> list[str]:
     tiers = _server_config_tiers(directory)
     own = os.path.join(directory, ACTOR_CONFIG_PATH)
     if not os.environ.get("KHIVE_CONFIG") and own not in tiers:
-        tiers.insert(2, own)
+        tiers.append(own)
     return tiers
 
 
@@ -444,65 +434,28 @@ def _private_directory() -> str:
     return path
 
 
-def _private_copy_warning(directory: str, *, published: bool) -> int | None:
-    """Under the writer lock, count on first use and at the next possible local crossing."""
-    global _private_copy_check
-    if _private_copy_check is not None and _private_copy_check[0] == directory:
-        remaining = _private_copy_check[1]
-        if not published or remaining == 0:  # Zero means we already warned.
-            return None
-        if remaining > 1:
-            _private_copy_check = directory, remaining - 1
-            return None
-    try:
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            with os.scandir(fd) as entries:
-                count = sum(
-                    1
-                    for entry in entries
-                    if re.fullmatch(r"[0-9a-f]{64}\.toml", entry.name)
-                    and entry.is_file(follow_symlinks=False)
-                )
-        finally:
-            os.close(fd)
-    except (OSError, AttributeError, NotImplementedError):
-        # An observation must never prevent a server from using its copy.
-        return None
-    _private_copy_check = directory, max(0, _PRIVATE_COPY_WARNING - count)
-    return count if count >= _PRIVATE_COPY_WARNING else None
-
-
 def _write_private(content: bytes, directory: str) -> str:
     """The path of a 0400 file holding ``content`` in ``directory``, named by its digest."""
     digest = hashlib.sha256(content).hexdigest()
     with _private_lock:
         path = os.path.join(directory, f"{digest}.toml")
-        published = _pinned_bytes(path, digest) is None
-        if published:
-            tmp = None
-            try:
-                fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(content)
-                os.chmod(tmp, 0o400)
-                os.replace(tmp, path)
-            except OSError as exc:
-                if tmp is not None:
-                    with contextlib.suppress(OSError):
-                        os.unlink(tmp)
-                raise ConfigurationError(
-                    f"the private khive config for a child agent's khive server could not be "
-                    f"written: {exc}"
-                ) from exc
-        count = _private_copy_warning(directory, published=published)
-    if count is not None:
-        logger.warning(
-            "Private khive config count is %d (warning threshold %d). "
-            "Keep copies available for servers that may restart.",
-            count,
-            _PRIVATE_COPY_WARNING,
-        )
+        if _pinned_bytes(path, digest) is not None:
+            return path
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(content)
+            os.chmod(tmp, 0o400)
+            os.replace(tmp, path)
+        except OSError as exc:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+            raise ConfigurationError(
+                f"the private khive config for a child agent's khive server could not be "
+                f"written: {exc}"
+            ) from exc
     return path
 
 
@@ -544,13 +497,11 @@ def private_khive_config(directory: str | os.PathLike[str]) -> str:
         )
     text, parsed = _read_config(source) if source is not None else ("", {})
     expected: dict[str, Any] = dict(parsed)
-    # The selected file can come after a file read only for attribution.
-    required = any(
-        _requires_attribution(parsed if path == source else _read_config(path)[1])
+    if not _requires_attribution(parsed) and any(
+        _requires_attribution(_read_config(path)[1])
         for path in _attribution_tiers(directory)
-        if path == source or os.path.exists(path)
-    )
-    if required and not _requires_attribution(parsed):
+        if path != source and os.path.exists(path)
+    ):
         text = _set_require_attributed(text, parsed, source)
         expected = _with_required_attribution(parsed)
     content = "# khive config for a child agent's khive server, copied by lionagi\n" + text

@@ -360,10 +360,9 @@ def add_orchestrate_subparser(
         default=0,
         metavar="N",
         help=(
-            "Limit planned and spawned operations in the run's graph. "
-            "Children replaced by a retried parent stop counting on the next resume. "
-            "0 sets no shared cap and limits reactive spawns to 20. "
-            "`--max-agents` is a deprecated alias for `--max-ops`."
+            "Cap total ops (nodes in the planned DAG). 0 = no shared ceiling; "
+            "reactive spawns are capped at 20. "
+            "`--max-agents` is a deprecated alias — prefer `--max-ops`."
         ),
     )
     fl.add_argument(

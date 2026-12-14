@@ -474,13 +474,6 @@ StateDB/legacy-transition compatibility mapping (`adapters`).
   schedule run. The pass summary reports optional context separately from the
   delivery outcome as `context_no_session`, `context_ambiguous_project`,
   `context_null_project`, `context_read_failure`, and `context_budget_exhausted`.
-  Other consumers can return the historical delivery outcomes `no_session` and
-  `ambiguous_project`. The global settings consumer omits these two counters when
-  zero. An unrecognized context label increments `context_unknown` and logs its name.
-  Each eligible orphan still reads global settings and invokes the configured adapter,
-  within the normal attempt and pass budgets. Associated project names only supply
-  post-ACK diagnostics. Their query seeks a first non-null project, a different project,
-  and a null project, stopping a search once it has its witness.
   A lookup that raises counts as a read failure. A lookup with no remaining
   budget or whose deadline expires counts as budget exhaustion. These diagnostics
   leave delivery and acknowledgement unchanged. Replay loads global settings
@@ -1530,16 +1523,17 @@ the safe, backward-compatible one, not the newer `developer` role.
 
 ### `groq/audio_transcription.py`, `openai/audio.py`, `openai/images.py`
 
-All three adapters import `_replayable_file_factory` from
-`lionhub.providers._multipart`. Its callable wraps a snapshot of bytes or a
-bytearray in a fresh `BytesIO` for each attempt. With retries enabled, the
-factory reads a seekable stream from its current position and restores the
-position immediately. Each attempt reads a fresh copy. This also lets a retry
-that calls `_call` again rebuild the factory from the same position.
-
-A non-seekable stream cannot be replayed. The factory rejects it before the
-first request when retries are possible. For a single attempt, the factory
-passes the original stream through.
+`_replayable_file_factory` retry-safety contract (identical helper duplicated in all three
+files): returns a zero-arg callable that produces a *fresh* file object for each retry
+attempt. Bytes/bytearray are snapshotted once and re-wrapped in a new `BytesIO` per attempt; a
+seekable stream is seeked back to its starting position before each attempt; a non-seekable
+stream cannot be replayed safely, so when a retry could occur (`require_replayable=True`) it
+raises before any network I/O rather than silently resending an exhausted stream (single-shot
+endpoints get the raw stream handed through once). The stream is snapshotted once and its
+position restored immediately — handing the *live* stream object to each attempt isn't
+sufficient, because an explicit `RetryConfig` retry re-invokes `_call`, which rebuilds this
+factory around the now-consumed stream (already at EOF), and would silently upload an empty
+file on retry without this snapshot.
 
 ### `openai/codex.py`
 
@@ -1610,23 +1604,8 @@ here too. Each activation is cached by the plugin registry itself, so
 repeated misses are cheap. A plugin supplying no matching provider (or none
 at all) leaves the fallback identical to the no-plugin case.
 `_revalidate_plugin_entry` keeps a plugin-sourced registry entry available
-only while its declared target remains trusted. A failed trust check removes
-all entries from that target.
-
-Provider activation reserves one (plugin, module path) pair. The module
-runs outside the registry lock. Its decorators stage private entries until
-the complete set passes a fresh collision check and publishes together.
-Unrelated targets can load concurrently. Listings see committed entries.
-A lookup skips a busy target, even before its first decorator runs.
-Revalidation defers a busy target without using or removing its entries.
-
-A direct `PluginRegistry.activate_target` on another thread waits up to
-one second (`_PROVIDER_WAIT_SECONDS`) for the same target, then rechecks
-trust and content before reusing the committed module. The loading thread
-never waits for itself. If the loader fails, the wait expires, or the
-result no longer matches, the caller gets a `PluginActivationError` naming
-the target. Transient contention is safe to retry and does not poison the
-activation cache.
+only while its declared target remains trusted, removing it on
+`PluginActivationError`.
 
 ### Retry & sentinel-exclusion contract (`connections/endpoint.py`, `providers.py`, `resilience.py`)
 
@@ -1906,22 +1885,6 @@ during bring-up, but debug-level avoids spamming normal runs where some events a
 unused.
 
 ### `coding.py`
-
-Coding commands drop declared credentials, sensitive name patterns and the exact
-third-party token names listed in ADR-0041 Amendment 17.
-For example, a command that needs GitHub CLI authentication can use a profile
-with `command_env_allowlist: [GH_TOKEN]`. Only that spelling is restored, from
-the parent environment. A command cannot grant itself access. Store selection
-and migration settings stay excluded. A longer name such as `MY_GH_TOKEN_PATH`
-passes the exact-name check. This limits automatic inheritance. It does not
-restrict files the command can read.
-
-`lionagi.ln._env` owns the shared name patterns. Coding commands and stdio MCP
-use the same filter with their own grants and denials. CLI providers additionally
-recognize credential word endings and keep required login names. Diagnostic
-redaction also recognizes punctuation variants, short values and free text.
-API hook identifiers and Studio URLs are values, so they retain their own
-checks for credential prefixes and embedded credentials.
 
 `CodingToolkit.__init__`'s `sandbox_allow_protected` — whether the bound sandbox tool's
 `merge` action may target a protected branch name (`main`/`master`/`release*`) is an

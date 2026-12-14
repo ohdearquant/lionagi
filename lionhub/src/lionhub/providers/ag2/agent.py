@@ -280,7 +280,7 @@ async def run_beta_agent(
 logger = logging.getLogger("lionagi.providers.ag2.agent")
 
 
-@AG2Configs.AGENT._declare
+@AG2Configs.AGENT.register
 class AG2BetaEndpoint(AgenticEndpoint):
     """Wraps AG2 beta Agent as a lionagi agentic endpoint; stream-only."""
 

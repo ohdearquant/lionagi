@@ -239,46 +239,6 @@ async def test_run_flushes_text_before_tool_use_and_links_tool_result():
     assert last_ar.response == "after"
 
 
-async def test_blank_text_around_a_tool_records_the_boundary_on_each_reply():
-    model, _ = _make_fake_cli_model(
-        [
-            StreamChunk(type="text", content=" "),
-            StreamChunk(type="tool_use", tool_name="fn", tool_id="call-1", tool_input={}),
-            StreamChunk(type="tool_result", tool_id="call-1", tool_output={"v": 1}),
-            StreamChunk(type="text", content="\t"),
-        ]
-    )
-    branch = Branch()
-    branch.chat_model = model
-    replies = [
-        r for r in await _collect(run(branch, "go", RunParam())) if isinstance(r, AssistantResponse)
-    ]
-    assert [r.response for r in replies] == [" ", "\t"]
-    assert [r.metadata["reply_evidence"] for r in replies] == [
-        {"text_present": True, "tool_call": True},
-        {"text_present": True, "tool_call": False},
-    ]
-
-
-async def test_empty_chunk_alone_does_not_invent_a_reply():
-    branch = Branch()
-    branch.chat_model, _ = _make_fake_cli_model([StreamChunk(type="text", content="")])
-    items = await _collect(run(branch, "go", RunParam()))
-    assert not any(isinstance(item, AssistantResponse) for item in items)
-
-
-async def test_blank_text_preserved_after_stream_error_does_not_attest_to_an_answer():
-    branch = Branch()
-    branch.chat_model, _ = _make_fake_cli_model(
-        [StreamChunk(type="text", content=" "), StreamChunk(type="error", content="boom")]
-    )
-    with pytest.raises(RuntimeError, match="boom"):
-        await _collect(run(branch, "go", RunParam()))
-    (reply,) = [m for m in branch.messages if isinstance(m, AssistantResponse)]
-    assert reply.response == " "
-    assert "reply_evidence" not in reply.metadata
-
-
 async def test_run_unmatched_tool_result_is_skipped():
     """tool_result with unknown tool_id is silently skipped (no matching request)."""
     model, _ = _make_fake_cli_model(

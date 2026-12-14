@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import stat
@@ -21,7 +20,6 @@ from pathlib import Path
 from aiosqlite import Connection, Row
 
 from lionagi.ln.concurrency import CancelScope, run_sync
-from lionagi.ln.concurrency.errors import shield_quietly
 from lionhub.orchestration.state_store import open_db
 
 from ..config import OperatorAttachmentLimits
@@ -270,62 +268,44 @@ class OperatorAttachments:
         image: StagedImage,
         limits: OperatorAttachmentLimits,
     ) -> OperatorAttachment:
-        # Publish before taking the writer lock. A failed registration removes the
-        # fresh file. If removal fails, the orphan sweep can collect it later.
+        attachment_id = uuid.uuid4().hex
+        now = time.time()
+        # Hold the database writer only after all bytes have arrived. A file
+        # left behind by a failed or interrupted commit is collected as an orphan.
         with CancelScope(shield=True):
-            attachment_id = uuid.uuid4().hex
-            now = time.time()
-            with suppress(FileNotFoundError):
-                os.stat(attachment_id, dir_fd=directory, follow_symlinks=False)
-                raise FileExistsError("An attachment file already has the generated id")
-            await run_sync(_publish_file, directory, image.path.name, attachment_id)
-            committed = False
-            try:
-                async with open_db(str(self.store.path())) as db:
-                    await db.execute("BEGIN IMMEDIATE")
-                    conversation = await (
-                        await db.execute(
-                            "SELECT 1 FROM studio_operator_conversations "
-                            "WHERE id = ? AND status != 'deleted'",
-                            (conversation_id,),
-                        )
-                    ).fetchone()
-                    if conversation is None:
-                        raise OperatorNotFoundError(_ATTACHMENT_MISSING)
-                    await _check_limits(db, conversation_id, image.byte_count, limits)
+            async with open_db(str(self.store.path())) as db:
+                await db.execute("BEGIN IMMEDIATE")
+                conversation = await (
                     await db.execute(
-                        "INSERT INTO studio_operator_attachments "
-                        "(id, conversation_id, sha256, byte_count, media_type, width, height, "
-                        "created_at, relative_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            attachment_id,
-                            conversation_id,
-                            image.sha256,
-                            image.byte_count,
-                            image.media_type,
-                            image.width,
-                            image.height,
-                            now,
-                            f"{conversation_id}/{attachment_id}",
-                        ),
+                        "SELECT 1 FROM studio_operator_conversations "
+                        "WHERE id = ? AND status != 'deleted'",
+                        (conversation_id,),
                     )
-                    # Native task cancellation cannot retract a commit already queued
-                    # on the SQLite worker. Settle it before deciding whether to unlink.
-                    commit = asyncio.create_task(db.commit())
-                    interrupted = None
-                    while not commit.done():
-                        try:
-                            await shield_quietly(commit)
-                        except asyncio.CancelledError as exc:
-                            interrupted = exc
-                    commit.result()
-                    committed = True
-                    if interrupted is not None:
-                        raise interrupted
-            finally:
-                if not committed:
-                    with suppress(OSError):
-                        await run_sync(os.unlink, attachment_id, dir_fd=directory)
+                ).fetchone()
+                if conversation is None:
+                    raise OperatorNotFoundError(_ATTACHMENT_MISSING)
+                await _check_limits(db, conversation_id, image.byte_count, limits)
+                with suppress(FileNotFoundError):
+                    os.stat(attachment_id, dir_fd=directory, follow_symlinks=False)
+                    raise FileExistsError("An attachment file already has the generated id")
+                await run_sync(_publish_file, directory, image.path.name, attachment_id)
+                await db.execute(
+                    "INSERT INTO studio_operator_attachments "
+                    "(id, conversation_id, sha256, byte_count, media_type, width, height, "
+                    "created_at, relative_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        attachment_id,
+                        conversation_id,
+                        image.sha256,
+                        image.byte_count,
+                        image.media_type,
+                        image.width,
+                        image.height,
+                        now,
+                        f"{conversation_id}/{attachment_id}",
+                    ),
+                )
+                await db.commit()
         return OperatorAttachment(
             id=attachment_id,
             sha256=image.sha256,

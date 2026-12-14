@@ -1806,7 +1806,7 @@ async def test_execute_dag_seeds_fresh_checkpoint_with_already_reconstructed_spa
 
 
 async def test_execute_dag_max_spawn_budget_accounts_for_restored_spawns(tmp_path: Path):
-    """Each spawn in the incoming checkpoint takes one slot in this run's graph."""
+    """--max-ops is a total budget across resumes; recomputing the live spawn budget as max_ops - len(assignments) with no adjustment for spawns already restored would silently re-grant the same budget every resume."""
     env = _make_resume_env(tmp_path)
     env.session = Session(default_branch=Branch(name="orchestrator"))
     env.run.checkpoint_path = tmp_path / "checkpoint.json"
@@ -1829,8 +1829,10 @@ async def test_execute_dag_max_spawn_budget_accounts_for_restored_spawns(tmp_pat
         worker_models=["claude"],
     )
 
-    # One planned assignment and eight recorded spawns leave one slot under
-    # max_ops=10. Counting only the plan would grant nine slots on each resume.
+    # max_ops=10 total; 1 planned assignment; 8 spawns already restored from
+    # the checkpoint -- only 1 more spawn slot should remain this generation
+    # (10 - 1 - 8 == 1), not the naive 9 (10 - 1) a resume without this fix
+    # would recompute every time.
     seeded_spawned = [
         {
             "node_id": str(uuid4()),

@@ -37,7 +37,7 @@ class OpenAIEmbeddingRequest(BaseModel):
 __all__ = ("OpenAIEmbeddingRequest", "OpenaiEmbedEndpoint")
 
 
-@OpenAIConfigs.EMBED._declare
+@OpenAIConfigs.EMBED.register
 class OpenaiEmbedEndpoint(Endpoint):
     def __init__(self, config=None, **kwargs):
         if config is None:

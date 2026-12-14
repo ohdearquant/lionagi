@@ -13,7 +13,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from types import MappingProxyType
@@ -97,10 +97,6 @@ class PriceRevision:
     # Multiplier per reported inference region. A request that names no region runs in the
     # workspace default, so ceilings use the largest multiplier here.
     geo_multipliers: Mapping[str | None, Fraction]
-    # Response prices only. Requests and their ceilings use the standard table.
-    _speeds: Mapping[tuple[str, str], ModelPrice] = field(
-        default_factory=lambda: MappingProxyType({}), kw_only=True
-    )
 
 
 def _flat(
@@ -173,7 +169,7 @@ _REVISION_20261012 = PriceRevision(
 # Claude Mythos 5.1 has the specifications and prices of Claude Fable 5.1 (its model page). The
 # earlier revision stays registered so its id, stored on ledger attempts, still resolves; it prices
 # every model it names exactly as this revision does.
-_REVISION_20261108 = PriceRevision(
+CURRENT_REVISION = PriceRevision(
     id="anthropic-20261108",
     read_on="2026-11-08",
     sources=(
@@ -191,30 +187,8 @@ _REVISION_20261108 = PriceRevision(
     geo_multipliers=_REVISION_20261012.geo_multipliers,
 )
 
-CURRENT_REVISION = PriceRevision(
-    id="anthropic-20261213",
-    read_on="2026-12-13",
-    sources=(
-        *_REVISION_20261108.sources,
-        "https://platform.claude.com/docs/en/build-with-claude/fast-mode#pricing",
-        "https://assets.claude.com/a04aca860a54b7323e33f449706e9b43680e1346.pdf#page=1",
-    ),
-    models=_REVISION_20261108.models,
-    geo_multipliers=_REVISION_20261108.geo_multipliers,
-    _speeds=MappingProxyType(
-        {
-            ("claude-opus-5-5", "fast"): ModelPrice(
-                _ONE_MILLION, _MAX_OUTPUT, _flat("8", "10", "16", "0.40", "40")
-            ),
-        }
-    ),
-)
-
 _REVISIONS: Mapping[str, PriceRevision] = MappingProxyType(
-    {
-        revision.id: revision
-        for revision in (_REVISION_20261012, _REVISION_20261108, CURRENT_REVISION)
-    }
+    {revision.id: revision for revision in (_REVISION_20261012, CURRENT_REVISION)}
 )
 
 
@@ -501,6 +475,7 @@ _USAGE_KEYS = frozenset(
         "inference_geo",
         "service_tier",
         "server_tool_use",
+        # The speed the request was served at; only standard speed is priced here.
         "speed",
         # A breakdown of output_tokens, which already bills it; never added again.
         "output_tokens_details",
@@ -669,11 +644,8 @@ def usage_outcome(
     w5, w1 = writes
     if usage.get("service_tier") not in (None, "standard"):
         return UnknownOutcome("unpriced_tier")
-    speed = usage.get("speed")
-    if speed not in (None, "standard"):
-        price = revision._speeds.get((served_model, speed)) if isinstance(speed, str) else None
-        if price is None:
-            return UnknownOutcome("unpriced_speed")
+    if usage.get("speed") not in (None, "standard"):
+        return UnknownOutcome("unpriced_speed")
     geo = usage.get("inference_geo")
     if not (geo is None or isinstance(geo, str)):
         return incomplete

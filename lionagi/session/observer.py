@@ -239,17 +239,6 @@ class _SignalPersistState:
         return "try"
 
 
-@dataclass(slots=True, eq=False, repr=False)
-class _BoundSignalWriter:
-    """Keep the creating binding with its handler across unbind and replacement."""
-
-    state: _SignalPersistState
-    write: Handler
-
-    def __call__(self, event: Any, _ctx: Any = None) -> Any:
-        return self.write(event, _ctx)
-
-
 class _KeyAndRoleFilter(Filter):
     """Conjunction of a payload filter (key) and a role filter (event envelope)."""
 
@@ -447,34 +436,25 @@ class SessionObserver(Observer):
         ctx = self.session if self.session is not None else self
         sync_results: list[Any] = []
         coros: list[Any] = []
-        writers: dict[Any, _SignalPersistState] = {}
         try:
             for flt, handler in subscribers:
                 if handler is skip:
                     continue
                 for matched in self._match(flt, event, payload):
                     out = handler(matched, ctx)
-                    if type(handler) is _BoundSignalWriter and out is not None:
-                        writers[out] = handler.state
                     if inspect.isawaitable(out):
                         coros.append(out)
                     else:
                         sync_results.append(out)
-            if coros:
-                from lionagi.ln.concurrency import gather as _gather
         except BaseException:
-            # Before handoff an unstarted writer cannot run its own finally.
-            for writer, state in writers.items():
-                if inspect.getcoroutinestate(writer) == inspect.CORO_CREATED:
-                    writer.close()
-                    state.in_flight -= 1
-                    state.dropped += 1
             if close_on_error:
                 for awaitable in coros:
-                    if inspect.iscoroutine(awaitable) and awaitable not in writers:
+                    if inspect.iscoroutine(awaitable):
                         awaitable.close()
             raise
         if coros:
+            from lionagi.ln.concurrency import gather as _gather
+
             async_results: list[Any] = list(await _gather(*coros))
         else:
             async_results = []
@@ -666,7 +646,7 @@ class SessionObserver(Observer):
 
         from lionagi.session.signal import Signal  # noqa: PLC0415
 
-        handler = self.observe(Signal, handler=_BoundSignalWriter(state, _persist))
+        handler = self.observe(Signal, handler=_persist)
         self._db_persist_handler = handler
 
     def unbind_db_persistence(self) -> None:

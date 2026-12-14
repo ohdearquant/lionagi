@@ -18,13 +18,13 @@ from lionhub.state.lifecycle.settings_delivery import prepare_current_global_del
 
 logger = logging.getLogger("lionagi.studio.services.terminal_reconciliation")
 CONSUMER_NAME = "notify.settings.on_terminal"
-_CONTEXT_COUNTERS = (
-    "context_no_session",
-    "context_ambiguous_project",
-    "context_null_project",
-    "context_read_failure",
-    "context_budget_exhausted",
-)
+_CONTEXT_SUMMARY_KEYS = {
+    "no_session": "context_no_session",
+    "ambiguous_project": "context_ambiguous_project",
+    "null_project": "context_null_project",
+    "context_read_failure": "context_read_failure",
+    "context_budget_exhausted": "context_budget_exhausted",
+}
 _reconciler: TerminalReconciler | None = None
 _reconciler_url: str | None = None
 
@@ -87,9 +87,7 @@ async def observe_global_context_after_ack(
         try:
             observe_context(diagnostic)
         except Exception:  # noqa: BLE001 -- observer failures are diagnostic only
-            logger.warning(
-                "Could not record terminal notification context diagnostic %r", diagnostic
-            )
+            logger.warning("Could not record terminal notification context diagnostic")
 
 
 async def _global_context_diagnostics(row: dict[str, Any], db: StateDB) -> tuple[str, ...]:
@@ -110,24 +108,17 @@ async def _global_context_diagnostics(row: dict[str, Any], db: StateDB) -> tuple
         return ("no_session",)
     if not ident:
         return ("no_session",)
-    # Stay in one snapshot. Each lookup can stop at its first match without
-    # materializing all the sessions for this invocation in a shared result.
-    context = await db.fetch_one(
-        "SELECT first_project IS NOT NULL AS has_project, "
-        "EXISTS (SELECT 1 FROM sessions WHERE invocation_id = :id AND project IS NULL) "
-        "AS has_null, "
-        "EXISTS (SELECT 1 FROM sessions WHERE invocation_id = :id AND project <> first_project) "
-        "AS has_other "
-        "FROM (SELECT (SELECT project FROM sessions WHERE invocation_id = :id "
-        "AND project IS NOT NULL LIMIT 1) AS first_project) AS first_seen",
+    counts = await db.fetch_one(
+        "SELECT COUNT(*) AS total, COUNT(project) AS present, "
+        "COUNT(DISTINCT project) AS distinct_projects FROM sessions WHERE invocation_id = :id",
         {"id": ident},
     )
-    if not context or (not context["has_project"] and not context["has_null"]):
+    if not counts or counts["total"] == 0:
         return ("no_session",)
     diagnostics = []
-    if context["has_other"]:
+    if counts["distinct_projects"] > 1:
         diagnostics.append("ambiguous_project")
-    if context["has_null"]:
+    if counts["present"] < counts["total"]:
         diagnostics.append("null_project")
     return tuple(diagnostics)
 
@@ -139,14 +130,10 @@ async def run_terminal_reconciliation() -> int:
 
     if not studio_config.TERMINAL_RECONCILE_ENABLED or state_db_known_absent():
         return 0
-    context_counts = dict.fromkeys(_CONTEXT_COUNTERS, 0)
+    context_counts = dict.fromkeys(_CONTEXT_SUMMARY_KEYS.values(), 0)
 
     def count_context(label: str) -> None:
-        counter = label if label.startswith("context_") else f"context_{label}"
-        if counter not in _CONTEXT_COUNTERS:
-            logger.warning("Unknown terminal notification context diagnostic %r", label)
-            counter = "context_unknown"
-        context_counts[counter] = context_counts.get(counter, 0) + 1
+        context_counts[_CONTEXT_SUMMARY_KEYS[label]] += 1
 
     async def observe_outcome(row: dict[str, Any], db: StateDB, remaining_seconds: float) -> None:
         await observe_global_context_after_ack(
@@ -167,10 +154,6 @@ async def run_terminal_reconciliation() -> int:
             )
             _reconciler_url = db.url
         summary = await _reconciler.run_pass(db, observe_outcome=observe_outcome)
-    # Generic consumers may still deliver contextual outcomes. Global settings uses diagnostics.
-    for outcome in ("no_session", "ambiguous_project"):
-        if summary.get(outcome) == 0:
-            del summary[outcome]
     summary.update(context_counts)
     logger.info("Terminal notification reconciliation: %s", summary)
     return summary["acknowledged"]

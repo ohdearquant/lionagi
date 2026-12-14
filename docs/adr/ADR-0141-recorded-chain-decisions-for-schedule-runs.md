@@ -228,165 +228,6 @@ expires? Any answer must forbid a second launch.
    follow-up written below the `chain_decision` preservation version without
    reliable child evidence reports unknown.
 
-## Amendment 3 (2026-12-12): An operator's cancel launches no failure action
-
-Decision: a run an operator cancels does not launch its on_fail chain. A run aborted by a timeout or an error does. A per-schedule override can be added later if a schedule needs the other behaviour.
-
-**Status**: Accepted. Tracks [#4395](https://github.com/ohdearquant/lionagi/issues/4395).
-It replaces D2's bullet on returned `cancelled` and `aborted` outcomes, closes the
-Scope entry "Operator cancellation policy" and Open question 2, and adds an operator
-arm to acceptance test 12. A per-schedule override is outside this amendment.
-
-### Rules
-
-1. **An operator's cancel selects `none`.** When the resolved invocation outcome is
-   `cancelled` or `aborted`, the selection is `none` if the invocation row, or every
-   child session with the deciding status, records an operator's cancel. An operator's
-   cancel is one of three reason codes, `run.cancelled.manual_kill`,
-   `run.cancelled.force_kill` and `run.cancelled.sigint`, or the `operator_cancel`
-   mark that `li kill` sets in a row's `node_metadata` before it signals the row's
-   process, inside the bound below. A row that ends `failed` or `timed_out` selects
-   `on_fail` whatever mark it carries. One case reads as `cancelled` without a child: a
-   run with no child session whose process exited on SIGTERM or SIGKILL (exit code -15,
-   -9, 143 or 137) while the invocation row carries a mark inside the bound. Any other
-   nonzero exit is `failed`.
-2. **Every other stop selects `on_fail`**, as D2 had it: `run.cancelled.system`,
-   `run.cancelled.sigterm`, `run.cancelled.stale_auto` and the doctor sweep,
-   `run.cancelled.orchestrator`, the `identity_unverified` reasons, and
-   `run.aborted.user`.
-
-An operator action must write one of the three rule-1 codes, or the mark, to be treated
-as a cancel. `run.aborted.user` is what admin transitions and `li state doctor` write;
-no later writer relies on it, or on any other default, to suppress `on_fail`.
-
-### Why the mark
-
-`li kill` signals the process first and records its reason once the process is gone
-(`lionhub/src/lionhub/orchestration/kill.py::_settle_cancel_attempt`). A signalled
-session records its own end in teardown, `cancelled` with `run.cancelled.sigterm`
-(`lionhub/src/lionhub/orchestration/runs.py::resolve_run_reason`), and the later
-guarded cancel leaves that terminal row as it is. The scheduler likewise finalizes an
-invocation as soon as its process exits. The reason code alone would therefore miss
-most kills of a live run. The mark is written before any signal, only for a row whose
-process is about to be signalled, and removed when no signal reached the process. It
-stays when SIGTERM was delivered and only SIGKILL was refused, since the process may
-still end from the SIGTERM. The row keeps its own reason. Writing the cancelled status
-before signalling was rejected: a refused or failed signal would leave a running process
-recorded as cancelled.
-
-### The mark's bound
-
-The mark records the reason `li kill` will write (`reason_code`), the time it was
-written (`requested_at`, seconds since the epoch) and the kill's grace period
-(`grace_seconds`, 5 seconds unless `--grace` says otherwise). The scheduler counts it
-only when the row ended no earlier than `requested_at` and no later than
-`requested_at + grace_seconds + 30` seconds. A mark without `grace_seconds` is read with
-5. The 30-second margin covers the SIGKILL that follows the grace and the time a
-finalizer takes to write the row. A row's end is its `ended_at`, else its `updated_at`;
-for an invocation the scheduler finalizes, it is the time the run's process exited, and
-at startup recovery it is the latest end among the run's children. A mark left by a
-`li kill` that died before it could remove the mark is older than the bound when some
-later stop ends the run, so that stop is judged on its own reason under rule 2.
-
-### Mixed children
-
-The children with the deciding status (D2's order: `timed_out`, `failed`, `aborted`,
-`cancelled`) decide the reason. A child an operator killed beside a child that ended on
-any rule-2 reason gives the run that rule-2 reason, so the selection is `on_fail`. Two
-cancelled children, one `manual_kill` and one `sigterm` without the mark, resolve to
-`run.cancelled.system`. An interrupted child beside an admin-aborted one resolves to
-`run.aborted.user`. A killed child beside a failed one resolves to `failed`. Before this
-amendment one `sigint` child among the aborted ones made the run `sigint`; now every
-aborted child must be.
-
-### Daemon stop
-
-The scheduler starts each child in its own session (`start_new_session=True` in
-`lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait`), so a
-Ctrl-C at a foreground daemon's terminal does not reach the children as SIGINT. A Ctrl-C
-there, or a SIGTERM from a supervisor, stops the daemon, which cancels its fire tasks.
-Each launch in flight then ends its child's process group with SIGTERM, and SIGKILL
-after the grace. The children record `run.cancelled.sigterm`, a rule-2 reason, and
-carry no mark. This is intended: stopping the daemon is not an operator's cancel of the
-run.
-
-What the run then records:
-
-- When the stopping daemon records the run, the fire task's cancellation handler writes
-  `cancelled` with `run.cancelled.system` and no selection, and launches nothing (D2).
-  Startup recovery does not revisit a terminal row. D4's fallback gives the row grace
-  when its schedule declares `on_fail` and then resolves it on its own status.
-- When the daemon stopped without recording the run (it was killed, or that write
-  failed), startup recovery resolves the run from its children, `cancelled` with
-  `run.cancelled.system`, and selects `on_fail` under rule 2.
-
-The two paths therefore differ: the recorded stop launches nothing and the recovered one
-launches `on_fail`. The difference comes from D2's shutdown handler, which this
-amendment leaves unchanged.
-
-### The reason beside the decision
-
-The schedule run's terminal write already carries both: `status_reason_code` holds the
-operator's code, and `status_evidence_refs` holds the `chain_decision` ref `none` (D1).
-Status and the monitor read the reason from there, and no field is added. The
-invocation row records the same code.
-
-The same `status_evidence_refs` list records which evidence decided, one ref per row
-that counted, placed before the `chain_decision` ref:
-
-```json
-{"kind": "operator_cancel", "v": 1, "evidence": "reason_code",
- "reason_code": "run.cancelled.manual_kill", "entity_type": "session", "id": "<row id>"}
-{"kind": "operator_cancel", "v": 1, "evidence": "mark",
- "reason_code": "run.cancelled.manual_kill", "requested_at": 1765540800.0,
- "entity_type": "invocation", "id": "<row id>"}
-```
-
-`evidence` is `reason_code` when the row's own reason decided and `mark` when the
-`li kill` mark did, with the time it was written. When the scheduler writes the
-invocation's terminal status, that status transition's metadata carries the same list
-under `operator_cancel_evidence`. A run that is not an operator's cancel records none.
-
-### Changes
-
-- `resolve_invocation_terminal` keeps an operator's reason when every child with the
-  deciding status records one, for `cancelled` as well as `aborted`. Any other mixture
-  resolves to `run.cancelled.system` or `run.aborted.user`, as before.
-- The normal and recovery finalizers read the invocation row for an operator's cancel
-  when the outcome is not `completed`, for every action kind (before, only a command's
-  row was read, after a lost write), and select `none` under rule 1. The mark counts
-  only for a `cancelled` or `aborted` outcome, or a childless process a signal ended,
-  and only inside its bound.
-- `li kill` and the Studio cancel set the mark with the kill's grace period and
-  withdraw it when no signal reached the process. `li kill` of a process by pid now
-  records the signals it delivered, as the Studio cancel already did.
-- The schedule run records the `operator_cancel` refs beside its decision.
-- The monitor is unchanged: a recorded `none` resolves at once (D4).
-
-### Tests
-
-- An operator's cancel, on the normal path and at startup recovery, records `none`, the
-  operator's code and no child: `li kill` of a session with its reason recorded, a
-  forced kill, a kill whose session recorded its own `sigterm` end first, Ctrl-C, every
-  child killed, and `li kill` of the invocation. Each records the `operator_cancel`
-  refs that decided: the code, or the mark with its time.
-- `run.aborted.user`, `run.cancelled.sigterm`, `run.cancelled.stale_auto` and the three
-  mixtures above select `on_fail` and the child follows.
-- A mark does not decide a stop it did not cause: a mark older than the bound beside a
-  system cancel, and a marked session or invocation whose run failed, select `on_fail`
-  and record no `operator_cancel` ref.
-- The bound: a mark counts for a row ending at the mark's time and at its grace plus
-  30 seconds, and not half a second past that, before the mark, or with no end time.
-- A marked run with no child session is `cancelled` with `none` when its process exited
-  on SIGTERM or SIGKILL (143, -15, -9), and `failed` with `on_fail` on exit 1.
-- Recovery of a run whose daemon stopped without recording it follows `on_fail`.
-- The fire task's cancellation handler is unchanged
-  (`test_scheduler_shutdown_keeps_invocation_evidence_separate`), and
-  `test_cancelled_run_follows_the_recorded_failure_action` still passes.
-- `li kill` sets the mark, with its grace period, before it signals; it removes the mark
-  when the signal is refused before SIGTERM and keeps it when SIGTERM was delivered and
-  only SIGKILL was refused.
-
 ## Context
 
 ADR-0070 D4 (`docs/adr/ADR-0070-studio-scheduling-and-dispatch-delivery.md:442-476@45fd503ecf2af299d48b762cd895a2b8e650ced5`) lets a schedule declare `on_success` and `on_fail`. After a run's child process exits, the scheduler fires at most one follow-up. Two components decide which branch applies, and they read different inputs. Only the scheduler launches the follow-up. The monitor (`li monitor run`) decides whether to keep waiting for it. Nothing records the scheduler's choice, so the monitor derives it again.
@@ -419,7 +260,7 @@ Out of scope, with the reason for each:
 - **`li wait`.** It returns when the waited row is terminal and has no chain handling (`lionhub/src/lionhub/serve/cli/wait.py::wait_for_terminal`). It is unchanged.
 - **The queued-task worker lane.** Exhausted-lease and execution terminal transitions use legacy `transition()`, whose reason-column flag is off (`lionhub/src/lionhub/orchestration/scheduler/worker.py::reap_expired_leases`, `lionhub/src/lionhub/orchestration/scheduler/worker.py::_execute_claimed`; `lionhub/src/lionhub/state/lifecycle/adapters.py::run_legacy_transition`). Terminal admission rejection instead writes `skipped` and reason columns through `update_status`, without supplying a chain-decision ref (`lionhub/src/lionhub/orchestration/scheduler/worker.py::claim_and_execute`, `lionhub/src/lionhub/orchestration/scheduler/worker.py::_reject_claim`). These rows carry no ref, so the monitor applies D4's fallback to them; they have no schedule, so it resolves them without grace (Consequence 9).
 - **The rest of ADR-0070 D4.** D4's selection rule is amended on one input only: the scheduler selects from the invocation's terminal status, and D4's `exit_code == 0` line is superseded by it (D1). The cap, the branch keys `on_success`/`on_fail`, and the inline recursion stay as written.
-- **Operator cancellation policy.** A cancelled invocation selects `on_fail` (D2). D4 gives a child of that recorded selection grace, and its fallback gives the same grace to a cancelled row without a ref whose schedule declares `on_fail`, where the monitor at the source pin resolves the cancelled row immediately (P5). Only an exemption for deliberate operator cancellation was deferred (#4395); Amendment 3 adds it.
+- **Operator cancellation policy.** A cancelled invocation selects `on_fail` (D2). D4 gives a child of that recorded selection grace, and its fallback gives the same grace to a cancelled row without a ref whose schedule declares `on_fail`, where the monitor at the source pin resolves the cancelled row immediately (P5). Only an exemption for deliberate operator cancellation is deferred (#4395).
 - **Top-level recovery's current-definition lookup.** The stored schedule supplies the branch for top-level runs. Consequence 4 describes recovery of a chain child.
 - **Rows written before this change.** They carry no ref, and the monitor applies D4's fallback to them. History is not rewritten.
 
@@ -648,7 +489,7 @@ Exact semantics:
 - Dispatched recovery already stops on a lost write with `if not written: continue` (`lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._reconcile_dispatched_orphans`). An earlier terminal write keeps the row out of the running scan, and a stale scan still loses the guarded write. Recovery of an undispatched row also requires a winning running-row guard before it inserts any replacement.
 - Setup failure: unchanged. It returns before any chain (`lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._fire_inner`).
 - Fire task cancellation: the task's own cancellation handler never launches a follow-up.
-- A returned invocation outcome of `cancelled` or `aborted` maps to a cancelled schedule run. It is a failure for branch selection and can launch `on_fail` under the same winning-write gate as other outcomes, except an operator's cancel, which selects `none` (Amendment 3).
+- A returned invocation outcome of `cancelled` or `aborted` maps to a cancelled schedule run. It is a failure for branch selection and can launch `on_fail` under the same winning-write gate as other outcomes.
 - An invocation compare-and-set that returns false does not stop a winning schedule-run write from reaching the selected chain. The monitor reads the schedule-run row (`lionhub/src/lionhub/serve/cli/monitor.py::_poll_pending_once`).
 
 Why this way: a lost compare-and-set means another finalizer owns the row's follow-on effects. Recovery already encodes that rule (`lionhub/src/lionhub/orchestration/scheduler/engine.py::SchedulerEngine._reconcile_dispatched_orphans`). The normal path applies it too, which removes P3.
@@ -900,7 +741,7 @@ Regression coverage:
 
 11. In `lionhub/tests/lionhub_tests/orchestration/scheduler/test_scheduler_engine.py` and `lionhub/tests/lionhub_tests/serve/cli/test_monitor_run.py`, cover a dispatched run finalized during startup with no exit code and a recorded `on_fail`. Assert that recovery launches its child, the monitor opens grace and follows the child, and the child's terminal result determines the exit. As a control, a pre-dispatch failure with no exit code and `none` launches no child and the monitor resolves without grace. With no ref and a schedule that declares `on_fail`, it launches no child and the monitor resolves on its own status after the grace.
 
-12. In the monitor suite, a cancelled parent with a recorded `on_fail` opens grace and follows a child that appears within it. A cancelled parent without a usable ref opens grace when its schedule declares `on_fail`, follows a child that appears within it, and resolves on its own status when none does; without a declared `on_fail` it resolves immediately. In the scheduler suite, the normal and reconciled invocation outcomes `cancelled` and `aborted` select `on_fail` when the guarded write wins, and an operator's cancel selects `none` and launches no child (Amendment 3).
+12. In the monitor suite, a cancelled parent with a recorded `on_fail` opens grace and follows a child that appears within it. A cancelled parent without a usable ref opens grace when its schedule declares `on_fail`, follows a child that appears within it, and resolves on its own status when none does; without a declared `on_fail` it resolves immediately. In the scheduler suite, the normal and reconciled invocation outcomes `cancelled` and `aborted` select `on_fail` when the guarded write wins.
 13. In the scheduler suite, the dispatched exception and deadline paths record `none` when their guarded write wins. Neither launches a child, and a lost write leaves the prior finalizer's refs intact.
 14. In `lionhub/tests/lionhub_tests/orchestration/scheduler/test_scheduler_engine.py`
     and `lionhub/tests/lionhub_tests/orchestration/scheduler/test_scheduler_occurrence_atomicity.py`,
@@ -1031,7 +872,7 @@ Existing tests whose fixtures carry no ref and so exercise the fallback. They ta
 
 1. **Warning channel.** The CLI logging module re-exports `warn` (`lionhub/src/lionhub/orchestration/console.py` `from lionhub.state.log_channels import (`, `lionhub/src/lionhub/orchestration/console.py::__all__`; `lionhub/src/lionhub/state/log_channels.py::warn`). The channel for the D4 warning remains an implementation choice.
 
-2. **Operator cancellation.** Closed by Amendment 3: an operator's cancel launches no `on_fail` (#4395).
+2. **Operator cancellation.** Whether an explicit operator cancellation should launch `on_fail` is tracked in #4395.
 
 ## Notes
 

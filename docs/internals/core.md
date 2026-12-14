@@ -236,54 +236,6 @@ breaking field removal/rename; adding a field (with a default) is non-breaking.
   summing only the well-shaped entries would silently undercount whatever
   the malformed entry actually spent.
 
-**Proposed correction for Claude Code native resume.** A branch can contain an initial
-successful call followed by a successful native resume of the same provider session.
-If the first result has already contributed to the branch, adding a restored cumulative
-result counts the first call twice.
-
-The [cost reference](https://code.claude.com/docs/en/agent-sdk/cost-tracking) describes
-restored totals from Claude Code 2.1.277 onward. The
-[init event](https://code.claude.com/docs/en/agent-sdk/typescript) identifies the CLI
-version. The following figures are provider estimates from a redacted recording of one
-session on Claude Code 2.1.346, using one model. Each call returned one result.
-
-| Report | Input | Output | Cache reads | One-hour writes | Estimated USD |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Initial result | 2 | 3 | 0 | 38,782 | 0.00775810 |
-| Resumed result including the first call | 4 | 6 | 23,258 | 54,344 | 0.01110478 |
-| Contribution of the second call | 2 | 3 | 23,258 | 15,562 | 0.00334668 |
-
-The two-turn branch total is the middle row. The last row's tokens agree with the
-second result's flat `usage`. Its dollar amount is the difference between the two
-`total_cost_usd` values. Keep the raw result fields unchanged.
-
-Use the init and successful result from each call, the call's own continuation and the
-reported session id. Verify that the first result starts the series, the resume names
-that session, the reported identities agree and the CLI version restores totals.
-Neither increasing numbers, a model name nor a session id left on a shared endpoint
-establishes a continuation.
-
-Count the first report once. For a verified continuation count only the increase in
-cumulative cost and each model's cumulative `modelUsage` input, output, cache reads
-and cache writes. A model new to a complete map contributes its own counts. Use the
-preceding complete report as the baseline. A missing model, an invalid count or a
-decreasing total breaks the comparison. Never clamp a decrease to zero. Preserve
-unknown cost separately from a measured zero.
-
-Compare the turn's flat cache-write split with the increase in whole-tree writes.
-Keep the existing lifetime checks. Count `num_turns` for the call and avoid adding
-flat tokens again. The run signal and multi-branch total use the same branch counts.
-Keep branches independent. This correction requires no historical rewrite, price
-calculation or storage change. Current behavior remains outside this scope.
-
-| Other case | Scope |
-| --- | --- |
-| Delta versions before 2.1.277 | not handled here |
-| Independent calls | not handled here |
-| Unknown scope, including missing identity, version, baseline or an ambiguous fork | not handled here |
-| Crash zero | not handled here |
-| `resume_failed` replay | not handled here |
-
 **`observer.py`** — `_PAYLOAD_BYTE_CAP` bounds the persisted `payload` JSON
 column in `session_signals`, not the SSE frame: the SSE generator wraps each
 row in an envelope (`data: ...\n\n` + row metadata) adding ~176 bytes of
@@ -705,29 +657,6 @@ nested-but-safe input cannot raise `RecursionError`, and it fails safe
 once traversal exceeds a bounded depth, since neither can be proven safe to
 cache.
 
-### Final Session tool authorization
-
-With a Session gate, a Branch tool call first submits the proposal, including any available
-callable defaults. Early denial stops plugin activation and all tool transformations. After the
-existing hook, preprocessor and request-model steps, the action checks the resolved callable
-and its bound arguments. Unchanged calls need one `ToolInvocation` decision. A change, including
-model coercion or lazy resolution, requires a second decision. Stateful gates should expect
-both proposals. Only the final value is rechecked when several stages rewrite an argument.
-
-The gate and tool receive separate built-in copies of dictionaries, lists and tuples, including
-subclasses. Type, order and shared containers matter. Callable defaults keep their Python
-identity. The check compares byte arrays, memory views, sets, enum members, immutable values,
-dataclass fields and stored Pydantic fields and extras by value. It does not use serializers
-or copy hooks to obtain those values. A change to a shared value during authorization or
-between admission and dispatch refuses the call. A replacement can receive a new decision.
-A Session gate refuses an object with no verifiable value form. Its diagnostic names the
-argument and type without its value. Ungated calls retain their ordinary argument semantics.
-
-A changed binding during the final decision, a replaced or cleared policy, or a call that
-cannot be bound fails closed. A Session refusal returns a denial result even with error suppression.
-Manager post hooks see the failure and the hook bus emits `TOOL_ERROR`. Independent invocations
-of the manager or event keep their existing contracts.
-
 ### FunctionCalling schema revalidation
 
 `FunctionCalling._invoke` re-validates arguments after any pre-stage rewrite
@@ -906,10 +835,9 @@ when every provider activated. The failure it reports is the error a selection o
 that endpoint raises, a `ProviderActivationError` or a `MissingFeatureError`. A
 declaration that fails does not stop the provider's other declarations or the other
 providers from loading, and a provider's row reports its first failed declaration.
-Importing or reloading a built-in implementation attaches `_ENDPOINT_META`
-to the class. The first call to `list_providers()` or `failed_providers()`
-loads every declaration and adds each successful built-in to the default registry
-once, including classes imported earlier. Both methods list the bundled catalog's
+The rows of `list_providers()`
+describe every built-in class, so `list_providers()` and `failed_providers()`
+import every declared provider, as before. Both list the bundled catalog's
 providers in the catalog's order, whichever providers a selection had imported
 first: `failed_providers()` has one row per failed provider in that order, and
 `list_providers()` lists the rows of the declared built-in endpoints first, in the

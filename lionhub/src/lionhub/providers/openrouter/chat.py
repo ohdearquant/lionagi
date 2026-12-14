@@ -41,7 +41,7 @@ class OpenRouterRequest(OpenAIChatCompletionsRequest):
     )
 
 
-@OpenRouterConfigs.CHAT._declare
+@OpenRouterConfigs.CHAT.register
 class OpenRouterEndpoint(Endpoint):
     """OpenRouter chat endpoint; adds reasoning effort control over the OpenAI-compatible base."""
 

@@ -108,7 +108,7 @@ class FirecrawlCrawlRequest(BaseModel):
 __all__ = ("FirecrawlCrawlRequest", "CrawlScrapeOptions", "FirecrawlCrawlEndpoint")
 
 
-@FirecrawlConfigs.CRAWL._declare
+@FirecrawlConfigs.CRAWL.register
 class FirecrawlCrawlEndpoint(Endpoint):
     """Firecrawl crawl endpoint — kick off an async full-site crawl job."""
 

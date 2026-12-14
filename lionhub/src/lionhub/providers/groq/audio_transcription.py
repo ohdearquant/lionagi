@@ -9,7 +9,7 @@ from ._config import GroqConfigs
 __all__ = ("GroqAudioTranscriptionEndpoint",)
 
 
-@GroqConfigs.AUDIO_TRANSCRIPTION._declare
+@GroqConfigs.AUDIO_TRANSCRIPTION.register
 class GroqAudioTranscriptionEndpoint(Endpoint):
     """Groq Whisper transcription endpoint; sends audio as multipart/form-data."""
 

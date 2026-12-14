@@ -4809,7 +4809,7 @@ _CODEX_HANDLER_PARAMS = (
 )
 
 
-@CodexConfigs.CLI._declare
+@CodexConfigs.CLI.register
 class CodexCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     transport_arg_keys = _CODEX_HANDLER_PARAMS
     _handler_params = _CODEX_HANDLER_PARAMS

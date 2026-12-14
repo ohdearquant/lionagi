@@ -9,7 +9,7 @@ from ._config import CONTEXT_WINDOWS, NvidiaNimConfigs  # noqa: F401
 __all__ = ("NvidiaNimChatEndpoint",)
 
 
-@NvidiaNimConfigs.CHAT._declare
+@NvidiaNimConfigs.CHAT.register
 class NvidiaNimChatEndpoint(Endpoint):
     """NVIDIA NIM chat completion endpoint."""
 

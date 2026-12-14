@@ -714,107 +714,7 @@ def _reject_extra_arguments(name: str, argv: list[str]) -> None:
         raise MachineError("invalid_input", f"li {name} takes no arguments: {' '.join(argv)}")
 
 
-class _Foreground:
-    """Evidence belongs to this invocation and is reset at each allocation."""
-
-    def __init__(self):
-        self.ids: list[str] = []
-        self.awaiting_leg = False
-        self.active = False
-        self.lost = False
-
-    def allocated(self, run_id):
-        self.ids.append(run_id)
-        self.awaiting_leg = self.active = self.lost = False
-
-    def continuing(self):
-        self.awaiting_leg = True
-
-    def settled(self, run_id, decision, store_error, lost_write):
-        if self.ids and run_id == self.ids[-1]:
-            self.active = decision == "running" and not store_error
-            self.lost = lost_write is not None
-
-    def result(self):
-        run_id = self.ids[-1]
-        ids = {"run_id": run_id, "earlier_run_ids": self.ids[:-1]}
-        if self.awaiting_leg:
-            raise MachineError("internal", "Could not start the continuation.", ids)
-
-        def unavailable(reason):
-            return MachineError(
-                "unavailable",
-                "Could not establish the final run's result.",
-                {**ids, "reason_code": reason},
-            )
-
-        if self.lost:
-            raise unavailable("terminal_write_lost")
-        try:
-            result = lifecycle_data(run_id)
-        except Exception:
-            # Never expose a driver's diagnostic or an argument in the envelope.
-            raise unavailable("unreadable") from None
-        if result["run_id"] != run_id:
-            raise unavailable("unreadable")
-        row = result["lifecycle"]
-        if not row["available"]:
-            raise unavailable("missing" if row["reason_code"] == REASON_NOT_FOUND else "unreadable")
-        summary = row["value"]
-        if not summary["found"]:
-            raise unavailable("missing")
-        if not summary["terminal"] and not self.active:
-            raise unavailable("ambiguous")
-        return {
-            **ids,
-            "status": summary["status"],
-            "terminal": summary["terminal"],
-            "outcome": summary["outcome"],
-        }
-
-
-def _machine_agent(argv: list[str]) -> dict[str, Any]:
-    from .main import _ENVIRONMENT_FAULTS, _args_before_sentinel, _parse_prompt_args
-
-    head = _args_before_sentinel(argv)
-    invalid = MachineError("invalid_input", "Expected a foreground agent invocation.")
-    if head[:1] == ["status"] or {"-h", "--help", "--list-profiles"}.intersection(head):
-        raise invalid
-
-    agent = import_module(".agent", package=__package__)
-
-    report = _Foreground()
-    try:
-        parser = agent.add_agent_subparser(machine_parser("li").add_subparsers())
-        args = _parse_prompt_args(parser, argv)
-        if args.list_profiles:
-            raise invalid
-        launch = agent._prepare_agent(args, report=report)
-        if launch is None:
-            raise invalid
-        agent.run_async(launch())
-    except (
-        Exception,
-        KeyboardInterrupt,
-        SystemExit,
-        agent.SigtermInterrupt,
-        *agent.cancelled_exc_classes(),
-    ) as exc:
-        if not report.ids:
-            if isinstance(exc, _ENVIRONMENT_FAULTS):
-                raise
-            if isinstance(
-                exc, (ValueError, MachineError, SystemExit, agent.McpConfigError, FileNotFoundError)
-            ):
-                raise invalid from None
-            raise MachineError("internal", "Could not start the agent.") from None
-    if not report.ids:
-        raise MachineError("internal", "The agent did not allocate a run.")
-    return report.result()
-
-
 _MACHINE_COMMANDS: dict[str, Callable[[list[str]], dict[str, Any]]] = {
-    "agent": _machine_agent,
     "handshake": _machine_handshake,
     "doctor": _machine_doctor,
     "runs": _machine_runs,
@@ -862,9 +762,12 @@ def has_machine_flag(argv: list[str]) -> bool:
 
 
 def dispatch_machine(argv: list[str]) -> int:
-    """Emit one machine envelope. A terminal foreground agent also sets the exit status.
+    """Run one machine command, emit exactly one envelope, and exit 0.
 
-    All other handled results and refusals return zero.
+    The exit status answers at the transport level only: a well-formed envelope
+    is the authoritative answer, including when it reports a refusal, so encoding
+    the refusal a second time in the exit status would give a consumer two
+    answers to one question.
 
     An environment fault (an exception in `_ENVIRONMENT_FAULTS`, which the entry
     point in `main.py` owns) before run allocation is re-raised so the entry
@@ -873,7 +776,7 @@ def dispatch_machine(argv: list[str]) -> int:
     like any other; a missing feature's envelope names the feature and how to
     install it.
     """
-    from lionhub.orchestration.job import EXIT_CODE_BY_STATUS, run_was_allocated
+    from lionhub.orchestration.job import run_was_allocated
 
     # The entry point owns the set of environment faults. Reading it from there
     # keeps the two paths from disagreeing about which errors mean the
@@ -901,8 +804,6 @@ def dispatch_machine(argv: list[str]) -> int:
                 channel.emit(failure("internal", mask_credentials(f"{type(exc).__name__}: {exc}")))
         else:
             channel.emit(ok(data))
-            if argv[0] == "agent" and data["terminal"]:
-                return EXIT_CODE_BY_STATUS.get(data["status"], 1)
     return 0
 
 

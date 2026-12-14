@@ -32,12 +32,6 @@ metadata = MetaData()
 # PostgreSQL store (schema_migrations.MIGRATION_COLUMN_TYPES).
 _TOKEN_COUNT = Integer().with_variant(BigInteger(), "postgresql")
 
-
-def _where(predicate: str) -> dict:
-    """Give each dialect its own clause for the same partial index predicate."""
-    return {"sqlite_where": text(predicate), "postgresql_where": text(predicate)}
-
-
 # schema_meta
 
 schema_meta = Table(
@@ -80,8 +74,18 @@ messages = Table(
 
 Index("idx_messages_role", messages.c.role)
 Index("idx_messages_lion_class", messages.c.lion_class)
-Index("idx_messages_sender", messages.c.sender, **_where("sender IS NOT NULL"))
-Index("idx_messages_recipient", messages.c.recipient, **_where("recipient IS NOT NULL"))
+Index(
+    "idx_messages_sender",
+    messages.c.sender,
+    sqlite_where=text("sender IS NOT NULL"),
+    postgresql_where=text("sender IS NOT NULL"),
+)
+Index(
+    "idx_messages_recipient",
+    messages.c.recipient,
+    sqlite_where=text("recipient IS NOT NULL"),
+    postgresql_where=text("recipient IS NOT NULL"),
+)
 Index("idx_messages_created", messages.c.created_at)
 
 # progressions
@@ -255,16 +259,23 @@ Index(
     "idx_sessions_status_last_msg",
     sessions.c.status,
     sessions.c.last_message_at,
-    **_where("status = 'running'"),
+    sqlite_where=text("status = 'running'"),
+    postgresql_where=text("status = 'running'"),
 )
 Index(
     "idx_sessions_engine_preset_recent",
     sessions.c.engine_preset_id,
     sessions.c.created_at.desc(),
     sessions.c.id.desc(),
-    **_where("engine_preset_id IS NOT NULL"),
+    sqlite_where=text("engine_preset_id IS NOT NULL"),
+    postgresql_where=text("engine_preset_id IS NOT NULL"),
 )
-Index("idx_sessions_invocation", sessions.c.invocation_id, **_where("invocation_id IS NOT NULL"))
+Index(
+    "idx_sessions_invocation",
+    sessions.c.invocation_id,
+    sqlite_where=text("invocation_id IS NOT NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL"),
+)
 # The active snapshot reads one invocation's running children in creation order,
 # once per poll. On the index above, sqlite matched only `status` and then built
 # a temp b-tree to order the result, so every running session in the database was
@@ -282,14 +293,29 @@ Index(
     sessions.c.status,
     sessions.c.created_at,
     sessions.c.id,
-    **_where("invocation_id IS NOT NULL"),
+    sqlite_where=text("invocation_id IS NOT NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL"),
 )
-Index("idx_sessions_project", sessions.c.project, **_where("project IS NOT NULL"))
-Index("idx_sessions_cc_session", sessions.c.cc_session_id, **_where("cc_session_id IS NOT NULL"))
+Index(
+    "idx_sessions_project",
+    sessions.c.project,
+    sqlite_where=text("project IS NOT NULL"),
+    postgresql_where=text("project IS NOT NULL"),
+)
+Index(
+    "idx_sessions_cc_session",
+    sessions.c.cc_session_id,
+    sqlite_where=text("cc_session_id IS NOT NULL"),
+    postgresql_where=text("cc_session_id IS NOT NULL"),
+)
 Index(
     "idx_sessions_terminal_missing_end",
     sessions.c.id,
-    **_where(
+    sqlite_where=text(
+        "ended_at IS NULL AND status IN "
+        "('completed','completed_empty','failed','timed_out','aborted','cancelled')"
+    ),
+    postgresql_where=text(
         "ended_at IS NULL AND status IN "
         "('completed','completed_empty','failed','timed_out','aborted','cancelled')"
     ),
@@ -365,13 +391,15 @@ Index(
     "idx_interactive_sessions_live_name",
     interactive_sessions.c.name,
     unique=True,
-    **_where("ended_at IS NULL"),
+    sqlite_where=text("ended_at IS NULL"),
+    postgresql_where=text("ended_at IS NULL"),
 )
 Index(
     "idx_interactive_sessions_live_terminal",
     interactive_sessions.c.terminal,
     unique=True,
-    **_where("ended_at IS NULL"),
+    sqlite_where=text("ended_at IS NULL"),
+    postgresql_where=text("ended_at IS NULL"),
 )
 Index(
     "idx_interactive_sessions_name",
@@ -384,7 +412,8 @@ Index(
     "idx_interactive_sessions_codex_thread",
     interactive_sessions.c.provider_session_id,
     unique=True,
-    **_where("provider = 'codex'"),
+    sqlite_where=text("provider = 'codex'"),
+    postgresql_where=text("provider = 'codex'"),
 )
 
 # branches
@@ -582,7 +611,12 @@ team_messages = Table(
 
 Index("idx_team_msgs_team", team_messages.c.team_id)
 Index("idx_team_msgs_created", team_messages.c.created_at)
-Index("idx_team_msgs_session", team_messages.c.session_id, **_where("session_id IS NOT NULL"))
+Index(
+    "idx_team_msgs_session",
+    team_messages.c.session_id,
+    sqlite_where=text("session_id IS NOT NULL"),
+    postgresql_where=text("session_id IS NOT NULL"),
+)
 
 # schedules
 
@@ -719,11 +753,25 @@ schedules = Table(
 )
 
 Index(
-    "idx_schedules_enabled", schedules.c.enabled, schedules.c.next_fire_at, **_where("enabled = 1")
+    "idx_schedules_enabled",
+    schedules.c.enabled,
+    schedules.c.next_fire_at,
+    sqlite_where=text("enabled = 1"),
+    postgresql_where=text("enabled = 1"),
 )
 Index("idx_schedules_name", schedules.c.name)
-Index("idx_schedules_project", schedules.c.project, **_where("project IS NOT NULL"))
-Index("idx_schedules_owner_key", schedules.c.owner_key, **_where("owner_key IS NOT NULL"))
+Index(
+    "idx_schedules_project",
+    schedules.c.project,
+    sqlite_where=text("project IS NOT NULL"),
+    postgresql_where=text("project IS NOT NULL"),
+)
+Index(
+    "idx_schedules_owner_key",
+    schedules.c.owner_key,
+    sqlite_where=text("owner_key IS NOT NULL"),
+    postgresql_where=text("owner_key IS NOT NULL"),
+)
 
 # schedule_runs
 # ADR-0071 D2: generalized task-application entity, schedule_id nullable.
@@ -788,30 +836,39 @@ schedule_runs = Table(
 )
 
 Index("idx_sched_runs_schedule", schedule_runs.c.schedule_id, schedule_runs.c.fired_at)
-Index("idx_sched_runs_status", schedule_runs.c.status, **_where("status = 'running'"))
+Index(
+    "idx_sched_runs_status",
+    schedule_runs.c.status,
+    sqlite_where=text("status = 'running'"),
+    postgresql_where=text("status = 'running'"),
+)
 Index(
     "idx_sched_runs_invocation",
     schedule_runs.c.invocation_id,
-    **_where("invocation_id IS NOT NULL"),
+    sqlite_where=text("invocation_id IS NOT NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL"),
 )
 # Pruning a run clears chain_parent_id on the runs that point at it; this index
 # lets that UPDATE seek the matching rows instead of scanning schedule_runs.
 Index(
     "idx_sched_runs_chain_parent",
     schedule_runs.c.chain_parent_id,
-    **_where("chain_parent_id IS NOT NULL"),
+    sqlite_where=text("chain_parent_id IS NOT NULL"),
+    postgresql_where=text("chain_parent_id IS NOT NULL"),
 )
 Index(
     "idx_schedule_runs_queue",
     schedule_runs.c.status,
     schedule_runs.c.queued_at,
-    **_where("status IN ('queued', 'retry_wait')"),
+    sqlite_where=text("status IN ('queued', 'retry_wait')"),
+    postgresql_where=text("status IN ('queued', 'retry_wait')"),
 )
 Index(
     "idx_schedule_runs_concurrency",
     schedule_runs.c.concurrency_key,
     schedule_runs.c.status,
-    **_where("status IN ('queued', 'running', 'retry_wait')"),
+    sqlite_where=text("status IN ('queued', 'running', 'retry_wait')"),
+    postgresql_where=text("status IN ('queued', 'running', 'retry_wait')"),
 )
 
 # schedule_result_heads
@@ -864,7 +921,12 @@ admin_events = Table(
 
 Index("idx_admin_events_created", admin_events.c.created_at)
 Index("idx_admin_events_action", admin_events.c.action)
-Index("idx_admin_events_target", admin_events.c.target_id, **_where("target_id IS NOT NULL"))
+Index(
+    "idx_admin_events_target",
+    admin_events.c.target_id,
+    sqlite_where=text("target_id IS NOT NULL"),
+    postgresql_where=text("target_id IS NOT NULL"),
+)
 
 # artifacts
 
@@ -891,7 +953,8 @@ Index(
     artifacts.c.kind,
     artifacts.c.name,
     unique=True,
-    **_where("invocation_id IS NOT NULL AND session_id IS NULL"),
+    sqlite_where=text("invocation_id IS NOT NULL AND session_id IS NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL AND session_id IS NULL"),
 )
 Index(
     "idx_artifacts_natural_key_ses_only",
@@ -899,7 +962,8 @@ Index(
     artifacts.c.kind,
     artifacts.c.name,
     unique=True,
-    **_where("session_id IS NOT NULL AND invocation_id IS NULL"),
+    sqlite_where=text("session_id IS NOT NULL AND invocation_id IS NULL"),
+    postgresql_where=text("session_id IS NOT NULL AND invocation_id IS NULL"),
 )
 Index(
     "idx_artifacts_natural_key_both",
@@ -908,30 +972,44 @@ Index(
     artifacts.c.kind,
     artifacts.c.name,
     unique=True,
-    **_where("invocation_id IS NOT NULL AND session_id IS NOT NULL"),
+    sqlite_where=text("invocation_id IS NOT NULL AND session_id IS NOT NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL AND session_id IS NOT NULL"),
 )
 Index(
     "idx_artifacts_natural_key_unattached",
     artifacts.c.kind,
     artifacts.c.name,
     unique=True,
-    **_where("invocation_id IS NULL AND session_id IS NULL"),
+    sqlite_where=text("invocation_id IS NULL AND session_id IS NULL"),
+    postgresql_where=text("invocation_id IS NULL AND session_id IS NULL"),
 )
-Index("idx_artifacts_invocation", artifacts.c.invocation_id, **_where("invocation_id IS NOT NULL"))
-Index("idx_artifacts_session", artifacts.c.session_id, **_where("session_id IS NOT NULL"))
+Index(
+    "idx_artifacts_invocation",
+    artifacts.c.invocation_id,
+    sqlite_where=text("invocation_id IS NOT NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL"),
+)
+Index(
+    "idx_artifacts_session",
+    artifacts.c.session_id,
+    sqlite_where=text("session_id IS NOT NULL"),
+    postgresql_where=text("session_id IS NOT NULL"),
+)
 Index("idx_artifacts_kind", artifacts.c.kind)
 Index("idx_artifacts_created", artifacts.c.created_at)
 Index(
     "idx_artifacts_invocation_time",
     artifacts.c.invocation_id,
     artifacts.c.created_at,
-    **_where("invocation_id IS NOT NULL"),
+    sqlite_where=text("invocation_id IS NOT NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL"),
 )
 Index(
     "idx_artifacts_session_time",
     artifacts.c.session_id,
     artifacts.c.created_at,
-    **_where("session_id IS NOT NULL"),
+    sqlite_where=text("session_id IS NOT NULL"),
+    postgresql_where=text("session_id IS NOT NULL"),
 )
 
 # status_transitions
@@ -969,13 +1047,15 @@ Index("idx_status_transitions_created", status_transitions.c.created_at)
 Index(
     "idx_status_transitions_unclassified",
     status_transitions.c.id,
-    **_where("delivery_eligible IS NULL"),
+    sqlite_where=text("delivery_eligible IS NULL"),
+    postgresql_where=text("delivery_eligible IS NULL"),
 )
 Index(
     "idx_status_transitions_eligible_order",
     status_transitions.c.created_at,
     status_transitions.c.id,
-    **_where("delivery_eligible IS TRUE"),
+    sqlite_where=text("delivery_eligible IS TRUE"),
+    postgresql_where=text("delivery_eligible IS TRUE"),
 )
 
 # terminal_consumers
@@ -1063,19 +1143,29 @@ Index("idx_engine_runs_kind", engine_runs.c.kind)
 Index("idx_engine_runs_status", engine_runs.c.status)
 Index("idx_engine_runs_started", engine_runs.c.started_at)
 Index("idx_engine_runs_started_id", engine_runs.c.started_at.desc(), engine_runs.c.id.desc())
-Index("idx_engine_runs_session", engine_runs.c.session_id, **_where("session_id IS NOT NULL"))
 Index(
-    "idx_engine_runs_invocation", engine_runs.c.invocation_id, **_where("invocation_id IS NOT NULL")
+    "idx_engine_runs_session",
+    engine_runs.c.session_id,
+    sqlite_where=text("session_id IS NOT NULL"),
+    postgresql_where=text("session_id IS NOT NULL"),
+)
+Index(
+    "idx_engine_runs_invocation",
+    engine_runs.c.invocation_id,
+    sqlite_where=text("invocation_id IS NOT NULL"),
+    postgresql_where=text("invocation_id IS NOT NULL"),
 )
 Index(
     "idx_engine_runs_signal_session",
     engine_runs.c.signal_session_id,
-    **_where("signal_session_id IS NOT NULL"),
+    sqlite_where=text("signal_session_id IS NOT NULL"),
+    postgresql_where=text("signal_session_id IS NOT NULL"),
 )
 Index(
     "idx_engine_runs_parent_session",
     engine_runs.c.parent_session_id,
-    **_where("parent_session_id IS NOT NULL"),
+    sqlite_where=text("parent_session_id IS NOT NULL"),
+    postgresql_where=text("parent_session_id IS NOT NULL"),
 )
 
 # engine_defs
@@ -1131,7 +1221,8 @@ Index(
     workflow_defs.c.namespace,
     workflow_defs.c.name,
     unique=True,
-    **_where("deleted_at IS NULL"),
+    sqlite_where=text("deleted_at IS NULL"),
+    postgresql_where=text("deleted_at IS NULL"),
 )
 Index("idx_workflow_defs_updated", workflow_defs.c.updated_at)
 
@@ -1198,7 +1289,8 @@ Index(
     "idx_session_controls_pending",
     session_controls.c.session_id,
     session_controls.c.applied_at,
-    **_where("applied_at IS NULL"),
+    sqlite_where=text("applied_at IS NULL"),
+    postgresql_where=text("applied_at IS NULL"),
 )
 
 # dispatch_outbox -- durable dispatch outbox
@@ -1240,24 +1332,30 @@ Index(
     "idx_dispatch_outbox_dedup",
     dispatch_outbox.c.dedup_key,
     unique=True,
-    **_where("dedup_key IS NOT NULL"),
+    sqlite_where=text("dedup_key IS NOT NULL"),
+    postgresql_where=text("dedup_key IS NOT NULL"),
 )
 Index(
     "idx_dispatch_outbox_due",
     dispatch_outbox.c.status,
     dispatch_outbox.c.next_attempt_at,
-    **_where("status IN ('pending', 'delivering')"),
+    sqlite_where=text("status IN ('pending', 'delivering')"),
+    postgresql_where=text("status IN ('pending', 'delivering')"),
 )
 # Pruning a run clears schedule_run_id on the dispatches that point at it; this
 # index lets that UPDATE seek the matching rows instead of scanning the outbox.
 Index(
     "idx_dispatch_outbox_schedule_run",
     dispatch_outbox.c.schedule_run_id,
-    **_where("schedule_run_id IS NOT NULL"),
+    sqlite_where=text("schedule_run_id IS NOT NULL"),
+    postgresql_where=text("schedule_run_id IS NOT NULL"),
 )
 # Pruning a session clears session_id on its dispatches the same way.
 Index(
-    "idx_dispatch_outbox_session", dispatch_outbox.c.session_id, **_where("session_id IS NOT NULL")
+    "idx_dispatch_outbox_session",
+    dispatch_outbox.c.session_id,
+    sqlite_where=text("session_id IS NOT NULL"),
+    postgresql_where=text("session_id IS NOT NULL"),
 )
 # The dispatch list reads the newest rows first; this index hands a bounded list
 # its rows in that order, so the list does not sort the whole outbox.
@@ -1316,8 +1414,18 @@ approvals = Table(
     Column("decision_scope", Text),
 )
 
-Index("idx_approvals_status", approvals.c.status, **_where("status IN ('pending', 'granted')"))
-Index("idx_approvals_session", approvals.c.session_id, **_where("session_id IS NOT NULL"))
+Index(
+    "idx_approvals_status",
+    approvals.c.status,
+    sqlite_where=text("status IN ('pending', 'granted')"),
+    postgresql_where=text("status IN ('pending', 'granted')"),
+)
+Index(
+    "idx_approvals_session",
+    approvals.c.session_id,
+    sqlite_where=text("session_id IS NOT NULL"),
+    postgresql_where=text("session_id IS NOT NULL"),
+)
 
 # approval_evidence -- hash-chained audit trail on the approval ledger
 # Append-only, same transaction as the approvals status change; see schema.sql.

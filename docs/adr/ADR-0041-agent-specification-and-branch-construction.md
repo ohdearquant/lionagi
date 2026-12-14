@@ -5,89 +5,11 @@
   Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
-  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
-  Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted
+  (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
-
-## Amendment 18 (2026-12-12) — Environment grants for individual stdio MCP servers
-
-**Proposed.** This updates the stdio exception in Amendment 17 and the environment rule in
-ADR-0011 D4. Both the connection pool and Studio's connection check start stdio servers.
-Both must exclude the same inherited third-party credentials by default.
-
-A stdio server started by `MCPConnectionPool` may specify `pass_env`, a list of exact
-parent environment variable names. Omission means an empty list. Each element must be a
-string matching `[A-Za-z_][A-Za-z0-9_]*` in full. Reject a malformed list, pattern,
-assignment or value map before launch. Report the field and index of an invalid entry
-without quoting it. Repeated names count once. The field belongs to the server definition.
-It gives no permission to run a command, grant another server access or change a URL
-transport.
-
-Studio's separate check starts a temporary client without the pool. Its existing server
-registry, HTTP request fields, response masking and client remain unchanged. The check
-passes an empty grant list, including for stored configurations with an unrecognized key.
-An explicit `env` mapping remains available to that server.
-
-For each new stdio launch, apply these steps in order, once before any handshake retries.
-
-1. Both launchers use the same inherited-environment function. Take one copy of the parent
-   environment without the state-store settings using `env_without_state_db_url()`. From
-   the inherited environment remove every name whose uppercase spelling equals a name in
-   `lionagi.ln._env._THIRD_PARTY_TOKEN_NAMES`. This is the shared catalog of Amendment 17.
-   A longer name that contains a catalog name survives this step. The catalog check also
-   applies when pattern filtering is off.
-2. In that same function restore only names in the launcher's grant list from the copy
-   without state-store settings. Match the spelling exactly as it appears in that copy.
-   For each absent name, continue silently and emit one debug line naming the variable,
-   without a value. This includes names excluded from the copy. Each launcher then applies
-   the server's existing `env` mapping, so an explicit value wins. Only a pooled server's
-   `pass_env` can restore a catalog value from the parent. An explicit `env` entry
-   supplies its own value.
-3. The pool applies its existing `MCPSecurityConfig` pattern filter to the combined
-   environment. Neither grant overrides this final check. With the default patterns all
-   catalog names survive this step, including `GH_TOKEN` supplied by either grant. A
-   custom pattern matching the name removes it in both cases. A server declaration cannot
-   override a stricter policy set by the caller. Turning off `filter_sensitive_env` skips
-   only this step. `MCPSecurityConfig.trusted()` admits transports and keeps the default
-   patterns. It restores no catalog name. Studio's check has no such filter and keeps the
-   result of step 2. The check still masks explicit `env` values in its failure reports.
-
-Keep the pool's existing quiet defaults and transport checks. `pass_env` participates in
-the existing transport fingerprint like `args`. The parent values never enter the server
-configuration, cache key, proxy description or diagnostics through this field. A change in
-the parent's environment takes effect on the next launch. An already running server keeps
-the environment it started with. A coding tool's `command_env_allowlist` grants nothing
-here.
-
-Check the following cases with synthetic values at the pooled stdio boundary. The parent
-sets `GH_TOKEN` and `HF_TOKEN`. The policy admits the command. Each row names a single
-server.
-
-| Server configuration | Pattern policy | Expected result |
-|---|---|---|
-| No grant | Default, including `trusted()` | Neither name |
-| No grant | Disabled | Neither name |
-| `env` sets `GH_TOKEN` | Default | Only the configured value |
-| `pass_env` lists `GH_TOKEN` | Default | Only the parent's `GH_TOKEN` |
-| `env` sets `GH_TOKEN` | Custom `TOKEN` | Neither name |
-| `pass_env` lists `GH_TOKEN` | Custom `TOKEN` | Neither name |
-| Both grants name `GH_TOKEN` | Default | Only the configured value |
-| A second server with no grant | Default | Neither name |
-
-On the Studio path verify that both names are absent by default, even if an unrecognized
-`pass_env` is present. An `env` entry setting `GH_TOKEN` supplies only that configured
-value. Check the live validation and stored-server paths. Keep the one-shot connection,
-timeout, existing masking of error details and HTTP transport.
-
-On both paths also start a child that reports presence only. Cover all catalog names and
-lowercase spellings, case-distinct keys, a containing name, state-store settings, an
-ordinary pattern match under each path's existing policy and an explicit server setting.
-In the pool check malformed grants, repeated absent names, reconnects and a change of
-grant under the same server name. Verify the single debug line and absence of values. Keep
-the command permission checks and URL transports unchanged.
 
 ## Amendment 17 (2026-12-10): coding commands do not inherit well-known third-party tokens
 
@@ -995,18 +917,6 @@ Limits:
 - A copy that cannot be written fails the launch after its run directory exists. No branch is
   persisted, and the run's `run.json` keeps the `running` entry it was allocated with, as for any
   other failure between allocating the run and starting the leg.
-
-**Amendment (2026-12-12) — measuring private khive copies.**
-
-**Status: Accepted (2026-12-12).**
-
-A server can restart after the writer exits, so it keeps its private copy. On first successful use
-of a `khive-configs` directory, count regular files named by 64 lowercase hexadecimal digits and
-`.toml`, without following links or reading contents. At 4,096 or more, `lionhub.agent.khive_actor`
-logs one warning with the observed count and threshold. Below that, check again once this process
-publishes enough copies to reach the threshold. Switching directories starts a fresh count. Other
-processes may add files between counts. Counting failures leave launches unchanged. This
-observation neither removes files nor limits writes. The job and resume copies are separate.
 
 ## Amendment 7 (2026-11-23) — an agent profile adds paths its child may not read
 
@@ -1961,64 +1871,6 @@ is current behavior, not the aspirational trust contract in ADR-0044.
 **Why this way.** The factory is the imperative shell around the declarative spec. It centralizes
 cross-cutting order without moving provider or filesystem effects into casts. Keeping Branch
 allocation here also gives emission grants one auditable construction point.
-
-#### Proposed amendment to D2 — applying effort to a supplied model
-
-A caller that prepared a model can tell `create_agent` whether it already applied the
-spec's effort. Add the keyword-only argument `effort_in_model: bool | UnsetType = Unset`
-alongside `chat_model`. It applies to this call alone. It leaves the spec's effort,
-recorded origins and saved settings unchanged.
-
-| Model at entry | Argument | Result |
-| --- | --- | --- |
-| `chat_model` supplied | `True` | Skip only effort application. The caller takes responsibility for the chat model and any separate parse model. |
-| `chat_model` supplied | `False` | Apply the ordinary effort rules even if the spec records that effort was already applied. |
-| `chat_model` supplied | Omitted | Honor the recorded `effort_in_model`. An absent record means false. |
-| No supplied model | Omitted | Keep the construction rules for a named model and the Branch default. Ignore any record about a supplied model. |
-| No supplied model | Either boolean | Raise `ValueError` naming `chat_model` and `effort_in_model`. |
-
-Omission and the existing `Unset` sentinel mean the same thing. A model is supplied when
-`chat_model is not None` on entry. Reject any other `effort_in_model` value, including `None` and
-the integers 0 and 1, with `TypeError`. Check the argument before loading settings,
-changing the spec or building a Branch.
-
-Under the ordinary rules, empty effort adds nothing. Keep provider validation, precedence
-and clamping. A change to a caller's model goes on a branch-local copy sharing its session
-and executor. Preserve the original when there is no update. A shared chat and parse model
-stays shared. Apply the same decision to an independent parse model. In every case keep
-the profile's sandbox and read restrictions, account rules and server selection.
-
-`li agent` passes `effort_in_model=True` for a model it prepared and continues to record
-the effort's origin. When switching accounts, pass the same explicit choice through
-`_prepare_supplied_agent_model` for each replacement the CLI prepares. A previous model's
-preparation alone says nothing about its replacement.
-
-**Compatibility.** Keep `AgentSpec.set_origins` and `setting_origins.effort_in_model`
-as documented in [the agent config reference](../api/agent-config.md). A normal load
-ignores origins. A trusted load accepts only a boolean for this key and defaults it to
-false. Saving writes it only when true. Recording an effort origin without the boolean
-clears it. Recording only the model origin preserves it. Direct assignment of effort,
-even to its existing value, makes it explicit and clears the record. A copy preserves
-the record unless it changes effort.
-
-For at least one full minor release with the new argument available, callers can still
-pass `_effort_in_supplied_model` to `AgentSpec`. It supplies the recorded choice, so
-`create_agent` honors it on omission and either explicit boolean overrides it for that
-call. Announce the deprecation in the API reference and release notes. Emit no runtime
-warning in this cycle. The generated constructor also receives this field on ordinary
-`dataclasses.replace` copies. For one prepared model, migrate to
-`await create_agent(spec, chat_model=model, effort_in_model=True)`. To save the choice
-with the spec, use `set_origins` with the effort's origin. After this cycle, removing
-the private constructor input requires a separate compatibility decision and release
-note. Keep one recorded choice with the origin. Never infer preparation from request fields.
-
-**Acceptance.** Exercise every row, both overrides of the opposite recorded choice, both
-load modes, invalid and missing keys, copies, direct assignment and the old constructor.
-Check warning behavior on construction and copy. Count effort applications on the first
-model and an account replacement. Verify effective chat and parse requests, the original
-model and continued profile enforcement. Show that a rejected argument runs no settings
-hook and that two calls sharing a spec can make different choices without changing its
-effort origin.
 
 ### D3 — prompt order and emission selection are deterministic
 

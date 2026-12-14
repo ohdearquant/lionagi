@@ -10,41 +10,15 @@ from collections.abc import Iterable, Mapping, Sequence
 from types import UnionType
 from typing import Annotated, ForwardRef, Union, get_args, get_origin
 
-from lionagi.ln import _env
-
 __all__ = (
     "credential_env_names",
     "normalize_command_env_allowlist",
     "scrub_command_env",
-    "withhold_studio_credentials",
 )
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_EXPLICIT_AUTH_NAMES = frozenset({_env._GITHUB_TOKEN_NAME, "LIONAGI_STUDIO_AUTH_TOKEN"})
+_EXPLICIT_AUTH_NAMES = frozenset({"GITHUB_TOKEN", "LIONAGI_STUDIO_AUTH_TOKEN"})
 _SHELL_STARTUP_NAMES = frozenset({"BASH_ENV", "ENV"})
-
-#: The Studio daemon's bearer, and the prefix of every remote Studio's token variable. With
-#: either, a child could ask a daemon to launch further runs, here or on another machine.
-_STUDIO_TOKEN_ENV = "LIONAGI_STUDIO_AUTH_TOKEN"  # noqa: S105 — a variable name, not a value
-_REMOTE_STUDIO_ENV_PREFIX = "LIONAGI_REMOTE_"
-
-
-def withhold_studio_credentials(env: dict[str, str]) -> dict[str, str]:
-    """Remove the Studio credential variables from *env* in place and return what was removed.
-
-    The daemon's bearer and every ``LIONAGI_REMOTE_*`` variable are removed, so the child is not
-    handed a credential for a daemon's write routes. This closes inheritance only: it is no
-    boundary against a child running as the same user, which can read what that user can.
-    Names compare without regard to case, as :func:`scrub_command_env` compares them.
-    """
-    withheld = {
-        name: value
-        for name, value in env.items()
-        if name.upper() == _STUDIO_TOKEN_ENV or name.upper().startswith(_REMOTE_STUDIO_ENV_PREFIX)
-    }
-    for name in withheld:
-        del env[name]
-    return withheld
 
 
 def _literal_names(names: Iterable[str], *, label: str) -> tuple[str, ...]:
@@ -134,12 +108,13 @@ def scrub_command_env(
 ) -> dict[str, str]:
     """Copy a supplied environment with default denial and exact operator grants.
 
-    Removal matches declarations, third-party tokens, shared sensitive-name
-    patterns and shell startup names without regard to case. Grants match only
-    the exact input key. The state-store URL and migration opt-in stay excluded
-    even when explicitly granted.
+    Removal matches declarations, shared sensitive-name patterns and shell
+    startup names without regard to case. Grants match only the exact input
+    key. The state-store URL and migration opt-in stay excluded even when
+    explicitly granted.
     """
     from lionagi.ln._proc import env_without_state_db_url
+    from lionagi.service.connections.mcp_wrapper import _SENSITIVE_ENV_PATTERNS
 
     if not isinstance(parent_env, Mapping):
         raise TypeError("parent_env must be an environment mapping")
@@ -147,6 +122,16 @@ def scrub_command_env(
         name.upper() for name in _literal_names(declared_names, label="credential metadata")
     )
     allowed = normalize_command_env_allowlist(command_env_allowlist)
-    denied = declared | _SHELL_STARTUP_NAMES | _env._THIRD_PARTY_TOKEN_NAMES
-    result = _env._scrub_env(parent_env, denied=denied, granted=allowed)
+    result: dict[str, str] = {}
+    for name, value in parent_env.items():
+        if not isinstance(name, str):
+            raise TypeError("parent_env must have string variable names")
+        folded = name.upper()
+        denied = (
+            folded in declared
+            or folded in _SHELL_STARTUP_NAMES
+            or any(pattern in folded for pattern in _SENSITIVE_ENV_PATTERNS)
+        )
+        if not denied or name in allowed:
+            result[name] = value
     return env_without_state_db_url(result)

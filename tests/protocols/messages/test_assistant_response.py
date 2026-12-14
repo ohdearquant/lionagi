@@ -491,55 +491,6 @@ def test_assistant_response_role_immutable():
     # Role should be set at class level
 
 
-@pytest.mark.parametrize(
-    ("raw", "present", "tool"),
-    [
-        ("", True, False),
-        ({"content": []}, False, False),
-        ({"content": [{"type": "thinking", "thinking": "private"}]}, False, False),
-        ({"content": [{"type": "text", "text": ""}]}, True, False),
-        ({"content": [{"type": "tool_use", "input": {"text": ""}}]}, False, True),
-        ({"content": [{"type": "server_tool_use"}, {"type": "text", "text": ""}]}, True, True),
-        ({"choices": [{"message": {"content": None}}]}, False, False),
-        ({"choices": [{"message": {"content": "", "tool_calls": []}}]}, True, False),
-        ({"choices": [{"message": {"content": "", "function_call": {"name": "x"}}}]}, True, True),
-        (
-            {"choices": [{"delta": {"tool_calls": [{"id": "x"}]}}, {"delta": {"content": ""}}]},
-            True,
-            True,
-        ),
-        ({"output": [{"type": "message", "content": [{"type": "output_text"}]}]}, False, False),
-        ({"output": [{"type": "function_call", "arguments": {"text": ""}}]}, False, True),
-        ([{"content": ""}, {"output": [{"type": "function_call"}]}], True, True),
-        ({"result": ""}, True, False),
-        ({"unknown": ""}, False, False),
-    ],
-)
-def test_blank_reply_records_supplied_text_and_calls(raw, present, tool):
-    assert parse_assistant_response(raw) == ("", raw)
-    reply = AssistantResponse.from_response(raw)
-    for copy in (reply, reply.clone(), AssistantResponse.from_dict(reply.to_dict())):
-        assert copy.response == ""
-        assert copy.model_response == raw
-        evidence = copy.metadata["reply_evidence"]
-        assert evidence["text_present"] is present
-        assert evidence["tool_call"] is tool
-
-
-def test_blank_reply_respects_unset_fields_and_preserves_nonblank_history():
-    for message, supplied in [(OpenAIMessage(), False), (OpenAIMessage(content=""), True)]:
-        raw = OpenAIChatResponse(choices=[OpenAIChoice(message=message)])
-        reply = AssistantResponse.from_response(raw)
-        assert reply.metadata["reply_evidence"]["text_present"] is supplied
-        assert reply.model_response == raw.model_dump(exclude_none=True, exclude_unset=True)
-
-    raw = [{"content": " first"}, {"content": [{"type": "tool_use"}]}, " second "]
-    reply = AssistantResponse.from_response(raw)
-    assert reply.response == " first second "
-    assert reply.metadata == {"model_response": raw}
-    assert "reply_evidence" not in AssistantResponse(content={}).metadata
-
-
 def test_parse_assistant_response_none_values():
     """Parsing response with None values doesn't crash"""
     response = {"content": None}

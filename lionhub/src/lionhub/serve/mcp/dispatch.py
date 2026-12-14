@@ -97,14 +97,12 @@ _PRELOAD_MODULES = (
     "lionhub.providers.anthropic.claude_read_probe",
     "lionagi.service.accounts._scope",
     "lionhub.providers._chat_schemas",
-    "lionagi.service.connections._provider_compat",
     "lionagi.service.connections.registry",
     "lionagi.service.providers",
     "lionhub.providers.model_availability",
     "lionhub.providers.model_spec",
     "lionagi.service.token_calculator",
     "lionagi.session.prompts",
-    "lionhub.state._dispatch_reads",
     "lionhub.state.cli_workers",
     "lionhub.state.compat",
     "lionhub.state.completion_evidence",
@@ -170,7 +168,6 @@ _PRELOAD_MODULES = (
     "lionhub.serve.cli.orchestrate._orchestration",
     "lionhub.serve.cli.team",
     "lionhub.serve.cli.wait",
-    "lionhub.serve.daemon.credential",
     "lionhub.serve.daemon.reconnect",
     "lionhub.serve.daemon.services",
     "lionhub.serve.daemon.services._sse",
@@ -1132,37 +1129,6 @@ def _agent_model_spec(args: dict[str, Any], profile: Any, prompt: str | None) ->
     return bucket[0] if len(bucket) >= 2 else getattr(profile, "model", None)
 
 
-def _check_submitted_read_roots(profile: Any, model: Any) -> None:
-    """Refuse only a new agent's statically unsupported read policy.
-
-    Resolve the declared route without building a model or checking credentials.
-    The launch still checks the actual chat and parse models and host policy.
-    """
-    if getattr(profile, "read_roots", None) is None or not isinstance(model, str):
-        return
-    from lionagi.service.connections.registry import EndpointRegistry
-    from lionhub.agent.child_sandbox import profile_read_roots_refusal, read_roots_refusal
-    from lionhub.agent.factory import _parse_agent_model_spec
-    from lionhub.providers.model_spec import CLI_PROVIDERS
-
-    origin = "profile" if model == profile.model else "explicit"
-    try:
-        name = _parse_agent_model_spec(model, origin=origin).model.partition("/")[0]
-    except ValueError:
-        return  # Leave malformed model specifications to the launch parser.
-    catalog, _ = EndpointRegistry._bundled_catalog()
-    route = catalog.fragment(name) if catalog is not None else None
-    if route is None or route.key == "claude_code":
-        return  # An unknown route or a Claude Code binary needs launch-time evidence.
-    is_cli = route.key in CLI_PROVIDERS
-    if not is_cli and any(endpoint.kind != "api" for endpoint in route.endpoints):
-        return
-    tools = None if is_cli else (getattr(profile, "extra", None) or {}).get("api_tools")
-    reason = profile_read_roots_refusal(route.key, is_cli=is_cli, api_tools=tools)
-    if reason is not None:
-        raise OpError("invalid_input", str(read_roots_refusal(profile.name, reason)))
-
-
 def _requested_account(
     verb: Verb, args: dict[str, Any], profile: Any, prompt: str | None
 ) -> tuple[str | None, str | None]:
@@ -1366,10 +1332,6 @@ def _run_spawn(
         if defaulted:
             default_name = selected
     profile = _refuse_unknown_profile(args, cwd, default_name=default_name)
-    model = None
-    if verb.job_kind == "agent" and not resumes:
-        model = _agent_model_spec(args, profile, prompt)
-        _check_submitted_read_roots(profile, model)
     graph_source = _refuse_invalid_graph(verb, args, cwd)
     write_capable = _write_capable(verb, args, profile)
     account, account_provider = _requested_account(verb, args, profile, prompt)
@@ -1397,7 +1359,13 @@ def _run_spawn(
             profile=profile,
             account=account,
             account_provider=account_provider,
-            model=model,
+            # Read for the profile's require_hooks before the run is recorded; a resumed run's
+            # model comes from its branch, so its launch answers instead.
+            model=(
+                _agent_model_spec(args, profile, prompt)
+                if verb.job_kind == "agent" and not resumes
+                else None
+            ),
             **({"hooks_from": hooks_from} if hooks_from is not None else {}),
             **({"replay_mcp_choice": True} if resumes else {}),
             **({"graph_source": graph_source} if graph_source is not None else {}),

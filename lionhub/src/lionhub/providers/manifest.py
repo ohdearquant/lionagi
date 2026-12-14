@@ -14,8 +14,9 @@ endpoints exist. For each provider it states the key and aliases, and for each e
 key, aliases and kind, together with the ``_config`` enum member and the implementation class.
 Loading a provider's configuration checks the row's identities against its enum and reads the
 settings and context windows. The row supplies the same identities when the configuration is
-unavailable. Declaration order preserves the original listing and puts each provider's
-default endpoint first.
+unavailable. Providers appear in the order they first register,
+and endpoints within a provider in their registration order, so a provider's default endpoint
+is its first one.
 
 A provider whose ``_config`` raises ``ImportError`` does not fail the manifest. Its fragment is
 built from its row alone, with no context windows and no settings, and each of its endpoint
@@ -23,8 +24,8 @@ factories raises ``ProviderActivationError`` chained from that ``ImportError`` a
 nothing. Any other exception from a ``_config`` propagates.
 
 The manifest also declares ``context_window_order``, the order in which a catalog composed
-from it scans the providers' context-window tables. When two tables match the same
-model name, the first provider in this order decides the window.
+from it scans the providers' context-window tables. It is not registration order: where two
+tables match the same model name, the provider named first in it decides the window.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ _CONTRACT_VERSION = 1
 
 # The order an unhinted context-window lookup scans the providers' tables in: the first
 # provider whose table matches the model wins, so where two tables hold the same model name
-# this order decides which window is returned.
+# this order, not registration order, decides which window is returned.
 _CONTEXT_WINDOW_ORDER = (
     "openai",
     "anthropic",
@@ -110,7 +111,7 @@ class _Provider(NamedTuple):
         return self.config_package or self.key
 
 
-# Keep the historical listing order and the default endpoint first for each provider.
+# Order matters: providers by first registration, endpoints by registration within a provider.
 # Each ``target`` is a module under ``lionhub.providers`` and its implementation class.
 _DECLARATIONS: tuple[_Provider, ...] = (
     _Provider(

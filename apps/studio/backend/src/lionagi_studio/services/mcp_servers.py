@@ -40,7 +40,6 @@ from lionagi import ln
 from lionagi._errors import LionError
 from lionagi._paths import LIONAGI_HOME
 from lionagi.libs.path_safety import validate_bare_name
-from lionagi.ln._env import _mcp_server_env
 from lionagi.ln._proc import env_without_state_db_url
 from lionhub.serve.daemon.services._io import read_json_file_checked as _read_json_checked
 
@@ -322,7 +321,7 @@ async def _attempt_connection(config: dict[str, Any]) -> dict[str, Any]:
             from fastmcp.client.transports import StdioTransport
 
             # A configured server is any program; it names its own store if it needs one.
-            env = _mcp_server_env(env_without_state_db_url())
+            env = env_without_state_db_url()
             env.update(config.get("env") or {})
             transport = StdioTransport(
                 command=config["command"],

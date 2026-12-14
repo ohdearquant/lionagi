@@ -34,7 +34,7 @@ def _scheduler_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
 async def test_a_held_start_serves_without_the_scheduler(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
 ) -> None:
-    app, started, _ = _quiet_lifespan(monkeypatch)
+    app, started = _quiet_lifespan(monkeypatch)
     monkeypatch.delenv("LIONAGI_STUDIO_LEG_HOST", raising=False)
     monkeypatch.setenv(_HOLD, value)
     caplog.set_level(logging.INFO, logger=SCHEDULER_LOGGER)
@@ -52,7 +52,7 @@ async def test_without_a_hold_the_scheduler_starts(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str | None
 ) -> None:
     """The control: unset, empty or false, the same lifespan starts the engine."""
-    app, started, _ = _quiet_lifespan(monkeypatch)
+    app, started = _quiet_lifespan(monkeypatch)
     monkeypatch.delenv("LIONAGI_STUDIO_LEG_HOST", raising=False)
     if value is None:
         monkeypatch.delenv(_HOLD, raising=False)
@@ -71,7 +71,7 @@ async def test_a_hold_value_that_is_neither_on_nor_off_stops_the_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A misspelt hold must not start the engine, and must not start the daemon unheld."""
-    app, started, _ = _quiet_lifespan(monkeypatch)
+    app, started = _quiet_lifespan(monkeypatch)
     monkeypatch.delenv("LIONAGI_STUDIO_LEG_HOST", raising=False)
     monkeypatch.setenv(_HOLD, "held")
 
@@ -135,7 +135,7 @@ async def test_changes_made_under_a_hold_survive_into_a_normal_start(
         for schedule_id in (switched_off, switched_on, left_on):
             await db.update_schedule(schedule_id, next_fire_at=stale)
 
-    app, started, _ = _quiet_lifespan(monkeypatch)
+    app, started = _quiet_lifespan(monkeypatch)
     monkeypatch.delenv("LIONAGI_STUDIO_LEG_HOST", raising=False)
     monkeypatch.setenv(_HOLD, "1")
     instance = SimpleNamespace(state=SimpleNamespace(session_tail_registry=None))

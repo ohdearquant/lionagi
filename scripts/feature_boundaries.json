@@ -185,10 +185,6 @@
       "layer": "foundation",
       "owner": "primitives"
     },
-    "lionagi.ln._env": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
     "lionagi.ln._group_launcher": {
       "layer": "foundation",
       "owner": "primitives"
@@ -706,10 +702,6 @@
       "owner": "model_invocation"
     },
     "lionagi.service._api_telemetry": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service._http_attempts": {
       "layer": "sdk",
       "owner": "model_invocation"
     },

@@ -905,7 +905,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     @classmethod
     def adapt_from(cls, obj: Any, obj_key: str, many=False, **kw: Any):
         kw["adapt_meth"] = "from_dict"
-        return super().adapt_from(obj, obj_key=obj_key, many=many, **kw)
+        return super().adapt_from(obj, obj_key, many=many, **kw)
 
     async def adapt_to_async(self, obj_key: str, many=False, **kw: Any) -> Any:
         kw["adapt_meth"] = "to_dict"
@@ -917,7 +917,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     @classmethod
     async def adapt_from_async(cls, obj: Any, obj_key: str, many=False, **kw: Any):
         kw["adapt_meth"] = "from_dict"
-        return await super().adapt_from_async(obj, obj_key=obj_key, many=many, **kw)
+        return await super().adapt_from_async(obj, obj_key, many=many, **kw)
 
     def to_df(self, columns: list[str] | None = None, **kw: Any):
         try:

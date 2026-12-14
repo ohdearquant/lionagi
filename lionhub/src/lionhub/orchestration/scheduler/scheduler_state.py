@@ -15,13 +15,7 @@ from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, Protocol
 
-from lionhub.orchestration._invocation_terminal import (
-    OPERATOR_CANCEL_REASONS,
-    _child_outcome,
-    _inspect_child_sessions,
-    operator_cancel_evidence,
-    row_ended_at,
-)
+from lionhub.orchestration._invocation_terminal import _child_outcome, _inspect_child_sessions
 from lionhub.orchestration.scheduler import coordination as _coordination
 from lionhub.state.db import (
     NO_CURSOR_CLAIM,
@@ -642,34 +636,19 @@ async def resolve_invocation_terminal(
     if exception is not None:
         metadata["exception_class"] = type(exception).__name__
 
-    if status in ("aborted", "cancelled"):
-        # The children with the deciding status decide the reason. An operator's reason is kept
-        # only when every one of them was stopped by an operator; one stop the operator did not
-        # ask for (a sigterm, a reaper, an admin abort) gives the run that stop's reason.
-        deciding = [session for session in sessions if session.get("status") == status]
-        operator = [
-            operator_cancel_evidence(session, "session", ended_at=row_ended_at(session))
-            for session in deciding
-        ]
-        if deciding and all(operator):
-            codes = {ref["reason_code"] for ref in operator}
-            reason = next(code for code in OPERATOR_CANCEL_REASONS if code in codes)
-            # Which evidence decided, per child: its own reason code, or the `li kill` mark and
-            # the time it was written. The schedule run records these beside its decision.
-            metadata["operator_cancel_evidence"] = operator
-            if reason == RunReasons.CANCELLED_SIGINT:
-                summary = "Invocation was interrupted (SIGINT) because every aborted child was."
-            else:
-                summary = f"Invocation was cancelled by an operator: every {status} child was."
-            outcome = (status, reason, summary)
-        elif status == "aborted":
-            outcome = (
-                "aborted",
-                RunReasons.ABORTED_USER,
-                "Invocation was aborted because at least one child session was aborted.",
-            )
+    if status == "aborted":
+        aborted_reasons = {
+            str(session.get("status_reason_code") or "")
+            for session in sessions
+            if session.get("status") == "aborted"
+        }
+        if RunReasons.CANCELLED_SIGINT in aborted_reasons:
+            reason = RunReasons.CANCELLED_SIGINT
+            summary = "Invocation was interrupted (SIGINT) because a child session was."
         else:
-            outcome = _child_outcome(status, "Invocation")
+            reason = RunReasons.ABORTED_USER
+            summary = "Invocation was aborted because at least one child session was aborted."
+        outcome = ("aborted", reason, summary)
     elif status is not None:
         outcome = _child_outcome(status, "Invocation")
     elif metadata["child_statuses"] and fallback_status == "completed":

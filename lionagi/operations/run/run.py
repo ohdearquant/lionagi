@@ -708,14 +708,11 @@ async def run(
         _total_usage_meta: dict = {}
         last_usage: dict | None = None
 
-        async def _flush_response(*, tool_call: bool | None = None) -> AssistantResponse | None:
+        async def _flush_response() -> AssistantResponse | None:
             if not text_parts:
                 return None
             text = "".join(text_parts)
             metadata: dict = {}
-            # A partial flush on error cannot establish how the reply ended.
-            if tool_call is not None and (not text or text.isspace()):
-                metadata["reply_evidence"] = {"text_present": True, "tool_call": tool_call}
             if thinking_parts:
                 metadata["thinking"] = "\n".join(thinking_parts)
             if result_meta:
@@ -840,7 +837,7 @@ async def run(
                                 text_parts.append(chunk.content)
 
                         case "tool_use":
-                            if res := await _flush_response(tool_call=True):
+                            if res := await _flush_response():
                                 _check_control(branch)
                                 yield res
 
@@ -927,7 +924,7 @@ async def run(
                 # served-model evidence in its stream finally, and the final
                 # AssistantResponse below must serialize only after that stamp.
                 await _close_stream_gen()
-                if res := await _flush_response(tool_call=False):
+                if res := await _flush_response():
                     _final_api_call = _api_call_holder[0] if _api_call_holder else None
                     if _final_api_call is not None and hasattr(_final_api_call, "to_dict"):
                         call_meta = Note.from_dict(_final_api_call.to_dict())

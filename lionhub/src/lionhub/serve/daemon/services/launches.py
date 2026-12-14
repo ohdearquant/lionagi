@@ -88,11 +88,10 @@ def _validate_action_cwd(cwd: object) -> None:
         )
 
 
-def _validate_request(data: dict[str, Any]) -> leg_host.LegLaunch | None:
-    """Validate the request and return the resolved leg when running on a leg host."""
-    leg = None
+def _validate_request(data: dict[str, Any]) -> None:
+    """Raise ValueError if *data* fails security or structural checks."""
     if leg_host.enabled():
-        leg = leg_host.validate_launch(data)
+        leg_host.validate_launch(data)
     elif any(
         data.get(field)
         for field in (
@@ -153,7 +152,6 @@ def _validate_request(data: dict[str, Any]) -> leg_host.LegLaunch | None:
         command_args = data.get("action_command_args")
         if command_args is not None and not isinstance(command_args, list):
             raise ValueError("action_command_args must be a list of strings")
-    return leg
 
 
 async def launch(data: dict[str, Any]) -> dict[str, Any]:
@@ -162,7 +160,7 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
     Raises TooManyLaunchesError at the in-flight cap; session IDs appear in the DB
     only after the process starts.
     """
-    leg = _validate_request(data)
+    _validate_request(data)
 
     schedule_dict: dict[str, Any] = {
         "action_kind": data["action_kind"],
@@ -227,6 +225,7 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             executable_prefix=executable_prefix,
         )
 
+    leg = leg_host.validate_launch(data) if leg_host.enabled() else None
     digests = [item.sha256 for item in leg.inputs] if leg is not None else []
     # Pinned before anything awaits, so no sweep can remove an input between the check that
     # it is stored and its placement; the launched task releases the pins when it ends.
@@ -242,7 +241,6 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
                 metadata["outputs"] = list(leg.outputs)
             flags = ["--no-mcp-config"]
             if leg.account is not None:
-                metadata["account"] = leg.account
                 flags += ["--account", leg.account]
             separator = argv.index("--")
             argv[separator:separator] = flags

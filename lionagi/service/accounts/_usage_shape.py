@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = ("CACHE_WRITE_LIFETIMES", "cache_write_split")
@@ -35,67 +34,6 @@ def _usage_token_counts(usage: Any, *, missing: int | None = None) -> tuple[int 
         _read_usage_count(usage, "input_tokens", "prompt_tokens", missing=missing),
         _read_usage_count(usage, "output_tokens", "completion_tokens", missing=missing),
     )
-
-
-@dataclass(slots=True, eq=False, repr=False)
-class _MessageUsage:
-    """Read cumulative Messages usage for both settlement and display."""
-
-    models: set[str] = field(default_factory=set)
-    usage: dict[str, Any] = field(default_factory=dict)
-    output_seen: bool = False
-    output_valid: bool = False
-    message_stop: bool = False
-    conflicting_speed: bool = False
-
-    def _observe_usage(self, kind: Any, reading: Any) -> None:
-        if kind == "message_stop":
-            self.message_stop = True
-            return
-        if kind not in ("message_start", "message_delta") or not isinstance(reading, dict):
-            return
-        if self.message_stop:
-            # Settlement closed at the first stop. A later report cannot complete it.
-            self.output_valid = False
-            return
-        if kind == "message_start":
-            model = reading.get("model")
-            if isinstance(model, str) and model:
-                self.models.add(model)
-        update = reading.get("usage")
-        if not isinstance(update, dict):
-            return
-        speed = self.usage.get("speed")
-        reported = update.get("speed")
-        if reported is not None:
-            if speed is not None and speed != reported:
-                self.conflicting_speed = True
-            speed = reported
-        # A late start can contradict the speed but its placeholder counts
-        # cannot replace cumulative counts already reported by a delta.
-        if kind == "message_delta" or not self.output_seen:
-            self.usage.update(update)
-        if speed is not None:
-            self.usage["speed"] = speed
-        if kind == "message_delta" and "output_tokens" in update:
-            self.output_seen = True
-            self.output_valid = (
-                type(update["output_tokens"]) is int and update["output_tokens"] >= 0
-            )
-
-    def _standard_speed(self) -> bool:
-        return not self.conflicting_speed and self.usage.get("speed") in (None, "standard")
-
-    def _can_estimate(self, model: str | None, usage: dict[str, Any]) -> bool:
-        if self._standard_speed() and usage.get("speed") in (None, "standard"):
-            return True
-        return (
-            self.message_stop
-            and self.output_valid
-            and not self.conflicting_speed
-            and self.models == {model}
-            and usage == {k: v for k, v in self.usage.items() if v is not None}
-        )
 
 
 # The two cache-write lifetimes a provider report may split by, in the order

@@ -91,7 +91,7 @@
       },
       "max_ops": {
         "default": 0,
-        "description": "Limit planned and spawned operations in the run's graph. Children replaced by a retried parent stop counting on the next resume. 0 sets no shared cap and limits reactive spawns to 20. `--max-agents` is a deprecated alias for `--max-ops`.",
+        "description": "Cap total ops (nodes in the planned DAG). 0 = no shared ceiling; reactive spawns are capped at 20. `--max-agents` is a deprecated alias \u2014 prefer `--max-ops`.",
         "type": "integer",
         "x-aliases": [
           "--max-agents"

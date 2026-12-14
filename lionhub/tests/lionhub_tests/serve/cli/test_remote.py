@@ -215,20 +215,43 @@ def test_a_failed_cancel_after_an_unconfirmed_account_says_the_leg_may_still_run
     assert f"cancelling launch {INV} failed, it may still run" in err
 
 
-def _parse_account(account: str) -> argparse.Namespace:
+def test_an_empty_account_is_refused_before_anything_is_sent() -> None:
     parser = argparse.ArgumentParser()
     remote_cli.add_remote_subparser(parser.add_subparsers())
-    base = ["remote", "run", "legbox", "-a", "reviewer", "--repo", "lionagi", "--head", HEAD]
-    return parser.parse_args([*base, "--account", account, "review"])
-
-
-def test_an_empty_account_is_refused_before_anything_is_sent() -> None:
     with pytest.raises(SystemExit):
-        _parse_account("")
-
-
-def test_a_named_account_is_parsed() -> None:
-    assert _parse_account("alpha").account == "alpha"
+        parser.parse_args(
+            [
+                "remote",
+                "run",
+                "legbox",
+                "-a",
+                "reviewer",
+                "--repo",
+                "lionagi",
+                "--head",
+                HEAD,
+                "--account",
+                "",
+                "review",
+            ]
+        )
+    args = parser.parse_args(
+        [
+            "remote",
+            "run",
+            "legbox",
+            "-a",
+            "reviewer",
+            "--repo",
+            "lionagi",
+            "--head",
+            HEAD,
+            "--account",
+            "alpha",
+            "review",
+        ]
+    )
+    assert args.account == "alpha"
 
 
 def _input_file(tmp_path: Path, data: bytes = b"input file") -> tuple[Path, str]:

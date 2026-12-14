@@ -45,20 +45,13 @@ async def _outbox_connection(connection: AsyncConnection) -> AsyncConnection | N
 @asynccontextmanager
 async def dispatch_snapshot(engine_for: Callable[[str], AsyncEngine] | None = None):
     """Read the configured store without creating it or applying a schema."""
-    async with _configured_snapshot(engine_for) as connection:
-        yield await _outbox_connection(connection) if connection is not None else None
-
-
-@asynccontextmanager
-async def _configured_snapshot(engine_for: Callable[[str], AsyncEngine] | None = None):
-    """Open a read-only snapshot independently of which tables the caller needs."""
     db = StateDB(readonly=True)
     if state_db_known_absent() or db.path == Path(":memory:"):
         yield None
         return
     if db.dialect == "sqlite":
         async with db, db.read_snapshot() as connection:
-            yield connection
+            yield await _outbox_connection(connection)
         return
     # A writable StateDB open initializes schema. Borrow only the native engine
     # and acquire a new read-only snapshot for this request.
@@ -67,7 +60,7 @@ async def _configured_snapshot(engine_for: Callable[[str], AsyncEngine] | None =
         await connection.exec_driver_sql(
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
         )
-        yield connection
+        yield await _outbox_connection(connection)
 
 
 async def dispatch_rows(

@@ -133,17 +133,31 @@ async def _act(
     _has_gate = (
         branch._observer is not None and getattr(branch._observer, "_gate", True) is not None
     )
+    invoke_args = authorized_args = _args
+    copy_refused = False
+    if _has_gate:
+        from ._gate_arguments import gate_arguments
 
-    async def denied_response():
-        nonlocal action_request
+        try:
+            invoke_args, authorized_args = gate_arguments(
+                branch._action_manager, _request["function"], _args
+            )
+        except RecursionError:
+            # The gate cannot inspect an over-deep structure safely. Refuse it
+            # without retaining the arguments in the denial or action history.
+            copy_refused = True
+            _args = {}
+            _request = {"function": _request["function"], "arguments": _args}
+            action_request = ActionRequest(content=_request, sender=branch.id, recipient=branch.id)
+    if copy_refused or not await branch.authorize(
+        ToolInvocation(
+            function=_request["function"], arguments=authorized_args, branch_id=str(branch.id)
+        )
+    ):
         record_guard_refusal(call_id=_call_id)
         denial = {"error": "denied by governance gate", "function": _request["function"]}
         if not isinstance(action_request, ActionRequest):
-            action_request = ActionRequest(
-                content={"function": _request["function"], "arguments": _args},
-                sender=branch.id,
-                recipient=branch.id,
-            )
+            action_request = ActionRequest(content=_request, sender=branch.id, recipient=branch.id)
         if action_request not in branch.messages:
             await branch.msgs.a_add_message(action_request=action_request)
         await branch.msgs.a_add_message(
@@ -154,35 +168,8 @@ async def _act(
         )
         return ActionResponseModel(function=_request["function"], arguments=_args, output=denial)
 
-    invoke_args = authorized_args = _args
-    final_check = None
-    if _has_gate:
-        from ._gate_arguments import _final_check, gate_arguments
-
-        _request = dict(_request)
-        try:
-            invoke_args, authorized_args = gate_arguments(
-                branch._action_manager, _request["function"], _args
-            )
-            final_check = await _final_check(branch, _request["function"], authorized_args)
-        except RecursionError:
-            final_check = None
-        if final_check is None:
-            # A proposal that could not be inspected cannot safely be copied
-            # into the denial or the action history either.
-            _args = {}
-            _request = {"function": _request["function"], "arguments": _args}
-            action_request = ActionRequest(content=_request, sender=branch.id, recipient=branch.id)
-            return await denied_response()
-    if not await branch.authorize(
-        ToolInvocation(
-            function=_request["function"], arguments=authorized_args, branch_id=str(branch.id)
-        )
-    ):
-        return await denied_response()
-
     if _has_gate and isinstance(_request["arguments"], dict):
-        _request["arguments"] = invoke_args
+        _request = {**_request, "arguments": invoke_args}
 
     _hooks = branch._hooks
     _tool_name = _request["function"]
@@ -205,13 +192,7 @@ async def _act(
             args_ = args_[:50] + "..." if len(args_) > 50 else args_
             logger.debug("Invoking action %s with %s.", _request["function"], args_)
 
-        dispatch = _request
-        if final_check is not None:
-            from lionagi.protocols.action.manager import _GatedRequest
-
-            dispatch = _GatedRequest(_request)
-            dispatch.check = final_check
-        func_call = await branch._action_manager.invoke(dispatch)
+        func_call = await branch._action_manager.invoke(_request)
         if verbose_action:
             logger.debug("Action %s invoked, status: %s.", _request["function"], func_call.status)
 
@@ -240,7 +221,6 @@ async def _act(
 
     except Exception as e:
         from lionagi._state_refusal import refusal_in
-        from lionagi.protocols.action.function_calling import _SessionGateDeniedError
         from lionagi.protocols.action.gate import GateDeniedError
 
         # A hook or the call itself can wrap the refusal in a task group, so it is looked up
@@ -251,9 +231,7 @@ async def _act(
             # TOOL_POST handler made: the run stops rather than recording it as a tool error,
             # and the refusal leaves as itself so a caller's check finds it.
             raise refusal  # noqa: B904 -- raised as found, keeping its own cause
-        if isinstance(e, (GateDeniedError, ActionGovernanceDeniedError)) and not isinstance(
-            e, _SessionGateDeniedError
-        ):
+        if isinstance(e, (GateDeniedError, ActionGovernanceDeniedError)):
             record_guard_refusal(call_id=_call_id)
         if _hooks is not None:
             from lionagi.hooks.bus import HookPoint
@@ -269,9 +247,6 @@ async def _act(
                     else None
                 ),
             )
-
-        if isinstance(e, _SessionGateDeniedError):
-            return await denied_response()
 
         content = {
             "error": str(e),

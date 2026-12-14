@@ -834,13 +834,7 @@ def test_engine_run_terminal_notice_uses_cli_sender(
             },
         },
     }
-    from pathlib import Path
-
-    monkeypatch.setattr(
-        notify_settings,
-        "settings_layers",
-        lambda *args, **kwargs: [(Path("settings.yaml"), settings)],
-    )
+    monkeypatch.setattr(notify_settings, "load_settings", lambda **_: settings)
     notices = []
 
     class FakeNotifier:

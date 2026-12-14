@@ -324,41 +324,6 @@ async def test_a_read_hold_in_force_on_the_refused_account_holds_on_the_next(
 
 
 @pytest.mark.asyncio
-async def test_cli_prepares_effort_once_per_account_and_keeps_read_holds(
-    monkeypatch, tmp_path, homes, agents_dir
-):
-    from unittest.mock import AsyncMock, Mock
-
-    from lionhub.agent import child_sandbox, factory
-    from lionhub.serve.cli import agent
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": {}})
-    _write_role(agents_dir, role="implementer", deny_read="[~/.ssh]", effort="high")
-    seen = _stub_run(monkeypatch, tmp_path)
-    build = AsyncMock(wraps=agent._build_launch_model)
-    initial = AsyncMock(wraps=factory.create_agent)
-    replacement = Mock(wraps=factory._prepare_supplied_agent_model)
-    reapply = Mock(wraps=factory._resolved_model_effort_kwargs)
-    monkeypatch.setattr(agent, "_build_launch_model", build)
-    monkeypatch.setattr(factory, "create_agent", initial)
-    monkeypatch.setattr(factory, "_prepare_supplied_agent_model", replacement)
-    monkeypatch.setattr(factory, "_resolved_model_effort_kwargs", reapply)
-
-    await agent._run_agent(None, PROMPT, agent_name="role", no_mcp_config=True)
-
-    first, second = seen["requests"]
-    assert [first["account"], second["account"]] == ["one", "two"]
-    assert first["deny_read"] and second["deny_read"] == first["deny_read"]
-    assert first["effort"] == second["effort"] == "high"
-    assert [call.args[0].effort for call in build.await_args_list] == ["high", "high"]
-    initial.assert_awaited_once()
-    replacement.assert_called_once()
-    assert initial.await_args.kwargs.get("effort_in_model") is True
-    assert replacement.call_args.kwargs.get("effort_in_model") is True
-    reapply.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_the_moved_model_keeps_the_runs_scratch_and_the_profiles_effort(
     monkeypatch, tmp_path, homes, agents_dir, mcp_config
 ):
@@ -670,47 +635,3 @@ async def test_a_move_that_fails_another_way_raises_and_leaves_nothing_on_the_ne
     assert _generated(home) == []
     assert branch.chat_model is old and old.closed == 0
     assert run_profiles == set()
-
-
-# ---- an unlisted model at launch ---------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_an_unlisted_default_model_is_refused_naming_how_to_choose_one(
-    monkeypatch, tmp_path, homes, agents_dir
-):
-    """A spec naming only the provider runs the provider's default model; when the account
-    does not list it, the refusal says it was the default and how to name another."""
-    from lionagi._errors import ConfigurationError
-    from lionhub.serve.cli.agent import _run_agent
-
-    _write_role(agents_dir, model="codex")
-    seen = _stub_run(monkeypatch, tmp_path, refused=(), unlisted=("one",))
-
-    with pytest.raises(ConfigurationError) as refused:
-        await _run_agent(None, PROMPT, agent_name="role", no_mcp_config=True)
-
-    message = str(refused.value)
-    assert "is not available on account 'one'" in message
-    assert "It is the 'codex' default" in message
-    assert "'codex/<model>'" in message
-    assert seen["requests"] == []
-
-
-@pytest.mark.asyncio
-async def test_an_unlisted_named_model_is_refused_without_the_default_note(
-    monkeypatch, tmp_path, homes, agents_dir
-):
-    from lionagi._errors import ConfigurationError
-    from lionhub.serve.cli.agent import _run_agent
-
-    _write_role(agents_dir, model="codex/gpt-5.5")
-    _stub_run(monkeypatch, tmp_path, refused=(), unlisted=("one",))
-
-    with pytest.raises(ConfigurationError) as refused:
-        await _run_agent(None, PROMPT, agent_name="role", no_mcp_config=True)
-
-    message = str(refused.value)
-    assert "model 'gpt-5.5' is not available on account 'one'" in message
-    assert "default" not in message
-    assert "Choose a model the account lists" in message

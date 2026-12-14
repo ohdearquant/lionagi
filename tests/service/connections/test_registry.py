@@ -18,7 +18,6 @@ from lionagi._provider_errors import ProviderActivationError, ProviderContractVe
 from lionagi.service.connections import _provider_compat
 from lionagi.service.connections import registry as _registry_mod
 from lionagi.service.connections.endpoint import Endpoint
-from lionagi.service.connections.provider_catalog import _ActivationState
 from lionagi.service.connections.registry import (
     EndpointRegistry,
     ProviderAliasCollisionError,
@@ -535,8 +534,7 @@ def _declared(calls, module, name="Endpoint", error=None):
 def _catalog_of(*providers):
     """A catalog of providers, each given as the declarations of its endpoints, in order."""
     return SimpleNamespace(
-        _activation=_ActivationState(),
-        providers=tuple(SimpleNamespace(endpoints=tuple(group)) for group in providers),
+        providers=tuple(SimpleNamespace(endpoints=tuple(group)) for group in providers)
     )
 
 
@@ -572,14 +570,15 @@ def test_cold_load_records_a_declaration_whose_module_fails_to_import_and_goes_o
     monkeypatch, cold_registry, caplog
 ):
     calls = cold_registry
-    # The fresh catalog below owns its own per-declaration failures.
+    # The load fills the record of failed providers and the per-declaration failure cache;
+    # both are put back when the test ends.
     monkeypatch.setattr(EndpointRegistry, "_failed", ())
+    monkeypatch.setattr(EndpointRegistry, "_activation_failures", {})
     failure = ImportError("No module named 'a_missing_provider_dependency'")
     broken = _declared(calls, "stub_providers.beta.broken", name="BrokenEndpoint", error=failure)
     broken.key = "broken"
     # What the failure is translated from: the catalog's source and the provider's key.
     catalog = SimpleNamespace(
-        _activation=_ActivationState(),
         source="a stub source",
         providers=(
             SimpleNamespace(

@@ -273,8 +273,8 @@ def test_preprocess_recursive_at_max_depth():
     assert result == obj
 
 
-def test_preprocess_recursive_leaves_a_string_as_it_is():
-    """A string met during recursion is a value, so JSON text in it is not parsed."""
+def test_preprocess_recursive_string_parsing():
+    """Test string parsing in recursion (lines 134-138)"""
     json_str = '{"nested": "value"}'
     result = _preprocess_recursive(
         json_str,
@@ -288,11 +288,11 @@ def test_preprocess_recursive_leaves_a_string_as_it_is():
         },
         prioritize_model_dump=True,
     )
-    assert result == json_str
+    assert result == {"nested": "value"}
 
 
-def test_preprocess_recursive_invalid_json_string():
-    """A string that is not JSON is returned unchanged too."""
+def test_preprocess_recursive_string_parse_error():
+    """Test string parsing error handling (lines 136-137)"""
     invalid_json = "{invalid"
     result = _preprocess_recursive(
         invalid_json,
@@ -306,6 +306,7 @@ def test_preprocess_recursive_invalid_json_string():
         },
         prioritize_model_dump=True,
     )
+    # Should return original string on parse error
     assert result == invalid_json
 
 
@@ -447,7 +448,7 @@ def test_preprocess_recursive_custom_object():
 
 
 def test_preprocess_recursive_dict():
-    """Test dict processing with nested values; a nested JSON string stays a string"""
+    """Test dict processing with nested values"""
     data = {"a": 1, "b": '{"nested": true}', "c": [1, 2, 3]}
     result = _preprocess_recursive(
         data,
@@ -462,7 +463,7 @@ def test_preprocess_recursive_dict():
         prioritize_model_dump=True,
     )
     assert result["a"] == 1
-    assert result["b"] == '{"nested": true}'
+    assert result["b"] == {"nested": True}
     assert result["c"] == [1, 2, 3]
 
 

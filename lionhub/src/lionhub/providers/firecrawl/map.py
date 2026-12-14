@@ -40,7 +40,7 @@ class FirecrawlMapRequest(BaseModel):
     )
 
 
-@FirecrawlConfigs.MAP._declare
+@FirecrawlConfigs.MAP.register
 class FirecrawlMapEndpoint(Endpoint):
     def __init__(self, config: EndpointConfig = None, **kwargs):
         if config is None:

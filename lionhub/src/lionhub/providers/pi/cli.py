@@ -673,7 +673,7 @@ _PI_HANDLER_PARAMS = (
 )
 
 
-@PiConfigs.CLI._declare
+@PiConfigs.CLI.register
 class PiCLIEndpoint(AgenticHandlersMixin, AgenticEndpoint):
     transport_arg_keys = _PI_HANDLER_PARAMS
     _handler_params = _PI_HANDLER_PARAMS

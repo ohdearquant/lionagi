@@ -3331,26 +3331,6 @@ def test_listing_does_not_call_a_stopped_delivery_a_failure(sandbox):
     assert states[stopped] in {"failed", "unknown"}
 
 
-@pytest.mark.parametrize("observation", [None, "confirmed_empty", "unconfirmed"])
-def test_cleanup_observation_is_optional_and_separate_from_delivery(sandbox, observation):
-    delivery = _notify_hook._delivery_failure(
-        subprocess.TimeoutExpired(cmd=["notify"], timeout=7.0), "notify"
-    )
-    if observation is not None:
-        delivery["process_cleanup"] = observation
-    stopped = _terminal_run(delivery)
-    completed = _terminal_run(_DELIVERED)
-    entries = {row["run_id"]: row for row in jobs.list_jobs()}
-    assert entries[stopped]["notify_delivery_state"] == "unknown"
-    assert jobs.status(stopped)["notify_delivery"] == delivery
-    if observation is None:
-        assert "process_cleanup" not in entries[stopped]
-    else:
-        assert entries[stopped]["process_cleanup"] == observation
-    assert "process_cleanup" not in entries[completed]
-    assert "process_cleanup" not in jobs.status(completed)["notify_delivery"]
-
-
 def test_listing_does_not_read_an_absent_notifier_as_a_failure(sandbox):
     """Silence that was chosen, and a run not yet finished, are not failures.
 

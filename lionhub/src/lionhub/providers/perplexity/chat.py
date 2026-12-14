@@ -64,7 +64,7 @@ class PerplexityChatRequest(BaseModel):
 __all__ = ("PerplexityChatRequest", "PerplexityChatEndpoint")
 
 
-@PerplexityConfigs.CHAT._declare
+@PerplexityConfigs.CHAT.register
 class PerplexityChatEndpoint(Endpoint):
     def __init__(self, config=None, **kwargs):
         if config is None:

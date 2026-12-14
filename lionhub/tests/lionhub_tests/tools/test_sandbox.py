@@ -616,7 +616,7 @@ async def test_bound_sandbox_actions_keep_declared_names_out_of_every_git_child(
     from lionhub.tools.coding import CodingToolkit
 
     monkeypatch.setattr(_command_env_metadata, "configured_command_env_names", lambda: frozenset())
-    monkeypatch.setenv("RUN_ONLY", "synthetic-selected-reference")
+    monkeypatch.setenv("GH_TOKEN", "synthetic-selected-reference")
     monkeypatch.setenv("SOMEVENDOR_API_KEY", "synthetic-exact-grant")
     monkeypatch.setenv("somevendor_api_key", "synthetic-case-alias")
     real_subprocess = sandbox_module._subprocess_sync
@@ -642,7 +642,7 @@ async def test_bound_sandbox_actions_keep_declared_names_out_of_every_git_child(
     )
     tools = {
         tool.func_callable.__name__: tool
-        for tool in toolkit.bind(branch, _command_env_names=frozenset({"RUN_ONLY"}))
+        for tool in toolkit.bind(branch, _command_env_names=frozenset({"GH_TOKEN"}))
     }
     sandbox = tools["sandbox"].func_callable
     active = False
@@ -679,7 +679,7 @@ async def test_bound_sandbox_actions_keep_declared_names_out_of_every_git_child(
         "discard",
     }
     assert all(
-        "RUN_ONLY" not in environment
+        "GH_TOKEN" not in environment
         and "SOMEVENDOR_API_KEY" in environment
         and "somevendor_api_key" not in environment
         for _, environment in observed
@@ -691,9 +691,9 @@ def test_standalone_git_sinks_use_owned_credential_names(git_repo, monkeypatch, 
     from lionhub.tools import command_env_metadata as _command_env_metadata
 
     monkeypatch.setattr(
-        _command_env_metadata, "configured_command_env_names", lambda: frozenset({"RUN_ONLY"})
+        _command_env_metadata, "configured_command_env_names", lambda: frozenset({"GH_TOKEN"})
     )
-    monkeypatch.setenv("RUN_ONLY", "synthetic-owned-reference")
+    monkeypatch.setenv("GH_TOKEN", "synthetic-owned-reference")
     real_subprocess = sandbox_module._subprocess_sync
     environments = []
 
@@ -709,4 +709,4 @@ def test_standalone_git_sinks_use_owned_credential_names(git_repo, monkeypatch, 
         assert sandbox_module._run_git(["status", "--porcelain"], str(git_repo))[2] == 0
     else:
         assert sandbox_module._list_untracked_files(str(git_repo)) == []
-    assert len(environments) == 1 and "RUN_ONLY" not in environments[0]
+    assert len(environments) == 1 and "GH_TOKEN" not in environments[0]

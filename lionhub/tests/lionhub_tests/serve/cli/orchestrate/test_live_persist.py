@@ -3632,7 +3632,6 @@ async def test_flow_timeout_shields_completed_branch_status_until_commit(
 
     env = _minimal_env()
     env.run.run_id = "timeout-status-drain"
-    env.run.checkpoint_path = temp_db_path.with_name("checkpoint.json")
     env.builder = OperationGraphBuilder()
 
     release_write = asyncio.Event()
@@ -3710,7 +3709,6 @@ async def test_flow_timeout_shields_completed_branch_status_until_commit(
         release_task.cancel()
         await asyncio.gather(release_task, return_exceptions=True)
 
-    assert env.run.checkpoint_path.is_file()
     assert execution_cancelled.is_set()
     assert not status_write_cancelled.is_set()
     assert write_committed.is_set()

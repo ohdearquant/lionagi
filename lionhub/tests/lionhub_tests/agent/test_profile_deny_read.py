@@ -272,11 +272,7 @@ def test_a_claude_request_denies_the_entry_over_an_exempting_policy(tmp_path, wo
     exempting = child_sandbox.resolve_child_sandbox("plain")
     assert VAULT not in exempting.deny_read
     control = claude_code.ClaudeCodeRequest(
-        prompt="hi",
-        repo=_work(tmp_path),
-        workload=workload,
-        child_sandbox=exempting.to_dict(),
-        sandbox_launch_profile="plain",
+        prompt="hi", repo=_work(tmp_path), workload=workload, child_sandbox=exempting.to_dict()
     )
     assert not _rendered(VAULT, _claude_deny_read(control))
     request = control.model_copy(update={"profile_deny_read": (VAULT,)})

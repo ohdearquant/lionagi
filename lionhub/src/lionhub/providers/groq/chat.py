@@ -9,7 +9,7 @@ from ._config import CONTEXT_WINDOWS, GroqConfigs  # noqa: F401
 __all__ = ("GroqChatEndpoint",)
 
 
-@GroqConfigs.CHAT._declare
+@GroqConfigs.CHAT.register
 class GroqChatEndpoint(Endpoint):
     def __init__(self, config=None, **kwargs):
         if config is None:

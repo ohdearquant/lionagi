@@ -122,10 +122,6 @@ GET /api/runs/
 The selector is `listing_version=2`. Omission or explicit `listing_version=1` selects v1.
 An unsupported version fails validation. Supplying a reserved v2 control (`cursor` or
 `exact_total`, even false) with v1 fails validation instead of silently altering behavior.
-A shipped client already sends the previous `next_cursor` as `cursor` on `GET /api/runs/`
-without opting in to v2. Preserve this continuation in descending creation order only
-with exactly one `status=active` and no other status, the default `recent` sort and
-no `page`, `listing_version` or `exact_total`.
 Do not otherwise broaden or tighten legacy unknown-parameter handling: runs currently
 forbids extras, while sessions uses individual query arguments
 (`lionhub/src/lionhub/serve/daemon/services/runs.py::_RunListQuery`, `lionhub/src/lionhub/serve/daemon/services/sessions.py::list_sessions_route`).
@@ -258,17 +254,6 @@ Normal rotation retains a verification key until all tokens it issued have expir
 Emergency removal invalidates its tokens immediately. Restarts preserve keys, configured
 logical store identity and persisted incarnation. Missing keyring/identity capability
 refuses v2; do not create an ephemeral signing domain in a listing request.
-
-The scope identity in a cursor comes from the server's authorization policy.
-Never include a credential or derive that identity from a credential, even by hashing it.
-
-The deployment operator provisions the keyring in a dedicated file outside the
-session store. The service account owns the file. Create it with mode `0600`
-and restrict access to that account. An operating system keystore with equivalent
-access controls is optional. A headless installation can use the file alone.
-The operator rotates keys by adding a fresh key with a new id and making it
-active. Retain the previous id for verification through the last expiration
-above. For emergency revocation the operator removes the affected key immediately.
 
 The canonical schema adds a singleton `listing_store_identity` record containing the
 incarnation UUID. Normal writes and restarts retain it. Store reset, restore, or cloning
@@ -527,11 +512,6 @@ Missing required index, identity or keyring capability returns HTTP 503:
   }
 }
 ```
-
-Check the keyring before issuing or continuing a v2 listing. Treat an unreadable
-keyring, an unexpected owner, unsafe file permissions or an inaccessible keystore
-as missing keyring capability. Return the same `listing_not_ready` response.
-Do not sign a cursor, change permissions or generate a replacement key on that request.
 
 An unsupported stored sort key returns HTTP 409 with the same three fields, code
 `listing_store_order_invalid`, message `Stored ordering values are unsupported.`, and

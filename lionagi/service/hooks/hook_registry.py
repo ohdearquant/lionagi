@@ -124,45 +124,73 @@ class HookRegistry:
         handler = get_handler(self._stream_handlers, ct_, True)
         return await handler(ev_, ct_, ch_, **kw)
 
-    async def _call_event(
-        self, kind: HookEventTypes, event: Any, should_exit: bool, /, **kw
-    ) -> tuple[Any, bool, EventStatus]:
-        # Keep the legacy exit keyword visible to the hook, including its default.
-        legacy_exit = kw.pop("exit", False)
-        kw["exit"] = should_exit or bool(legacy_exit)
-        try:
-            result = await self._call(kind, None, None, event, **kw)
-            return result, False, EventStatus.COMPLETED
-        except get_cancelled_exc_class() as exc:
-            return (Undefined, exc), True, EventStatus.CANCELLED
-        except Exception as exc:
-            status = (
-                EventStatus.ABORTED
-                if kind is HookEventTypes.PostInvocation
-                else EventStatus.CANCELLED
-            )
-            return exc, kw["exit"], status
-
     async def pre_event_create(
         self, event_type: type[E], /, should_exit: bool = False, **kw
     ) -> tuple[E | Exception | None, bool, EventStatus]:
         """Called before an event is created; may return an event instance, return None
         for the default creation path, or raise to cancel. See docs/internals/runtime.md."""
-        return await self._call_event(HookEventTypes.PreEventCreate, event_type, should_exit, **kw)
+        # Pop legacy exit alias from kw so it doesn't collide with should_exit.
+        _exit_compat = kw.pop("exit", False)
+        _should_exit = should_exit or bool(_exit_compat)
+        # Re-inject for hook functions that read *, exit=False in their signature.
+        kw["exit"] = _should_exit
+        try:
+            res = await self._call(
+                HookEventTypes.PreEventCreate,
+                None,
+                None,
+                event_type,
+                **kw,
+            )
+            return (res, False, EventStatus.COMPLETED)
+        except get_cancelled_exc_class() as e:
+            return ((Undefined, e), True, EventStatus.CANCELLED)
+        except Exception as e:
+            return (e, _should_exit, EventStatus.CANCELLED)
 
     async def pre_invocation(
         self, event: E, /, should_exit: bool = False, **kw
     ) -> tuple[Any, bool, EventStatus]:
         """Called right before a dequeued event is invoked; can raise to abort
         (status: cancelled), but cannot modify the event instance."""
-        return await self._call_event(HookEventTypes.PreInvocation, event, should_exit, **kw)
+        _exit_compat = kw.pop("exit", False)
+        _should_exit = should_exit or bool(_exit_compat)
+        kw["exit"] = _should_exit
+        try:
+            res = await self._call(
+                HookEventTypes.PreInvocation,
+                None,
+                None,
+                event,
+                **kw,
+            )
+            return (res, False, EventStatus.COMPLETED)
+        except get_cancelled_exc_class() as e:
+            return ((Undefined, e), True, EventStatus.CANCELLED)
+        except Exception as e:
+            return (e, _should_exit, EventStatus.CANCELLED)
 
     async def post_invocation(
         self, event: E, /, should_exit: bool = False, **kw
     ) -> tuple[None | Exception, bool, EventStatus]:
         """Called right after an event finishes execution; can raise to abort
         (status: aborted), but cannot modify the event instance."""
-        return await self._call_event(HookEventTypes.PostInvocation, event, should_exit, **kw)
+        _exit_compat = kw.pop("exit", False)
+        _should_exit = should_exit or bool(_exit_compat)
+        kw["exit"] = _should_exit
+        try:
+            res = await self._call(
+                HookEventTypes.PostInvocation,
+                None,
+                None,
+                event,
+                **kw,
+            )
+            return (res, False, EventStatus.COMPLETED)
+        except get_cancelled_exc_class() as e:
+            return ((Undefined, e), True, EventStatus.CANCELLED)
+        except Exception as e:
+            return (e, _should_exit, EventStatus.ABORTED)
 
     async def handle_streaming_chunk(
         self, chunk_type: str | type, chunk: Any, /, should_exit: bool = False, **kw

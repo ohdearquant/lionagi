@@ -11,7 +11,7 @@ from ._config import GeminiChatConfigs
 __all__ = ("OpenAIChatCompletionsRequest", "GeminiChatEndpoint")
 
 
-@GeminiChatConfigs.CHAT._declare
+@GeminiChatConfigs.CHAT.register
 class GeminiChatEndpoint(Endpoint):
     def __init__(self, config=None, **kwargs):
         if config is None:

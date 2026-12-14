@@ -77,7 +77,7 @@ class LatticeChatCompletionsRequest(OpenAIChatCompletionsRequest):
     )
 
 
-@LatticeConfigs.CHAT._declare
+@LatticeConfigs.CHAT.register
 class LatticeChatEndpoint(LatticeRedirectsRefused, Endpoint):
     """Chat completions from a running `lattice serve`; no API key, and no redirect is
     followed.

@@ -16,6 +16,7 @@ import lionhub.orchestration.scheduler.settings as scheduler_settings
 import lionhub.state.db as state_db_mod
 from lionhub.orchestration.scheduler import terminal_reconciliation as terminal
 from lionhub.state.db import StateDB
+from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.deliveries import is_acknowledged, reconcile_unacknowledged
 
 
@@ -39,7 +40,7 @@ async def _seed(db: StateDB, count: int) -> list[str]:
 @pytest.mark.parametrize(("budget", "drained"), [(0.0, 4), (60.0, 6)], ids=["one-page", "budgeted"])
 @pytest.mark.asyncio
 async def test_first_pass_baselines_history_and_later_rows_drain_by_budget(
-    terminal_callbacks, tmp_path, monkeypatch, budget, drained
+    tmp_path, monkeypatch, budget, drained
 ):
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
@@ -58,6 +59,7 @@ async def test_first_pass_baselines_history_and_later_rows_drain_by_budget(
     monkeypatch.setattr(terminal, "_reconciler_url", None)
 
     async with StateDB(store) as db:
+        db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         history = await _seed(db, 6)
 
     # No notifier is configured, so a replayed row would be acknowledged as not applicable;
@@ -66,6 +68,7 @@ async def test_first_pass_baselines_history_and_later_rows_drain_by_budget(
     async with StateDB(store) as db:
         for transition_id in history:
             assert await is_acknowledged(db, transition_id, terminal.CONSUMER_NAME)
+        db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         later = await _seed(db, 6)
 
     assert await terminal.run_terminal_reconciliation() == drained
@@ -75,9 +78,7 @@ async def test_first_pass_baselines_history_and_later_rows_drain_by_budget(
 
 
 @pytest.mark.asyncio
-async def test_replay_is_off_by_default_and_the_push_still_runs(
-    terminal_callbacks, tmp_path, monkeypatch
-):
+async def test_replay_is_off_by_default_and_the_push_still_runs(tmp_path, monkeypatch):
     assert os.environ.get("LIONAGI_STUDIO_TERMINAL_RECONCILE") is None
     assert scheduler_settings.TERMINAL_RECONCILE_ENABLED is False
     store = tmp_path / "state.db"
@@ -97,7 +98,9 @@ async def test_replay_is_off_by_default_and_the_push_still_runs(
     monkeypatch.setattr(terminal.TerminalReconciler, "run_pass", run_pass)
     pushed = []
     async with StateDB(store) as db:
-        terminal_callbacks.register("push", lambda envelope: pushed.append(envelope.event_id))
+        callbacks = TerminalCallbackRegistry()
+        callbacks.register("push", lambda envelope: pushed.append(envelope.event_id))
+        db._lifecycle_service()._terminal_callbacks = callbacks
         history = await _seed(db, 2)
 
     assert pushed == history
@@ -119,25 +122,12 @@ async def test_replay_is_off_by_default_and_the_push_still_runs(
         pytest.param(("alpha",), True, None, id="resolved-success"),
         pytest.param(("alpha",), False, None, id="resolved-failure"),
         pytest.param((None,), True, "context_null_project", id="null-project-success"),
-        pytest.param((None,), False, "context_null_project", id="null-project-failure"),
-        pytest.param(
-            ("alpha", None, "alpha", "beta"),
-            False,
-            ("context_ambiguous_project", "context_null_project"),
-            id="mixed-failure",
-        ),
-        pytest.param(
-            (None, "beta", "alpha"),
-            True,
-            ("context_ambiguous_project", "context_null_project"),
-            id="mixed-success",
-        ),
         pytest.param(("alpha",), True, "context_read_failure", id="context-read-failure"),
     ],
 )
 @pytest.mark.asyncio
 async def test_replay_delivers_global_notification_independently_of_context(
-    terminal_callbacks, tmp_path, monkeypatch, caplog, projects, succeeds, diagnostic
+    tmp_path, monkeypatch, caplog, projects, succeeds, diagnostic
 ):
     home = tmp_path / "home"
     (home / ".lionagi").mkdir(parents=True)
@@ -176,6 +166,7 @@ async def test_replay_delivers_global_notification_independently_of_context(
 
     invocation_id = str(uuid.uuid4())
     async with StateDB(store) as db:
+        db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         await db.create_invocation(
             {"id": invocation_id, "skill": "example", "started_at": time.time()}
         )
@@ -215,7 +206,7 @@ async def test_replay_delivers_global_notification_independently_of_context(
         fetch_one = StateDB.fetch_one
 
         async def fail_context_read(db, sql, params=None):
-            if "FROM sessions" in sql and params == {"id": invocation_id}:
+            if "COUNT(DISTINCT project)" in sql and params == {"id": invocation_id}:
                 ack_at_context_read.append(
                     await is_acknowledged(db, event_id, terminal.CONSUMER_NAME)
                 )
@@ -242,8 +233,6 @@ async def test_replay_delivers_global_notification_independently_of_context(
     assert summary["attempted"] == 1
     assert summary["failed"] == int(not succeeds)
     assert summary["not_applicable"] == 0
-    assert "no_session" not in summary and "ambiguous_project" not in summary
-    expected = diagnostic if isinstance(diagnostic, tuple) else (diagnostic,)
     for label in (
         "context_no_session",
         "context_ambiguous_project",
@@ -251,7 +240,7 @@ async def test_replay_delivers_global_notification_independently_of_context(
         "context_read_failure",
         "context_budget_exhausted",
     ):
-        assert summary[label] == int(label in expected)
+        assert summary[label] == int(label == diagnostic)
 
 
 def _logged_summary(caplog):
@@ -278,11 +267,6 @@ async def test_replay_context_summary_preserves_reconciler_outcomes(tmp_path, mo
     async with StateDB(store):
         pass
 
-    async def diagnostics(row, db):
-        return ("no_session", "future_diagnostic")
-
-    monkeypatch.setattr(terminal, "_global_context_diagnostics", diagnostics)
-
     async def run_pass(self, db, *, observe_outcome):
         row = {"entity_type": "session", "entity_id": "missing"}
         await observe_outcome(row, db, 1)
@@ -293,13 +277,11 @@ async def test_replay_context_summary_preserves_reconciler_outcomes(tmp_path, mo
     with caplog.at_level("INFO", logger=terminal.logger.name):
         assert await terminal.run_terminal_reconciliation() == 1
 
-    assert "future_diagnostic" in caplog.text
     assert _logged_summary(caplog) == {
         "acknowledged": 1,
         "no_session": 3,
         "ambiguous_project": 4,
         "context_no_session": 1,
-        "context_unknown": 1,
         "context_ambiguous_project": 0,
         "context_null_project": 0,
         "context_read_failure": 0,

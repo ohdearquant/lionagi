@@ -125,8 +125,6 @@ def _build_worker(
     system_prompt_override=None,
     provider="claude_code",
     team_data=None,
-    model_override=None,
-    orc_profile=None,
 ):
     """Run `build_worker_branch` with no model, no MCP, and no I/O.
 
@@ -171,8 +169,6 @@ def _build_worker(
 
     def _fake_build_imodel(*a, **kw):
         built["imodel_kwargs"] = kw
-        if model_override:
-            built["model"] = a[0]
         # A CLI endpoint keeps a child environment as runtime state, as the real one does.
         if kw.get("env") is not None and is_cli:
             imodel.endpoint._runtime_state["env"] = kw["env"]
@@ -190,7 +186,7 @@ def _build_worker(
         session=SimpleNamespace(include_branches=lambda b: None),
         orc_branch=SimpleNamespace(id="orc"),
         builder=None,
-        orc_profile=orc_profile,
+        orc_profile=None,
         orc_profile_name=None,
         default_model_spec="claude_code/sonnet",
         bare=bare,
@@ -211,15 +207,11 @@ def _build_worker(
         mp.setattr(orch, "create_agent", _fake_create_agent)
         mp.setattr(orch, "_hand_mcp_servers", lambda *a, **k: None)
         mp.setattr(orch, "register_profile_injection", lambda *a, **k: None)
-        if model_override:
-            mp.setattr(orch, "resolve_worker_spec", lambda role: ("claude_code/sonnet", profile))
-            mp.setattr(orch, "role_config", lambda role, pack: None)
-        else:
-            mp.setattr(
-                orch,
-                "_resolve_worker_model_spec",
-                lambda env, role, override: ("claude_code/sonnet", profile, None),
-            )
+        mp.setattr(
+            orch,
+            "_resolve_worker_model_spec",
+            lambda env, role, override: ("claude_code/sonnet", profile, None),
+        )
         mp.setattr(orch, "team_worker_system", lambda *a, **k: "")
         asyncio.run(
             orch.build_worker_branch(
@@ -227,7 +219,6 @@ def _build_worker(
                 agent_id=agent_id,
                 role=role,
                 system_prompt_override=system_prompt_override,
-                model_override=model_override,
             )
         )
     finally:

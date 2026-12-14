@@ -4,16 +4,16 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import types
 import uuid
-from pathlib import Path
 
 import pytest
 
+import lionagi._settings as settings_module
 from lionhub.orchestration.scheduler import terminal_reconciliation as terminal
 from lionhub.state.db import StateDB
+from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.deliveries import is_acknowledged
 from lionhub.state.lifecycle.reconciler import TerminalReconciler
 from tests._state_seed import seed_progression_session
@@ -21,9 +21,7 @@ from tests._state_seed import seed_progression_session
 
 @pytest.mark.parametrize("global_enabled", [False, True], ids=["project-only", "global-control"])
 @pytest.mark.asyncio
-async def test_replay_uses_global_settings_only(
-    terminal_callbacks, tmp_path, monkeypatch, global_enabled
-):
+async def test_replay_uses_global_settings_only(tmp_path, monkeypatch, global_enabled):
     home = tmp_path / "home"
     daemon = tmp_path / "daemon"
     project = daemon / "project"
@@ -56,17 +54,13 @@ async def test_replay_uses_global_settings_only(
         monkeypatch.setitem(sys.modules, adapter.__name__, adapter)
 
     opened = []
-    real_open = os.open
-    settings_files = {global_file, project_file, daemon_file}
+    read_layer = settings_module._read_layer
 
-    def recording_open(path, *args, **kwargs):
-        if isinstance(path, (str, bytes, os.PathLike)):
-            candidate = Path(os.fsdecode(path))
-            if candidate in settings_files:
-                opened.append(candidate)
-        return real_open(path, *args, **kwargs)
+    def recording_read(path):
+        opened.append(path.resolve())
+        return read_layer(path)
 
-    monkeypatch.setattr(os, "open", recording_open)
+    monkeypatch.setattr(settings_module, "_read_layer", recording_read)
     consumer = "global-settings-test"
     async with StateDB(tmp_path / "state.db") as db:
         await db.create_project("alpha", path=str(project))
@@ -74,6 +68,7 @@ async def test_replay_uses_global_settings_only(
         await seed_progression_session(
             db, id=session_id, progression_id=progression_id, status="running", project="alpha"
         )
+        db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
             "session", session_id, new_status="failed", reason_code="session.stale.no_heartbeat"
         )

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 from lionagi import Branch, Session
 from lionagi._errors import ConfigurationError
 from lionagi.ln._json_dump import raise_if_non_finite
-from lionagi.ln.concurrency import CancelScope, cancelled_exc_classes, run_sync, sleep
+from lionagi.ln.concurrency import CancelScope, cancelled_exc_classes, sleep
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.protocols.generic.log import DataLoggerConfig
 from lionhub.agent import AgentSpec, create_agent
@@ -958,14 +958,13 @@ def _confine_claude_worker(imodel, profile_name: str | None) -> None:
     """
     if not getattr(imodel, "is_cli", False):
         return
-    from lionhub.agent.child_sandbox import bind_launch_profile, resolve_child_sandbox
+    from lionhub.agent.child_sandbox import resolve_child_sandbox
     from lionhub.agent.factory import _canonical_provider
     from lionhub.providers.model_spec import _CLAUDE_PROVIDER_NAMES
 
     if _canonical_provider(imodel.endpoint.config.provider) not in _CLAUDE_PROVIDER_NAMES:
         return
     imodel.endpoint.config.kwargs["child_sandbox"] = resolve_child_sandbox(profile_name).to_dict()
-    bind_launch_profile([imodel], profile_name)
 
 
 def _uncontainable_cli_provider(imodel) -> str | None:
@@ -1291,8 +1290,7 @@ async def setup_orchestration(
     if orc_account_name is not None or orc_codex_home is not None:
         from lionhub.agent.subscription_accounts import resolve_leg_account
 
-        orc_account = await run_sync(
-            resolve_leg_account,
+        orc_account = resolve_leg_account(
             parse_model_spec(model_spec).model.partition("/")[0],
             account=orc_account_name,
             codex_home=orc_codex_home,
@@ -1925,8 +1923,7 @@ async def build_worker_branch(
                 if _fixed_profile is not None
                 else parse_model_spec(w_model)
             )
-            worker_account = await run_sync(
-                resolve_leg_account,
+            worker_account = resolve_leg_account(
                 parsed.model.partition("/")[0],
                 account=worker_account_name,
                 codex_home=worker_codex_home,

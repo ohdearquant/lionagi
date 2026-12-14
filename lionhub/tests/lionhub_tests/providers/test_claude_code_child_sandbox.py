@@ -65,7 +65,7 @@ def _stubbed_cli(monkeypatch, tmp_path_factory):
 
 def _effective(policy=POLICY):
     """The policy a request carrying ``policy`` runs under, with the global settings above."""
-    return child_sandbox.effective_policy(policy, launch_profile=None)
+    return child_sandbox.effective_policy(policy)
 
 
 def _request(**kwargs):

@@ -12,14 +12,13 @@ import pytest
 from lionhub.orchestration.scheduler import terminal_reconciliation as terminal
 from lionhub.state.db import StateDB
 from lionhub.state.lifecycle import notify_settings, settings_delivery
+from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
 from lionhub.state.lifecycle.deliveries import is_acknowledged
 from lionhub.state.lifecycle.reconciler import TerminalReconciler
 
 
 @pytest.mark.asyncio
-async def test_studio_replay_timeout_cancels_but_keeps_async_task_reserved(
-    terminal_callbacks, tmp_path, monkeypatch
-):
+async def test_studio_replay_timeout_cancels_but_keeps_async_task_reserved(tmp_path, monkeypatch):
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     calls, tasks = [], []
 
@@ -45,6 +44,7 @@ async def test_studio_replay_timeout_cancels_but_keeps_async_task_reserved(
         session, progression = str(uuid.uuid4()), str(uuid.uuid4())
         await db.create_progression(progression)
         await db.create_session({"id": session, "progression_id": progression, "status": "running"})
+        db._lifecycle_service()._terminal_callbacks = TerminalCallbackRegistry()
         assert await db.update_status(
             "session", session, new_status="failed", reason_code="session.stale.no_heartbeat"
         )

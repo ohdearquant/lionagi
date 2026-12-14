@@ -490,10 +490,6 @@ async def _run_fanout_inner(
 
     fanned_nodes: list[str] = []
     fanned_labels: list[str] = []
-    persist = env._live_persist
-    windows: dict[str, dict] = {}
-    if persist is not None:
-        persist["fanout_windows"] = windows
 
     # The worker names are settled before any branch is built; recording them
     # here is what lets finalization notice one that never got a directory.
@@ -503,11 +499,6 @@ async def _run_fanout_inner(
     for i, ta in enumerate(assignments):
         model_override = pool[i % len(pool)] if pool else None
         wname = worker_names[i]
-        # Workers are built serially. Only the branch being built can supply
-        # this worker's lazy row initializer, before its operation ID exists.
-        if persist is not None:
-            window = {}
-            persist["building_fanout_worker"] = window
         try:
             w_branch, w_model, _, messenger_bound = await build_worker_branch(
                 env,
@@ -520,9 +511,6 @@ async def _run_fanout_inner(
         except BaseException as exc:
             attribute_worker_build_failure(exc, agent_id=wname, role=ta.assignee)
             raise
-        finally:
-            if persist is not None:
-                persist.pop("building_fanout_worker", None)
         ctx = [{"overall_task": prompt}]
         # Attached-team history (if any) rides in operation context, not the
         # system prompt — see team_history_context's docstring for why.
@@ -540,8 +528,6 @@ async def _run_fanout_inner(
             messenger_bound=messenger_bound,
             node_id=wname,
         )
-        if persist is not None:
-            windows[str(node)] = window
         fanned_nodes.append(node)
         fanned_labels.append(w_model)
 
@@ -555,7 +541,7 @@ async def _run_fanout_inner(
     saved_workers: dict[int, dict] = {}
     artifact_failures: dict[int, dict] = {}
 
-    from lionagi.session.signal import NodeCancelled, NodeCompleted, NodeFailed, NodeStarted
+    from lionagi.session.signal import NodeCompleted, NodeFailed
     from lionhub.orchestration.engines import PlanningEngine
 
     # Keyed by op_id so the same observer serves the fanned workers here and
@@ -563,19 +549,6 @@ async def _run_fanout_inner(
     # which is also what a completed-but-empty op looks like — this set is the
     # only record that distinguishes the two.
     failed_ops: set[str] = set()
-
-    # A branch may receive no message at all. Take the signal's time here, then let
-    # teardown use the same lazy row initializer as the message writer.
-    terminal = {NodeCompleted: "completed", NodeFailed: "failed", NodeCancelled: "cancelled"}
-
-    def _record_worker_time(sig, _ctx) -> None:
-        window = windows.get(sig.op_id)
-        if window is None or "ended_at" in window:
-            return
-        if isinstance(sig, NodeStarted):
-            window.setdefault("started_at", sig.created_at)
-        else:
-            window.update(status=terminal[type(sig)], ended_at=sig.created_at)
 
     def _record_failed_op(sig, _ctx) -> None:
         failed_ops.add(sig.op_id)
@@ -621,9 +594,6 @@ async def _run_fanout_inner(
         if _shared is not None:
             _shared["saved_workers"] = [saved_workers[i] for i in sorted(saved_workers)]
 
-    if windows:
-        for signal in (NodeStarted, *terminal):
-            env.session.observe(signal, handler=_record_worker_time)
     env.session.observe(NodeCompleted, handler=_save_completed_worker)
     env.session.observe(NodeFailed, handler=_record_failed_op)
     eng_run = PlanningEngine().new_run(session=env.session)
@@ -648,8 +618,6 @@ async def _run_fanout_inner(
                 verbose=env.verbose,
             )
     finally:
-        if windows:
-            env.session.observer.unobserve(_record_worker_time)
         env.session.observer.unobserve(_save_completed_worker)
         env.session.observer.unobserve(_record_failed_op)
     t_fanout = time.monotonic() - t1

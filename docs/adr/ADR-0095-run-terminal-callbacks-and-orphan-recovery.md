@@ -1079,17 +1079,11 @@ need equivalent commit ordering before joining this baseline.
 
 Routine pruning protects the current and resolving rows of each eligible
 transition owed to an active consumer. A registered consumer that stops
-reconciling still holds that protection.
-
-At the enrollment proposal on 2026-11-14, `notify.settings.on_terminal`
-still used project-gated preparation. It acknowledged events with no session
-or ambiguous project, falling short of the context-independent delivery rule
-in Scope and configuration.
-
-Since 2026-11-15, the global settings consumer prepares its callback from the
-committed transition. It checks for missing sessions and ambiguous projects
-after the ACK decision.
-
+reconciling still holds that protection. At the enrollment cutover,
+`notify.settings.on_terminal` keeps its installed project-gated preparation,
+which acknowledges events with no session or ambiguous project and therefore
+falls short of the context-independent delivery rule in Scope and configuration
+until project-independent preparation is installed separately.
 PR #4396 added the physical-ACK guard for sessions on `dev/lionagi`.
 Issue #4402 tracks the full linked-entity guard.
 Apply it to explicit and age session pruning, CLI session pruning, run

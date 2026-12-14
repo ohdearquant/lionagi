@@ -6,18 +6,6 @@ import pytest
 
 from tests._environment_fixtures import _disable_claude_mirror as _disable_claude_mirror
 
-
-@pytest.fixture
-def terminal_callbacks(monkeypatch):
-    """Install an empty callback registry while tests seed terminal replay rows."""
-    from lionhub.state.lifecycle import service
-    from lionhub.state.lifecycle.callbacks import TerminalCallbackRegistry
-
-    registry = TerminalCallbackRegistry()
-    monkeypatch.setattr(service, "DEFAULT_TERMINAL_CALLBACKS", registry)
-    return registry
-
-
 _CLI_LOGGERS = (
     "lionagi.cli.progress",
     "lionagi.cli.hint",

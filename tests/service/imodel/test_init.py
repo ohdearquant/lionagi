@@ -1755,8 +1755,7 @@ class TestReportedServedModel:
         assert base_imodel.provider_metadata["served_model"] == "from-an-earlier-call"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("cancel", [True, False], ids=["withdrawn", "pending-return"])
-    async def test_served_model_after_withdrawal_or_a_pending_return(self, cancel):
+    async def test_a_call_the_queue_sends_after_its_invoke_was_cancelled_records_nothing(self):
         # One request per replenish interval, so the second call waits in the queue.
         model = iModel(
             provider="openai", model="gpt-4.1-mini", api_key="test-key", limit_requests=1
@@ -1771,55 +1770,23 @@ class TestReportedServedModel:
             with patch.object(model.endpoint, "call", side_effect=call):
                 await model.invoke(messages=[{"role": "user", "content": "A"}])
                 queued = await model.create_event(messages=[{"role": "user", "content": "B"}])
-                assert model.provider_metadata["served_model"] == "gpt-A"
-                signal = queued.completion_event
-                started = asyncio.Event()
-                wait = signal.wait
-
-                async def observe_wait():
-                    started.set()
-                    if not cancel:
-                        # Simulate the ten-second pending return without waiting ten seconds.
-                        raise TimeoutError
-                    return await wait()
-
-                with patch.object(signal, "wait", observe_wait):
-                    task = asyncio.create_task(model.invoke(api_call=queued))
-                    await asyncio.wait_for(started.wait(), timeout=3)
-                    if cancel:
-                        task.cancel()
-                        with pytest.raises(asyncio.CancelledError):
-                            await task
-                    else:
-                        assert await task is queued
-                        assert queued.status == EventStatus.PENDING and not signal.is_set()
+                task = asyncio.create_task(model.invoke(api_call=queued))
+                await asyncio.sleep(0.3)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
                 assert sent == ["A"]
-                processor = model.executor.processor
-                assert (
-                    queued.id not in model.executor.pile and queued.id not in model.executor.pending
-                )
-                if cancel:
-                    assert queued.status == EventStatus.CANCELLED and signal.is_set()
-                    assert processor.queue.empty()
-                    assert "served_model" not in model.provider_metadata
 
-                # Only the pending return permits a later send without a waiting caller.
-                processor._available_requests = 1
-                await processor.process()
-                assert processor._available_requests == (1 if cancel else 0)
-                assert processor.queue.empty()
+                # Room for one more request, so the queue sends the call nobody waits for.
+                model.executor.processor._available_requests = 1
+                await model.executor.processor.process()
         finally:
             await model.close()
 
+        assert sent == ["A", "B"]
+        assert queued.status == EventStatus.COMPLETED
         assert "served_model" not in queued.metadata
-        if cancel:
-            assert sent == ["A"]
-            assert queued.status == EventStatus.CANCELLED
-            assert "served_model" not in model.provider_metadata
-        else:
-            assert sent == ["A", "B"]
-            assert queued.status == EventStatus.COMPLETED
-            assert model.provider_metadata["served_model"] == "gpt-A"
+        assert model.provider_metadata["served_model"] == "gpt-A"
 
     @pytest.mark.parametrize("concurrency_limit", [None, 2])
     @pytest.mark.asyncio

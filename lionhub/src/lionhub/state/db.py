@@ -5638,14 +5638,12 @@ class StateDB:
         self, *, window_start: float, bucket_seconds: int
     ) -> list[dict[str, Any]]:
         """Per-bucket (bucket_start, status, count) rows for the activity window."""
-        # PostgreSQL rounds a floating-point value when casting it to an integer.
-        # Keep late events in their own bucket, even at the end of the current window.
-        bucket = "COALESCE(ended_at, started_at, created_at) / :bucket_seconds"
-        if self.dialect == "postgresql":
-            bucket = f"FLOOR({bucket})"
-        query = f"""
+        query = """
             SELECT
-                CAST({bucket} AS INTEGER) * :bucket_seconds AS bucket_start,
+                CAST(
+                    COALESCE(ended_at, started_at, created_at) / :bucket_seconds
+                    AS INTEGER
+                ) * :bucket_seconds AS bucket_start,
                 status,
                 COUNT(*) AS n
             FROM sessions

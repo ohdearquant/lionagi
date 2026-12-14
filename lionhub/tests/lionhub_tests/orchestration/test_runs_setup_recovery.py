@@ -212,25 +212,20 @@ async def test_fresh_recovery_guards(isolated_setup, monkeypatch, tmp_path, capl
     monkeypatch.setattr(db, "get_session", read)
     monkeypatch.setattr(db, "update_status", update)
     monkeypatch.setattr(isolated_setup, "_open_shared_db", open_db)
-    # Only two guards deliberately stall until the recovery deadline expires.
-    # The others need time for a real read, recovery and a separately bounded close.
-    expire = mode in {"timeout", "read_timeout"}
-    bound = 0.05 if expire else 30
-    wait = 5 if expire else 2 * bound + 15
-    monkeypatch.setattr(isolated_setup, "_SETUP_RECOVERY_TIMEOUT_SECONDS", bound)
+    monkeypatch.setattr(isolated_setup, "_SETUP_RECOVERY_TIMEOUT_SECONDS", 0.05)
     if mode == "compat":
         monkeypatch.setattr(compat, "is_compatibility_store", lambda _db: True)
     task = asyncio.create_task(isolated_setup.setup_agent_persist(fake_branch(), share_db=False))
     try:
         if mode == "failure":
-            assert await asyncio.wait_for(task, wait) is None
+            assert await asyncio.wait_for(task, 5) is None
         else:
             await asyncio.wait_for(entered.wait(), 5)
             task.cancel("first")
             if mode == "repeat_cancel":
-                await asyncio.wait_for(cleanup_entered.wait(), wait)
+                await asyncio.wait_for(cleanup_entered.wait(), 5)
                 task.cancel("second")
-            done, _ = await asyncio.wait({task}, timeout=wait)
+            done, _ = await asyncio.wait({task}, timeout=5)
             assert task in done
             with pytest.raises(asyncio.CancelledError) as error:
                 await task

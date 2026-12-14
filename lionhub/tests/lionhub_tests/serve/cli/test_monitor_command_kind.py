@@ -230,16 +230,6 @@ async def test_successful_command_fire_detail_shows_rc_zero_and_no_tail(
     assert "stderr tail" not in detail
 
 
-def test_requested_account_leaves_the_leg_monitor_row_unchanged() -> None:
-    metadata = {"action_kind": "agent", "repo": "example", "head": "a" * 40}
-    invocation = {"id": "leg-1", "skill": "launch:agent", "status": "running"}
-    original = _invocation_to_row({**invocation, "node_metadata": metadata})
-    named = _invocation_to_row({**invocation, "node_metadata": {**metadata, "account": "alpha"}})
-
-    assert original["type"] == "agent"
-    assert named == original
-
-
 def test_invocation_action_kind_uses_a_supported_label() -> None:
     from lionhub.serve.cli.monitor import _invocation_to_row
 

@@ -132,44 +132,52 @@ def test_the_default_lists_are_valid_policy_input():
     assert policy_from_dict(policy.to_dict()) == policy
 
 
-#: Entries the policy must keep: the sign-ins of the CLIs lionagi launches, the common git,
-#: cloud and package-registry credentials, and khive's default home named in the documentation.
-_DOCUMENTED_DENY_READ = (
+_EXPECTED_DENY_READ = (
     "~/.ssh",
     "~/.gnupg",
     "~/.netrc",
     "~/.git-credentials",
     "~/.config/gh",
+    "~/.config/hub",
     "~/.aws",
     "~/.config/gcloud",
     "~/.azure",
+    "~/.kube/config",
+    "~/.docker/config.json",
     "~/.npmrc",
     "~/.pypirc",
+    "~/.config/pip/pip.conf",
     "~/.cargo/credentials.toml",
+    "~/.cargo/credentials",
+    "~/.gem/credentials",
+    "~/.m2/settings.xml",
+    "~/.gradle/gradle.properties",
+    "~/.terraform.d/credentials.tfrc.json",
+    "~/.fly",
+    "~/.config/stripe",
+    "~/.config/rclone",
+    "~/.pgpass",
+    "~/.my.cnf",
     "~/.secrets",
     "~/.codex",
     "~/.codex/auth.json",
     "~/.claude/.credentials.json",
     "~/.claude.json",
+    "~/.claude/settings.json",
+    "~/.claude/settings.local.json",
     "~/.gemini/oauth_creds.json",
+    "~/.config/github-copilot",
     "~/.copilot",
+    "~/.zsh_history",
+    "~/.bash_history",
+    "~/.python_history",
     "~/.khive",
 )
 
 
-def test_every_built_in_deny_entry_names_a_path_under_the_home():
-    for entry in DEFAULT_DENY_READ:
-        assert entry.startswith("~/"), entry
-        parts = entry[2:].split("/")
-        assert all(parts) and ".." not in parts and "." not in parts, entry
-
-
-def test_the_built_in_deny_list_has_no_duplicates():
+def test_the_built_in_deny_list_is_the_generic_credential_list():
+    assert DEFAULT_DENY_READ == _EXPECTED_DENY_READ
     assert len(set(DEFAULT_DENY_READ)) == len(DEFAULT_DENY_READ)
-
-
-def test_the_documented_deny_entries_are_built_in():
-    assert set(_DOCUMENTED_DENY_READ) <= set(DEFAULT_DENY_READ)
 
 
 def test_the_gh_config_is_denied_as_a_whole_directory():
@@ -388,154 +396,6 @@ def test_links_inside_the_lionagi_home_configuration_directories_are_denied_at_t
     assert f"Edit(/{(source / 'skill-a').resolve()}/**)" in rules
     # A link whose target is missing still names it, so the child cannot create it.
     assert f"Edit(/{tmp_path.resolve() / 'missing' / 'gone.sh'})" in rules
-
-
-def _links_by_os_walk(root):
-    """Each link under ``root`` as ``os.walk`` finds them, linked directories followed and each
-    real directory read once."""
-    links, seen = [], set()
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
-        real = os.path.realpath(dirpath)
-        if real in seen:
-            dirnames[:] = []
-            continue
-        seen.add(real)
-        links += [
-            os.path.join(dirpath, name)
-            for name in (*dirnames, *filenames)
-            if os.path.islink(os.path.join(dirpath, name))
-        ]
-    return links
-
-
-def test_the_links_in_a_configuration_directory_are_found_as_os_walk_finds_them(tmp_path):
-    root = tmp_path / "skills"
-    outside = tmp_path / "outside"
-    for base in (root, outside):
-        for sub in ("a", "b/c", "d"):
-            (base / sub).mkdir(parents=True)
-            (base / sub / "file.md").write_text("x", encoding="utf-8")
-    (root / "a" / "to-file.md").symlink_to("file.md")
-    # A directory holding both a directory link and a file link: the directory link comes first.
-    (root / "a" / "to-dir").symlink_to(Path("..") / "d", target_is_directory=True)
-    (root / "b" / "c" / "gone").symlink_to(tmp_path / "missing")
-    (root / "b" / "up").symlink_to("..", target_is_directory=True)
-    (root / "outside").symlink_to(outside, target_is_directory=True)
-    (outside / "d" / "back").symlink_to(root / "a", target_is_directory=True)
-    (outside / "b" / "c" / "to-file.md").symlink_to("file.md")
-    found = child_sandbox._links_under(str(root))
-    assert found == _links_by_os_walk(str(root))
-    # The control: every link is found once, under whichever name its directory was first
-    # reached by, in linked and unlinked directories alike.
-    assert sorted(os.path.basename(path) for path in found) == sorted(
-        ["to-file.md", "to-dir", "gone", "up", "outside", "back", "to-file.md"]
-    )
-
-
-def _home_config_read_twice():
-    """The configuration ``lionagi_home_config_paths`` names and the directory links on the way
-    to it, read as two separate passes over the lionagi home, each with ``os.walk``."""
-    from lionagi._paths import checked_lionagi_home
-
-    home = str(checked_lionagi_home("the configuration later runs load"))
-    paths: list[str] = []
-    links: list[str] = []
-    for name in (*child_sandbox._HOME_CONFIG_FILES, *child_sandbox._HOME_CONFIG_DIRS):
-        written = f"{home}/{name}"
-        paths += child_sandbox._written_and_resolved(written)
-        if name in child_sandbox._HOME_CONFIG_DIRS and os.path.isdir(written):
-            for entry in _links_by_os_walk(written):
-                paths += child_sandbox._link_hops(entry)
-    settings = str(user_settings_path(check=False))
-    paths += child_sandbox._written_and_resolved(settings)
-    for name in (*child_sandbox._HOME_CONFIG_FILES, *child_sandbox._HOME_CONFIG_DIRS):
-        written = f"{home}/{name}"
-        links += child_sandbox._link_chain(written)[1]
-        if name in child_sandbox._HOME_CONFIG_DIRS and os.path.isdir(written):
-            for entry in _links_by_os_walk(written):
-                links += child_sandbox._link_chain(entry)[1]
-    links += child_sandbox._link_chain(settings)[1]
-    return tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(links))
-
-
-def test_one_pass_over_the_lionagi_home_names_what_two_passes_named(tmp_path, monkeypatch):
-    repo = tmp_path / "repo"
-    home = _linked_hook_chain(tmp_path, repo)
-    # A chain of file links: home/operator_mcp.json -> repo/mcp.json -> shared/hooks/pre.sh.
-    (repo / "mcp.json").symlink_to(Path("shared") / "hooks" / "pre.sh")
-    (home / "operator_mcp.json").symlink_to(repo / "mcp.json")
-    # A link whose target is missing.
-    (home / "hooks" / "gone.sh").symlink_to(tmp_path / "missing" / "gone.sh")
-    # A linked skills tree holding links of its own: to a file, to a directory, back to itself.
-    shared = tmp_path / "shared-skills"
-    (shared / "skill-a" / "docs").mkdir(parents=True)
-    (shared / "skill-a" / "docs" / "guide.md").write_text("x", encoding="utf-8")
-    (shared / "skill-a" / "guide.md").symlink_to(Path("docs") / "guide.md")
-    (shared / "skill-b").symlink_to(repo / "hooks", target_is_directory=True)
-    (shared / "loop").symlink_to(shared, target_is_directory=True)
-    (home / "skills").symlink_to(shared, target_is_directory=True)
-    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
-    paths, links = child_sandbox._lionagi_home_config()
-    assert (paths, links) == _home_config_read_twice()
-    assert lionagi_home_config_paths() == paths
-    # The controls: the fixture reaches each kind of entry the two lists hold.
-    real = repo.resolve()
-    assert str(tmp_path.resolve() / "missing" / "gone.sh") in paths
-    assert str(real / "mcp.json") in paths
-    assert str(shared.resolve() / "skill-a" / "docs" / "guide.md") in paths
-    assert str(real / "hooks") in links
-
-
-def test_one_settings_build_walks_each_lionagi_home_configuration_directory_once(
-    tmp_path, monkeypatch
-):
-    home = tmp_path / "lionagi-home"
-    for name in ("hooks", "playbooks", "skills"):
-        (home / name / "sub").mkdir(parents=True)
-        (home / name / "sub" / "entry.md").write_text("x", encoding="utf-8")
-        (home / name / "link.md").symlink_to(home / name / "sub" / "entry.md")
-    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", home)
-    walked = []
-    links_under = child_sandbox._links_under
-
-    def counted(root):
-        walked.append(root)
-        return links_under(root)
-
-    monkeypatch.setattr(child_sandbox, "_links_under", counted)
-    rules = claude_settings_for(resolve_child_sandbox(None, {}), tmp_path / "work")
-    assert sorted(walked) == sorted(str(home / name) for name in ("hooks", "playbooks", "skills"))
-    for name in ("hooks", "playbooks", "skills"):
-        target = (home / name / "sub" / "entry.md").resolve()
-        assert f"Edit(/{target})" in rules["permissions"]["deny"]
-
-
-def test_the_way_to_a_directory_is_read_once_for_all_the_links_it_holds(tmp_path, monkeypatch):
-    for name in ("real", "other"):
-        (tmp_path / name).mkdir()
-    (tmp_path / "via").symlink_to(tmp_path / "real", target_is_directory=True)
-    (tmp_path / "via-other").symlink_to(tmp_path / "other", target_is_directory=True)
-    (tmp_path / "other" / "target.md").write_text("x", encoding="utf-8")
-    (tmp_path / "real" / "two.md").write_text("x", encoding="utf-8")
-    # via/one.md is itself a link, through another directory link: its chain meets both.
-    (tmp_path / "real" / "one.md").symlink_to(tmp_path / "via-other" / "target.md")
-    paths = [str(tmp_path / "via" / f"{name}.md") for name in ("one", "two")]
-    alone = [child_sandbox._link_chain(path) for path in paths]
-    reads = []
-    directory_links_on = child_sandbox._directory_links_on
-
-    def counted(directory):
-        reads.append(directory)
-        return directory_links_on(directory)
-
-    monkeypatch.setattr(child_sandbox, "_directory_links_on", counted)
-    known: dict[str, list[str]] = {}
-    shared = [child_sandbox._link_chain(path, known) for path in paths]
-    # Each directory is read once, and what one chain adds is not handed to the next.
-    assert reads == [str(tmp_path / "via"), str(tmp_path / "via-other")]
-    assert shared == alone
-    assert alone[0][1] == [str(tmp_path / "via"), str(tmp_path / "via-other")]
-    assert alone[1][1] == [str(tmp_path / "via")]
 
 
 def test_every_link_in_a_lionagi_home_configuration_chain_is_denied(tmp_path, monkeypatch):
@@ -758,101 +618,6 @@ def test_a_sibling_whose_name_extends_a_denied_directory_is_not_inside_it():
     assert "~/vault-old" not in resolve_child_sandbox("builder", settings).deny_read
 
 
-# --------------------------------------------------------------------------- linked entries
-
-
-def _linked(home, name, target):
-    """``~/<name>`` made a link to the directory ``target``; returns the resolved target."""
-    target.mkdir(parents=True, exist_ok=True)
-    (home / name).symlink_to(target)
-    return str(target.resolve())
-
-
-def test_a_linked_built_in_entry_is_denied_at_its_target(isolated_home, tmp_path):
-    target = _linked(isolated_home, ".ssh", tmp_path / "synced" / "ssh")
-    policy = resolve_child_sandbox(None, {})
-    assert {"~/.ssh", target} <= set(policy.deny_read)
-    assert target in policy.deny_edit
-
-
-def test_a_linked_configured_entry_is_denied_at_its_target(isolated_home, tmp_path):
-    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
-    policy = resolve_child_sandbox(None, _settings(deny_read=["~/vault"]))
-    assert {"~/vault", target} <= set(policy.deny_read)
-
-
-def test_an_entry_that_is_no_link_is_named_once(isolated_home):
-    (isolated_home / ".ssh").mkdir()
-    deny = resolve_child_sandbox(None, {}).deny_read
-    assert deny.count("~/.ssh") == 1
-    assert str(isolated_home / ".ssh") not in deny
-
-
-def test_an_exemption_lifts_a_linked_entry_at_its_target_too(isolated_home, tmp_path):
-    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
-    settings = _settings(deny_read=["~/vault"], profiles={"builder": {"allow_read": ["~/vault"]}})
-    deny = resolve_child_sandbox("builder", settings).deny_read
-    assert "~/vault" not in deny
-    assert target not in deny
-
-
-def test_an_exemption_spelled_through_a_link_target_finds_its_entry(isolated_home, tmp_path):
-    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
-    settings = _settings(deny_read=["~/vault"], profiles={"builder": {"allow_read": [target]}})
-    deny = resolve_child_sandbox("builder", settings).deny_read
-    assert "~/vault" not in deny
-    assert target not in deny
-    assert "~/vault" in resolve_child_sandbox(None, settings).deny_read
-
-
-def test_an_exemption_spelled_as_an_absolute_path_finds_its_home_entry(isolated_home):
-    settings = _settings(profiles={"builder": {"allow_read": [str(isolated_home / ".ssh")]}})
-    assert "~/.ssh" not in resolve_child_sandbox("builder", settings).deny_read
-
-
-def test_an_exemption_spelled_in_another_case_finds_its_entry_on_a_case_blind_volume(
-    isolated_home,
-):
-    (isolated_home / "vault").mkdir()
-    if not (isolated_home / "VAULT").exists():
-        pytest.skip("the volume tells names apart by case")
-    settings = _settings(deny_read=["~/vault"], profiles={"builder": {"allow_read": ["~/VAULT"]}})
-    assert "~/vault" not in resolve_child_sandbox("builder", settings).deny_read
-
-
-def test_an_exemption_lifts_every_entry_naming_its_location(isolated_home, tmp_path):
-    """Leaving one spelling denied would keep the location denied while reading as granted."""
-    target = _linked(isolated_home, "first", tmp_path / "shared")
-    (isolated_home / "second").symlink_to(tmp_path / "shared")
-    settings = _settings(
-        deny_read=["~/first", "~/second", "~/vault"],
-        profiles={"builder": {"allow_read": ["~/first"]}},
-    )
-    deny = resolve_child_sandbox("builder", settings).deny_read
-    assert not {"~/first", "~/second", target} & set(deny)
-    assert "~/vault" in deny
-
-
-def test_an_exemption_inside_a_linked_directory_entry_is_refused_naming_it(isolated_home, tmp_path):
-    target = _linked(isolated_home, "vault", tmp_path / "elsewhere")
-    key = f"{target}/key"
-    settings = _settings(deny_read=["~/vault", key], profiles={"builder": {"allow_read": [key]}})
-    with pytest.raises(ConfigurationError, match=r"lies under '~/vault', still denied"):
-        resolve_child_sandbox("builder", settings)
-
-
-def test_a_refused_exemption_names_every_entry_that_covers_it():
-    settings = _settings(
-        deny_read=["~/vault", "~/vault/inner", "~/vault/inner/key"],
-        profiles={"builder": {"allow_read": ["~/vault/inner/key"]}},
-    )
-    with pytest.raises(
-        ConfigurationError,
-        match=r"lies under '~/vault', '~/vault/inner', still denied.*to lift them all",
-    ):
-        resolve_child_sandbox("builder", settings)
-
-
 # --------------------------------------------------------------------------- refusals
 
 
@@ -974,34 +739,6 @@ def test_without_a_settings_file_the_default_policy_is_on(monkeypatch):
     assert resolve_child_sandbox(None) == DEFAULT_POLICY
 
 
-def test_an_unknown_setting_names_its_file_field_and_reading_release(isolated_home, monkeypatch):
-    from lionagi.version import __version__
-
-    monkeypatch.setattr(child_sandbox, "_global_settings", _REAL_GLOBAL_SETTINGS)
-    first = isolated_home / ".lionagi"
-    second = isolated_home / "other-release"
-    second.mkdir()
-    _write(first / "settings.yaml", 'child_sandbox:\n  deny_read: ["~/first"]\n')
-    _write(second / "settings.yaml", 'child_sandbox:\n  deny_read: ["~/second"]\n')
-    assert "~/first" in resolve_child_sandbox(None).deny_read
-
-    monkeypatch.setenv("LIONAGI_HOME", str(second))
-    policy = resolve_child_sandbox(None)
-    assert "~/second" in policy.deny_read
-    assert "~/first" not in policy.deny_read
-    _write(second / "settings.yaml", "child_sandbox:\n  future_field: synthetic-value\n")
-    with pytest.raises(ConfigurationError) as refused:
-        resolve_child_sandbox(None)
-    message = str(refused.value)
-    assert str(second / "settings.yaml") in message
-    assert "child_sandbox.future_field" in message
-    assert f"lionagi {__version__}" in message
-    assert "synthetic-value" not in message
-
-    monkeypatch.setenv("LIONAGI_HOME", str(first))
-    assert "~/first" in resolve_child_sandbox(None).deny_read
-
-
 def test_the_policy_is_read_from_the_global_settings_file(isolated_home, monkeypatch):
     monkeypatch.setattr(child_sandbox, "_global_settings", _REAL_GLOBAL_SETTINGS)
     directory = isolated_home / ".lionagi"
@@ -1016,23 +753,6 @@ def test_the_policy_is_read_from_the_global_settings_file(isolated_home, monkeyp
     )
     assert resolve_child_sandbox(None).deny_read == (*RESOLVED_DENY_READ, "~/vault")
     assert "~/.npmrc" not in resolve_child_sandbox("builder").deny_read
-
-
-def test_missing_selected_settings_refuses_and_names_both_files(isolated_home, monkeypatch):
-    monkeypatch.setattr(child_sandbox, "_global_settings", _REAL_GLOBAL_SETTINGS)
-    home_file = isolated_home / ".lionagi" / "settings.yaml"
-    _write(home_file, "child_sandbox:\n  enabled: false\n")
-    selected = isolated_home / "other-release"
-    selected.mkdir()
-    monkeypatch.setenv("LIONAGI_HOME", str(selected))
-
-    with pytest.raises(ConfigurationError) as refused:
-        resolve_child_sandbox(None)
-
-    message = str(refused.value)
-    assert str(selected / "settings.yaml") in message
-    assert str(home_file) in message
-    assert not (selected / "settings.yaml").exists()
 
 
 def test_a_project_layer_key_is_ignored(tmp_path, monkeypatch):
@@ -1414,14 +1134,14 @@ def test_a_stored_policy_follows_the_global_switch_off(monkeypatch):
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"enabled": False}}
     )
-    assert effective_policy(_stored(["~/.ssh"]), launch_profile=None).enabled is False
+    assert effective_policy(_stored(["~/.ssh"])).enabled is False
 
 
 def test_a_stored_policy_regains_a_denial_whose_exemption_was_removed(monkeypatch):
     # Launched as builder while ~/.npmrc was exempt; the exemption is gone when it resumes.
     launched = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-    assert "~/.npmrc" in effective_policy(launched, launch_profile="builder").deny_read
+    assert "~/.npmrc" in effective_policy(launched).deny_read
 
 
 def test_a_stored_exemption_holds_while_it_is_still_configured(monkeypatch):
@@ -1431,44 +1151,7 @@ def test_a_stored_exemption_holds_while_it_is_still_configured(monkeypatch):
         "_global_settings",
         lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
     )
-    assert "~/.npmrc" not in effective_policy(launched, launch_profile="builder").deny_read
-
-
-@pytest.mark.parametrize("launch_profile", [None, "other"], ids=["no-profile", "other-profile"])
-def test_a_stored_profile_chooses_no_exemption_for_a_launch_not_bound_to_it(
-    monkeypatch, caplog, launch_profile
-):
-    # The stored name came back from saved data; only the profile the launcher bound counts.
-    launched = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
-    monkeypatch.setattr(
-        child_sandbox,
-        "_global_settings",
-        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
-    )
-    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
-        policy = effective_policy(launched, launch_profile=launch_profile)
-    assert "~/.npmrc" in policy.deny_read
-    assert policy.profile is None
-    assert any("'builder'" in record.getMessage() for record in caplog.records)
-
-
-def test_a_call_without_the_launch_profile_runs_without_the_stored_exemption(monkeypatch, caplog):
-    # The one-argument form callers used before the keyword existed still works, closed.
-    import inspect
-
-    param = inspect.signature(effective_policy).parameters["launch_profile"]
-    assert param.kind is inspect.Parameter.KEYWORD_ONLY
-    launched = _stored([p for p in RESOLVED_DENY_READ if p != "~/.npmrc"], profile="builder")
-    monkeypatch.setattr(
-        child_sandbox,
-        "_global_settings",
-        lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
-    )
-    with caplog.at_level("WARNING", logger=child_sandbox.logger.name):
-        policy = effective_policy(launched)
-    assert "~/.npmrc" in policy.deny_read
-    assert policy.profile is None
-    assert any("'builder'" in record.getMessage() for record in caplog.records)
+    assert "~/.npmrc" not in effective_policy(launched).deny_read
 
 
 def test_a_stored_policy_without_a_profile_gets_no_exemption(monkeypatch):
@@ -1479,7 +1162,7 @@ def test_a_stored_policy_without_a_profile_gets_no_exemption(monkeypatch):
         "_global_settings",
         lambda: _settings(profiles={"builder": {"allow_read": ["~/.npmrc"]}}),
     )
-    assert "~/.npmrc" in effective_policy(policy_from_dict(old), launch_profile=None).deny_read
+    assert "~/.npmrc" in effective_policy(policy_from_dict(old)).deny_read
 
 
 def _resumed_model(policy):
@@ -1511,7 +1194,7 @@ def test_a_resume_under_another_profile_gets_no_stored_exemption(monkeypatch, ca
     resumed = _resumed_policy(model)
     assert resumed.profile is None
     assert resumed.deny_read == stored.deny_read
-    assert "~/.npmrc" in effective_policy(resumed, launch_profile=resumed_as).deny_read
+    assert "~/.npmrc" in effective_policy(resumed).deny_read
     assert any("-a builder" in record.getMessage() for record in caplog.records)
 
 
@@ -1528,10 +1211,7 @@ def test_a_resume_under_the_stored_profile_keeps_its_exemption(monkeypatch, capl
         bind_resumed_profile([model], "builder")
 
     assert _resumed_policy(model) == stored
-    assert (
-        "~/.npmrc"
-        not in effective_policy(_resumed_policy(model), launch_profile="builder").deny_read
-    )
+    assert "~/.npmrc" not in effective_policy(_resumed_policy(model)).deny_read
     assert not caplog.records
 
 
@@ -1543,9 +1223,7 @@ def test_a_resume_leaves_a_model_without_a_stored_policy_as_it_is():
 
 def test_a_stored_policy_keeps_its_own_extra_denials_and_only_allowed_writes(monkeypatch):
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-    policy = effective_policy(
-        _stored(["/opt/keys"], allow_write=["~/.cache/uv", "/tmp/anything"]), launch_profile=None
-    )
+    policy = effective_policy(_stored(["/opt/keys"], allow_write=["~/.cache/uv", "/tmp/anything"]))
     assert policy.deny_read == ("/opt/keys", *RESOLVED_DENY_READ)
     assert policy.allow_write == ("~/.cache/uv",)
 

@@ -33,7 +33,7 @@ class LatticeEmbedRequest(BaseModel):
     )
 
 
-@LatticeConfigs.EMBED._declare
+@LatticeConfigs.EMBED.register
 class LatticeEmbedEndpoint(LatticeRedirectsRefused, Endpoint):
     """Embeddings from a running `lattice serve`; no API key, and no redirect is followed."""
 

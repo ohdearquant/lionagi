@@ -39,23 +39,25 @@
       "os.environ.get:_ENV_PATH"
     ],
     "lionhub/src/lionhub/serve/daemon/app.py": [
+      "os.getenv:\"LIONAGI_STUDIO_AUTH_TOKEN\"",
+      "os.getenv:\"LIONAGI_STUDIO_AUTH_TOKEN\"",
       "os.getenv:\"LIONAGI_STUDIO_HOST\"",
       "os.getenv:\"LIONAGI_STUDIO_HOST\"",
       "os.getenv:\"LIONAGI_STUDIO_HOST\""
-    ],
-    "lionhub/src/lionhub/serve/daemon/credential.py": [
-      "os.environ.get:TOKEN_ENV",
-      "os.environ.get:TOKEN_ENV",
-      "os.environ.get:TOKEN_FD_ENV",
-      "os.environ.get:TOKEN_FILE_ENV",
-      "os.environ.get:TOKEN_FILE_ENV"
     ],
     "lionhub/src/lionhub/serve/daemon/leg_files.py": [
       "os.environ.get:name"
     ],
     "lionhub/src/lionhub/serve/daemon/leg_host.py": [
       "os.environ.get:_HOLD_LOCK_ENV",
-      "os.environ.get:_MAX_LAUNCHES_ENV"
+      "os.environ.get:_MAX_LAUNCHES_ENV",
+      "os.environ.get:_TOKEN_ENV"
+    ],
+    "lionhub/src/lionhub/serve/daemon/services/identity.py": [
+      "os.getenv:\"LIONAGI_STUDIO_AUTH_TOKEN\""
+    ],
+    "lionhub/src/lionhub/serve/daemon/services/pairing.py": [
+      "os.getenv:\"LIONAGI_STUDIO_AUTH_TOKEN\""
     ],
     "lionhub/src/lionhub/serve/daemon/settings.py": [
       "os.environ.get:\"CORS_ORIGINS\"",
@@ -215,9 +217,6 @@
     ],
     "lionhub/src/lionhub/serve/daemon/compatibility.py": [
       "__all__ = (\n    \"ATTACHMENT_PROTOCOL\",\n    \"MANIFEST_NAME\",\n    \"IncompatibleApplicationError\",\n    \"check_attachment_compatibility\",\n)"
-    ],
-    "lionhub/src/lionhub/serve/daemon/credential.py": [
-      "__all__ = (\n    \"TOKEN_ENV\",\n    \"TOKEN_FD_ENV\",\n    \"TOKEN_FILE_ENV\",\n    \"daemon_token\",\n    \"daemon_token_file\",\n    \"load_daemon_token\",\n)"
     ],
     "lionhub/src/lionhub/serve/daemon/daemon_log.py": [
       "__all__ = (\"DAEMON_LOG_FORMAT\", \"SCHEDULER_LOGGER\", \"daemon_log_handler\")"
@@ -680,11 +679,6 @@
     "lionhub/src/lionhub/serve/daemon/compatibility.py": [
       "IncompatibleApplicationError",
       "check_attachment_compatibility"
-    ],
-    "lionhub/src/lionhub/serve/daemon/credential.py": [
-      "daemon_token",
-      "daemon_token_file",
-      "load_daemon_token"
     ],
     "lionhub/src/lionhub/serve/daemon/daemon_log.py": [
       "daemon_log_handler"

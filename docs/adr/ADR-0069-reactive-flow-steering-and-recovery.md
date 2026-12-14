@@ -4,7 +4,6 @@
   Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
   (2026-11-23) is Accepted (2026-11-29); Amendment 5 (2026-12-02) is Accepted (2026-12-02);
   Amendment 6 (2026-12-06) is Accepted (2026-12-06)
-- **Amendment 7 (2026-12-12)** Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
 - **Date**: 2026-07-09
@@ -728,7 +727,7 @@ Planned outcomes are upserted by stable id; spawned outcomes are upserted by nod
 
 `record()` and `record_spawned()` share one total order assigned when the checkpoint writer admits their completion data, before asynchronous preparation can reorder them. That order need not be provider wall-clock finish order. No later admitted transition may overtake an earlier one in persistence. A rejected input that writes no bytes need not consume a journal sequence. Before a sequence would exceed `2**63-1`, publish a new base and start a fresh generation at sequence 1 under the same compaction and acknowledgement rules.
 
-Successful return from either method delivers the **checkpoint acknowledgement** made at the final verification in section 3. At that point, under the publication threat model of section 3, the recorded outcome and context transition, together with all earlier acknowledged transitions, can be reconstructed after immediate process termination using the base and valid journal prefix. A change by a process with the writer's UID that the final verification could not observe is outside that guarantee. Later explicitly recorded updates may supersede the same identity. A transition that reached disk before its acknowledgement was delivered may also be recovered. Acknowledgement loss does not justify discarding a complete record.
+Successful return from either method is a **checkpoint acknowledgement**: its outcome and context transition, together with all earlier acknowledged transitions, can be reconstructed after immediate process termination using the base and valid journal prefix. Later explicitly recorded updates may supersede the same identity. A transition that reached disk before its acknowledgement was delivered may also be recovered; acknowledgement loss does not justify discarding a complete record.
 
 Queuing a checkpoint task, receiving an executor completion signal, or printing execution progress is not a checkpoint acknowledgement. User-visible progress must distinguish execution completion from checkpoint persistence when these differ. Final run persistence status must inspect pending checkpoint results and report any error; it must not discard exceptions returned by task gathering or imply that failed persistence succeeded.
 
@@ -762,11 +761,7 @@ Apply the same ownership rule to the base, each temporary file, each new journal
 
 The publication threat model is other UIDs and stale or concurrent writers of this program. A process holding the writer's UID can alter the published files directly, so preventing its substitution is outside this requirement; detecting it is not. A private staging directory created by the run inside the destination directory (same filesystem, mode 0700), with the temporary created exclusively and without following links relative to its handle, renamed relative to the staging directory handle into the verified destination directory handle, satisfies the prevention requirement. The staging directory is created exclusively: an existing entry at its name is refused, and its identity is taken from that creation, never from a later lookup of the name. After the rename the published object's identity is compared with the creation handle's; a mismatch is an uncertain publication error, is never acknowledged, and no later payload is written to the substitute. The writer neither removes nor restores the occupant, and the error names the published name as uncertain. The writer's tests for this requirement: the staging directory is mode 0700 and owned by the run; a pre-existing entry at the staging name is refused; a same-UID swap of the temporary between fsync and rename is detected by the identity comparison and the transition is not acknowledged; a pre-existing link at the temporary name is refused.
 
-A retained handle alone cannot establish that a reader can find the checkpoint. After all required writes, flushes, closes, replacements and synchronization for an append or base publication, including compaction and journal reset, perform the final verification under the publication threat model above. Keep exclusive writer ownership and protect the published names from changes by other UIDs and stale or concurrent writers throughout verification. With those conditions in force, check the published directory against its retained identity and the published base and journal against the creation identities of the resulting generation, then repeat the complete check. Both passes must find every binding intact and unchanged. The end of the second successful pass is the acknowledgement point. An earlier check cannot substitute for either pass.
-
-Refuse any observed substitution, including a change by a process with the writer's UID. The checks cannot prevent such a process from changing a name and restoring it between observations or from changing a name after its last observation during the final pass. The contract accepts that window because a process with the same UID can already alter the files directly. A same-UID write to a file's contents that leaves every checked identity unchanged is likewise not observable by these checks and is outside the guarantee. External destruction after acknowledgement, including during delivery to the caller, remains outside the recovery guarantee.
-
-Loss of a required name fails persistence by default. Recovery is optional. A platform without a qualifying operation fails persistence on a missing name. The only permitted recovery of an absent file name publishes the very same file from its retained creation handle into a vacant name in the verified directory, atomically refusing any occupant. Keep the original identity, repeat all required synchronization and start both verification passes again. A copy, a fresh file or a lookup of the published name cannot supply that identity. Never adopt, write to, remove or replace a substitute. A changed directory or file identity, a failed recovery or an inability to verify leaves the transition unacknowledged. Report the affected name and any uncertainty about publication, then stop writing until reconciliation under section 2.
+Retaining a handle prevents redirection of its writes, but does not by itself preserve a pathname for recovery after unlink or replacement. Before acknowledgement, the owned checkpoint must remain reachable through its published names, or an identity-safe recovery protocol must have restored that reachability. Otherwise fail persistence without sending payload to the substitute. Arbitrary external destruction after acknowledgement cannot be repaired by a handle pin; recovery from such destruction remains outside the guarantee.
 
 For a base publication:
 
@@ -851,11 +846,11 @@ All readers, including MCP run detail and Studio preflight, must be updated befo
 The implementation is complete only when these observable contracts hold:
 
 1. **Bytes and fidelity.** For 200 operations, each adding an 8,192-byte ASCII response and an 8,192-byte ASCII nested context item, cumulative encoded checkpoint bytes are below 10,000,000 and the entire recovered normalized state matches the expected state. This workload bound does not apply to arbitrary values whose JSON encoding is larger. Run once without a compaction before operation 200 and once with the default limits, counting initialization, all journal bytes, every temporary snapshot and every compaction. Count actual successful bytes across all filesystem write methods, including partial writes and retries, and require a positive control showing the counter observes real writes. Do not substitute final file size or a counter that excludes retries for cumulative writes. Pin identical plan/configuration/payload fixtures for comparison; name both the version-2 full rewrite and an ideal structural delta as baselines.
-2. **Event-loop latency.** With 100 concurrent completions, each carrying a 65,536-byte response and adding 65,536 context bytes, callback lag p99 during active checkpoint work is below 25 ms. Include the actual completion hooks, context capture, normalization, acknowledgements and drain. Record sampling cadence, sample count, repetitions, filesystem/platform and workload shape; a single callback that runs while I/O is paused is not this measurement. Run the measured workload with both identity checks enabled on every acknowledgement, including each append. Include their work in the same callback lag measurement through the final drain and verify that both checks ran for every acknowledgement.
+2. **Event-loop latency.** With 100 concurrent completions, each carrying a 65,536-byte response and adding 65,536 context bytes, callback lag p99 during active checkpoint work is below 25 ms. Include the actual completion hooks, context capture, normalization, acknowledgements and drain. Record sampling cadence, sample count, repetitions, filesystem/platform and workload shape; a single callback that runs while I/O is paused is not this measurement.
 3. **Termination and error recovery.** Inject process termination immediately before and after each append write/short write, LF completion, flush, fsync, close, in-memory advance, temporary-base write/flush/fsync/close, base replacement, directory sync, journal replacement, cleanup and acknowledgement boundary. Repeat for initialization, append and compaction. Load in a new process and recover every previously acknowledged transition. Separately inject recoverable I/O errors at those seams and attempt a subsequent write: it must either be recoverable or be refused until reconciliation.
 4. **Order and exactness.** Mix concurrent planned/spawned outcomes, repeated stable identities, cancellation, compaction and concurrent loading. Verify admission order, no missing distinct outcomes, no duplicate logical entries and exact context at every acknowledged prefix. Exercise nested mutation during persistence, scalar type changes, key deletion, null/empty context, normalized non-JSON values, numeric-key collisions and non-finite values on both reads and writes.
 5. **Recovery and migration surfaces.** Exercise torn JSON before LF, exact LF completion, malformed complete records, duplicate JSON object names in v3 bases and complete journal lines at the outer, operation and nested-value levels, including names equal after JSON unescaping, sequence gaps/duplicates, stale generations, interrupted reset, oversized records, missing journals and unknown versions. Check valid distinct-name controls and legacy input compatibility. Across readers, verify typed refusal and the same valid-prefix report for a duplicate-key journal line; a rejected base has no valid journal prefix. Verify CLI and Studio diagnostics/refusals. Round-trip v2 through v3 and a second resume, preserving failed/planned/spawned outcomes and every supported reconstruction field.
-6. **Identity substitution.** Pause immediately after file creation returns and before the writer adopts its identity; substitute a different regular file and, where supported, a symlink. Repeat between publication and first append, between later appends, after compaction/reset, and at temporary-source publication, directory resolution and cleanup. Assert that substituted targets receive zero response/context bytes, unrelated sentinels are neither truncated nor unlinked, publication installs the synchronized created object, and every successful acknowledgement remains recoverable through the published checkpoint. Assert typed failure when identity or reachability cannot be maintained; a mismatch must not reset the pin to the substituted file. For both an append and a compacting publication, unlink a required name after file fsync and before final verification and require failure with recovery disabled. Repeat with a replacement and require failure even with recovery enabled. Leave a changed binding in place between the two passes, including a same-UID replacement of a name already checked on the first pass, and require refusal. Try to adopt the replacement and check that the transition is unacknowledged and the occupant untouched. Where recovery is supported, test successful publication of the original file into a vacant name, an intervening occupant, failure of the repeated synchronization and failure of the final verification. Only the first case may succeed. Delay delivery after a successful verification and distinguish subsequent external destruction from loss before acknowledgement.
+6. **Identity substitution.** Pause immediately after file creation returns and before the writer adopts its identity; substitute a different regular file and, where supported, a symlink. Repeat between publication and first append, between later appends, after compaction/reset, and at temporary-source publication, directory resolution and cleanup. Assert that substituted targets receive zero response/context bytes, unrelated sentinels are neither truncated nor unlinked, publication installs the synchronized created object, and every successful acknowledgement remains recoverable through the published checkpoint. Assert typed failure when identity or reachability cannot be maintained; a mismatch must not reset the pin to the substituted file.
 7. **Detection scaling and durability equivalence.** With increasing total context and fixed changed data, record detection CPU, allocations, acknowledgement latency and queue growth, using both unchanged values and nested mutations. Confirm unchanged baseline values are not repeatedly deep-copied or reserialized. Keep the full p99 workload with real I/O as a separate acceptance requirement. For equivalent v2/v3 state fixtures, terminate the writer after acknowledgement and before/after the next write and every compaction boundary; the v3 loader must preserve every acknowledged logical state recoverable under the stated v2 process-termination assumptions. Neither fixture establishes power-loss durability.
 8. **Nested delta and baseline sharing.** Hold the new item and outcome fixed while increasing an enclosing list or object from 1,000 to 10,000 to 100,000 entries. A one-item append or absent-member insertion must meet the encoded-line inequality above and must not include unchanged container contents. Record copied nodes/chunks and verify unchanged subtree identity is retained in the next frozen baseline. Mutating the live nested value after capture must not change an earlier frozen version. Exercise root replacement, empty and null values, object keys containing `/` and `~`, empty keys, array insertion/removal, canonical index validation, missing and existing targets, sequential operations on one record and a malformed late operation that leaves both outcome and context unapplied. Test non-ASCII and control-character escaping separately without applying the ASCII workload's 10 MB ceiling. Compare recovered state with the expected normalized state. Report full discovery and capture work separately from journal bytes and structural sharing.
 
@@ -897,11 +892,8 @@ version or implement the journal.
 1. **Admission, drain and required phases.** An explicit flow or playbook deadline closes
    admission to every new assignment, including planner retries, reactive/team/escalation
    followups and requested synthesis. Assignments already invoked finish; then checkpoint
-   persistence settles and the run exits. The deadline sets no time bound on an invoked call:
-   a call that never returns keeps the run open until it is ended by external cancellation,
-   which stays a separate outcome from the deadline. Capacity waiters recheck admission
-   after acquiring capacity. No later phase may reopen expired admission or rerun
-   still-pending worker nodes.
+   persistence settles and the run exits. Capacity waiters recheck admission after acquiring
+   capacity. No later phase may reopen expired admission or rerun still-pending worker nodes.
    Requested synthesis counts as required work: if withheld, the run is interrupted even when
    every worker finished. Resume recomputes withheld synthesis from checkpointed worker results;
    it does not record a false completed synthesis result. With no required work withheld, a
@@ -1745,80 +1737,6 @@ partly run.
       sending again the events not recorded as delivered. Row L19 delivery. It lands before
       step 4.
 4. Bounded repair (H5) and refusal group 8. Row L12.
-
-## Amendment 7 (2026-12-12) — Write an agent's dependencies as an assignment
-
-**Status** Proposed. ADR-0114 Amendment 2 assigns one-off edges to the
-written graph. Extend Amendment 4 G1 and Amendment 6 H1 for ordinary
-agent nodes in a JSON graph, with or without `"version": 2`. The shared
-loader for `li o flow --graph` and `flow.submit(graph=...)` translates
-`assign` to `needs`. Execution continues to use only `needs`.
-
-### J1. Name a result once
-
-An agent node takes exactly one of `needs` and `assign`, by key presence.
-Other fields, including the profile and the settings allowed by the file
-version, keep their existing rules. No other node kind takes `assign`.
-
-```json
-{
-  "nodes": [
-    {"id": "look", "agent": "reader", "prompt": "Find the cause.", "assign": "-> findings"},
-    {"id": "fix", "agent": "writer", "prompt": "Prepare a fix.", "assign": "findings -> code"},
-    {"id": "check", "agent": "reader", "prompt": "Review both.", "assign": "code, findings -> verdict"}
-  ]
-}
-```
-
-Provided the profiles resolve, the example has the same plan as replacing
-the three `assign` fields with `"needs": []`, `"needs": ["look"]` and
-`"needs": ["fix", "look"]` respectively. The last step receives the same
-predecessor results under the same keys as the explicit graph. `verdict`
-can be unused. A version 2 top-level `output` still names a node ID.
-
-An assignment is one string containing exactly one ASCII `->`. The right
-side is one name. The left side is empty for a root, otherwise one or more
-names separated by commas. Allow ASCII spaces and tabs around names and
-the arrow. Each name matches `[A-Za-z_][A-Za-z0-9_]*` in full. Match case
-exactly. No empty component, repeated input or second output.
-
-### J2. Resolve inside the file
-
-First collect the output names and their producing node IDs across the
-file. Each output has one producer. Then resolve each input to a producer
-in the same file, including a later declaration. Remove `assign` from
-the validation copy and set `needs` to those IDs in input order. Explicit
-`needs` still takes IDs, including IDs of producers. The two namespaces
-are independent. An input never falls back to a node ID, a parent file,
-a scope input, a model response field or a name left by another run.
-
-A name stands for the whole predecessor result under G2 or H2. There is
-no substitution in prompts, evaluation, additional context key or change
-to result identity. Amendment 5 still permits an open path at a join in
-an unversioned file. H2 still requires every named node to complete in
-version 2. Use the existing validation, expansion, planner-free execution,
-checkpoint and resume paths. Preserve the original accepted bytes and
-their digest under G1 or H9. Loading the saved copy repeats the same
-translation. Equal plans need not have the same source digest.
-
-### J3. Refusals and checks
-
-Keep the existing file and graph limits and duplicate JSON key refusal.
-Identify the offending node or its position and the failed rule. Reject
-a malformed assignment, both `needs` and `assign` on one node even if
-one is null, a second producer or an unbound input. Reject a self
-dependency, missing node or cycle across any mix of edge spellings under
-the ordinary graph checks. Keep G3's timing, including no job or directory for a refused
-submission. `play.submit` and saved workflow definitions are unchanged.
-
-Pin CLI and MCP agreement for both file versions. Compare the example,
-a forward reference and a mixed graph with their explicit equivalents,
-including dry-run order, dependency indices, worker instructions and
-results. Make the planner fail if called. Fail one arm of a join and
-check each version's rule. Check copy digests, replay after editing the
-original, isolated files with reused names, all refusals above, a command
-and a flow node carrying `assign`, and existing valid and invalid files
-without it.
 
 ## Consequences
 

@@ -146,16 +146,8 @@ max_ops = intended initial plan + intended reactive spawns
 For example, budget six operations for an expected four-node plan plus two
 possible follow-ups. With no explicit ceiling (`max_ops: 0`), initial planning
 is uncapped by this setting but the executor still limits reactive spawns to 20.
-On resume, `max_ops` limits the planned and spawned operations in the run's
-graph. Each spawn in the incoming checkpoint takes one slot for this run.
-When a parent runs again, the next checkpoint drops the children it replaced.
-Those children stop counting on the next resume. New children still count.
-
-For example, with `max_ops: 6`, one planned operation and three recorded
-spawns leave two slots for the retry. If the parent replaces one child with
-one new child, the next resume still has three recorded spawns and two slots.
-See `lionhub/src/lionhub/serve/cli/orchestrate/flow.py`
-(`_remaining_spawn_capacity` and `_execute_dag`).
+Restored spawns consume the same budget on resume. Source:
+`lionhub/src/lionhub/serve/cli/orchestrate/flow.py` (`_execute_dag`).
 
 Quote the disabled value in YAML:
 
@@ -207,7 +199,7 @@ because a different code path reads them. CLI flags override file defaults.
 | `effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `ultra` | Default reasoning effort |
 | `prompt` | string | Prompt template; `{input}` is replaced by positional input |
 | `workers` | integer 1–32 | Maximum concurrently running planned operations when the CLI concurrency flag is unset |
-| `max_ops` | integer 0–50 | Limit on planned and spawned operations in the run's graph. `0` keeps only the default reactive-spawn limit |
+| `max_ops` | integer 0–50 | Preferred total-operation ceiling; `0` leaves initial planning uncapped but retains the default reactive-spawn limit |
 | `max_agents` | integer 0–50 | Deprecated alias for `max_ops` |
 | `with_synthesis` | boolean or model string | Enable final synthesis, optionally with that model |
 | `bare` | boolean | Ignore worker profiles and use the CLI model |

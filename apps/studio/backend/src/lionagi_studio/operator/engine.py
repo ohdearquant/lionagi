@@ -891,7 +891,7 @@ def build_operator_branch(
             "mcp_servers": {
                 "studio_permission": {
                     "command": sys.executable,
-                    "args": ["-P", "-m", "lionagi_studio.operator.permission_mcp"],
+                    "args": ["-m", "lionagi_studio.operator.permission_mcp"],
                     "env": {
                         "LIONAGI_OPERATOR_DB_PATH": db_path,
                         "LIONAGI_OPERATOR_CONVERSATION_ID": turn.conversation_id,
@@ -900,7 +900,7 @@ def build_operator_branch(
                 },
                 "studio_operator": {
                     "command": sys.executable,
-                    "args": ["-P", "-m", "lionagi_studio.operator.application_mcp"],
+                    "args": ["-m", "lionagi_studio.operator.application_mcp"],
                     "env": {
                         "LIONAGI_OPERATOR_DB_PATH": db_path,
                         "LIONAGI_OPERATOR_CONVERSATION_ID": turn.conversation_id,

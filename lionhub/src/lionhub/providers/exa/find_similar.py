@@ -75,7 +75,7 @@ class ExaFindSimilarRequest(BaseModel):
 __all__ = ("ExaFindSimilarRequest", "ExaFindSimilarEndpoint")
 
 
-@ExaConfigs.FIND_SIMILAR._declare
+@ExaConfigs.FIND_SIMILAR.register
 class ExaFindSimilarEndpoint(Endpoint):
     """Exa findSimilar endpoint — discover pages semantically similar to a URL."""
 

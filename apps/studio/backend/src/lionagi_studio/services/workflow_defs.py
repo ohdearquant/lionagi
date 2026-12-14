@@ -4,14 +4,12 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import time
 from functools import partial as _partial
 from typing import Any
 
-from fastapi import HTTPException, Query, Request
-from fastapi.routing import APIRoute
+from fastapi import HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
@@ -230,56 +228,6 @@ async def delete_workflow_def(def_id: str) -> bool:
         return await db.delete_workflow_def(def_id)
 
 
-def _workflow_value(value: Any, path: tuple[str | int, ...]) -> Any:
-    """Decode object pairs without losing the location of a repeated name."""
-    if isinstance(value, tuple):
-        seen = set()
-        for name, _ in value:
-            if name in seen:
-                # An unpaired surrogate in a key must not break the error response.
-                loc = [
-                    key.encode("utf-8", "backslashreplace").decode()
-                    if isinstance(key, str)
-                    else key
-                    for key in (*path, name)
-                ]
-                raise HTTPException(
-                    status_code=422,
-                    detail=[{"loc": loc, "msg": "Duplicate JSON name", "type": "value_error"}],
-                )
-            seen.add(name)
-        return {name: _workflow_value(item, (*path, name)) for name, item in value}
-    if isinstance(value, list):
-        for index, item in enumerate(value):
-            value[index] = _workflow_value(item, (*path, index))
-    return value
-
-
-class _WorkflowRequest(Request):
-    async def json(self) -> Any:
-        # Arrays remain lists. Keep object members in order until each key is checked.
-        if not hasattr(self, "_json"):
-            pairs = json.loads(await self.body(), object_pairs_hook=tuple)
-            self._json = _workflow_value(pairs, ("body",))
-        return self._json
-
-
-class _WorkflowRoute(APIRoute):
-    def get_route_handler(self):
-        handle = super().get_route_handler()
-
-        async def read_body(request: Request):
-            return await handle(_WorkflowRequest(request.scope, request.receive))
-
-        return read_body
-
-
-def _workflow_body(handler):
-    # FastAPI decodes JSON before it evaluates dependencies or validates the model.
-    handler._studio_route_class = _WorkflowRoute
-    return handler
-
-
 class _WorkflowWriteRequest(BaseModel):
     @model_validator(mode="before")
     @classmethod
@@ -316,7 +264,6 @@ async def list_workflow_defs_route(
 
 
 @_post("/workflow-defs/", status_code=201, name="create_workflow_def")
-@_workflow_body
 async def create_workflow_def_route(body: CreateWorkflowDefRequest) -> dict[str, Any]:
     try:
         return await create_workflow_def(body.model_dump(exclude_none=True))
@@ -361,7 +308,6 @@ async def get_workflow_def_route(
 @studio_route(
     "/workflow-defs/{def_id}", method="PUT", area="workflow-defs", name="update_workflow_def"
 )
-@_workflow_body
 async def update_workflow_def_route(def_id: str, body: UpdateWorkflowDefRequest) -> dict[str, Any]:
     """Save a definition and return its head revision.
 
@@ -404,14 +350,12 @@ class RunWorkflowDefRequest(BaseModel):
     area="workflow-defs",
     name="check_workflow_run",
 )
-@_workflow_body
 async def check_workflow_run_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
     """Compile the supplied run arguments against the saved definition without starting a session."""
     return await _workflow_request(def_id, body, check_only=True)
 
 
 @_post("/workflow-defs/{def_id}/run", status_code=202, name="run_workflow_def")
-@_workflow_body
 async def run_workflow_def_route(def_id: str, body: RunWorkflowDefRequest) -> dict[str, Any]:
     """Compile *def_id* and execute it via Session.flow; returns {run_id, status}.
 

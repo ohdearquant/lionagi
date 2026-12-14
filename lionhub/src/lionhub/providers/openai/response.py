@@ -54,7 +54,7 @@ class OpenAIResponsesRequest(BaseModel):
 __all__ = ("OpenAIResponsesRequest", "OpenaiResponseEndpoint")
 
 
-@OpenAIConfigs.RESPONSE._declare
+@OpenAIConfigs.RESPONSE.register
 class OpenaiResponseEndpoint(Endpoint):
     def __init__(self, config=None, **kwargs):
         if config is None:

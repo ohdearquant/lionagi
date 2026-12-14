@@ -44,7 +44,6 @@ __all__ = (
     "ChildSandboxPolicy",
     "admit_claude_read_roots",
     "agy_keychain_allowed",
-    "bind_launch_profile",
     "bind_resumed_profile",
     "check_claude_cli_floor",
     "check_sandbox_backend",
@@ -92,10 +91,8 @@ CHILD_SANDBOX_SETTINGS_FIX = (
     "launch, so correct the value or file named above."
 )
 
-#: Generic credential locations and local stores a child may not read. Entries are ``~/`` or
-#: absolute paths; a file entry names one file and a directory entry names the whole directory.
-#: How a ``light`` worker is confined, this list included, is described under "Agent caps and
-#: workload" in docs/cli-reference.md.
+#: Generic credential locations and local stores a child may not read. Entries are ``~/`` or absolute paths;
+#: a file entry names one file and a directory entry names the whole directory.
 DEFAULT_DENY_READ: tuple[str, ...] = (
     "~/.ssh",
     "~/.gnupg",
@@ -139,9 +136,7 @@ DEFAULT_DENY_READ: tuple[str, ...] = (
     "~/.bash_history",
     "~/.python_history",
     # khive's default home: its stores, server socket and configuration. A child reaches khive
-    # through the server it is handed, which runs outside the sandbox. The path is fixed: lionagi
-    # does not look up a khive home moved elsewhere, so such a home is added with the
-    # ``child_sandbox`` key's ``deny_read`` list.
+    # through the server it is handed, which runs outside the sandbox.
     "~/.khive",
 )
 
@@ -370,8 +365,8 @@ class ChildSandboxPolicy:
 
     ``deny_edit`` adds to the rules every policy renders: ``DEFAULT_DENY_EDIT`` and the
     ``deny_read`` entries are denied to the file tools whatever it holds. ``profile`` is the
-    agent profile the policy was resolved for, so a later launch from a stored policy for that
-    same profile can resolve it again for it (``effective_policy``).
+    agent profile the policy was resolved for, so a later launch from a stored policy can
+    resolve it again for that profile (``effective_policy``).
     """
 
     enabled: bool
@@ -477,32 +472,19 @@ def _directory_links_on(directory: str) -> list[str]:
     return list(found)
 
 
-def _link_chain(
-    path: str, known: dict[str, list[str]] | None = None
-) -> tuple[list[str], list[str]]:
+def _link_chain(path: str) -> tuple[list[str], list[str]]:
     """The hops ``_link_hops`` names for ``path``, and the directory links on the way to each.
 
     The directory links are those met in the directory part of ``path`` and of each hop as the
     link that leads to it spells it, so a link a hop is reached through is found even though the
     hop itself is named in its real directory.
-
-    ``known`` keeps the directory links found for each directory, by the directory as written,
-    so a caller that follows many paths reads each directory's way only once.
     """
-
-    def links_on(directory: str) -> list[str]:
-        if known is None:
-            return _directory_links_on(directory)
-        if directory not in known:
-            known[directory] = _directory_links_on(directory)
-        return list(known[directory])
-
     hops: list[str] = []
     expanded = os.path.expanduser(path)
     while len(expanded) > 1 and expanded.endswith(("/", "/.")):
         expanded = expanded[:-1] if expanded.endswith("/") else expanded[:-2]
     parent, name = os.path.split(expanded)
-    directories = links_on(parent or os.curdir)
+    directories = _directory_links_on(parent or os.curdir)
     if name in ("", ".", ".."):
         current = os.path.realpath(expanded)
     else:
@@ -518,7 +500,7 @@ def _link_chain(
             break
         parent = os.path.realpath(os.path.dirname(current))
         nxt = os.path.join(parent, target)
-        directories += links_on(os.path.dirname(nxt))
+        directories += _directory_links_on(os.path.dirname(nxt))
         name = os.path.basename(nxt)
         if name in ("", ".", ".."):
             nxt = os.path.realpath(nxt)
@@ -551,54 +533,35 @@ def _link_hops(path: str) -> list[str]:
     return _link_chain(path)[0]
 
 
-def _written_form(path: str) -> str:
-    """``path`` as written, with repeated slashes and a trailing slash removed."""
-    return re.sub(r"/{2,}", "/", path).rstrip("/")
-
-
 def _written_and_resolved(path: str) -> list[str]:
     """``path`` as written, then every link it passes through and the path it resolves to."""
-    return list(dict.fromkeys([_written_form(path), *_link_hops(path)]))
+    written = re.sub(r"/{2,}", "/", path).rstrip("/")
+    return list(dict.fromkeys([written, *_link_hops(path)]))
 
 
 def _links_under(root: str) -> list[str]:
-    """Each link in the tree at ``root``, linked directories followed.
-
-    The tree is read top down, each directory's subdirectories before its files, in the order
-    ``os.walk`` reads it, and a directory already read under another name is not read again. A
-    directory that cannot be listed is passed over, as ``os.walk`` passes it over. Whether an
-    entry is a link is read from its directory's listing, so a file costs no call of its own.
-    """
+    """Each link in the tree at ``root``, linked directories followed."""
     links: list[str] = []
     seen: set[str] = set()
-    pending = [root]
-    while pending:
-        dirpath = pending.pop()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
         real = os.path.realpath(dirpath)
         if real in seen:
-            continue
-        try:
-            with os.scandir(dirpath) as listing:
-                entries = list(listing)
-        except OSError:
+            dirnames[:] = []
             continue
         seen.add(real)
-        dirs: list[os.DirEntry[str]] = []
-        files: list[os.DirEntry[str]] = []
-        for entry in entries:
-            try:
-                is_dir = entry.is_dir()
-            except OSError:
-                is_dir = False
-            (dirs if is_dir else files).append(entry)
-        for entry in (*dirs, *files):
-            try:
-                if entry.is_symlink():
-                    links.append(entry.path)
-            except OSError:
-                pass
-        pending.extend(entry.path for entry in reversed(dirs))
+        for name in (*dirnames, *filenames):
+            entry = os.path.join(dirpath, name)
+            if os.path.islink(entry):
+                links.append(entry)
     return links
+
+
+def _link_targets_under(root: str) -> list[str]:
+    """Every hop and target of each link in the tree at ``root``, linked directories followed."""
+    targets: list[str] = []
+    for entry in _links_under(root):
+        targets += _link_hops(entry)
+    return targets
 
 
 def lionagi_home_config_paths() -> tuple[str, ...]:
@@ -619,48 +582,42 @@ def lionagi_home_config_paths() -> tuple[str, ...]:
         LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path, so the entries would be
             named relative to the working directory.
     """
-    return _lionagi_home_config()[0]
+    from lionagi._paths import checked_lionagi_home
+    from lionagi.settings import user_settings_path
+
+    home = str(checked_lionagi_home("the configuration later runs load"))
+    paths: list[str] = []
+    for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
+        written = f"{home}/{name}"
+        paths += _written_and_resolved(written)
+        if name in _HOME_CONFIG_DIRS and os.path.isdir(written):
+            paths += _link_targets_under(written)
+    # The settings file is read from LIONAGI_HOME as the environment names it when the file
+    # is read, and a child inherits that environment, which can differ from the home fixed
+    # when lionagi was imported. The file that would be read now is named as well.
+    paths += _written_and_resolved(str(user_settings_path(check=False)))
+    return tuple(dict.fromkeys(paths))
 
 
-def _lionagi_home_config() -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The configuration ``lionagi_home_config_paths`` names, and each directory link on the way
-    to it.
+def _lionagi_home_config_directory_links() -> tuple[str, ...]:
+    """Each directory link on the way to the configuration ``lionagi_home_config_paths`` names.
 
-    Replacing such a directory link redirects what a later run loads as surely as replacing the
-    file it leads to. Each is named in the real directory that holds it. Both come from one
-    reading of the lionagi home: the hook, playbook and skill directories are walked once, and
-    the way to a directory is read once for all the links it holds.
-
-    Raises:
-        LionagiHomeRelativeError: ``LIONAGI_HOME`` is a relative path.
+    Replacing such a link redirects what a later run loads as surely as replacing the file it
+    leads to. Each is named in the real directory that holds it.
     """
     from lionagi._paths import checked_lionagi_home
     from lionagi.settings import user_settings_path
 
     home = str(checked_lionagi_home("the configuration later runs load"))
-    known: dict[str, list[str]] = {}
-    paths: list[str] = []
     links: list[str] = []
-
-    def follow(path: str) -> list[str]:
-        hops, directories = _link_chain(path, known)
-        links.extend(directories)
-        return hops
-
-    def written_and_resolved(path: str) -> None:
-        paths.extend([_written_form(path), *follow(path)])
-
     for name in (*_HOME_CONFIG_FILES, *_HOME_CONFIG_DIRS):
         written = f"{home}/{name}"
-        written_and_resolved(written)
+        links += _link_chain(written)[1]
         if name in _HOME_CONFIG_DIRS and os.path.isdir(written):
             for entry in _links_under(written):
-                paths.extend(follow(entry))
-    # The settings file is read from LIONAGI_HOME as the environment names it when the file
-    # is read, and a child inherits that environment, which can differ from the home fixed
-    # when lionagi was imported. The file that would be read now is named as well.
-    written_and_resolved(str(user_settings_path(check=False)))
-    return tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(links))
+                links += _link_chain(entry)[1]
+    links += _link_chain(str(user_settings_path(check=False)))[1]
+    return tuple(dict.fromkeys(links))
 
 
 def _within(path: str, root: str) -> bool:
@@ -673,10 +630,9 @@ def _within(path: str, root: str) -> bool:
 
 
 def _directory_links_to_deny(
-    links: tuple[str, ...], workspace: str | Path | None, allow_write: tuple[str, ...]
+    workspace: str | Path | None, allow_write: tuple[str, ...]
 ) -> list[str]:
-    """Of ``links``, the directory links on the way to the lionagi home configuration
-    (``_lionagi_home_config``), those a child could replace.
+    """The directory links on the way to the lionagi home configuration a child could replace.
 
     A link is listed only when the child may write the directory holding it: the working
     directory ``workspace`` or an ``allow_write`` root. Elsewhere the file-tool scope hook and
@@ -693,7 +649,7 @@ def _directory_links_to_deny(
         roots.insert(0, os.path.realpath(os.path.expanduser(str(workspace))))
     home = os.path.realpath(os.path.expanduser("~"))
     listed: list[str] = []
-    for link in links:
+    for link in _lionagi_home_config_directory_links():
         parent = os.path.realpath(os.path.dirname(link))
         if not any(_within(parent, root) for root in roots):
             continue
@@ -769,33 +725,12 @@ def _daemon_socket_directory() -> tuple[str, ...]:
         return (str(directory),)
 
 
-def _daemon_token_file() -> tuple[str, ...]:
-    """The file ``LIONAGI_STUDIO_AUTH_TOKEN_FILE`` names, from which the Studio daemon reads its
-    bearer (``lionhub.serve.daemon.credential``), when the variable is set.
-
-    Named as written and by every link it passes through to the path it resolves to."""
-    from lionhub.serve.daemon.credential import daemon_token_file
-
-    path = daemon_token_file()
-    if path is None:
-        return ()
-    home = Path.home()
-    named: list[str] = []
-    for written in _written_and_resolved(path):
-        try:
-            # Written the way a user writes it in ``allow_read`` when it sits under the home.
-            named.append(f"~/{Path(written).relative_to(home).as_posix()}")
-        except ValueError:
-            named.append(written)
-    return tuple(dict.fromkeys(named))
-
-
 def credential_deny_read() -> tuple[str, ...]:
     """Every credential location and local store a child of any engine may not read.
 
     ``DEFAULT_DENY_READ``, lionagi's own ``.env`` under ``LIONAGI_HOME``, every sign-in the
-    subscription accounts directory keeps or names, the directory of the Studio daemon's
-    reconnect socket, and the file the Studio daemon reads its bearer from when one is named. The Claude Code policy starts from it, and the Seatbelt policies lionagi
+    subscription accounts directory keeps or names, and the directory of the Studio daemon's
+    reconnect socket. The Claude Code policy starts from it, and the Seatbelt policies lionagi
     builds itself (the API write set, the gemini-cli process) take it whole through
     ``configured_deny_read``, so no list can drop an entry the others deny.
 
@@ -812,7 +747,6 @@ def credential_deny_read() -> tuple[str, ...]:
                 *_lionagi_home_credentials(),
                 *_subscription_account_credentials(),
                 *_daemon_socket_directory(),
-                *_daemon_token_file(),
             )
         )
     )
@@ -842,54 +776,6 @@ def _lies_under(path: str, entry: str) -> bool:
     inner = os.path.normpath(os.path.expanduser(path))
     outer = os.path.normpath(os.path.expanduser(entry))
     return inner != outer and inner.startswith(outer.rstrip(os.sep) + os.sep)
-
-
-def _denied_spellings(entry: str) -> list[str]:
-    """``entry`` as written, then every link it passes through and the path it resolves to,
-    each written with ``~`` under the home directory, as the sign-ins of the subscription
-    accounts are named."""
-    return list(dict.fromkeys(_home_relative(path) for path in _written_and_resolved(entry)))
-
-
-def _same_location(first: str, second: str) -> bool:
-    """Whether two entries name one location: the same spelling, the same resolved path, or,
-    when both exist, the same file, as two spellings that differ in case do on a
-    case-insensitive volume."""
-    if first == second:
-        return True
-    left, right = (os.path.realpath(os.path.expanduser(path)) for path in (first, second))
-    if left == right:
-        return True
-    try:
-        return os.path.samefile(left, right)
-    except OSError:
-        return False
-
-
-def _resolves_under(path: str, entry: str) -> bool:
-    """Whether ``path`` lies inside the directory ``entry`` names, compared where both resolve.
-
-    Besides the resolved spellings, each existing directory above ``path`` is compared with
-    ``entry`` as a file, so a spelling in another case on a case-insensitive volume is inside
-    the entry it names.
-    """
-    inner = os.path.realpath(os.path.expanduser(path))
-    outer = os.path.realpath(os.path.expanduser(entry))
-    if inner != outer and inner.startswith(outer.rstrip(os.sep) + os.sep):
-        return True
-    try:
-        target = os.stat(outer)
-    except OSError:
-        return False
-    parent = os.path.dirname(inner)
-    while parent != os.path.dirname(parent):
-        try:
-            if os.path.samestat(os.stat(parent), target):
-                return True
-        except OSError:
-            pass
-        parent = os.path.dirname(parent)
-    return False
 
 
 def _profile_file_is_global(profile: str) -> bool:
@@ -1453,44 +1339,30 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
             profiles.setdefault(name, []).extend(paths)
 
     deny = list(dict.fromkeys(deny))
-    # Each entry is denied as written and at every link it passes through to the path it
-    # resolves to, since the sandbox matches the path a read resolves to.
-    spellings = {entry: _denied_spellings(entry) for entry in deny}
-    # The entries each profile's exemptions name, matched by the location they name, so an
-    # exemption spelled through a link, in another case or as an absolute path finds its entry.
-    lifted: dict[str, list[str]] = {}
     for name, paths in profiles.items():
-        missing = [p for p in paths if not any(_same_location(p, entry) for entry in deny)]
+        missing = [p for p in paths if p not in deny]
         if missing:
             raise _refusal(
                 f"child_sandbox: profile {name!r} allow_read names paths not on the deny list: "
                 f"{missing}"
             )
-        lifted[name] = [entry for entry in deny if any(_same_location(p, entry) for p in paths)]
     for name, paths in profiles.items():
         # An exemption lifts only the entry it names, so one for a path inside another denied
         # entry would leave the path denied while reading as granted.
         for path in paths:
-            covering = [
-                entry
-                for entry in deny
-                if entry not in lifted[name] and _resolves_under(path, entry)
-            ]
+            covering = [entry for entry in deny if entry not in paths and _lies_under(path, entry)]
             if covering:
-                named = ", ".join(repr(entry) for entry in covering)
-                lift = "both" if len(covering) == 1 else "them all"
                 raise _refusal(
                     f"child_sandbox: profile {name!r} allow_read names {path!r}, which lies under "
-                    f"{named}, still denied; an exemption lifts only the entry it names, "
-                    f"so add {named} to the same allow_read to lift {lift}"
+                    f"{covering[0]!r}, still denied; an exemption lifts only the entry it names, "
+                    f"so add {covering[0]!r} to the same allow_read to lift both"
                 )
     exempt: set[str] = set()
     if profile and profiles.get(profile):
         # The exemption is the user's, written for the profile in their global agents
         # directory; a project file of the same name, searched first, does not inherit it.
         if _profile_file_is_global(profile):
-            # Two entries that share a spelling resolve to one location, so both are lifted.
-            exempt = {s for entry in lifted[profile] for s in spellings[entry]}
+            exempt = set(profiles[profile])
         else:
             logger.warning(
                 "child_sandbox: profile %r has an allow_read exemption, but that name does not "
@@ -1502,7 +1374,6 @@ def _resolve_child_sandbox(profile: str | None, settings: dict | None) -> ChildS
     declared = _declared_deny_read(profile)
     if declared and not enabled:
         raise _sandbox_off_refusal(profile)
-    deny = list(dict.fromkeys(s for entry in deny for s in spellings[entry]))
     deny = [*deny, *(p for p in declared if p not in deny)]
     return ChildSandboxPolicy(
         enabled=enabled,
@@ -1689,21 +1560,6 @@ def policy_from_dict(data: dict) -> ChildSandboxPolicy:
     )
 
 
-def bind_launch_profile(models: list[Any], profile: str | None) -> None:
-    """Name ``profile`` as the agent profile each model's launches are for.
-
-    Only this name lets a stored policy's profile choose an ``allow_read`` exemption
-    (``effective_policy``). It is held as runtime state on the endpoint, so it is never
-    serialized: a branch rebuilt from saved data, by ``Branch.from_dict`` or any other route,
-    launches without it, and so without any exemption, until its launcher binds one again.
-    ``iModel.copy`` keeps it. A model whose endpoint does not render the policy is left alone.
-    """
-    for model in models:
-        bind = getattr(getattr(model, "endpoint", None), "bind_sandbox_launch_profile", None)
-        if bind is not None:
-            bind(profile)
-
-
 def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
     """Hold each resumed model's stored policy to the profile the resume is launched for.
 
@@ -1712,13 +1568,11 @@ def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
     ``profile``, the agent profile the resume names, can. A stored policy naming another
     profile, or naming one when the resume names none, keeps its own lists and loses the name,
     so the resume runs without that exemption, and a warning names the flag that keeps it.
-    A model without a stored policy is left as it is. Every model is also bound to ``profile``
-    (``bind_launch_profile``).
+    A model without a stored policy is left as it is.
 
     Raises:
         ConfigurationError: a stored policy is malformed.
     """
-    bind_launch_profile(models, profile)
     for model in models:
         kwargs = model.endpoint.config.kwargs
         data = kwargs.get("child_sandbox")
@@ -1738,9 +1592,7 @@ def bind_resumed_profile(models: list[Any], profile: str | None) -> None:
         kwargs["child_sandbox"] = dataclasses.replace(stored, profile=None).to_dict()
 
 
-def effective_policy(
-    stored: ChildSandboxPolicy, *, launch_profile: str | None = None
-) -> ChildSandboxPolicy:
+def effective_policy(stored: ChildSandboxPolicy) -> ChildSandboxPolicy:
     """The policy a launch from ``stored`` runs under, given the global settings now.
 
     A stored policy comes back from run files on resume and from a caller's endpoint kwargs,
@@ -1749,25 +1601,10 @@ def effective_policy(
     denied (a profile exemption holds only while it is still configured and the profile still
     resolves to the global file), and ``allow_write`` keeps only entries the settings allow.
 
-    The profile it names chooses an exemption only when it is ``launch_profile``, the profile
-    the launcher bound to the endpoint (``bind_launch_profile``), which nothing restores from
-    saved data. Otherwise the policy resolves as a launch under no profile, with a warning.
-    A call that names no launch profile, as calls written before the keyword existed do,
-    is a launch under no profile: a stored profile's exemption is left out, never let in.
-
     Raises:
         ConfigurationError: the global settings do not resolve.
     """
-    profile = stored.profile
-    if profile is not None and profile != launch_profile:
-        logger.warning(
-            "child_sandbox: the stored policy names agent profile %r and this launch is for "
-            "%s, so it runs without that profile's read exemption",
-            profile,
-            "no profile" if launch_profile is None else repr(launch_profile),
-        )
-        profile = None
-    current = resolve_child_sandbox(profile)
+    current = resolve_child_sandbox(stored.profile)
     if not current.enabled:
         return current
     return ChildSandboxPolicy(
@@ -1903,15 +1740,19 @@ def claude_settings_for(
     rules: list[str] = []
     for path in policy.deny_read:
         rules += [f"Read({rule_path(path)})", f"Read({rule_path(path)}/**)"]
-    edit = [*DEFAULT_DENY_EDIT, *policy.deny_edit, *policy.deny_read, *run_state_paths()]
-    home_config, home_config_links = _lionagi_home_config()
-    edit += home_config
+    edit = [
+        *DEFAULT_DENY_EDIT,
+        *policy.deny_edit,
+        *policy.deny_read,
+        *run_state_paths(),
+        *lionagi_home_config_paths(),
+    ]
     for path in dict.fromkeys(edit):
         rules += [f"Edit({rule_path(path)})", f"Edit({rule_path(path)}/**)"]
     # A directory link on the way to that configuration, in a directory the child may write, is
     # denied by its entry alone: that refuses replacing the link and writing under its target,
     # and leaves the rest of the working directory writable.
-    for link in _directory_links_to_deny(home_config_links, workspace, policy.allow_write):
+    for link in _directory_links_to_deny(workspace, policy.allow_write):
         rule = f"Edit({rule_path(link)})"
         if rule not in rules:
             rules.append(rule)

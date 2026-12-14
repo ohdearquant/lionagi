@@ -16,7 +16,7 @@ from ._config import OpenAIConfigs
 __all__ = ("OpenAIChatCompletionsRequest", "OpenaiChatEndpoint")
 
 
-@OpenAIConfigs.CHAT._declare
+@OpenAIConfigs.CHAT.register
 class OpenaiChatEndpoint(Endpoint):
     caches_system_prefix = True
 

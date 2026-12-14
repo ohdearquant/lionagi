@@ -341,20 +341,7 @@ async def test_do_kill_records_the_observed_escalation_outcome(
         assert rc == 1
         assert "permission denied" in output.err
         assert output.out == ""
-        # The row's status stays as it was. SIGTERM reached the process before SIGKILL was
-        # refused, so the cancel request `li kill` recorded before signalling stays beside it.
-        metadata, original_metadata = (
-            json.loads(row["node_metadata"])
-            if isinstance(row["node_metadata"], str)
-            else dict(row["node_metadata"])
-            for row in (current, original)
-        )
-        assert metadata.pop("operator_cancel")["reason_code"] == RunReasons.CANCELLED_MANUAL_KILL
-        assert metadata == original_metadata
-        unchanged = ("node_metadata", "updated_at")
-        assert {key: value for key, value in current.items() if key not in unchanged} == {
-            key: value for key, value in original.items() if key not in unchanged
-        }
+        assert current == original
         assert transitions == history
         return
 

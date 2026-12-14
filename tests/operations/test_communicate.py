@@ -164,45 +164,6 @@ async def test_communicate_updates_metadata_when_res2_is_assistant_response():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("replacement", "expected"),
-    [
-        ("repaired", None),
-        ({"content": [{"type": "tool_use"}]}, {"text_present": False, "tool_call": True}),
-        ({"choices": [{"message": {}}]}, {"text_present": False, "tool_call": False}),
-    ],
-)
-async def test_repair_replaces_blank_reply_evidence_before_persistence(replacement, expected):
-    from unittest.mock import AsyncMock, patch
-
-    from lionagi.protocols.messages import AssistantResponse
-
-    branch = LionAGIMockFactory.create_mocked_branch(response={"content": " "})
-    repair = AssistantResponse.from_response(replacement)
-    writes = []
-
-    async def capture(message):
-        writes.append(message.to_dict(mode="db"))
-
-    branch._persist_message_update = capture
-    with patch(
-        "lionagi.operations.parse.parse.parse",
-        new=AsyncMock(return_value=(SomeModel(data="parsed"), repair)),
-    ):
-        await branch.communicate(instruction="test", response_format=SomeModel)
-    (stored,) = writes
-    meta = stored["node_metadata"]
-    assert meta["original_text"] == " "
-    assert meta["original_model_response"] == {"content": " "}
-    assert meta["model_response"] == replacement
-    assert stored["content"]["assistant_response"] == repair.response
-    if expected is None:
-        assert "reply_evidence" not in meta
-    else:
-        assert meta["reply_evidence"] == expected
-
-
-@pytest.mark.asyncio
 async def test_communicate_with_request_fields_returns_dict():
     """Lines 169-178: request_fields path → fuzzy_validate_mapping → dict."""
     branch = make_mocked_branch_for_communicate()
