@@ -290,8 +290,9 @@ async def test_oversized_proposal_returns_a_tool_error_without_waiting(
     monkeypatch.setenv("LIONAGI_OPERATOR_DB_PATH", str(store.path()))
     monkeypatch.setenv("LIONAGI_OPERATOR_CONVERSATION_ID", cid)
     monkeypatch.setenv("LIONAGI_OPERATOR_REQUEST_ID", rid)
-    # The UTF-8 input alone occupies 64 KiB; the entire proposal must fit.
-    value = "é" * (store_mod.MAX_FRAME_PAYLOAD_BYTES // 2)
+    # The argument map must fit in 64 KiB before the larger proposal reaches the frame limit.
+    overhead = len(b'{"label":""}') if bridge == "application" else 0
+    value = "é" * ((store_mod.MAX_FRAME_PAYLOAD_BYTES - overhead) // 2)
 
     async def unexpected_wait(*_args, **_kwargs):
         pytest.fail("a refused proposal entered the decision wait")
@@ -299,7 +300,7 @@ async def test_oversized_proposal_returns_a_tool_error_without_waiting(
     if bridge == "application":
         monkeypatch.setattr(playbooks, "_PLAYBOOKS_ROOT", tmp_path)
         (tmp_path / "report.playbook.yaml").write_text(
-            "description: Report\nargs: {label: ''}\nsteps: []\n"
+            "prompt: 'Report {label}'\nargs: {label: {type: str}}\n"
         )
         monkeypatch.setattr(application_mcp._common, "wait_for_proposal", unexpected_wait)
         dispatch = application_mcp._dispatch
