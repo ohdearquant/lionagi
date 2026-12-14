@@ -22,6 +22,7 @@ from lionhub.orchestration.flow.checkpoint_version import (
     CHECKPOINT_VERSION,
     GRAPH_V2_CHECKPOINT_VERSION,
     UnsupportedCheckpointVersionError,
+    _check_recovery_fields,
     checkpoint_version_for,
     load_legacy_checkpoint_json,
 )
@@ -191,6 +192,7 @@ class CheckpointWriter:
             checkpoint[ITEMS_KEY] = self.items
             checkpoint[ITEM_EVENTS_KEY] = self.item_events
             checkpoint[MANIFEST_REVISION_KEY] = self.manifest_revision
+        _check_recovery_fields(checkpoint)
         return checkpoint
 
     async def record(
@@ -304,8 +306,8 @@ class CheckpointWriter:
         `emitter_contains_user_settings` is recorded the same way, when that worker
         ran with no settings files read.
         """
-        async with self._lock:
-            entry = {
+        await self._save_spawn(
+            {
                 "node_id": node_id,
                 "status": status,
                 "response": response,
@@ -315,23 +317,66 @@ class CheckpointWriter:
                 "parent_id": parent_id,
                 "spawn_id": spawn_id,
                 "context": context,
-            }
-            if emitter_workload is not None:
-                entry["emitter_workload"] = emitter_workload
-            if emitter_confinement is not None:
-                entry["emitter_confinement"] = emitter_confinement
-            if emitter_contains_user_settings:
-                entry["emitter_contains_user_settings"] = True
-            if profile_mcp_disabled:
-                entry["profile_mcp_disabled"] = True
+                "emitter_workload": emitter_workload,
+                "emitter_confinement": emitter_confinement,
+                "emitter_contains_user_settings": emitter_contains_user_settings,
+                "profile_mcp_disabled": profile_mcp_disabled,
+            },
+            flow_context,
+        )
+
+    async def _save_spawn(
+        self,
+        entry: dict[str, Any],
+        flow_context: dict[str, Any] | None,
+        *,
+        planned_ids: list[str] | None = None,
+    ) -> None:
+        """Publish a retry and its planned identities in the same snapshot."""
+        async with self._lock:
             spawned = list(self.spawned)
-            for i, existing in enumerate(spawned):
-                if existing.get("node_id") == node_id:
-                    spawned[i] = entry
-                    break
-            else:
-                spawned.append(entry)
-            await self._write_locked(spawned=spawned, flow_context=flow_context)
+            index = next(
+                (i for i, row in enumerate(spawned) if row["node_id"] == entry["node_id"]),
+                len(spawned),
+            )
+            prior = spawned[index] if index < len(spawned) else {}
+            if prior:
+                # A whole-row outcome update must not discard a previous routing restriction,
+                # nor replace the retry's placement anchor with its logical emitter.
+                for key in (
+                    "parent_id",
+                    "escalated_from",
+                    "assignee",
+                    "spawn_id",
+                    "actions",
+                    "emitter_workload",
+                    "emitter_confinement",
+                    "emitter_contains_user_settings",
+                    "profile_mcp_disabled",
+                ):
+                    # An independent spawn has an explicit null parent. A partial
+                    # outcome with no spawn ID can still acquire its first edge.
+                    if prior.get(key) or (
+                        key == "parent_id" and prior.get("spawn_id") and key in prior
+                    ):
+                        entry[key] = prior[key]
+            if entry["status"] != "pending" and "emitter_contains_user_settings" not in prior:
+                for key in (
+                    "emitter_workload",
+                    "emitter_confinement",
+                    "emitter_contains_user_settings",
+                    "profile_mcp_disabled",
+                ):
+                    if entry.get(key) is None or entry.get(key) is False:
+                        entry.pop(key, None)
+            spawned[index : index + 1] = [entry]
+            plan = None
+            if planned_ids is not None:
+                plan = [
+                    {**row, "node_id": node_id}
+                    for row, node_id in zip(self.plan, planned_ids, strict=True)
+                ]
+            await self._write_locked(plan=plan, spawned=spawned, flow_context=flow_context)
 
     async def started(
         self,
@@ -442,6 +487,7 @@ class CheckpointWriter:
     async def _write_locked(
         self,
         *,
+        plan: list[dict] | None = None,
         ops: dict[str, dict[str, Any]] | None = None,
         spawned: list[dict] | None = None,
         flow_context: dict[str, Any] | None = None,
@@ -459,6 +505,7 @@ class CheckpointWriter:
         tmp = self.path.with_name(f"checkpoint.{self._seq}.tmp")
         state = self.to_dict()
         parts = (
+            ("plan", plan),
             ("ops", ops),
             ("spawned", spawned),
             ("flow_context", flow_context),
@@ -467,6 +514,8 @@ class CheckpointWriter:
         for key, part in parts:
             if part is not None:
                 state[key] = part
+        if spawned is not None or config is not None:
+            _check_recovery_fields(state)
         # The item rows, their events and the manifest revision are written together.
         if items is not None:
             state[ITEMS_KEY] = items
@@ -488,6 +537,7 @@ class CheckpointWriter:
                 os.fsync(handle.fileno())
             os.replace(tmp, self.path)
             _fsync_directory(self.path.parent)
+        self.plan = state["plan"]
         self.ops = state["ops"]
         self.spawned = state["spawned"]
         self.flow_context = state["flow_context"]
