@@ -175,3 +175,36 @@ async def test_cleanup_uses_the_original_budget_and_keeps_an_earlier_failure(mon
     assert call["outcome"] == ("failed" if failed else "completed")
     assert call["limit"] == ("provider_limit" if failed else None)
     assert "private detail" not in repr(report)
+
+
+@pytest.mark.parametrize("case", ["body", "nested", "clock"])
+async def test_failure_at_cutoff_keeps_its_cause_and_the_frozen_decision(monkeypatch, case):
+    from lionagi.service._admission_notice import _flow_attempt
+    from lionhub.orchestration.flow import _deadline
+    from lionhub.orchestration.job import classify_exception
+
+    now = [100.0]
+    monkeypatch.setattr(_deadline, "_current_time", lambda: now[0])
+    env = SimpleNamespace(_run_manifest={})
+    error = TypeError("private detail") if case == "body" else OSError("private detail")
+    with pytest.raises(_deadline._FlowDeadlineError) as caught:
+        async with _deadline._bounded_flow(env, 10, 2) as run:
+            if case == "body":
+                now[0] = run.cutoff
+                run.expire()
+                raise error
+            with run.assignment("task"), _flow_attempt("provider"):
+                now[0] = run.cutoff
+                if case == "nested":
+                    run.expire()
+                raise error
+
+    assert caught.value.__cause__ is error
+    assert classify_exception(caught.value) == "failed"
+    report = env._run_manifest["flow_deadline"]
+    assert report["limit"] == "B" and report["decision_seconds"] == 12
+    kinds = ["phase"] if case == "body" else ["assignment", "provider"]
+    assert [r["kind"] for r in report["attempts"]] == kinds
+    assert all(r["limit"] == "B" and r["outcome"] == "unknown" for r in report["attempts"])
+    assert "private detail" not in repr(report) + str(caught.value)
+    assert not hasattr(env, "_flow_wait")

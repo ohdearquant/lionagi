@@ -94,9 +94,12 @@ class _Attempt:
 
     def __exit__(self, exc_type, exc, tb):
         run = self.run
-        if exc is None or isinstance(exc, Exception):
+        if exc is None:
             run.check()
-        if run.stopped is not None:
+        elif isinstance(exc, Exception):
+            # Freeze the decision without replacing the exception with _Late.
+            run.stop_if_due()
+        if run.stopped is not None or run.closed:
             return
         run.active.discard(self)
         reason = self.limit(exc)
@@ -184,11 +187,13 @@ class _Deadline:
         )
         self.scope.cancel()
 
-    def check(self):
-        if self.closed:
-            raise _Late
-        if self.stopped is not None or _current_time() >= self.cutoff:
+    def stop_if_due(self) -> bool:
+        if not self.closed and self.stopped is None and _current_time() >= self.cutoff:
             self.expire()
+        return self.closed or self.stopped is not None
+
+    def check(self):
+        if self.stop_if_due():
             raise _Late
 
     def enter(self, phase):
@@ -241,6 +246,12 @@ class _Deadline:
                     ) from exc
         if self.stopped is None or external:
             return
+        if error is not None:
+            if not isinstance(error, Exception):
+                return  # A process-level interruption is already propagating.
+            raise _FlowDeadlineError(
+                "Flow failed while stopping at the deadline cutoff."
+            ) from error
         if self.failed:
             raise _FlowDeadlineError("A flow operation failed before the deadline cutoff.")
         message = "Flow reached the deadline cutoff."
@@ -268,8 +279,7 @@ async def _bounded_flow(env, timeout, grace):
             finally:
                 if run.timer is not None:
                     run.timer.cancel()
-                if _current_time() >= run.cutoff:
-                    run.expire()
+                run.stop_if_due()
     except _Late:
         pass
     except BaseException as exc:

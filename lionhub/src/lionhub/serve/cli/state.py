@@ -1102,6 +1102,13 @@ async def _prune(
         _prune_temp_table,
         _retained_message_ids_sql,
     )
+    from lionhub.state.lifecycle._retention import (
+        _checking_delivery,
+        _DeliveryReadError,
+        _lock_delivery_writes,
+        _lock_session_resolvers,
+        _owed_retention_sql,
+    )
 
     counts: dict[str, Any] = {"sessions": 0, "branches": 0, "messages": 0}
 
@@ -1137,7 +1144,11 @@ async def _prune(
                 # collecting and deleting one chunk at a time can misclassify
                 # progressions or messages shared by multiple victim sessions.
                 await conn.execute(text(f"DROP TABLE IF EXISTS {victims}"))
-                await conn.execute(text(f"CREATE TEMPORARY TABLE {victims} (id TEXT PRIMARY KEY)"))
+                await conn.execute(
+                    text(
+                        f"CREATE TEMPORARY TABLE {victims} (id TEXT PRIMARY KEY, owed INTEGER DEFAULT 0)"
+                    )
+                )
                 for start in range(0, len(victim_ids), _PRUNE_VICTIM_INSERT_BATCH_SIZE):
                     await conn.execute(
                         text(f"INSERT INTO {victims} (id) VALUES (:id)"),  # noqa: S608
@@ -1154,6 +1165,23 @@ async def _prune(
                     ),
                     {"keep_n": keep_n, "cutoff": cutoff},
                 )
+
+                select_victims = text(f"SELECT id FROM {victims} ORDER BY id")  # noqa: S608
+                eligible = (await conn.execute(select_victims)).scalars().all()
+                if not eligible:
+                    raise _PreviewOnlyError(counts)
+                await _lock_session_resolvers(conn, eligible)
+                await _lock_delivery_writes(conn)
+                debt = _owed_retention_sql("session", f"SELECT id FROM {victims}")  # noqa: S608
+                with _checking_delivery("session", len(eligible)):
+                    await conn.execute(
+                        text(f"UPDATE {victims} SET owed = 1 WHERE id IN ({debt})")  # noqa: S608
+                    )
+                    owed_count = (
+                        await conn.execute(
+                            text(f"SELECT COUNT(*) FROM {victims} WHERE owed = 1")  # noqa: S608
+                        )
+                    ).scalar_one()
 
                 retained_tables = (
                     "artifacts",
@@ -1180,20 +1208,21 @@ async def _prune(
                         "WHERE session_id IS NOT NULL)"
                         for table in retained_tables
                     )
-                    skipped = (
-                        await conn.execute(
-                            text(f"SELECT COUNT(*) FROM {victims} WHERE {referenced}")  # noqa: S608
-                        )
-                    ).scalar_one()
-                    counts["skipped_sessions"] = skipped
                     counts["skipped_by_reference"] = by_reference
                     await conn.execute(
                         text(f"DELETE FROM {victims} WHERE {referenced}")  # noqa: S608
                     )
 
+                if owed_count:
+                    counts["sessions_retained_for_delivery"] = owed_count
+                    counts.setdefault("skipped_by_reference", {})
+                    await conn.execute(text(f"DELETE FROM {victims} WHERE owed = 1"))  # noqa: S608
                 victim_count = (
                     await conn.execute(text(f"SELECT COUNT(*) FROM {victims}"))  # noqa: S608
                 ).scalar_one()
+                # A play reference and an outstanding event can protect the same root.
+                if skipped := len(eligible) - victim_count:
+                    counts["skipped_sessions"] = skipped
                 if not victim_count:
                     raise _PreviewOnlyError(counts)
 
@@ -1335,6 +1364,12 @@ async def _prune(
                 )
                 if dry_run:
                     raise _PreviewOnlyError(counts)
+        except _DeliveryReadError as exc:
+            counts.update(
+                skipped_sessions=exc.count,
+                skipped_by_reference={},
+                sessions_with_unverified_delivery=exc.count,
+            )
         except _PreviewOnlyError as preview:
             return preview.counts
 
@@ -2432,9 +2467,13 @@ def run_state(args: argparse.Namespace) -> int:
             f"{result['messages']} orphan message(s)"
         )
         if result.get("skipped_sessions"):
-            print(f"  skipped {result['skipped_sessions']} session(s) referenced by retained rows:")
+            print(f"  skipped {result['skipped_sessions']} session(s):")
             for table, count in result["skipped_by_reference"].items():
                 print(f"    {table}: {count}")
+            if held := result.get("sessions_retained_for_delivery"):
+                print(f"    {held} session(s) with owed terminal deliveries")
+            if unknown := result.get("sessions_with_unverified_delivery"):
+                print(f"    {unknown} session(s) with unreadable terminal delivery state")
         kept = result.get("deferred_victim_progressions", 0)
         kept_arrays = result.get("deferred_array_progressions", 0)
         verb, owners = ("would keep", "selected") if args.dry_run else ("kept", "deleted")
