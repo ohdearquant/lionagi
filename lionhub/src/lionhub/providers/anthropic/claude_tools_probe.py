@@ -60,18 +60,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shlex
 import shutil
 import sys
-import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from lionagi._errors import ConfigurationError
-from lionhub.providers._probe_record import _prepare_record, _replace_record
+from lionhub.providers._probe_record import _prepare_record, _record_dir, _replace_record
+from lionhub.providers._probe_run import _in_root, _make_parent, _union
 from lionhub.providers._tools_probe_server import ANSWER as _ANSWER
 from lionhub.providers._tools_probe_server import MCP_SERVER_SOURCE as _MCP_SERVER_SOURCE
 from lionhub.providers._tools_probe_server import TOOL as _TOOL
@@ -340,10 +339,6 @@ def _run(
     }
 
 
-def _union(run: Mapping[str, Any]) -> list[str]:
-    return sorted({name for names in run["offered"] for name in names})
-
-
 def _listed(names: Sequence[str]) -> str:
     """Every name, whole: a list cut short hides the tool that fails the arm."""
     return ", ".join(names) or "nothing"
@@ -423,18 +418,7 @@ def _probe(
 def _scratch_parent(scratch: Path | str | None) -> Path:
     """The directory the probe makes its root in, created when absent: a caller-given path, else
     ``<lionagi home>/state/claude-tools-probe``."""
-    from lionagi import _paths
-
-    chosen = (
-        scratch
-        if scratch is not None
-        else _paths.checked_lionagi_home("the claude tools probe scratch directory")
-        / "state"
-        / "claude-tools-probe"
-    )
-    parent = Path(os.path.realpath(os.path.expanduser(chosen)))
-    parent.mkdir(parents=True, exist_ok=True)
-    return parent
+    return _make_parent(scratch, "claude tools", "claude-tools-probe")
 
 
 def probe(
@@ -452,18 +436,15 @@ def probe(
     claude arguments added to every run after the tool flags, already split.
     """
     parent = _scratch_parent(scratch)
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
-    try:
-        return _probe(binary, runner or read_probe.run_claude, root, list(extra_flags))
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    return _in_root(
+        parent,
+        lambda root: _probe(binary, runner or read_probe.run_claude, root, list(extra_flags)),
+    )
 
 
 def tools_record_dir() -> Path:
     """Where tools records live: ``LIONAGI_HOME/claude-tools-probes``."""
-    from lionagi._paths import checked_lionagi_home
-
-    return checked_lionagi_home("the claude tools probe records") / "claude-tools-probes"
+    return _record_dir("claude", "tools")
 
 
 def tools_record_path(

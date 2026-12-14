@@ -25,7 +25,6 @@ Run ``python -m lionhub.providers.openai.codex_read_probe``.
 
 from __future__ import annotations
 
-import argparse
 import os
 import shlex
 import shutil
@@ -38,7 +37,8 @@ from pathlib import Path
 from typing import Any
 
 from lionagi._errors import ConfigurationError
-from lionhub.providers._probe_record import _prepare_record, _replace_record
+from lionhub.providers._probe_record import _prepare_record, _record_dir, _replace_record
+from lionhub.providers._probe_run import _basic_args, _in_root
 from lionhub.providers.openai import codex_sandbox_probe as sandbox_probe
 from lionhub.providers.openai._codex_permissions import (
     _record_stem,
@@ -96,9 +96,7 @@ _PYTHON_CODE = "print('python=ok')"
 
 def read_record_dir() -> Path:
     """Where read records live: ``LIONAGI_HOME/codex-read-probes``."""
-    from lionagi._paths import checked_lionagi_home
-
-    return checked_lionagi_home("the codex read probe records") / "codex-read-probes"
+    return _record_dir("codex", "read")
 
 
 def read_record_path(resolved: str, version: str, sha256: str) -> Path:
@@ -290,11 +288,7 @@ def probe(
         / "state"
         / "codex-read-probe"
     )
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
-    try:
-        return _probe(binary, runner, root)
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    return _in_root(parent, lambda root: _probe(binary, runner, root))
 
 
 def write_record(
@@ -320,16 +314,13 @@ def write_record(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Probe the codex binary on PATH and write its read record; 0 only when every arm passed."""
-    parser = argparse.ArgumentParser(prog="python -m lionhub.providers.openai.codex_read_probe")
-    parser.add_argument("--binary", help="codex binary to probe (default: codex on PATH)")
-    parser.add_argument(
-        "--scratch",
-        help=(
-            "directory to make the probe's working directory in (default: "
-            "<lionagi home>/state/codex-read-probe); never inside /tmp or $TMPDIR"
-        ),
+    args = _basic_args(
+        argv,
+        "openai.codex_read_probe",
+        "codex",
+        "directory to make the probe's working directory in (default: "
+        "<lionagi home>/state/codex-read-probe); never inside /tmp or $TMPDIR",
     )
-    args = parser.parse_args(argv)
     binary = args.binary or shutil.which("codex")
     if not binary:
         print("codex is not on PATH", file=sys.stderr)
