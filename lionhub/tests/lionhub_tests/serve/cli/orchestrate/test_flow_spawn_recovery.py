@@ -378,7 +378,7 @@ async def test_no_unguarded_splice_or_unsupported_journal(replay, run_root, vers
             checkpoint.load_checkpoint(path)
 
 
-async def test_pending_team_followup_retains_messages_and_bound_actions(replay, monkeypatch):
+def _team_round(replay, monkeypatch, *, bound, rebound):
     from lionhub.serve.cli import team
     from lionhub.serve.cli.orchestrate import _orchestration
 
@@ -388,7 +388,7 @@ async def test_pending_team_followup_retains_messages_and_bound_actions(replay, 
 
     async def roster(env, *args, **kwargs):
         dag = await build(env, *args, **kwargs)
-        dag.messenger_bound["alpha"] = True
+        dag.messenger_bound["alpha"] = bound if replay.fresh else rebound
         if replay.fresh:
             env.team_data = {"id": "test-team", "messages": []}
             env.messenger = SimpleNamespace(on=lambda *args: None)
@@ -403,14 +403,20 @@ async def test_pending_team_followup_retains_messages_and_bound_actions(replay, 
         monkeypatch.setattr(type(active), "check_round", more)
         return active
 
-    def late(node):
-        replay.expired = True
-        return "done"
-
     monkeypatch.setattr(flow, "_build_dag", roster)
     monkeypatch.setattr(_orchestration, "make_team_lifecycle_coordinator", coordinator)
     monkeypatch.setattr(team, "pop_unread_messages", lambda *args: [message])
     monkeypatch.setattr(team, "post_wakeup_signal", lambda *args, **kwargs: None)
+    return message
+
+
+async def test_pending_team_followup_retains_messages_and_bound_actions(replay, monkeypatch):
+    message = _team_round(replay, monkeypatch, bound=True, rebound=True)
+
+    def late(node):
+        replay.expired = True
+        return "done"
+
     with pytest.raises(LionTimeoutError):
         await replay(timed=True, response=late)
     saved = replay.writes[-1]
@@ -423,3 +429,37 @@ async def test_pending_team_followup_retains_messages_and_bound_actions(replay, 
     assert child.parameters["actions"] is True
     assert message in child.parameters["context"][1]["prior_team_messages"]["messages"]
     assert done["spawned"][0]["status"] == "completed"
+
+
+@pytest.mark.parametrize(
+    "bound,rebound",
+    [(False, False), (False, True), (True, True), (True, False)],
+    ids=["plain", "no-upgrade", "messenger", "lost-binding"],
+)
+async def test_retry_failed_team_followup_preserves_actions(replay, monkeypatch, bound, rebound):
+    _team_round(replay, monkeypatch, bound=bound, rebound=rebound)
+    calls = []
+
+    def fail_round(node):
+        if node.metadata.get("spawn_id") == "alpha-round1":
+            calls.append((str(node.id), node.parameters.get("actions")))
+            raise ValueError("first follow-up fails")
+        return "answer"
+
+    saved = await replay(response=fail_round)
+    (failed,) = saved["spawned"]
+    assert failed["spawn_id"] == "alpha-round1" and failed["status"] == "failed"
+    assert not failed.get("escalated_from")
+    assert calls == [(failed["node_id"], True if bound else None)]
+
+    if bound and not rebound:
+        with pytest.raises(flow.FlowResumeError, match="Missing team messenger binding"):
+            await replay(saved, retry=True)
+        assert not replay.calls
+        return
+
+    done = await replay(saved, retry=True)
+    (retried,) = replay.calls
+    assert done["spawned"][0]["status"] == "completed"
+    assert (str(retried.id), retried.parameters.get("actions")) == calls[0]
+    assert failed.get("actions") is calls[0][1]

@@ -4095,7 +4095,7 @@ async def _execute_dag(
             "emitter_contains_user_settings": bool(meta.get("emitter_contains_user_settings")),
             "profile_mcp_disabled": bool(meta.get("profile_mcp_disabled")),
         }
-        if parameter("actions") is True and (status == "pending" or meta.get("escalated_from")):
+        if parameter("actions") is True and (status != "completed" or meta.get("escalated_from")):
             entry["actions"] = True
         if meta.get("escalated_from") is not None:
             entry["escalated_from"] = str(meta["escalated_from"])
