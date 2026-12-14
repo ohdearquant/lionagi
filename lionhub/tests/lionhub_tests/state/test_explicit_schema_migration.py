@@ -655,6 +655,73 @@ async def test_workflow_concurrent_writers_append_against_locked_head(store_url)
         assert await left.get_workflow_def("race", revision=1) == first
 
 
+async def test_workflow_integer_tokens_survive_each_revision_reader(store_url):
+    import json
+    from hashlib import sha256
+
+    from lionhub.state.workflow_revisions import canonical_workflow_json
+
+    tokens = [
+        b"9007199254740991",
+        b"9007199254740992",
+        b"9007199254740993",
+        b"-9007199254740991",
+        b"-9007199254740992",
+        b"-9007199254740993",
+    ]
+    history = []
+    async with StateDB(url=store_url) as store:
+        for number, token in enumerate(tokens, 1):
+            raw = b'{"value":' + token + b',"version":1}'
+            spec = json.loads(raw)
+            if number == 1:
+                await store.create_workflow_def({"id": "exact", "name": "exact", "spec_json": spec})
+            else:
+                assert await store.update_workflow_def("exact", spec_json=spec) == number
+            current = await store.resolve_workflow_revision("exact")
+            assert current and current.revision == number
+            assert current.canonical_spec.encode() == raw
+            assert current.content_hash == sha256(raw).hexdigest()
+            assert type(current.spec["value"]) is int and current.spec["value"] == int(token)
+            history.append(current)
+
+        assert len({row.content_hash for row in history}) == len(tokens)
+        for saved in history:
+            for row in (
+                await store.get_workflow_def("exact", revision=saved.revision),
+                await store.get_workflow_def("exact", content_hash=saved.content_hash),
+                await store.get_workflow_revision(saved.revision_id),
+            ):
+                assert row["id"] == saved.revision_id and row["content_hash"] == saved.content_hash
+                assert (
+                    canonical_workflow_json(row["spec_json"]).encode()
+                    == saved.canonical_spec.encode()
+                )
+
+
+def test_workflow_float_tokens_hash_the_value_already_parsed():
+    import json
+    from decimal import Decimal
+    from hashlib import sha256
+
+    from lionhub.state.workflow_revisions import canonical_workflow_json, workflow_content_hash
+
+    cases = {
+        "1": b"1",
+        "1.0": b"1",
+        "-0.0": b"0",
+        "0.01": b"0.01",
+        "0.001": b"1e-3",
+        "9007199254740993.0": b"9007199254740992",
+        "-9.007199254740993e15": b"-9007199254740992",
+        "1e300": format(Decimal.from_float(1e300), "f").encode(),
+    }
+    for token, expected in cases.items():
+        encoded = canonical_workflow_json(json.loads(token))
+        assert encoded.encode() == expected
+        assert workflow_content_hash(encoded) == sha256(expected).hexdigest()
+
+
 def test_workflow_hash_uses_compact_sorted_utf8():
     from hashlib import sha256
 

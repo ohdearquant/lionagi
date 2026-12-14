@@ -117,6 +117,20 @@ def test_workflow_default_and_input_reject_the_same_scalars(kind, value):
     assert "private" not in supplied.value.message
 
 
+def test_workflow_integer_binding_preserves_digits_and_type():
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+
+    definition = spec()
+    definition["inputs"]["topic"] = {"type": "integer", "required": True}
+    for number in (9007199254740991, 9007199254740992, 9007199254740993):
+        for value in (number, -number):
+            bound = _bind_inputs(definition, {"topic": value})
+            assert bound["nodes"][0]["config"]["prompt"] == f"Review {value}"
+    for invalid in ("9007199254740993", 9007199254740993.0):
+        with pytest.raises(WorkflowCompileError, match="integer"):
+            _bind_inputs(definition, {"topic": invalid})
+
+
 def test_workflow_finite_defaults_match_supplied_inputs():
     from lionagi_studio.services._workflow_bindings import _bind_inputs
 

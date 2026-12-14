@@ -132,6 +132,18 @@ The kind tabs read **Agent**, **Workflow**, **Playbook**, **Skill**, **Plugin**,
 - **MCP Server**: server registrations and their configuration.
 - **Hooks**: hook assemblies and configuration.
 
+### Saving workflow numbers
+
+Use the server's `content_hash` to identify a saved spec. Keep the original JSON
+number tokens when you resubmit it. If your client cannot represent an edit exactly,
+refuse the edit. Quoting the number changes its type.
+
+For example, the integer `9007199254740993` keeps every digit. A client that reads
+it into a binary64 float can round it to `9007199254740992` before sending it.
+The server also parses decimal and exponent tokens as floats, so
+`9007199254740993.0` already has that rounded value when hashed. No hash can
+restore a lost digit. The values `1` and `1.0` have the same canonical bytes.
+
 ### Engine blueprints and presets
 
 The Library has no engine tab: it does not list engine blueprints or presets. A workflow

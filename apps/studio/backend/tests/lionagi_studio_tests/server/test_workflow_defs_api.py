@@ -646,6 +646,31 @@ async def test_workflow_mappings_reject_invalid_scalars_before_effects(patched_s
     setup.assert_not_awaited()
 
 
+async def test_workflow_integer_and_rounded_decimal_have_different_hashes(patched_svc):
+    from hashlib import sha256
+
+    exact = b'{"value":9007199254740993,"version":1}'
+    rounded = b'{"value":9007199254740992,"version":1}'
+    decimal = b'{"value":9007199254740993.0,"version":1}'
+    async with _workflow_http() as client:
+        created = await client.post(
+            "/api/workflow-defs/", content=b'{"name":"numbers","spec_json":' + exact + b"}"
+        )
+        assert created.status_code == 201
+        path = f"/api/workflow-defs/{created.json()['id']}"
+        first = (await client.get(path)).json()
+        assert first["spec_json"]["value"] == 9007199254740993
+        assert first["content_hash"] == sha256(exact).hexdigest()
+        for body in (decimal, rounded):
+            result = await client.put(path, content=b'{"spec_json":' + body + b"}")
+            assert result.status_code == 200 and result.json()["revision"] == 2
+            head = (await client.get(path)).json()
+            assert head["spec_json"]["value"] == 9007199254740992
+            assert head["content_hash"] == sha256(rounded).hexdigest()
+        old = (await client.get(path, params={"content_hash": first["content_hash"]})).json()
+        assert old["spec_json"] == first["spec_json"] and old["revision"] == 1
+
+
 async def test_workflow_escape_pair_and_literal_have_one_revision(patched_svc):
     import json
 
