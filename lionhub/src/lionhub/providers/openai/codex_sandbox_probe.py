@@ -29,7 +29,6 @@ passed or not, and is keyed by the binary's resolved path and version.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -49,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from lionhub.providers._probe_record import _prepare_record, _replace_record
+from lionhub.providers._probe_run import _basic_args, _in_root, _root_spellings, _scratch_path
 from lionhub.providers.openai._codex_permissions import (
     _RECORD_FORMAT,
     PROXY_FETCH_ARM,
@@ -582,12 +582,7 @@ def _temp_roots() -> list[Path]:
     named = ["/tmp", "/var/tmp", tempfile.gettempdir()]  # noqa: S108
     if os.environ.get("TMPDIR"):
         named.append(os.environ["TMPDIR"])
-    roots: list[Path] = []
-    for name in named:
-        for spelling in (os.path.abspath(name), os.path.realpath(name)):
-            if Path(spelling) not in roots:
-                roots.append(Path(spelling))
-    return roots
+    return _root_spellings(named)
 
 
 def _scratch_parent(scratch: Path | str | None) -> Path:
@@ -597,16 +592,7 @@ def _scratch_parent(scratch: Path | str | None) -> Path:
     inside a temp root: a child under ``:workspace`` can write there whatever the profile
     table says, so a write-entry arm would pass without the entry being granted.
     """
-    from lionagi import _paths
-
-    chosen = (
-        scratch
-        if scratch is not None
-        else _paths.checked_lionagi_home("the codex sandbox probe scratch directory")
-        / "state"
-        / "codex-probe"
-    )
-    parent = Path(os.path.realpath(os.path.expanduser(chosen)))
+    parent = _scratch_path(scratch, "codex sandbox", "codex-probe")
     for temp in _temp_roots():
         if parent == temp or temp in parent.parents:
             raise ScratchRootError(
@@ -1257,11 +1243,7 @@ def probe(
     this host is recorded as ``{"passed": False, "skipped": True, ...}``.
     """
     parent = _scratch_parent(scratch)
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
-    try:
-        return _probe(binary, runner, root)
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    return _in_root(parent, lambda root: _probe(binary, runner, root))
 
 
 def write_record(binary: str, arms: Mapping[str, Mapping[str, Any]]) -> Path:
@@ -1281,16 +1263,13 @@ def write_record(binary: str, arms: Mapping[str, Mapping[str, Any]]) -> Path:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Probe the codex binary on PATH and write its record; 0 only when every arm passed."""
-    parser = argparse.ArgumentParser(prog="python -m lionhub.providers.openai.codex_sandbox_probe")
-    parser.add_argument("--binary", help="codex binary to probe (default: codex on PATH)")
-    parser.add_argument(
-        "--scratch",
-        help=(
-            "directory to make the probe's working directory in (default: "
-            "<lionagi home>/state/codex-probe); never inside /tmp or $TMPDIR"
-        ),
+    args = _basic_args(
+        argv,
+        "openai.codex_sandbox_probe",
+        "codex",
+        "directory to make the probe's working directory in (default: "
+        "<lionagi home>/state/codex-probe); never inside /tmp or $TMPDIR",
     )
-    args = parser.parse_args(argv)
     binary = args.binary or shutil.which("codex")
     if not binary:
         print("codex is not on PATH", file=sys.stderr)
