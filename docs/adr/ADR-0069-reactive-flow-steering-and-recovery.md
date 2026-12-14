@@ -1114,10 +1114,15 @@ before starting work. No automatic caller may supply this flag. The daemon never
 sets it on its own.
 
 Use the identity authenticated by the entry point. For a foreground CLI release,
-record the OS user running the command. On a daemon route, accept a release only
-from an authenticated caller with operator permission. Refuse all other callers
-before doing any work. Record the authenticated caller. Never take the operator's
-identity from an argument or request field.
+record the OS user running the command. The local OS account is the authorization
+boundary. Running the CLI against the run's state already requires write access
+to its records. A release grants no additional access. If the CLI cannot open
+that state for writing, refuse the release before doing any work.
+
+On a daemon route, accept a release only from an authenticated caller with
+operator permission. Refuse all other callers before doing any work. Record
+the authenticated caller. Never take the operator's identity from an argument
+or request field.
 
 Before proceeding, print a warning that repeating the named operation may repeat its
 external effects. Under exclusive ownership, verify the current holds and durably
@@ -1161,11 +1166,17 @@ that resists cancellation at shutdown can delay exit. Measure decision time and 
 time separately.
 
 A crash before the decision is durable leaves only the previously written records.
-On a graph with no record before invocation, resume reruns a call that started but
-whose result was never saved. This can repeat an external effect, just as after
-any other process termination. Stage 1 leaves that replay window unchanged. A
-version 5 command group already has a `started` record and follows H9. Preventing
-replay across the gap would require the durable reservation described for stage 2.
+Stage 1 provides at-least-once delivery for an invoked graph call. On a graph
+with no record before invocation, resume reruns a call that started but whose
+result was never saved. This can repeat an external effect even when the caller
+does not know whether it occurred. For each crash, only calls that had started
+without a durably saved result at that instant are subject to replay, each at
+most once per resume.
+
+The same risk exists after any process termination. Stage 1 leaves that replay
+window unchanged. A version 5 command group already has a `started` record and
+follows H9. Operations that cannot tolerate a repeat need the durable reservation
+described for stage 2.
 
 Stage 1 adds no separate reservation or recovery entry. It cannot make an old
 reader understand an optional field. Do not offer this mode on a store where a
@@ -1236,7 +1247,11 @@ decision and actual exit times, including the absence of a bound on a blocked lo
 writer. Check one terminal outcome, no late overwrite, no duplicate effect and no
 promised resume on uncertainty. Separately, crash before the hold is durable.
 Check for replay without a prior record and H9 handling with a recorded command
-start. Test the operator boundary separately.
+start. Crash with two graph calls in flight and one result already saved from a
+third call, then resume and count one rerun of each unfinished call and none of
+the third. Test the operator boundary separately. Deny the foreground OS account
+write access to the run's state and check that the CLI refuses the release before
+any work, leaving the hold intact.
 
 | Resume of a held worker | Expected behavior |
 |---|---|
