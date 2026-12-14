@@ -26,7 +26,6 @@ Run ``python -m lionhub.providers.openai.codex_read_probe``.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shlex
 import shutil
@@ -39,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi._errors import ConfigurationError
+from lionhub.providers._probe_record import _prepare_record, _replace_record
 from lionhub.providers.openai import codex_sandbox_probe as sandbox_probe
 from lionhub.providers.openai._codex_permissions import (
     _record_stem,
@@ -305,28 +305,16 @@ def write_record(
 ) -> Path:
     """Write the read record for ``binary``, replacing any earlier one; ``read_roots`` and
     ``table`` are what the arms ran under."""
-    resolved = os.path.realpath(binary)
-    version = codex_binary_version(binary)
-    if version is None:
-        raise RuntimeError(f"the version of {binary!r} cannot be read")
-    sha256 = binary_sha256(resolved)
-    if sha256 is None:
-        raise RuntimeError(f"the bytes of {binary!r} cannot be read")
-    path = read_record_path(resolved, version, sha256)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "format": _RECORD_FORMAT,
-        "binary": resolved,
-        "version": version,
-        "sha256": sha256,
-        "read_roots": list(read_roots),
-        "table": dict(table),
-        "probed_at": datetime.now(UTC).isoformat(),
-        "arms": {name: dict(arm) for name, arm in arms.items()},
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path, record = _prepare_record(
+        binary, codex_binary_version, binary_sha256, read_record_path, _RECORD_FORMAT
+    )
+    record.update(
+        read_roots=list(read_roots),
+        table=dict(table),
+        probed_at=datetime.now(UTC).isoformat(),
+        arms={name: dict(arm) for name, arm in arms.items()},
+    )
+    _replace_record(path, record)
     return path
 
 

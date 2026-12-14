@@ -146,6 +146,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from lionagi._errors import ConfigurationError
+from lionhub.providers._probe_record import _prepare_record, _replace_record
 
 __all__ = (
     "PLACEHOLDER_API_KEY",
@@ -1385,30 +1386,18 @@ def write_record(
     runs: Mapping[str, Any],
 ) -> Path:
     """Write the read record for ``binary``, replacing any earlier one."""
-    resolved = os.path.realpath(binary)
-    version = _binary_version(binary)
-    if version is None:
-        raise RuntimeError(f"the version of {binary!r} cannot be read")
-    sha256 = _sha256(resolved)
-    if sha256 is None:
-        raise RuntimeError(f"the bytes of {binary!r} cannot be read")
-    path = read_record_path(resolved, version, sha256)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "format": _RECORD_FORMAT,
-        "binary": resolved,
-        "version": version,
-        "sha256": sha256,
-        "read_roots": list(read_roots),
-        "runs": {name: dict(run) for name, run in runs.items()},
-        "probed_at": datetime.now(UTC).isoformat(),
-        "arms": {name: dict(arm) for name, arm in arms.items()},
-        "tools": tool_states(arms),
-        "denies_reads_by_default": denies_reads_by_default(arms),
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path, record = _prepare_record(
+        binary, _binary_version, _sha256, read_record_path, _RECORD_FORMAT
+    )
+    record.update(
+        read_roots=list(read_roots),
+        runs={name: dict(run) for name, run in runs.items()},
+        probed_at=datetime.now(UTC).isoformat(),
+        arms={name: dict(arm) for name, arm in arms.items()},
+        tools=tool_states(arms),
+        denies_reads_by_default=denies_reads_by_default(arms),
+    )
+    _replace_record(path, record)
     return path
 
 
