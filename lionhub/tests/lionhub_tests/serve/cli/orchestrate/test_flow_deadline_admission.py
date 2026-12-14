@@ -213,8 +213,10 @@ async def test_close_admission_while_waiting_to_invoke(run_root, monkeypatch, pa
 
     env = _env(run_root)
     transitions = []
+    started = []
     cancelled = []
-    env.session.observe(NodeCancelled, handler=lambda sig, ctx: cancelled.append(sig.op_id))
+    env.session.observe(NodeStarted, handler=lambda sig, ctx: started.append(sig.op_id))
+    env.session.observe(NodeCancelled, handler=lambda sig, ctx: cancelled.append(sig))
     original = DependencyAwareExecutor._preallocate_all_branches
 
     async def setup(**kwargs):
@@ -224,6 +226,7 @@ async def test_close_admission_while_waiting_to_invoke(run_root, monkeypatch, pa
         return [TaskAssignment(task="wait", assignee="alpha")]
 
     async def hook(node):
+        assert node._branch is not None
         transitions.append("entered")
         await _cross_deadline(env)
         transitions.append("left")
@@ -252,5 +255,7 @@ async def test_close_admission_while_waiting_to_invoke(run_root, monkeypatch, pa
         )
     assert transitions == (["paused"] if pause else ["entered", "left"])
     saved = checkpoint.load_checkpoint(env.run.checkpoint_path)
-    assert cancelled == [saved["plan"][0]["node_id"]]
+    assert not started
+    assert [sig.op_id for sig in cancelled] == [saved["plan"][0]["node_id"]]
+    assert cancelled[0].elapsed == 0
     assert not saved["ops"] and not saved["spawned"]
