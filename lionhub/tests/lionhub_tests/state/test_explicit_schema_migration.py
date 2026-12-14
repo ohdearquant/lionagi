@@ -649,10 +649,61 @@ async def test_workflow_concurrent_writers_append_against_locked_head(store_url)
         )
         assert 2 in guarded
         assert sum(isinstance(result, WorkflowRevisionConflictError) for result in guarded) == 1
-        assert sorted(
-            await asyncio.gather(save(left, "three", None), save(right, "four", None))
-        ) == [3, 4]
+        saved = await asyncio.gather(save(left, "three", None), save(right, "four", None))
+        assert sorted(saved) == [3, 4]
+        for number, label in zip(saved, ("three", "four"), strict=True):
+            revision = await right.get_workflow_def("race", revision=number)
+            assert revision["spec_json"] == {"version": 1, "label": label}
+        assert (await right.get_workflow_def("race"))["revision"] == 4
         assert await left.get_workflow_def("race", revision=1) == first
+
+        # A waiting writer with the same edit must see the new head and skip the append.
+        assert await asyncio.gather(save(left, "same", None), save(right, "same", None)) == [5, 5]
+        assert await left.get_workflow_def("race", revision=6) is None
+
+
+async def test_workflow_history_survives_revert_deletion_and_name_reuse(store_url):
+    from lionhub.state.workflow_revisions import WorkflowRevisionConflictError
+
+    # The saved graph is at the 200-node limit. There is no history quota.
+    original = {
+        "version": 1,
+        "nodes": [
+            {"id": f"n{i}", "kind": "chat", "pos": {"x": i, "y": 0}, "config": {"prompt": "test"}}
+            for i in range(200)
+        ],
+    }
+    changed = {"version": 1, "nodes": original["nodes"][:-1]}
+    async with StateDB(url=store_url) as db:
+        await db.create_workflow_def({"id": "old", "name": "book", "spec_json": original})
+        first = await db.get_workflow_def("old", revision=1)
+        assert await db.update_workflow_def("old", spec_json=changed, expected_revision=1) == 2
+        second = await db.get_workflow_def("old", revision=2)
+        assert await db.update_workflow_def("old", spec_json=original, expected_revision=2) == 3
+        third = await db.get_workflow_def("old", revision=3)
+        assert third["id"] != first["id"]
+        assert first["content_hash"] == third["content_hash"] != second["content_hash"]
+
+        # The stale editor sends the exact current content, including after A -> B -> A.
+        head = await db.get_workflow_def("old")
+        with pytest.raises(WorkflowRevisionConflictError):
+            await db.update_workflow_def("old", spec_json=original, expected_revision=1)
+        assert await db.update_workflow_def("old", spec_json=original, expected_revision=3) == 3
+        assert await db.get_workflow_def("old") == head
+        assert await db.get_workflow_def("old", revision=4) is None
+
+        assert await db.delete_workflow_def("old")
+        await db.create_workflow_def({"id": "new", "name": "book", "spec_json": original})
+
+    async with StateDB(url=store_url) as db:
+        assert (await db.get_workflow_def_by_name("book"))["id"] == "new"
+        assert await db.resolve_workflow_revision("old") is None
+        assert await db.get_workflow_def("old", content_hash=first["content_hash"]) == third
+        assert await db.get_workflow_def("old", content_hash=second["content_hash"]) == second
+        assert await db.get_workflow_def("new", content_hash=second["content_hash"]) is None
+        for row in (first, second, third):
+            assert await db.get_workflow_def("old", revision=row["revision"]) == row
+            assert await db.get_workflow_revision(row["id"]) == row
 
 
 async def test_workflow_integer_tokens_survive_each_revision_reader(store_url):
