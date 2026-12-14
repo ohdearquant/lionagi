@@ -580,7 +580,7 @@
                 "import_roots": [
                   "ollama"
                 ],
-                "install_hint": "pip install lionagi[ollama]",
+                "install_hint": "pip install \"lionagi[ollama]\"",
                 "version_constraint": ">=0.6.1"
               }
             ],
@@ -606,7 +606,7 @@
                 "import_roots": [
                   "ollama"
                 ],
-                "install_hint": "pip install lionagi[ollama]",
+                "install_hint": "pip install \"lionagi[ollama]\"",
                 "version_constraint": ">=0.6.1"
               }
             ],
@@ -633,7 +633,7 @@
                 "import_roots": [
                   "ollama"
                 ],
-                "install_hint": "pip install lionagi[ollama]",
+                "install_hint": "pip install \"lionagi[ollama]\"",
                 "version_constraint": ">=0.6.1"
               }
             ],
@@ -1368,7 +1368,7 @@
                 "import_roots": [
                   "autogen"
                 ],
-                "install_hint": "pip install lionagi[ag2]",
+                "install_hint": "pip install \"lionagi[ag2]\"",
                 "version_constraint": ">=0.13.0"
               }
             ],
@@ -1395,7 +1395,7 @@
                 "import_roots": [
                   "autogen"
                 ],
-                "install_hint": "pip install lionagi[ag2]",
+                "install_hint": "pip install \"lionagi[ag2]\"",
                 "version_constraint": ">=0.13.0"
               }
             ],

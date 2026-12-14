@@ -243,8 +243,7 @@ ORCHESTRATE_FLOW_FLAGS = [
 ORCHESTRATE_FLOW_POSITIONALS = ["query"]
 
 # `li schedule` subcommands not already pinned by test_cli_contracts.py
-# (which only pins `create`). Every one of these has just -h/--help for
-# flags; they differ only in whether they take a positional `id`.
+# (which only pins `create`). Only `list` accepts paging flags.
 SCHEDULE_SIMPLE_SUBCOMMAND_POSITIONALS = {
     "list": [],
     "limits": [],
@@ -303,7 +302,8 @@ class TestOrchestrateFlagGoldens:
 class TestScheduleSubcommandShapeGoldens:
     @pytest.mark.parametrize("name", sorted(SCHEDULE_SIMPLE_SUBCOMMAND_POSITIONALS))
     def test_simple_subcommand_shape(self, name):
-        assert _flag_set("schedule", name) == ["--help", "-h"]
+        flags = ["--help", "--limit", "--offset", "-h"] if name == "list" else ["--help", "-h"]
+        assert _flag_set("schedule", name) == flags
         assert _positional_dests("schedule", name) == SCHEDULE_SIMPLE_SUBCOMMAND_POSITIONALS[name]
 
     @pytest.mark.parametrize("name", sorted(SCHEDULE_OBSERVABILITY_SUBCOMMAND_SHAPES))

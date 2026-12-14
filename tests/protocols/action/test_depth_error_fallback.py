@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Only the serializer's exact depth error triggers the arguments fallback."""
+"""Only known depth and bytearray errors trigger the arguments fallback."""
 
 import orjson
 import pytest
@@ -45,8 +45,19 @@ class _OtherTypeError(TypeError):
         TypeError("Recursion limit reached", "extra context"),
         _OtherTypeError("Recursion limit reached"),
         TypeError("unsupported serializer payload"),
+        TypeError("Type is not JSON serializable: bytearray subclass"),
+        TypeError("Type is not JSON serializable: bytearray", "extra context"),
+        _OtherTypeError("Type is not JSON serializable: bytearray"),
     ],
-    ids=["embedded-message", "extra-argument", "subclass", "unrelated"],
+    ids=[
+        "embedded-message",
+        "extra-argument",
+        "subclass",
+        "unrelated",
+        "bytearray-suffix",
+        "bytearray-extra-argument",
+        "bytearray-subclass",
+    ],
 )
 def test_other_type_errors_propagate(monkeypatch, error):
     call = _call()
@@ -93,3 +104,28 @@ def test_installed_orjson_depth_error_has_the_expected_exact_signature(shape):
 
     assert type(caught.value) is TypeError
     assert caught.value.args == ("Recursion limit reached",)
+
+
+def test_bytearray_omission_matches_the_installed_event_serializer():
+    call = _call()
+    payload = bytearray(b"private-sample")
+    call.arguments["value"] = [payload]
+
+    # Follow the exact event serialization path before FunctionCalling handles the error.
+    with pytest.raises(TypeError) as caught:
+        super(FunctionCalling, call).to_dict(mode="json")
+    assert type(caught.value) is TypeError
+    assert caught.value.args == ("Type is not JSON serializable: bytearray",)
+
+    for mode in ("json", "db"):
+        saved = call.to_dict(mode=mode)
+        assert saved["arguments"] == "<unserializable>"
+        assert b"private-sample" not in orjson.dumps(saved)
+    assert call.to_dict()["arguments"]["value"][0] is payload
+
+
+def test_bytearray_outside_arguments_still_raises():
+    call = _call()
+    call.metadata["attachment"] = bytearray(b"a")
+    with pytest.raises(TypeError, match="bytearray"):
+        call.to_dict(mode="json")

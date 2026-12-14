@@ -2364,7 +2364,20 @@
       "schema": {
         "type": "object",
         "title": "schedule list",
-        "properties": {},
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum schedules to return, 1-200 (default 100).",
+            "default": 100,
+            "x-flag": "--limit"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Number of matching schedules to skip (default 0).",
+            "default": 0,
+            "x-flag": "--offset"
+          }
+        },
         "additionalProperties": false
       }
     },

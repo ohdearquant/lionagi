@@ -68,6 +68,10 @@ class _Studio(BaseHTTPRequestHandler):
             if method == "POST":
                 return self._answer(201, {"id": "sched-1", "name": "nightly", "created_at": 1.5})
             return self._answer(200, {"schedules": [SCHEDULE_ROW]})
+        if path == "/api/schedules/?limit=1&offset=2":
+            return self._answer(200, {"schedules": [SCHEDULE_ROW], "total": 3, "truncated": True})
+        if path == "/api/schedules/?limit=100&offset=100":
+            return self._answer(200, {"schedules": [SCHEDULE_ROW]})
         if path == "/api/schedules/limits":
             return self._answer(
                 200,
@@ -144,6 +148,26 @@ def test_list_returns_the_rows_and_a_count(studio):
     data = result_of("schedule.list")
     assert data["count"] == 1
     assert data["schedules"][0]["id"] == "sched-1"
+    assert studio.recorded[-1]["path"] == "/api/schedules/"
+    assert data["total"] is None and data["truncated"] is None
+
+
+def test_list_last_page_still_reports_rows_before_the_offset(studio):
+    data = result_of("schedule.list", {"limit": 1, "offset": 2})
+    assert studio.recorded[-1]["path"] == "/api/schedules/?limit=1&offset=2"
+    assert data["count"] == 1 and data["total"] == 3 and data["truncated"] is True
+
+
+def test_list_rejects_a_daemon_that_ignored_the_offset(studio):
+    entry = call("schedule.list", {"offset": 100})
+    assert entry["ok"] is False and entry["error"]["kind"] == "unavailable"
+
+
+@pytest.mark.parametrize("args", [{"limit": 201}, {"offset": -1}])
+def test_list_refuses_invalid_paging_before_http(studio, args):
+    entry = call("schedule.list", args)
+    assert entry["ok"] is False and entry["error"]["kind"] == "invalid_input"
+    assert not studio.recorded
 
 
 def test_get_names_the_schedule_in_the_path(studio):
