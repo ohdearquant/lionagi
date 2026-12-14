@@ -564,7 +564,7 @@ li o flow [model] prompt [flags]
 
 `-f` and `-p` are mutually exclusive. `--team-mode` and `--team-attach` are mutually exclusive. Source: `cli/orchestrate/__init__.py`. `--background` re-invokes `python -m lionhub.serve.cli` without itself. Common flags apply.
 
-#### A cutoff for active work
+### A cutoff for active work
 
 ```bash
 li o flow --timeout 600 --deadline-grace 30 "Summarize the reports"
