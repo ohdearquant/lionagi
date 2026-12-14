@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import sqlite3
 import time
 from functools import partial as _partial
@@ -183,6 +185,7 @@ async def get_workflow_def(
 
 
 async def create_workflow_def(data: dict[str, Any]) -> dict[str, Any]:
+    _check_scalars(data)
     name = data.get("name", "").strip()
     _validate_name(name)
     _validate_spec(data.get("spec_json"))
@@ -206,6 +209,7 @@ async def create_workflow_def(data: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _save_workflow_def(def_id: str, fields: dict[str, Any]) -> int | None:
+    _check_scalars(fields)
     if "name" in fields:
         fields = {**fields, "name": fields["name"].strip()}
         _validate_name(fields["name"])
@@ -230,28 +234,57 @@ async def delete_workflow_def(def_id: str) -> bool:
         return await db.delete_workflow_def(def_id)
 
 
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _scalar_error(value: Any) -> str | None:
+    if isinstance(value, str) and _SURROGATE.search(value):
+        return "Expected Unicode scalar values"
+    if isinstance(value, float) and not math.isfinite(value):
+        return "Expected a finite JSON number"
+    return None
+
+
+def _check_scalars(value: Any) -> None:
+    """Direct callers supply decoded mappings. Leave their containers intact."""
+    pending = [value]
+    visited = set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (dict, list, tuple)):
+            if id(item) in visited:
+                continue
+            visited.add(id(item))
+            pending.extend(item)
+            if isinstance(item, dict):
+                pending.extend(item.values())
+        elif error := _scalar_error(item):
+            raise ValueError(error)
+
+
+def _body_error(path: tuple[str | int, ...], message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail=[{"loc": list(path), "msg": message, "type": "value_error"}],
+    )
+
+
 def _workflow_value(value: Any, path: tuple[str | int, ...]) -> Any:
-    """Decode object pairs without losing the location of a repeated name."""
+    """Check names before including them in a location or building a mapping."""
     if isinstance(value, tuple):
         seen = set()
         for name, _ in value:
+            if _SURROGATE.search(name):
+                raise _body_error(path, "Invalid Unicode object name")
             if name in seen:
-                # An unpaired surrogate in a key must not break the error response.
-                loc = [
-                    key.encode("utf-8", "backslashreplace").decode()
-                    if isinstance(key, str)
-                    else key
-                    for key in (*path, name)
-                ]
-                raise HTTPException(
-                    status_code=422,
-                    detail=[{"loc": loc, "msg": "Duplicate JSON name", "type": "value_error"}],
-                )
+                raise _body_error((*path, name), "Duplicate JSON name")
             seen.add(name)
         return {name: _workflow_value(item, (*path, name)) for name, item in value}
     if isinstance(value, list):
         for index, item in enumerate(value):
             value[index] = _workflow_value(item, (*path, index))
+    elif error := _scalar_error(value):
+        raise _body_error(path, error)
     return value
 
 
@@ -259,7 +292,11 @@ class _WorkflowRequest(Request):
     async def json(self) -> Any:
         # Arrays remain lists. Keep object members in order until each key is checked.
         if not hasattr(self, "_json"):
-            pairs = json.loads(await self.body(), object_pairs_hook=tuple)
+            try:
+                text = (await self.body()).decode("utf-8-sig")
+            except UnicodeDecodeError:
+                raise _body_error(("body",), "Expected UTF-8 JSON") from None
+            pairs = json.loads(text, object_pairs_hook=tuple)
             self._json = _workflow_value(pairs, ("body",))
         return self._json
 

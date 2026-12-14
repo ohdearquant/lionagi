@@ -501,6 +501,88 @@ def _workflow_http():
 async def test_repeated_workflow_name_refused_before_effects(
     patched_svc, monkeypatch, action, raw, location
 ):
+    await _assert_body_refusal(
+        patched_svc, monkeypatch, action, raw, location, "Duplicate JSON name"
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "raw", "location", "message"),
+    [
+        ("create", b'{"name":"private\xff"}', [], "Expected UTF-8 JSON"),
+        ("update", b'{"name":"\xed\xa0\x80"}', [], "Expected UTF-8 JSON"),
+        ("create", '{"name":"wide"}'.encode("utf-16"), [], "Expected UTF-8 JSON"),
+        ("run", '{"inputs":{}}'.encode("utf-32"), [], "Expected UTF-8 JSON"),
+        ("create", rb'{"name":"private\ud800"}', ["name"], "Expected Unicode scalar values"),
+        (
+            "update",
+            rb'{"spec_json":{"nodes":[{"id":"\udfff"}]}}',
+            ["spec_json", "nodes", 0, "id"],
+            "Expected Unicode scalar values",
+        ),
+        (
+            "check-run",
+            rb'{"inputs":{"private\udc00":1}}',
+            ["inputs"],
+            "Invalid Unicode object name",
+        ),
+        (
+            "run",
+            rb'{"expected_profiles":{"n":{"private\udbff":0}}}',
+            ["expected_profiles", "n"],
+            "Invalid Unicode object name",
+        ),
+        (
+            "update",
+            rb'{"spec_json":{"inputs":{"n":{"default":NaN}}}}',
+            ["spec_json", "inputs", "n", "default"],
+            "Expected a finite JSON number",
+        ),
+        (
+            "create",
+            rb'{"name":"new","spec_json":{"inputs":{"n":{"default":1e999}}}}',
+            ["spec_json", "inputs", "n", "default"],
+            "Expected a finite JSON number",
+        ),
+        (
+            "check-run",
+            rb'{"expected_spec":{"n":Infinity}}',
+            ["expected_spec", "n"],
+            "Expected a finite JSON number",
+        ),
+        (
+            "run",
+            rb'{"inputs":{"n":[-Infinity]}}',
+            ["inputs", "n", 0],
+            "Expected a finite JSON number",
+        ),
+        ("check-run", rb'{"inputs":{"n":1e999}}', ["inputs", "n"], "Expected a finite JSON number"),
+        ("run", rb'{"inputs":{"n":-1e999}}', ["inputs", "n"], "Expected a finite JSON number"),
+    ],
+    ids=[
+        "invalid-byte",
+        "encoded-surrogate",
+        "utf16",
+        "utf32",
+        "high",
+        "low",
+        "low-key",
+        "high-key",
+        "nan-default",
+        "overflow-default",
+        "infinity",
+        "negative-infinity",
+        "overflow",
+        "negative-overflow",
+    ],
+)
+async def test_invalid_workflow_scalar_refused_before_effects(
+    patched_svc, monkeypatch, action, raw, location, message
+):
+    await _assert_body_refusal(patched_svc, monkeypatch, action, raw, location, message)
+
+
+async def _assert_body_refusal(patched_svc, monkeypatch, action, raw, location, message):
     from unittest.mock import AsyncMock
 
     from lionagi_studio.services import workflow_run
@@ -523,9 +605,7 @@ async def test_repeated_workflow_name_refused_before_effects(
         response = await client.request("PUT" if action == "update" else "POST", path, content=raw)
     assert response.status_code == 422
     assert response.json() == {
-        "detail": [
-            {"loc": ["body", *location], "msg": "Duplicate JSON name", "type": "value_error"}
-        ]
+        "detail": [{"loc": ["body", *location], "msg": message, "type": "value_error"}]
     }
     execute.assert_not_called()
     assert await svc.list_workflow_defs() == before
@@ -534,6 +614,67 @@ async def test_repeated_workflow_name_refused_before_effects(
     assert await svc.get_workflow_def(def_id, revision=2) is None
     async with state_db_mod.StateDB() as db:
         assert await db.list_sessions() == []
+
+
+async def test_workflow_mappings_reject_invalid_scalars_before_effects(patched_svc, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from lionagi_studio.services import workflow_run
+    from lionagi_studio.services.workflow_compile import WorkflowCompileError
+
+    svc, _ = patched_svc
+    created = await svc.create_workflow_def({"name": "original", "spec_json": _spec()})
+    def_id = created["id"]
+    head = await svc.get_workflow_def(def_id)
+    with pytest.raises(ValueError, match="Unicode"):
+        await svc.create_workflow_def({"name": "private\ud800"})
+    with pytest.raises(ValueError, match="finite"):
+        await svc.update_workflow_def(def_id, {"spec_json": _spec(x=float("nan"))})
+    assert await svc.get_workflow_def(def_id) == head
+    assert await svc.get_workflow_def(def_id, revision=2) is None
+    setup = AsyncMock(side_effect=AssertionError("invalid input started a session"))
+    monkeypatch.setattr(workflow_run, "_setup_run_persist", setup)
+    for options in (
+        {"inputs": {"query": "private\udc00"}},
+        {"_expected_spec": {"x": "private\ud800"}},
+        {"_expected_profiles": {"private\ud800": {}}},
+        {"base_dir": "private\ud800"},
+    ):
+        with pytest.raises(WorkflowCompileError, match="Unicode") as caught:
+            await workflow_run.run_workflow_def(def_id, **options)
+        assert "private" not in caught.value.message
+    setup.assert_not_awaited()
+
+
+async def test_workflow_escape_pair_and_literal_have_one_revision(patched_svc):
+    import json
+
+    globe = "\U0001f310"
+    values = {globe: [globe, 0, -0.0, 0.125], "é": 1, "e\u0301": 2}
+    definition = _spec(examples=values)
+    escaped = json.dumps({"name": "pair", "spec_json": definition}).encode()
+    literal = json.dumps(
+        {"expected_revision": 1, "spec_json": definition}, ensure_ascii=False
+    ).encode()
+    assert escaped.count(rb"\ud83c\udf10") == 2 and literal.count(globe.encode()) == 2
+    async with _workflow_http() as client:
+        created = await client.post("/api/workflow-defs/", content=escaped)
+        assert created.status_code == 201
+        path = f"/api/workflow-defs/{created.json()['id']}"
+        first = (await client.get(path)).json()
+        assert first["spec_json"]["examples"] == values
+
+        async def pieces():
+            split = literal.index(globe.encode()) + 2
+            yield literal[:split]
+            yield literal[split:]
+
+        result = await client.put(path, content=pieces())
+        assert result.status_code == 200 and result.json()["revision"] == 1
+        saved = (await client.get(path)).json()
+        assert saved["content_hash"] == first["content_hash"]
+        assert saved["revision_id"] == first["revision_id"]
+        assert (await client.get(path, params={"revision": 2})).status_code == 404
 
 
 async def test_workflow_names_are_scoped_to_one_object(patched_svc, monkeypatch):
