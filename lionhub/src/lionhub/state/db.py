@@ -5713,7 +5713,7 @@ class StateDB:
             FROM sessions
             WHERE COALESCE(ended_at, started_at, created_at) >= :window_start
             GROUP BY {column}
-            ORDER BY reported_usd IS NULL, reported_usd DESC
+            ORDER BY reported_usd DESC NULLS LAST
             LIMIT :limit
         """  # noqa: S608
         async with self._read() as conn:
