@@ -275,6 +275,164 @@ taking effect at the cutover in item 5.
 - Preserve the distinction among admitted, absent and fenced paths. A newly
   discoverable path does not grant a new MCP operation.
 
+### Size assessment of Amendment 6
+
+**Considered and declined as a way to reduce code size.** At
+[854a02f4](https://github.com/ohdearquant/lionagi/commit/854a02f45c1966460dbf4dafb5b1109342d63d2d)
+only 11 physical lines repeat across the four matching declarations in the
+21 files examined. Extracting all four into helpers would add four lines.
+Extracting only the one that saves space would remove two. This assessment
+leaves the decision and verification requirements above in force.
+
+| Scope | Files | Physical lines | Argument sites | Repeated lines | Uses | Groups | Net lines removed, all groups | Net lines removed, profitable groups only |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Command and launch paths | 21 | 16,605 | 74 | 11 | 11 | 4 | −4 | 2 |
+| Including the flow and fanout parser | 22 | 17,152 | 122 | 26 | 15 | 6 | 5 | 11 |
+
+The scan matches the complete argument lists, including order, defaults and
+help, ignoring the receiving parser. It also checks 29 request fields, 18
+query parameters and 10 inline MCP properties. Sixteen references already
+use named declarations and earn no savings. The repeated arguments are
+`--status`, `--machine`, `id` and `--notify-sender`. The second scope adds
+`--pack` and `--output`.
+
+For each group, retain the shortest declaration once, allow one line for the
+helper definition and one call per use. Subtract those costs from the original
+line count. The last column sums only positive results. These are optimistic
+estimates for this extraction. They omit imports, spacing, relocation and
+compatibility work. No product change follows from the size assessment.
+
+#### Reproduce the counts
+
+Run from a checkout containing the revision below with Git, uv and an installed
+project-compatible Python. The script reads Git objects without importing the
+package or switching branches. It prints the original amendment, both scans and
+the source ranges for the launch paths. The [configuration proposal](https://github.com/ohdearquant/lionagi/issues/3288)
+covers feature ownership.
+
+```sh
+rev=854a02f45c1966460dbf4dafb5b1109342d63d2d
+doc=$(git ls-tree -r --name-only "$rev" docs/adr | grep '/ADR-0139-')
+git show "$rev:$doc" | sed -n '209,277p'
+uv run --offline --no-project python -I -B - "$rev" <<'PY'
+import ast
+import collections
+import subprocess
+import sys
+
+H = "lionhub/src/lionhub/"
+R = sys.argv[1]
+
+
+def read(p):
+    return subprocess.check_output(["git", "show", R + ":" + H + p + ".py"]).decode()
+
+
+paths = """serve/cli/catalog serve/cli/invoke serve/cli/machine serve/cli/main serve/cli/registration
+serve/mcp/config serve/mcp/dispatch serve/mcp/projection serve/mcp/verbs
+serve/daemon/app serve/daemon/routes serve/daemon/services/admin
+serve/daemon/services/engine_runs serve/daemon/services/invocations serve/daemon/services/launches
+orchestration/mcp_config orchestration/spawn serve/cli/dispatch serve/cli/engine
+serve/cli/orchestrate/__init__ serve/cli/orchestrate/fanout""".split()
+
+
+def scan(files):
+    groups = collections.defaultdict(list)
+    total = 0
+
+    def put(kind, name, signature, node):
+        groups[kind, name, signature].append((p, node.lineno, node.end_lineno - node.lineno + 1))
+
+    for p in files:
+        text = read(p)
+        total += len(text.splitlines())
+        t = ast.parse(text)
+        for n in ast.walk(t):
+            if (
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "add_argument"
+            ):
+                key = ast.unparse(n.args[0]) if n.args else "*"
+                put("arg", key, tuple(map(ast.dump, n.args + n.keywords)), n)
+            if isinstance(n, ast.ClassDef) and "BaseModel" in map(ast.unparse, n.bases):
+                for a in n.body:
+                    if isinstance(a, ast.AnnAssign):
+                        put("body", a.target.id, ast.dump(a), a)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                pairs = list(zip(reversed(n.args.args), reversed(n.args.defaults)))
+                for a, v in pairs + list(zip(n.args.kwonlyargs, n.args.kw_defaults)):
+                    if isinstance(v, ast.Call) and ast.unparse(v.func) == "Query":
+                        put("query", a.arg, (ast.dump(a), ast.dump(v)), v)
+            if p != "serve/mcp/verbs":
+                continue
+            if isinstance(n, ast.Call) and ast.unparse(n.func) == "_own":
+                d = n.args[0]
+                req = ast.literal_eval(n.args[1]) if len(n.args) > 1 else []
+            elif isinstance(n, ast.AnnAssign) and n.target.id.endswith("_SERVER_PARAMS"):
+                d = n.value
+                req = []
+            else:
+                continue
+            for k, v in zip(d.keys, d.values):
+                if k is not None:
+                    tag = "reference" if isinstance(v, ast.Name) else "property"
+                    put(tag, k.value, (k.value in req, ast.dump(v)), v)
+    counts = collections.Counter()
+    for (kind, _, _), sites in groups.items():
+        counts[kind] += len(sites)
+    print(len(files), total, counts)
+    gross = uses = helpers = selective = 0
+    for (kind, name, _), sites in groups.items():
+        if len(sites) < 2:
+            continue
+        print(kind, name, sites)
+        if kind == "reference":
+            continue
+        spans = [d for p, n, d in sites]
+        gross += sum(spans) - min(spans)
+        uses += len(sites)
+        helpers += 1
+        selective += max(0, sum(spans) - min(spans) - len(sites) - 1)
+    print(
+        "gross, uses, groups, all, positive groups",
+        gross,
+        uses,
+        helpers,
+        gross - uses - helpers,
+        selective,
+    )
+
+
+scan(paths)
+scan(paths + ["orchestration/flow/parsing"])
+
+for p, spans in [
+    ("serve/cli/catalog", "36,78;179,188"),
+    ("serve/cli/invoke", "352,363"),
+    ("serve/cli/dispatch", "399,421;599,638"),
+    ("serve/cli/machine", "936,945;954,968;990,1003"),
+    ("serve/cli/engine", "177,189"),
+    ("serve/cli/orchestrate/__init__", "453,468;581,644"),
+    ("orchestration/flow/parsing", "10,173;264,269;346,354"),
+    ("orchestration/spawn", "781,942"),
+    ("serve/cli/orchestrate/fanout", "167,185;404,421"),
+    ("serve/mcp/verbs", "37,48;201,209;261,273;506,514;799,812;1021,1030"),
+    ("serve/mcp/projection", "34,34;102,117;186,195;507,525"),
+    ("serve/mcp/dispatch", "289,324;740,762;939,947;1344,1397"),
+    ("serve/mcp/jobs", "88,93;1735,1748;1879,1879;2039,2043"),
+    ("serve/daemon/services/launches", "49,51;91,129;159,180;214,227;250,264;630,665"),
+    ("orchestration/scheduler/subprocess", "287,297;337,341;428,432"),
+]:
+    lines = read(p).splitlines()
+    for span in spans.split(";"):
+        lo, hi = map(int, span.split(","))
+        print(p, span)
+        for i in range(lo, hi + 1):
+            print(i, lines[i - 1])
+PY
+```
+
 ## Amendment 7 (2026-11-29) — the hub owns li at 2.0, and lionagi[cli] installs it
 
 **Status**: Accepted.
