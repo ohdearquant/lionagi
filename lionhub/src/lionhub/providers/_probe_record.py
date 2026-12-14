@@ -10,6 +10,13 @@ from pathlib import Path
 from typing import Any
 
 
+def _record_dir(provider: str, kind: str) -> Path:
+    from lionagi._paths import checked_lionagi_home
+
+    home = checked_lionagi_home(f"the {provider} {kind} probe records")
+    return home / f"{provider}-{kind}-probes"
+
+
 def _prepare_record(
     binary: str,
     read_version: Callable[[str], str | None],
