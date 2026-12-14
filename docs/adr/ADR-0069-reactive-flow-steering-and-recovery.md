@@ -3,7 +3,8 @@
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1); Amendment 2 (2026-10-26) is Proposed;
   Amendment 3 (2026-10-26, items 7 to 9 added 2026-11-29) is Accepted (2026-11-29); Amendment 4
   (2026-11-23) is Accepted (2026-11-29); Amendment 5 (2026-12-02) is Accepted (2026-12-02);
-  Amendment 6 (2026-12-06) is Accepted (2026-12-06)
+  Amendment 6 (2026-12-06) is Accepted (2026-12-06).
+  The bound on the wait in Amendment 3, items 1 and 8, is Accepted (2026-12-14).
 - **Amendment 7 (2026-12-12)** Proposed
 - **Kind**: Retrospective
 - **Area**: scheduling-control-plane
@@ -899,7 +900,8 @@ version or implement the journal.
    followups and requested synthesis. Assignments already invoked finish; then checkpoint
    persistence settles and the run exits. The deadline sets no time bound on an invoked call:
    a call that never returns keeps the run open until it is ended by external cancellation,
-   which stays a separate outcome from the deadline. Capacity waiters recheck admission
+   which stays a separate outcome from the deadline. [Bound on the wait in items 1 and 8](#bound-on-the-wait-in-items-1-and-8)
+   limits this drain when a grace period applies. Capacity waiters recheck admission
    after acquiring capacity. No later phase may reopen expired admission or rerun
    still-pending worker nodes.
    Requested synthesis counts as required work: if withheld, the run is interrupted even when
@@ -979,7 +981,9 @@ version or implement the journal.
    call and, only when that call returns an empty assignment list, one retry
    (`lionhub/src/lionhub/serve/cli/orchestrate/flow.py::_run_flow_inner`). Under item 1 a planner
    call not yet invoked at the deadline is not made, and one already in flight finishes, as any
-   invoked assignment does. A call's returned list is the one `plan()`
+   invoked assignment does. [Bound on the wait in items 1 and 8](#bound-on-the-wait-in-items-1-and-8)
+   also limits the wait for either planner call and the first save.
+   A call's returned list is the one `plan()`
    (`lionhub/src/lionhub/orchestration/patterns.py`) gives back after it drops every assignment
    whose assignee is not a listed role, so a reply naming only unknown roles counts as empty. What
    the planner calls that ran returned decides the outcome:
@@ -1046,8 +1050,8 @@ artifact/output questions by recorded status alone.
 
 ### Bound on the wait in items 1 and 8
 
-**Accepted change to items 1 and 8.** The proposed limit on waiting for a call or
-save is accepted in two parts. Until implemented, an invoked planner or worker can
+**Accepted (2026-12-14).** This change to items 1 and 8 limits the wait for a
+call or save in two parts. Until implemented, an invoked planner or worker can
 still keep the run open until external cancellation. The admission deadline, the
 planner's one permitted retry and the synthesis rule in item 7 stay the same.
 
@@ -1087,9 +1091,13 @@ external stop proves that nothing executed.
 
 #### Choosing the grace period
 
-Leave `G` unset until the measurements are published in this section. Measure
-elapsed time from `D` until work already admitted settles, including the last
-required save and provider cleanup, without imposing the proposed cutoff. Include
+Leave the default `G` unset until the measurements are published in this section.
+Until the default is published, a timed run imposes `B` only when the caller
+explicitly supplies a finite, nonnegative grace period. The unbounded wait for
+an invoked model is resolved once timed runs enforce the measured cutoff by default.
+
+Measure elapsed time from `D` until work already admitted settles, including the last
+required save and provider cleanup, without imposing the cutoff. Include
 successful long calls, worker setup, large saves and the slowest supported stores.
 For each workload and store publish the sample count, distribution and fraction
 of successful runs each candidate would interrupt. Report failures and calls still
@@ -1099,7 +1107,8 @@ Use the largest 99th percentile across those groups of successful runs. In each
 group of `n` runs take observation `ceil(0.99 × n)` in ascending order, counting
 from one. The single default is the smallest whole number of seconds strictly
 above that value because a reply at `B` is late. A caller may shorten it down to
-zero. Reject a negative, nonfinite or longer value before starting work.
+zero. Reject negative and nonfinite values before starting work and, once the
+default is published, reject any longer value too.
 
 #### Outcomes and recovery
 
@@ -1139,6 +1148,8 @@ result to pending work.
 
 By default an unattended run ends and reports the hold without waiting or retrying,
 so the next scheduled play can start a separate run under the usual admission rules.
+For scheduled runs, part two adds `resume_hold` to the saved schedule run, the
+single-run response shown by `li schedule run ID --json` and the run manifest.
 
 Report the boolean `resume_hold` in the CLI result, daemon response and run manifest.
 Use the same value on the session, invocation and any checkpoint. Ordinary T has
@@ -1182,8 +1193,9 @@ for `--retry-failed`.
 
 Arm a monotonic timer on the run's loop before the first planning phase write. Cover
 resume setup, calls, saves and final publication. At the first opportunity at or after
-`B`, stop awaiting outstanding work. Check the clock on each return too. Decide the
-outcome once, close the writer to late results under its lock and request cancellation.
+`B`, decide once to stop waiting for outstanding work and request cancellation,
+leaving the effects of an unresolved call unknown and subject to a hold in part two.
+Check the clock on each return too. Close the writer to late results under its lock.
 Do not wait for a provider to acknowledge cancellation before deciding. Never let a late
 reply, save or cleanup replace the decision or admit new work.
 
@@ -2124,6 +2136,8 @@ without it.
 | 7 | Make the artifact check byte-level with a per-artifact completion digest, and recompute the dependent closure when a value a consumer already read must be re-produced; acceptance: a checkpoint records a completion digest per declared artifact, so a result whose bytes changed under a preserved path, size, and mtime is detected, and a dependent of a re-run producer is never left reading a stale value. Depends on delta 2 — the digest is compared against artifacts row 2 has already shown are present; the size-and-mtime check alone narrows the window rather than closing it. | L | (filled at issue-open time) |
 | 8 | Route a producer result whose recorded value is missing or changed to exactly one outcome by whether a dependent already consumed it, describing the behaviour before delta 7's byte-level check lands; acceptance: when a dependent consumed the producer's result, resume refuses and names the producer and the consumer that read it, and never re-runs that producer, while a producer no dependent consumed may run again — a resume over a consumed-and-changed producer result raises a typed refusal naming both, and no run re-executes a producer a dependent has read. The recomputation that would let such a producer re-run is delta 7. | M | (filled at issue-open time) |
 | 9 | Thread the original run's `artifact_root` through a resume so a settled node's declared artifacts are read from the run that produced them, not from the fresh root a resumed run is given; acceptance: resuming a run without `--save` still resolves every completed node's declared artifacts against the original run's artifact root. | M | (filled at issue-open time) |
+| 10 | Bound the wait for an invoked model (part one). Timed flows and playbooks enforce the measured default even on a silent or continuously streaming provider, and record the phase, operation, attempt, cause and observed outcome. | M | [Unbounded model call](https://github.com/ohdearquant/lionagi/issues/5752) |
+| 11 | Hold unsafe replay after a flow deadline (part two). Each phase reports its checkpoint outcome, and an unresolved call or write blocks resume until an operator explicitly releases it. | L | [Recovery after a deadline](https://github.com/ohdearquant/lionagi/issues/5719) |
 
 ## Alternatives considered
 
@@ -2139,6 +2153,7 @@ control surface is explicitly cross-process.
 Cancelling the coroutine immediately would buy faster stop/pause response. It lost because provider
 calls and tool actions may have external side effects and no uniform compensation contract. The
 operation boundary is the implemented point where “has not started” is unambiguous.
+The only exception is the cancellation request at `B` under [Bound on the wait in items 1 and 8](#bound-on-the-wait-in-items-1-and-8).
 
 ### Operation-node message injection
 
