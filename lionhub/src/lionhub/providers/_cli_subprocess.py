@@ -691,7 +691,7 @@ class _PublishedChild:
 def _end_published_child(published: _PublishedChild) -> None:
     """End a published child once, synchronously, with what can be read of its group now.
 
-    The spawn task has not read the group's identity yet, so it is read here the same way
+    The spawn task may still be establishing identity, so read it here the same way
     (:func:`observe_spawned`, then the start-time witnesses). With it the whole group is
     ended, a member the child already started included; without it only the child is
     signalled, and its sentinel ends with the lifeline. The launch is left open, since the
@@ -1829,13 +1829,22 @@ async def ndjson_from_cli(
             if input_pipe is not None:
                 child._lionagi_kept_input = _KeptInput(*input_pipe)
             published.proc = child
+            # The launcher execs in place. Either wait below can let a short-lived
+            # CLI be reaped before we bind its group to this spawn.
+            observation_error = None
+            try:
+                observed = observe_spawned(child.pid, expected_marker=spawn_marker)
+            except Exception as exc:
+                observation_error = exc  # A failed exec still takes precedence.
             if input_pipe is not None:
                 child.stdin = await child._lionagi_kept_input.open_writer()
             exec_error = await launch.exec_error()
             if exec_error is not None:
                 raise exec_error
             try:
-                observed = observe_spawned(child.pid, expected_marker=spawn_marker)
+                if observed is None:
+                    assert observation_error is not None
+                    raise observation_error
                 if (lease.slots or admission is not None) and observed.create_time is None:
                     observed = await _observe_running_child(child, expected_marker=spawn_marker)
             except Exception as exc:

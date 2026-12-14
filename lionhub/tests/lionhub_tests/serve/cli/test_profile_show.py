@@ -63,9 +63,11 @@ def agy(profile, monkeypatch):
         '  fail-noisy) echo "signed in as account-marker-7f3a" >&2; cat "$HOME/list"; exit 2 ;;\n'
         '  warning) echo "synthetic diagnostic" >&2 ;;\n'
         # A process of the CLI's group that outlives it and holds none of its pipes.
-        "  helper) sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper ;;\n"
-        "  helper-warning) sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper;"
-        ' echo "synthetic diagnostic" >&2 ;;\n'
+        "  helper|helper-warning)\n"
+        "    sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper\n"
+        "    n=0\n"
+        '    while test ! -f observed && test "$n" -lt 500; do n=$((n+1)); sleep 0.01; done\n'
+        '    if test "$(cat mode)" = helper-warning; then echo "synthetic diagnostic" >&2; fi ;;\n'
         "esac\n"
         'cat "$HOME/list"\n'
     )
@@ -167,30 +169,63 @@ def test_a_failed_listing_reports_its_status_and_none_of_what_the_cli_wrote(prof
     ids=["oversize", "diagnostic"],
 )
 def test_a_listing_refused_unread_leaves_no_process_of_its_group(
-    profile, agy, capfd, mode, rows, reason
+    profile, agy, capfd, mode, rows, reason, monkeypatch
 ):
+    import asyncio
     import time
 
     import psutil
 
-    (profile / "list").write_text(listing(*rows))
-    (agy / "mode").write_text(mode)
-    checked = checked_profile(capfd)
-    assert (checked["availability"], reason in checked["reason"]) == ("unknown", True)
-    helper = int((agy / "helper").read_text())
+    from lionagi.ln._proc import GroupLaunch
+
+    helper = None
+    exec_error = GroupLaunch.exec_error
+
+    async def report_after_reap(launch):
+        # Hold the exec report until the CLI is gone. Its real helper remains
+        # in the group, but a first observation at that point is too late.
+        nonlocal helper
+        error = await exec_error(launch)
+        if error is not None:
+            return error
+        async with asyncio.timeout(5):
+            path = agy / "helper"
+            while not path.exists() or not (pid := path.read_text().strip()):
+                await asyncio.sleep(0.01)
+            leader = psutil.Process(int((agy / "launched").read_text()))
+            child = psutil.Process(int(pid))
+            assert child.ppid() == leader.pid
+            helper = child
+            (agy / "observed").touch()
+            while leader.is_running():
+                await asyncio.sleep(0.01)
+        return None
 
     def ended() -> bool:
-        # The helper is no child of this process: once stopped it stays a zombie until its
-        # new parent reaps it, which a loaded machine can delay, so a zombie counts as ended.
+        # Track the process observed before the CLI exited, even if its pid
+        # has since been reused. A dead helper can remain an unreaped zombie.
         try:
-            return psutil.Process(helper).status() == psutil.STATUS_ZOMBIE
+            return not helper.is_running() or helper.status() == psutil.STATUS_ZOMBIE
         except psutil.NoSuchProcess:
             return True
 
-    deadline = time.monotonic() + 5
-    while not ended() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert ended()
+    monkeypatch.setattr(GroupLaunch, "exec_error", report_after_reap)
+    (profile / "list").write_text(listing(*rows))
+    (agy / "mode").write_text(mode)
+    try:
+        checked = checked_profile(capfd)
+        assert (checked["availability"], reason in checked["reason"]) == ("unknown", True)
+        assert helper is not None
+        deadline = time.monotonic() + 5
+        while not ended() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ended()
+    finally:
+        if helper is not None and not ended():
+            try:
+                helper.kill()
+            except psutil.NoSuchProcess:
+                pass
 
 
 def test_plain_profile_does_not_start_cli(profile, agy, capfd):
