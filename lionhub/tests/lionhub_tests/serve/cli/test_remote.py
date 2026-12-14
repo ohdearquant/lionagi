@@ -107,9 +107,11 @@ def test_only_loopback_and_tailnet_addresses_carry_a_plain_http_token(
 
 
 @pytest.fixture
-def fake_host(remotes):
+def fake_host(remotes, request):
     host = FakeRunHost(statuses={INV: ["running", "completed"]})
-    server = ThreadingHTTPServer(("127.0.0.1", 0), http_handler(host))
+    handler = http_handler(host)
+    handler.protocol_version = getattr(request, "param", "HTTP/1.0")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     host.port = server.server_port
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -257,6 +259,85 @@ def test_an_input_is_uploaded_once_then_named_in_the_launch(
         ("POST", "/api/launches/"),
     ]
     assert {auth for _m, _p, auth, _h in fake_host.seen} == {f"Bearer {TOKEN}"}
+
+
+@pytest.mark.parametrize("fake_host", ["HTTP/1.1"], indirect=True)
+def test_one_launch_shares_the_input_socket_and_closes_it_before_posting(
+    fake_host, tmp_path, monkeypatch
+) -> None:
+    first, _ = _input_file(tmp_path)
+    second = tmp_path / "other.md"
+    second.write_bytes(b"other")
+    inputs = [[str(first), "a"], [str(second), "b"], [str(first), "c"]]
+    sockets = []
+    send = remote_cli.http.client.HTTPConnection.request
+
+    def observe(conn, method, path, **kwargs):
+        if path.startswith("/api/leg-blobs/"):
+            sockets.append(conn.sock)
+        if method == "POST":
+            assert sockets[0].fileno() == -1
+        return send(conn, method, path, **kwargs)
+
+    monkeypatch.setattr(remote_cli.http.client.HTTPConnection, "request", observe)
+    assert remote_cli._launch(load_remote("legbox"), _run_args(inputs=inputs)) == INV
+    assert len(sockets) == 5
+    assert all(sock is sockets[0] for sock in sockets)
+    assert [data for _, data, _ in fake_host.uploads] == [b"input file", b"other"]
+    assert [row["path"] for row in fake_host.bodies[0]["action_inputs"]] == ["a", "b", "c"]
+
+
+def test_an_upload_streams_large_files_in_64_kib_blocks(fake_host, tmp_path, monkeypatch) -> None:
+    data = b"z" * (2 * 65536 + 5)
+    fake_host.max_blob_bytes = len(data)
+    local, digest = _input_file(tmp_path, data)
+    blocks = []
+    send = remote_cli.http.client.HTTPConnection.send
+
+    def observe(conn, chunk):
+        if isinstance(chunk, bytes) and chunk.startswith(b"z"):
+            blocks.append(len(chunk))
+        return send(conn, chunk)
+
+    monkeypatch.setattr(remote_cli.http.client.HTTPConnection, "send", observe)
+    args = _run_args(inputs=[[str(local), "input"]])
+    assert remote_cli._launch(load_remote("legbox"), args) == INV
+    assert fake_host.uploads == [(digest, data, "application/octet-stream")]
+    assert blocks == [65536, 65536, 5]
+
+
+@pytest.mark.parametrize("fake_host", ["HTTP/1.1"], indirect=True)
+def test_a_failed_upload_closes_the_input_socket_without_replay_or_launch(
+    fake_host, tmp_path, monkeypatch
+) -> None:
+    local, _ = _input_file(tmp_path)
+    attempted = []
+    send = remote_cli.http.client.HTTPConnection.request
+
+    def interrupt(conn, method, path, **kwargs):
+        if method == "PUT":
+            attempted.append(conn.sock)
+            raise ConnectionResetError("interrupted upload")
+        return send(conn, method, path, **kwargs)
+
+    monkeypatch.setattr(remote_cli.http.client.HTTPConnection, "request", interrupt)
+    with pytest.raises(RemoteError, match="interrupted upload"):
+        remote_cli._launch(load_remote("legbox"), _run_args(inputs=[[str(local), "input"]]))
+    assert len(attempted) == 1
+    assert attempted[0].fileno() == -1
+    assert not fake_host.uploads and not fake_host.bodies
+
+
+def test_a_closing_host_is_checked_again_before_the_upload(
+    fake_host, tmp_path, monkeypatch
+) -> None:
+    local, _ = _input_file(tmp_path)
+    # This host closes each response. Permit capabilities and the input check only.
+    monkeypatch.setattr(remote_cli, "_is_loopback_or_tailnet", lambda peer: len(fake_host.seen) < 2)
+    with pytest.raises(RemoteError, match="neither loopback nor a tailnet address"):
+        remote_cli._launch(load_remote("legbox"), _run_args(inputs=[[str(local), "input"]]))
+    assert [method for method, *_ in fake_host.seen] == ["GET", "GET"]
+    assert not fake_host.uploads and not fake_host.bodies
 
 
 def test_an_input_the_host_holds_is_not_sent_again(fake_host, tmp_path, monkeypatch) -> None:
