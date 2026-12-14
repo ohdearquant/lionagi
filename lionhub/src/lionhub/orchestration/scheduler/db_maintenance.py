@@ -345,13 +345,23 @@ async def _after_prune_chunk_committed(*, chunk_index: int, chunk_ids: list[str]
     return None
 
 
-def _log_delivery_lock_timing(candidates: int, requested: float, granted: float) -> None:
-    _log.info(
-        "PostgreSQL prune delivery locks: candidates=%d wait_ms=%.3f hold_ms=%.3f",
-        candidates,
-        (granted - requested) * 1000,
-        (time.monotonic() - granted) * 1000,
-    )
+def _log_delivery_lock_timing(
+    candidates: int, grants: list[tuple[str, float, float]], *, runs: bool
+) -> None:
+    finished = time.monotonic()
+    for table, requested, granted in grants:
+        metrics = (candidates, (granted - requested) * 1000, (finished - granted) * 1000)
+        if runs:
+            _log.info(
+                "PostgreSQL run prune lock: table=%s candidates=%d wait_ms=%.3f hold_ms=%.3f",
+                table,
+                *metrics,
+            )
+        else:
+            _log.info(
+                "PostgreSQL prune delivery locks: candidates=%d wait_ms=%.3f hold_ms=%.3f",
+                *metrics,
+            )
 
 
 class PruneArchiveRetryExhaustedError(PruneRaceError):
@@ -389,16 +399,27 @@ async def _lock_delivery_tables(
     conn: AsyncConnection,
     candidates: int,
     after_transaction: AsyncExitStack | None,
+    *,
+    runs: bool = False,
 ) -> None:
+    if after_transaction is None or conn.dialect.name != "postgresql":
+        await _lock_delivery_writes(conn)
+        return
+
+    grants: list[tuple[str, float, float]] = []
     requested = time.monotonic()
 
     def mark_granted() -> None:
-        if after_transaction is not None:
-            after_transaction.callback(
-                _log_delivery_lock_timing, candidates, requested, time.monotonic()
-            )
+        nonlocal requested
+        grants.append(("terminal_consumers", requested, time.monotonic()))
+        # A failure acquiring the second lock still leaves the first held until rollback.
+        after_transaction.callback(_log_delivery_lock_timing, candidates, grants, runs=runs)
+        if runs:
+            requested = time.monotonic()
 
     await _lock_delivery_writes(conn, on_consumer_lock=mark_granted)
+    if runs:
+        grants.append(("terminal_deliveries", requested, time.monotonic()))
 
 
 async def _unowed_sessions(conn: AsyncConnection, session_ids: list[str]) -> tuple[list[str], int]:
@@ -905,6 +926,7 @@ async def _prune_run_chunk(
     retention_params: tuple[Any, ...],
     archive_destination: Path | None,
     archive_id: str,
+    after_transaction: AsyncExitStack | None = None,
 ) -> tuple[int, int]:
     """Archive-then-delete one chunk of candidate schedule_run ids in the caller's transaction.
 
@@ -931,7 +953,7 @@ async def _prune_run_chunk(
     if not run_ids:
         return 0, 0
 
-    await _lock_delivery_writes(conn)
+    await _lock_delivery_tables(conn, len(run_ids), after_transaction, runs=True)
     retained = await _owed_retention_roots(conn, "schedule_run", run_ids)
     run_ids = [rid for rid in run_ids if rid not in retained]
     if not run_ids:
@@ -1193,7 +1215,7 @@ async def prune_old_data(
             chunk_index += 1
             archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index, kind="run")
             try:
-                async with db.transaction() as conn:
+                async with AsyncExitStack() as after_transaction, db.transaction() as conn:
                     chunk_pruned, retained = await _prune_run_chunk(
                         conn,
                         chunk_ids,
@@ -1202,6 +1224,7 @@ async def prune_old_data(
                         retention_params=run_retention_params,
                         archive_destination=PRUNE_ARCHIVE_DIR,
                         archive_id=archive_id,
+                        after_transaction=after_transaction,
                     )
             except _DeliveryReadError as exc:
                 runs_unverified += exc.count

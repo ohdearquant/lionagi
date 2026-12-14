@@ -1116,11 +1116,16 @@ in that zone), and the next plan reports `UNCHANGED`.
   the verifier discards the ZIP and reports the database error. An interrupted
   commit can leave a verified ZIP in place, so a ZIP alone cannot establish deletion.
   Age-based prune events list the archive IDs of committed deletions.
-- **PostgreSQL delivery lock timing.** Each grant logs a candidate count,
-  `wait_ms` until the consumer-table lock is acquired and `hold_ms` from
-  that grant through transaction completion. The hold includes the wait for
-  the delivery-table lock. Root count is capped by `PRUNE_CHUNK_ROWS`.
-  The number of dependent rows and concurrent writers also affect elapsed time.
+- **PostgreSQL delivery lock timing.** Session pruning logs the consumer
+  lock. Schedule-run pruning logs a separate entry for each granted lock on
+  `terminal_consumers` and `terminal_deliveries`. Each entry reports the
+  eligible candidate count before the debt check, `wait_ms` from request to
+  grant and `hold_ms` from that grant through transaction exit, including
+  rollback. The consumer hold includes the wait for the delivery lock.
+  Both holds include any run archive write. Use the delivery hold to estimate
+  how long unrelated ACK writes can be blocked. The intervals overlap.
+  `PRUNE_CHUNK_ROWS` caps roots. Dependent row counts and concurrent writers
+  also affect elapsed time.
 - **Orphan cleanup** — Scoped to pruned lineage only; never touches rows
   outside it, to avoid a newborn-orphan race where `_persist.py` commits a
   progression before the session row exists.
