@@ -1096,12 +1096,13 @@ in that zone), and the next plan reports `UNCHANGED`.
   `runs_retained_for_delivery`. The CLI reports its delivery retention count
   alongside ordinary references. Its skipped-session total counts a session
   protected by both reasons once. If the delivery query fails, the entire affected
-  selection rolls back. The CLI reports the number it kept for that reason. The age
-  prune audit separates `sessions_with_unverified_delivery` and
-  `runs_with_unverified_delivery` from records with known outstanding deliveries.
+  selection rolls back. The age prune audit separates
+  `sessions_with_unverified_delivery` and `runs_with_unverified_delivery` from records
+  with known outstanding deliveries.
   PostgreSQL locks the selected resolver rows before checking consumer and ACK
-  state. SQLite holds the writer reservation. Schedule-run archiving currently
-  runs inside that same transaction.
+  state. SQLite holds the writer reservation. The delivery locks cover schedule-run
+  archiving through deletion so no new debt can change the set of runs between
+  selecting the archive members and deleting them.
 - **PostgreSQL session archives.** Explicit and age-based pruning select the
   ZIP members in a repeatable read snapshot, close the snapshot and publish
   the verified archive. A new transaction checks row identities, preimages
