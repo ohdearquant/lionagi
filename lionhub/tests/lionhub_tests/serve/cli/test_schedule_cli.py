@@ -726,6 +726,40 @@ def test_schedule_list_only_shows_page_hints_when_rows_are_omitted(monkeypatch, 
 
 
 @pytest.mark.parametrize(
+    "total,limit,offset,last",
+    [(200, 100, 200, 100), (201, 100, 300, 200), (13, 5, 2**63 - 1, 10)],
+)
+def test_schedule_list_empty_page_points_to_the_last_page(
+    monkeypatch, capsys, total, limit, offset, last
+):
+    import lionhub.serve.cli.schedule as sched_mod
+
+    body = {"schedules": [], "total": total, "truncated": True}
+    monkeypatch.setattr(sched_mod, "_api", lambda path: body)
+    assert _run_schedule_args(["list", "--limit", str(limit), "--offset", str(offset)]) == 0
+    out = capsys.readouterr().out
+    assert (
+        out.splitlines()[-1] == f"Previous page: li schedule list --limit {limit} --offset {last}"
+    )
+    assert "Next page:" not in out
+
+
+def test_schedule_list_uses_the_declared_limits_for_default_and_legacy_pages(monkeypatch):
+    from lionhub.orchestration.schedule import parsing
+
+    monkeypatch.setattr(parsing, "_LIST_LIMIT_MIN", 2)
+    monkeypatch.setattr(parsing, "_LIST_LIMIT_MAX", 9)
+    monkeypatch.setattr(parsing, "_LIST_LIMIT_DEFAULT", 5)
+    args = _parse_schedule_args(["list"])
+    assert args.limit == 5
+    assert parsing._schedule_list_path(args) == "/"
+    assert parsing._schedule_list_result(args, {"schedules": []})["total"] is None
+    for limit in (1, 10):
+        with pytest.raises(ValueError, match="between 2 and 9"):
+            parsing._schedule_list_path(_parse_schedule_args(["list", "--limit", str(limit)]))
+
+
+@pytest.mark.parametrize(
     "flag,value", [("--limit", 0), ("--limit", 201), ("--offset", -1), ("--offset", 2**63)]
 )
 def test_schedule_list_validates_before_contacting_studio(monkeypatch, capsys, flag, value):

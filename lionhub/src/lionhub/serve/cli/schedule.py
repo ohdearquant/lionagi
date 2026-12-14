@@ -101,7 +101,11 @@ def _cmd_list(args: argparse.Namespace) -> int:
         print(f"Showing {count} of {total} schedules. Omitted {total - count}.")
         command = f"li schedule list --limit {args.limit} --offset"
         if args.offset:
-            previous = max(0, args.offset - args.limit) if count else 0
+            previous = (
+                max(0, args.offset - args.limit)
+                if count
+                else (total - 1) // args.limit * args.limit
+            )
             print(f"Previous page: {command} {previous}")
         if args.offset + count < total:
             print(f"Next page: {command} {args.offset + count}")
