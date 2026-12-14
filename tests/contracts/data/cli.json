@@ -986,6 +986,17 @@
             "default": null,
             "choices": null,
             "help": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there."
+          },
+          {
+            "option_strings": [
+              "--deadline-grace"
+            ],
+            "dest": "deadline_grace",
+            "required": false,
+            "nargs": null,
+            "default": null,
+            "choices": null,
+            "help": "With --timeout, wait this many extra seconds for active work. Zero cuts off at the deadline."
           }
         ],
         "subparsers": {}

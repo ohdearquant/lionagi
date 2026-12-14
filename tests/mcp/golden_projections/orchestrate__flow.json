@@ -48,6 +48,11 @@
         "type": "string",
         "x-flag": "--cwd"
       },
+      "deadline_grace": {
+        "description": "With `timeout`, wait this many extra seconds for active work. Zero cuts off at the deadline.",
+        "type": "number",
+        "x-flag": "--deadline-grace"
+      },
       "dry_run": {
         "default": false,
         "description": "Plan the DAG but don't execute. Shows agents, deps, and model resolution.",

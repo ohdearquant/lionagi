@@ -517,6 +517,8 @@ def _run_orch_command(coro, *, verbose: bool, extra_handlers: tuple = ()) -> tup
     exit_code) pairs checked before the shared map, for pattern-specific
     exceptions without repeating the common mapping.
     """
+    from lionhub.orchestration.flow._deadline import _FlowDeadlineError
+
     try:
         result = run_async(coro)
     except (TimeoutError, LionTimeoutError) as e:
@@ -524,7 +526,7 @@ def _run_orch_command(coro, *, verbose: bool, extra_handlers: tuple = ()) -> tup
         return None, EXIT_CODE_BY_STATUS["timed_out"]
     except KeyboardInterrupt:
         return None, EXIT_CODE_BY_STATUS["aborted"]
-    except NestedAgentRefusedError as exc:
+    except (NestedAgentRefusedError, _FlowDeadlineError) as exc:
         log_error(str(exc))
         return None, EXIT_CODE_BY_STATUS["failed"]
     except BaseException as exc:
@@ -696,6 +698,18 @@ def run_orchestrate(args: argparse.Namespace) -> int:
         return EXIT_CODE_BY_STATUS.get(fanout_terminal_status, 0)
 
     if args.orch_command == "flow":
+        grace = getattr(args, "deadline_grace", None)
+        if grace is not None:
+            from lionhub.orchestration.flow._deadline import _validate_grace
+
+            if getattr(args, "resume", None):
+                log_error("--resume uses the recorded timeout and grace. Omit --deadline-grace.")
+                return 1
+            try:
+                _validate_grace(args.timeout, grace)
+            except ValueError as exc:
+                log_error(str(exc))
+                return 1
         approved = vars(args).get("playbook.approved")
         if approved is not None and (
             not isinstance(approved, ApprovedPlaybook)
@@ -969,6 +983,7 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 team_max_rounds=getattr(args, "team_max_rounds", 2),
                 cwd=args.cwd,
                 timeout=args.timeout,
+                **({"deadline_grace": grace} if grace is not None else {}),
                 agent_name=args.agent,
                 bare=args.bare,
                 workers_str=args.workers,
