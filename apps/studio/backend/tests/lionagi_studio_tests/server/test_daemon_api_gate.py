@@ -777,7 +777,7 @@ def test_schedules_list_response_shape(tmp_path, monkeypatch):
 
     r = client.get("/api/schedules/")
     assert r.status_code == 200
-    assert sorted(r.json().keys()) == ["schedules"]
+    assert sorted(r.json().keys()) == ["limit", "offset", "schedules", "total", "truncated"]
 
 
 def test_schedules_limits_response_shape(tmp_path, monkeypatch):

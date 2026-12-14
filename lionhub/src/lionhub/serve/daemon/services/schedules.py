@@ -14,7 +14,7 @@ import unicodedata
 from datetime import datetime
 from functools import partial as _partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -713,24 +713,32 @@ async def list_schedules(
         rows = await db.list_schedules(
             enabled=enabled, trigger_type=trigger_type, project=project, limit=limit
         )
-        ids = [row["id"] for row in rows]
-        used_by_id = await db.count_schedule_runs_batch(ids, chain_depth=0)
-        streaks_by_id = await db.schedule_run_streaks(ids)
-        health_evidence_by_id = await db.schedule_health_evidence(ids)
-        recent_by_id = await _recent_run_summaries(db, ids) if include_recent_runs else None
-        now = time.time()
-        for row in rows:
-            if recent_by_id is not None:
-                row["recent_runs_summary"] = recent_by_id[row["id"]]
-            if row.get("max_runs"):
-                row["remaining_runs"] = max(row["max_runs"] - used_by_id[row["id"]], 0)
-            if row.get("budget_usd") or row.get("budget_tokens"):
-                await _attach_spend(db, row)
-            streak, last_status = streaks_by_id[row["id"]]
-            row["consecutive_failures"] = streak
-            row["last_status"] = last_status
-            row.update(compute_schedule_health(row, health_evidence_by_id[row["id"]], now=now))
+        await _enrich_schedules(db, rows, include_recent_runs)
     return rows
+
+
+async def _enrich_schedules(
+    db: StateDB, rows: list[dict[str, Any]], include_recent_runs: bool
+) -> None:
+    if not rows:
+        return
+    ids = [row["id"] for row in rows]
+    used_by_id = await db.count_schedule_runs_batch(ids, chain_depth=0)
+    streaks_by_id = await db.schedule_run_streaks(ids)
+    health_evidence_by_id = await db.schedule_health_evidence(ids)
+    recent_by_id = await _recent_run_summaries(db, ids) if include_recent_runs else None
+    now = time.time()
+    for row in rows:
+        if recent_by_id is not None:
+            row["recent_runs_summary"] = recent_by_id[row["id"]]
+        if row.get("max_runs"):
+            row["remaining_runs"] = max(row["max_runs"] - used_by_id[row["id"]], 0)
+        if row.get("budget_usd") or row.get("budget_tokens"):
+            await _attach_spend(db, row)
+        streak, last_status = streaks_by_id[row["id"]]
+        row["consecutive_failures"] = streak
+        row["last_status"] = last_status
+        row.update(compute_schedule_health(row, health_evidence_by_id[row["id"]], now=now))
 
 
 # The schedule_runs columns the run-summary surfaces serve. The table also carries
@@ -1804,18 +1812,31 @@ _post = _partial(studio_route, method="POST", area="schedules")
 
 @_get("/schedules/", name="list_schedules")
 async def list_schedules_route(
-    enabled: bool | None = Query(default=None),
-    trigger_type: str | None = Query(default=None),
-    project: str | None = Query(default=None),
+    enabled: bool | None = None,
+    trigger_type: str | None = None,
+    project: str | None = None,
     include_recent_runs: bool = False,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ) -> dict[str, Any]:
-    rows = await list_schedules(
-        enabled=enabled,
-        trigger_type=trigger_type,
-        project=project,
-        include_recent_runs=include_recent_runs,
-    )
-    return {"schedules": [_schedule_summary(row) for row in rows]}
+    rows, total = [], 0
+    if not state_db_known_absent():
+        async with StateDB(readonly=read_only_open_supported()) as db:
+            rows, total = await db.list_schedule_page(
+                enabled=enabled,
+                trigger_type=trigger_type,
+                project=project,
+                limit=limit,
+                offset=offset,
+            )
+            await _enrich_schedules(db, rows, include_recent_runs)
+    return {
+        "schedules": [_schedule_summary(row) for row in rows],
+        "limit": limit,
+        "offset": offset,
+        "total": total,
+        "truncated": len(rows) < total,
+    }
 
 
 @_get("/schedules/limits", name="schedule_limits")
