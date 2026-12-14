@@ -3582,7 +3582,7 @@ async def _execute_dag(
     checkpoint_items_seed: dict[str, Any] | None = None,
     team_max_rounds: int = 2,
     checkpoint_skip_ids: set[str] | None = None,
-    planner_deadline: tuple[float, CancelScope] | None = None,
+    admission_deadline: float | None = None,
 ) -> _ExecResult:
     """Drive the planning engine over the DAG and collect per-agent results.
     checkpoint_config gates the checkpoint writer (opt-in); checkpoint_spawned_seed
@@ -3660,10 +3660,7 @@ async def _execute_dag(
     # checkpoint writer's per-completion hook read from it.
     from lionagi.operations.flow import _FlowAdmission
 
-    _executor_ref = _FlowAdmission(
-        planner_deadline[0] if planner_deadline is not None else None,
-        dag_state.replacements,
-    )
+    _executor_ref = _FlowAdmission(admission_deadline, dag_state.replacements)
     _checkpoint_failures: list[BaseException] = []
 
     # Handed out on the result so a later phase sharing this engine run can
@@ -3878,13 +3875,18 @@ async def _execute_dag(
         try:
             await _checkpoint_writer.flush()
         except Exception as exc:
-            if planner_deadline is not None or (not _graph_v2 and seed):
+            if admission_deadline is not None or (not _graph_v2 and seed):
                 raise FlowPlanError(f"Could not save the flow plan: {exc}") from exc
-        if planner_deadline is not None:
-            if current_time() >= planner_deadline[0]:
-                raise LionTimeoutError(
-                    "Flow timed out before execution. The plan was saved for resume."
-                )
+        # A fully restored plan may already have finished. Let the executor
+        # distinguish restored results from assignments still needing admission.
+        if (
+            not checkpoint_ops_seed
+            and admission_deadline is not None
+            and current_time() >= admission_deadline
+        ):
+            raise LionTimeoutError(
+                "Flow timed out before execution. The plan was saved for resume."
+            )
     # A command node writes its process group through the run's writer once it starts (H3).
     env.command_checkpoint = _checkpoint_writer
     # Every item of a flow node is in the run's manifest from the start (H8): each item the
@@ -4831,7 +4833,7 @@ async def _execute_dag(
 
     deferred = {str(key) for key in _executor_ref.deferred}
     if _checkpoint_writer is not None and not _graph_v2:
-        if _checkpoint_failures and (planner_deadline is not None or dag_state.reactive):
+        if _checkpoint_failures and (admission_deadline is not None or dag_state.reactive):
             raise FlowPlanError("Could not save a flow operation.") from _checkpoint_failures[0]
         if deferred - known_node_strs:
             # Preserve graph order. A chain can contain two retries of the same
@@ -5132,7 +5134,7 @@ async def _execute_dag(
         try:
             await _checkpoint_writer.record_response_digests(response_digests)
         except Exception as exc:
-            if planner_deadline is not None:
+            if admission_deadline is not None:
                 raise FlowPlanError("Could not save flow response digests.") from exc
             # The entries then hold no response digest, and a resume refuses a response
             # file it finds in their directories.
@@ -5154,6 +5156,16 @@ async def _execute_dag(
 
     spawn_note = f" (+{n_spawned} spawned)" if n_spawned else ""
     progress(f"DAG done ({t_exec_elapsed:.1f}s){spawn_note}.")
+
+    # Once persistence has settled, only withheld work interrupts the run.
+    if (
+        admission_deadline is not None
+        and getattr(env, "_failed_operation_evidence", None)
+        and current_time() >= admission_deadline
+    ):
+        raise FlowPlanError("A flow operation failed while draining workers.")
+    if deferred:
+        raise LionTimeoutError("Flow timed out after saving worker progress.")
 
     return _ExecResult(
         agent_results=agent_results,
@@ -5178,6 +5190,7 @@ async def _synthesize(
     *,
     synthesis_model: str | None,
     model_spec: str,
+    admission_deadline: float | None = None,
 ) -> dict | None:
     """Synthesize leaf-node outputs via the orchestrator branch; returns result dict or None."""
     agent_results = exec_result.agent_results
@@ -5280,12 +5293,20 @@ async def _synthesize(
     previous_reply_id = (
         getattr(env.orc_branch.msgs.last_response, "id", None) if capture_response else None
     )
+    # Phase setup can cross the deadline. Check at invocation too, using a
+    # separate executor reference so worker observers keep their original one.
+    admission = None
+    if admission_deadline is not None:
+        from lionagi.operations.flow import _FlowAdmission
+
+        admission = _FlowAdmission(admission_deadline, {}, settled_inputs_for=synth_node)
     synth_exc: BaseException | None = None
     try:
         synth_result_raw = await exec_result.engine_run.run_dag(
             synth_graph,
             verbose=env.verbose,
             skip_signal_ops=already_ran,
+            **({"executor_ref": admission} if admission is not None else {}),
         )
     except BaseException as exc:
         synth_exc = exc
@@ -5300,6 +5321,10 @@ async def _synthesize(
                 cancellation_in_flight=isinstance(synth_exc, _asyncio.CancelledError),
                 in_flight_exc=synth_exc,
             )
+    if admission is not None and admission.deferred:
+        raise LionTimeoutError("Flow timed out before synthesis.")
+    if admission is not None and synth_node in synth_result_raw.get("failed_operations", ()):
+        raise FlowPlanError("Synthesis failed.")
     t_synth_elapsed = time.monotonic() - t_synth
     if str(synth_node) in {str(x) for x in synth_result_raw.get("skipped_operations", ())}:
         # The executor skipped the synthesis node, as it does when a final worker is a gate
@@ -5934,19 +5959,17 @@ async def _run_flow(
                 checkpoint_config=_checkpoint_config,
             )
             if timeout:
-                # A planned flow or version 1 graph closes admission without
-                # cancelling a running worker. Version 2 graphs retain H9.
                 env.budget_deadline_epoch = time.time() + timeout
-                drain_workers = graph_source is None or graph_source.version != 2
-                deadline = current_time() + timeout
-                with move_on_after(None if drain_workers else timeout) as cancel_scope:
-                    if drain_workers:
-                        inner_kw["planner_deadline"] = (deadline, cancel_scope)
+            # Only version 2 written graphs use a cancelling deadline (H9).
+            if timeout and graph_source is not None and graph_source.version == 2:
+                with move_on_after(timeout) as cancel_scope:
                     result = await _run_flow_inner(model_spec, prompt, **inner_kw)
                 if cancel_scope.cancelled_caught:
                     _terminal_status = "timed_out"
                     raise LionTimeoutError(f"Flow timed out after {timeout}s")
             else:
+                if timeout:
+                    inner_kw["admission_deadline"] = current_time() + timeout
                 result = await _run_flow_inner(model_spec, prompt, **inner_kw)
         except BaseException as exc:
             _terminal_status = classify_exception(exc)
@@ -6202,7 +6225,7 @@ async def _run_flow_inner(
     checkpoint_config: dict | None = None,
     graph_source: GraphSource | None = None,
     resume_source_run: RunDir | None = None,
-    planner_deadline: tuple[float, CancelScope] | None = None,
+    admission_deadline: float | None = None,
 ) -> str:
     """Sequence the flow phases: plan → [dry-run] → build → execute → synthesize → finalize.
 
@@ -6354,7 +6377,7 @@ async def _run_flow_inner(
         progress("Planning DAG...")
         await _persist_session_phase(env, "planning")
         for retry in (False, True):
-            if planner_deadline is not None and current_time() >= planner_deadline[0]:
+            if admission_deadline is not None and current_time() >= admission_deadline:
                 raise LionTimeoutError(
                     "Flow timed out before a plan was ready. No resumable checkpoint exists."
                 )
@@ -6651,17 +6674,8 @@ async def _run_flow_inner(
         checkpoint_spawned_seed=spawned,
         checkpoint_items_seed=_checkpoint_items(resume_checkpoint),
         team_max_rounds=team_max_rounds,
-        **({"planner_deadline": planner_deadline} if planner_deadline else {}),
+        admission_deadline=admission_deadline,
     )
-
-    if planner_deadline is not None:
-        deadline, scope = planner_deadline
-        if current_time() >= deadline:
-            if getattr(env, "_failed_operation_evidence", None):
-                raise FlowPlanError("A flow operation failed while draining workers.")
-            raise LionTimeoutError("Flow timed out after saving worker progress.")
-        # Keep the existing budget for the subsequent synthesis phase.
-        scope.deadline = deadline
 
     synthesis_result = None
     # A written graph's result is each node's output: it has no synthesis pass, and a
@@ -6679,6 +6693,7 @@ async def _run_flow_inner(
             exec_result,
             synthesis_model=synthesis_model,
             model_spec=model_spec,
+            admission_deadline=admission_deadline,
         )
 
     output = _finalize_flow(
