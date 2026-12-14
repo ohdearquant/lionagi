@@ -67,6 +67,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lionhub.providers._probe_record import _prepare_record, _replace_record
 from lionhub.providers._tools_probe_server import ANSWER, MCP_SERVER_SOURCE, TOOL, logged_methods
 from lionhub.providers.anthropic import claude_read_probe as read_probe
 from lionhub.providers.openai import codex_sandbox_probe as sandbox_probe
@@ -523,28 +524,16 @@ def write_record(binary: str, rows: Sequence[Mapping[str, Any]], runs: Mapping[s
     """Write the tools record for ``binary``, replacing any earlier one. ``mcp_flags`` holds the
     MCP flags measured, with ``{server}``, ``{command}`` and ``{args}`` where a launch puts its
     own."""
-    resolved = os.path.realpath(binary)
-    version = codex_binary_version(binary)
-    if version is None:
-        raise RuntimeError(f"the version of {binary!r} cannot be read")
-    sha256 = binary_sha256(resolved)
-    if sha256 is None:
-        raise RuntimeError(f"the bytes of {binary!r} cannot be read")
-    path = tools_record_path(resolved, version, sha256)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "format": _RECORD_FORMAT,
-        "binary": resolved,
-        "version": version,
-        "sha256": sha256,
-        "mcp_flags": mcp_flags("{server}", "{command}", ["{args}"]),
-        "rows": [dict(row) for row in rows],
-        "runs": {name: dict(run) for name, run in runs.items()},
-        "probed_at": datetime.now(UTC).isoformat(),
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path, record = _prepare_record(
+        binary, codex_binary_version, binary_sha256, tools_record_path, _RECORD_FORMAT
+    )
+    record.update(
+        mcp_flags=mcp_flags("{server}", "{command}", ["{args}"]),
+        rows=[dict(row) for row in rows],
+        runs={name: dict(run) for name, run in runs.items()},
+        probed_at=datetime.now(UTC).isoformat(),
+    )
+    _replace_record(path, record)
     return path
 
 

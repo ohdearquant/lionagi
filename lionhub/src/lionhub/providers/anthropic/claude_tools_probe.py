@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi._errors import ConfigurationError
+from lionhub.providers._probe_record import _prepare_record, _replace_record
 from lionhub.providers._tools_probe_server import ANSWER as _ANSWER
 from lionhub.providers._tools_probe_server import MCP_SERVER_SOURCE as _MCP_SERVER_SOURCE
 from lionhub.providers._tools_probe_server import TOOL as _TOOL
@@ -488,29 +489,21 @@ def write_record(
     """Write the tools record for ``binary``, replacing any earlier one made with the same extra
     flags. ``tool_flags`` holds the flags measured, with ``{mcp_config}`` and ``{server}`` where a
     launch puts its own, and ``extra_flags`` what every run had after them."""
-    resolved = os.path.realpath(binary)
-    version = read_probe._binary_version(binary)
-    if version is None:
-        raise RuntimeError(f"the version of {binary!r} cannot be read")
-    sha256 = read_probe._sha256(resolved)
-    if sha256 is None:
-        raise RuntimeError(f"the bytes of {binary!r} cannot be read")
-    path = tools_record_path(resolved, version, sha256, extra_flags)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "format": _RECORD_FORMAT,
-        "binary": resolved,
-        "version": version,
-        "sha256": sha256,
-        "tool_flags": tools_off_flags("{mcp_config}", "{server}"),
-        "extra_flags": list(extra_flags),
-        "runs": {name: dict(run) for name, run in runs.items()},
-        "probed_at": datetime.now(UTC).isoformat(),
-        "arms": {name: dict(arm) for name, arm in arms.items()},
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path, record = _prepare_record(
+        binary,
+        read_probe._binary_version,
+        read_probe._sha256,
+        lambda resolved, version, digest: tools_record_path(resolved, version, digest, extra_flags),
+        _RECORD_FORMAT,
+    )
+    record.update(
+        tool_flags=tools_off_flags("{mcp_config}", "{server}"),
+        extra_flags=list(extra_flags),
+        runs={name: dict(run) for name, run in runs.items()},
+        probed_at=datetime.now(UTC).isoformat(),
+        arms={name: dict(arm) for name, arm in arms.items()},
+    )
+    _replace_record(path, record)
     return path
 
 
