@@ -189,7 +189,7 @@ Acceptance, in the implementing changes' tests:
 
 ### Amendment 1 addendum on revision storage and input binding
 
-**Status: Proposed (2026-12-13).**
+**Status: Accepted (2026-12-13).**
 
 These rules cover create, update, preflight (`check-run`) and run. They preserve the revision
 format and both workflow versions. Section 7 narrows A2's default for playbooks.
@@ -226,8 +226,9 @@ tokens or refuse the edit.
 
 For a float, encode the parsed value. Write every integral float as a decimal integer regardless
 of magnitude, including `1e300`. Both `-0.0` and `0.0` encode to the single byte `0` (hex `30`).
-For a nonintegral float, use the shortest round-trip digits and the shorter of plain and unpadded
-exponent forms, preferring plain on a tie. Preserve historical hashes.
+For a nonintegral float, use the shortest round-trip digits (of those, the digits nearest the
+exact binary value) and the shorter of plain and unpadded exponent forms, preferring plain on a
+tie. Preserve historical hashes.
 
 **Check.** Compare the integer tokens 9007199254740991, 9007199254740992 and 9007199254740993,
 including negative counterparts. The three integers must remain distinct. Test 1 and 1.0 for
@@ -275,8 +276,9 @@ inclusive.
 
 - **2 MiB (2,097,152 bytes) per HTTP request.** Count the full body after decompression and before
   JSON parsing, including whitespace, `expected_spec`, `expected_profiles` and `inputs`. Measure the
-  bytes received even for chunked requests or an absent length. Refuse excess before store or
-  provider work.
+  bytes received even for chunked requests or an absent length. Count decompressed bytes as they are
+  produced and stop reading at the limit; never decompress or buffer the whole body before the
+  check. Refuse excess before store or provider work.
 - **1 MiB (1,048,576 bytes) per saved spec.** Check the canonical bytes before appending a revision,
   including the first. Apply the same limit to non-HTTP saves. Keep existing revisions readable.
 
