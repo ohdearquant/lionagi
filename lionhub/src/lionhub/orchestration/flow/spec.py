@@ -113,6 +113,87 @@ def _take_playbook_args(argv: list[str]) -> dict | None:
     return values
 
 
+def _parse_argument_hint(hint: str) -> dict:
+    """Parse CC-style argument-hint string into an args schema."""
+    import re
+
+    schema: dict = {}
+    pattern = re.compile(r"\[--([a-zA-Z][a-zA-Z0-9_-]*)(?:\s+([A-Z_][A-Z0-9_]*))?\]")
+    for match in pattern.finditer(hint or ""):
+        flag_name = match.group(1).replace("-", "_")
+        value_placeholder = match.group(2)
+        if value_placeholder is None:
+            schema[flag_name] = {"type": "bool", "default": False}
+        else:
+            schema[flag_name] = {"type": "str", "default": None}
+    return schema
+
+
+def _coerce_arg_value(name: str, value, type_str: str):
+    if value is None:
+        return None, None
+    if type_str == "bool":
+        return bool(value), None
+    if type_str == "str":
+        return str(value), None
+    try:
+        if type_str == "int":
+            return int(value), None
+        if type_str == "float":
+            return float(value), None
+    except (TypeError, ValueError):
+        return (
+            None,
+            f"arg --{name.replace('_', '-')} expected {type_str}, got {value!r}",
+        )
+    return value, None
+
+
+def _derive_args_schema_from_spec(spec: dict) -> dict:
+    if isinstance(spec.get("args"), dict):
+        schema: dict = {}
+        for name, field in spec["args"].items():
+            if not isinstance(field, dict):
+                continue
+            schema[name] = {
+                "type": field.get("type", "str"),
+                "default": field.get("default"),
+                "help": field.get("help", ""),
+            }
+        return schema
+    if spec.get("argument-hint"):
+        return _parse_argument_hint(spec["argument-hint"])
+    return {}
+
+
+def _playbook_values(schema: dict, supplied: dict, *, forwarded: bool) -> dict:
+    """Apply defaults and coerce supplied values using the declared types."""
+    values = {}
+    for name, field in schema.items():
+        if field.get("default") is not None:
+            values[name] = field["default"]
+        raw = supplied.get(name)
+        if raw is None:
+            continue
+        kind = field.get("type", "str")
+        if forwarded:
+            if kind == "bool":
+                if str(raw).lower() not in ("true", "false"):
+                    raise ValueError(f"Expected boolean playbook argument {name!r}")
+                raw = str(raw).lower() == "true"
+            elif isinstance(raw, bool):
+                raise ValueError(f"Unexpected boolean playbook argument {name!r}")
+            else:
+                raw = str(raw)
+        value, err = _coerce_arg_value(name, raw, kind)
+        if forwarded and (err or isinstance(value, float) and not math.isfinite(value)):
+            raise ValueError(f"Invalid playbook argument {name!r}")
+        if err:
+            raise ValueError(err)
+        values[name] = value
+    return values
+
+
 def normalize_flow_spec_keys(data: dict[Any, Any]) -> dict[str, Any]:
     """Normalize dashed top-level keys exactly as the CLI loader does."""
     normalized: dict[str, Any] = {}

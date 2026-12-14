@@ -56,20 +56,9 @@ def _scan_argv_for_playbook_name(argv: list[str]) -> str | None:
 
 
 def _derive_args_schema_from_spec(spec: dict) -> dict:
-    if isinstance(spec.get("args"), dict):
-        schema: dict = {}
-        for name, field in spec["args"].items():
-            if not isinstance(field, dict):
-                continue
-            schema[name] = {
-                "type": field.get("type", "str"),
-                "default": field.get("default"),
-                "help": field.get("help", ""),
-            }
-        return schema
-    if spec.get("argument-hint"):
-        return _parse_argument_hint(spec["argument-hint"])
-    return {}
+    from lionhub.orchestration.flow.spec import _derive_args_schema_from_spec as derive
+
+    return derive(spec)
 
 
 def _prepare_playbook(flow_parser: argparse.ArgumentParser, argv: list[str]) -> list[str]:
@@ -411,45 +400,21 @@ def _resolve_playbook_path(name: str) -> tuple[object, str | None]:
 
 
 def _parse_argument_hint(hint: str) -> dict:
-    """Parse CC-style argument-hint string into an args schema."""
-    import re
+    from lionhub.orchestration.flow.spec import _parse_argument_hint as parse
 
-    schema: dict = {}
-    pattern = re.compile(r"\[--([a-zA-Z][a-zA-Z0-9_-]*)(?:\s+([A-Z_][A-Z0-9_]*))?\]")
-    for match in pattern.finditer(hint or ""):
-        flag_name = match.group(1).replace("-", "_")
-        value_placeholder = match.group(2)
-        if value_placeholder is None:
-            schema[flag_name] = {"type": "bool", "default": False}
-        else:
-            schema[flag_name] = {"type": "str", "default": None}
-    return schema
+    return parse(hint)
 
 
 def _coerce_arg_value(name: str, value, type_str: str):
-    if value is None:
-        return None, None
-    if type_str == "bool":
-        return bool(value), None
-    if type_str == "str":
-        return str(value), None
-    try:
-        if type_str == "int":
-            return int(value), None
-        if type_str == "float":
-            return float(value), None
-    except (TypeError, ValueError):
-        return (
-            None,
-            f"arg --{name.replace('_', '-')} expected {type_str}, got {value!r}",
-        )
-    return value, None
+    from lionhub.orchestration.flow.spec import _coerce_arg_value as coerce
+
+    return coerce(name, value, type_str)
 
 
 def _playbook_bindings(
     args: argparse.Namespace, spec: dict, forwarded: dict | None, *, strict: bool
 ) -> tuple[dict, set[str]]:
-    import math
+    from lionhub.orchestration.flow.spec import _playbook_values
 
     projected = getattr(args, "_playbook_args_schema", None)
     schema = projected if projected is not None else _derive_args_schema_from_spec(spec)
@@ -479,36 +444,13 @@ def _playbook_bindings(
         if "input" in forwarded and args.prompt is not None:
             raise ValueError("Conflicting playbook input")
 
-    values = {}
-    for name, field in schema.items():
-        if field.get("default") is not None:
-            values[name] = field["default"]
-        if forwarded is not None:
-            raw = forwarded.get(name)
-        elif strict and projected is None:
-            # A file has defaults but no injected custom flags.
-            continue
-        else:
-            raw = getattr(args, name, None)
-        if raw is None:
-            continue
-        kind = field.get("type", "str")
-        if forwarded is not None:
-            if kind == "bool":
-                if str(raw).lower() not in ("true", "false"):
-                    raise ValueError(f"Expected boolean playbook argument {name!r}")
-                raw = str(raw).lower() == "true"
-            elif isinstance(raw, bool):
-                raise ValueError(f"Unexpected boolean playbook argument {name!r}")
-            else:
-                raw = str(raw)
-        value, err = _coerce_arg_value(name, raw, kind)
-        if forwarded is not None and (err or isinstance(value, float) and not math.isfinite(value)):
-            raise ValueError(f"Invalid playbook argument {name!r}")
-        if err:
-            raise ValueError(err)
-        values[name] = value
-    return values, set(schema)
+    if forwarded is not None:
+        supplied = forwarded
+    elif strict and projected is None:
+        supplied = {}
+    else:
+        supplied = {name: getattr(args, name, None) for name in schema}
+    return _playbook_values(schema, supplied, forwarded=forwarded is not None), set(schema)
 
 
 def _load_flow_spec(path: str) -> dict | None:

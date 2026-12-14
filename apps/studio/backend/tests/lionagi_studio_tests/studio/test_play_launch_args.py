@@ -26,17 +26,17 @@ class TestPlaceholderGuard:
         detail = {
             "name": "audit",
             "data": {
-                "prompt": "Audit {input} in {mode} mode with {workers} workers.",
+                "prompt": "Audit {input} in {mode} mode with {reviewers} reviewers.",
                 "args": {
                     "mode": {"type": "str", "default": "quick"},
-                    "workers": {"type": "int", "default": 2},
+                    "reviewers": {"type": "int", "default": 2},
                 },
             },
         }
         monkeypatch.setattr(pb, "get_playbook", lambda name: detail)
         return detail
 
-    def _problems(self, provided_input="", provided_args=None):
+    def _problems(self, provided_input=None, provided_args=None):
         from lionagi_studio.operator.application_mcp import (
             _playbook_placeholder_problems,
         )
@@ -44,14 +44,14 @@ class TestPlaceholderGuard:
         return _playbook_placeholder_problems("audit", provided_input, provided_args or {})
 
     def test_input_plus_declared_args_pass(self, playbook):
-        assert self._problems("the parser", {"mode": "deep", "workers": 4}) is None
+        assert self._problems("the parser", {"mode": "deep", "reviewers": 4}) is None
 
     def test_declared_args_cover_even_when_omitted(self, playbook):
-        # mode/workers have defaults — only input needs providing.
+        # Both named fields have defaults. Only input needs providing.
         assert self._problems("the parser") is None
 
     def test_missing_input_refused_with_reason(self, playbook):
-        reason = self._problems("")
+        reason = self._problems()
         assert reason is not None
         assert "input" in reason
 
@@ -68,4 +68,46 @@ class TestPlaceholderGuard:
             "get_playbook",
             lambda name: {"name": name, "data": {"prompt": "Fixed task, no params."}},
         )
-        assert self._problems("") is None
+        assert self._problems() is None
+
+
+@pytest.mark.parametrize(
+    ("spec", "task", "custom", "accepted"),
+    [
+        ({"prompt": "{workers}", "args": {"workers": {"default": 2}}}, None, {}, False),
+        ({"prompt": "fixed", "args": {"workers": {}}}, None, {"workers": 2}, False),
+        ({"prompt": "{topic}", "args": {"topic": {"default": None}}}, None, {}, False),
+        ({"prompt": "{input}", "args": {"input": {}}}, "", {"input": "a"}, False),
+        ({"prompt": "{input}", "args": {"input": {}}}, None, {"input": ""}, True),
+        ({"prompt": "{debug_mode}", "argument-hint": "[--debug-mode]"}, None, {}, True),
+        ({"prompt": "{jobs}", "argument-hint": "[--jobs N]"}, None, {}, False),
+        ({"prompt": "{jobs}", "args": {"jobs": {"type": "int"}}}, None, {"jobs": "many"}, False),
+        ({"prompt": "{pr_meta} {pr_diff}"}, None, {}, False),
+        ({"prompt": "{pr_meta} {pr_diff}", "github-pr": {"pr": "{input}"}}, "1", {}, True),
+        ({"prompt": "{pr_meta}", "github_pr": {"pr": "{input}"}}, None, {}, False),
+        ({"prompt": "fixed", "github_pr": {"pr": "{pr_meta}"}}, None, {}, False),
+    ],
+    ids=[
+        "reserved-default",
+        "reserved-value",
+        "null-default",
+        "twice",
+        "custom-input",
+        "switch",
+        "hint",
+        "wrong-type",
+        "no-pr",
+        "pr",
+        "pr-input",
+        "pr-target",
+    ],
+)
+def test_operator_argument_coverage(monkeypatch, spec, task, custom, accepted):
+    from lionagi_studio.operator.application_mcp import _playbook_placeholder_problems
+    from lionagi_studio.services import playbooks
+
+    monkeypatch.setattr(playbooks, "get_playbook", lambda name: {"data": spec})
+    reason = _playbook_placeholder_problems("audit", task, custom)
+    assert (reason is None) == accepted
+    if "workers" in spec.get("args", {}):
+        assert "workers" in reason
