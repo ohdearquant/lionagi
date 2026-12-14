@@ -808,7 +808,8 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 if schema_err is not None:
                     log_error(schema_err)
                     return 1
-            strict = forwarded is not None or spec.get("strict_args", False)
+            pr_spec = spec.get("github_pr")
+            strict = pr_spec is not None or forwarded is not None or spec.get("strict_args", False)
             try:
                 playbook_ctx, declared = _playbook_bindings(args, spec, forwarded, strict=strict)
             except ValueError as exc:
@@ -822,19 +823,19 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 args.model = spec["model"]
             if args.agent is None and spec.get("agent"):
                 args.agent = spec["agent"]
-            if spec.get("github_pr") is not None:
+            if pr_spec is not None:
                 # Fetched here, under this process's GitHub sign-in, so the run's agents
                 # get the pull request as text and never need GitHub access themselves.
                 from ._github_pr import GithubPrError, fetch_pull_request, resolve_target
 
                 try:
-                    github_pr = resolve_target(spec["github_pr"], args.prompt, playbook_ctx)
+                    github_pr = resolve_target(pr_spec, args.prompt, playbook_ctx)
                     pr_meta, pr_diff = fetch_pull_request(github_pr)
                 except GithubPrError as exc:
                     log_error(str(exc))
                     return 1
-                playbook_ctx["pr_meta"] = pr_meta
-                playbook_ctx["pr_diff"] = pr_diff
+                playbook_ctx.update(pr_meta=pr_meta, pr_diff=pr_diff)
+                declared.update(("pr_meta", "pr_diff"))
             if spec.get("prompt"):
                 try:
                     args.prompt = _interpolate_prompt(
@@ -842,8 +843,7 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                         args.prompt,
                         playbook_ctx,
                         strict=strict,
-                        declared=declared
-                        | ({"pr_meta", "pr_diff"} if spec.get("github_pr") else set()),
+                        declared=declared,
                     )
                 except ValueError as exc:
                     log_error(str(exc))
