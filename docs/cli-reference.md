@@ -754,6 +754,9 @@ honoring the playbook's `strict_args` setting and its default of `false`.
    the prompt as intended. Some launchers currently omit false flags
    or empty inputs.
 
+If an existing schedule stored an explicit `false` for a boolean argument
+whose default is `true`, the playbook will run with `false`.
+
 Binding checks names and values. Keep model and tool permissions limited
 because supplied text can still influence the model.
 
