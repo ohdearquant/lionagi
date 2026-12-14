@@ -208,3 +208,62 @@ def test_invalid_forwarded_map_stops_before_worker_spawn(monkeypatch, values):
     assert code == 1
     assert "ValueError" in detail
     launch.assert_not_called()
+
+
+@pytest.mark.parametrize("prompt", ["", "task"], ids=["empty", "text"])
+def test_play_launch_refuses_two_inputs_before_argv(monkeypatch, prompt):
+    from fastapi import HTTPException
+
+    from lionhub.serve.daemon.services import launches
+
+    monkeypatch.setattr(launches.leg_host, "enabled", lambda: False)
+    monkeypatch.setattr(launches, "resolve_li_executable", lambda: pytest.fail("reached launch"))
+    request = launches.LaunchRequest(
+        action_kind="play",
+        action_playbook="audit",
+        action_prompt=prompt,
+        action_playbook_args={"input": ""},
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(launches.launch_run(request))
+    assert exc.value.status_code == 422
+    assert exc.value.detail == "action_prompt conflicts with action_playbook_args.input"
+
+
+@pytest.mark.parametrize("prompt", ["", "task"], ids=["empty", "text"])
+def test_scheduled_play_refuses_two_inputs_before_launch(prompt):
+    from lionhub.orchestration.schedule.action_validation import validate_launch_fields
+
+    args = {"input": False}
+    for source in (
+        {"action_playbook_args": args},
+        {"resolved_target": {"target": {"kind": "playbook", "args": args}}},
+    ):
+        row = {"action_kind": "play", "action_playbook": "audit", **source}
+        assert validate_launch_fields({**row, "action_prompt": None}) == "play"
+        with pytest.raises(
+            ValueError, match=r"action_prompt conflicts with action_playbook_args\.input"
+        ):
+            validate_launch_fields({**row, "action_prompt": prompt})
+
+
+def test_schedule_create_does_not_drop_playbook_args():
+    from pydantic import ValidationError
+
+    from lionhub.serve.daemon.services.schedules import CreateScheduleRequest
+
+    with pytest.raises(ValidationError) as exc:
+        CreateScheduleRequest.model_validate(
+            {
+                "name": "nightly",
+                "trigger_type": "interval",
+                "interval_sec": 600,
+                "action_kind": "play",
+                "action_playbook": "audit",
+                "action_prompt": "",
+                "action_playbook_args": {"input": "task"},
+            }
+        )
+    assert [(e["loc"], e["type"]) for e in exc.value.errors()] == [
+        (("action_playbook_args",), "extra_forbidden")
+    ]

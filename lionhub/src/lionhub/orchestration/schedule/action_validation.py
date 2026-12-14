@@ -212,15 +212,18 @@ def _playbook_args(schedule: dict) -> object:
     return {}
 
 
-def _validate_playbook_args(pb_args: object) -> None:
+def _validate_playbook_args(pb_args: object, *, prompt: str | None = None) -> None:
     """Validate a play launch's typed playbook args before argv construction.
 
-    Keep the existing launch restrictions even with a typed argument map.
-    Playbook names still project to CLI flags. Built-in options are reserved,
-    and launch values beginning with a dash remain invalid.
+    The launch forwards the map in one ``--playbook.args`` option. Built-in
+    option names stay reserved and string values cannot start with a dash.
+    An explicit prompt supplies the playbook input, even when empty.
     """
     if not isinstance(pb_args, dict):
         raise ValueError("action_playbook_args must be an object of arg name -> value")
+
+    if prompt is not None and "input" in pb_args:
+        raise ValueError("action_prompt conflicts with action_playbook_args.input")
 
     for key, value in pb_args.items():
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", key):
@@ -305,7 +308,7 @@ def validate_launch_fields(schedule: dict) -> str:
     if isinstance(extra, list):
         _validate_extra_args(extra)
     if kind == "play":
-        _validate_playbook_args(_playbook_args(schedule))
+        _validate_playbook_args(_playbook_args(schedule), prompt=schedule.get("action_prompt"))
         # `li play` has no '--' separator, so a sent prompt that starts with '-' re-parses as a
         # flag. A stored one is refused here: a manual trigger reads this before a run is
         # recorded, and a scheduled or chained fire records the refusal as its run's failure.

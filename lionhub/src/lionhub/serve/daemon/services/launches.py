@@ -123,7 +123,10 @@ def _validate_request(data: dict[str, Any]) -> leg_host.LegLaunch | None:
     if data.get("action_playbook_args") is not None and data["action_playbook_args"] != {}:
         from lionhub.orchestration.schedule.action_validation import _validate_playbook_args
 
-        _validate_playbook_args(data["action_playbook_args"])
+        _validate_playbook_args(
+            data["action_playbook_args"],
+            prompt=data.get("action_prompt") if kind == "play" else None,
+        )
         if kind != "play":
             raise ValueError("action_playbook_args is only valid for play launches")
     if kind == "engine":
