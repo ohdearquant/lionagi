@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import math
 import sys
 from pathlib import Path
 
@@ -400,6 +399,8 @@ def _coerce_arg_value(name: str, value, type_str: str):
 def _playbook_bindings(
     args: argparse.Namespace, spec: dict, forwarded: dict | None, *, strict: bool
 ) -> tuple[dict, set[str]]:
+    import math
+
     projected = getattr(args, "_playbook_args_schema", None)
     schema = projected if projected is not None else _derive_args_schema_from_spec(spec)
     if strict and projected is not None:
@@ -416,7 +417,14 @@ def _playbook_bindings(
     if forwarded is not None:
         if any(getattr(args, name, None) is not None for name in projected or ()):
             raise ValueError("Cannot mix forwarded playbook arguments and custom flags")
-        if not forwarded.keys() <= (projected or {}).keys():
+        allowed = set(projected or ())
+        if forwarded and getattr(args, "file", None):
+            from lionhub.orchestration.schedule.action_validation import _reserved_flow_flags
+
+            # File runs have declarations but no projected flags.
+            reserved = _reserved_flow_flags()
+            allowed = {name for name in schema if "--" + name.replace("_", "-") not in reserved}
+        if not forwarded.keys() <= allowed:
             raise ValueError("Undeclared forwarded playbook argument")
         if "input" in forwarded and args.prompt is not None:
             raise ValueError("Conflicting playbook input")
