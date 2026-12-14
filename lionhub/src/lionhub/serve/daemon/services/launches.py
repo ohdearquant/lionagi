@@ -229,6 +229,8 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             {},
             executable_prefix=executable_prefix,
         )
+        if data["action_kind"] == "play" and "_playbook_version" in data:
+            argv.append(f"--playbook.version={data['_playbook_version']}")
 
     digests = [item.sha256 for item in leg.inputs] if leg is not None else []
     # Pinned before anything awaits, so no sweep can remove an input between the check that

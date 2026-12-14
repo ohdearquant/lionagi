@@ -319,6 +319,9 @@ The internal `--playbook.args` option always forces strict binding, accepts at m
 UTF-8 JSON and rejects malformed, duplicate or conflicting arguments before model work, stays
 out of public help and the MCP schema, and adds no new exposure because values already travel
 in argv and a playbook argument is never a credential.
+The internal `--playbook.version` option requires the Operator's approved SHA-256 for the bytes
+used to project flags and run the playbook, rejects malformed versions before model work and
+stays out of public help, launch requests and MCP schemas.
 
 Before dispatch check the actual playbook and final arguments, even after schema projection or
 approval. Refuse undeclared or unbound names. Keep existing types (`str`, `int`, `float`, `bool`)

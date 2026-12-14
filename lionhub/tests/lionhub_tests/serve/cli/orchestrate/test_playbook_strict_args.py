@@ -137,6 +137,15 @@ def test_local_text_after_separator_cannot_force_strict_binding(play):
     )
 
 
+def test_local_input_preserves_playbook_version_text_after_separator(play):
+    play(
+        {"prompt": "{input}"},
+        "--",
+        "--playbook.version=literal",
+        expected="--playbook.version=literal",
+    )
+
+
 def test_strict_binding_checks_the_actual_declaration_after_flag_projection(play, monkeypatch):
     from lionhub.serve.cli import orchestrate
 
@@ -204,6 +213,7 @@ def test_forwarding_option_stays_out_of_flow_help(capsys):
     help_text = capsys.readouterr().out
     assert "--playbook" in help_text
     assert "--playbook.args" not in help_text
+    assert "--playbook.version" not in help_text
 
 
 @pytest.mark.parametrize(

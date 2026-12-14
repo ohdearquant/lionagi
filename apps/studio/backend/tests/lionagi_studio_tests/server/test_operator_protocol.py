@@ -730,10 +730,14 @@ async def test_application_mcp_launch_blocks_on_real_durable_human_proposal(tmp_
             "launch",
             {
                 "action_kind": "play",
-                "action_playbook": "daily-triage",
+                "action_playbook": "global/daily-triage",
+                "_playbook_version": proposal["targetVersion"],
             },
         )
     ]
+    recorded = await store.get_proposal(proposal["id"])
+    assert recorded["command"] == proposal["command"]
+    assert recorded["commandHash"] == proposal["commandHash"]
     assert result == {
         "status": "succeeded",
         "proposalId": proposal["id"],

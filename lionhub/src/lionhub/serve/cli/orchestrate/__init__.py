@@ -72,6 +72,50 @@ def _derive_args_schema_from_spec(spec: dict) -> dict:
     return {}
 
 
+def _prepare_playbook(flow_parser: argparse.ArgumentParser, argv: list[str]) -> list[str]:
+    """Project flags and run from the same approved playbook when a version is supplied."""
+    import re
+
+    version = None
+    for i, arg in enumerate(argv):
+        if arg == "--":
+            break
+        option, _, raw = arg.partition("=")
+        if option != "--playbook.version":
+            continue
+        if version is not None or not re.fullmatch(r"sha256:[0-9a-f]{64}", raw):
+            raise ValueError("Invalid playbook version")
+        version, index = raw, i
+    if version is None:
+        inject_playbook_schema_into_parser(flow_parser, argv)
+        return argv
+
+    qualified_name = _scan_argv_for_playbook_name(argv) or ""
+    if argv[1:2] != ["flow"] or not re.fullmatch(
+        r"global/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", qualified_name
+    ):
+        raise ValueError("Expected an approved playbook name")
+    from lionagi._paths import checked_lionagi_home
+    from lionhub.orchestration.flow.spec import _ApprovedPlaybook, _read_flow_spec
+
+    name = qualified_name.partition("/")[2]
+    try:
+        if qualified_name in _plugin_playbook_files():
+            raise ValueError
+        root = checked_lionagi_home("Operator playbooks") / "playbooks"
+        path, error = _resolve_global_playbook_path(name, root=root)
+        if error is not None or path is None:
+            raise ValueError
+        spec = _read_flow_spec(path, version)
+        if "args" in spec and _validate_args_schema(spec["args"]) is not None:
+            raise ValueError
+    except Exception:
+        raise ValueError(f"Cannot verify approved playbook {name!r}") from None
+    _inject_playbook_flags(flow_parser, spec)
+    flow_parser.set_defaults(**{"playbook.approved": _ApprovedPlaybook(qualified_name, path, spec)})
+    return argv[:index] + argv[index + 1 :]
+
+
 def inject_playbook_schema_into_parser(
     flow_parser: argparse.ArgumentParser, argv: list[str]
 ) -> dict:
@@ -85,6 +129,10 @@ def inject_playbook_schema_into_parser(
     spec = _load_flow_spec(str(path))
     if not isinstance(spec, dict):
         return {}
+    return _inject_playbook_flags(flow_parser, spec)
+
+
+def _inject_playbook_flags(flow_parser: argparse.ArgumentParser, spec: dict) -> dict:
     schema = _derive_args_schema_from_spec(spec)
     if not schema:
         return {}
@@ -213,9 +261,11 @@ def _playbook_resolution(name: str, path: object) -> dict[str, str]:
     return resolution
 
 
-def _resolve_global_playbook_path(name: str) -> tuple[object, str | None]:
-    """Resolve ``global/NAME`` to the user's own ``~/.lionagi/playbooks/NAME.playbook.yaml``."""
-    candidate = _global_playbook_file(name)
+def _resolve_global_playbook_path(
+    name: str, *, root: Path | None = None
+) -> tuple[Path | None, str | None]:
+    """Resolve ``global/NAME`` within the selected playbooks directory."""
+    candidate = _global_playbook_file(name) if root is None else root / f"{name}.playbook.yaml"
     if not candidate.is_file():
         return (
             None,
@@ -721,6 +771,18 @@ def run_orchestrate(args: argparse.Namespace) -> int:
         return EXIT_CODE_BY_STATUS.get(fanout_terminal_status, 0)
 
     if args.orch_command == "flow":
+        from lionhub.orchestration.flow.spec import _ApprovedPlaybook
+
+        approved = vars(args).get("playbook.approved")
+        if approved is not None and (
+            not isinstance(approved, _ApprovedPlaybook)
+            or getattr(args, "playbook", None) != approved.qualified_name
+            or getattr(args, "file", None) is not None
+            or getattr(args, "resume", None) is not None
+            or getattr(args, "graph", None) is not None
+        ):
+            log_error("Expected a fresh run of the approved playbook")
+            return 1
         forwarded = vars(args).get("playbook.args")
         if forwarded is not None and (
             not (getattr(args, "playbook", None) or getattr(args, "file", None))
@@ -778,15 +840,18 @@ def run_orchestrate(args: argparse.Namespace) -> int:
             log_error("pass either -p/--playbook or -f/--file, not both")
             return 1
         if playbook_name:
-            resolved_path, resolve_err = _resolve_playbook_path(playbook_name)
-            if resolve_err is not None:
-                log_error(resolve_err)
-                return 1
+            if approved is not None:
+                resolved_path = approved.path
+            else:
+                resolved_path, resolve_err = _resolve_playbook_path(playbook_name)
+                if resolve_err is not None:
+                    log_error(resolve_err)
+                    return 1
             file_spec = str(resolved_path)
             playbook_resolution = _playbook_resolution(playbook_name, resolved_path)
 
         if file_spec:
-            spec = _load_flow_spec(file_spec)
+            spec = approved.spec if approved is not None else _load_flow_spec(file_spec)
             if spec is None:
                 return 1
             spec_err = _validate_spec_fields(spec)
