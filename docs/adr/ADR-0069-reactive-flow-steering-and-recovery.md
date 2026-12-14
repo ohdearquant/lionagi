@@ -1044,6 +1044,133 @@ preserving pending/completed/failed retry metadata through replacement and compa
 whole-resume refusal and failure reporting; neither storage format settles Amendment 1's separate
 artifact/output questions by recorded status alone.
 
+### Proposal to bound the wait in items 1 and 8
+
+This is a **proposal**. The accepted deadline rules above still apply. In particular, an
+invoked planner or worker can currently keep the run open until external cancellation.
+The proposed change would limit the wait for an invoked call and for persistence. It would
+leave the admission deadline, the planner's one permitted retry and the synthesis rule in
+item 7 intact.
+
+#### One grace period
+
+Keep the current clock start after live setup. For a timed flow or playbook, let `D` be
+the absolute monotonic deadline, `G` the grace period and `B = D + G` the last instant the
+caller can wait. At `D` close admission to all new assignments, including a planner retry
+and synthesis. Before `B` allow work already invoked to settle and save its result. At
+`B` stop waiting. A phase change, retry, sibling call, save, cleanup or restart grants no
+more time. A reply at `D` can be saved but cannot open admission. A reply first observed
+at `B` is late. Untimed runs keep their existing behavior.
+
+Use one finite default. A caller may shorten it down to zero. Reject a negative, nonfinite
+or longer value before starting work. Measure the time to settle after admission closes
+before choosing a default. Include successful long calls, worker setup, large saves,
+provider cleanup and the slowest supported stores. Publish the distribution and how often
+each candidate limit would have interrupted a successful run.
+
+#### Outcomes and recovery
+
+In the table, **T** means `timed_out`, `run.timed_out.deadline`, `LionTimeoutError` and
+exit 124. **F** means `failed` and exit 1 for a known operation or storage failure. **H**
+means T with an explicit warning that no safe resume is available and reconciliation is
+required. H is shorthand here. It adds no terminal status. A normal completion exits 0.
+
+| Where admission closes | Returns within grace | Still unsettled at the bound | Replay |
+|---|---|---|---|
+| Planning phase write | T. Never call the planner. | T. The phase is advisory. Ignore a late change. | No plan. Report no checkpoint and allow a new run. |
+| Planner, including its one allowed retry | Valid nonempty plan goes to setup and first save. First empty with retry withheld gives T. Invalid plan, cycle, excess assignments or a second empty gives F. | H if the call cannot be accounted for. If confirmed stopped without a usable result, T. | No planner on resume. With no plan, start fresh only after any outstanding call is resolved. |
+| Building the DAG or setting up workers | Finish the minimum safe preparation to save a valid plan. Start no worker. A preparation error gives F. | T if setup is known stopped and no writer or external action remains. Otherwise H. | No checkpoint claim from a plan in memory. Preserve verified earlier input on a resumed run. |
+| First checkpoint flush | Acknowledged plan gives T. No worker outcomes. A reported write failure gives F. | H if publication is uncertain. T if definitely never published and the writer cannot return. | Only an acknowledged complete plan can resume with zero completed workers. |
+| Worker, reactive child, team round or retry | Keep each completion or failure. Save never-invoked intent under A3. Failure gives F. With required work left, T. Otherwise finish normally. | H for any invoked call with unknown effects. | Run only proven unstarted work. A recorded failure still requires explicit retry. Missing evidence of completion cannot authorize a second call. |
+| Result save or final publication | Use the actual outcome once committed. Saving past the deadline alone does not make a finished run time out. | H if a result or save is unresolved. A known failure gives F and holds unsafe replay. | Never fall back to a snapshot that could repeat an effect. |
+| Synthesis | If required and withheld, T. If invoked and successful, finish once saved. An error gives F. | H for an invoked synthesis with no known result. | Recompute a withheld synthesis from saved workers only. Keep the existing selection rule including restored spawns. |
+
+Preserve a known failure and the existing external cancellation outcomes, including 130
+for SIGINT and 143 for system cancellation. A hold on replay applies independently of
+the exit code. Apply the same outcome to the session, invocation and manifest. If a store
+is unavailable, report what was saved and reconcile missing records later. A timed-out
+caller cannot infer that an external action stopped. Never convert an invoked operation
+with an unknown result to pending work.
+
+#### Who ends the wait and what survives
+
+A supervisor in a separate process owns the caller's deadline and result. It receives
+completion acknowledgements and runs its own monotonic timer. Run provider calls, the
+event loop, synchronous checkpoint replacement, status writes and cleanup outside that
+process. Arm the timer before the first planning phase write. Cover setup and the first
+flush on resume too. The supervisor can return the result without joining a stuck child,
+waiting on its lock or writing to the blocked store. Cleanup continues separately. A timer on the
+writer's event loop or a background thread that must join at shutdown cannot give this
+bound.
+
+Before admitting a supervised attempt, durably reserve its lineage for one owner. Keep
+the run, attempt, owner generation, deadline, grace and last acknowledged checkpoint
+identity. Before granting each call or publication, record the operation or candidate
+generation as outstanding. Resolve it only on proof of its outcome and required writes.
+If the reservation cannot be established, refuse to start. With no plan, this record
+still exists independently of any checkpoint. It never counts as a plan.
+
+A worker can write only an isolated candidate. Only the supervisor can accept a
+generation for recovery. Acceptance requires an acknowledged complete save, no outstanding
+action or writer, current ownership and a decision before `B`. Serialize acceptance with
+expiry. Keep the reservation closed to replay by default, so reaching `B` needs no final
+write to make recovery safe. A late replace can affect only that owner's candidate.
+A lost acknowledgement, an interrupted supervisor or a restart without proof of a
+timely decision leaves the reservation closed. Reconcile the actual stored generation,
+writer ownership and external effects before permitting another attempt. A clock reading
+from a different boot cannot prove time remained.
+
+Both the CLI and daemon must refuse every resume of a held lineage, including direct
+paths, older generations and `--retry-failed`. Report the unresolved attempt and why
+it is held without exposing payloads. A missing file or an optional field an earlier
+reader ignores cannot enforce this rule. While held, expose no independently runnable
+legacy snapshot. Use an incompatible recovery entry with no top-level plan, and keep
+staged data inaccessible as standalone checkpoints. Test refusal by readers with and
+without a version check. Refuse supervised execution on a source whose earlier readers
+could still start work from a retained copy. Agree the durable record format and reader
+rollout before enabling the bound. Preserve the version 4 digest checks and exclusions.
+
+#### A command withheld before invocation on graph version 2
+
+H9 requires a version 5 checkpoint to record `started` before a command can run. The
+start hook can save that transition and return after admission closes. If the sole launch
+owner still holds the execution lease and can prove it never passed the command to the
+launcher, it must revoke that launch and withdraw the start. The absence of a recorded
+process group alone proves nothing. A launched command may have stopped reporting
+between launch and the group write.
+
+Under the writer lock, verify the same command identity, execution number and owner.
+In one synchronized replacement restore its exact pre-start entry, or remove the new
+entry if none existed. Restore only the changes attributable to that start, including
+the execution and repair counts, inputs, loop decision and any unissued item event.
+Retain unrelated completions. After synchronizing the restored file and its directory,
+record the withdrawal for this command in the durable reservation. Emit no command
+result, failure or successful item event. A command withheld on its first attempt is
+again unstarted. A previous failure keeps its outcome and still requires explicit
+retry. A withheld repair consumes no attempt.
+
+If proof is missing, keep H9's handling of an unended start. If withdrawal cannot be
+confirmed, hold replay until reconciliation. Never manufacture `group_gone` or clear
+a genuinely uncertain command. Keep the source digest, execution lease, retry and repair
+rules in H9. The proposed withdrawal adds no pending command status to version 5.
+
+#### Decisions and checks before implementation
+
+1. Choose the default from the measurements and confirm that callers can only shorten it.
+2. Confirm T with a visible hold for unknown effects, F for a known failure and the same
+   refusal to start across all recovery paths, including older readers.
+3. Confirm the separate supervisor, durable reservation, publication rule and proof needed
+   to withdraw a command start.
+
+Exercise every row immediately before, at and after each boundary. Block one worker as a
+sibling finishes. Stop the writer before replacement, lose its acknowledgement just after
+replacement and block the event loop through `B`. Restart the owner and attempt recovery
+through the CLI, daemon and earlier readers. Check the caller's elapsed time, one terminal
+outcome, no late overwrite, no duplicate effect and no promised resume on uncertainty.
+For a command, cross `D` in its start hook, repeat during a repair and on an explicit
+retry, and interrupt each side of withdrawal. Compare a real launch interrupted before
+the group write. Only a proven withdrawal may restore the prior state.
+
 ## Amendment 4 (2026-11-23) — a flow can run a written graph with no planner
 
 **Status**: Accepted (2026-11-29). Implemented by #4773, which added the graph loader,
