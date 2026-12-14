@@ -1075,18 +1075,18 @@ each candidate limit would have interrupted a successful run.
 
 In the table, **T** means `timed_out`, `run.timed_out.deadline`, `LionTimeoutError` and
 exit 124. **F** means `failed` and exit 1 for a known operation or storage failure. **H**
-means T with a visible, final hold on resume. H is shorthand here. It adds no terminal
-status. A normal completion exits 0.
+means T with a visible hold that blocks resume by default. H is shorthand here. It
+adds no terminal status. A normal completion exits 0.
 
 | Where admission closes | Returns within grace | Still unsettled at the bound | Replay |
 |---|---|---|---|
 | Planning phase write | T. Never call the planner. | T. The phase is advisory. Ignore a late change. | No plan. Report no checkpoint and allow a new run. |
-| Planner, including its one allowed retry | Valid nonempty plan goes to setup and first save. First empty with retry withheld gives T. Invalid plan, cycle, excess assignments or a second empty gives F. | H if the call cannot be accounted for. If confirmed stopped without a usable result, T. | No planner on resume. With no plan only an explicit new run is possible. |
+| Planner, including its one allowed retry | Valid nonempty plan goes to setup and first save. First empty with retry withheld gives T. Invalid plan, cycle, excess assignments or a second empty gives F. | H if the call cannot be accounted for. If confirmed stopped without a usable result, T. | A release cannot supply a missing plan. Resume never calls the planner. |
 | Building the DAG or setting up workers | Finish the minimum safe preparation to save a valid plan. Start no worker. A preparation error gives F. | T if setup is known stopped and no writer or external action remains. Otherwise H. | No checkpoint claim from a plan in memory. Preserve verified earlier input on a resumed run. |
 | First checkpoint flush | Acknowledged plan gives T. No worker outcomes. A reported write failure gives F. | H if publication is uncertain. T if definitely never published and the writer cannot return. | Only an acknowledged complete plan can resume with zero completed workers. |
-| Worker, reactive child, team round or retry | Keep each completion or failure. Save never-invoked intent under A3. Failure gives F. With required work left, T. Otherwise finish normally. | H for an invoked call with unknown effects, including a version 5 agent. Stricter than external cancellation because the provider or a tool may already have acted. | A hold overrides H9 restart. Otherwise run only proven unstarted work or an explicitly allowed retry. Missing evidence of completion cannot authorize a second call. |
-| Result save or final publication | Use the actual outcome once committed. Saving past the deadline alone does not make a finished run time out. | H if a result or save is unresolved. A known failure gives F and holds unsafe replay. | Never fall back to a snapshot that could repeat an effect. |
-| Synthesis | If required and withheld, T. If invoked and successful, finish once saved. An error gives F. | H for an invoked synthesis with no known result. | Recompute a withheld synthesis from saved workers only. Keep the existing selection rule including restored spawns. |
+| Worker, reactive child, team round or retry | Keep each completion or failure. Save never-invoked intent under A3. Failure gives F. With required work left, T. Otherwise finish normally. | H for an invoked call with unknown effects, including a version 5 agent. Stricter than external cancellation because the provider or a tool may already have acted. | A hold blocks automatic restart, including under H9. After operator release use the external cancellation rules. Missing evidence of completion alone cannot authorize a second call. |
+| Result save or final publication | Use the actual outcome once committed. Saving past the deadline alone does not make a finished run time out. | H if a result or save is unresolved. A known failure gives F and holds unsafe replay. | A release still requires a verified checkpoint. Never silently fall back to an older snapshot. |
+| Synthesis | If required and withheld, T. If invoked and successful, finish once saved. An error gives F. | H for an invoked synthesis with no known result. | Recompute withheld synthesis from saved workers. Require release before repeating an unresolved call. Keep item 7's selection rule including restored spawns. |
 
 Preserve a known failure and external cancellation, including 130 for SIGINT and 143
 for system cancellation. Today, after either interruption a planned worker with no
@@ -1103,11 +1103,27 @@ Report the boolean `resume_hold` in the CLI result, daemon response and run mani
 Use the same value on the session, invocation and any checkpoint. Ordinary T has
 `false` and H has `true`. A known failure keeps F even when replay is unsafe and the
 field is true. Print the affected operation or write and the risk without payloads.
-A held lineage is final. No command, timeout or later reply can release it.
-Refuse direct and indirect resume, including `--retry-failed`, before launch.
-An operator may start a separate new run after checking for external effects.
-Warn that a new run can repeat them. Without a plan, keep item 8's no-checkpoint
-report and never invent a plan to carry the field.
+Refuse direct and indirect resume by default, including `--retry-failed`. No timeout,
+later reply or automatic path can release a hold. Without a plan, keep item 8's
+no-checkpoint report and never invent a plan to carry the field.
+
+An operator can explicitly pass `--release-hold OPERATION` with `--resume`, naming
+the held operation exactly as reported, including its attempt. For several holds,
+require the flag once per held operation. Refuse missing, unknown or stale names
+before starting work. No automatic caller may supply this flag. The daemon never
+sets it on its own.
+
+Before proceeding, print a warning that repeating the named operation may repeat its
+external effects. Under exclusive ownership, verify the current holds and durably
+record on the lineage which operations the operator released, who released them
+and when. Refuse to proceed if that record cannot be confirmed. Preserve the original
+outcome and hold in the history. A release applies only to the named holds on this
+attempt and cannot authorize a later one.
+
+Then resume under the same rules as after external cancellation. Keep completed
+workers. A release cannot bypass checkpoint validation, the source digest check,
+the execution lease, H9's command group and repair rules or a separate requirement
+for `--retry-failed`.
 
 #### Stage 1. The run's own event loop
 
@@ -1127,8 +1143,8 @@ Use H9 if launch or group identity is uncertain. Cleanup cannot lift a hold.
 Write the decision using the ordinary serialized checkpoint write and terminal reports.
 Keep confirmed outcomes, source digests and counters. With a plan, persist the hold in
 that same checkpoint before offering any recovery. Without one, use the run manifest.
-Check the recorded hold on the run and its resume chain before reading any earlier
-generation as runnable. Refuse a missing or conflicting decision on a run known to
+Check the recorded holds and explicit releases on the run and its resume chain before
+treating any generation as runnable. Refuse a missing or conflicting decision on a run known to
 have reached the bound. If the final write fails, report the persistence failure and
 what was actually saved. Never promise a resumable checkpoint on that path.
 
@@ -1185,14 +1201,15 @@ again unstarted. A previous failure keeps its outcome and still requires explici
 retry. A withheld repair consumes no attempt.
 
 If proof is missing, keep H9's handling of an unended start. If withdrawal at the
-bound cannot be confirmed, hold replay permanently. Never manufacture `group_gone` or clear
-a genuinely uncertain command. Keep the source digest, execution lease, retry and repair
-rules in H9. The proposed withdrawal adds no pending command status to version 5.
+bound cannot be confirmed, hold replay for operator release. Never manufacture
+`group_gone` or clear a genuinely uncertain command. Keep the source digest,
+execution lease, retry and repair rules in H9. The proposed withdrawal adds no
+pending command status to version 5.
 
 #### Proposed rules and boundary tests
 
 1. Choose the default from the measurements. Callers can only shorten it.
-2. Confirm the stricter rule at the bound, final hold, reporting and command cleanup.
+2. Confirm the stricter rule at the bound, explicit release, reporting and command cleanup.
 3. Confirm stage 1 and the proof needed to withdraw a command start. Require evidence
    of blocking before considering supervision in a separate amendment.
 
@@ -1203,7 +1220,14 @@ just after replacement and block the event loop through `B`. Restart the owner a
 attempt recovery through the CLI, daemon and earlier readers. For stage 1 check the
 decision and actual exit times, including the absence of a bound on a blocked loop or
 writer. Check one terminal outcome, no late overwrite, no duplicate effect and no
-promised resume on uncertainty.
+promised resume on uncertainty. Test the operator boundary separately.
+
+| Resume of a held worker | Expected behavior |
+|---|---|
+| Without the flag, with `--retry-failed` alone, from the daemon without an explicit release, or with a stale or wrong name | Refuse before launch. Leave the hold in place. |
+| With `--release-hold OPERATION` naming the current hold | Print the repeat-effect warning and record the operation, operator and time on the lineage before resuming. Keep completed siblings. Verify that the record survives restart. |
+| Release write fails, or a later attempt holds the same operation | Refuse before launch. No previous release applies. |
+
 For a command, cross `D` in its start hook, repeat during a repair and on an explicit
 retry, and interrupt each side of withdrawal. Compare a real launch interrupted before
 the group write. Only a proven withdrawal may restore the prior state.
