@@ -120,10 +120,13 @@ def _validate_request(data: dict[str, Any]) -> leg_host.LegLaunch | None:
     _svc_validate_identifier(data.get("action_playbook"), "action_playbook")
     _validate_action_cwd(data.get("action_cwd"))
     _svc_validate_extra_args(data.get("action_extra_args"))
-    if data.get("action_playbook_args"):
+    if data.get("action_playbook_args") is not None and data["action_playbook_args"] != {}:
         from lionhub.orchestration.schedule.action_validation import _validate_playbook_args
 
-        _validate_playbook_args(data["action_playbook_args"])
+        _validate_playbook_args(
+            data["action_playbook_args"],
+            prompt=data.get("action_prompt") if kind == "play" else None,
+        )
         if kind != "play":
             raise ValueError("action_playbook_args is only valid for play launches")
     if kind == "engine":
@@ -167,10 +170,10 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
     schedule_dict: dict[str, Any] = {
         "action_kind": data["action_kind"],
         "action_model": data.get("action_model") or "",
-        "action_prompt": data.get("action_prompt") or "",
+        "action_prompt": data.get("action_prompt"),
         "action_agent": data.get("action_agent"),
         "action_playbook": data.get("action_playbook"),
-        "action_playbook_args": data.get("action_playbook_args") or {},
+        "action_playbook_args": data.get("action_playbook_args"),
         "action_project": data.get("action_project"),
         "action_extra_args": data.get("action_extra_args") or [],
         "action_flow_yaml": data.get("action_flow_yaml"),
@@ -249,11 +252,14 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             # A worktree a crash or restart left behind goes before another is made.
             await leg_host.sweep_worktrees(leg.repo, live=_live_invocation_ids())
             leg_files.sweep_blobs_if_due()
+        prompt = data.get("action_prompt")
+        if prompt is None or (not prompt and data["action_kind"] != "play"):
+            prompt = data.get("action_playbook")
         inv_id = await launch_detached_argv(
             argv,
             skill=f"launch:{data['action_kind']}",
             plugin="studio_launch",
-            prompt=data.get("action_prompt") or data.get("action_playbook"),
+            prompt=prompt,
             tmp_path=tmp_path,
             action_kind=data["action_kind"],
             node_metadata=metadata or None,

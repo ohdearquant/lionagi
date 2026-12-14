@@ -1095,6 +1095,14 @@ def _run_create(monkeypatch, extra_args: list[str], api_response: dict | None = 
     return {"result": result, "body": captured_body}
 
 
+def test_schedule_create_preserves_an_explicit_empty_play_prompt(monkeypatch):
+    play = ["--action-kind", "playbook", "--playbook", "audit"]
+    assert "action_prompt" not in _run_create(monkeypatch, play)["body"]
+    result = _run_create(monkeypatch, [*play, "--prompt", ""])
+    assert result["result"] == 0
+    assert result["body"]["action_prompt"] == ""
+
+
 def test_schedule_create_explicit_project_skips_auto_detect(monkeypatch):
     """--project given: used as-is, detect_project is never consulted."""
     detect_calls = []
@@ -2147,6 +2155,63 @@ def test_schedule_apply_dry_run_never_writes(agent_profile_cwd, temp_state_db, c
             return await db.list_schedules()
 
     assert asyncio.run(_rows()) == []
+
+
+@pytest.mark.parametrize("stored", [None, ""], ids=["null", "empty"])
+def test_dry_run_checks_a_play_prompt_even_with_an_unchanged_digest(
+    agent_profile_cwd, temp_state_db, capsys, stored
+):
+    import asyncio
+
+    import yaml
+
+    from lionhub.state.db import StateDB
+
+    manifest = _write_manifest(agent_profile_cwd)
+    doc = yaml.safe_load(manifest.read_text())
+    doc["schedules"]["nightly-review"]["target"] = {"kind": "playbook", "name": "audit"}
+    manifest.write_text(yaml.safe_dump(doc))
+    apply = ["apply", str(manifest)]
+    assert _run_schedule_args(apply) == 0
+    capsys.readouterr()
+
+    async def row(*, seed=False):
+        async with StateDB() as db:
+            if seed:
+                existing = await db.get_schedule_by_name("demo/nightly-review")
+                assert existing["action_prompt"] is None
+                assert await db.update_schedule(existing["id"], action_prompt="")
+            return await db.get_schedule_by_name("demo/nightly-review")
+
+    before = asyncio.run(row(seed=stored == ""))
+    assert before["action_prompt"] == stored
+    result = _run_schedule_args([*apply, "--dry-run", "--json"])
+    (entry,) = json.loads(capsys.readouterr().out)["plan"]
+    if stored is None:
+        assert result == 0
+        assert entry["action"] == "UNCHANGED"
+    else:
+        assert result == 1
+        assert entry["action"] == "ERROR"
+        assert "action_prompt" in entry["detail"]
+        assert 'prompt: ""' in entry["detail"]
+        assert asyncio.run(row()) == before
+
+        from lionhub.orchestration.schedule.export import build_managed_export_document
+
+        (exported,), (line,) = build_managed_export_document([before])
+        assert line.status == "READY"
+        assert exported.schedules["nightly-review"].target.prompt == ""
+
+        # Apply the one-line repair to a row whose digest predates the field.
+        doc["schedules"]["nightly-review"]["target"]["prompt"] = ""
+        manifest.write_text(yaml.safe_dump(doc))
+        assert _run_schedule_args(["validate", str(manifest)]) == 0
+        capsys.readouterr()
+        assert _run_schedule_args(apply) == 0
+        assert "0 created, 0 updated, 1 unchanged" in capsys.readouterr().out
+        assert asyncio.run(row())["resolved_digest"] == before["resolved_digest"]
+    assert asyncio.run(row()) == before
 
 
 def test_schedule_apply_then_idempotent_reapply(agent_profile_cwd, temp_state_db, capsys):
