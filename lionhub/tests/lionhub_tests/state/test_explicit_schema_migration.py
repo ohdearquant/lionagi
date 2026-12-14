@@ -706,6 +706,48 @@ async def test_workflow_history_survives_revert_deletion_and_name_reuse(store_ur
             assert await db.get_workflow_revision(row["id"]) == row
 
 
+async def test_workflow_spec_byte_limit_applies_only_to_new_revisions(store_url, monkeypatch):
+    from lionhub.state.workflow_revisions import (
+        WorkflowRevisionConflictError,
+        canonical_workflow_json,
+    )
+
+    limit = 1_048_576
+
+    def graph(size):
+        room = size - len('{"note":"private","version":1}')
+        spec = {"version": 1, "note": "private" + "é" * (room // 2) + "x" * (room % 2)}
+        assert len(canonical_workflow_json(spec).encode("utf-8")) == size
+        return spec
+
+    below, at, over = (graph(limit + delta) for delta in (-1, 0, 1))
+    message = "Workflow spec exceeds 1048576 UTF-8 bytes"
+    async with StateDB(url=store_url) as db:
+        with pytest.raises(ValueError, match=message):
+            await db.create_workflow_def({"id": "big", "name": "big", "spec_json": over})
+        assert await db.get_workflow_def("big", revision=1) is None
+        await db.create_workflow_def({"id": "ok", "name": "ok", "spec_json": at})
+        assert await db.update_workflow_def("ok", spec_json=below) == 2
+        assert await db.update_workflow_def("ok", spec_json=at) == 3
+        head = await db.get_workflow_def("ok")
+        with pytest.raises(WorkflowRevisionConflictError):
+            await db.update_workflow_def("ok", expected_revision=1, spec_json=over)
+        with pytest.raises(ValueError, match=message):
+            await db.update_workflow_def("ok", expected_revision=3, name="renamed", spec_json=over)
+        assert await db.get_workflow_def("ok") == head
+        assert await db.get_workflow_def("ok", revision=4) is None
+
+        # Reproduce a store written before the limit.
+        with monkeypatch.context() as old:
+            old.setattr(state_db, "_WORKFLOW_SPEC_MAX_BYTES", limit + 1)
+            await db.create_workflow_def({"id": "big", "name": "big", "spec_json": over})
+
+    async with StateDB(url=store_url) as db:
+        assert await db.update_workflow_def("big", expected_revision=1, spec_json=over) == 1
+        assert await db.update_workflow_def("big", spec_json=below) == 2
+        assert (await db.get_workflow_def("big", revision=1))["spec_json"] == over
+
+
 async def test_workflow_integer_tokens_survive_each_revision_reader(store_url):
     import json
     from hashlib import sha256

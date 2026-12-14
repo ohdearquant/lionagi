@@ -9,6 +9,7 @@ import math
 import re
 import sqlite3
 import time
+from collections.abc import AsyncGenerator
 from functools import partial as _partial
 from typing import Any
 
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
 from lionagi.ln import short_id
-from lionhub.state.db import StateDB, state_db_known_absent
+from lionhub.state.db import _WORKFLOW_SPEC_MAX_BYTES, StateDB, state_db_known_absent
 from lionhub.state.workflow_revisions import WorkflowRevisionConflictError
 
 from ..registry import studio_route
@@ -289,6 +290,19 @@ def _workflow_value(value: Any, path: tuple[str | int, ...]) -> Any:
 
 
 class _WorkflowRequest(Request):
+    async def stream(self) -> AsyncGenerator[bytes, None]:
+        # FastAPI reads body() before json(). Check each chunk before it joins that buffer.
+        for header in self.headers.getlist("content-encoding"):
+            if any(encoding.strip().lower() != "identity" for encoding in header.split(",")):
+                raise HTTPException(415, "Workflow requests support only Content-Encoding identity")
+        limit = 2 * _WORKFLOW_SPEC_MAX_BYTES
+        received = 0
+        async for chunk in super().stream():
+            received += len(chunk)
+            if received > limit:
+                raise HTTPException(413, f"Workflow request exceeds {limit} bytes")
+            yield chunk
+
     async def json(self) -> Any:
         # Arrays remain lists. Keep object members in order until each key is checked.
         if not hasattr(self, "_json"):

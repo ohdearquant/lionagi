@@ -8843,6 +8843,7 @@ class StateDB:
             raise ValueError("workflow namespace is reserved")
         now = time.time()
         encoded = canonical_workflow_json(defn.get("spec_json"))
+        _check_workflow_spec_size(encoded)
         created_at = defn.get("created_at", now)
         revision = new_workflow_revision(
             defn["id"], 1, encoded, workflow_content_hash(encoded), created_at, defn
@@ -8988,6 +8989,7 @@ class StateDB:
                 encoded = canonical_workflow_json(fields["spec_json"])
                 digest = workflow_content_hash(encoded)
                 if digest != old_hash:
+                    _check_workflow_spec_size(encoded)
                     revision += 1
                     successor = new_workflow_revision(
                         def_id, revision, encoded, digest, now, fields
@@ -9790,6 +9792,16 @@ def _raise_refused_closes(refused: list[tuple[StateDB, Exception]]) -> None:
     raise RuntimeError(
         f"{len(refused)} shared StateDB handle(s) could not be closed: {named}"
     ) from (refused[0][1])
+
+
+_WORKFLOW_SPEC_MAX_BYTES = 1_048_576
+
+
+def _check_workflow_spec_size(encoded: str) -> None:
+    """Only new revisions have a size limit. Migration and replay preserve older specs."""
+    limit = _WORKFLOW_SPEC_MAX_BYTES
+    if len(encoded) > limit or (not encoded.isascii() and len(encoded.encode("utf-8")) > limit):
+        raise ValueError(f"Workflow spec exceeds {limit} UTF-8 bytes")
 
 
 _CATALOG_OPTIONS_MAX_BYTES = 65_536
