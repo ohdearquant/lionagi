@@ -34,6 +34,12 @@ from lionhub.state.db import (
     state_db_file,
     state_db_known_absent,
 )
+from lionhub.state.lifecycle._retention import (
+    _DeliveryReadError,
+    _lock_delivery_writes,
+    _lock_session_resolvers,
+    _owed_retention_roots,
+)
 
 _log = logging.getLogger("lionagi.studio.services.db_maintenance")
 
@@ -384,32 +390,20 @@ async def _lock_delivery_tables(
     candidates: int,
     after_transaction: AsyncExitStack | None,
 ) -> None:
-    if conn.dialect.name == "postgresql":
-        requested = time.monotonic()
-        await conn.execute(text("LOCK TABLE terminal_consumers IN SHARE MODE"))
+    requested = time.monotonic()
+
+    def mark_granted() -> None:
         if after_transaction is not None:
-            # The first grant already delays enrollment, including while waiting for the
-            # second grant. Both locks are released by the outer commit or rollback.
             after_transaction.callback(
                 _log_delivery_lock_timing, candidates, requested, time.monotonic()
             )
-        await conn.execute(text("LOCK TABLE terminal_deliveries IN SHARE ROW EXCLUSIVE MODE"))
+
+    await _lock_delivery_writes(conn, on_consumer_lock=mark_granted)
 
 
 async def _unowed_sessions(conn: AsyncConnection, session_ids: list[str]) -> tuple[list[str], int]:
-    owed_rows = await _fetch_chunked(
-        conn,
-        "SELECT DISTINCT st.entity_id FROM status_transitions st "
-        "WHERE st.entity_type = 'session' AND st.delivery_eligible IS TRUE "
-        "AND EXISTS (SELECT 1 FROM terminal_consumers tc "
-        "WHERE tc.retired_at IS NULL AND NOT EXISTS ("
-        "SELECT 1 FROM terminal_deliveries td "
-        "WHERE td.transition_id = st.id AND td.consumer = tc.name)) AND st.entity_id",
-        session_ids,
-    )
-    retained = {row[0] for row in owed_rows}
-    session_ids = [session_id for session_id in session_ids if session_id not in retained]
-    return session_ids, len(retained)
+    retained = await _owed_retention_roots(conn, "session", session_ids)
+    return [sid for sid in session_ids if sid not in retained], len(retained)
 
 
 @dataclass
@@ -771,6 +765,7 @@ async def _prune_session_chunk(
     eligible = await _eligible_sessions(conn, locked, retention_sql, retention_params)
     if not eligible:
         return 0, 0
+    await _lock_session_resolvers(conn, eligible)
     await _lock_delivery_tables(conn, len(eligible), after_transaction)
     session_ids, retained = await _unowed_sessions(conn, eligible)
     if not session_ids:
@@ -851,6 +846,7 @@ async def _commit_session_chunk(
                 eligible = await _eligible_sessions(conn, locked, retention_sql, retention_params)
                 if not set(staged).issubset(eligible):
                     raise _ArchiveChangedError
+                await _lock_session_resolvers(conn, eligible)
                 if staged:
                     await _verify_session_archive(conn, staged, lineage, archive)
                     orphan_messages = await _archive_orphans(conn, staged, archive, lineage)
@@ -868,6 +864,12 @@ async def _commit_session_chunk(
             deferred_direct_ids.update(lineage.deferred_messages)
             deferred_progression_ids.update(lineage.deferred_progressions)
             return deleted, retained, archive_id
+        except _DeliveryReadError:
+            # No deletion started. A debt check that failed after publication
+            # cannot certify the staged rows, even if a later read would work.
+            if published is not None:
+                await run_sync(published.unlink)
+            raise
         except (_ArchiveChangedError, DBAPIError) as exc:
             # These backend states certify a failed transaction. An interrupted commit
             # can have an unknown outcome and must keep its ZIP and propagate immediately.
@@ -903,7 +905,7 @@ async def _prune_run_chunk(
     retention_params: tuple[Any, ...],
     archive_destination: Path | None,
     archive_id: str,
-) -> int:
+) -> tuple[int, int]:
     """Archive-then-delete one chunk of candidate schedule_run ids in the caller's transaction.
 
     Same shape as :func:`_prune_session_chunk`: lock, recheck under lock,
@@ -913,7 +915,7 @@ async def _prune_run_chunk(
     in this chunk is deleted.
     """
     if not run_ids:
-        return 0
+        return 0, 0
 
     run_ids = sorted(set(run_ids))
 
@@ -927,7 +929,13 @@ async def _prune_run_chunk(
     )
     run_ids = sorted({r[0] for r in rows})
     if not run_ids:
-        return 0
+        return 0, 0
+
+    await _lock_delivery_writes(conn)
+    retained = await _owed_retention_roots(conn, "schedule_run", run_ids)
+    run_ids = [rid for rid in run_ids if rid not in retained]
+    if not run_ids:
+        return 0, len(retained)
 
     if archive_destination is not None:
         run_rows = await _fetch_chunked(
@@ -960,12 +968,13 @@ async def _prune_run_chunk(
         conn, "UPDATE dispatch_outbox SET schedule_run_id = NULL WHERE schedule_run_id", run_ids
     )
 
-    return await _exec_chunked(
+    deleted = await _exec_chunked(
         conn,
         f"DELETE FROM schedule_runs WHERE status IN ({run_ph}) AND id",  # noqa: S608
         run_ids,
         _TERMINAL_RUN_STATUSES,
     )
+    return deleted, len(retained)
 
 
 async def _prune_dispatch_chunk(
@@ -1043,19 +1052,24 @@ async def prune_terminal_sessions_by_id(session_ids: Sequence[str]) -> int:
 
     async with StateDB() as db:
         for chunk_index, chunk_ids in enumerate(chunks):
-            deleted, retained, _ = await _commit_session_chunk(
-                db,
-                chunk_ids,
-                sess_ph=sess_ph,
-                retention_sql=retention_sql,
-                retention_params=retention_params,
-                archive_destination=PRUNE_ARCHIVE_DIR,
-                cutoff=prune_started_at,
-                chunk_index=chunk_index,
-                kind="session-explicit",
-                deferred_direct_ids=deferred_direct_ids,
-                deferred_progression_ids=deferred_progression_ids,
-            )
+            try:
+                deleted, retained, _ = await _commit_session_chunk(
+                    db,
+                    chunk_ids,
+                    sess_ph=sess_ph,
+                    retention_sql=retention_sql,
+                    retention_params=retention_params,
+                    archive_destination=PRUNE_ARCHIVE_DIR,
+                    cutoff=prune_started_at,
+                    chunk_index=chunk_index,
+                    kind="session-explicit",
+                    deferred_direct_ids=deferred_direct_ids,
+                    deferred_progression_ids=deferred_progression_ids,
+                )
+            except _DeliveryReadError:
+                # The failed chunk rolled back. Its warning distinguishes
+                # unverified deliveries from confirmed obligations.
+                continue
             pruned += deleted
             retained_for_delivery += retained
 
@@ -1115,6 +1129,8 @@ async def prune_old_data(
     deferred_direct_ids: set[str] = set()
     deferred_progression_ids: set[str] = set()
     runs_pruned = 0
+    runs_retained_for_delivery = 0
+    sessions_unverified = runs_unverified = 0
     session_archive_ids: list[str] = []
     run_archive_ids: list[str] = []
     dispatch_archive_ids: list[str] = []
@@ -1131,30 +1147,29 @@ async def prune_old_data(
             size=PRUNE_CHUNK_ROWS,
         ):
             chunk_index += 1
-            chunk_pruned, retained, archive_id = await _commit_session_chunk(
-                db,
-                chunk_ids,
-                sess_ph=sess_ph,
-                retention_sql=retention_sql,
-                retention_params=retention_params,
-                archive_destination=PRUNE_ARCHIVE_DIR,
-                cutoff=cutoff,
-                chunk_index=chunk_index,
-                deferred_direct_ids=deferred_direct_ids,
-                deferred_progression_ids=deferred_progression_ids,
-            )
-            # Outside the transaction: this chunk has already committed and its
-            # write lock has already been released. A crash here (or in the
-            # next chunk's setup) keeps every chunk committed so far -- the
-            # hook exists so tests can simulate exactly that interruption
-            # point without it rolling back the chunk that just landed.
-            sessions_pruned += chunk_pruned
-            sessions_retained_for_delivery += retained
-            # Record only the successful attempt whose deletion committed.
-            if PRUNE_ARCHIVE_DIR is not None and chunk_pruned:
-                session_archive_ids.append(archive_id)
-            await _after_prune_chunk_committed(chunk_index=chunk_index, chunk_ids=chunk_ids)
-            # The chunk has committed and no transaction is open. A writer waiting on
+            try:
+                chunk_pruned, retained, archive_id = await _commit_session_chunk(
+                    db,
+                    chunk_ids,
+                    sess_ph=sess_ph,
+                    retention_sql=retention_sql,
+                    retention_params=retention_params,
+                    archive_destination=PRUNE_ARCHIVE_DIR,
+                    cutoff=cutoff,
+                    chunk_index=chunk_index,
+                    deferred_direct_ids=deferred_direct_ids,
+                    deferred_progression_ids=deferred_progression_ids,
+                )
+            except _DeliveryReadError as exc:
+                sessions_unverified += exc.count
+            else:
+                # Count only committed chunks and their successfully verified archives.
+                sessions_pruned += chunk_pruned
+                sessions_retained_for_delivery += retained
+                if PRUNE_ARCHIVE_DIR is not None and chunk_pruned:
+                    session_archive_ids.append(archive_id)
+                await _after_prune_chunk_committed(chunk_index=chunk_index, chunk_ids=chunk_ids)
+            # No transaction is open. A writer waiting on
             # the write lock retries on the busy handler's backoff, which sleeps up to
             # 100 ms per retry, so it cannot win a gap shorter than that sleep. Waiting
             # here leaves the lock free long enough for it to take a turn. Every chunk
@@ -1177,22 +1192,25 @@ async def prune_old_data(
         ):
             chunk_index += 1
             archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index, kind="run")
-            async with db.transaction() as conn:
-                chunk_pruned = await _prune_run_chunk(
-                    conn,
-                    chunk_ids,
-                    run_ph=run_ph,
-                    retention_sql=run_retention_sql,
-                    retention_params=run_retention_params,
-                    archive_destination=PRUNE_ARCHIVE_DIR,
-                    archive_id=archive_id,
-                )
-            # Same lock-release semantics as the session chunk loop above:
-            # this chunk has already committed by the time we get here.
-            runs_pruned += chunk_pruned
-            if PRUNE_ARCHIVE_DIR is not None and chunk_pruned:
-                run_archive_ids.append(archive_id)
-            await _after_prune_chunk_committed(chunk_index=chunk_index, chunk_ids=chunk_ids)
+            try:
+                async with db.transaction() as conn:
+                    chunk_pruned, retained = await _prune_run_chunk(
+                        conn,
+                        chunk_ids,
+                        run_ph=run_ph,
+                        retention_sql=run_retention_sql,
+                        retention_params=run_retention_params,
+                        archive_destination=PRUNE_ARCHIVE_DIR,
+                        archive_id=archive_id,
+                    )
+            except _DeliveryReadError as exc:
+                runs_unverified += exc.count
+            else:
+                runs_pruned += chunk_pruned
+                runs_retained_for_delivery += retained
+                if PRUNE_ARCHIVE_DIR is not None and chunk_pruned:
+                    run_archive_ids.append(archive_id)
+                await _after_prune_chunk_committed(chunk_index=chunk_index, chunk_ids=chunk_ids)
             # Same wait as in the session loop: let queued writers in between chunks.
             if PRUNE_CHUNK_PAUSE_SECONDS > 0:
                 await asyncio.sleep(PRUNE_CHUNK_PAUSE_SECONDS)
@@ -1253,6 +1271,9 @@ async def prune_old_data(
                 "sessions_pruned": sessions_pruned,
                 "sessions_retained_for_delivery": sessions_retained_for_delivery,
                 "runs_pruned": runs_pruned,
+                "runs_retained_for_delivery": runs_retained_for_delivery,
+                "sessions_with_unverified_delivery": sessions_unverified,
+                "runs_with_unverified_delivery": runs_unverified,
                 "result_heads_pruned": result_heads_pruned,
                 "dispatch_success_keep_days": dispatch_success_keep_days,
                 "dispatch_dead_letter_keep_days": dispatch_dead_letter_keep_days,
@@ -1269,12 +1290,13 @@ async def prune_old_data(
 
     _log.info(
         "Prune old data (keep_days=%d, cutoff=%.0f): sessions=%d retained_for_delivery=%d "
-        "runs=%d dispatch=%d",
+        "runs=%d runs_retained_for_delivery=%d dispatch=%d",
         keep_days,
         cutoff,
         sessions_pruned,
         sessions_retained_for_delivery,
         runs_pruned,
+        runs_retained_for_delivery,
         dispatch_purged,
     )
     return {

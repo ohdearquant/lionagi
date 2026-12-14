@@ -1087,6 +1087,22 @@ in that zone), and the next plan reports `UNCHANGED`.
   from `status_transitions` to `dispatch_outbox` (ADR-0057 D2), and the
   dispatch transition trail is the compact audit record this delta exists to
   keep, not the high-volume history the session branch cascades away.
+- **Owed terminal deliveries.** Session pruning through the CLI, age limit or
+  explicit IDs retains sessions needed by an active consumer's unacknowledged
+  eligible session, play, invocation or schedule-run transition. A play resolves
+  through its session. Invocations and schedule runs resolve through the linked
+  invocation's sessions. Age-based pruning also retains an owed schedule run.
+  The prune audit records `sessions_retained_for_delivery` and
+  `runs_retained_for_delivery`. The CLI reports its delivery retention count
+  alongside ordinary references. Its skipped-session total counts a session
+  protected by both reasons once. If the delivery query fails, the entire affected
+  selection rolls back. The age prune audit separates
+  `sessions_with_unverified_delivery` and `runs_with_unverified_delivery` from records
+  with known outstanding deliveries.
+  PostgreSQL locks the selected resolver rows before checking consumer and ACK
+  state. SQLite holds the writer reservation. The delivery locks cover schedule-run
+  archiving through deletion so no new debt can change the set of runs between
+  selecting the archive members and deleting them.
 - **PostgreSQL session archives.** Explicit and age-based pruning select the
   ZIP members in a repeatable read snapshot, close the snapshot and publish
   the verified archive. A new transaction checks row identities, preimages
