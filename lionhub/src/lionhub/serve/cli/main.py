@@ -471,7 +471,19 @@ def _run(argv: list[str] | None = None) -> int:
     ):
         sub_name = _argv[1]
         assert orch_parsers is not None
-        args = _parse_prompt_args(orch_parsers[sub_name], _argv[2:])
+        tail = _argv[2:]
+        forwarded = None
+        if sub_name == "flow":
+            from lionhub.orchestration.flow.spec import _take_playbook_args
+
+            try:
+                forwarded = _take_playbook_args(tail)
+            except ValueError as exc:
+                log_error(str(exc))
+                return 1
+        args = _parse_prompt_args(orch_parsers[sub_name], tail)
+        if forwarded is not None:
+            vars(args)["playbook.args"] = forwarded
         args.command = "orchestrate"
         args.orch_command = sub_name
         return build.registration.handler(args)
