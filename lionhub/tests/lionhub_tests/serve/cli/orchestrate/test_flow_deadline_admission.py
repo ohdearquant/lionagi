@@ -14,6 +14,7 @@ import pytest
 
 from lionagi._errors import TimeoutError as LionTimeoutError
 from lionagi.operations.node import Operation
+from lionagi.protocols.flow_requests import SpawnRequest
 from lionagi.session.signal import NodeCancelled, NodeQueued, NodeStarted
 from lionhub.agent.casts.emission import TaskAssignment
 from lionhub.orchestration.flow import checkpoint
@@ -40,7 +41,18 @@ async def _cross_deadline(env):
     assert time.time() >= env.budget_deadline_epoch
 
 
-@pytest.mark.parametrize("case", ["drain", "capacity", "written", "worker_error", "save_error"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "drain",
+        "capacity",
+        "written",
+        "worker_error",
+        "save_error",
+        "written_reply",
+        "written_save_error",
+    ],
+)
 def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case):
     env = _env(run_root)
     names = ["alpha", "beta", "gamma"]
@@ -48,7 +60,7 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
     observed = {}
     invoke_id = str(uuid4())
     graph = None
-    if case == "written":
+    if case in ("written", "written_reply", "written_save_error"):
         graph = _source(
             run_root, [_node("alpha"), _node("beta", ["alpha"]), _node("gamma", names[:2])]
         )
@@ -80,6 +92,8 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
                 raise ValueError("worker failed late")
         await self._branch.msgs.a_add_message(assistant_response="saved " + name)
         finished.append(name)
+        if case == "written_reply" and name in ("alpha", "beta"):
+            return SpawnRequest(instruction="extra", assignee="worker")
         return "saved " + name
 
     async def failed_write(*args, **kwargs):
@@ -89,7 +103,7 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
     monkeypatch.setattr(flow, "setup_orchestration", setup)
     monkeypatch.setattr(flow, "plan", plan)
     monkeypatch.setattr(Operation, "_invoke", finish)
-    if case == "save_error":
+    if case in ("save_error", "written_save_error"):
         monkeypatch.setattr(flow.CheckpointWriter, "record", failed_write)
 
     async def command():
@@ -103,7 +117,7 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
                     "test/model",
                     "work",
                     invocation_id=invoke_id,
-                    reactive_spec="off",
+                    **({} if case == "written_reply" else {"reactive_spec": "off"}),
                     graph_source=graph,
                     max_concurrent=1,
                     no_mcp_config=True,
@@ -129,6 +143,8 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
         verbose=False,
         extra_handlers=((flow.FlowPlanError, EXIT_CODE_BY_STATUS["failed"]),),
     )
+    if case == "written_reply":
+        assert code == 124 and observed["timeout"], observed
     assert env._live_persist is None
     inv = observed["invocation"]
     session = observed["session"]
@@ -148,10 +164,10 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
     assert saved["session_id"] == observed["session_id"]
     assert [item["agent_id"] for item in saved["plan"]] == names
     assert not saved["spawned"]
-    if case in ("worker_error", "save_error"):
+    if case in ("worker_error", "save_error", "written_save_error"):
         assert code == 1 and inv["status"] == "failed"
         assert "timeout" not in observed and observed["failure"]
-        if case == "save_error":
+        if case in ("save_error", "written_save_error"):
             assert not saved["ops"]
         else:
             assert saved["ops"][first]["status"] == "failed"
@@ -161,7 +177,11 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
     assert inv["status_reason_code"] == RunReasons.TIMED_OUT_DEADLINE
     assert set(saved["ops"]) == {first}
     assert saved["ops"][first]["status"] == "completed"
-    assert saved["ops"][first]["response"] == "saved " + first
+    if case == "written_reply":
+        assert saved["config"]["reactive_spec"] == "off"
+        assert len(ids) == len(names)
+    else:
+        assert saved["ops"][first]["response"] == "saved " + first
     if graph is None:
         assert saved["version"] == 2
         assert {entry["node_id"] for entry in saved["plan"]} == ids
@@ -177,7 +197,7 @@ def test_stop_new_starts_and_settle_the_invoked_call(run_root, monkeypatch, case
             "work",
             env=resumed,
             graph_source=graph,
-            reactive_spec="off",
+            reactive_spec="all" if case == "written_reply" else "off",
             max_concurrent=1,
             resume_checkpoint=saved,
             checkpoint_config=saved["config"],

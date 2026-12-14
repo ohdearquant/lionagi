@@ -6210,6 +6210,11 @@ async def _run_flow_inner(
     resume still replays the checkpoint's plan, never the graph file.
     """
     t0 = time.monotonic()
+    # Written graphs have fixed topology even for direct calls and restored options.
+    if graph_source is not None:
+        reactive_spec = "off"
+        if checkpoint_config is not None:
+            checkpoint_config = {**checkpoint_config, "reactive_spec": reactive_spec}
     recorded_ids: list[str] = []
     spawned = (resume_checkpoint or {}).get("spawned")
 
