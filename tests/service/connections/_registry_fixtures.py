@@ -16,7 +16,11 @@ def _isolate_endpoint_registry():
     saved_entries = list(EndpointRegistry._entries)
     saved_loaded = EndpointRegistry._loaded
     saved_alias_owners = dict(EndpointRegistry._alias_owners)
+    saved_sources = {
+        key: sources.copy() for key, sources in EndpointRegistry._alias_sources.items()
+    }
     yield
     EndpointRegistry._entries = saved_entries
     EndpointRegistry._loaded = saved_loaded
     EndpointRegistry._alias_owners = saved_alias_owners
+    EndpointRegistry._alias_sources = saved_sources

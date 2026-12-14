@@ -180,7 +180,17 @@ One-shot agent turn or resumed conversation.
 
 ```bash
 li agent [model] prompt [flags]
+li agent [model] prompt --machine
 ```
+
+Use `--machine` to wait for one foreground invocation and read its JSON result. A
+successful read gives `run_id`, `earlier_run_ids`, `status`, `terminal` and `outcome`.
+An automatic continuation puts its own run ID last, in `run_id`. A manual resume
+starts a new list. Check the envelope even on a nonzero terminal exit. For example,
+a recorded timeout exits 124 with `ok: true` and `status: "timed_out"`. A handled
+refusal exits 0. After an allocation, look for the IDs in `error.detail` and check
+`li lifecycle <run-id> --machine` before submitting work again. See the Machine mode section below for
+startup exit 78.
 
 | Arg/Flag | Default | Notes |
 |----------|---------|-------|
@@ -347,7 +357,37 @@ other, whether or not a cap is set.
 | Workload | Counts against | Worker confinement |
 |----------|----------------|--------------------|
 | `heavy` (default) | the total cap, the heavy cap and its engine cap | as configured (`--yolo`, `--bypass`, profile settings) |
-| `light` | the total cap and its engine cap | codex: `--sandbox workspace-write` with no extra writable roots, no network, and the account's apps and plugins turned off, and settings that would lift the sandbox, `account_connectors` among them, are refused; the agent writes only its working directory, since `/tmp` and `$TMPDIR` are excluded from the sandbox's writable set, and the MCP servers the agent is given run outside the sandbox; gemini: `--sandbox`; claude: runs without `Edit`, `Write` and `NotebookEdit`, added to any `disallowed_tools` the role declares (Bash stays; by default it runs in Claude Code's sandbox, which refuses Bash reads of credential locations and of khive's default home `~/.khive`, denies the Read tool the same locations, and refuses Bash writes outside the working directory and the toolchain caches; the `Read(...)` deny rules in your own Claude Code settings then also refuse the child's commands matching files under its working directory, a virtual environment's CA bundle among them; the `child_sandbox` key, read from the global `~/.lionagi/settings.yaml` only, adds paths, names per-profile exemptions or turns the sandbox off with `child_sandbox: {enabled: false}`; a machine with no sandbox backend (native Windows; Linux and WSL2 without `bwrap` and `socat`) refuses to start the child while the sandbox is on; the sandbox confines files only, so the OS keychain and the credential helpers that talk to it stay reachable from a child's commands, and MCP servers and hooks run outside the sandbox; the Edit and Write tools are refused only the configuration later runs load, so they can still write outside the working directory; with the sandbox off this is a tool-list boundary only: a Bash command can still write anywhere); pi: refused, it has no sandbox lionagi can pin |
+| `light` | the total cap and its engine cap | per CLI, as listed below the table |
+
+A `light` worker is confined by the CLI it runs on:
+
+- **codex:** `--sandbox workspace-write` with no extra writable roots, no network, and the
+  account's apps and plugins turned off. Settings that would lift the sandbox,
+  `account_connectors` among them, are refused. The agent writes only its working directory,
+  since `/tmp` and `$TMPDIR` are excluded from the sandbox's writable set, and the MCP servers
+  the agent is given run outside the sandbox.
+- **gemini:** `--sandbox`.
+- **claude:** runs without `Edit`, `Write` and `NotebookEdit`, added to any `disallowed_tools`
+  the role declares. Bash stays.
+  - By default it runs in Claude Code's sandbox, which refuses Bash reads of credential
+    locations and of khive's default home `~/.khive`, denies the Read tool the same locations,
+    and refuses Bash writes outside the working directory and the toolchain caches. The khive
+    entry is that fixed path: a khive home moved elsewhere is not looked up, so add it to the
+    `child_sandbox` key's `deny_read` list.
+  - The `Read(...)` deny rules in your own Claude Code settings then also refuse the child's
+    commands matching files under its working directory, a virtual environment's CA bundle
+    among them.
+  - The `child_sandbox` key, read from the global `~/.lionagi/settings.yaml` only, adds paths,
+    names per-profile exemptions or turns the sandbox off with `child_sandbox: {enabled: false}`.
+  - A machine with no sandbox backend (native Windows; Linux and WSL2 without `bwrap` and
+    `socat`) refuses to start the child while the sandbox is on.
+  - The sandbox confines files only, so the OS keychain and the credential helpers that talk to
+    it stay reachable from a child's commands, and MCP servers and hooks run outside the sandbox.
+  - The Edit and Write tools are refused only the configuration later runs load, so they can
+    still write outside the working directory.
+  - With the sandbox off this is a tool-list boundary only: a Bash command can still write
+    anywhere.
+- **pi:** refused, it has no sandbox lionagi can pin.
 
 A resumed leg (`-r`, `-c`) runs with the class this launch resolves: `--workload`, else the
 profile's, else `heavy`. Resuming a `light` leg without `-a` or `--workload light` therefore runs
@@ -514,7 +554,7 @@ li o flow [model] prompt [flags]
 | `--team-max-rounds N` | `2` | Extra reactive wake-up rounds for unread teammate messages after active workers finish |
 | `--workers M1,M2,...` | none | Mixed worker model pool; preserves each role's profile and overrides model routing |
 | `--pack PATH` | none | Per-role routing pack used when `--workers` is absent |
-| `--max-ops N` | `0` | Shared cap for planned and reactive ops (`0` = no shared ceiling; reactive spawns are capped at 20); `--max-agents` is deprecated |
+| `--max-ops N` | `0` | Limit on planned and spawned operations in the run's graph. Children replaced by a retried parent stop counting on the next resume. `0` sets no shared cap and limits reactive spawns to 20. `--max-agents` is deprecated. |
 | `--reactive MODE` | `all` | Roles allowed to emit `SpawnRequest`: `all`, `off`, or a comma-separated role list |
 | `--resume ID` | none | Restart a checkpointed flow without re-planning; does not read other planning flags |
 | `--allow-degraded-context` | false | Permit resumed inherited-context operations to run with empty predecessor history |
@@ -1028,9 +1068,14 @@ the harness's user settings, one command per event, for example in Claude Code:
 - An imported entry not approved with `li hooks trust`, or whose program changed since, does not
   run, whatever its `on_failure`: on `PreToolUse` and `UserPromptSubmit` it is a refusal naming
   the command, on other events it is skipped and named.
-- The first refusal ends the chain: exit 2 with its stderr, `decision: block`,
-  `permissionDecision: deny`, or `continue: false`. Otherwise on `PreToolUse` an ask outranks an
-  allow, and an allow carries the last `updatedInput`. Context is joined up to 256 KiB.
+- Exit 2, `decision: block`, `permissionDecision: deny` or `continue: false` stops the chain of
+  entries. Otherwise on `PreToolUse` an ask outranks an allow, and an allow carries the last
+  `updatedInput`. Context is joined up to 256 KiB.
+- `li` relays the answer. The harness decides whether the tool runs. In a `PreToolUse` check
+  with **Codex CLI 0.177.1**, only `permissionDecision: deny` stopped the command among the
+  replies tested. With `permissionDecision: ask` or `continue: false` the original command ran.
+  With `permissionDecision: allow` and `updatedInput` the replacement ran instead. These results
+  apply only to **Codex CLI 0.177.1**.
 - `--deadline` (default 50 seconds) bounds the whole dispatch and stays below the harness's own
   timeout for the command. An entry the deadline stops is a failure under its own `on_failure`.
 - On `PreToolUse` the command exits only 0 or 2; the `|| exit 2` above covers a `li` that cannot
@@ -1244,6 +1289,14 @@ result was interrupted or it was stopped for running past its deadline, or
 is spotted while scanning runs, not only when one is looked up. The full `job.status.notify_delivery`
 object is null only for a non-terminal run.
 
+When a running notifier times out, `job.status.notify_delivery.process_cleanup`
+and the separate `job.list` field `process_cleanup` report the same observation.
+`confirmed_empty` means the process group identified at launch was observed
+empty after termination and before the cleanup deadline. `unconfirmed` means
+that could not be established. An absent field means no observation was made.
+The notice may have been delivered in either case. Its delivery state stays
+`unknown` and cleanup never triggers a resend.
+
 ### Where a terminal callback comes from
 
 `li doctor --notify-settings` names the settings files that supply
@@ -1298,14 +1351,34 @@ set `yolo` or `bypass`, or when it resumes or continues a branch, which reloads
 the provider settings that branch kept. Every `flow.submit`, `fanout.submit` and
 `play.submit` run is write-capable too, because it casts its workers onto
 profiles while it runs. By default a write-capable run gets no separate khive
-actor, and a submission without `cwd` is accepted as before. A deployment that
-wants each
-writable run to have its own identity sets `LIONAGI_MCP_CHILD_ACTOR_SUFFIX` to a
-non-empty suffix. Then a write-capable run submitted with a `cwd` gets the actor
-`<submitting actor><suffix>`
-(for example, with a suffix of `:child`, `<submitting actor>:child`), minted into
-`<cwd>/.khive/config.toml` before the run starts, so a writable run does not
-sign as the submitting identity. The mint copies the submitting directory's
+actor, and a submission without `cwd` is accepted as before.
+
+To give writable runs an identity distinct from the submitter, set
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX` on the `li mcp` server. With a nonempty suffix
+and a `cwd`, the run gets `<submitting actor><suffix>`. Two runs with the same
+submitter and suffix get **the same actor**, even in different directories.
+The suffix is a server setting. It has no run ID substitution.
+
+For a distinct actor per run, have the launcher reserve the **complete actor
+name** for just that run before submission. Different submitters and suffixes
+can produce the same name. For example, `a` with `:b:c` and `a:b` with `:c`
+both give `a:b:c`. Check and reserve the name in one operation shared by all
+submitters, excluding existing actors and names reserved for other runs.
+Keep each name unique across runs. If the launcher cannot guarantee this,
+stop before submitting. `li mcp` does no such reservation.
+
+After reserving the names, start a separate server process for each submission
+with its assigned suffix and give each run its own working directory. For
+example, start the first process with
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-001 li mcp` and the second with
+`LIONAGI_MCP_CHILD_ACTOR_SUFFIX=:run-002 li mcp`. Submit one writable run to
+each. Keep the same MCP server list. Check `child_actor` in each `job.status`
+for the expected name. This checks the configured identity only. The submitter
+must be named, the suffix must contain no whitespace or control characters,
+and the submitting actor must not already end in that suffix.
+
+Before launch the server writes the derived identity to `<cwd>/.khive/config.toml`.
+The mint copies the submitting directory's
 config and rewrites only its `[actor]` table; it refuses when the run has no
 own directory, when the submitting directory has no actor config, or when the
 run directory already holds a config other than exactly the one it would mint;

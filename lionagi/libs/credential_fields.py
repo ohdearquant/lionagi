@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from lionagi.ln._env import _sensitive_env_name
+
 __all__ = (
     "EXACT_SECRET_FIELD_NAMES",
     "SECRET_KEY_MARKERS",
@@ -64,6 +66,8 @@ def fold_field_name(key: str) -> str:
 def is_secret_field_name(key: str) -> bool:
     """Return whether ``key`` identifies a credential-bearing field."""
     folded = fold_field_name(key)
-    return folded in EXACT_SECRET_FIELD_NAMES or any(
-        marker in folded for marker in SECRET_KEY_MARKERS
+    return (
+        _sensitive_env_name(key)
+        or folded in EXACT_SECRET_FIELD_NAMES
+        or any(marker in folded for marker in SECRET_KEY_MARKERS)
     )

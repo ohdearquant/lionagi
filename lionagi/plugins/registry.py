@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import threading
 import types
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -88,6 +89,13 @@ class PluginActivationError(RuntimeError):
         return None
 
 
+_PROVIDER_WAIT_SECONDS = 1.0
+
+
+class _ProviderContentionError(PluginActivationError):
+    """A transient failure, including when it escapes another provider's import."""
+
+
 @dataclass
 class ToolTarget:
     """A plugin-declared tool resolved for a consumer (e.g. ``ActionManager``):
@@ -95,6 +103,15 @@ class ToolTarget:
 
     plugin_name: str
     target: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _VerifiedTarget:
+    plugin: DiscoveredPlugin
+    module_path: str
+    attr: str | None
+    source_bytes: bytes
+    source_hash: str
 
 
 class PluginToolCollisionError(RuntimeError):
@@ -572,14 +589,7 @@ class PluginRegistry:
         return ToolTarget(plugin_name=plugin_name, target=target)
 
     @classmethod
-    def activate_target(cls, plugin_name: str, target: str) -> Any:
-        """Stage 2: resolve a bundle-relative ``path.py:callable`` (or bare
-        ``path.py`` module) reference. Eligibility and trust are revalidated
-        fresh on every call by rescanning only the requested plugin; the
-        cached snapshot supplies its bundle-directory candidate, not a trust
-        verdict. See docs/internals/runtime.md for the single-read and
-        cache-key contract.
-        """
+    def _verified_target(cls, plugin_name: str, target: str) -> _VerifiedTarget:
         records = cls._ensure_loaded()
         record = cls.get(plugin_name)
         if record is None or sum(item.name == plugin_name for item in records) != 1:
@@ -655,26 +665,92 @@ class PluginRegistry:
             msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {exc}"
             raise PluginActivationError(plugin_name, target, msg) from exc
 
+        return _VerifiedTarget(
+            plugin=fresh,
+            module_path=module_path,
+            attr=attr,
+            source_bytes=source_bytes,
+            source_hash=source_hash,
+        )
+
+    @classmethod
+    def activate_target(cls, plugin_name: str, target: str) -> Any:
+        """Stage 2: resolve a bundle-relative ``path.py:callable`` (or bare
+        ``path.py`` module) reference. Eligibility and trust are revalidated
+        fresh on every call by rescanning only the requested plugin; the
+        cached snapshot supplies its bundle-directory candidate, not a trust
+        verdict. See docs/internals/runtime.md for the single-read and
+        cache-key contract.
+        """
+        verified = cls._verified_target(plugin_name, target)
+        source_hash = verified.source_hash
+        # Only provider targets are modules. Direct activation and revalidation
+        # must give their decorators the same lifetime as a registry lookup.
+        if verified.attr is None:
+            from lionagi.service.connections.registry import EndpointRegistry
+
+            registry = EndpointRegistry
+        else:
+            registry = None
+
         cache_key = (plugin_name, target, source_hash)
-        if cache_key in cls._activation_errors:
-            raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
-        if cache_key in cls._activation_cache:
-            return cls._activation_cache[cache_key]
+        slot = (
+            registry._provider_slot(plugin_name, target, source_hash) if registry else nullcontext()
+        )
+        with slot as busy:
+            if busy is not None:
+                if (
+                    busy.owner != threading.get_ident()
+                    and busy.done.wait(_PROVIDER_WAIT_SECONDS)
+                    and busy.published
+                    and busy.digest == source_hash
+                ):
+                    # A trust setting, manifest or target can change during the wait.
+                    current_hash = cls._verified_target(plugin_name, target).source_hash
+                    published = cls._activation_cache.get(cache_key)
+                    if current_hash == source_hash and published is not None:
+                        return published
+                msg = f"concurrent activation of {target!r} from plugin {plugin_name!r} did not publish a matching module"
+                raise _ProviderContentionError(plugin_name, target, msg)
 
-        try:
-            module = _exec_bundle_module(
-                source_bytes,
-                file_path=fresh.bundle_dir / module_path,
-                module_key=f"_lionagi_plugin_{plugin_name}__{module_path.replace('/', '_')}",
-            )
-            result: Any = getattr(module, attr) if attr else module
-        except Exception as exc:  # noqa: BLE001 — re-wrapped with plugin/manifest context, not a bare traceback
-            detail = str(exc)
-            msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {detail}"
-            # Retain the diagnostic without keeping the plugin exception's traceback and locals.
-            failure = (msg, (type(exc), detail))
-            cls._activation_errors[cache_key] = failure
-            raise PluginActivationError(plugin_name, target, *failure) from exc
+            if cache_key in cls._activation_errors:
+                raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
+            if cache_key in cls._activation_cache:
+                return cls._activation_cache[cache_key]
 
-        cls._activation_cache[cache_key] = result
-        return result
+            module_key = f"_lionagi_plugin_{plugin_name}__{verified.module_path.replace('/', '_')}"
+            module = None
+            try:
+                with (
+                    registry._registering_provider(plugin_name, target)
+                    if registry
+                    else nullcontext()
+                ):
+                    module = _exec_bundle_module(
+                        verified.source_bytes,
+                        file_path=verified.plugin.bundle_dir / verified.module_path,
+                        module_key=module_key,
+                    )
+                    result: Any = getattr(module, verified.attr) if verified.attr else module
+            except BaseException as exc:
+                # The module can finish executing and still lose an alias at publication.
+                if registry and module is not None and sys.modules.get(module_key) is module:
+                    del sys.modules[module_key]
+                if not isinstance(exc, Exception):
+                    raise
+                detail = str(exc)
+                msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({verified.plugin.manifest_path}): {detail}"
+                if isinstance(exc, _ProviderContentionError):
+                    raise _ProviderContentionError(plugin_name, target, msg) from exc
+                # Retain the diagnostic without keeping the plugin exception's traceback and locals.
+                failure = (msg, (type(exc), detail))
+                cls._activation_errors[cache_key] = failure
+                raise PluginActivationError(plugin_name, target, *failure) from exc
+
+            cls._activation_cache[cache_key] = result
+            return result
+
+    @staticmethod
+    def _is_provider_contention(error: PluginActivationError) -> bool:
+        """Match the exception class that signals a temporary provider conflict."""
+        return issubclass(type(error), _ProviderContentionError)

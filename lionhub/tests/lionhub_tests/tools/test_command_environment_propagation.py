@@ -24,7 +24,7 @@ def command_programs(monkeypatch, tmp_path):
         "import json, os\n"
         "from pathlib import Path\n"
         "Path(os.environ['PUBLIC_COMMAND_CAPTURE']).write_text(json.dumps({\n"
-        "    'declared': 'GH_TOKEN' in os.environ,\n"
+        "    'declared': 'RUN_ONLY' in os.environ,\n"
         "    'granted': 'SOMEVENDOR_API_KEY' in os.environ,\n"
         "    'alias': 'somevendor_api_key' in os.environ,\n"
         "    'fresh': os.environ.get('PUBLIC_REFRESH_TAG'),\n"
@@ -37,7 +37,7 @@ def command_programs(monkeypatch, tmp_path):
         path.chmod(0o700)
     monkeypatch.setenv("PATH", str(directory) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("PUBLIC_COMMAND_CAPTURE", str(capture))
-    monkeypatch.setenv("GH_TOKEN", "synthetic-selected-reference")
+    monkeypatch.setenv("RUN_ONLY", "synthetic-selected-reference")
     monkeypatch.setenv("SOMEVENDOR_API_KEY", "synthetic-exact-grant")
     monkeypatch.setenv("somevendor_api_key", "synthetic-case-alias")
     monkeypatch.setenv("PUBLIC_REFRESH_TAG", "first")
@@ -66,9 +66,9 @@ async def test_legacy_and_static_commands_use_fresh_declared_environments(
 
     directory, capture = command_programs
     # Make the selected name's source explicit; it matches no default pattern.
-    owned = frozenset({"GH_TOKEN"}) if context == "owned" else frozenset()
+    owned = frozenset({"RUN_ONLY"}) if context == "owned" else frozenset()
     monkeypatch.setattr(_command_env_metadata, "configured_command_env_names", lambda: owned)
-    names = None if context == "owned" else frozenset({"GH_TOKEN"})
+    names = None if context == "owned" else frozenset({"RUN_ONLY"})
     grant = ("SOMEVENDOR_API_KEY",)
     if consumer == "bash":
         tool = BashTool(command_env_allowlist=grant, _command_env_names=names)
@@ -112,7 +112,7 @@ def _bound_tools(tmp_path, *, tools, seatbelt=None, post_hooks=()):
     )
     for name, handler in post_hooks:
         toolkit.post(name, handler)
-    bound = toolkit.bind(branch, _command_env_names=frozenset({"GH_TOKEN"}))
+    bound = toolkit.bind(branch, _command_env_names=frozenset({"RUN_ONLY"}))
     return toolkit, {tool.func_callable.__name__: tool for tool in bound}
 
 
@@ -140,7 +140,7 @@ async def test_bound_file_actions_use_empty_grants_only_for_a_confined_child(
     from lionhub.tools import command_env_metadata as _command_env_metadata
 
     monkeypatch.setattr(_command_env_metadata, "configured_command_env_names", lambda: frozenset())
-    monkeypatch.setenv("GH_TOKEN", "synthetic-selected-reference")
+    monkeypatch.setenv("RUN_ONLY", "synthetic-selected-reference")
     monkeypatch.setenv("SOMEVENDOR_API_KEY", "synthetic-granted-command")
     seen = []
 
@@ -179,7 +179,7 @@ async def test_bound_file_actions_use_empty_grants_only_for_a_confined_child(
     assert target.read_text() == "new catalog"
     if confined:
         assert len(seen) == 1
-        assert "GH_TOKEN" not in seen[0] and "SOMEVENDOR_API_KEY" not in seen[0], (
+        assert "RUN_ONLY" not in seen[0] and "SOMEVENDOR_API_KEY" not in seen[0], (
             "fixed writer children must deny declared names and ignore command grants"
         )
     else:
@@ -212,7 +212,7 @@ async def test_the_builtin_post_hook_keeps_empty_arguments_without_launching_a_f
     assert await callback(result) == result
     assert observed == [
         {
-            "declared_names": frozenset({"GH_TOKEN"}),
+            "declared_names": frozenset({"RUN_ONLY"}),
             "command_env_allowlist": ("SOMEVENDOR_API_KEY",),
         }
     ]

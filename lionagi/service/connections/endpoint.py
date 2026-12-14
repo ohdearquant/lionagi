@@ -15,6 +15,7 @@ from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from lionagi.service import _http_attempts
 from lionagi.service._api_telemetry import claim_cache_source, mark_uncached_response
 from lionagi.service.resilience import (
     APIClientError,
@@ -720,126 +721,133 @@ class Endpoint:
         _routing_scope: Any = None,
         **kwargs,
     ):
-        cache_source = claim_cache_source()
-        routed = self._account_routing_enabled()
-        self._require_api_key()
-        # Only a routed call hands the scope down: an unrouted endpoint's _call never
-        # receives a keyword its signature may not take.
-        scope_kwargs = {"_routing_scope": self._account_scope(_routing_scope)} if routed else {}
-        use_cache = cache_control and not routed
-        if not use_cache:
-            mark_uncached_response(cache_source)
-        extra_headers = kwargs.pop("extra_headers", None)
-
-        payload, headers = None, None
-        if skip_payload_creation:
-            # Treat request as the ready payload
-            payload = request if isinstance(request, dict) else request.model_dump()
-            headers = extra_headers or {}
-            if routed:
-                from lionagi.service.accounts._request_guard import header_pairs
-
-                # A list of pairs becomes the mapping the steps below expect; any other form is
-                # refused as a credential conflict before anything is reserved.
-                headers = dict(header_pairs(headers))
-        else:
-            payload, headers = self.create_payload(request, extra_headers=extra_headers, **kwargs)
-
-        headers = self._dispatch_headers(headers)
-        headers = self._with_idempotency_key(headers, routed=routed)
-
-        call_func = self._call
-
-        if self.retry_config:
-
-            async def call_func(p, h, **kw):
-                # 4xx sentinel stays excluded until this retry layer gives up, else a
-                # broad retry_exceptions config could replay a single-shot 4xx response.
-                retry_kwargs = self.retry_config.as_kwargs()
-                retry_kwargs["exclude_exceptions"] = (
-                    *retry_kwargs.get("exclude_exceptions", ()),
-                    _NonRetryableClientError,
-                )
-                if routed:
-                    retry_kwargs["exclude_exceptions"] = (
-                        *retry_kwargs["exclude_exceptions"],
-                        _RoutedNoRetryError,
-                    )
-                    retry_kwargs["retry_exceptions"] = (
-                        *retry_kwargs["retry_exceptions"],
-                        _RoutedRetryableError,
-                    )
-                try:
-                    return await retry_with_backoff(self._call, p, h, **kw, **retry_kwargs)
-                except _NonRetryableClientError as exc:
-                    # Unwrap the sentinel without making the original its own cause:
-                    # the judge walks __cause__ to find a provider refusal, and a
-                    # self-cause would make that walk never end.
-                    _reraise_inner(exc.original)
-                except _RoutedAttemptError as exc:
-                    raise self._public_routed_failure(exc) from None
-
-        if self.circuit_breaker:
-            if self.retry_config:
-                if not use_cache:
-                    return await self.circuit_breaker.execute(
-                        call_func,
-                        payload,
-                        headers,
-                        **scope_kwargs,
-                        **kwargs,
-                    )
-            else:
-                if not use_cache:
-                    return await self.circuit_breaker.execute(
-                        self._call,
-                        payload,
-                        headers,
-                        **scope_kwargs,
-                        **kwargs,
-                    )
-
-        if use_cache:
-            from aiocache import cached
-
-            from lionagi.config import settings
-
-            # aiocache builds its key from the arguments, so the function is handed the
-            # headers with each credential value replaced by its digest and the keyword
-            # arguments as digests; the request is sent with the real headers and keyword
-            # arguments, read from this scope.
-            @cached(**settings.aiocache_config.as_kwargs())
-            async def _cached_call(payload: dict, cache_headers: Any, cache_kwargs: dict):
+        with _http_attempts._using(_http_attempts._claim(self)):
+            cache_source = claim_cache_source()
+            routed = self._account_routing_enabled()
+            self._require_api_key()
+            # Only a routed call hands the scope down: an unrouted endpoint's _call never
+            # receives a keyword its signature may not take.
+            scope_kwargs = {"_routing_scope": self._account_scope(_routing_scope)} if routed else {}
+            use_cache = cache_control and not routed
+            if not use_cache:
                 mark_uncached_response(cache_source)
-                if self.circuit_breaker and self.retry_config:
-                    return await self.circuit_breaker.execute(call_func, payload, headers, **kwargs)
-                if self.circuit_breaker:
-                    return await self.circuit_breaker.execute(
-                        self._call, payload, headers, **kwargs
+            extra_headers = kwargs.pop("extra_headers", None)
+
+            payload, headers = None, None
+            if skip_payload_creation:
+                # Treat request as the ready payload
+                payload = request if isinstance(request, dict) else request.model_dump()
+                headers = extra_headers or {}
+                if routed:
+                    from lionagi.service.accounts._request_guard import header_pairs
+
+                    # A list of pairs becomes the mapping the steps below expect; any other form is
+                    # refused as a credential conflict before anything is reserved.
+                    headers = dict(header_pairs(headers))
+            else:
+                payload, headers = self.create_payload(
+                    request, extra_headers=extra_headers, **kwargs
+                )
+
+            headers = self._dispatch_headers(headers)
+            headers = self._with_idempotency_key(headers, routed=routed)
+
+            call_func = self._call
+
+            if self.retry_config:
+
+                async def call_func(p, h, **kw):
+                    # 4xx sentinel stays excluded until this retry layer gives up, else a
+                    # broad retry_exceptions config could replay a single-shot 4xx response.
+                    retry_kwargs = self.retry_config.as_kwargs()
+                    retry_kwargs["exclude_exceptions"] = (
+                        *retry_kwargs.get("exclude_exceptions", ()),
+                        _NonRetryableClientError,
                     )
+                    if routed:
+                        retry_kwargs["exclude_exceptions"] = (
+                            *retry_kwargs["exclude_exceptions"],
+                            _RoutedNoRetryError,
+                        )
+                        retry_kwargs["retry_exceptions"] = (
+                            *retry_kwargs["retry_exceptions"],
+                            _RoutedRetryableError,
+                        )
+                    try:
+                        return await _http_attempts._retry(
+                            self, retry_with_backoff, self._call, p, h, **kw, **retry_kwargs
+                        )
+                    except _NonRetryableClientError as exc:
+                        # Unwrap the sentinel without making the original its own cause:
+                        # the judge walks __cause__ to find a provider refusal, and a
+                        # self-cause would make that walk never end.
+                        _reraise_inner(exc.original)
+                    except _RoutedAttemptError as exc:
+                        raise self._public_routed_failure(exc) from None
+
+            if self.circuit_breaker:
                 if self.retry_config:
-                    return await call_func(payload, headers, **kwargs)
+                    if not use_cache:
+                        return await self.circuit_breaker.execute(
+                            call_func,
+                            payload,
+                            headers,
+                            **scope_kwargs,
+                            **kwargs,
+                        )
+                else:
+                    if not use_cache:
+                        return await self.circuit_breaker.execute(
+                            self._call,
+                            payload,
+                            headers,
+                            **scope_kwargs,
+                            **kwargs,
+                        )
 
-                return await self._call(payload, headers, **kwargs)
+            if use_cache:
+                from aiocache import cached
 
-            return await _cached_call(
-                payload, _cache_key_headers(headers), _cache_key_kwargs(kwargs)
-            )
+                from lionagi.config import settings
 
-        if self.retry_config:
-            return await call_func(
+                # aiocache builds its key from the arguments, so the function is handed the
+                # headers with each credential value replaced by its digest and the keyword
+                # arguments as digests; the request is sent with the real headers and keyword
+                # arguments, read from this scope.
+                @cached(**settings.aiocache_config.as_kwargs())
+                async def _cached_call(payload: dict, cache_headers: Any, cache_kwargs: dict):
+                    mark_uncached_response(cache_source)
+                    if self.circuit_breaker and self.retry_config:
+                        return await self.circuit_breaker.execute(
+                            call_func, payload, headers, **kwargs
+                        )
+                    if self.circuit_breaker:
+                        return await self.circuit_breaker.execute(
+                            self._call, payload, headers, **kwargs
+                        )
+                    if self.retry_config:
+                        return await call_func(payload, headers, **kwargs)
+
+                    return await self._call(payload, headers, **kwargs)
+
+                return await _cached_call(
+                    payload, _cache_key_headers(headers), _cache_key_kwargs(kwargs)
+                )
+
+            if self.retry_config:
+                return await call_func(
+                    payload,
+                    headers,
+                    **scope_kwargs,
+                    **kwargs,
+                )
+
+            return await self._call(
                 payload,
                 headers,
                 **scope_kwargs,
                 **kwargs,
             )
-
-        return await self._call(
-            payload,
-            headers,
-            **scope_kwargs,
-            **kwargs,
-        )
 
     def _can_retry(self) -> bool:
         """Whether more than one request attempt can occur for this endpoint.
@@ -865,7 +873,9 @@ class Endpoint:
         client, request_kwargs = self._client_for_request(request_kwargs)
         async with client:
             try:
-                response = await client.request(
+                response = await _http_attempts._request(
+                    self,
+                    client.request,
                     method=self.config.method,
                     url=self.config.full_url,
                     headers=headers,
@@ -1011,7 +1021,9 @@ class Endpoint:
             retry_exceptions = (*retry_exceptions, _RoutedRetryableError)
             excluded_exceptions = (*excluded_exceptions, _RoutedNoRetryError)
         try:
-            return await retry_with_backoff(
+            return await _http_attempts._retry(
+                self,
+                retry_with_backoff,
                 _make_request,
                 retry_exceptions=retry_exceptions,
                 exclude_exceptions=excluded_exceptions,
@@ -1034,6 +1046,7 @@ class Endpoint:
         _routing_scope: Any = None,
         **kwargs,
     ):
+        owner = _http_attempts._claim(self)
         routed = self._account_routing_enabled()
         self._require_api_key()
         scope_kwargs = {"_routing_scope": self._account_scope(_routing_scope)} if routed else {}
@@ -1050,17 +1063,20 @@ class Endpoint:
             **scope_kwargs,
             **kwargs,
         )
-        if not routed:
-            async for chunk in stream:
-                yield chunk
-            return
+        source = aiter(stream)
         try:
-            async for chunk in stream:
+            while True:
+                with _http_attempts._using(owner):
+                    try:
+                        chunk = await anext(source)
+                    except StopAsyncIteration:
+                        return
                 yield chunk
         finally:
-            # A consumer that stops early closes this generator. Close the routed attempt
-            # too, so it records how the stream ended now rather than when collected.
-            await stream.aclose()
+            if routed:
+                # Close the routed attempt immediately when a consumer stops.
+                with _http_attempts._using(owner):
+                    await stream.aclose()
 
     async def _stream_http(
         self,
@@ -1076,7 +1092,9 @@ class Endpoint:
 
         client, kwargs = self._client_for_request(kwargs)
         async with client:
-            async with client.stream(
+            async with _http_attempts._stream(
+                self,
+                client.stream,
                 method=self.config.method,
                 url=self.config.full_url,
                 headers=headers,

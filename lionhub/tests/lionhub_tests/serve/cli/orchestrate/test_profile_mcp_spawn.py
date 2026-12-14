@@ -91,6 +91,7 @@ async def _spawn(
         role_artifact_defaults={},
         op_segments=[],
         max_spawn=5,
+        retry_spawns=None,
     )
     plan = SimpleNamespace(assignments=[], agent_ids=[])
     with pytest.raises(Captured):

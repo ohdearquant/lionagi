@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 import warnings
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -22,6 +23,8 @@ from lionagi.ln import (
 from lionagi.ln.types import Enum
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from lionagi._feature_errors import MissingFeatureError
     from lionagi._provider_errors import ProviderActivationError
 
@@ -150,11 +153,30 @@ class _RegistryEntry:
         self._validated_digest: _ContentDigest | None = None
 
 
+@dataclass(slots=True)
+class _ProviderRegistration:
+    source: tuple[str, str]
+    entries: list[_RegistryEntry]
+    owners: dict[str, str]
+
+
+@dataclass(slots=True)
+class _ProviderLoad:
+    owner: int
+    done: threading.Event
+    digest: str | None
+    published: bool = False
+
+
+_AliasSources = dict[str, set[tuple[str | None, str | None]]]
+
+
 class EndpointRegistry:
     _entries: ClassVar[list[_RegistryEntry]] = []
     _loaded: ClassVar[bool] = False
     _lock: ClassVar[threading.RLock] = threading.RLock()
     _plugin_registration: ClassVar[threading.local] = threading.local()
+    _loading: ClassVar[dict[tuple[str, str], _ProviderLoad]] = {}
 
     # Canonical alias string (provider name or provider_alias, lowercased) ->
     # the canonical provider name that first claimed it. Lets a provider
@@ -162,15 +184,12 @@ class EndpointRegistry:
     # alone owns half a dozen entries) while still catching a *different*
     # provider trying to claim a name or alias someone else already owns.
     _alias_owners: ClassVar[dict[str, str]] = {}
+    # Distinct targets can share a provider while declaring different subsets of its aliases.
+    _alias_sources: ClassVar[_AliasSources] = {}
 
     # The bundled-catalog providers whose activation failed in the last full load, in catalog
     # order. Only the full load (``_ensure_loaded``) fills it.
     _failed: ClassVar[tuple[_FailedProvider, ...]] = ()
-
-    # The failure of each bundled-catalog declaration whose factory raised, whether a selection
-    # or the full load called it, keyed by ``id(declaration)``. The declaration rides along so
-    # the id stays unique while the failure is kept.
-    _activation_failures: ClassVar[dict[int, tuple[EndpointDeclaration, Exception]]] = {}
 
     @classmethod
     def register(
@@ -192,7 +211,9 @@ class EndpointRegistry:
         )
 
         def decorator(endpoint_cls: type) -> type:
-            provenance = getattr(cls._plugin_registration, "provenance", None)
+            active = getattr(cls._plugin_registration, "active", ())
+            pending = active[-1] if active else None
+            provenance = pending.source if pending else None
             try:
                 cls._refuse_declared_provider(
                     endpoint_cls, canonical_provider, canonical_provider_aliases
@@ -226,13 +247,13 @@ class EndpointRegistry:
             entry = _RegistryEntry(meta=meta, cls=endpoint_cls)
             if provenance is not None:
                 entry.plugin_name, entry.plugin_target = provenance
-            # Alias-ownership check and the claim itself run as one atomic
-            # transaction under the lock (a split check-then-claim lets two
-            # concurrent registrations both pass), with entry publication
-            # folded into the same critical section.
+            # Claim and append together. A provider module must finish before anyone
+            # can see even its first declaration.
             with cls._lock:
-                cls._claim_provider_identity(canonical_provider, canonical_provider_aliases)
-                cls._entries.append(entry)
+                owners = pending.owners if pending else cls._alias_owners
+                entries = pending.entries if pending else cls._entries
+                cls._claim_provider_identity(owners, entry, None if pending else cls._alias_sources)
+                entries.append(entry)
             return endpoint_cls
 
         return decorator
@@ -259,40 +280,53 @@ class EndpointRegistry:
             )
 
     @classmethod
-    def _claim_provider_identity(cls, provider: str, provider_aliases: tuple[str, ...]) -> None:
-        """Reject a provider/alias string already owned by a *different* canonical
-        provider; re-registering the same provider's own endpoints is always allowed.
-        Callers must hold ``cls._lock`` — check-then-claim, atomic only under the lock."""
+    def _claim_provider_identity(
+        cls, owners: dict[str, str], entry: _RegistryEntry, sources: _AliasSources | None
+    ) -> None:
+        """Check every key before claiming any. Staging never changes the published index."""
+        provider, provider_aliases = entry.meta.provider, entry.meta.provider_aliases
         for key in (provider, *provider_aliases):
-            owner = cls._alias_owners.get(key)
+            owner = owners.get(key)
             if owner is not None and owner != provider:
                 raise ProviderAliasCollisionError(
                     f"provider alias {key!r} is already registered to provider "
                     f"{owner!r}; cannot also register it for provider {provider!r}"
                 )
-        for key in (provider, *provider_aliases):
-            cls._alias_owners.setdefault(key, provider)
+        cls._index_entry(owners, entry, sources)
+
+    @staticmethod
+    def _index_entry(
+        owners: dict[str, str], entry: _RegistryEntry, sources: _AliasSources | None
+    ) -> None:
+        source = (entry.plugin_name, entry.plugin_target)
+        for key in (entry.meta.provider, *entry.meta.provider_aliases):
+            owners.setdefault(key, entry.meta.provider)
+            if sources is not None:
+                sources.setdefault(key, set()).add(source)
 
     @classmethod
     def _remove_entries(cls, entries: list[_RegistryEntry]) -> None:
         """Drop ``entries`` from ``_entries`` and rebuild ``_alias_owners``. Must run
-        under ``cls._lock``; the sole removal path, so the alias ledger never drifts."""
+        under ``cls._lock``; every alias must still have a registration."""
         if not entries:
             return
         drop = {id(e) for e in entries}
-        cls._entries[:] = [e for e in cls._entries if id(e) not in drop]
-        cls._rebuild_alias_owners()
+        kept = [e for e in cls._entries if id(e) not in drop]
+        sources: _AliasSources = {}
+        owners = cls._owners_for(kept, sources)
+        cls._entries[:] = kept
+        cls._alias_owners = owners
+        cls._alias_sources = sources
 
     @classmethod
-    def _rebuild_alias_owners(cls) -> None:
-        """Recompute ``_alias_owners`` from the surviving ``_entries``. Must run under
-        ``cls._lock`` after any entry removal, else a removed entry's alias keeps
-        naming an owner with no remaining registration. First-registration-wins."""
+    def _owners_for(
+        cls, entries: list[_RegistryEntry], sources: _AliasSources | None = None
+    ) -> dict[str, str]:
+        """Keep the first owner of each surviving provider name and alias."""
         owners: dict[str, str] = {}
-        for entry in cls._entries:
-            for key in (entry.meta.provider, *entry.meta.provider_aliases):
-                owners.setdefault(key, entry.meta.provider)
-        cls._alias_owners = owners
+        for entry in entries:
+            cls._index_entry(owners, entry, sources)
+        return owners
 
     @classmethod
     def match(
@@ -321,9 +355,7 @@ class EndpointRegistry:
         if catalog is not None:
             fragment = catalog.fragment(provider)
             if fragment is not None:
-                # A declared provider is answered by its declarations alone. The registered
-                # entries hold only the endpoints that happened to activate earlier, so
-                # scanning them would make the answer depend on that history.
+                # Selection uses the catalog even if a listing already loaded the class.
                 declared = cls._match_declared(catalog, fragment, provider, endpoint, kwargs)
                 if declared is not None:
                     return declared
@@ -415,28 +447,103 @@ class EndpointRegistry:
             raise absent from error
 
     @classmethod
-    def _activate(
+    def _factory_result(
         cls, catalog: ProviderCatalog, fragment: ProviderFragment, declaration: EndpointDeclaration
-    ) -> type:
-        """Call ``declaration``'s factory and return the endpoint class it names.
+    ) -> type | Exception:
+        """Share the class or original failure within this composition.
 
-        An exception from the factory becomes the typed error :meth:`_activation_failure`
-        builds. That error is kept for ``declaration``, logged once, and raised as a copy on this
-        and every later activation, whether a selection or the full load makes it, so the factory
-        is not called again and no traceback or exception object is shared between callers. Only
-        ``Exception`` is translated; an interrupt passes through and is not kept."""
+        A validated catalog retains each declaration exactly once. Its identity
+        covers all aliases, including the default, without conflating equal
+        declarations owned by different providers.
+        """
+        state = catalog._activation
         key = id(declaration)
-        kept = cls._activation_failures.get(key)
-        if kept is None:
+        caller = threading.get_ident()
+        with state.condition:
+            while key in state.owners:
+                # Follow the wait chain before adding an edge. A factory can select
+                # another endpoint whose owner is already waiting for this thread.
+                owner = state.owners[key]
+                while owner != caller:
+                    pending = state.waiting.get(owner)
+                    if pending is None or pending not in state.owners:
+                        break
+                    owner = state.owners[pending]
+                else:
+                    from lionagi._provider_errors import ProviderActivationError
+
+                    raise ProviderActivationError(
+                        provider=fragment.key,
+                        endpoint=declaration.key,
+                        source=catalog.source,
+                        reason="cycle",
+                    )
+                state.waiting[caller] = key
+                try:
+                    state.condition.wait()
+                finally:
+                    del state.waiting[caller]
+            if key in state.outcomes:
+                return state.outcomes[key]
+            state.owners[key] = caller
+
+        # Run third-party code outside the condition. An interrupt leaves no
+        # outcome, so a waiting caller can become the new owner.
+        try:
             try:
-                return declaration.factory()
+                outcome = declaration.factory()
             except Exception as error:
-                failure = cls._activation_failure(catalog, fragment, declaration, error)
+                outcome = error.with_traceback(None)
+            with state.condition:
+                state.outcomes[key] = outcome
+            return outcome
+        finally:
+            with state.condition:
+                del state.owners[key]
+                state.condition.notify_all()
+
+    @classmethod
+    def _activate(
+        cls,
+        catalog: ProviderCatalog,
+        fragment: ProviderFragment,
+        declaration: EndpointDeclaration,
+        *,
+        publish: bool = False,
+    ) -> type:
+        """Adapt the shared result for the bundled registry.
+
+        Only a full listing publishes classes under the registry lock. A
+        publication failure belongs to this facade. An explicit selection
+        still sees the original factory result.
+        """
+        key = id(declaration)
+        outcome = cls._factory_result(catalog, fragment, declaration)
+        state = catalog._activation
+        with state.condition:
+            kept = state.automatic_failures.get(key)
+        if kept is None:
+            if not isinstance(outcome, Exception):
+                try:
+                    if publish:
+                        meta = getattr(outcome, "_ENDPOINT_META", None)
+                        if meta is not None and not any(e.cls is outcome for e in cls._entries):
+                            entry = _RegistryEntry(meta, outcome)
+                            cls._claim_provider_identity(
+                                cls._alias_owners, entry, cls._alias_sources
+                            )
+                            cls._entries.append(entry)
+                    return outcome
+                except Exception as error:
+                    outcome = error
+            failure = cls._activation_failure(catalog, fragment, declaration, outcome)
             failure.with_traceback(None)
-            kept = cls._activation_failures.setdefault(key, (declaration, failure))
-            if kept[1] is failure:
+            with state.condition:
+                first = key not in state.automatic_failures
+                kept = state.automatic_failures.setdefault(key, failure)
+            if first:
                 cls._log_activation_failure(fragment, declaration, failure)
-        raise copy(kept[1], deep=False) from kept[1].__cause__
+        raise copy(kept, deep=False) from kept.__cause__
 
     @classmethod
     def _activation_failure(
@@ -538,13 +645,19 @@ class EndpointRegistry:
         """Build the endpoint ``catalog`` declares for ``provider`` and ``endpoint``: the
         declaration :meth:`ProviderCatalog.endpoint` selects. ``None`` when the catalog
         declares no such provider, or declares several endpoints for it and none matches the
-        named one. The declaration's ``factory()`` runs outside any ``try``, so an exception
-        it raises, ``ImportError`` included, reaches the caller instead of selecting another
-        declaration."""
+        named one. In 1.x explicit selection propagates the factory's own
+        exception type. Each construction gets the current call's options."""
         declaration = catalog.endpoint(provider, endpoint)
         if declaration is None:
             return None
-        return declaration.factory()(None, **kwargs)
+        outcome = cls._factory_result(catalog, catalog.fragment(provider), declaration)
+        if isinstance(outcome, Exception):
+            try:
+                failure = copy(outcome, deep=False)
+            except Exception:  # A custom exception may reject copying.
+                failure = outcome
+            raise failure.with_traceback(None) from outcome.__cause__
+        return outcome(None, **kwargs)
 
     @classmethod
     def _generic_endpoint(
@@ -606,8 +719,15 @@ class EndpointRegistry:
         bundled provider catalog declares -- i.e. whether rejecting it as
         unrecognized would be wrong regardless of which specific endpoint was
         requested for it."""
-        if provider.lower() in cls._alias_owners:
-            return True
+        name = provider.lower()
+        with cls._lock:
+            if name in cls._alias_owners:
+                # A busy target keeps its claims for collision checks. They cannot
+                # authorize implicit generic routing until revalidation finishes.
+                if not cls._loading or any(
+                    source not in cls._loading for source in cls._alias_sources.get(name, ())
+                ):
+                    return True
         catalog, _ = cls._bundled_catalog()
         return catalog is not None and catalog.fragment(provider) is not None
 
@@ -699,29 +819,49 @@ class EndpointRegistry:
 
         from lionagi.plugins import PluginActivationError, PluginRegistry
 
+        source = (entry.plugin_name, entry.plugin_target)
+        with cls._lock:
+            if source in cls._loading or entry not in cls._entries:
+                return False
+
         generation = PluginRegistry.snapshot_generation()
-        stat_signature = cls._plugin_entry_stat(entry.plugin_name, entry.plugin_target)
+        stat_signature = cls._plugin_entry_stat(*source)
         stat_unchanged = (
             stat_signature is not None
             and entry._validated_generation == generation
             and entry._validated_stat == stat_signature
         )
         if stat_unchanged:
-            digest = cls._plugin_entry_digest(entry.plugin_name, entry.plugin_target)
+            digest = cls._plugin_entry_digest(*source)
             if digest is not None and entry._validated_digest == digest:
-                return True
+                with cls._lock:
+                    return source not in cls._loading and entry in cls._entries
 
         try:
-            PluginRegistry.activate_target(entry.plugin_name, entry.plugin_target)
-        except PluginActivationError:
+            with cls._provider_slot(*source) as busy:
+                if busy is not None:
+                    return False
+                with cls._lock:
+                    if entry not in cls._entries:
+                        return False
+                PluginRegistry.activate_target(*source)
+                if entry not in cls._entries:
+                    # Re-execution installed new classes. The next scan selects them.
+                    return False
+                entry._validated_generation = generation
+                entry._validated_stat = cls._plugin_entry_stat(*source)
+                entry._validated_digest = cls._plugin_entry_digest(*source)
+                return True
+        except PluginActivationError as exc:
+            if PluginRegistry._is_provider_contention(exc):
+                return False
             with cls._lock:
-                cls._remove_entries([entry])
+                if source not in cls._loading and entry in cls._entries:
+                    # Evict all siblings of the failed target, never a replacement.
+                    cls._remove_entries(
+                        [e for e in cls._entries if (e.plugin_name, e.plugin_target) == source]
+                    )
             return False
-
-        entry._validated_generation = generation
-        entry._validated_stat = cls._plugin_entry_stat(entry.plugin_name, entry.plugin_target)
-        entry._validated_digest = cls._plugin_entry_digest(entry.plugin_name, entry.plugin_target)
-        return True
 
     @classmethod
     def _plugin_entry_stat(cls, plugin_name: str, target: str) -> _PluginStatSignature | None:
@@ -809,10 +949,82 @@ class EndpointRegistry:
         )
 
     @classmethod
+    @contextmanager
+    def _provider_slot(
+        cls, plugin_name: str, module: str, digest: str | None = None
+    ) -> Iterator[_ProviderLoad | None]:
+        """Reserve one target, or yield its current loader. Never wait under the lock."""
+        source = (plugin_name, module)
+        owner = threading.get_ident()
+        claim = None
+        with cls._lock:
+            busy = cls._loading.get(source)
+            if busy is None:
+                claim = cls._loading[source] = _ProviderLoad(owner, threading.Event(), digest)
+            elif digest is not None and busy.owner == owner and busy.digest is None:
+                # A lookup reserves before calling activate_target. Only that call
+                # can adopt its reservation, never a recursive call from plugin code.
+                busy.digest = digest
+                busy = None
+
+        if claim is None:
+            yield busy
+            return
+
+        try:
+            yield None
+            claim.published = True
+        finally:
+            with cls._lock:
+                del cls._loading[source]
+                claim.done.set()
+
+    @classmethod
+    @contextmanager
+    def _registering_provider(cls, plugin_name: str, module: str) -> Iterator[None]:
+        """Publish a completed module as a unit. The caller owns the target slot."""
+        source = (plugin_name, module)
+        with cls._lock:
+            old = {e for e in cls._entries if (e.plugin_name, e.plugin_target) == source}
+            owners = (
+                cls._owners_for([e for e in cls._entries if e not in old])
+                if old
+                else cls._alias_owners.copy()
+            )
+        pending = _ProviderRegistration(source, [], owners)
+        local = cls._plugin_registration
+        previous = getattr(local, "active", ())
+        local.active = (*previous, pending)
+        try:
+            yield
+        finally:
+            if previous:
+                local.active = previous
+            else:
+                del local.active
+
+        if not pending.entries and not old:
+            return
+        with cls._lock:
+            cls._reject_builtin_collisions(plugin_name, module, pending.entries)
+            # Keep nested successes. Recheck against the current owners before publishing
+            # any row, and keep the target's old position on revalidation.
+            entries = [e for e in cls._entries if e not in old]
+            position = next((i for i, e in enumerate(cls._entries) if e in old), len(entries))
+            sources: _AliasSources = {}
+            owners = cls._owners_for(entries, sources)
+            for entry in pending.entries:
+                cls._claim_provider_identity(owners, entry, sources)
+            entries[position:position] = pending.entries
+            cls._entries[:] = entries
+            cls._alias_owners = owners
+            cls._alias_sources = sources
+
+    @classmethod
     def _consult_plugin_providers(cls) -> bool:
         """Import every ACTIVE plugin's declared provider module, lazily, only
         from ``match()`` after a registered-entry miss -- never at import time.
-        The reentrant lock keeps activation atomic while allowing nested lookups.
+        Skip busy targets, including the current module during a nested lookup.
         Returns whether any import succeeded."""
         try:
             from lionagi.plugins import PluginActivationError, PluginRegistry
@@ -825,55 +1037,38 @@ class EndpointRegistry:
 
         imported = False
         for plugin_name, module in targets:
-            with cls._lock:
-                if any(
-                    entry.plugin_name == plugin_name and entry.plugin_target == module
-                    for entry in cls._entries
-                ):
+            try:
+                with ExitStack() as stack:
+                    with cls._lock:
+                        if (plugin_name, module) in cls._loading:
+                            continue
+                        if any(
+                            entry.plugin_name == plugin_name and entry.plugin_target == module
+                            for entry in cls._entries
+                        ):
+                            imported = True
+                            continue
+                        # Check and reserve together, then leave the lock before import.
+                        stack.enter_context(cls._provider_slot(plugin_name, module))
+                    with cls._registering_provider(plugin_name, module):
+                        PluginRegistry.activate_target(plugin_name, module)
                     imported = True
-                    continue
-
-                previous = getattr(cls._plugin_registration, "provenance", None)
-                cls._plugin_registration.provenance = (plugin_name, module)
-                try:
-                    activated = PluginRegistry.activate_target(plugin_name, module)
-                    module_name = getattr(activated, "__name__", None)
-                    for entry in cls._entries:
-                        if module_name is not None and entry.cls.__module__ == module_name:
-                            entry.plugin_name = plugin_name
-                            entry.plugin_target = module
-                    cls._reject_builtin_collisions(plugin_name, module)
-                    imported = True
-                except PluginActivationError as exc:
-                    # A provider module that registers a name another provider owns fails
-                    # to run, and the plugin registry reports that as an activation error.
-                    if (cause := exc._cause_message(ProviderAliasCollisionError)) is not None:
-                        logger.warning(
-                            "plugin %r provider module %r rejected: %s",
-                            plugin_name,
-                            module,
-                            cause,
-                        )
-                    continue
-                except ProviderAliasCollisionError as exc:
-                    # Fail-soft, same as a built-in collision: reject only this
-                    # plugin's contribution, don't crash resolution.
+            except (PluginActivationError, ProviderAliasCollisionError) as exc:
+                cause = (
+                    exc._cause_message(ProviderAliasCollisionError)
+                    if isinstance(exc, PluginActivationError)
+                    else str(exc)
+                )
+                if cause is not None:
                     logger.warning(
-                        "plugin %r provider module %r rejected: %s",
-                        plugin_name,
-                        module,
-                        exc,
+                        "plugin %r provider module %r rejected: %s", plugin_name, module, cause
                     )
-                    continue
-                finally:
-                    if previous is None:
-                        del cls._plugin_registration.provenance
-                    else:
-                        cls._plugin_registration.provenance = previous
         return imported
 
     @classmethod
-    def _reject_builtin_collisions(cls, plugin_name: str, module: str) -> None:
+    def _reject_builtin_collisions(
+        cls, plugin_name: str, module: str, pending: list[_RegistryEntry] | None = None
+    ) -> None:
         """A plugin provider must never silently take over a provider name a
         built-in already serves. Drop (and log) any entry this activation just
         added whose provider name/alias matches an already-registered built-in;
@@ -889,7 +1084,7 @@ class EndpointRegistry:
             return
 
         rejected: list[_RegistryEntry] = []
-        for entry in cls._entries:
+        for entry in cls._entries if pending is None else pending:
             is_this_activation = entry.plugin_name == plugin_name and entry.plugin_target == module
             collides = entry.meta.provider in builtin_names or any(
                 alias in builtin_names for alias in entry.meta.provider_aliases
@@ -904,7 +1099,11 @@ class EndpointRegistry:
                     entry.meta.provider,
                 )
                 rejected.append(entry)
-        cls._remove_entries(rejected)
+        if pending is None:
+            cls._remove_entries(rejected)
+        else:
+            for entry in rejected:
+                pending.remove(entry)
 
     @classmethod
     def _ensure_loaded(cls):
@@ -914,24 +1113,23 @@ class EndpointRegistry:
         need and never do."""
         if cls._loaded:
             return
+        # A concurrent selection may own a factory which itself needs to
+        # register something. Resolve the inputs before locking publication.
+        catalog, unavailable = cls._bundled_catalog()
+        if catalog is not None:
+            for provider in catalog.providers:
+                for declaration in provider.endpoints:
+                    cls._factory_result(catalog, provider, declaration)
         with cls._lock:
             if cls._loaded:
                 return
             from lionagi._feature_errors import MissingFeatureError
             from lionagi._provider_errors import ProviderActivationError
 
-            # Built-in providers register by importing the module each declaration of the
-            # bundled provider catalog names; importing a provider module runs its
-            # registration decorators. A catalog that cannot load leaves no built-in
-            # provider registered, and one warning says why. Each declaration is activated
-            # the way a selection activates it, so its failure is translated to the typed
-            # error a selection raises, kept per declaration and logged once there. A failed
-            # declaration does not stop the provider's other declarations or the other
-            # providers from loading, so the rows that follow do not depend on which
-            # declarations a selection activated first. A provider is recorded once, with
-            # the error of its first failed declaration.
+            # Only a full listing adds built-ins to the default registry. Imports and
+            # individual selections leave it alone. Keep the first failure per provider
+            # while allowing healthy siblings to appear in the listing.
             failed: list[_FailedProvider] = []
-            catalog, unavailable = cls._bundled_catalog()
             if catalog is None:
                 logger.warning(
                     "built-in providers were not registered: "
@@ -944,7 +1142,7 @@ class EndpointRegistry:
                     first_failure = None
                     for declaration in provider.endpoints:
                         try:
-                            cls._activate(catalog, provider, declaration)
+                            cls._activate(catalog, provider, declaration, publish=True)
                         except (MissingFeatureError, ProviderActivationError) as error:
                             if first_failure is None:
                                 first_failure = error.with_traceback(None)
@@ -1001,7 +1199,7 @@ class EndpointRegistry:
         ``provider`` and ``endpoint`` are matched as :meth:`ProviderCatalog.endpoint` matches
         them. Only the selected declaration's implementation is imported. ``None`` when the
         catalog cannot load, declares no such endpoint, or the declaration cannot activate: that
-        failure is kept as :meth:`_activate` keeps it, so the selection that follows raises it.
+        failure stays in this composition for a later selection to raise.
         """
         from lionagi._feature_errors import MissingFeatureError
         from lionagi._provider_errors import ProviderActivationError
@@ -1014,6 +1212,9 @@ class EndpointRegistry:
         if declaration is None:
             return None
         try:
+            if provider_catalog is not None:
+                outcome = cls._factory_result(catalog, fragment, declaration)
+                return None if isinstance(outcome, Exception) else outcome
             return cls._activate(catalog, fragment, declaration)
         except (MissingFeatureError, ProviderActivationError):
             return None

@@ -30,7 +30,7 @@ class NvidiaNimEmbeddingRequest(BaseModel):
 __all__ = ("NvidiaNimEmbeddingRequest", "NvidiaNimEmbedEndpoint")
 
 
-@NvidiaNimConfigs.EMBED.register
+@NvidiaNimConfigs.EMBED._declare
 class NvidiaNimEmbedEndpoint(Endpoint):
     """NVIDIA NIM embedding endpoint."""
 

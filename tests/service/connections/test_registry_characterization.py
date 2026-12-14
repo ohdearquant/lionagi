@@ -18,6 +18,7 @@ from lionagi.service.connections.registry import EndpointRegistry, EndpointType
 def registry(monkeypatch):
     monkeypatch.setattr(EndpointRegistry, "_entries", [])
     monkeypatch.setattr(EndpointRegistry, "_alias_owners", {})
+    monkeypatch.setattr(EndpointRegistry, "_alias_sources", {})
     monkeypatch.setattr(EndpointRegistry, "_loaded", True)
     monkeypatch.setattr(EndpointRegistry._plugin_registration, "provenance", None, raising=False)
     return EndpointRegistry
@@ -102,11 +103,29 @@ def test_list_providers_exposes_only_the_six_existing_fields(registry):
 def test_documented_provider_registers_when_its_endpoint_module_is_imported(
     registry, tmp_path, monkeypatch
 ):
+    _check_documented_provider(registry, tmp_path, monkeypatch, built_in=False)
+
+
+def test_documented_builtin_needs_a_manifest_entry_to_appear_in_the_listing(
+    registry, tmp_path, monkeypatch
+):
+    _check_documented_provider(registry, tmp_path, monkeypatch, built_in=True)
+
+
+def _check_documented_provider(registry, tmp_path, monkeypatch, *, built_in):
+    from lionagi.service.connections import _provider_compat
+    from lionagi.service.connections.provider_catalog import compose_provider_catalog
     from lionhub.providers import manifest
 
     document = Path(__file__).resolve().parents[3] / "docs/reference/providers.md"
     guide = document.read_text(encoding="utf-8").split("## Adding a new provider", 1)[1]
     config, endpoint, declaration = re.findall(r"```python\n(.*?)\n```", guide, re.DOTALL)[:3]
+    if built_in:
+        public = "@MyProviderConfigs.CHAT.register"
+        private = "@MyProviderConfigs.CHAT._declare"
+        assert public in endpoint and private in guide
+        endpoint = endpoint.replace(public, private)
+
     package = "_provider_docs_example"
     assert package not in sys.modules
     directory = tmp_path / package / "myprovider"
@@ -121,6 +140,8 @@ def test_documented_provider_registers_when_its_endpoint_module_is_imported(
     # The manifest resolves a row's package and endpoint module under this root, so the row the
     # guide shows loads the example package instead of the hub's providers.
     monkeypatch.setattr(manifest, "_PROVIDERS", package)
+    catalog = compose_provider_catalog((), source=package)
+    monkeypatch.setattr(_provider_compat, "default_provider_catalog", lambda: catalog)
     namespace = {"_Provider": manifest._Provider, "_Endpoint": manifest._Endpoint}
     exec(declaration, namespace)
     (row,) = namespace["_DECLARATIONS"]
@@ -129,15 +150,27 @@ def test_documented_provider_registers_when_its_endpoint_module_is_imported(
         importlib.import_module(package + ".myprovider._config")
         assert registry.list_providers() == []
 
-        # The row the guide shows is declared the way the built-ins are: reading the config
-        # registers nothing, and calling each declaration's factory registers the provider.
+        # The config and the manifest row are inert in both examples.
         fragment = manifest._declare_provider(row)
         assert registry.list_providers() == []
 
         classes = [declared.factory() for declared in fragment.endpoints]
         imported = importlib.import_module(package + ".myprovider.chat")
         assert classes == [imported.MyProviderChatEndpoint]
-        assert registry.list_providers() == [
+        rows = registry.list_providers()
+        if built_in:
+            assert rows == []
+            # Start the default listing with this fragment in the catalog. The
+            # implementation is already imported, so no decorator can run again.
+            catalog = compose_provider_catalog((fragment,), source=package)
+            monkeypatch.setattr(registry, "_loaded", False)
+            monkeypatch.setattr(registry, "_failed", ())
+            # Do not import the scripted provider into a temporary registry.
+            monkeypatch.setattr(
+                "lionagi.service.connections.registry._import_provider_module", lambda _: None
+            )
+            rows = registry.list_providers()
+        assert rows == [
             {
                 "provider": "myprovider",
                 "endpoint": "chat/completions",

@@ -18,7 +18,7 @@ from lionhub.tools._seatbelt import _uv_cache_dir as _real_uv_cache_dir
 
 _CANARY = "SOMEVENDOR_API_KEY"
 _ALIAS = "somevendor_api_key"
-_BEARER = "GH_TOKEN"
+_BEARER = "MCP_BEARER_NAME"
 _HEADER = "MCP_HEADER_NAME"
 _BENIGN = "MY_TOKENIZER_PATH"
 
@@ -102,9 +102,24 @@ async def test_real_bound_bash_environment(command_scope, confined, grant):
         "coding bash must honor default sensitive-name denial and exact grants"
     )
     assert _ALIAS not in observed, "an exact grant must not release a case alias"
-    assert observed[_BEARER] == before[_BEARER], "undeclared GH_TOKEN is an intentional limit"
+    assert observed[_BEARER] == before[_BEARER], "unselected references stay available"
     assert observed[_BENIGN] == before[_BENIGN]
     assert "LIONAGI_STATE_DB_URL" not in observed
+    assert command_scope.environment == before
+
+
+@pytest.mark.parametrize("confined", [False, True], ids=["unconfined", "confined"])
+async def test_catalog_is_denied_in_real_bash(command_scope, confined):
+    from lionagi.ln import _env
+
+    names = {s for name in _env._THIRD_PARTY_TOKEN_NAMES for s in (name, name.lower())}
+    command_scope.environment.update(dict.fromkeys(names, "synthetic"))
+    command_scope.environment["MY_GH_TOKEN_PATH"] = "visible"
+    before = dict(command_scope.environment)
+    bash = _bound_tools(command_scope, confined=confined)["bash"]
+    observed = _env_output(await bash.func_callable(command="/usr/bin/env"))
+    assert names.isdisjoint(observed)
+    assert observed["MY_GH_TOKEN_PATH"] == "visible"
     assert command_scope.environment == before
 
 
@@ -175,6 +190,90 @@ async def test_selected_mcp_auth_reference_reaches_bound_bash_policy(command_sco
     assert branch.chat_model.endpoint.config.kwargs["mcp_servers"] == {
         name: servers[name] for name in spec.mcp_servers
     }
+    assert observed[_BENIGN] == command_scope.environment[_BENIGN]
+
+
+_AUTH_SERVERS = {
+    "protected": {
+        "url": "https://example.invalid/protected",
+        "bearer_token_env_var": _BEARER,
+        "env_http_headers": {"X-Test-Authentication": _HEADER},
+    },
+    "public": {"url": "https://example.invalid/public"},
+}
+
+
+def _coding_model(provider):
+    from lionagi.service.imodel import iModel
+
+    model = "sonnet" if provider == "claude_code" else "no-request"
+    return iModel(provider=provider, model=model, api_key="dummy-key-for-testing")
+
+
+@pytest.mark.parametrize("granted", [False, True], ids=["default", "allowlisted"])
+@pytest.mark.parametrize("provider", ["openai", "claude_code"], ids=["plain", "forwarding"])
+async def test_mcp_auth_names_leave_coding_bash_whatever_the_provider(
+    command_scope, provider, granted
+):
+    from lionhub.agent.factory import create_agent, provider_accepts_forwarded_mcp
+    from lionhub.agent.spec import AgentSpec
+
+    assert provider_accepts_forwarded_mcp(provider) is (provider == "claude_code")
+    spec = AgentSpec.compose("implementer", tools=("coding",), cwd=str(command_scope.workspace))
+    spec.mcp_servers = ["protected"]
+    if granted:
+        spec.command_env_allowlist = [_BEARER, _HEADER]
+
+    branch = await create_agent(
+        spec,
+        load_settings=False,
+        chat_model=_coding_model(provider),
+        resolved_mcp_servers=_AUTH_SERVERS,
+    )
+    observed = _env_output(await branch.acts.registry["bash"].func_callable(command="/usr/bin/env"))
+
+    for name in (_BEARER, _HEADER):
+        expected = command_scope.environment[name] if granted else None
+        assert observed.get(name) == expected, (
+            f"{name} is declared by a selected MCP server on {provider}"
+        )
+    assert observed[_BENIGN] == command_scope.environment[_BENIGN]
+
+
+async def test_a_plain_provider_reads_mcp_auth_names_from_the_configuration_file(
+    command_scope, monkeypatch
+):
+    from lionagi.protocols.action.manager import ActionManager
+    from lionhub.agent.factory import create_agent
+    from lionhub.agent.spec import AgentSpec
+
+    path = command_scope.workspace / "selected.mcp.json"
+    path.write_text(json.dumps({"mcpServers": _AUTH_SERVERS}), encoding="utf-8")
+    native_reads = []
+
+    async def native_registration(
+        self, config_path, server_names=None, update=False, mcp_security=None
+    ):
+        native_reads.append((config_path, server_names))
+        return {}
+
+    monkeypatch.setattr(ActionManager, "load_mcp_config", native_registration)
+    spec = AgentSpec.compose("implementer", tools=("coding",), cwd=str(command_scope.workspace))
+    spec.mcp_config_path = str(path)
+    spec.mcp_servers = ["public"]
+
+    branch = await create_agent(spec, load_settings=False, chat_model=_coding_model("openai"))
+    observed = _env_output(await branch.acts.registry["bash"].func_callable(command="/usr/bin/env"))
+
+    assert native_reads and native_reads[0][0] == str(path)
+    assert observed[_BEARER] == command_scope.environment[_BEARER], "a deselected server"
+
+    spec.mcp_servers = ["protected"]
+    branch = await create_agent(spec, load_settings=False, chat_model=_coding_model("openai"))
+    observed = _env_output(await branch.acts.registry["bash"].func_callable(command="/usr/bin/env"))
+
+    assert _BEARER not in observed
+    assert _HEADER not in observed
     assert observed[_BENIGN] == command_scope.environment[_BENIGN]
 
 

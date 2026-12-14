@@ -59,7 +59,7 @@ from lionhub.orchestration.state_store import require_file_store, store_exists, 
 from lionhub.serve.daemon.routes import studio_route
 from lionhub.serve.daemon.services._path_safety import public_path
 from lionhub.state.db import ADMIN_TRANSITION_TARGETS as _ADMIN_TRANSITION_TARGETS
-from lionhub.state.db import state_db_known_absent
+from lionhub.state.db import state_db_file, state_db_known_absent
 from lionhub.state.lifecycle.models import ActorRecord, ReasonRecord, TransitionCommand
 from lionhub.state.reasons import RunReasons, SessionReasons, validate_reason_code
 from lionhub.state.session_naming import resolve_display_name
@@ -157,9 +157,14 @@ async def store_probe(*, timeout_ms: int = STORE_PROBE_TIMEOUT_MS) -> dict[str, 
         "detail": "",
         "latency_ms": None,
         "timeout_ms": timeout_ms,
-        "store_present": store_exists(),
+        "store_present": False,
         "checked_at": now_utc().isoformat(),
     }
+    # store_path() would fall back to an unrelated local file here.
+    if state_db_file() is None:
+        result["detail"] = "the configured store has no SQLite file to probe"
+        return result
+    result["store_present"] = store_exists()
     if not result["store_present"]:
         result["detail"] = f"no store at {public_path(Path(store_path()))}"
         return result

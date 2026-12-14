@@ -34,6 +34,30 @@ Expose `compose_provider_catalog(fragments, *, source)` in the core contract mod
 
 An explicitly supplied catalog or endpoint bypasses automatic hub loading entirely. In 2.0 delete `_provider_compat` and every automatic core-to-hub path. A composition root imports the hub manifest and passes a composed catalog or endpoint to the core. Installing the hub alone does not activate it. The core receives a registry or port, never a provider module path. Old `lionagi.providers.*` imports cease to exist under ADR-0136 D4.
 
+#### Proposed amendment to D1. Catalog selection when constructing branches
+
+Add the optional keyword-only argument `provider_catalog` to `Branch`, `Session` and
+`Session.new_branch`. It takes the same `ProviderCatalog` as `iModel`. A branch uses
+that catalog for every chat or parse model it constructs, including defaults,
+model names and stored model descriptions. Endpoint selection and token-budget
+lookup use the same selection. An explicit empty catalog never falls back to
+automatic discovery.
+
+A session uses its selection when it creates its default branch and whenever
+`new_branch` receives no catalog or `None`. An explicit catalog on `new_branch`
+applies only to the new branch, even if that branch becomes the default. With
+no selection at either level, the existing 1.x defaults apply.
+
+Keep caller-supplied live branches and models unchanged. Each retains its own
+selection. Cloning a branch or splitting it in a session preserves the source
+models' selections. Never infer a session selection from a supplied, restored
+or default branch. Two sessions can use different catalogs concurrently.
+
+Selection belongs to the running application. Do not write catalog identity
+into stored data or let a stored `provider_catalog` key select a catalog.
+Restore accepts a selection from the caller. This change introduces no
+process-wide selector and requires no provider imports at core startup.
+
 ### D2. Versioned declarations, factories and state ownership
 
 Contract version 1 consists of:

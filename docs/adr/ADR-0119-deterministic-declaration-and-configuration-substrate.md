@@ -535,6 +535,83 @@ architecture does not extend them as a parallel declaration stack. Production us
 ReAct migrate to the neutral declaration plus adapter before the compatibility models are
 deprecated.
 
+**Observed field collision during migration.** Consider a base with `prefix: int = 0` and
+`value: int = Field(10, alias="inherited")`. Declare the same integer field `value` as
+required with alias `declared` and a validator that increments the parsed value.
+
+| Builder | Field in the result | Input | Dump with aliases |
+| --- | --- | --- | --- |
+| `OperableModel.new_model` | Required, alias `declared` | `{"declared": "4"}` | `{"prefix": 0, "declared": 5}` |
+| `PydanticSpecAdapter.create_model` | Default 10, alias `inherited` | `{"inherited": "4"}` | `{"prefix": 0, "inherited": 5}` |
+
+Both builders run the declared validator on supplied input. Filtering out the declaration
+retains the inherited field without that validator. These observations describe the two
+existing paths. **Precedence remains undecided until adoption of the target materializer.**
+
+See `test_base_collision_tracks_the_field_and_validator_independently` and
+`test_filtering_a_collision_retains_the_base_without_the_declaration_validator` in
+`tests/adapters/test_legacy_declaration_characterization.py`.
+
+#### Proposed amendment to D5 for ordered validators
+
+**Status: Proposed.** The two builders currently pass a list as a single callable and
+raise `TypeError` during model construction. Both declaration APIs already accept a
+list. Rejecting that input would narrow the existing declaration contract.
+
+For `OperableModel.new_model` and `PydanticSpecAdapter.create_model`, the effective
+`validator` value on a selected field can be a callable or a list of callables. Keep the
+existing single-callable behavior. An empty list contributes no validator. For a list,
+register one ordinary Pydantic after-validator per position, even if two positions hold
+the same function. Use the field's declared name, never its alias. Run the functions
+in declaration order after type validation. Pass each return value to the next function.
+Stop that field's chain on the first failure. Preserve Pydantic's error location, type
+and message and the existing rules for defaults.
+
+Consider an integer field named `value` with `validator=[increment, double]`.
+`increment` adds one or raises `ValueError("negative input")` on a negative value.
+`double` multiplies its input by two.
+
+| Input | Calls in order | Outcome |
+| --- | --- | --- |
+| `"2"` | `increment(2)`, `double(3)` | `6` |
+| `-1` | `increment(-1)` | `(("value",), "value_error", "Value error, negative input")` |
+| `"abc"` | None | Integer parsing fails |
+| `"2"` with the field excluded | None | No declaration validator for that field |
+
+Use `{field_name}_validator_{index}` with a zero-based index for each list entry.
+Here the keys are `value_validator_0` and `value_validator_1`. Reserve all declared
+field names, inherited members and existing single-callable keys first. Allocate list
+keys in field declaration order, then in list index order. If a key is taken, append
+underscores until it is free and reserve the resulting key. Keep single-callable
+keys unchanged and mutable metadata out of the model cache. See Pydantic's [validator ordering](https://docs.pydantic.dev/latest/concepts/validators/#ordering-of-validators)
+and [dynamic model construction](https://docs.pydantic.dev/latest/concepts/models/#dynamic-model-creation).
+
+A single list is distinct from repeated metadata keys. For repeated legacy keys, only
+the last effective validator entry contributes to the model. `Spec` continues to reject
+duplicate keys. `Spec` and the `FieldModel` keyword form reject noncallable members
+with `ValueError` at declaration time.
+A list assigned directly on a legacy object is unchanged by this amendment and is
+not covered by its checks. Standalone predicate helpers and precedence between
+base and declared fields remain outside its scope.
+
+#### Proposed amendment to D5 for adapter imports
+
+**Status: Proposed.** Both entry points below must work in a fresh interpreter with
+`lionagi.models` and all of its submodules unavailable. Keep their current signatures.
+
+| Operation | Target owner | Migration required |
+| --- | --- | --- |
+| `PydanticSpecAdapter.create_field(spec)` | The Pydantic adapter converts the selected `Spec` directly to `FieldInfo` | Remove the call through `FieldModel` |
+| `PydanticSpecAdapter.create_model(op, model_name)` | The same adapter combines selected fields and their validators in a target-owned builder | Move the low-level constructor out of `models._build_model` and keep a legacy wrapper |
+
+Importing the adapter alone already works without the legacy layer. Each invocation
+today still loads that layer. Moving the imports inside the methods delays this
+dependency until first use. Removing it lets neutral callers materialize a field or
+a whole model independently. The future `materialize` entry point must satisfy the
+same boundary. Compatibility callers may still import the legacy wrappers, which
+delegate toward the adapter. Preserve existing golden outputs during this change.
+Handle the schema's extra `name` and base-field precedence in separate decisions.
+
 ### D6 — Registries are explicit immutable snapshots
 
 A declaration module exports values. It does not mutate the active registry when imported.
@@ -682,6 +759,29 @@ The foundation suite adds the following required matrices.
 - current Pydantic output is characterized before adapter replacement;
 - persisted/wire payload fixtures are dual-read before old forms are removed;
 - a migration that changes canonical bytes increments the owning contract version.
+
+**Proposed acceptance checks for the D5 amendments**
+
+- For [validator lists](https://github.com/ohdearquant/lionagi/issues/5665), exercise
+  both builders. Pin the examples above, empty and single-element lists, repeated
+  functions, same-named functions, aliases, generated-key collisions, the existing
+  single-callable case, repeated legacy keys and the mutable metadata cache bypass.
+  Check these three namespace cases in both builders.
+  - A base field and a derived field named `value` each have a validator at index
+    zero. The base keeps `value_validator_0` and the derived key is
+    `value_validator_0_`. This check concerns the namespace only.
+  - Fields `left` and `right` share an alias. Their first list keys are
+    `left_validator_0` and `right_validator_0`.
+  - A field named `value_validator_0` is declared after `value`. Its name is
+    reserved, so the first list key for `value` is `value_validator_0_`.
+- For [construction imports](https://github.com/ohdearquant/lionagi/issues/5666), use
+  four fresh processes. Test neutral declaration construction, adapter import,
+  field construction and model construction independently. Install the import
+  blocker before the first package import. Check both attempted and completed imports
+  so a caught exception cannot hide an import. Use the existing neutral import
+  exclusions for the first process. For the other three, block `lionagi.models`
+  and its descendants while allowing Pydantic. With `Spec(int, name="value", default=2)`,
+  assert a field default of `2` and a model instance with `value == 2`.
 
 ## Implementation sequence
 

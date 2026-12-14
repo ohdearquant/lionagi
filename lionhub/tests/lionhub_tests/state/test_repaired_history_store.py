@@ -33,6 +33,26 @@ class Answer(BaseModel):
 
 
 @pytest.mark.asyncio
+async def test_stored_blank_reply_distinguishes_an_answer_from_a_tool_placeholder():
+    db = StateDB(":memory:")
+    await db.open()
+    try:
+        for calls in ([], [{"id": "sample"}]):
+            raw = {"choices": [{"message": {"content": "", "tool_calls": calls}}]}
+            reply = AssistantResponse.from_response(raw)
+            await db.insert_message(reply.to_dict(mode="db"))
+            row = await db.get_message(str(reply.id))
+            assert row["content"]["assistant_response"] == ""
+            assert row["node_metadata"]["model_response"] == raw
+            assert row["node_metadata"]["reply_evidence"] == {
+                "text_present": True,
+                "tool_call": bool(calls),
+            }
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
 async def test_repaired_turn_updates_the_stored_row_without_repeating_add_observers():
     original = "original invalid answer"
     repaired = '{"answer":"fixed"}'

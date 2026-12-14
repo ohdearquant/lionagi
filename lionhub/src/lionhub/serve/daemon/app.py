@@ -38,6 +38,7 @@ from lionhub.orchestration.state_store import StoreNotAddressableError
 from lionhub.serve.daemon._host import admitted_host_names, normalize_host
 from lionhub.serve.daemon._traceback_dump import arm_traceback_dump, disarm_traceback_dump
 from lionhub.serve.daemon.compatibility import check_attachment_compatibility
+from lionhub.serve.daemon.credential import daemon_token, load_daemon_token
 from lionhub.serve.daemon.launch_access import (
     PAIRING_REDEEM_PATH,
     DecisionPrincipal,
@@ -220,7 +221,7 @@ def _host_reaches_other_machines(bind_host: str) -> bool:
 
 def _emit_startup_warnings() -> None:
     """Emit security warnings once at startup — no-op if conditions are safe."""
-    token = os.getenv("LIONAGI_STUDIO_AUTH_TOKEN")
+    token = daemon_token()
     if not token:
         bind_host = normalize_host(os.getenv("LIONAGI_STUDIO_HOST", HOST))
         # A bind on anything but loopback is reachable from other machines, so the
@@ -398,6 +399,23 @@ async def _finalize_warmup(task: asyncio.Task | None) -> None:
         _log.warning("Startup warmup task failed (non-fatal)", exc_info=task.exception())
 
 
+async def _warn_about_mirrored_sessions(log: logging.Logger) -> None:
+    """An older daemon may have copied other sessions into the leg host's store."""
+    try:
+        from lionhub.state._mirror_common import _count_mirrored_sessions
+
+        async with asyncio.timeout(5):
+            count = await _count_mirrored_sessions()
+    except Exception:
+        # Store errors can include connection details. Never log the exception here.
+        log.warning("Leg host could not check for mirrored sessions")
+        return
+    if count:
+        log.warning(
+            "Leg host found mirrored sessions (%d). Check the store before sharing it.", count
+        )
+
+
 async def _refuse_or_prepare_leg_host() -> None:
     """In leg-host mode, refuse an unsafe start, then remove worktrees a previous run left."""
     from lionhub.serve.daemon import leg_host
@@ -450,6 +468,8 @@ async def lifespan(app_instance):
     try:
         arm_traceback_dump()
 
+        # Before anything reads the bearer: a source that cannot be used fails the start here.
+        load_daemon_token()
         _emit_startup_warnings()
         await _refuse_or_prepare_leg_host()
         # The second of the two settings-driven notify bootstrap points (CLI is the first).
@@ -536,9 +556,9 @@ async def lifespan(app_instance):
             if reconnect is not None:
                 _reconnect_keys[app_instance] = reconnect.key
             if quiet_host:
-                logging.getLogger(SCHEDULER_LOGGER).info(
-                    "Leg host: the transcript mirror is not started"
-                )
+                log = logging.getLogger(SCHEDULER_LOGGER)
+                log.info("Leg host: the transcript mirror is not started")
+                await _warn_about_mirrored_sessions(log)
             else:
                 mirror_stop, mirror_task = _start_claude_mirror()
             # Pure maintenance; deferred so readiness isn't gated on it.
@@ -737,9 +757,10 @@ def _mount_routes(application: FastAPI, *inventories: tuple[RouteModule, ...]) -
         key=lambda route: (position[route.handler.__module__], route.order),
     )
     for _route in served:
-        application.add_api_route(
+        application.router.add_api_route(
             f"/api{_route.path}",
             _route.handler,
+            route_class_override=getattr(_route.handler, "_studio_route_class", None),
             methods=[_route.method],
             **(
                 {"response_model": _route.response_model}
@@ -844,7 +865,7 @@ def create_daemon_app(attach: Attach | None = None) -> FastAPI:
         # CORS preflight has no Authorization header by design; let it through.
         if request.method == "OPTIONS":
             return await call_next(request)
-        token = os.getenv("LIONAGI_STUDIO_AUTH_TOKEN")
+        token = daemon_token()
         path = request.url.path
         # /api/* and schema/docs are gated; non-API GET/HEAD (SPA shell,
         # hashed assets) stay public or the UI becomes unloadable.

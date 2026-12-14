@@ -55,6 +55,37 @@ spec.mcp_servers = ["khive"]
 spec.mcp_config_path = "/path/to/project/.mcp.json"
 ```
 
+### Passing environment variables to a stdio MCP server
+
+For a server that LionAGI starts through `MCPConnectionPool`, put `pass_env` on that
+server's entry in `.mcp.json`. List the names the server needs. Keep credential values
+out of the file. For example, this gives only the `issues` server the parent's `GH_TOKEN`.
+
+```json
+{
+  "mcpServers": {
+    "issues": {"command": "issue-reader", "pass_env": ["GH_TOKEN"]},
+    "docs": {"command": "docs-reader"}
+  }
+}
+```
+
+Only trust a server definition you have reviewed. `pass_env` is optional and defaults
+to `[]`. Use exact, case-sensitive names with ASCII letters, digits and underscores,
+starting with a letter or underscore. Patterns and assignments are invalid. A missing
+name produces one debug message and the server still starts.
+
+LionAGI excludes the third-party tokens in ADR-0041 Amendment 17 from automatic
+inheritance. A server's own `env` value takes precedence over `pass_env`.
+The default pattern filter allows `GH_TOKEN` from either source. A matching custom deny
+pattern removes both. The list cannot restore `LIONAGI_STATE_DB_URL` or
+`LIONAGI_STATE_AUTO_MIGRATE`. Command trust and the coding tool's environment allowlist
+do not grant a server any of these tokens. Restart the server to pick up a changed parent
+value.
+
+Studio's connection check also excludes these tokens from automatic inheritance. The
+check uses its existing `env` entries and has no `pass_env` field or pool pattern filter.
+
 ### Hook methods
 
 Inherited from `HooksMixin`:
@@ -157,8 +188,8 @@ can enable this option. Hook callables and the state of a prepared model live
 in the running process.
 
 `setting_origins` also holds `effort_in_model: true` when the spec's effort is
-already in the model the caller passes to `create_agent`, which then sends that
-model without applying the effort again. `to_yaml` writes the key only when it
+already in the model the caller passes to `create_agent`, which skips effort application
+unless the caller overrides the saved choice for this call. `to_yaml` writes the key only when it
 is true, and a trusted load reads a missing key as false and refuses a value
 that is not `true` or `false`. A normal load ignores it.
 
@@ -226,6 +257,7 @@ async def create_agent(
     trust_project_settings: bool = False,
     trusted_hook_modules: set[str] | frozenset[str] | None = None,
     chat_model: Any = None,
+    effort_in_model: bool | UnsetType = Unset,
     log_config: Any = None,
 ) -> Branch
 ```
@@ -242,8 +274,33 @@ system prompt → model → tools → MCP → emissions.
 | `project_dir` | `str \| None` | `None` | Project root for settings resolution; auto-detected if `None` |
 | `trust_project_settings` | `bool` | `False` | Also load `.lionagi/settings.yaml` from the project dir |
 | `trusted_hook_modules` | `set[str] \| None` | `None` | Python modules allowed for import-based hooks; defaults to `{"lionhub.agent.hooks"}` |
-| `chat_model` | `iModel \| None` | `None` | Prebuilt model to use verbatim; skips `spec.model` parsing |
+| `chat_model` | `iModel \| None` | `None` | Prebuilt model or its serialized configuration. Skips `spec.model` parsing. |
+| `effort_in_model` | `bool \| UnsetType` | `Unset` | Has the caller already applied effort to the supplied model? |
 | `log_config` | `DataLoggerConfig \| dict \| None` | `None` | Logging config forwarded to the `Branch` |
+
+If you already applied the spec's effort to the chat model and any independent
+parse model, tell the factory when you pass the model.
+
+```python
+branch = await create_agent(spec, chat_model=model, effort_in_model=True)
+```
+
+`True` skips only effort application. Profile read restrictions, sandbox policy,
+account checks and server selection still apply. Pass `False` to apply the usual
+effort rules even if the saved choice was true. Where effort changes the caller's
+model, the branch uses a copy sharing the session and executor. Both choices
+apply to this call alone. They leave the spec's origins and saved settings intact.
+
+Omitting the argument or passing `Unset` honors the saved choice for a supplied
+model. With no supplied model, construction follows the usual named or default
+model rules. Passing either boolean without `chat_model` raises `ValueError`.
+Values such as `None`, `0` or `1` raise `TypeError` before settings load.
+
+The `AgentSpec` constructor argument `_effort_in_supplied_model` is deprecated.
+It remains available without a runtime warning for at least one full minor
+release. Use the call above for a prepared model. To record a choice on a spec,
+call `spec.set_origins(effort="explicit", effort_in_model=True)`, substituting
+the actual effort origin.
 
 A configured Python `pre` hook must resolve to a callable in a trusted module.
 If its module, parent package or callable is missing, construction raises

@@ -314,13 +314,13 @@ class TestLocationUrlControls:
 
         assert _redact_details({name: value}) == {name: value}
 
-    @pytest.mark.parametrize("name", ["url", "dsn", "endpoint"])
+    @pytest.mark.parametrize("name", ["url", "dsn", "database_url", "endpoint"])
     def test_location_and_other_url_redact_embedded_credentials(self, name):
         value = "https://user:example-password@example.test/path?token=example-token&view=plain"
         expected = "https://user:***@example.test/path?token=***&view=plain"
 
         assert _redact_details({name: value}) == {name: expected}
 
-    @pytest.mark.parametrize("name", ["url", "dsn"])
+    @pytest.mark.parametrize("name", ["url", "dsn", "database_url"])
     def test_location_name_without_scheme_stays_withheld(self, name):
         assert _redact_details({name: "opaque-location"}) == {name: "***"}

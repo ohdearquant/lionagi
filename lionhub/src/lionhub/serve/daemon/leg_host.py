@@ -33,6 +33,7 @@ import yaml
 from lionagi._paths import find_lionagi_dirs
 from lionhub.orchestration.scheduler.settings import _env_flag
 from lionhub.serve.daemon import leg_files
+from lionhub.serve.daemon.credential import daemon_token
 
 __all__ = (
     "LEG_HOST_ENV",
@@ -355,8 +356,11 @@ def _codex_mcp_refusals() -> list[str]:
 def startup_refusals(*, host: str) -> list[str]:
     """Why this daemon must not start in leg-host mode; empty when it may."""
     reasons = []
-    if not os.environ.get(_TOKEN_ENV):
-        reasons.append(f"{_TOKEN_ENV} is not set: a leg host never serves without its bearer")
+    if not daemon_token():
+        reasons.append(
+            f"no bearer is configured ({_TOKEN_ENV}, or its _FD or _FILE form): a leg host "
+            "never serves without its bearer"
+        )
     if not _is_loopback_or_tailnet(host):
         reasons.append(
             f"the bind address {host!r} is neither loopback nor a tailnet address: a leg host "
@@ -411,9 +415,15 @@ def _sandbox_refusals() -> list[str]:
 
 def _lifted_read_denials(agent: str) -> list[str]:
     """The default read denials *agent*'s profile is exempted from on this host."""
+    from lionagi._errors import ConfigurationError
     from lionhub.agent.child_sandbox import DEFAULT_DENY_READ, resolve_child_sandbox
 
-    denied = set(resolve_child_sandbox(agent).deny_read)
+    try:
+        denied = set(resolve_child_sandbox(agent).deny_read)
+    except ConfigurationError:
+        raise ValueError(
+            "this host cannot verify its profile settings or account registry"
+        ) from None
     return [path for path in DEFAULT_DENY_READ if path not in denied]
 
 
@@ -486,36 +496,33 @@ def validate_launch(data: dict[str, Any]) -> LegLaunch:
             f"{', '.join(sorted(_CONTAINED_PROVIDERS))} profiles, whose sandbox denies reads of "
             "the account's credential files"
         )
+    account = data.get("action_account")
+    if account in (None, ""):
+        account = None
+    else:
+        from lionhub.agent.subscription_accounts import SubscriptionAccountError, resolve_account
+
+        # Resolve the name before building the read policy, which also reads the registry.
+        # Only the leg reads the token. The caller gets a reason without host paths.
+        try:
+            resolve_account(account, provider)
+        except SubscriptionAccountError as exc:
+            reason = exc.details.get("reason")
+            if reason == "invalid_name":
+                message = "not an account name"
+            elif reason == "duplicate":
+                message = f"{account!r} is defined twice for {provider}"
+            elif reason == "missing":
+                message = f"{account!r} is not an account this host has for {provider}"
+            else:
+                message = "the host's account registry is invalid or unreadable"
+            raise ValueError(f"action_account: {message}") from None
     lifted = _lifted_read_denials(agent)
     if lifted:
         raise ValueError(
             f"profile {agent!r} is exempted from reading {', '.join(lifted)}; a leg host lifts no "
             "read denial"
         )
-    account = data.get("action_account")
-    if account in (None, ""):
-        account = None
-    else:
-        from lionhub.agent.subscription_accounts import (
-            SubscriptionAccountError,
-            resolve_account,
-            validate_account_name,
-        )
-
-        # Checked against the accounts directory the leg is handed: a malformed name, or one
-        # with no entry for the profile's provider, is refused before a worktree is made. The
-        # credential itself is read only by the leg, so an entry whose token cannot be read
-        # fails the leg, not the launch. The refusal names no path on this host.
-        try:
-            validate_account_name(account, where="action_account")
-        except SubscriptionAccountError as exc:
-            raise ValueError(str(exc)) from None
-        try:
-            resolve_account(account, provider)
-        except SubscriptionAccountError:
-            raise ValueError(
-                f"action_account: {account!r} is not an account this host has for {provider}"
-            ) from None
     inputs = leg_files.parse_inputs(data.get("action_inputs"))
     outputs = leg_files.parse_outputs(data.get("action_outputs"))
     return LegLaunch(

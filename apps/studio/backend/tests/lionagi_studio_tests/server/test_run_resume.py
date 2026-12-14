@@ -282,7 +282,7 @@ async def test_queued_resume_worker_waits_for_terminal_snapshot_before_spawning(
             events.append(("wait", None))
             return 0
 
-    async def create_subprocess_exec(*argv: str):
+    async def create_subprocess_exec(*argv: str, **kwargs: Any):
         events.append(("spawn", list(argv)))
         return Process()
 

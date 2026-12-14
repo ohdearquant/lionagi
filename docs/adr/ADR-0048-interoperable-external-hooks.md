@@ -597,6 +597,20 @@ direction.
 - `--harness` selects the answer's shape where the two harnesses differ. The D1 conformance
   fixtures record each difference per event.
 
+**PreToolUse observations.** Ending the entry chain determines which answer `li` relays.
+The harness decides whether to run the tool. Each row records a command observed on the
+specified build. The control without a hook ran the original command.
+
+| Harness | Reply | Observed effect |
+| --- | --- | --- |
+| Codex CLI 0.177.1 | `permissionDecision: deny` | The command was blocked. |
+| Codex CLI 0.177.1 | `permissionDecision: ask` | The original command ran. |
+| Codex CLI 0.177.1 | `continue: false` | The original command ran. |
+| Codex CLI 0.177.1 | `permissionDecision: allow` with `updatedInput` | Only the replacement command ran. |
+
+The CLI process exited successfully in every case on Codex CLI 0.177.1. The command's
+effect distinguished the outcomes. Other versions require their own checks.
+
 ### P7. Once per context window
 
 - Windows are counted per session id. The first envelope seen for a session opens window 0, and
@@ -653,6 +667,349 @@ Refusal rules read from the settings (issue #5290) are added to this command sep
   stderr, for an allowed run and for a failing one.
 - The window flag is first, then not first, first again after a `compact` `SessionStart`, and first
   again after the entry failed. Two concurrent runs for one session claim once.
+
+### Proposed amendment to P3 and P6 — imported guards on PermissionRequest
+
+**Status: Proposed.** Apply this only to the harness direction. Keep the admission of the
+project layer ahead of all decisions. A project layer with no matching approval contributes
+nothing, including no refusal. A command in a layer that was admitted is a different case.
+
+On `PermissionRequest`, an imported command selected by the matcher whose D7 approval is
+missing or stale refuses the request. Apply the same rule if the dispatch deadline left the
+command unstarted. Never execute that command. Ignore its `on_failure` and the dispatcher's
+fail-open setting. Discard earlier allows and stop before any later entry.
+
+Return exit 0 and one JSON object with `hookSpecificOutput.hookEventName` set to
+`PermissionRequest` and `hookSpecificOutput.decision` set to an object with `behavior`
+equal to `deny` and a `message`. The message names the entry as P1 permits and tells the
+user to run `li hooks trust`. Never include the command's arguments, envelope or file
+contents. Both the
+[Claude Code](https://code.claude.com/docs/en/hooks#permissionrequest-decision-control)
+and [Codex](https://learn.chatgpt.com/docs/hooks#permissionrequest) references describe
+this decision form. Claude Code does not treat exit 2 as a decision on this event.
+
+Keep P3's existing answers on every other event. Leave the agent direction and the
+dispatcher's own P5 failures unchanged. This changes the previous skip and diagnostic for
+an unapproved imported guard on `PermissionRequest`. Document the change at release.
+
+**Acceptance.** For both harnesses, exercise missing approval, changed executable and a
+missed deadline under both failure policies and both fail-open settings. Check the exit,
+exact answer, absence of sensitive markers and lack of execution. Cover a global guard and
+an admitted project guard, an unmatched guard and an unapproved project layer, earlier
+allow and later allow. Keep an advisory event as a skip control. Verify a blocked request
+on each named CLI version before documenting that version's effect.
+
+### Proposed amendment to P4 and P6 — PermissionRequest answers
+
+**Status: Proposed.** The following rules apply only to `PermissionRequest` in the harness
+direction. Keep the current interpretation of `PreToolUse` and every other event. Read a
+permission decision only from `hookSpecificOutput.decision` on `PermissionRequest`.
+Build the reply with `hookEventName` equal to `PermissionRequest`. A missing decision is
+no opinion. A present decision must be an object with `behavior` equal to `allow` or `deny`.
+
+| Harness | Allowed fields beside `behavior` on allow | Allowed fields beside `behavior` on deny |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/hooks#permissionrequest-decision-control) | `updatedInput` object, `updatedPermissions` array of permission updates | `message` string, `interrupt` boolean |
+| [Codex](https://learn.chatgpt.com/docs/hooks#permissionrequest) | None | `message` string |
+
+The first deny ends the chain. Return its permitted fields only. Discard all earlier
+allows and their edits. An invalid optional deny field is left out and the deny stands.
+Do not echo an unrecognized field, the raw decision, or the offending value in a diagnostic.
+
+A malformed decision, a conflicting event name, a field on an allow outside its row or an
+invalid change on an allow ends the chain with a deny and a fixed diagnostic naming the
+entry under P1. Dropping a condition from an allow could grant the original request. In
+particular, never translate a Codex input rewrite into an unconditional grant. On Claude
+Code validate each permission update against the documented operation, destination and
+operation-specific fields before forwarding the array intact. An unrecognized update is
+invalid. The dispatcher does not apply these permission changes itself.
+
+Disallow the PreToolUse-only `permissionDecision` field as a source of permission on
+this event. A misplaced denial must never result in an allow. When that field is present,
+stop with a deny and explain the invalid event shape.
+
+If there is no denial and at least one allow, return allow. On Claude Code each valid
+`updatedInput` replaces the entire tool input seen by subsequent entries, including when
+the replacement is empty. Keep the last explicit replacement in the final answer even
+when a later allow omits it. Preserve `updatedPermissions` only from the final allowing
+entry. Never combine grants from separate entries. With no decision omit the decision
+field and leave approval to the harness.
+
+A refusal generated by the dispatcher for an entry on this event, including an invalid
+decision or an `on_failure: block` failure, uses the same JSON deny shape and exit 0.
+When an entry exits 2 or sends `decision: block` or `continue: false` on this event,
+stop and return a JSON deny as well, even if the entry also supplied an allow. Keep a
+valid deny message if present, otherwise use a fixed reason. This is an explicit
+exception to the general relay rule. P5 still governs the dispatcher's own failures.
+
+**Acceptance.** Check the reply object and effects on later entries for both harnesses.
+Cover allow then deny, an absent decision, two edits, an empty edit, omission after an
+edit, updates present on only the first allow, valid and invalid permission updates,
+invalid optional deny fields, extra keys, an unsupported allow field, mismatched event,
+malformed behavior, conflicting replies, exit 2 and a blocked failure. The original
+request must never receive a plain allow after a refused edit. Verify that a nested
+permission decision on a different event cannot stop that event's chain. Record the
+harness version separately for each live outcome.
+
+### Proposed amendment to P3 — bind the project files named by hand-written commands
+
+**Status: Proposed.** This replaces the settings-only limitation in P3 for project entries
+without `source` that the harness reader can run. Leave global entries, D7 approvals and
+the agent direction unchanged.
+
+A project writer can change a file even after admission. A hand-written command may use
+a covered file only through the same private copy whose completed bytes matched approval.
+If the dispatcher cannot do this for every covered input, leave the entire project layer
+out before its first entry. Never fall back to a project path or a fresh executable lookup.
+
+Use one checked read of the project settings file for the digest, preview and record. At
+approval, identify the project by the directory containing the discovered `.lionagi` directory.
+Resolve commands using the dispatch working directory and executable lookup rules. For each
+eligible entry identify the executable and each complete non-option argument naming a regular
+file relative to that working directory or by absolute path. Cover each such project file,
+including those reached through a link. For a link in the project pointing outside it, show
+both the link and its destination. External file contents remain outside the project digest
+check. Use the approved resolved external path directly when lookup passes through the project.
+Require new approval if the resolution changes.
+
+Before approving an entry, resolve any leading `env` or version launcher to identify the
+interpreter and its arguments. Withhold approval if the resulting argv selects inline code
+or a module by name in any of these forms. This is a closed list.
+
+- `python` or `python3` with `-c` or `-m`
+- `sh`, `bash` or `zsh` with `-c`
+- `node` with `-e` or `-p`
+
+Recognize each listed flag in all equivalent spellings the interpreter accepts, including
+long aliases, combined short options and flags with attached values.
+
+Apply the same check to additional code selected by an option. Keep the interpreter
+list closed. For each listed interpreter, parse its effective options using the selected
+version's rules at approval and again at dispatch. Include options introduced by
+`env` or a version launcher, even through nested launchers, argument splitting,
+configuration files or environment assignments in the command. Resolve the working
+directory and the actual interpreter. Do this without running project code.
+
+Withhold approval if an option can load code whose exact input and use the dispatcher
+cannot bind. This includes preload modules, loaders, startup files, snapshots and options
+that supply further options. Also withhold approval when an option takes code from
+standard input. Covering the main script alone is insufficient. Merely
+hashing an option value or copying a file while the interpreter still resolves the
+original name cannot satisfy the rule. Use the same resolved-path and private-copy
+rules as for other covered files. If resolving option semantics, locating every input
+or substituting an approved path is ambiguous, withhold approval. At dispatch, a
+failed check excludes the entire project layer before its first entry. Preserve the
+unconditional refusals for inline code and named modules above.
+
+Stop interpreting options where that interpreter stops. A script argument with the
+same text as an interpreter option is still a script argument. File arguments remain
+subject to the existing file checks.
+
+At approval and again at dispatch, check the hook's effective environment after
+launcher and command changes. Treat inherited `NODE_OPTIONS`, `PYTHON_PRESITE`,
+`PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `BASH_ENV`, `ENV` and `ZDOTDIR` like
+command assignments wherever the interpreter uses them to select startup code
+in the project, including through a link. Withhold approval on ambiguous resolution
+or an input that cannot be bound. A failed dispatch check excludes the entire
+project layer. The ambient exclusion covers only inputs resolved outside the
+project. Later program imports remain outside this check.
+
+For Python, follow [path initialization](https://docs.python.org/3/library/sys_path_init.html)
+through [site processing](https://docs.python.org/3/library/site.html) for the selected
+build and mode. Include each effective search path component, user site and library
+prefix. Resolve relative components against the interpreter's working directory.
+A directory name alone cannot bind the startup code selected through it. If the
+dispatcher cannot ensure that only approved project inputs can run during startup,
+withhold approval. Preserve existing hook environments where these checks succeed.
+Forcing [isolated mode](https://docs.python.org/3/using/cmdline.html#cmdoption-I)
+would also disable user site packages and environment search paths that approved
+hooks may depend on.
+
+The `-l`, `-i` and `--login` rows below withhold approval because the command requests
+a startup file, while inherited variables follow the effective-environment rule.
+
+Extend `trusted_hook_settings` with a versioned file list on the existing record. Each
+item contains the command hash, argument position (zero for the executable), resolved
+project-relative file name and SHA-256 of the opened regular file. For external destinations
+reached through the project, keep a separate list in the user's private trust store. Record
+the command hash, argument position and resolved absolute destination path. Do not hash the
+external file's contents. Sort and deduplicate identical items. An empty checked list is explicit.
+Store no envelope, other arguments or file contents. Keep D7's trust-step refusal before any read.
+
+Show the covered files, path substitutions, limits and cost of copying and hashing before
+confirmation. A bound script runs from its private copy. It can see a different `__file__`.
+Imports that depend on siblings beside the original script fail closed. Never retry from
+the project or add the original directory to the import path. A virtual environment can
+depend on its interpreter link. Only approve inputs that can be used at the substituted
+paths. Do not silently redirect a write target. If a required file is missing, ambiguous
+or depends on its original path, withhold approval. Confirm against a fresh checked read.
+Refuse if the settings, files or resolutions changed during the prompt.
+
+At dispatch, first check the settings path and digest as P3 requires. Only then parse those
+same bytes and recompute the complete list for the current working directory. Before use,
+compare each freshly resolved external destination path with the recorded path. A different
+path, even with identical bytes, excludes the layer until renewed approval. Before admitting
+any project entry, open the covered regular files under the ordinary checks and copy them into
+private storage outside the project as in D7. Hash each completed copy and compare the whole
+list to the approval. Keep each verified copy alive through its last use. Substitute its
+absolute path at the recorded argv position, including for a script passed to an interpreter.
+Bind the executable separately. For a project executable, pass the verified private copy
+as the executable to process creation (`GroupLaunch(..., executable=...)`) and require the
+launcher to execute that copy. Changing `argv[0]` alone is insufficient. For an external
+program, use its resolved executable path. Keep the working directory, remaining arguments
+and P4 order. Remove the copies on every exit, including partial preparation, a refusal,
+timeout or cancellation.
+
+Leave the whole layer out on a new, missing, moved, unreadable, changed or non-regular file,
+a resolution change, or any failure to bind the inputs. Report the first affected file in
+settings order, then argument order. Write one line to stderr. Use its JSON-quoted
+project-relative name from the approval or the verified settings. Escape control characters and
+omit absolute paths, external targets, other arguments and envelope data. For a failed
+binding of `hooks/check.py` the exact line ends with one newline.
+
+```text
+lionagi hooks: could not bind "hooks/check.py". Project hooks skipped. Review with `li hooks trust --project`.
+```
+
+The layer's failure rules do not apply. Global entries continue. Never update the record
+automatically. A legacy settings-only approval still admits a layer with no eligible
+hand-written entries. Otherwise require a fresh `li hooks trust --project` and explain the upgrade
+once.
+
+The private storage and trusted external tools must be outside the project writer's control.
+This check binds only the named inputs above. A program outside the closed list can
+still load project code indirectly, including through an option value, a dynamic import
+or another program. That code remains outside the file check.
+
+**Observed compatibility.** Static inspection at fixed commits. Count each configured command
+once and inspect the named script, with the project variable replaced by its root for the
+inventory only. The two external projects supply real command shapes for comparison. These
+registrations do not imply LionAGI import, execution or measured failures.
+
+| Tracked configuration | Commands | Direct dependencies on the script's location | Other observations |
+| --- | ---: | --- | --- |
+| [LionAGI at c1842aaa](https://github.com/ohdearquant/lionagi/tree/c1842aaabde96b8ce4c05a1ffd1cff225f23a2f7) | 0 | No tracked project settings | Eight test fixture commands and six separate TOML examples excluded |
+| [Claude Code Hooks Mastery at 052ad1cb](https://github.com/disler/claude-code-hooks-mastery/blob/052ad1cbd5aeb1ec4a1def22012d1293c6225625/.claude/settings.json) | 13 | Five scripts use `__file__`. Two depend on their location with the configured flags. One of those two imports siblings. | Eleven call `load_dotenv()` without a path |
+| [PostHog at 91bf421c](https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/.claude/settings.json) | 3 | None of the three shell scripts locates files from its own script path | One runs a helper from the project working directory |
+
+In the Python sample, withhold `notification.py` and `subagent_stop.py` in the configured
+forms. Both enable notification helpers. The second also looks up modules beside the script.
+In `stop.py`, `session_start.py` and `subagent_start.py`, the relevant options are off.
+The eleven calls can change [where configuration is found](https://saurabh-kumar.com/python-dotenv/reference/#find_dotenv)
+depending on the environment. They include both direct cases. Check that requirement at
+approval. Neither external configuration names a virtual environment interpreter link.
+Under this rule the two direct cases would exclude one entire layer in this sample. A
+static count cannot establish portability for the others.
+
+**Start cost.** On Apple M4, macOS 27.0.1, Python 3.15.2, load 1.27–1.30, 50 fresh processes
+per case measured only copy, fsync, digest read-back and cleanup. With zero files the median
+was 0.000 ms. Median, p95 and maximum were 0.785, 0.813 and 0.819 ms for 3 files (8,152 B)
+and 2.996, 3.489 and 3.630 ms for 13 files (75,679 B). On macOS `os.fsync` does not force
+a drive flush. Measure again if using [`F_FULLFSYNC`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html)
+for a full flush. End-to-end start cost with binding remains unmeasured. Before enabling the
+rule, compare the same installed build with and without covered files on the reference machine.
+Keep the global and project responses and the first of 50 fresh PreToolUse processes in
+both samples. Record the file counts and bytes, median, nearest-rank p95 and maximum.
+A p95 above 100 ms requires another decision before enabling the check by default.
+
+**Acceptance.** Test every listed interpreter and flag directly, through `env` and through a
+version launcher. Include `node --eval`, `node --print`, `bash -lc`, `sh -ec`, `python3 -Ic`,
+`node -pe`, `python -mpkg` and `python3 -c'...'`. Verify that approval is withheld. For each
+entry withheld under this list, change the project module or file it would load without
+changing settings. Verify that the entry still has no approval and does not run. Verify
+that a bound script cannot fall back to an original sibling.
+
+Use a separate case for each spelling below on versions that accept it. Supply a
+code input that cannot be bound. Keep the main script unchanged where there is one.
+Exercise the interpreter rows directly, through `env` and through a version launcher.
+Include each supported separate, attached, equals, alias and combined form, repeated
+options with only the last input unbound, and nested launchers. Include a preload before
+a bound script, as in `node --require ./hooks/preload.js ./hooks/check.js`. These are
+minimum tests. Check every code-loading option of a listed interpreter.
+
+| Command | Spelling | Additional input |
+| --- | --- | --- |
+| [Node.js](https://nodejs.org/api/cli.html) | `--require` | Preloaded module |
+| Node.js | `-r` | Preloaded module |
+| Node.js | `--import` | Imported module |
+| Node.js | `--loader` | Loader module |
+| Node.js | `--experimental-loader` | Loader module |
+| Node.js | `--snapshot-blob` | Restored code |
+| Node.js | `--run` | A script selected from package metadata |
+| Node.js | `--test` | Discovered test files |
+| Node.js | `--test-global-setup` | Test setup module |
+| Node.js | `--test-reporter` | [Custom reporter module](https://nodejs.org/api/test.html#custom-reporters) |
+| Node.js | `--env-file` | File setting `NODE_OPTIONS` |
+| Node.js | `--env-file-if-exists` | Present file setting `NODE_OPTIONS` |
+| Node.js | `--config-file` | Configuration selecting a preload |
+| Node.js | `--experimental-config-file` | Configuration selecting a preload |
+| Node.js | `--experimental-default-config-file` | Default configuration selecting a preload |
+| [Python](https://docs.python.org/3/using/cmdline.html) and Python 3 | `-X presite=module` | Startup module on builds supporting it |
+| Python and Python 3 | `-Xpresite=module` | Same startup module |
+| [Bash](https://manpages.debian.org/unstable/bash/bash.1.en.html) | `--rcfile` | Interactive startup file |
+| Bash | `--init-file` | Interactive startup file |
+| Bash | `--debugger` | Debugger startup profile |
+| Bash | `--login` | Login profile |
+| Bash and zsh | `-l` | Login profile |
+| `sh`, Bash and zsh | `-s` | Commands from standard input |
+| `sh`, Bash and [zsh](https://zsh.sourceforge.io/Doc/Release/Files.html) | `-i` | Interactive startup file selected through the launcher |
+| [env](https://man7.org/linux/man-pages/man1/env.1.html) | `-S` | Split arguments selecting a preload |
+| env | `--split-string` | Split arguments selecting a preload |
+| env | `-a` | Argument zero selecting a different startup profile |
+| env | `--argv0` | Argument zero selecting a different startup profile |
+| env | `-C` | Changed working directory selecting a different startup file |
+| env | `--chdir` | Changed working directory selecting a different startup file |
+| [uv run](https://docs.astral.sh/uv/reference/cli/#uv-run) | `--env-file` | File supplying interpreter startup options |
+
+For each refusal verify that neither a prior approval nor a change to the additional
+input permits execution. Include command assignments to `NODE_OPTIONS`,
+`PYTHON_PRESITE`, `PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `BASH_ENV`, `ENV`
+and `ZDOTDIR` where effective. Check an unresolved launcher and a launcher that
+changes the effective interpreter. As controls, approve an otherwise eligible bound
+script with a passive option and one with a flag-like argument after the script name.
+Verify that the argument reaches the script unchanged and no project startup code runs.
+
+Repeat each of the eight assignment cases with the variable inherited, on builds
+and in modes that read it. Use a project preload, startup module, shell startup file
+or startup directory as appropriate. Test a relative resolution and a link.
+In both sets, cover `PYTHONPATH` selecting `sitecustomize`, `PYTHONUSERBASE` selecting
+`usercustomize` through the enabled user site and `PYTHONHOME` selecting a project
+library prefix. For each Python path variable include a relative path and a link
+into the project. Check an otherwise eligible `-E` invocation as a control for
+variables the interpreter ignores. With
+the main script and settings fixed, verify refusal for an unbound input at approval
+and exclusion before the first entry when the variable first selects it at dispatch.
+Check a launcher that removes the variable and a purely external inherited input
+as controls. Neither alone should trigger a project-input refusal.
+
+Keep settings bytes fixed while changing a program or a script passed to an interpreter.
+Replace each original after verification and before use, including in-place and link changes.
+Check the actual process executable separately from argument zero. Only approved bytes may run.
+Make the last copy fail and prove that no project entry starts. Verify cleanup on all exits.
+Retarget a project link to a different external path with identical bytes.
+Verify that no project entry runs until new approval. Cover a second working directory,
+two resolutions of the same name, additions, removals, links across the project root,
+a non-regular replacement, path-dependent commands, a change during the prompt, a settings
+edit, an old record, an empty checked list and mixed imported and hand-written commands.
+Verify one omission notice, no project execution or refusal on omission, global delivery,
+successful reapproval and no argument or envelope leakage. Check the exact diagnostic,
+including a file name with a newline.
+
+### Proposed clarification to P6 — additional context
+
+**Status: Proposed.** The join rule describes the single reply produced by `li`.
+Keep the P6 order, byte cap, plain text event set and truncation notice. Preserve
+`additionalContext` in the reply, including on events where the harness may ignore
+it. No entry may depend on context reaching the model as evidence of a refusal.
+
+The [Claude Code reference](https://code.claude.com/docs/en/hooks)
+describes context feedback on `Stop` and `SubagentStop` that can continue a conversation.
+It describes no context delivery for `Notification` and discards `SessionEnd` output.
+The [Codex reference](https://learn.chatgpt.com/docs/hooks) describes a continuation
+decision on `Stop` and advisory processing for `SessionEnd`. It offers no equivalent
+`Notification` delivery contract. These are reference boundaries. A dispatcher fixture
+for an event demonstrates only what `li` emits. Report actual delivery separately for
+each harness build and event.
 
 ## Context
 

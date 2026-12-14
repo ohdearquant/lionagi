@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -812,6 +812,60 @@ def test_a_leg_launch_turns_mcp_off_and_echoes_its_head(
     assert recorded["node_metadata"] == {"repo": "lionagi", "head": HEAD}
 
 
+@pytest.mark.parametrize(
+    ("account", "registry", "expected"),
+    [
+        ("bad/name", "", "action_account: not an account name"),
+        ("beta", "", "action_account: 'beta' is not an account this host has for claude_code"),
+        (
+            "alpha",
+            '[claude_code.alpha]\nkeychain = { service = "example", account = "example" }\n',
+            "action_account: 'alpha' is defined twice for claude_code",
+        ),
+        (
+            "alpha",
+            "[claude_code\n",
+            "action_account: the host's account registry is invalid or unreadable",
+        ),
+        (
+            None,
+            "[claude_code\n",
+            "this host cannot verify its profile settings or account registry",
+        ),
+        (
+            "alpha",
+            "[claude_code.other]\nunknown = true\n",
+            "this host cannot verify its profile settings or account registry",
+        ),
+    ],
+)
+def test_account_refusals_report_the_cause_without_host_paths(
+    hold_lock_client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    account: str | None,
+    registry: str,
+    expected: str,
+) -> None:
+    from lionhub.serve.daemon.services import launches
+
+    logins = _logins(tmp_path, monkeypatch)
+    start = AsyncMock()
+    monkeypatch.setattr(launches, "launch_detached_argv", start)
+    # The registry can change while the host is running.
+    (logins / "accounts.toml").write_text(registry)
+    response = hold_lock_client.post(
+        "/api/launches/",
+        json=_request(action_account=account),
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == expected
+    assert str(tmp_path) not in response.text
+    start.assert_not_called()
+
+
 def test_a_named_account_reaches_li_agent_and_is_echoed(
     host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -830,6 +884,10 @@ def test_a_named_account_reaches_li_agent_and_is_echoed(
 
     monkeypatch.setattr(svc, "launch_detached_argv", _record)
     monkeypatch.setattr(leg_host, "sweep_worktrees", _no_sweep)
+    from lionhub.agent import subscription_accounts
+
+    validate_name = Mock(wraps=subscription_accounts.validate_account_name)
+    monkeypatch.setattr(subscription_accounts, "validate_account_name", validate_name)
     client = _client(monkeypatch, tmp_path)
 
     resp = client.post(
@@ -844,6 +902,8 @@ def test_a_named_account_reaches_li_agent_and_is_echoed(
     at = argv.index("--account")
     assert argv[at + 1] == "alpha" and at < argv.index("--")
     assert recorded["leg"].account == "alpha"
+    assert recorded["node_metadata"] == {"repo": "lionagi", "head": HEAD, "account": "alpha"}
+    validate_name.assert_called_once_with("alpha")
 
     missing = client.post(
         "/api/launches/",
