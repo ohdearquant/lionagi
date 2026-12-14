@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +51,68 @@ GITHUB_PR_COMMENT_STYLES: tuple[str, ...] = ("none", "brief", "substantive", "fu
 _PRESERVE_DASHED = frozenset({"argument-hint"})
 
 
+# The dot cannot collide with a playbook's own flag. This option is consumed
+# at CLI entry, outside the parser used to publish help and MCP schemas.
+_PLAYBOOK_ARGS = "--playbook.args"
+_MAX_PLAYBOOK_ARG_BYTES = 64 * 1024
+
+
+def _playbook_arg_map(pairs):
+    result = {}
+    for key, value in pairs:
+        if not isinstance(key, str):
+            raise ValueError("Invalid playbook argument name")
+        name = key.replace("-", "_")
+        if name in result or not name.replace("_", "").isalnum():
+            raise ValueError("Duplicate or invalid playbook argument name")
+        if not isinstance(value, str | int | float | bool) or (
+            isinstance(value, float) and not math.isfinite(value)
+        ):
+            raise ValueError("Playbook arguments must be finite scalars")
+        if isinstance(value, str):
+            if "\0" in value:
+                raise ValueError("Invalid playbook argument")
+            value.encode()
+        result[name] = value
+    return result
+
+
+def _check_playbook_arg_size(raw: str) -> None:
+    if len(raw) > _MAX_PLAYBOOK_ARG_BYTES or len(raw.encode()) > _MAX_PLAYBOOK_ARG_BYTES:
+        raise ValueError("Playbook arguments exceed 64 KiB")
+
+
+def _forward_playbook_args(values: dict) -> str:
+    payload = _playbook_arg_map(values.items())
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    _check_playbook_arg_size(raw)
+    return f"{_PLAYBOOK_ARGS}={raw}"
+
+
+def _take_playbook_args(argv: list[str]) -> dict | None:
+    """Consume a single option from the private copy of the flow command line."""
+    values = None
+    for i, arg in enumerate(argv):
+        if arg == "--":
+            break
+        option, _, raw = arg.partition("=")
+        if option != _PLAYBOOK_ARGS:
+            continue
+        if values is not None:
+            raise ValueError("Repeated playbook argument map")
+        _check_playbook_arg_size(raw)
+        try:
+            values = json.loads(raw, object_pairs_hook=_playbook_arg_map)
+        except (ValueError, RecursionError):
+            raise ValueError("Invalid playbook argument map") from None
+        if not isinstance(values, dict):
+            raise ValueError("Expected a playbook argument map")
+        index = i
+    if values is not None:
+        del argv[index]
+    return values
+
+
 def normalize_flow_spec_keys(data: dict[Any, Any]) -> dict[str, Any]:
     """Normalize dashed top-level keys exactly as the CLI loader does."""
     normalized: dict[str, Any] = {}
@@ -82,8 +146,6 @@ def load_flow_spec(path: str | Path) -> dict[str, Any]:
 
             data = yaml.safe_load(text) or {}
         elif suffix == ".json":
-            import json
-
             data = json.loads(text)
         else:
             import yaml
@@ -91,8 +153,6 @@ def load_flow_spec(path: str | Path) -> dict[str, Any]:
             try:
                 data = yaml.safe_load(text) or {}
             except Exception:
-                import json
-
                 data = json.loads(text)
     except Exception as exc:
         raise ValueError(f"failed to parse spec file {spec_path}: {exc}") from exc

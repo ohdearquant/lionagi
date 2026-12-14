@@ -568,7 +568,13 @@ def test_detached_playbook_sender_stays_distinct_from_notify_sender(
         ]
     )["ops"][0]
     assert reply["ok"] is True, reply
-    assert "--sender=release bot" in submitted["flags"]
+    forwarded = [
+        json.loads(flag.partition("=")[2])
+        for flag in submitted["flags"]
+        if flag.startswith("--playbook.args=")
+    ]
+    assert forwarded == [{"sender": "release bot"}]
+    assert not any(flag.split("=", 1)[0] == "--sender" for flag in submitted["flags"])
     assert not any(flag.split("=", 1)[0] == "--notify-sender" for flag in submitted["flags"])
     assert submitted["notify_sender"] == "agent:reviewer"
 

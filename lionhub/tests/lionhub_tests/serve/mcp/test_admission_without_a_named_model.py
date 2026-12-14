@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from lionhub.serve.mcp import dispatch, jobs
+from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
 from tests._mcp_config_test_support import submit_dir as submit_dir
 
 
@@ -53,10 +54,12 @@ class _RecordingPopen:
 
     def __init__(self) -> None:
         self.argv: list[str] | None = None
+        self.calls: list[list[str]] = []
         self.pid = os.getpid()
 
     def __call__(self, argv: list[str], *a: Any, **kw: Any) -> Any:
         self.argv = list(argv)
+        self.calls.append(self.argv)
         return self
 
     def wait(self, timeout: float | None = None) -> int:
@@ -296,3 +299,100 @@ def test_every_kind_the_prompt_check_refuses_has_a_correction_to_offer():
     """The refusal reads its remediation by kind, so a kind admitted into the
     check without one would raise past the caller instead of answering."""
     assert set(dispatch._PROMPT_SOURCES) == set(dispatch._ORCHESTRATING_KINDS)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        (None, None, None),
+        ({}, None, None),
+        ({"default": "dry"}, None, "dry"),
+        ({"default": "dry"}, "full", "full"),
+        ({"type": "bool", "default": True}, False, "False"),
+        ({"type": "int", "default": 1}, "0", "0"),
+        ({"default": "dry"}, "", ""),
+        ({}, "{other}", "{other}"),
+    ],
+    ids=["undeclared", "unbound", "default", "override", "false", "zero", "empty", "literal"],
+)
+def test_mcp_submits_preserve_values_and_force_strict_binding(
+    spawned, submit_dir, monkeypatch, field, value, expected
+):
+    import json
+    from unittest.mock import AsyncMock
+
+    from lionhub.serve.cli import orchestrate
+    from lionhub.serve.cli.main import main
+
+    books = submit_dir / ".lionagi" / "playbooks"
+    books.mkdir(parents=True)
+    path = books / "check_values.playbook.yaml"
+    fields = {} if field is None else {"sample": field}
+    spec = {"prompt": "value={sample}", "strict_args": False, "args": fields}
+    path.write_text(json.dumps(spec))
+    for op in ("play.submit", "flow.submit"):
+        run = AsyncMock(return_value=("ok", "completed"))
+        monkeypatch.setattr(orchestrate, "_run_flow", run)
+        params = {"playbook": "check_values", "no_mcp_config": True}
+        if value is not None:
+            params["sample"] = value
+        schema = call(help={"verb": op, "playbook": "check_values"})
+        assert "playbook.args" not in json.dumps(schema)
+        spawned.argv = None
+        answer = call(ops=[spawn_op(op, params, "check_values")])["ops"][0]
+        assert answer["ok"] is True, answer
+        assert spawned.argv is not None
+        command = spawned.argv[spawned.argv.index("orchestrate") :]
+        assert any("orchestrate" in argv for argv in spawned.calls)
+        assert sum(arg.startswith("--playbook.args=") for arg in command) == 1
+        assert not any(arg.startswith("--sample") for arg in command)
+        code = main(command)
+        if expected is None:
+            assert code == 1
+            run.assert_not_called()
+        else:
+            assert code == 0
+            run.assert_awaited_once()
+            assert run.await_args.kwargs["prompt"] == f"value={expected}"
+
+
+@pytest.mark.parametrize("supplied", [False, True], ids=["missing", "empty"])
+def test_mcp_file_checks_the_final_positional(spawned, submit_dir, monkeypatch, supplied):
+    from unittest.mock import AsyncMock
+
+    from lionhub.serve.cli import orchestrate
+    from lionhub.serve.cli.main import main
+
+    path = submit_dir / "play.yaml"
+    path.write_text("prompt: 'value={input}'\n")
+    params = {"file": str(path), "no_mcp_config": True}
+    if supplied:
+        params["prompt"] = ""
+    run = AsyncMock(return_value=("ok", "completed"))
+    monkeypatch.setattr(orchestrate, "_run_flow", run)
+    answer = call(ops=[spawn_op("flow.submit", params)])["ops"][0]
+    assert answer["ok"] is True, answer
+    assert spawned.argv is not None
+    code = main(spawned.argv[spawned.argv.index("orchestrate") :])
+    if supplied:
+        assert code == 0
+        run.assert_awaited_once()
+        assert run.await_args.kwargs["prompt"] == "value="
+    else:
+        assert code == 1
+        run.assert_not_called()
+
+
+def test_mcp_refuses_an_oversized_argument_map_before_spawn(spawned, submit_dir):
+    books = submit_dir / ".lionagi" / "playbooks"
+    books.mkdir(parents=True)
+    (books / "check_values.playbook.yaml").write_text(
+        "args:\n  sample: {}\nprompt: 'value={sample}'\n"
+    )
+    params = {"playbook": "check_values", "sample": "é" * 32768, "no_mcp_config": True}
+    op = spawn_op("play.submit", params, "check_values")
+    answer = call(ops=[op])["ops"][0]
+    assert answer["ok"] is False
+    assert "64 KiB" in str(answer)
+    # Help and submission can both run git to find the playbook root.
+    assert all("orchestrate" not in argv for argv in spawned.calls)

@@ -1379,7 +1379,23 @@ def _run_spawn(
     try:
         if verb.job_kind == "agent" and args.get("resume"):
             resume_id = jobs._resolve_agent_resume_id(args["resume"])
-        flags = render_argv(schema, args)
+        if verb.playbook_aware and (args.get("playbook") or args.get("file")) and not resumes:
+            from lionhub.orchestration.flow.spec import _forward_playbook_args
+
+            # Keep supplied false separate from an absent store_true flag.
+            cli_args = args.copy()
+            custom = {
+                name: cli_args.pop(name)
+                for name in args
+                if "x-from-playbook" in schema["properties"][name]
+            }
+            try:
+                option = _forward_playbook_args(custom)
+            except ValueError as exc:
+                raise OpError("invalid_input", str(exc)) from exc
+            flags = [option, *render_argv(schema, cli_args)]
+        else:
+            flags = render_argv(schema, args)
         result = jobs.submit(
             verb.job_kind,
             flags,

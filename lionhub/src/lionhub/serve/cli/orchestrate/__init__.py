@@ -43,6 +43,8 @@ def _scan_argv_for_playbook_name(argv: list[str]) -> str | None:
     i = 0
     while i < len(argv):
         tok = argv[i]
+        if tok == "--":
+            break
         if tok in ("-p", "--playbook"):
             if i + 1 < len(argv):
                 return argv[i + 1]
@@ -394,6 +396,71 @@ def _coerce_arg_value(name: str, value, type_str: str):
     return value, None
 
 
+def _playbook_bindings(
+    args: argparse.Namespace, spec: dict, forwarded: dict | None, *, strict: bool
+) -> tuple[dict, set[str]]:
+    import math
+
+    projected = getattr(args, "_playbook_args_schema", None)
+    schema = projected if projected is not None else _derive_args_schema_from_spec(spec)
+    if strict and projected is not None:
+        # The file may have changed since flag injection. Only the flags accepted
+        # by the parser can supply custom values. Defaults come from this read.
+        current = _derive_args_schema_from_spec(spec)
+        if any(
+            name not in current or field["type"] != current[name]["type"]
+            for name, field in projected.items()
+        ):
+            raise ValueError("Playbook arguments changed after flag projection")
+        schema = {name: current[name] for name in projected}
+
+    if forwarded is not None:
+        if any(getattr(args, name, None) is not None for name in projected or ()):
+            raise ValueError("Cannot mix forwarded playbook arguments and custom flags")
+        allowed = set(projected or ())
+        if forwarded and getattr(args, "file", None):
+            from lionhub.orchestration.schedule.action_validation import _reserved_flow_flags
+
+            # File runs have declarations but no projected flags.
+            reserved = _reserved_flow_flags()
+            allowed = {name for name in schema if "--" + name.replace("_", "-") not in reserved}
+        if not forwarded.keys() <= allowed:
+            raise ValueError("Undeclared forwarded playbook argument")
+        if "input" in forwarded and args.prompt is not None:
+            raise ValueError("Conflicting playbook input")
+
+    values = {}
+    for name, field in schema.items():
+        if field.get("default") is not None:
+            values[name] = field["default"]
+        if forwarded is not None:
+            raw = forwarded.get(name)
+        elif strict and projected is None:
+            # A file has defaults but no injected custom flags.
+            continue
+        else:
+            raw = getattr(args, name, None)
+        if raw is None:
+            continue
+        kind = field.get("type", "str")
+        if forwarded is not None:
+            if kind == "bool":
+                if str(raw).lower() not in ("true", "false"):
+                    raise ValueError(f"Expected boolean playbook argument {name!r}")
+                raw = str(raw).lower() == "true"
+            elif isinstance(raw, bool):
+                raise ValueError(f"Unexpected boolean playbook argument {name!r}")
+            else:
+                raw = str(raw)
+        value, err = _coerce_arg_value(name, raw, kind)
+        if forwarded is not None and (err or isinstance(value, float) and not math.isfinite(value)):
+            raise ValueError(f"Invalid playbook argument {name!r}")
+        if err:
+            raise ValueError(err)
+        values[name] = value
+    return values, set(schema)
+
+
 def _load_flow_spec(path: str) -> dict | None:
     try:
         return load_flow_spec(path)
@@ -654,6 +721,14 @@ def run_orchestrate(args: argparse.Namespace) -> int:
         return EXIT_CODE_BY_STATUS.get(fanout_terminal_status, 0)
 
     if args.orch_command == "flow":
+        forwarded = vars(args).get("playbook.args")
+        if forwarded is not None and (
+            not (getattr(args, "playbook", None) or getattr(args, "file", None))
+            or getattr(args, "resume", None)
+            or getattr(args, "graph", None) is not None
+        ):
+            log_error("Forwarded arguments require a fresh playbook or file run")
+            return 1
         graph_source = None
         if getattr(args, "graph", None) is not None:
             graph_source = _load_checked_graph(args)
@@ -726,22 +801,12 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                 if schema_err is not None:
                     log_error(schema_err)
                     return 1
-            args_schema = getattr(args, "_playbook_args_schema", None)
-            if args_schema is None:
-                args_schema = _derive_args_schema_from_spec(spec)
-
-            playbook_ctx: dict = {}
-            for name, field in args_schema.items():
-                if field.get("default") is not None:
-                    playbook_ctx[name] = field["default"]
-                raw = getattr(args, name, None)
-                if raw is None:
-                    continue
-                coerced, coerce_err = _coerce_arg_value(name, raw, field.get("type", "str"))
-                if coerce_err is not None:
-                    log_error(coerce_err)
-                    return 1
-                playbook_ctx[name] = coerced
+            strict = forwarded is not None or spec.get("strict_args", False)
+            try:
+                playbook_ctx, declared = _playbook_bindings(args, spec, forwarded, strict=strict)
+            except ValueError as exc:
+                log_error(str(exc))
+                return 1
 
             if args.model and args.prompt is None and (spec.get("model") or spec.get("agent")):
                 args.prompt = args.model
@@ -769,8 +834,8 @@ def run_orchestrate(args: argparse.Namespace) -> int:
                         spec["prompt"],
                         args.prompt,
                         playbook_ctx,
-                        strict=spec.get("strict_args", False),
-                        declared=set(args_schema)
+                        strict=strict,
+                        declared=declared
                         | ({"pr_meta", "pr_diff"} if spec.get("github_pr") else set()),
                     )
                 except ValueError as exc:
