@@ -27,7 +27,7 @@ def test_untrusted_plugin_profile_is_not_available(write_plugin):
         load_agent_profile("web-research/researcher")
 
 
-def test_active_plugin_profile_resolves_by_namespaced_token(write_plugin):
+def test_active_plugin_profile_resolves_by_namespaced_token(write_plugin, plugin_home):
     _write_plugin_profile(
         write_plugin,
         "wr",
@@ -40,6 +40,80 @@ def test_active_plugin_profile_resolves_by_namespaced_token(write_plugin):
     profile = load_agent_profile("web-research/researcher")
     assert profile.model == "codex/gpt-5.5"
     assert "research body" in profile.system_prompt
+    assert profile.source_path == plugin_home / ".lionagi/plugins/wr/agents/researcher.md"
+
+
+def test_loaded_profile_reports_the_selected_file_once(plugin_home, monkeypatch):
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    from lionhub.orchestration import spawn
+    from lionhub.orchestration.spawn import AgentProfileNotFoundError
+
+    project = plugin_home / "project"
+    local = project / ".lionagi/agents/reviewer.md"
+    global_file = plugin_home / ".lionagi/agents/reviewer.md"
+    local.parent.mkdir(parents=True)
+    global_file.parent.mkdir(parents=True, exist_ok=True)
+    target = project / "role.md"
+    target.write_text("---\nmodel: from-project\n---\n\nLocal role.\n")
+    local.symlink_to(target)
+    global_file.write_text("---\nmodel: from-user\n---\n\nUser role.\n")
+
+    search = Mock(wraps=spawn._find_lionagi_dirs)
+    monkeypatch.setattr(spawn, "_find_lionagi_dirs", search)
+    read = Path.read_text
+    selected = []
+
+    def record_read(path, *args, **kwargs):
+        if path.absolute() == local:
+            selected.append(path)
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", record_read)
+    profile = load_agent_profile("reviewer", cwd=Path("project"))
+    assert (profile.model, profile.source_path) == ("from-project", local)
+    search.assert_called_once_with(Path("project"))
+    assert len(selected) == 1
+
+    local.unlink()
+    assert profile.source_path == local
+    user = load_agent_profile("reviewer", cwd=project)
+    assert (user.model, user.source_path) == ("from-user", global_file)
+    with pytest.raises(AgentProfileNotFoundError, match="Agent profile 'missing' not found"):
+        load_agent_profile("missing", cwd=project)
+
+
+def test_source_path_is_read_only_and_absent_from_saved_profiles(plugin_home):
+    import copy
+    import pickle
+    from dataclasses import asdict, replace
+    from inspect import signature
+
+    from lionhub.orchestration.spawn import AgentProfile, profile_config
+
+    path = plugin_home / ".lionagi/agents/writer.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Write.\n")
+    loaded = load_agent_profile("writer", cwd=plugin_home)
+    assert loaded.source_path == path
+    assert AgentProfile("writer").source_path is None
+    with pytest.raises(AttributeError):
+        loaded.source_path = None
+    assert "source_path" not in signature(AgentProfile).parameters
+    assert vars(loaded)["_source_path"] == path
+    for data in (asdict(loaded), profile_config(loaded)):
+        assert {"_source_path", "source_path"}.isdisjoint(data)
+        assert str(path) not in repr(data)
+    saved = pickle.dumps(loaded)
+    assert bytes(path) not in saved
+    for rebuilt in (copy.copy(loaded), copy.deepcopy(loaded), replace(loaded), pickle.loads(saved)):
+        assert rebuilt.source_path is None
+        assert "_source_path" not in vars(rebuilt)
+        assert loaded == rebuilt and repr(loaded) == repr(rebuilt)
+        assert asdict(loaded) == asdict(rebuilt)
+        assert profile_config(loaded) == profile_config(rebuilt)
+    assert loaded.source_path == path
 
 
 def test_agent_profile_catalog_indexes_resolved_configuration(write_plugin):
