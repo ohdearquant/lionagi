@@ -408,9 +408,17 @@
       "add_orchestrate_subparser"
     ],
     "lionhub/src/lionhub/orchestration/flow/spec.py": [
+      "ApprovedPlaybook",
+      "coerce_arg_value",
+      "derive_args_schema_from_spec",
       "flow_spec_yaml_key",
+      "forward_playbook_args",
       "load_flow_spec",
       "normalize_flow_spec_keys",
+      "parse_argument_hint",
+      "playbook_values",
+      "read_flow_spec",
+      "take_playbook_args",
       "validate_flow_args_schema",
       "validate_flow_spec",
       "validate_flow_spec_fields"

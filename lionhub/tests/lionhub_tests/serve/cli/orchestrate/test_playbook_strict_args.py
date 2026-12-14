@@ -236,7 +236,7 @@ def test_forwarded_flow_file_checks_its_own_declarations(
     import json
     from unittest.mock import AsyncMock
 
-    from lionhub.orchestration.flow.spec import _forward_playbook_args
+    from lionhub.orchestration.flow.spec import forward_playbook_args
     from lionhub.serve.cli import orchestrate
     from lionhub.serve.cli.main import main
 
@@ -245,7 +245,7 @@ def test_forwarded_flow_file_checks_its_own_declarations(
     path.write_text(json.dumps({"args": fields, "prompt": "value={sample}", "strict_args": False}))
     run = AsyncMock(return_value=("ok", "completed"))
     monkeypatch.setattr(orchestrate, "_run_flow", run)
-    code = main(["orchestrate", "flow", _forward_playbook_args(values), "-f", str(path)])
+    code = main(["orchestrate", "flow", forward_playbook_args(values), "-f", str(path)])
     if expected is None:
         assert code == 1
         run.assert_not_called()

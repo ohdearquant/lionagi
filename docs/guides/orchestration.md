@@ -237,7 +237,7 @@ and they are read on a separate path from the table above.
 `args` is checked by `_validate_args_schema`, which fails the run on a
 malformed schema, and injected as parser flags by
 `inject_playbook_schema_into_parser`. `argument-hint` is parsed by
-`_parse_argument_hint`. A declared arg is substituted into `prompt` as
+`parse_argument_hint`. A declared arg is substituted into `prompt` as
 `{arg_name}`, with a CLI value overriding the playbook default. Source:
 `lionhub/src/lionhub/serve/cli/orchestrate/__init__.py` and `lionhub/src/lionhub/serve/cli/main.py`.
 

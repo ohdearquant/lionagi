@@ -20,7 +20,11 @@ from lionhub.orchestration.flow.parsing import (
 )
 from lionhub.orchestration.flow.spec import (
     FLOW_SPEC_FIELDS,
+    ApprovedPlaybook,
+    derive_args_schema_from_spec,
     load_flow_spec,
+    playbook_values,
+    read_flow_spec,
     validate_flow_args_schema,
     validate_flow_spec_fields,
 )
@@ -55,12 +59,6 @@ def _scan_argv_for_playbook_name(argv: list[str]) -> str | None:
     return None
 
 
-def _derive_args_schema_from_spec(spec: dict) -> dict:
-    from lionhub.orchestration.flow.spec import _derive_args_schema_from_spec as derive
-
-    return derive(spec)
-
-
 def _prepare_playbook(flow_parser: argparse.ArgumentParser, argv: list[str]) -> list[str]:
     """Project flags and run from the same approved playbook when a version is supplied."""
     import re
@@ -85,7 +83,6 @@ def _prepare_playbook(flow_parser: argparse.ArgumentParser, argv: list[str]) -> 
     ):
         raise ValueError("Expected an approved playbook name")
     from lionagi._paths import checked_lionagi_home
-    from lionhub.orchestration.flow.spec import _ApprovedPlaybook, _read_flow_spec
 
     name = qualified_name.partition("/")[2]
     try:
@@ -95,13 +92,13 @@ def _prepare_playbook(flow_parser: argparse.ArgumentParser, argv: list[str]) -> 
         path, error = _resolve_global_playbook_path(name, root=root)
         if error is not None or path is None:
             raise ValueError
-        spec = _read_flow_spec(path, version)
+        spec = read_flow_spec(path, version)
         if "args" in spec and _validate_args_schema(spec["args"]) is not None:
             raise ValueError
     except Exception:
         raise ValueError(f"Cannot verify approved playbook {name!r}") from None
     _inject_playbook_flags(flow_parser, spec)
-    flow_parser.set_defaults(**{"playbook.approved": _ApprovedPlaybook(qualified_name, path, spec)})
+    flow_parser.set_defaults(**{"playbook.approved": ApprovedPlaybook(qualified_name, path, spec)})
     return argv[:index] + argv[index + 1 :]
 
 
@@ -122,7 +119,7 @@ def inject_playbook_schema_into_parser(
 
 
 def _inject_playbook_flags(flow_parser: argparse.ArgumentParser, spec: dict) -> dict:
-    schema = _derive_args_schema_from_spec(spec)
+    schema = derive_args_schema_from_spec(spec)
     if not schema:
         return {}
     reserved: set[str] = set()
@@ -399,29 +396,15 @@ def _resolve_playbook_path(name: str) -> tuple[object, str | None]:
     return None, f"playbook not found: {name!r}.{hint_text}"
 
 
-def _parse_argument_hint(hint: str) -> dict:
-    from lionhub.orchestration.flow.spec import _parse_argument_hint as parse
-
-    return parse(hint)
-
-
-def _coerce_arg_value(name: str, value, type_str: str):
-    from lionhub.orchestration.flow.spec import _coerce_arg_value as coerce
-
-    return coerce(name, value, type_str)
-
-
 def _playbook_bindings(
     args: argparse.Namespace, spec: dict, forwarded: dict | None, *, strict: bool
 ) -> tuple[dict, set[str]]:
-    from lionhub.orchestration.flow.spec import _playbook_values
-
     projected = getattr(args, "_playbook_args_schema", None)
-    schema = projected if projected is not None else _derive_args_schema_from_spec(spec)
+    schema = projected if projected is not None else derive_args_schema_from_spec(spec)
     if strict and projected is not None:
         # The file may have changed since flag injection. Only the flags accepted
         # by the parser can supply custom values. Defaults come from this read.
-        current = _derive_args_schema_from_spec(spec)
+        current = derive_args_schema_from_spec(spec)
         if any(
             name not in current or field["type"] != current[name]["type"]
             for name, field in projected.items()
@@ -450,7 +433,7 @@ def _playbook_bindings(
         supplied = {}
     else:
         supplied = {name: getattr(args, name, None) for name in schema}
-    return _playbook_values(schema, supplied, forwarded=forwarded is not None), set(schema)
+    return playbook_values(schema, supplied, forwarded=forwarded is not None), set(schema)
 
 
 def _load_flow_spec(path: str) -> dict | None:
@@ -713,11 +696,9 @@ def run_orchestrate(args: argparse.Namespace) -> int:
         return EXIT_CODE_BY_STATUS.get(fanout_terminal_status, 0)
 
     if args.orch_command == "flow":
-        from lionhub.orchestration.flow.spec import _ApprovedPlaybook
-
         approved = vars(args).get("playbook.approved")
         if approved is not None and (
-            not isinstance(approved, _ApprovedPlaybook)
+            not isinstance(approved, ApprovedPlaybook)
             or getattr(args, "playbook", None) != approved.qualified_name
             or getattr(args, "file", None) is not None
             or getattr(args, "resume", None) is not None

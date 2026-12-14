@@ -329,7 +329,7 @@ def build_argv(
         argv += ["o", "fanout", *flags, "--", model, prompt]
 
     elif kind == "play":
-        from lionhub.orchestration.flow.spec import _forward_playbook_args
+        from lionhub.orchestration.flow.spec import forward_playbook_args
 
         argv.append("play")
         # A legacy launch can put the name first in the extra positionals.
@@ -339,12 +339,12 @@ def build_argv(
                 playbook, extra = str(extra[0]), extra[1:]
             values = _playbook_args(schedule)
             assert isinstance(values, dict)  # checked by validate_launch_fields
-            argv.extend((playbook, _forward_playbook_args(values)))
+            argv.extend((playbook, forward_playbook_args(values)))
             if rendered_prompt is not None:
                 argv.append(rendered_prompt)
 
     elif kind == "flow_yaml":
-        from lionhub.orchestration.flow.spec import _forward_playbook_args
+        from lionhub.orchestration.flow.spec import forward_playbook_args
 
         # validate_launch_fields refused extra args, which would soak into flow's optional slots.
         # Caller deletes tmp_path after the subprocess exits.
@@ -373,7 +373,7 @@ def build_argv(
         flags = ["-f", tmp_path]
         if project:
             flags += ["--project", project]
-        argv += ["o", "flow", *flags, _forward_playbook_args({}), "--"]
+        argv += ["o", "flow", *flags, forward_playbook_args({}), "--"]
 
     elif kind == "engine":
         # argv shape: uv run li engine run [named flags] -- <engine_kind> <spec>
