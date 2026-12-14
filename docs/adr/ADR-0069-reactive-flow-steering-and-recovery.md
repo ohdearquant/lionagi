@@ -1103,6 +1103,13 @@ For each workload and store publish the sample count, distribution and fraction
 of successful runs each candidate would interrupt. Report failures and calls still
 outstanding separately.
 
+Require at least 1,000 successful runs in each workload and store group before
+calculating its percentile. For any group below that minimum, including one with
+no successes, publish the counts of successes, failures and outstanding calls and
+keep measuring. Until every required group qualifies, leave the default
+unpublished and apply the explicit-grace rule above to all groups, including those
+with no successes.
+
 Use the largest 99th percentile across those groups of successful runs. In each
 group of `n` runs take observation `ceil(0.99 × n)` in ascending order, counting
 from one. The single default is the smallest whole number of seconds strictly
