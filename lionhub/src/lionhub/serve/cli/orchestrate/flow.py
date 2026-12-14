@@ -37,6 +37,7 @@ from lionhub.agent.khive_actor import attribute_khive_servers, run_khive_actor
 from lionhub.orchestration import _profile_mcp, normalize_dep_indices, plan, role_node_builder
 from lionhub.orchestration.console import progress
 from lionhub.orchestration.console import warn as _warn
+from lionhub.orchestration.flow._deadline import _bounded_flow, _validate_grace
 from lionhub.orchestration.flow.checkpoint import (
     FILES_SHA256_KEY,
     ITEM_EVENTS_KEY,
@@ -3661,6 +3662,14 @@ async def _execute_dag(
     from lionagi.operations.flow import _FlowAdmission
 
     _executor_ref = _FlowAdmission(admission_deadline, dag_state.replacements)
+    wait = vars(env).get("_flow_wait")
+    if wait:
+        _executor_ref.invoke = wait.invoke
+        wait.commands = {
+            agent: node
+            for agent, node in zip(agent_ids, node_ids, strict=True)
+            if agent in _command_agents
+        }
     _checkpoint_failures: list[BaseException] = []
 
     # Handed out on the result so a later phase sharing this engine run can
@@ -3672,6 +3681,8 @@ async def _execute_dag(
         checkpoint_skip_ids = set()
     _checkpoint_tasks: list = []
     _outcomes: dict[str, _asyncio.Future] = {}
+    if wait:
+        wait.saves = _outcomes
     _branch_status_tasks: list = []
     _escalation_link_tasks: list = []
     _segment_tasks: list = []
@@ -3872,8 +3883,14 @@ async def _execute_dag(
             spawned=list(seed),
             **(checkpoint_items_seed or {}),
         )
+        if wait:
+            wait.enter("first_checkpoint")
+            _checkpoint_writer._deadline = wait
+            wait.writer = _checkpoint_writer
         try:
             await _checkpoint_writer.flush()
+            if wait:
+                wait.enter("worker")
         except Exception as exc:
             if admission_deadline is not None or (not _graph_v2 and seed):
                 raise FlowPlanError(f"Could not save the flow plan: {exc}") from exc
@@ -4138,6 +4155,8 @@ async def _execute_dag(
         _checkpoint_record(sig, "completed")
 
     def _on_node_failed(sig, _ctx):
+        if wait and wait.stopped is None and current_time() < wait.cutoff:
+            wait.failed = True
         progress(f"  ✗ {sig.name} FAILED ({sig.elapsed:.1f}s)")
         _update_branch_status(sig.name, "failed")
         _record_segment(sig.op_id, sig.name, "failed")
@@ -4769,8 +4788,12 @@ async def _execute_dag(
                 else {}
             ),
         )
+        if wait:
+            wait.enter("result_save")
     except BaseException as exc:
         _dag_exc = exc
+        if wait and isinstance(exc, Exception) and current_time() < wait.cutoff:
+            wait.failed = True
         raise
     finally:
         # What the teardown ends with, if anything, and whether a cancellation is in flight.
@@ -5300,6 +5323,8 @@ async def _synthesize(
         from lionagi.operations.flow import _FlowAdmission
 
         admission = _FlowAdmission(admission_deadline, {}, settled_inputs_for=synth_node)
+        if (wait := vars(env).get("_flow_wait")) is not None:
+            admission.invoke = wait.invoke
     synth_exc: BaseException | None = None
     try:
         synth_result_raw = await exec_result.engine_run.run_dag(
@@ -5556,6 +5581,7 @@ async def _run_flow(
     team_max_rounds: int = 2,
     cwd: str | None = None,
     timeout: int | None = None,
+    deadline_grace: float | None = None,
     agent_name: str | None = None,
     bare: bool = False,
     workers_str: str | None = None,
@@ -5599,6 +5625,7 @@ async def _run_flow(
     from lionagi._provider_errors import _WorkerSpawnAdmissionError
     from lionhub.state.cli_worker_context import _bind_cli_worker_recorder
 
+    _validate_grace(timeout, deadline_grace)
     with contextlib.ExitStack() as _worker_spawn_bindings:
         _worker_spawn_bindings.enter_context(_bind_cli_worker_recorder(None))
         stamp_worker_depth()
@@ -5640,6 +5667,7 @@ async def _run_flow(
             "team_max_rounds": team_max_rounds,
             "cwd": cwd,
             "timeout": timeout,
+            **({"deadline_grace": deadline_grace} if deadline_grace is not None else {}),
             "agent_name": agent_name,
             "bare": bare,
             "workers_str": workers_str,
@@ -5960,8 +5988,13 @@ async def _run_flow(
             )
             if timeout:
                 env.budget_deadline_epoch = time.time() + timeout
-            # Only version 2 written graphs use a cancelling deadline (H9).
-            if timeout and graph_source is not None and graph_source.version == 2:
+            if deadline_grace is not None:
+                async with _bounded_flow(env, timeout, deadline_grace) as wait:
+                    result = await _run_flow_inner(
+                        model_spec, prompt, admission_deadline=wait.deadline, **inner_kw
+                    )
+            # Without explicit grace, keep H9's existing cancellation at the deadline.
+            elif timeout and graph_source is not None and graph_source.version == 2:
                 with move_on_after(timeout) as cancel_scope:
                     result = await _run_flow_inner(model_spec, prompt, **inner_kw)
                 if cancel_scope.cancelled_caught:
@@ -6233,6 +6266,7 @@ async def _run_flow_inner(
     resume still replays the checkpoint's plan, never the graph file.
     """
     t0 = time.monotonic()
+    wait = vars(env).get("_flow_wait")
     # Written graphs have fixed topology even for direct calls and restored options.
     if graph_source is not None:
         reactive_spec = "off"
@@ -6375,7 +6409,11 @@ async def _run_flow_inner(
         )
 
         progress("Planning DAG...")
+        if wait:
+            wait.enter("planning_write")
         await _persist_session_phase(env, "planning")
+        if wait:
+            wait.enter("planner")
         for retry in (False, True):
             if admission_deadline is not None and current_time() >= admission_deadline:
                 raise LionTimeoutError(
@@ -6386,17 +6424,25 @@ async def _run_flow_inner(
                     "Orchestrator returned no assignments; retrying once with a sharper instruction."
                 )
             try:
-                assignments = await plan(
-                    env.orc_branch,
-                    prompt,
-                    roles=roster,
-                    dag=True,
-                    guidance=planning_guidance
-                    if not retry
-                    else planning_guidance
-                    + " Return ONLY the assignments list — do not perform the task.",
-                    max_tasks=max_ops,
-                )
+                with wait.assignment("planner") if wait else contextlib.nullcontext() as attempt:
+                    assignments = await plan(
+                        env.orc_branch,
+                        prompt,
+                        roles=roster,
+                        dag=True,
+                        guidance=planning_guidance
+                        if not retry
+                        else planning_guidance
+                        + " Return ONLY the assignments list — do not perform the task.",
+                        max_tasks=max_ops,
+                    )
+                    if wait and not assignments:
+                        wait.check()
+                        attempt["outcome"] = "empty"
+            except (TimeoutError, LionTimeoutError) as exc:
+                if wait:
+                    raise FlowPlanError("The planner reached an earlier call limit.") from exc
+                raise
             except EmptyOutgoingContentError:
                 raise
             except (ValueError, CLIInputRefusedError) as exc:
@@ -6412,6 +6458,10 @@ async def _run_flow_inner(
                 "with --verbose to inspect the raw response."
             )
 
+        if wait:
+            wait.enter("setup")
+            if len(assignments) > 200 or (max_ops > 0 and len(assignments) > max_ops):
+                raise FlowPlanError("The plan exceeds the assignment limit.")
         # Defensive cap: a runaway orchestrator emitting hundreds of assignments
         # would spawn hundreds of branches/iModels. Truncate (don't crash).
         if len(assignments) > 200:
@@ -6588,6 +6638,8 @@ async def _run_flow_inner(
         else None,
     )
 
+    if wait:
+        wait.check()
     if resume_checkpoint is not None:
         if recorded_ids and spawned:
             # Remap before dropping descendants of retried parents. The next writer
@@ -6685,6 +6737,8 @@ async def _run_flow_inner(
         and (with_synthesis or exec_result.n_spawned)
         and exec_result.agent_results
     ):
+        if wait:
+            wait.enter("synthesis")
         synthesis_result = await _synthesize(
             env,
             prompt,
@@ -6696,6 +6750,8 @@ async def _run_flow_inner(
             admission_deadline=admission_deadline,
         )
 
+    if wait:
+        wait.enter("publication")
     output = _finalize_flow(
         env,
         prompt,
@@ -6731,6 +6787,10 @@ async def _resume_flow(
     _run_dir, checkpoint = await resolve_checkpoint_target(target)
     await _refuse_an_unrecorded_resume_chain(checkpoint, _run_dir)
     config = dict(checkpoint.get("config") or {})
+    try:
+        _validate_grace(config.get("timeout"), config.get("deadline_grace"))
+    except ValueError as exc:
+        raise FlowResumeError(str(exc)) from None
     # A written graph's run: its plan is replayed from the checkpoint, and the copy of the
     # graph in the run's directory must still hold the bytes the checkpoint recorded.
     graph_source: GraphSource | None = None
@@ -6852,6 +6912,8 @@ async def _resume_flow(
     )
     try:
         with lease:
+            if checkpoint.get("flow_deadline") is not None:
+                _warn("An interrupted call may have acted. Resuming may repeat external effects.")
             return await _run_flow(
                 prompt=checkpoint.get("prompt", ""),
                 resume_checkpoint=checkpoint,

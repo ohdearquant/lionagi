@@ -556,12 +556,38 @@ li o flow [model] prompt [flags]
 | `--pack PATH` | none | Per-role routing pack used when `--workers` is absent |
 | `--max-ops N` | `0` | Limit on planned and spawned operations in the run's graph. Children replaced by a retried parent stop counting on the next resume. `0` sets no shared cap and limits reactive spawns to 20. `--max-agents` is deprecated. |
 | `--reactive MODE` | `all` | Roles allowed to emit `SpawnRequest`: `all`, `off`, or a comma-separated role list |
-| `--resume ID` | none | Restart a checkpointed flow without re-planning; does not read other planning flags |
+| `--deadline-grace SECONDS` | none | With a positive `--timeout`, give work already started up to this many additional seconds to finish and save. Accepts finite, nonnegative numbers, including zero. |
+| `--resume ID` | none | Restart a checkpointed flow without re-planning. Reuses the saved timeout and grace. |
 | `--allow-degraded-context` | false | Permit resumed inherited-context operations to run with empty predecessor history |
 | `--retry-failed` | false | Re-run the ops a resumed checkpoint recorded as failed, instead of refusing; their reactive children from the superseded attempt are dropped |
 | `--notify CMD` | none | Run a terminal callback template with status/invocation payload values |
 
 `-f` and `-p` are mutually exclusive. `--team-mode` and `--team-attach` are mutually exclusive. Source: `cli/orchestrate/__init__.py`. `--background` re-invokes `python -m lionhub.serve.cli` without itself. Common flags apply.
+
+#### A cutoff for active work
+
+```bash
+li o flow --timeout 600 --deadline-grace 30 "Summarize the reports"
+li play review --timeout 600 --deadline-grace 0
+```
+
+The first command stops starting assignments after 600 seconds and stops waiting
+for results after 630 seconds. The clock starts once live setup finishes.
+The same cutoff applies to the planner, retries, every worker, written graphs
+and final synthesis. Output can reset an idle timer. It cannot extend the cutoff.
+The second command gives active work no extra time. A result first observed
+at the cutoff is late. Omitting the flag keeps the existing timeout behavior.
+
+At the cutoff the run requests cancellation and records what it observed under
+`flow_deadline` in `run.json`. An unresolved call has an unknown outcome.
+A timeout exits 124. A known operation or storage failure exits 1.
+A blocked event loop can delay the decision. Cleanup and final recording can
+delay process exit. Provider limits can end a call earlier.
+
+Check the run and any external effects before explicitly resuming. A verified
+checkpoint can replay an unfinished call and repeat its effects. There is no
+automatic retry of an unknown result. A missing plan or an unconfirmed final
+write gives no assurance of a usable checkpoint.
 
 ### Team lifecycle summary
 

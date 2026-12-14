@@ -10,6 +10,7 @@ from pydantic import Field, PrivateAttr, ValidationInfo, model_validator
 from typing_extensions import Self
 
 from lionagi._errors import ProviderStreamError
+from lionagi.service._admission_notice import _flow_attempt
 
 from .. import _http_attempts
 from .._api_telemetry import (
@@ -340,6 +341,7 @@ class APICalling(HookedEvent):
             activate_call(self._prompt_cache_call),
             observe_cache_source() as source,
             _http_attempts._History(self).offer(self),
+            _flow_attempt("provider"),
         ):
             self._note_direct_attempt()
             endpoint_call = self.endpoint.call

@@ -32,7 +32,7 @@ from lionagi.protocols.messages import (
     AssistantResponseContent,
     Instruction,
 )
-from lionagi.service._admission_notice import _on_subagent_admission
+from lionagi.service._admission_notice import _flow_attempt, _flow_observer, _on_subagent_admission
 from lionagi.service.accounts._usage_shape import CACHE_WRITE_LIFETIMES, cache_write_split
 from lionagi.service.connections import AgenticEndpoint
 from lionagi.service.connections.agentic_endpoint import (
@@ -142,7 +142,7 @@ async def _append_chunk(buffer_path, chunk) -> None:
         raise
 
 
-async def _stream_with_deadline(model, api_call, deadline: float | None):
+async def _stream_with_deadline(model, api_call, deadline: float | None, *, watch=None):
     """Iterate model.stream(api_call) with per-__anext__ anyio cancel scope; transparent passthrough when deadline is None.
 
     Explicitly closes the underlying stream on any exit instead of leaving it
@@ -152,20 +152,27 @@ async def _stream_with_deadline(model, api_call, deadline: float | None):
     """
     agen = model.stream(api_call=api_call)
     try:
-        stream_iter = agen.__aiter__()
-        while True:
-            try:
-                if deadline is not None:
-                    remaining = deadline - current_time()
-                    if remaining <= 0:
-                        raise TimeoutError("run() stream timeout exceeded")
-                    with fail_after(remaining):
+        with watch or _flow_attempt("stream") as observed:
+            stream_iter = agen.__aiter__()
+            while True:
+                try:
+                    if deadline is not None:
+                        remaining = deadline - current_time()
+                        if remaining <= 0:
+                            if observed:
+                                observed.row["limit"] = "run_timeout"
+                            raise TimeoutError("run() stream timeout exceeded")
+                        with fail_after(remaining) as scope:
+                            if observed:
+                                observed.total = scope
+                            chunk = await stream_iter.__anext__()
+                    else:
                         chunk = await stream_iter.__anext__()
-                else:
-                    chunk = await stream_iter.__anext__()
-            except StopAsyncIteration:
-                break
-            yield chunk
+                except StopAsyncIteration:
+                    break
+                if observed:
+                    observed.run.check()
+                yield chunk
     finally:
         _unwinding = sys.exc_info()[1] is not None
         try:
@@ -256,7 +263,11 @@ async def _stream_with_liveness(
         else:
             api_call_holder.append(api_call)
 
-        agen = _stream_with_deadline(model, api_call, stream_deadline)
+        start = _flow_observer.get()
+        watch = start("stream") if start is not None else None
+        agen = _stream_with_deadline(
+            model, api_call, stream_deadline, **({"watch": watch} if watch else {})
+        )
         stream_iter = agen.__aiter__()
 
         is_liveness_boundary = False
@@ -276,7 +287,7 @@ async def _stream_with_liveness(
 
                 is_liveness_boundary, wait_for = first_output_bound(current_time())
 
-                def _time_from_admission(admitted: bool) -> None:
+                def _time_from_admission(admitted: bool, watch=watch) -> None:
                     # Called by the CLI spawn (lionhub.providers._subagent_admission, through
                     # the context set below) when a worker starts waiting for a machine-wide
                     # slot and when it is admitted. Only the caller's own deadline runs during
@@ -287,12 +298,25 @@ async def _stream_with_liveness(
                     if not admitted:
                         is_liveness_boundary = False
                         scope.deadline = math.inf if stream_deadline is None else stream_deadline
+                        if watch:
+                            watch.watch = (scope, "run_timeout")
                         return
                     now = current_time()
                     is_liveness_boundary, bound = first_output_bound(now)
                     scope.deadline = now + bound
+                    if watch:
+                        watch.watch = (
+                            scope,
+                            "first_output" if is_liveness_boundary else "run_timeout",
+                        )
 
                 with fail_after(wait_for) as scope:
+                    if watch:
+                        watch.watch = (
+                            scope,
+                            "first_output" if is_liveness_boundary else "run_timeout",
+                        )
+                        watch.retryable = attempt < attempts - 1
                     with _on_subagent_admission(_time_from_admission):
                         first_chunk = await stream_iter.__anext__()
         except StopAsyncIteration:
@@ -306,6 +330,8 @@ async def _stream_with_liveness(
                     "run: liveness watchdog agen.aclose() raised during cleanup: %r",
                     close_exc,
                 )
+            if watch and watch.row["limit"] != "first_output":
+                raise
             if liveness_timeout is None or not is_liveness_boundary:
                 raise
             stalled = _stalled_worker_context(api_call)
@@ -370,12 +396,17 @@ async def _stream_with_liveness(
                             else max(0.0, min(idle_timeout, remaining_to_deadline))
                         )
                         try:
-                            with fail_after(wait_for):
+                            with fail_after(wait_for) as scope:
+                                if watch:
+                                    watch.watch = (
+                                        scope,
+                                        "idle" if is_idle_boundary else "run_timeout",
+                                    )
                                 chunk = await stream_iter.__anext__()
                         except StopAsyncIteration:
                             break
                         except TimeoutError as exc:
-                            if not is_idle_boundary:
+                            if not is_idle_boundary or (watch and watch.row["limit"] != "idle"):
                                 raise
                             raise WorkerLivenessError(
                                 f"worker produced no stream output for "

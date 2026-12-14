@@ -48,6 +48,7 @@ from lionagi.ln._proc import (
     terminate_process_group,
 )
 from lionagi.ln.concurrency import CancelScope, move_on_after
+from lionagi.service._admission_notice import _flow_attempt
 
 if TYPE_CHECKING:
     from lionhub.tools._seatbelt import SeatbeltPolicy
@@ -733,12 +734,17 @@ async def run_command(
         try:
             if on_started is not None:
                 await on_started({"pgid": proc.pid, "pid": proc.pid, "start_time": leader_created})
-            with move_on_after(deadline_seconds) as scope:
-                await _await_child_exit(proc)
-            left = time.monotonic()
+            with _flow_attempt("command") as observed:
+                with move_on_after(deadline_seconds) as scope:
+                    if observed:
+                        observed.watch = (scope, "run_timeout")
+                    await _await_child_exit(proc)
+                left = time.monotonic()
             if scope.cancelled_caught:
                 timed_out = True
-                await _end_leader_and_group(proc, leader_created, marker)
+                # If this clock won, the flow's cutoff must not restart H3.
+                with CancelScope(shield=observed is not None):
+                    await _end_leader_and_group(proc, leader_created, marker)
         except BaseException:
             await _to_the_end(_end_leader_and_group(proc, leader_created, marker))
             await _to_the_end(_end_rest_of_group(proc, marker))

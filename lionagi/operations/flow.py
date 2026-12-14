@@ -199,6 +199,7 @@ class _FlowAdmission(dict):
     deadline: float | None
     replacements: dict[UUID, UUID]
     settled_inputs_for: UUID | None = None
+    invoke: Callable[[Operation], Awaitable[None]] | None = None
     deferred: set[UUID] = field(default_factory=set, init=False)
 
 
@@ -899,7 +900,12 @@ class DependencyAwareExecutor:
 
                 # A steer can arrive during the hook or in the started callback itself.
                 self._render_pending_operator_steers(operation)
-                await operation.invoke()
+                if self._admission is not None and self._admission.invoke is not None:
+                    if self._defer_if_expired(operation):
+                        return
+                    await self._admission.invoke(operation)
+                else:
+                    await operation.invoke()
 
                 elapsed = _time.monotonic() - self._op_start_times.get(
                     operation.id, _time.monotonic()
