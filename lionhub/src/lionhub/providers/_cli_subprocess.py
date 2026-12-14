@@ -42,6 +42,7 @@ from lionagi.libs.path_safety import (
     has_traversal,
 )
 from lionagi.libs.schema.as_readable import as_readable
+from lionagi.ln._env import _CREDENTIAL_NAME_RE, _SECRET_ENV_KEY_RE, _sensitive_env_name
 from lionagi.ln._proc import (
     _PROCESS_GROUP_MARKER,
     GroupLaunch,
@@ -77,6 +78,7 @@ from lionhub.providers._subagent_admission import (
     refuse_nested_agent,
 )
 from lionhub.state.cli_worker_context import _CliWorkerAdmission, _get_cli_worker_recorder
+from lionhub.tools.command_env import withhold_studio_credentials
 
 log = logging.getLogger("lionagi.providers._cli_subprocess")
 
@@ -84,37 +86,9 @@ log = logging.getLogger("lionagi.providers._cli_subprocess")
 # (inherits the parent process stdin, matching the old Gemini/Pi behaviour).
 _INHERIT_STDIN = object()
 
-#: The Studio daemon's bearer, and the prefix of every remote Studio's token variable. With
-#: either, a child could ask a daemon to launch further runs, here or on another machine, so
-#: no CLI child is handed them, whatever environment its caller passed.
-_STUDIO_TOKEN_ENV = "LIONAGI_STUDIO_AUTH_TOKEN"  # noqa: S105 — a variable name, not a value
-_REMOTE_STUDIO_ENV_PREFIX = "LIONAGI_REMOTE_"
+# No CLI child is handed the Studio credentials, whatever environment its caller passed.
+_withhold_studio_credentials = withhold_studio_credentials
 
-
-def _withhold_studio_credentials(env: dict[str, str]) -> dict[str, str]:
-    """Remove the Studio credential variables from *env* in place and return what was removed.
-
-    Names compare without regard to case, as the command-environment scrub compares them.
-    """
-    withheld = {
-        name: value
-        for name, value in env.items()
-        if name.upper() == _STUDIO_TOKEN_ENV or name.upper().startswith(_REMOTE_STUDIO_ENV_PREFIX)
-    }
-    for name in withheld:
-        del env[name]
-    return withheld
-
-
-#: A variable whose name has one of these ending a ``_``-separated part, or that ends in
-#: ``_KEY``, holds a credential as far as a CLI child is concerned. The part must end there, so
-#: ``TOKENIZERS_PARALLELISM``, ``XAUTHORITY`` and ``GIT_AUTHOR_NAME`` are not one, while
-#: ``GH_TOKEN``, ``NPMTOKEN`` and ``SSH_AUTH_SOCK`` (the agent that signs in elsewhere) are.
-#: ``PAT`` must be a whole part, so ``GITHUB_PAT`` is one and ``COMPAT_MODE`` and ``PATH`` are not.
-_CREDENTIAL_NAME_RE = re.compile(
-    r"(?i)(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|APIKEY|API_KEY|ACCESS_KEY"
-    r"|PRIVATE_KEY|DATABASE_URL|AUTH)(?:_|$)|(?:^|_)PAT(?:_|$)|_KEY$"
-)
 
 #: The names each CLI provider reads its own login or key from. A child keeps these and no
 #: other credential-named variable. Bedrock and Vertex names count only when the run selects
@@ -161,7 +135,10 @@ def _withhold_credentials(
     withheld = {
         name: value
         for name, value in env.items()
-        if name.upper() not in keep and (name.upper() in secret or _CREDENTIAL_NAME_RE.search(name))
+        if name.upper() not in keep
+        and (
+            name.upper() in secret or _sensitive_env_name(name) or _CREDENTIAL_NAME_RE.search(name)
+        )
     }
     for name in withheld:
         del env[name]
@@ -1388,12 +1365,6 @@ _ABANDONED_STDERR_DRAIN_TIMEOUT = 0.5
 # A credential reaches a child either from the environment we build for it or
 # from its own config, so the log path strips both what we injected and what
 # merely looks like a secret.
-# "sig" is bounded because it is short enough to sit inside ordinary words
-# (assignee, design, signal); the rest are long enough to stand alone.
-_SECRET_ENV_KEY_RE = re.compile(
-    r"(?i)key|token|secret|password|passwd|credential|auth|signature|bearer"
-    r"|(?<![a-z])sig(?![a-z])"
-)
 _SECRET_SHAPE_RE = re.compile(
     r"(?i)\b(?:"
     r"Bearer\s+\S+"
@@ -1429,6 +1400,10 @@ _FLAG_VALUE_RE = re.compile(r"(--[\w.\-]+)(\s+)([^\s\-][^\s]*)")
 _MIN_REDACTABLE_VALUE_LEN = 8
 
 
+def _redact_name(name: str) -> bool:
+    return _sensitive_env_name(name) or bool(_SECRET_ENV_KEY_RE.search(name))
+
+
 def _secret_candidates(
     env: Mapping[str, str] | None, declared: Iterable[str] = ()
 ) -> dict[str, str]:
@@ -1448,10 +1423,7 @@ def _secret_candidates(
         and isinstance(value, str)
         # Empty would splice "[redacted]" between every character of the log.
         and value
-        and (
-            key in named
-            or (len(value) >= _MIN_REDACTABLE_VALUE_LEN and _SECRET_ENV_KEY_RE.search(key))
-        )
+        and (key in named or (len(value) >= _MIN_REDACTABLE_VALUE_LEN and _redact_name(key)))
     }
 
 
@@ -1528,7 +1500,7 @@ def _bounded_env_values(
         and value
         and key not in already_secret
         and len(value) < _MIN_REDACTABLE_VALUE_LEN
-        and _SECRET_ENV_KEY_RE.search(key)
+        and _redact_name(key)
     }
 
 
@@ -1556,7 +1528,7 @@ def _name_reads_as_credential(name: str) -> bool:
     """Whether a parameter, variable or flag name announces that it holds a secret."""
     # Decoded before the test: `p%61ssword` is the same parameter to the server
     # that reads it, and would otherwise carry its value past every rule.
-    return bool(_SECRET_ENV_KEY_RE.search(unquote(name)))
+    return _redact_name(unquote(name))
 
 
 def _redact_query_value(match: re.Match[str]) -> str:

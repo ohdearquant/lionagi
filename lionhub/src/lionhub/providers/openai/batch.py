@@ -48,7 +48,7 @@ __all__ = (
 )
 
 
-@OpenAIConfigs.BATCH.register
+@OpenAIConfigs.BATCH._declare
 class OpenaiBatchEndpoint(Endpoint):
     """OpenAI batch creation endpoint."""
 

@@ -1174,6 +1174,22 @@ def _new_assistant_replies(branch: Branch, before: set) -> list[AssistantRespons
     ]
 
 
+def _has_job_answer(reply: AssistantResponse) -> bool:
+    """Require producer evidence to distinguish a blank answer from a placeholder."""
+    text = reply.response
+    if not isinstance(text, str):
+        return False
+    if text and not text.isspace():
+        return True
+    evidence = reply.metadata.get("reply_evidence")
+    return (
+        isinstance(evidence, dict)
+        and evidence.keys() == {"text_present", "tool_call"}
+        and evidence.get("text_present") is True
+        and evidence.get("tool_call") is False
+    )
+
+
 def _newest_rate_limit(branch: Branch, started_at: float) -> dict[str, Any] | None:
     """The newest usage-window report a provider gave during this run, or None.
 
@@ -1872,13 +1888,11 @@ def _check_account_fallback(agent_name: str, profile: Any, provider: str) -> tup
         account_provider,
         resolve_account,
     )
-    from lionhub.orchestration.spawn import _resolve_profile_path
+    from lionhub.orchestration.spawn import _resolve_profile_path, _user_agents_dir
 
     # account_fallback needs account, and account is honoured only in a profile under
     # ~/.lionagi/agents, so that is where this profile was read.
-    path = _resolve_profile_path(
-        Path.home() / ".lionagi" / "agents", agent_name, unreadable_symlinks=[]
-    )
+    path = _resolve_profile_path(_user_agents_dir(), agent_name, unreadable_symlinks=[])
     where = f"agent profile {agent_name!r} at {path}"
     if account_provider(provider) not in ("claude_code", "codex"):
         raise SubscriptionAccountError(
@@ -2000,7 +2014,7 @@ async def _first_turn_on_fallback_accounts(
                 nxt = None
                 if held is None:
                     try:
-                        nxt = resolve_leg_account(provider, account=remaining[0])
+                        nxt = await run_sync(resolve_leg_account, provider, account=remaining[0])
                     except SubscriptionAccountError as move_exc:
                         held = f"that account cannot be used: {move_exc}"
                 if held is None:
@@ -2471,8 +2485,12 @@ async def _refuse_unavailable_model(
     yolo: bool,
     bypass: bool,
     request_settings: Mapping[str, Any] | None = None,
+    model_named: bool = True,
 ) -> dict[str, str] | None:
     """Refuse a new run whose account's model list, read now, does not name its model.
+
+    ``model_named`` is false when the model spec named only the provider, so *model* is the
+    provider's default; the refusal then says so and how to name a model.
 
     Asked of the provider's CLI before the run is allocated (``check_model_availability``),
     so a refused run starts no child. A list that cannot be trusted lets the run go ahead and
@@ -2517,6 +2535,13 @@ async def _refuse_unavailable_model(
     else:
         account = "this machine's own sign-in"
     if answer.availability == "unavailable":
+        if not model_named:
+            raise ConfigurationError(
+                f"model {answer.model!r} is not available on {account}: {answer.reason}. "
+                f"It is the {provider!r} default, used because the model spec names no model: "
+                f"name one the account lists as '{provider}/<model>' (the model argument, or "
+                "a profile's model field), or run on an account that lists it."
+            )
         raise ConfigurationError(
             f"model {answer.model!r} is not available on {account}: {answer.reason}. "
             "Choose a model the account lists, or run on an account that lists it."
@@ -2552,6 +2577,9 @@ class _LaunchModelRequest:
     profile: Any
     agent_name: str | None
     requested_account: Mapping[str, str] | None
+    #: False when the model spec named only the provider (``codex``), so the model is that
+    #: provider's default.
+    model_named: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2651,6 +2679,7 @@ async def _build_launch_model(request: _LaunchModelRequest, leg_account: Any) ->
             yolo=yolo,
             bypass=bypass,
             request_settings=chat_model.endpoint.config.kwargs,
+            model_named=request.model_named,
         )
     # A codex request carries the key and refuses at its own launch; the rest is
     # decided here, once the model's kind is known (ADR-0048 Amendment 2).
@@ -2910,6 +2939,7 @@ async def _run_agent(
     _worker_spawn_continuation: object | None = None,
     _job_result_run: RunDir | None = None,
     _run_deadline: _RunDeadline | None = None,
+    _foreground=None,
 ) -> tuple[str, str, str, str, str | None]:
     """Execute one agent turn; returns (result, provider, branch_id, terminal_status, session_id).
 
@@ -3386,7 +3416,7 @@ async def _run_agent(
 
                 # Read now, before any run is allocated: a credential that cannot be read
                 # refuses the launch, with no fallback to this machine's own login.
-                leg_account = resolve_leg_account(provider, **requested_account)
+                leg_account = await run_sync(resolve_leg_account, provider, **requested_account)
                 if account is None and getattr(profile, "account_fallback", ()):
                     fallback_accounts = _check_account_fallback(agent_name, profile, provider)
             requested_effort = effort
@@ -3410,6 +3440,8 @@ async def _run_agent(
                 profile=profile,
                 agent_name=agent_name,
                 requested_account=requested_account,
+                # A bare spec (`codex`) resolves to the provider's default model.
+                model_named=model_str is None or model_str not in BACKENDS,
             )
             from lionhub.agent.factory import _collect_codex_profiles
 
@@ -3520,6 +3552,7 @@ async def _run_agent(
                     branch = await create_agent(
                         spec,
                         chat_model=chat_model,
+                        effort_in_model=True,
                         log_config=DataLoggerConfig(auto_save_on_exit=False),
                         load_settings=False,
                         resolved_mcp_servers=handed_mcp_servers,
@@ -3536,6 +3569,7 @@ async def _run_agent(
                 launch_shape = functools.partial(
                     _prepare_supplied_agent_model,
                     spec=spec,
+                    effort_in_model=True,
                     sandbox_profile=agent_name or None,
                     resolved_mcp_servers=handed_mcp_servers,
                     resolved_mcp_explicit=mcp_resolution.explicit,
@@ -3675,7 +3709,9 @@ async def _run_agent(
             if recorded_request is not None:
                 from lionhub.agent.subscription_accounts import resolve_leg_account
 
-                leg_account = resolve_leg_account(resumed_provider, **recorded_request)
+                leg_account = await run_sync(
+                    resolve_leg_account, resumed_provider, **recorded_request
+                )
                 if (
                     recorded_home is not None
                     and leg_account.record.get("codex_home") != recorded_home
@@ -3699,11 +3735,16 @@ async def _run_agent(
             if account_switched_from is not None:
                 from lionhub.orchestration.console import warn
 
-                warn(
-                    "account changed on resume: "
-                    f"{account_switched_from.get('account') or 'no named account'} -> "
-                    f"{recorded_request['account']}"
-                )
+                if "codex_home" in account_switched_from:
+                    warn(
+                        f"resuming on the same Codex home, now named {recorded_request['account']}"
+                    )
+                else:
+                    warn(
+                        "account changed on resume: "
+                        f"{account_switched_from.get('account') or 'no named account'} -> "
+                        f"{recorded_request['account']}"
+                    )
             on_tool_loop = (
                 not getattr(branch.chat_model, "is_cli", False)
                 and _API_LAUNCH_KEY in branch.metadata
@@ -4020,6 +4061,8 @@ async def _run_agent(
         inherited_run_id = current_run_id()
         job_run_id = os.environ.get(_MCP_JOB_RUN_ID_ENV_VAR)
         run = allocate_run()
+        if _foreground is not None:
+            _foreground.allocated(run.run_id)
         if isinstance(run, RunDir):
             run = run.with_execution_provenance(
                 cwd=cwd or os.getcwd(),
@@ -4124,7 +4167,7 @@ async def _run_agent(
             # Names and paths only; the token never reaches a record.
             run_manifest.update(leg_account.record)
         if account_switches:
-            # The account the branch started on (null: this machine's own login), then each
+            # The account the branch started on (null: no named account), then each
             # account it was resumed on since, this run's last.
             started_on = branch.metadata.get(_SUBSCRIPTION_ACCOUNT_KEY)
             run_manifest["account_history"] = [
@@ -4921,15 +4964,23 @@ async def _run_agent(
                                 f"could not record the scratch directory's end: {_manifest_exc!r}"
                             )
                 job_result_run = None if will_auto_resume else _job_result_run
+                last_reply = None
                 if notify or job_result_run is not None:
                     replies = _new_assistant_replies(branch, before_leg)
                     if replies:
-                        final_response = replies[-1].response
+                        last_reply = replies[-1]
+                        final_response = last_reply.response
                 # Teardown can send the terminal notice while this process is live.
                 # Publish the answer before that notice can mark the job finished.
-                if job_result_run is not None and final_response and final_response.strip():
+                if (
+                    job_result_run is not None
+                    and last_reply is not None
+                    and _has_job_answer(last_reply)
+                ):
                     try:
-                        await run_sync(job_result_run._write_mcp_final_response, final_response)
+                        await run_sync(
+                            job_result_run._write_mcp_final_response, last_reply.response
+                        )
                     except (OSError, UnicodeEncodeError):
                         log_error("Could not write the final reply for the MCP job.")
                 # Engine session id, used by teardown to tell a genuine failure
@@ -5017,6 +5068,14 @@ async def _run_agent(
                         returned=effective_status,
                     )
                 )
+                if _foreground is not None:
+                    decision = (live or {}).get("terminal_reason")
+                    _foreground.settled(
+                        run.run_id,
+                        decision[0] if decision and not will_auto_resume else None,
+                        (live or {}).get("teardown_store_error") is not None,
+                        _lost_write,
+                    )
                 if effective_status != _terminal_status:
                     _terminal_status = effective_status
                 from lionhub.state.db import SESSION_TERMINAL_STATUSES
@@ -5157,6 +5216,11 @@ async def _run_agent(
         if _terminal_status == "timed_out" and resume_on_timeout and not _auto_resumed:
             from lionhub.orchestration.console import warn
 
+            continuation_options = {}
+            if _foreground is not None:
+                _foreground.continuing()
+                continuation_options["_foreground"] = _foreground
+
             # Deliberately keyed on this branch rather than on the `will_auto_resume`
             # the teardown computed: that one is read before the effective status is
             # applied, so the two can disagree, and a notice suppressed on a
@@ -5239,6 +5303,7 @@ async def _run_agent(
                         else None
                     ),
                     _lost_write_out=_resumed_lost,
+                    **continuation_options,
                     _job_result_run=_job_result_run,
                     _run_deadline=run_deadline,
                 )
@@ -5568,17 +5633,11 @@ def _resolve_model_and_prompt(args: argparse.Namespace) -> tuple[str | None, str
     return None
 
 
-@auto_register(area="agent", cli=CliDeclaration(seed="agent", parser_factory=add_agent_subparser))
-def run_agent(args: argparse.Namespace) -> int:
-    """Dispatch agent command."""
-    if getattr(args, "list_profiles", False):
-        from lionhub.orchestration.spawn import build_agent_profile_catalog
-
-        print(json.dumps(build_agent_profile_catalog(), indent=2, sort_keys=True))
-        return 0
+def _prepare_agent(args: argparse.Namespace, *, report=None):
+    """Validate both foreground command forms before constructing a single launch."""
     resolved = _resolve_model_and_prompt(args)
     if resolved is None:
-        return 1
+        return None
     model, prompt_text = resolved
     # --form: load, build, and validate BEFORE any LLM call.
     form_prompt_prefix: str = ""
@@ -5587,21 +5646,21 @@ def run_agent(args: argparse.Namespace) -> int:
             spec = _load_form_spec(args.form)
         except FileNotFoundError as exc:
             log_error(str(exc))
-            return 1
+            return None
         except ValueError as exc:
             log_error(str(exc))
-            return 1
+            return None
 
         try:
             work_form = _build_work_form(spec, args.form)
         except ValueError as exc:
             log_error(str(exc))
-            return 1
+            return None
 
         if work_form.status == "error":
             errs = "; ".join(work_form.validation_errors)
             log_error(f"form validation failed ({args.form}): {errs}")
-            return 1
+            return None
 
         # Validated — build a context block to prepend to the prompt.
         if work_form.values:
@@ -5610,7 +5669,7 @@ def run_agent(args: argparse.Namespace) -> int:
     prompt = form_prompt_prefix + prompt_text
     if len(prompt) > MAX_SPEC_PROMPT_CHARS:
         log_error(f"agent prompt exceeds maximum length of {MAX_SPEC_PROMPT_CHARS} characters")
-        return 1
+        return None
 
     # --image: load and validate BEFORE any LLM call, same contract as --form.
     image_uris: list[str] | None = None
@@ -5619,63 +5678,77 @@ def run_agent(args: argparse.Namespace) -> int:
             image_uris = _load_image_data_uris(args.image)
         except (FileNotFoundError, ValueError) as exc:
             log_error(str(exc))
-            return 1
+            return None
 
     has_model = model is not None or args.agent is not None
     if not has_model and not (args.resume or args.continue_last):
         log_error(
             "model or --agent is required unless --resume / -r or --continue-last / -c is set"
         )
-        return 1
+        return None
 
+    return functools.partial(
+        _run_agent,
+        model,
+        prompt,
+        yolo=args.yolo,
+        verbose=args.verbose,
+        theme=args.theme,
+        resume=args.resume,
+        continue_last=args.continue_last,
+        effort=args.effort,
+        agent_name=args.agent,
+        cwd=args.cwd,
+        timeout=args.timeout,
+        fast=args.fast,
+        invocation_id=getattr(args, "invocation", None),
+        project=getattr(args, "project", None),
+        bypass=getattr(args, "bypass", False),
+        preset=getattr(args, "preset", None),
+        resume_on_timeout=getattr(args, "resume_on_timeout", False),
+        idle_timeout=getattr(args, "idle_timeout", None),
+        workload=getattr(args, "workload", None),
+        context_from=getattr(args, "context_from", None),
+        context_budget=getattr(args, "context_budget", None),
+        notify=getattr(args, "notify", None),
+        notify_sender=getattr(args, "notify_sender", None),
+        correlation_id=getattr(args, "correlation_id", None),
+        images=image_uris,
+        mcp_config=getattr(args, "mcp_config", None),
+        no_mcp_config=getattr(args, "no_mcp_config", False),
+        account=getattr(args, "account", None),
+        completion_marker={
+            "file": getattr(args, "completion_file", None),
+            "text": getattr(args, "completion_marker", None),
+            "max_continuations": getattr(args, "max_continuations", None),
+        },
+        **(
+            {"mcp_submit_snapshot": args.mcp_submit_snapshot}
+            if getattr(args, "mcp_submit_snapshot", None) is not None
+            else {}
+        ),
+        **(
+            {"hooks_from_snapshot": args.hooks_from_snapshot}
+            if getattr(args, "hooks_from_snapshot", None) is not None
+            else {}
+        ),
+        **({"_foreground": report} if report is not None else {}),
+    )
+
+
+@auto_register(area="agent", cli=CliDeclaration(seed="agent", parser_factory=add_agent_subparser))
+def run_agent(args: argparse.Namespace) -> int:
+    """Dispatch agent command."""
+    if getattr(args, "list_profiles", False):
+        from lionhub.orchestration.spawn import build_agent_profile_catalog
+
+        print(json.dumps(build_agent_profile_catalog(), indent=2, sort_keys=True))
+        return 0
+    launch = _prepare_agent(args)
+    if launch is None:
+        return 1
     try:
-        result, provider, branch_id, terminal_status, session_id = run_async(
-            _run_agent(
-                model,
-                prompt,
-                yolo=args.yolo,
-                verbose=args.verbose,
-                theme=args.theme,
-                resume=args.resume,
-                continue_last=args.continue_last,
-                effort=args.effort,
-                agent_name=args.agent,
-                cwd=args.cwd,
-                timeout=args.timeout,
-                fast=args.fast,
-                invocation_id=getattr(args, "invocation", None),
-                project=getattr(args, "project", None),
-                bypass=getattr(args, "bypass", False),
-                preset=getattr(args, "preset", None),
-                resume_on_timeout=getattr(args, "resume_on_timeout", False),
-                idle_timeout=getattr(args, "idle_timeout", None),
-                workload=getattr(args, "workload", None),
-                context_from=getattr(args, "context_from", None),
-                context_budget=getattr(args, "context_budget", None),
-                notify=getattr(args, "notify", None),
-                notify_sender=getattr(args, "notify_sender", None),
-                correlation_id=getattr(args, "correlation_id", None),
-                images=image_uris,
-                mcp_config=getattr(args, "mcp_config", None),
-                no_mcp_config=getattr(args, "no_mcp_config", False),
-                account=getattr(args, "account", None),
-                completion_marker={
-                    "file": getattr(args, "completion_file", None),
-                    "text": getattr(args, "completion_marker", None),
-                    "max_continuations": getattr(args, "max_continuations", None),
-                },
-                **(
-                    {"mcp_submit_snapshot": args.mcp_submit_snapshot}
-                    if getattr(args, "mcp_submit_snapshot", None) is not None
-                    else {}
-                ),
-                **(
-                    {"hooks_from_snapshot": args.hooks_from_snapshot}
-                    if getattr(args, "hooks_from_snapshot", None) is not None
-                    else {}
-                ),
-            )
-        )
+        result, provider, branch_id, terminal_status, session_id = run_async(launch())
     except McpConfigError as exc:
         # An explicitly named --mcp-config that cannot be used: refuse at spawn,
         # rather than starting a leg whose tool surface is not what was asked for.

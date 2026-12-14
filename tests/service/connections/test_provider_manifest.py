@@ -2,9 +2,9 @@
 
 """The built-in provider manifest loads no implementation and matches the endpoint registry.
 
-Both checks run in a fresh interpreter: the first measures what importing and calling the
-manifest loads, the second compares the manifest with the entries the registry discovers on its
-first use. No endpoint module is removed from or run again in the test process.
+Fresh interpreters check what the manifest imports, what implementation imports publish,
+and how the default listing compares with the declarations. No endpoint module is removed
+from or run again in the test process.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ sys.path.insert(0, sys.argv[1])
 config_modules = json.loads(sys.argv[2])
 implementation_modules = json.loads(sys.argv[3])
 
-from lionagi.service.connections.registry import EndpointRegistry
+from lionagi.service.connections.registry import EndpointMeta, EndpointRegistry
 
 
 def loaded(names):
@@ -97,7 +97,16 @@ called = {
 control_endpoint = declared[0]
 control_module = control_endpoint.diagnostic_id.partition(":")[0]
 control_class = control_endpoint.factory()
+control_meta = vars(control_class).get("_ENDPOINT_META")
 control = {
+    "class_loaded": control_class is getattr(
+        sys.modules[control_module], control_endpoint.diagnostic_id.partition(":")[2]
+    ),
+    "has_metadata": (
+        isinstance(control_meta, EndpointMeta)
+        and control_meta.provider == manifest.fragments[0].key
+        and control_meta.endpoint == control_endpoint.key
+    ),
     "module": control_module,
     "module_loaded": control_module in sys.modules,
     "class_module": control_class.__module__,
@@ -105,6 +114,64 @@ control = {
 }
 print(json.dumps({"imported": imported, "called": called, "control": control}))
 """
+
+# Import before selection, including both declarations in a single implementation module.
+# Check publication separately from the metadata needed to construct an endpoint directly.
+_IMPORT_CHILD = """
+import importlib
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from lionagi.service.connections.registry import EndpointMeta, EndpointRegistry
+from lionhub.providers.manifest import get_provider_manifest
+
+
+def snapshot():
+    return (
+        tuple(EndpointRegistry._entries),
+        dict(EndpointRegistry._alias_owners),
+        {key: sources.copy() for key, sources in EndpointRegistry._alias_sources.items()},
+        EndpointRegistry._loaded,
+    )
+
+
+before = snapshot()
+audio = importlib.import_module("lionhub.providers.openai.audio")
+first = audio.OpenaiAudioSpeechEndpoint
+plain = snapshot() == before
+importlib.reload(audio)
+reloaded = snapshot() == before and audio.OpenaiAudioSpeechEndpoint is not first
+
+expected = []
+for fragment in get_provider_manifest().fragments:
+    for declaration in fragment.endpoints:
+        module, _, name = declaration.diagnostic_id.partition(":")
+        cls = getattr(importlib.import_module(module), name)
+        meta = vars(cls).get("_ENDPOINT_META")
+        if not isinstance(meta, EndpointMeta) or declaration.factory() is not cls:
+            raise AssertionError(declaration.diagnostic_id)
+        expected.append({
+            "provider": fragment.key,
+            "endpoint": declaration.key,
+            "aliases": list(declaration.aliases),
+            "type": declaration.kind,
+            "class": name,
+            "options": meta.options.__name__ if meta.options else None,
+        })
+
+unchanged = snapshot() == before
+rows = EndpointRegistry.list_providers()
+print(json.dumps({
+    "plain": plain,
+    "reloaded": reloaded,
+    "unchanged": unchanged,
+    "count": len(expected),
+    "listed": rows[:-1] == expected and rows[-1]["provider"] == "scripted",
+    "stable": EndpointRegistry.list_providers() == rows,
+}))
+"""
+
 
 # Compares the manifest with what the registry discovers on first use in a fresh interpreter and
 # prints one JSON line: every difference found, and how much was compared.
@@ -331,7 +398,73 @@ def test_manifest_import_and_call_load_no_implementation():
     # Calling one factory must be visible to the same checks.
     assert result["control"]["module_loaded"] is True
     assert result["control"]["class_module"] == result["control"]["module"]
-    assert result["control"]["new_entries"] > 0
+    assert result["control"]["class_loaded"]
+    assert result["control"]["has_metadata"]
+    assert result["control"]["new_entries"] == 0
+
+
+def test_import_and_reload_preserve_metadata_without_publishing_before_a_default_listing():
+    result = _run_child(_IMPORT_CHILD, _LIONHUB_SRC)
+    assert result["count"] == 38
+    assert result["plain"]
+    assert result["reloaded"]
+    assert result["unchanged"]
+    assert result["listed"]
+    assert result["stable"]
+
+
+def test_listing_keeps_a_conflict_local_to_the_provider_after_the_catalog_recovers():
+    result = _run_child(
+        """
+import json
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+from lionagi._provider_errors import ProviderActivationError, ProviderContractVersionError
+from lionagi.service.connections import _provider_compat
+from lionagi.service.connections.registry import EndpointRegistry, ProviderAliasCollisionError
+
+unavailable = ProviderContractVersionError(source="test", expected=(1,), observed=0)
+with patch.object(_provider_compat, "default_provider_catalog", side_effect=unavailable):
+    @EndpointRegistry.register("custom", "test", provider_aliases=["open-router"])
+    class Custom:
+        pass
+
+rows = EndpointRegistry.list_providers()
+providers = [row["provider"] for row in rows]
+try:
+    EndpointRegistry.match("openrouter", "chat/completions")
+except ProviderActivationError as error:
+    collision = isinstance(error.__cause__, ProviderAliasCollisionError)
+else:
+    collision = False
+
+print(json.dumps({
+    "failed": EndpointRegistry.failed_providers(),
+    "collision": collision,
+    "owner": EndpointRegistry._alias_owners["open-router"],
+    "intact": (
+        providers.count("custom") == 1 and "openrouter" not in providers
+        and "openrouter" not in EndpointRegistry._alias_owners
+        and "openai" in providers and "ag2" in providers
+        and EndpointRegistry._loaded and EndpointRegistry.list_providers() == rows
+    ),
+}))
+""",
+        _LIONHUB_SRC,
+    )
+    assert result["failed"] == [
+        {
+            "provider": "openrouter",
+            "endpoint": "chat/completions",
+            "source": "lionhub.providers",
+            "reason": "activation_failed",
+        }
+    ]
+    assert result["collision"]
+    assert result["owner"] == "custom"
+    assert result["intact"]
 
 
 def test_manifest_matches_registry_registration():

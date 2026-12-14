@@ -367,81 +367,44 @@ CODEX_THREAD_DUPLICATES = (
     "ORDER BY provider_session_id, id"
 )
 
+# The two dialects install the same indexes in the same order.
+_SHARED_MIGRATION_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_sessions_status_updated ON sessions(status, updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_cc_session "
+    "ON sessions(cc_session_id) WHERE cc_session_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_schedules_owner_key "
+    "ON schedules(owner_key) WHERE owner_key IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_run_id ON sessions(run_id) WHERE run_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_cli_worker_spawns_session "
+    "ON cli_worker_spawns(session_id, confirmed_empty_at, generation_id)",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_terminal_missing_end ON sessions(id) "
+    "WHERE ended_at IS NULL AND status IN "
+    "('completed','completed_empty','failed','timed_out','aborted','cancelled')",
+    *_MESSAGE_POINTER_INDEXES,
+    "CREATE INDEX IF NOT EXISTS idx_branches_session_created ON branches(session_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_engine_runs_started_id "
+    "ON engine_runs(started_at DESC, id DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_engine_runs_invocation "
+    "ON engine_runs(invocation_id) WHERE invocation_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_engine_runs_signal_session "
+    "ON engine_runs(signal_session_id) WHERE signal_session_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_engine_runs_parent_session "
+    "ON engine_runs(parent_session_id) WHERE parent_session_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_invocations_reaper ON invocations(status, started_at, id)",
+    *_ATTENTION_HISTORY_SEQUENCE_INDEX,
+    *_ACTIVE_SNAPSHOT_CHILD_INDEX,
+    *_ENGINE_PRESET_INDEX,
+    "CREATE INDEX IF NOT EXISTS idx_status_transitions_unclassified "
+    "ON status_transitions(id) WHERE delivery_eligible IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
+    "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
+    *_PRUNE_REFERENCE_INDEXES,
+    *_DISPATCH_LIST_ORDER_INDEX,
+    *_CODEX_THREAD_INDEXES,
+)
 MIGRATION_INDEXES: dict[str, tuple[str, ...]] = {
-    "sqlite": (
-        "CREATE INDEX IF NOT EXISTS idx_sessions_status_updated "
-        "ON sessions(status, updated_at DESC)",
-        "CREATE INDEX IF NOT EXISTS idx_sessions_cc_session "
-        "ON sessions(cc_session_id) WHERE cc_session_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_schedules_owner_key "
-        "ON schedules(owner_key) WHERE owner_key IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_sessions_run_id "
-        "ON sessions(run_id) WHERE run_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_cli_worker_spawns_session "
-        "ON cli_worker_spawns(session_id, confirmed_empty_at, generation_id)",
-        "CREATE INDEX IF NOT EXISTS idx_sessions_terminal_missing_end ON sessions(id) "
-        "WHERE ended_at IS NULL AND status IN "
-        "('completed','completed_empty','failed','timed_out','aborted','cancelled')",
-        *_MESSAGE_POINTER_INDEXES,
-        "CREATE INDEX IF NOT EXISTS idx_branches_session_created "
-        "ON branches(session_id, created_at)",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_started_id "
-        "ON engine_runs(started_at DESC, id DESC)",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_invocation "
-        "ON engine_runs(invocation_id) WHERE invocation_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_signal_session "
-        "ON engine_runs(signal_session_id) WHERE signal_session_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_parent_session "
-        "ON engine_runs(parent_session_id) WHERE parent_session_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_invocations_reaper ON invocations(status, started_at, id)",
-        *_ATTENTION_HISTORY_SEQUENCE_INDEX,
-        *_ACTIVE_SNAPSHOT_CHILD_INDEX,
-        *_ENGINE_PRESET_INDEX,
-        "CREATE INDEX IF NOT EXISTS idx_status_transitions_unclassified "
-        "ON status_transitions(id) WHERE delivery_eligible IS NULL",
-        "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
-        "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
-        *_PRUNE_REFERENCE_INDEXES,
-        *_DISPATCH_LIST_ORDER_INDEX,
-        *_CODEX_THREAD_INDEXES,
-    ),
-    "postgresql": (
-        "CREATE INDEX IF NOT EXISTS idx_sessions_status_updated "
-        "ON sessions(status, updated_at DESC)",
-        "CREATE INDEX IF NOT EXISTS idx_sessions_cc_session "
-        "ON sessions(cc_session_id) WHERE cc_session_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_schedules_owner_key "
-        "ON schedules(owner_key) WHERE owner_key IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_sessions_run_id "
-        "ON sessions(run_id) WHERE run_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_cli_worker_spawns_session "
-        "ON cli_worker_spawns(session_id, confirmed_empty_at, generation_id)",
-        "CREATE INDEX IF NOT EXISTS idx_sessions_terminal_missing_end ON sessions(id) "
-        "WHERE ended_at IS NULL AND status IN "
-        "('completed','completed_empty','failed','timed_out','aborted','cancelled')",
-        *_MESSAGE_POINTER_INDEXES,
-        "CREATE INDEX IF NOT EXISTS idx_branches_session_created "
-        "ON branches(session_id, created_at)",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_started_id "
-        "ON engine_runs(started_at DESC, id DESC)",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_invocation "
-        "ON engine_runs(invocation_id) WHERE invocation_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_signal_session "
-        "ON engine_runs(signal_session_id) WHERE signal_session_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_engine_runs_parent_session "
-        "ON engine_runs(parent_session_id) WHERE parent_session_id IS NOT NULL",
-        "CREATE INDEX IF NOT EXISTS idx_invocations_reaper ON invocations(status, started_at, id)",
-        *_ATTENTION_HISTORY_SEQUENCE_INDEX,
-        *_ACTIVE_SNAPSHOT_CHILD_INDEX,
-        *_ENGINE_PRESET_INDEX,
-        "CREATE INDEX IF NOT EXISTS idx_status_transitions_unclassified "
-        "ON status_transitions(id) WHERE delivery_eligible IS NULL",
-        "CREATE INDEX IF NOT EXISTS idx_status_transitions_eligible_order "
-        "ON status_transitions(created_at, id) WHERE delivery_eligible IS TRUE",
-        *_PRUNE_REFERENCE_INDEXES,
-        *_DISPATCH_LIST_ORDER_INDEX,
-        *_CODEX_THREAD_INDEXES,
-    ),
+    "sqlite": _SHARED_MIGRATION_INDEXES,
+    "postgresql": _SHARED_MIGRATION_INDEXES,
 }
 
 

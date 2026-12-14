@@ -16,6 +16,7 @@ import anyio.lowlevel
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lionagi.ln.concurrency import CancelScope, get_cancelled_exc_class
+from lionagi.service import _http_attempts
 from lionagi.service.accounts._types import (
     _PROVIDER_ERROR_TYPES,
     _REJECTION_CLASSES,
@@ -23,6 +24,7 @@ from lionagi.service.accounts._types import (
     RejectionZero,
     UnknownOutcome,
 )
+from lionagi.service.accounts._usage_shape import _MessageUsage
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
 
@@ -304,7 +306,7 @@ def _settlement_reading(event: Any) -> dict | None:
     return None
 
 
-class _AccountingStreamParser:
+class _AccountingStreamParser(_MessageUsage):
     """Read billing fields from the stream's raw bytes, framed as the endpoint frames them.
 
     Events are delimited by the endpoint's own server-sent-event framer (``framer``'s
@@ -325,18 +327,13 @@ class _AccountingStreamParser:
             _SSEFrame,
         )
 
+        super().__init__()
         self.decoder = codecs.getincrementaldecoder("utf-8")()
         self.pending = ""
         self.frame = _SSEFrame()
         self.framer = framer
         self.key = key
-        self.model = None
-        self.models: set[str] = set()
         self.request_id = None
-        self.usage: dict[str, Any] = {}
-        self.output_seen = False
-        self.output_valid = False
-        self.message_stop = False
         self.saw_error = False
         self._failure_names = _SSE_CALL_FAILURE_NAMES
         self._reports_failure = _event_reports_call_failure
@@ -389,40 +386,13 @@ class _AccountingStreamParser:
             self.saw_error = True
         kind = event.get("type")
         reading = _settlement_reading(event)
+        self._observe_usage(kind, reading)
         if kind == "message_start" and reading:
-            model = reading.get("model")
-            if isinstance(model, str) and model:
-                self.models.add(model)
-                self.model = model if len(self.models) == 1 else None
             from lionhub.providers.anthropic.accounts._router import provider_request_id
 
             self.request_id = provider_request_id(reading.get("id"), self.key) or self.request_id
-            # A start's counts are placeholders: once a message_delta has counted the output,
-            # a later start changes no count.
-            if not self.output_seen:
-                self._merge(reading.get("usage"), observed_output=False)
-        elif kind == "message_delta" and reading:
-            usage = reading.get("usage")
-            self._merge(usage, observed_output=True)
-        elif kind == "message_stop":
-            self.message_stop = True
         elif kind == "error":
             self.saw_error = True
-
-    def _merge(self, update, *, observed_output: bool) -> None:
-        if not isinstance(update, dict):
-            return
-        for name, value in update.items():
-            if name not in ("cache_creation",):
-                self.usage[name] = value
-        if "cache_creation_input_tokens" in update:
-            self.usage["cache_creation_input_tokens"] = update["cache_creation_input_tokens"]
-        if "cache_creation" in update:
-            self.usage["cache_creation"] = update["cache_creation"]
-        if observed_output and "output_tokens" in update:
-            value = update["output_tokens"]
-            self.output_seen = True
-            self.output_valid = type(value) is int and value >= 0
 
 
 def _mask_content_runs(body: Any, key: Any) -> Any:
@@ -678,13 +648,16 @@ async def _send_routed_messages(
     method: str,
     url: str,
     request_kwargs: dict[str, Any],
+    endpoint: Endpoint | None = None,
 ) -> Any:
     request_headers = {
         name: value for name, value in request_pairs if name.strip().lower() != "content-type"
     }
     request_headers["Content-Type"] = "application/json"
     request_headers["x-api-key"] = attempt.key.get_secret_value()
-    return await client.request(
+    return await _http_attempts._request(
+        endpoint,
+        client.request,
         method=method,
         url=url,
         headers=request_headers,
@@ -750,7 +723,7 @@ def _read_probe_response(router: AccountRouter, response: Any) -> tuple[int, Evi
     return status, RejectionZero(status, error_type, None, reason), error_type
 
 
-@AnthropicConfigs.MESSAGES.register
+@AnthropicConfigs.MESSAGES._declare
 class AnthropicMessagesEndpoint(Endpoint):
     _account_routing_provider = "anthropic"
     caches_system_prefix = True
@@ -927,6 +900,7 @@ class AnthropicMessagesEndpoint(Endpoint):
                     client,
                     attempt,
                     request_pairs,
+                    endpoint=self,
                     method=method,
                     url=url,
                     request_kwargs=request_kwargs,
@@ -1139,7 +1113,9 @@ class AnthropicMessagesEndpoint(Endpoint):
             return stream, chunk
 
         try:
-            stream, first = await retry_with_backoff(
+            stream, first = await _http_attempts._retry(
+                self,
+                retry_with_backoff,
                 first_chunk,
                 retry_exceptions=(_RoutedRetryableError,),
                 exclude_exceptions=(_RoutedNoRetryError,),
@@ -1272,19 +1248,22 @@ class AnthropicMessagesEndpoint(Endpoint):
         settlement_write = False
 
         def accounting_usage():
-            if not accounting.output_seen or not accounting.output_valid:
+            if not accounting.output_valid or len(accounting.models) != 1:
                 return None
-            if accounting.model is None:
-                return None
+            if accounting.conflicting_speed:
+                return UnknownOutcome("unpriced_speed")
             return usage_outcome(
                 router.revision,
                 attempt.ttls,
-                accounting.model,
+                next(iter(accounting.models)),
                 accounting.usage,
                 accounting.request_id,
             )
 
         def early_estimate(reason):
+            # The estimate reconstructs usage from counts alone at standard rates.
+            if not accounting._standard_speed():
+                return None
             try:
                 inputs = attempt.reservation.quote.pricing_inputs
                 if inputs is None or router.revision.id != attempt.reservation.quote.price_revision:
@@ -1452,7 +1431,9 @@ class AnthropicMessagesEndpoint(Endpoint):
         try:
             async with self._create_http_session(session_kwargs, timeout=timeout) as client:
                 request_entered = True
-                async with client.stream(
+                async with _http_attempts._stream(
+                    self,
+                    client.stream,
                     method=method,
                     url=url,
                     headers=request_headers,

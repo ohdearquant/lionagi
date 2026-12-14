@@ -2210,6 +2210,38 @@ async def isolated_native_postgres(pg_url, monkeypatch):
                 await admin.dispose()
 
 
+async def _check_activity_buckets(db: StateDB, width: int):
+    start = 1_728_000_000.0  # An exact hour and day boundary.
+    for offset in (-0.25, 0, width / 4, 3 * width / 4, width - 0.25, width):
+        await seed_progression_session(
+            db,
+            id=_uid(),
+            progression_id=_uid(),
+            status="completed",
+            created_at=start - 1,
+            started_at=start - 1,
+            ended_at=start + offset,
+        )
+    rows = await db.activity_stats(window_start=start, bucket_seconds=width)
+    assert sum(row["n"] for row in rows) == 5
+    assert sorted((r["bucket_start"], r["status"], r["n"]) for r in rows) == [
+        (start, "completed", 4),
+        (start + width, "completed", 1),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [3600, 86400])
+async def test_sqlite_activity_uses_the_containing_bucket(sqlite_db, width):
+    await _check_activity_buckets(sqlite_db, width)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [3600, 86400])
+async def test_postgres_activity_uses_the_containing_bucket(isolated_native_postgres, width):
+    await _check_activity_buckets(isolated_native_postgres, width)
+
+
 @pytest.mark.asyncio
 async def test_postgres_first_custom_message_type_avoids_seeded_ids(isolated_native_postgres):
     db = isolated_native_postgres

@@ -198,17 +198,23 @@ def test_to_dict_recursive_basic():
     """Test recursive processing"""
     data = {"a": '{"nested": true}', "b": [1, 2, 3]}
     result = to_dict(data, recursive=True)
-    # Note: JSON strings within dicts are not parsed due to use_enum_values kwarg issue
     assert isinstance(result, dict)
-    assert result["a"] == '{"nested": true}'  # String not parsed in recursive mode
+    assert result["a"] == '{"nested": true}'  # nested strings are values, never parsed
     assert result["b"] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("text", ['{"b": 1}', "42", "true", "null"])
+def test_to_dict_recursive_leaves_nested_strings_as_they_are(text):
+    """recursive=True walks containers; a string inside one stays a string."""
+    assert to_dict({"a": text}, recursive=True) == {"a": text}
+    assert to_dict({"a": [text]}, recursive=True) == {"a": [text]}
 
 
 def test_to_dict_recursive_nested_structures():
     """Test deeply nested recursive processing"""
     data = {"level1": {"level2": '{"level3": "value"}'}}
     result = to_dict(data, recursive=True)
-    # Verify recursive structure preserved (strings not parsed due to kwarg issue)
+    # Containers are walked; the nested string is left as it is
     assert isinstance(result["level1"], dict)
     assert result["level1"]["level2"] == '{"level3": "value"}'
 
@@ -285,6 +291,6 @@ def test_to_dict_complex_nested_scenario():
     assert isinstance(result["list"], list)
     assert isinstance(result["tuple"], tuple)
     assert isinstance(result["set"], set)
-    # JSON string not parsed in dict context due to kwarg issue
+    # A nested JSON string is a value and is not parsed
     assert result["json_str"] == '{"parsed": true}'
     assert result["regular"] == "string"

@@ -85,7 +85,7 @@ __all__ = (
 )
 
 
-@TavilyConfigs.SEARCH.register
+@TavilyConfigs.SEARCH._declare
 class TavilySearchEndpoint(Endpoint):
     def __init__(self, config: EndpointConfig = None, **kwargs):
         if config is None:
@@ -93,7 +93,7 @@ class TavilySearchEndpoint(Endpoint):
         super().__init__(config=config, **kwargs)
 
 
-@TavilyConfigs.EXTRACT.register
+@TavilyConfigs.EXTRACT._declare
 class TavilyExtractEndpoint(Endpoint):
     def __init__(self, config: EndpointConfig = None, **kwargs):
         if config is None:

@@ -38,7 +38,7 @@ class ContextSearchRequest(BaseModel):
         return value
 
 
-@ContextDevConfigs.SEARCH.register
+@ContextDevConfigs.SEARCH._declare
 class ContextSearchEndpoint(Endpoint):
     def __init__(self, config: EndpointConfig = None, **kwargs):
         if config is None:

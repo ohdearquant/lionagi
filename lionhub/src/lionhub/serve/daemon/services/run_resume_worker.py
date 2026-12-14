@@ -21,6 +21,7 @@ from lionhub.state.db import (
     read_only_open_supported,
     state_db_file,
 )
+from lionhub.tools.command_env import withhold_studio_credentials
 
 
 def _load_config(path: str) -> dict[str, Any]:
@@ -109,7 +110,11 @@ async def run_worker(config: dict[str, Any]) -> int:
             instruction=instruction,
             model=model,
         )
-        process = await asyncio.create_subprocess_exec(*argv)
+        # The resumed run is a `li` process: it keeps the environment it records its run with,
+        # and no Studio token, with which it could call the daemon's write routes.
+        env = dict(os.environ)
+        withhold_studio_credentials(env)
+        process = await asyncio.create_subprocess_exec(*argv, env=env)
         return await process.wait()
 
 

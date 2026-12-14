@@ -128,6 +128,21 @@ def test_unsupported_settings_name_translations_are_explicitly_refused(shape):
         credential_env_names(settings_type=metadata)
 
 
+def test_builtin_provider_credential_names_are_filtered_without_registration():
+    from lionagi.config import AppSettings
+    from lionhub.providers.manifest import get_provider_manifest
+    from lionhub.tools.command_env import credential_env_names
+
+    declared = {
+        name.upper()
+        for provider in get_provider_manifest().fragments
+        for endpoint in provider.endpoints
+        if (name := endpoint.settings["api_key_env"]) is not None
+    }
+    assert len(declared) == 12
+    assert declared <= credential_env_names(settings_type=AppSettings)
+
+
 def test_owned_sources_supply_names_without_constructing_or_resolving_secrets(monkeypatch):
     import lionagi._settings as settings_source
     import lionagi.config as config
@@ -321,11 +336,20 @@ def test_settings_kept_under_home_while_lionagi_home_names_none_refuse_as_they_a
 
 @pytest.mark.parametrize("declared", [False, True], ids=["undeclared", "declared"])
 def test_gh_token_is_denied_only_when_declared(declared):
+    """Keep the historical test ID. The catalog now covers both declaration states."""
     from lionhub.tools.command_env import scrub_command_env
 
     parent = {"GH_TOKEN": "synthetic-account-key", "MY_TOKENIZER_PATH": "synthetic-path"}
     result = scrub_command_env(parent, declared_names=("gh_token",) if declared else ())
-    assert result.get("GH_TOKEN") == (None if declared else parent["GH_TOKEN"])
+    assert "GH_TOKEN" not in result
+    assert (
+        scrub_command_env(
+            parent,
+            declared_names=("gh_token",) if declared else (),
+            command_env_allowlist=("GH_TOKEN",),
+        )
+        == parent
+    )
     assert result["MY_TOKENIZER_PATH"] == parent["MY_TOKENIZER_PATH"]
     assert parent["GH_TOKEN"] == "synthetic-account-key"
 
@@ -343,6 +367,7 @@ def test_shell_startup_names_require_an_exact_operator_grant(granted):
 
 
 def test_scrub_uses_mcp_pattern_object(monkeypatch):
+    from lionagi.ln import _env
     from lionagi.service.connections import mcp_wrapper
     from lionhub.tools.command_env import scrub_command_env
 
@@ -357,7 +382,8 @@ def test_scrub_uses_mcp_pattern_object(monkeypatch):
             yield "SECRET"
 
     patterns = ObservedPatterns(("API_KEY", "SECRET"))
-    monkeypatch.setattr(mcp_wrapper, "_SENSITIVE_ENV_PATTERNS", patterns)
+    monkeypatch.setattr(_env, "_SENSITIVE_ENV_PATTERNS", patterns)
+    assert mcp_wrapper.MCPSecurityConfig().env_denylist_patterns is patterns
     parent = {"FIRST_API_KEY": "synthetic-first", "SECOND_API_KEY": "synthetic-second"}
 
     assert scrub_command_env(parent, declared_names=()) == {}
@@ -369,7 +395,7 @@ def test_scrub_uses_mcp_pattern_object(monkeypatch):
 
 def test_sensitive_patterns_have_one_literal_owner():
     checkout = Path(__file__).resolve().parents[1]
-    owner = checkout / "lionagi/service/connections/mcp_wrapper.py"
+    owner = checkout / "lionagi/ln/_env.py"
     owner_tree = ast.parse(owner.read_text(encoding="utf-8"))
     definitions = [
         node
@@ -410,10 +436,75 @@ def test_sensitive_patterns_have_one_literal_owner():
                 continue
             if set(ast.literal_eval(node.args[0])) == canonical:
                 catalogs.append(path.relative_to(checkout).as_posix())
-    assert assignments == ["lionagi/service/connections/mcp_wrapper.py"]
-    assert catalogs == ["lionagi/service/connections/mcp_wrapper.py"], (
+    assert assignments == ["lionagi/ln/_env.py"]
+    assert catalogs == ["lionagi/ln/_env.py"], (
         "the sensitive pattern catalog must have one literal owner"
     )
+
+
+def test_catalog_matches_the_documented_names_and_only_an_exact_grant_restores_one():
+    from lionagi.ln import _env
+    from lionhub.tools.command_env import scrub_command_env
+
+    adr = (
+        Path(__file__).resolve().parents[1]
+        / "docs/adr/ADR-0041-agent-specification-and-branch-construction.md"
+    )
+    table = adr.read_text(encoding="utf-8").split("## Amendment 17 ", 1)[1].split("## ", 1)[0]
+    documented = set(re.findall(r"^\| `([A-Z_]+)` \|", table, re.MULTILINE))
+    assert len(documented) == 17
+    assert _env._THIRD_PARTY_TOKEN_NAMES == documented
+    assert not any(_env._sensitive_env_name(name) for name in documented)
+    parent = dict.fromkeys(documented, "synthetic")
+    parent.update(
+        gh_token="alias",
+        MY_GH_TOKEN_PATH="visible",
+        SOMEVENDOR_API_KEY="matched",
+        CUSTOM_REFERENCE="declared",
+        LIONAGI_STATE_DB_URL="ignored",
+    )
+    assert scrub_command_env(
+        parent,
+        declared_names=("CUSTOM_REFERENCE",),
+        command_env_allowlist=("GH_TOKEN", "LIONAGI_STATE_DB_URL"),
+    ) == {"GH_TOKEN": "synthetic", "MY_GH_TOKEN_PATH": "visible"}
+
+
+def test_mcp_filter_rejects_non_string_names_without_showing_server_values():
+    from lionagi.service.connections import mcp_wrapper
+
+    with pytest.raises(ValueError, match="MCP server env names") as exc:
+        mcp_wrapper._filter_env({17: "synthetic-value"}, mcp_wrapper.MCPSecurityConfig())
+    assert "synthetic-value" not in str(exc.value)
+
+
+def test_shared_pattern_reaches_launchers_and_diagnostics(monkeypatch):
+    from lionagi.ln import _env
+    from lionagi.service.connections import mcp_wrapper
+    from lionhub.providers import _cli_subprocess as cli
+    from lionhub.serve.daemon.services import redact
+    from lionhub.tools.command_env import scrub_command_env
+    from lionhub.tools.khive_injection import _safe_error_summary
+
+    name = "my_vendor_canary"
+    value = "synthetic-sample"
+    parent = {name: value, "KEEP": "public"}
+    assert not _env._sensitive_env_name(name)
+    monkeypatch.setattr(
+        _env, "_SENSITIVE_ENV_PATTERNS", _env._SENSITIVE_ENV_PATTERNS | {"VENDOR_CANARY"}
+    )
+    assert scrub_command_env(parent, declared_names=()) == {"KEEP": "public"}
+    assert mcp_wrapper._filter_env(parent, mcp_wrapper.MCPSecurityConfig()) == {"KEEP": "public"}
+    child = parent.copy()
+    assert cli._withhold_credentials(child, frozenset()) == {name: value}
+    assert child == {"KEEP": "public"}
+    assert cli._secret_candidates(parent) == {name: value}
+    assert cli._bounded_env_values({name: "ab"}, {}) == {name: "ab"}
+    assert cli._name_reads_as_credential(name)
+    assert value not in repr(redact.redact_arguments(parent))
+    assert value not in redact.scrub_text(f"{name}={value}", known_values=frozenset())
+    assert _safe_error_summary(f"error: {name}={value}") == f"error: {name}=[redacted]"
+    assert parent[name] == value
 
 
 def test_command_env_import_does_not_load_service(tmp_path):
@@ -431,6 +522,7 @@ def test_command_env_import_does_not_load_service(tmp_path):
         sys.path.insert(0, str(root / 'lionhub/src'))
         sys.path.insert(0, str(root))
         module = importlib.import_module('lionhub.tools.command_env')
+        assert module.scrub_command_env({'GH_TOKEN': 'synthetic'}, declared_names=()) == {}
         services = sorted(name for name in sys.modules if name == 'lionagi.service' or name.startswith('lionagi.service.'))
         assert Path(module.__file__).resolve() == root / 'lionhub/src/lionhub/tools/command_env.py'
         assert not services, services

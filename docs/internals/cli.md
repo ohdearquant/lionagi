@@ -76,6 +76,16 @@ encoder. What stdout can hold on exit 78, in either mode, is stated in
 [ADR-0106 D8](../adr/ADR-0106-lion-machine-result-contract-v1.md#d8-a-valid-envelope-is-authoritative-the-exit-status-answers-at-the-transport-level).
 The startup diagnostic goes to stderr in both modes.
 
+`li agent --machine` waits for the foreground invocation. Read the envelope even on a
+nonzero exit. A successful read returns `run_id`, `earlier_run_ids`, `status`, `terminal`
+and `outcome`. The last allocated leg supplies the result. A manual resume starts a new
+invocation. A terminal result sets the process exit from `EXIT_CODE_BY_STATUS`, with 1
+for an unknown terminal status. A confirmed active result or a handled refusal exits 0.
+A startup failure can still exit 78. If the final result cannot be established, the
+`unavailable` refusal includes the IDs and `error.detail.reason_code`. Use
+`li lifecycle <run_id> --machine` to check a known run before considering a new launch.
+See the foreground result amendment in [ADR-0106](../adr/ADR-0106-lion-machine-result-contract-v1.md).
+
 ## `lionhub/src/lionhub/orchestration/mcp_config.py` — MCP server resolution at submit time
 
 A CLI-backed agent otherwise discovers MCP servers by walking up from its own working
@@ -179,6 +189,14 @@ client suggests restarting Studio or retries the write automatically; callers sh
 schedule before deciding whether to retry.
 
 ## `orchestrate/` (`li o fanout` / `li o flow`)
+
+Fanout stores the worker start and end times on each branch at teardown.
+A hard process exit before teardown loses those times.
+The worker's operation ID connects the branch to its first start and first
+completion, failure or cancellation signal. A worker that fails before its
+first message still gets a row. A missing start stays empty. For a worker
+with a row and no terminal signal, the run's final status and time apply
+unless another writer has already recorded a terminal outcome.
 
 `_common.py`'s `TEAM_COORD_SECTION` / `TEAM_COORD_SECTION_MESSENGER`: two
 variants of the team-mode coordination prompt section, appended onto the

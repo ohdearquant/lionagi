@@ -98,7 +98,7 @@ __all__ = (
 )
 
 
-@OpenAIConfigs.IMAGE_GENERATION.register
+@OpenAIConfigs.IMAGE_GENERATION._declare
 class OpenaiImageGenerationEndpoint(Endpoint):
     """DALL-E / gpt-image-1 image generation endpoint."""
 
@@ -109,7 +109,7 @@ class OpenaiImageGenerationEndpoint(Endpoint):
         super().__init__(config=config, **kwargs)
 
 
-@OpenAIConfigs.IMAGE_EDIT.register
+@OpenAIConfigs.IMAGE_EDIT._declare
 class OpenaiImageEditEndpoint(Endpoint):
     """DALL-E image editing (inpainting) endpoint; pass image/mask bytes via kwargs as multipart/form-data."""
 

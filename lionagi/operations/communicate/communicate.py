@@ -139,6 +139,10 @@ async def communicate(
                 # model_response is read-only property - update metadata instead
                 res.metadata["model_response"] = res2.model_response
                 res.content.assistant_response = res2.response
+                if "reply_evidence" in res2.metadata:
+                    res.metadata["reply_evidence"] = res2.metadata["reply_evidence"]
+                else:
+                    res.metadata.pop("reply_evidence", None)
                 if branch._persist_message_update is not None:
                     await branch._persist_message_update(res)
             return out

@@ -73,9 +73,14 @@ class ProviderModels:
         return self._data[key]
 
     def section(self, key: str, *, required: bool = False) -> ProviderModels:
-        """The mapping under ``key``; an absent optional key is an empty one."""
+        """The mapping under ``key``; an absent or null optional key is an empty one.
+
+        A required key that is present with a null value is refused like a malformed one.
+        """
         value = self._value(key, required)
         if value is None:
+            if required:
+                raise self._error(key, "a mapping with string keys")
             value = {}
         if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
             raise self._error(key, "a mapping with string keys")
@@ -95,6 +100,8 @@ class ProviderModels:
     def strings(self, key: str, *, required: bool = False) -> tuple[str, ...]:
         value = self._value(key, required)
         if value is None:
+            if required:
+                raise self._error(key, "a list of non-empty strings")
             return ()
         if not isinstance(value, list) or not all(
             isinstance(item, str) and item.strip() for item in value
@@ -107,6 +114,8 @@ class ProviderModels:
     def string_map(self, key: str, *, required: bool = False) -> dict[str, str]:
         value = self._value(key, required)
         if value is None:
+            if required:
+                raise self._error(key, "a mapping of non-empty strings to non-empty strings")
             return {}
         if not isinstance(value, dict) or not all(
             isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
@@ -119,6 +128,8 @@ class ProviderModels:
         """The list of mappings under ``key``, each read through its own accessors."""
         value = self._value(key, required)
         if value is None:
+            if required:
+                raise self._error(key, "a list of mappings with string keys")
             return ()
         if not isinstance(value, list) or not all(
             isinstance(item, dict) and all(isinstance(k, str) for k in item) for item in value

@@ -130,6 +130,28 @@ bundled UI in `--docker` mode has no token-entry field either, so with a token
 set inside the container its API calls get 401; the desktop shell injects a
 token for its own daemon into its frontend.
 
+The daemon can take the same token without it ever being in its environment.
+If children run as the daemon's user, prefer the descriptor because the file
+rule protects only against reads through the configured path.
+
+- `LIONAGI_STUDIO_AUTH_TOKEN_FD=<n>` names an open file descriptor holding the
+  token, such as the read end of a pipe whose write end the launcher has closed.
+  The daemon reads it to its end once at startup and closes it.
+- `LIONAGI_STUDIO_AUTH_TOKEN_FILE=<absolute path>` names a regular file, not a
+  symbolic link and with no other hard link, that the daemon's user owns and no
+  other user can read or write (`chmod 600`). The daemon reads it once at
+  startup, and the sandboxes of the agents and commands it runs deny reading it.
+  A platform that cannot check a file's owner and permissions, such as Windows,
+  refuses this source; use the descriptor there.
+
+Set one source only. The daemon refuses to start with two sources or a token
+containing whitespace or control characters. When reading a descriptor or a
+file it first drops one trailing line ending. It checks the environment value
+exactly as supplied, including any final newline. A daemon started with
+`LIONAGI_STUDIO_AUTH_TOKEN` logs a warning naming the other two sources. On
+Linux a daemon that read its token from a descriptor or a file marks itself
+non-dumpable.
+
 Authentication, Host validation, and browser origins are defined in
 `lionhub/src/lionhub/serve/daemon/app.py` and `apps/studio/backend/src/lionagi_studio/config.py`, and pairing in
 `lionhub/src/lionhub/serve/daemon/services/pairing.py`. Operator decisions use

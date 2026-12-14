@@ -36,6 +36,22 @@ _SENSITIVE_KEYS = frozenset(
     }
 )
 
+# Names that hold a location. A URL under one of them keeps its scheme, host and
+# path, with only the credentials embedded in it redacted, even where the shared
+# predicate also reads the name as a credential (DATABASE_URL is an environment
+# credential name).
+_LOCATION_KEYS = frozenset(
+    {
+        "url",
+        "uri",
+        "dsn",
+        "connection_string",
+        "connection_url",
+        "database_url",
+        "db_url",
+    }
+)
+
 _MAX_DETAIL_LEN = 500
 
 # Query-string parameter names that carry credentials.  Any key matching one
@@ -109,7 +125,8 @@ def _redact_value(key: str, value: Any) -> Any:
     # projections withhold is withheld on this error path too.
     if key_lower in _SENSITIVE_KEYS or is_secret_field_name(key):
         if isinstance(value, str):
-            return _redact_url(value) if "://" in value and not is_secret_field_name(key) else "***"
+            location = key_lower in _LOCATION_KEYS or not is_secret_field_name(key)
+            return _redact_url(value) if "://" in value and location else "***"
         if isinstance(value, dict):
             # The entire dict is under a sensitive key — blank all leaf values.
             return {k: "***" for k in value}

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeAlias
 from urllib.parse import urlparse
 
+from lionagi.ln import _env
 from lionagi.ln._hash import compute_hash
 from lionagi.ln._proc import env_without_state_db_url
 from lionagi.ln.concurrency import CancelScope, Lock, move_on_after
@@ -30,30 +31,6 @@ logging.getLogger("mcp.server.lowlevel").setLevel(logging.WARNING)
 logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
 
 logger = logging.getLogger(__name__)
-
-# Shared sensitive-name patterns for MCP server and coding command environments.
-_SENSITIVE_ENV_PATTERNS = frozenset(
-    {
-        "API_KEY",
-        "API_SECRET",
-        "API_TOKEN",
-        "ACCESS_TOKEN",
-        "AUTH_TOKEN",
-        "AWS_SECRET",
-        "AWS_SESSION_TOKEN",
-        "CREDENTIAL",
-        "DATABASE_URL",
-        "DB_PASSWORD",
-        "PASSWORD",
-        "PRIVATE_KEY",
-        "REFRESH_TOKEN",
-        "SECRET_KEY",
-        "SERVICE_TOKEN",
-        # Every remote Studio's token variable (`li remote`).
-        "LIONAGI_REMOTE_",
-    }
-)
-
 
 __all__ = (
     "MCPSecurityConfig",
@@ -124,7 +101,9 @@ class MCPSecurityConfig:
     command_allowlist: frozenset[str] | None = None
     allow_urls: bool = False
     url_allowlist: frozenset[str] | None = None
-    env_denylist_patterns: frozenset[str] = field(default_factory=lambda: _SENSITIVE_ENV_PATTERNS)
+    env_denylist_patterns: frozenset[str] = field(
+        default_factory=lambda: _env._SENSITIVE_ENV_PATTERNS
+    )
     filter_sensitive_env: bool = True
     max_connections_per_server: int = 5
 
@@ -1519,19 +1498,28 @@ def validate_mcp_tool_admission(
     )
 
 
+def _pass_env_names(names: object) -> frozenset[str]:
+    """Validate a server's exact names without echoing a misplaced credential."""
+    if not isinstance(names, list):
+        raise ValueError("Config 'pass_env' must be a list of environment variable names")
+    for index, name in enumerate(names):
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(f"Config 'pass_env' entry {index} must be a variable name")
+    return frozenset(names)
+
+
 def _filter_env(env: dict[str, str], config: MCPSecurityConfig) -> dict[str, str]:
     """Remove env vars matching deny-listed substrings (case-insensitive)."""
     if not config.filter_sensitive_env:
         return env
 
-    filtered = {}
-    deny = config.env_denylist_patterns
-    for key, value in env.items():
-        key_upper = key.upper()
-        if any(pattern in key_upper for pattern in deny):
-            logger.debug(f"Filtered sensitive env var: {key}")
-            continue
-        filtered[key] = value
+    if any(not isinstance(name, str) for name in env):
+        raise ValueError("MCP server env names must be strings for uppercase matching")
+    filtered = _env._scrub_env(env, patterns=config.env_denylist_patterns)
+    if logger.isEnabledFor(logging.DEBUG):
+        for name in env:
+            if name not in filtered:
+                logger.debug("Filtered sensitive env var: %s", name)
     return filtered
 
 
@@ -1996,10 +1984,12 @@ class MCPConnectionPool:
         effective_security = cls._effective_security(security)
 
         # Validate BEFORE any import or transport construction.
+        pass_env: frozenset[str] = frozenset()
         if "url" in config:
             _validate_url(config["url"], effective_security)
         elif "command" in config:
             _validate_command(config["command"], effective_security)
+            pass_env = _pass_env_names(config.get("pass_env", []))
 
         try:
             from fastmcp import Client as FastMCPClient
@@ -2025,7 +2015,11 @@ class MCPConnectionPool:
                 raise ValueError("Config 'cwd' must be a string")
 
             # A configured server is any program; it names its own store if it needs one.
-            env = env_without_state_db_url()
+            parent = env_without_state_db_url()
+            for name in sorted(pass_env):
+                if name not in parent:
+                    logger.debug("MCP pass_env name absent: %s", name)
+            env = _env._mcp_server_env(parent, granted=pass_env)
             env.update(config.get("env", {}))
 
             env = _filter_env(env, effective_security)

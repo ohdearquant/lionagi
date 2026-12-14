@@ -199,7 +199,7 @@ async def test_request_options_are_not_applied_before_authorization(monkeypatch)
     result = await _act(branch, {"function": "access", "arguments": args})
     await branch.drain_signals()
 
-    assert seen == [{"count": "3", "mode": "read"}]
+    assert seen == [{"count": "3", "mode": "read"}, {"count": 3, "mode": "read"}]
     assert invoked == [{"count": "3"}]
     assert args == {"count": "3"}
     assert calls == [(3, "read")]
@@ -237,20 +237,23 @@ async def test_stateful_request_validator_runs_only_at_existing_manager_steps():
     result = await _act(branch, {"function": "access", "arguments": {"count": 0}})
     await branch.drain_signals()
 
-    assert gate_inputs == [0]
+    assert gate_inputs == [0, 2]
     assert validation_inputs == [0, 1]
     assert tool_inputs == [2]
     assert result.output == 2
 
 
 @pytest.mark.asyncio
-async def test_custom_argument_is_shared_with_gate_and_tool(caplog):
+@pytest.mark.parametrize("gated", [True, False], ids=["gate", "no-gate"])
+async def test_custom_argument_without_a_value_form_needs_an_ungated_call(
+    gated, caplog, monkeypatch
+):
+    from lionagi.protocols.messages.action_request import ActionRequest, ActionRequestContent
+
     canary = "uncopyable-fixture-value"
+    calls = []
 
     class Uncopyable:
-        def __init__(self):
-            self.value = "before"
-
         def __deepcopy__(self, _memo):
             raise RuntimeError("copy unavailable")
 
@@ -258,39 +261,43 @@ async def test_custom_argument_is_shared_with_gate_and_tool(caplog):
             return canary
 
     marker = Uncopyable()
-    arguments = {"payload": marker}
-    gate_mappings, tool_values = [], []
 
     def access(payload: object) -> str:
-        """Record the object actually passed to the in-memory tool."""
-        tool_values.append((payload is marker, payload.value))
+        """Observe the exact object at invocation."""
+        calls.append(payload is marker)
         return "done"
 
     branch = Branch()
     branch.register_tools([access])
     session = Session(default_branch=branch)
+    request = {"function": "access", "arguments": {"payload": marker}}
+    if gated:
+        session.gate(lambda _: True)
+    else:
+        # Keep the independent persistence serializers out of this identity check.
+        async def skip_persistence(*args):
+            return []
 
-    def gate(value):
-        if isinstance(value, ToolInvocation):
-            gate_mappings.append(value.arguments)
-            value.arguments["payload"].value = "after"
-        return True
+        monkeypatch.setattr(Branch, "emit_and_log", skip_persistence)
+        request = ActionRequest(
+            content=ActionRequestContent(**request), sender=branch.id, recipient=branch.id
+        )
 
-    session.gate(gate)
-    # Subsequent event/history persistence may itself reject an uncopyable
-    # argument; this test pins the gate and invocation behavior.
     with caplog.at_level(logging.DEBUG):
-        try:
-            await _act(branch, {"function": "access", "arguments": arguments})
-        except Exception:
-            pass
+        result = await _act(branch, request)
         await branch.drain_signals()
 
-    assert len(gate_mappings) == 1
-    assert gate_mappings[0] is not arguments
-    assert gate_mappings[0]["payload"] is marker
-    assert tool_values == [(True, "after")]
-    assert all(canary not in record.getMessage() for record in caplog.records)
+    if gated:
+        assert result.output == {"error": "denied by governance gate", "function": "access"}
+        assert result.arguments == {}
+        assert calls == []
+        assert "argument payload, type Uncopyable" in caplog.text
+        assert canary not in caplog.text
+        denied = session.observer.by_type(GateDenied)
+        assert len(denied) == 1 and denied[0].data is None
+    else:
+        assert result.output == "done"
+        assert calls == [True]
 
 
 def test_gate_copy_does_not_invoke_user_copy_hooks():
@@ -378,7 +385,7 @@ async def test_request_options_failure_uses_raw_gate_view_and_keeps_rejection():
 
 
 @pytest.mark.asyncio
-async def test_uninspectable_callable_uses_raw_gate_view_and_still_invokes(monkeypatch):
+async def test_uninspectable_callable_uses_raw_gate_view_then_refuses_unbound_call(monkeypatch):
     calls, seen = [], []
 
     def access(path: str) -> str:
@@ -388,8 +395,7 @@ async def test_uninspectable_callable_uses_raw_gate_view_and_still_invokes(monke
 
     branch = Branch()
     branch.register_tools([access])
-    # Registration has already constructed the schema. The actual callable
-    # continues to work even if introspection is not available at invocation.
+    # The schema exists, but a Session cannot verify the final invocation.
     monkeypatch.setattr(access, "__signature__", object(), raising=False)
     session = Session(default_branch=branch)
 
@@ -403,6 +409,12 @@ async def test_uninspectable_callable_uses_raw_gate_view_and_still_invokes(monke
     await branch.drain_signals()
 
     assert seen == [{"path": "/safe"}]
+    assert calls == []
+    assert result.output == {"error": "denied by governance gate", "function": "access"}
+    assert len(session.observer.by_type(GateDenied)) == 1
+
+    session.clear_gate()
+    result = await _act(branch, {"function": "access", "arguments": {"path": "/safe"}})
     assert calls == ["/safe"]
     assert result.output == "/safe"
 

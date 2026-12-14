@@ -385,6 +385,45 @@ frozenset({"executor", "agent", "admin", "system"})
 rewritten. Storage-level guards close the race that a Python pre-check alone would
 leave, while explicit, attributed override preserves an operational repair path.
 
+### Amendment 1 (2026-12-12) — Observed fanout worker times
+
+**Status**: Accepted.
+
+Fanout records worker times on the existing branch rows at teardown. A hard
+process exit before teardown can lose those times. They describe each
+worker's execution and have no effect on the run's completion status.
+
+When building the worker graph, fanout associates each operation ID with
+its branch. The run's persistence context holds one record per worker with
+the same locked row initializer used by the first message and space for the
+observed times and terminal outcome. No other registry holds the initializers.
+
+During the worker phase, record the timestamp of the first `NodeStarted`
+and the timestamp and outcome of the first `NodeCompleted`, `NodeFailed` or
+`NodeCancelled` for that operation. Ignore duplicates, events after a terminal
+outcome and events for other operations. A missing start stays null, including
+when cancellation arrives before a start. Never infer a time from elapsed
+duration, a message or branch creation.
+
+Teardown consumes each record once, after pending messages and the signal
+refusal check and before the run-wide `BRANCH_END` fallback (ADR-0047).
+For a worker with observations, ensure its row exists even if it failed before
+its first message. Use `StateDB.update_branch` for the observed start alone
+and `StateDB.finalize_branch` for the guarded terminal outcome and end time.
+This is the only writer of observed fanout worker times. The fallback still
+covers a row with no terminal observation and cannot replace a recorded
+terminal outcome. A worker with neither a message nor an observation needs
+no row.
+
+Keep the existing ownership checks and report any refusal with the writes
+already committed (ADR-0128 D5 and D6). This changes neither the schema nor
+the entry points admitted by ADR-0128 Appendix A.1.
+
+Verify overlapping workers, a delayed first message, failure before any
+message, cancellation before and after start, a worker with no observations,
+duplicates and late events. Read back the branch rows after teardown and a
+second finalization attempt.
+
 ## Consequences
 
 - Shell and Python consumers share one completion definition across four run
