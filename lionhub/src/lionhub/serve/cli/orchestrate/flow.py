@@ -1198,6 +1198,8 @@ class _DagState:
     prior_artifact_dirs: dict[str, Path] = field(default_factory=dict)
     # A retry can leave no children to restore. None means no filtering was needed.
     retry_spawns: list[dict] | None = field(default=None, init=False, repr=False)
+    replacements: dict = field(default_factory=dict, init=False, repr=False)
+    spawn_sources: list = field(default_factory=list, init=False, repr=False)
 
 
 @dataclass
@@ -2857,6 +2859,102 @@ def _register_clone_khive_actor(env: Any, branch: Any, source: Any) -> None:
         actors[str(branch_id)] = actor
 
 
+def _runs_on_resume(row: dict, retry_failed: bool) -> bool:
+    return row.get("status") == "pending" or (retry_failed and row.get("status") == "failed")
+
+
+def _check_pending_spawn(entry: dict) -> None:
+    """A pending row describes work to invoke, so omission cannot mean unrestricted."""
+    from lionagi.protocols.flow_requests import SPAWN_ALLOWED_OPERATIONS
+
+    if (
+        "response" not in entry
+        or entry["response"] is not None
+        or not isinstance(entry.get("operation"), str)
+        or entry["operation"] not in SPAWN_ALLOWED_OPERATIONS
+        or not isinstance(entry.get("instruction"), str)
+        or any(
+            key not in entry
+            or (
+                entry[key] is not None
+                and (not isinstance(entry[key], str) or not entry[key].strip())
+            )
+            for key in (
+                "parent_id",
+                "assignee",
+                "spawn_id",
+                "emitter_workload",
+                "emitter_confinement",
+            )
+        )
+        or (
+            entry["spawn_id"] is not None
+            and (
+                Path(entry["spawn_id"]).name != entry["spawn_id"]
+                or entry["spawn_id"] in (".", "..")
+                or "\\" in entry["spawn_id"]
+                or "\x00" in entry["spawn_id"]
+            )
+        )
+        or type(entry.get("emitter_contains_user_settings")) is not bool
+        or type(entry.get("profile_mcp_disabled")) is not bool
+        or ("escalated_from" not in entry and not entry["spawn_id"])
+    ):
+        raise FlowResumeError(
+            f"Pending spawn {entry.get('node_id', '?')} has a response or lacks reconstruction data."
+        )
+
+
+def _retry_order(
+    rows: list[dict],
+    terminal: set[str],
+    known: set[str],
+) -> list[dict]:
+    """Verify the placement chains independently of the order outcomes were saved."""
+    after = {}
+    retries = set()
+    for row in rows:
+        anchor = row.get("parent_id")
+        if anchor is not None and not isinstance(anchor, str):
+            raise FlowResumeError(f"Invalid parent for {row['node_id']}.")
+        if "escalated_from" not in row:
+            if anchor is not None and anchor not in terminal:
+                raise FlowResumeError(
+                    f"Resume refused for {row['node_id']}: parent {anchor} has not reached a "
+                    "checkpointed terminal state."
+                )
+            continue
+        emitter = row["escalated_from"]
+        if (
+            not anchor
+            or anchor in after
+            or not isinstance(emitter, str)
+            or emitter not in terminal
+            or (anchor not in terminal and row["status"] != "pending")
+        ):
+            raise FlowResumeError(f"Unreplayable escalation at {row['node_id']}.")
+        after[anchor] = row
+        retries.add(row["node_id"])
+
+    ordered = []
+    for anchor in after:
+        if anchor in retries:
+            continue
+        ancestors = set()
+        if anchor not in known:
+            raise FlowResumeError("Missing escalation anchor.")
+        while anchor in after:
+            row = after[anchor]
+            ancestors.add(anchor)
+            if row["escalated_from"] not in ancestors:
+                raise FlowResumeError("Escalation emitter is outside its replacement chain.")
+            ordered.append(row)
+            anchor = row["node_id"]
+    if len(ordered) != len(after):
+        raise FlowResumeError("Cyclic escalation chain.")
+    return ordered
+
+
 def _reconstruct_spawned_nodes(
     env: OrchestrationEnv,
     plan_result: _PlanResult,
@@ -2883,6 +2981,9 @@ def _reconstruct_spawned_nodes(
     from lionagi.protocols.ids import to_uuid
     from lionagi.protocols.types import EventStatus
 
+    for row in checkpoint_spawned:
+        if row.get("status") == "pending":
+            _check_pending_spawn(row)
     legacy = [e for e in checkpoint_spawned if not e.get("operation")]
     if legacy:
         ids = ", ".join(str(e.get("node_id", "?")) for e in legacy)
@@ -2894,13 +2995,14 @@ def _reconstruct_spawned_nodes(
         )
 
     unrecognized = [
-        e["node_id"] for e in checkpoint_spawned if e.get("status") not in ("completed", "failed")
+        e["node_id"]
+        for e in checkpoint_spawned
+        if e.get("status") not in ("completed", "failed", "pending")
     ]
     if unrecognized:
         raise FlowResumeError(
             "Resume refused for reactively spawned node(s) "
-            f"[{', '.join(unrecognized)}]: checkpoint status is neither "
-            "'completed' nor 'failed', so it cannot be safely replayed."
+            f"[{', '.join(unrecognized)}]: checkpoint status cannot be replayed."
         )
 
     unstamped = [
@@ -2921,8 +3023,7 @@ def _reconstruct_spawned_nodes(
     reclassed = [
         f"{e['node_id']} ({e.get('emitter_confinement') or e['emitter_workload']})"
         for e in checkpoint_spawned
-        if retry_failed
-        and e.get("status") == "failed"
+        if _runs_on_resume(e, retry_failed)
         and not e.get("assignee")
         and (e.get("emitter_workload") is not None or e.get("emitter_confinement") is not None)
     ]
@@ -2931,8 +3032,7 @@ def _reconstruct_spawned_nodes(
             "Resume refused for reactively spawned node(s) "
             f"[{', '.join(reclassed)}]: each ran at the class shown, asked for by a "
             "worker of that class naming no assignee or retrying a node of that class, "
-            "and --retry-failed would run them again with the orchestrator's class, "
-            "while a resume without it refuses every failed node. Re-run the flow "
+            "and resume would run them with the orchestrator's class. Re-run the flow "
             "from scratch."
         )
 
@@ -2965,8 +3065,7 @@ def _reconstruct_spawned_nodes(
     uncontained = [
         e["node_id"]
         for e in checkpoint_spawned
-        if retry_failed
-        and e.get("status") == "failed"
+        if _runs_on_resume(e, retry_failed)
         and e.get("emitter_contains_user_settings")
         and reads_user_settings(rebuild_branch(e.get("assignee")))
     ]
@@ -2975,7 +3074,7 @@ def _reconstruct_spawned_nodes(
             "Resume refused for reactively spawned node(s) "
             f"[{', '.join(uncontained)}]: each was asked for by a worker that ran with no "
             "settings files read (contain_user_settings), or retries a node that ran so, "
-            "and --retry-failed would run them again on a branch that reads them: the "
+            "and resume would run them on a branch that reads them: the "
             "orchestrator's, or the branch of a role that is neither a contained Claude "
             "worker, a codex worker nor a model that is not a CLI. Re-run the flow from "
             "scratch."
@@ -2990,21 +3089,41 @@ def _reconstruct_spawned_nodes(
         if (checkpoint_ops.get(agent_id) or {}).get("status") in replayable
     }
 
-    unsound = [
-        f"{e['node_id']} (parent {e['parent_id']})"
-        for e in checkpoint_spawned
-        if e.get("parent_id")
-        and e["parent_id"] not in candidate_ids
-        and not (e["parent_id"] in known_ids and e["parent_id"] in terminal_planned_ids)
-    ]
-    if unsound:
-        raise FlowResumeError(
-            f"Resume refused for reactively spawned node(s) [{'; '.join(unsound)}]: "
-            "the op that spawned them had not itself reached a checkpointed "
-            "terminal state, so the spawn decision cannot be soundly replayed "
-            "— resuming risks either duplicating or silently dropping that "
-            "work. Re-run the flow from scratch."
-        )
+    if len(candidate_ids) != len(checkpoint_spawned) or candidate_ids & known_ids:
+        raise FlowResumeError("Duplicate spawned operation identity.")
+    terminal = terminal_planned_ids | {
+        row["node_id"] for row in checkpoint_spawned if row["status"] in replayable
+    }
+    for row in checkpoint_spawned:
+        if (
+            _runs_on_resume(row, retry_failed)
+            and row.get("assignee")
+            and (not isinstance(row["assignee"], str) or rebuild_branch(row["assignee"]) is None)
+        ):
+            raise FlowResumeError(f"Cannot reconstruct the assigned branch for {row['node_id']}.")
+    retries = _retry_order(checkpoint_spawned, terminal, known_ids | candidate_ids)
+
+    # Resolve the original branch by UUID, including a retry's logical emitter
+    # when its placement anchor is a different retry.
+    planned = dict(zip(map(str, dag_state.node_ids), plan_result.agent_ids, strict=True))
+    by_id = {entry["node_id"]: entry for entry in checkpoint_spawned}
+
+    def source_for(row: dict):
+        seen = set()
+        while not row.get("assignee"):
+            parent = row.get("escalated_from", row.get("parent_id"))
+            if parent is None:
+                _check_orchestrator_clone_mcp_set(env)
+                _check_orchestrator_clone_profile(env)
+                return env.orc_branch, None
+            if parent in planned:
+                name = planned[parent]
+                return dag_state.worker_branches.get(name), name
+            if parent in seen:
+                raise FlowResumeError(f"Cyclic spawned branch for {parent}.")
+            seen.add(parent)
+            row = by_id[parent]
+        return rebuild_branch(row["assignee"]), row["assignee"]
 
     graph = env.builder.get_graph()
     built: dict[str, Any] = {}
@@ -3012,7 +3131,19 @@ def _reconstruct_spawned_nodes(
         node_id = entry["node_id"]
         assignee = entry.get("assignee")
         spawn_id = entry.get("spawn_id")
-        metadata: dict[str, Any] = {}
+        metadata = {
+            key: entry[key]
+            for key in (
+                "parent_id",
+                "escalated_from",
+                "emitter_workload",
+                "emitter_confinement",
+                "emitter_contains_user_settings",
+            )
+            if entry.get(key) is not None
+        }
+        if "escalated_from" in metadata:
+            metadata["reference_id"] = node_id
         profile_mcp_disabled = entry.get("profile_mcp_disabled") is True
         if profile_mcp_disabled:
             metadata["profile_mcp_disabled"] = True
@@ -3022,6 +3153,27 @@ def _reconstruct_spawned_nodes(
             metadata["spawn_id"] = spawn_id
             metadata["reference_id"] = spawn_id
         parameters: dict[str, Any] = {"instruction": entry.get("instruction") or ""}
+        source = None
+        if _runs_on_resume(entry, retry_failed) and (
+            entry["status"] == "pending"
+            or "escalated_from" in entry
+            or "actions" in entry
+            or ("emitter_contains_user_settings" in entry and "profile_mcp_disabled" in entry)
+        ):
+            source, worker = source_for(entry)
+            if source is None:
+                raise FlowResumeError(f"Missing source branch for {node_id}.")
+            for key in ("workload", "confinement"):
+                held = entry.get(f"emitter_{key}")
+                model = getattr(source, "chat_model", None)
+                if held is not None and (
+                    model is None or model.endpoint.config.kwargs.get(key) != held
+                ):
+                    raise FlowResumeError(f"Cannot restore {key} for {node_id}.")
+            if "actions" in entry:
+                if entry["actions"] is not True or not dag_state.messenger_bound.get(worker):
+                    raise FlowResumeError(f"Missing team messenger binding for {node_id}.")
+                parameters["actions"] = True
         # context (e.g. a team round op's prior_team_messages) is optional —
         # only checkpoints written after CHECKPOINT_VERSION 2's context
         # capture carry it; older entries simply have none to restore.
@@ -3036,7 +3188,7 @@ def _reconstruct_spawned_nodes(
         if entry["status"] == "completed":
             node.execution.status = EventStatus.COMPLETED
             node.execution.response = entry.get("response")
-        elif not retry_failed:
+        elif not _runs_on_resume(entry, retry_failed):
             node.execution.status = EventStatus.FAILED
             node.execution.response = entry.get("response")
         # else: rebuilt with its default pending status and no response, so the
@@ -3044,7 +3196,11 @@ def _reconstruct_spawned_nodes(
         # the node is fully reconstructible from its recorded operation,
         # instruction and context.
         role_branch = rebuild_branch(assignee)
-        if profile_mcp_disabled and entry["status"] == "failed" and retry_failed:
+        if source is not None and (spawn_id or not profile_mcp_disabled):
+            dag_state.spawn_sources.append((node, source))
+            role_branch = source
+        elif profile_mcp_disabled and _runs_on_resume(entry, retry_failed):
+            role_branch = source or role_branch
             _profile_mcp.check_config_for(
                 CLIInputRefusedError, env.mcp_config_explicit, action="resume"
             )
@@ -3096,14 +3252,22 @@ def _reconstruct_spawned_nodes(
             node.branch_id = role_branch.id
         built[node_id] = node
 
-    for node in built.values():
-        graph.add_node(node)
-    for entry in checkpoint_spawned:
-        parent_id = entry.get("parent_id")
-        if not parent_id:
+    for row in checkpoint_spawned:
+        if "escalated_from" not in row:
+            graph.add_node(built[row["node_id"]])
+    for row in retries:
+        anchor = to_uuid(row["parent_id"])
+        retry = built[row["node_id"]]
+        edge = graph.splice_after(anchor, retry)[0]
+        edge.label = ["escalation"]
+        dag_state.replacements[anchor] = retry.id
+    for row in checkpoint_spawned:
+        if not row.get("parent_id") or "escalated_from" in row:
             continue
-        parent_uuid = to_uuid(parent_id) if parent_id in known_ids else built[parent_id].id
-        graph.add_edge(Edge(head=parent_uuid, tail=built[entry["node_id"]].id, label=["spawn"]))
+        parent = to_uuid(row["parent_id"])
+        while parent in dag_state.replacements:
+            parent = dag_state.replacements[parent]
+        graph.add_edge(Edge(head=parent, tail=built[row["node_id"]].id, label=["spawn"]))
 
 
 def _drop_spawns_under_rerun_parents(
@@ -3124,10 +3288,16 @@ def _drop_spawns_under_rerun_parents(
     dropped = set(rerun_node_ids)
     remaining = list(checkpoint_spawned)
     while True:
-        keep = [e for e in remaining if e.get("parent_id") not in dropped]
+        # A retry may be placed behind a different retry that is about to run.
+        # Only a new decision by its logical emitter supersedes it.
+        keep = [e for e in remaining if e.get("escalated_from", e.get("parent_id")) not in dropped]
         if len(keep) == len(remaining):
             return keep
-        dropped.update(e["node_id"] for e in remaining if e.get("parent_id") in dropped)
+        dropped.update(
+            e["node_id"]
+            for e in remaining
+            if e.get("escalated_from", e.get("parent_id")) in dropped
+        )
         remaining = keep
 
 
@@ -3488,7 +3658,13 @@ async def _execute_dag(
     # Shared out-of-band handle for the live executor, populated by
     # DependencyAwareExecutor.__init__; both the control poller and the
     # checkpoint writer's per-completion hook read from it.
-    _executor_ref: dict[str, object] = {}
+    from lionagi.operations.flow import _FlowAdmission
+
+    _executor_ref = _FlowAdmission(
+        planner_deadline[0] if planner_deadline is not None else None,
+        dag_state.replacements,
+    )
+    _checkpoint_failures: list[BaseException] = []
 
     # Handed out on the result so a later phase sharing this engine run can
     # exclude its own node from checkpointing before that node runs. Accepted
@@ -3498,6 +3674,7 @@ async def _execute_dag(
     if checkpoint_skip_ids is None:
         checkpoint_skip_ids = set()
     _checkpoint_tasks: list = []
+    _outcomes: dict[str, _asyncio.Future] = {}
     _branch_status_tasks: list = []
     _escalation_link_tasks: list = []
     _segment_tasks: list = []
@@ -3614,8 +3791,8 @@ async def _execute_dag(
                 # Not bounded, because it does not suspend: once a checkpoint write holds the
                 # writer's lock it is synchronous file I/O, so each task finishes when it runs.
                 # A stalled disk blocks the event loop itself there, which no bound could cut.
-                with contextlib.suppress(Exception):
-                    await _asyncio.gather(*checkpoint_tasks, return_exceptions=True)
+                outcomes = await _asyncio.gather(*checkpoint_tasks, return_exceptions=True)
+                _checkpoint_failures.extend(x for x in outcomes if isinstance(x, BaseException))
             # Session metadata keeps the bound it had, the grace period to land and the grace
             # period to unwind, so one queued behind a link on the write lock can be cut short.
             if segment_tasks:
@@ -3701,15 +3878,13 @@ async def _execute_dag(
         try:
             await _checkpoint_writer.flush()
         except Exception as exc:
-            if planner_deadline is not None:
+            if planner_deadline is not None or (not _graph_v2 and seed):
                 raise FlowPlanError(f"Could not save the flow plan: {exc}") from exc
         if planner_deadline is not None:
-            deadline, worker_scope = planner_deadline
-            if current_time() >= deadline:
+            if current_time() >= planner_deadline[0]:
                 raise LionTimeoutError(
                     "Flow timed out before execution. The plan was saved for resume."
                 )
-            worker_scope.deadline = deadline
     # A command node writes its process group through the run's writer once it starts (H3).
     env.command_checkpoint = _checkpoint_writer
     # Every item of a flow node is in the run's manifest from the start (H8): each item the
@@ -3840,6 +4015,10 @@ async def _execute_dag(
             **fields,
         )
 
+    _restored_spawns = {
+        row["node_id"] for row in checkpoint_spawned_seed or () if row.get("status") == "completed"
+    }
+
     def _checkpoint_record(sig, status: str) -> None:
         """Fire-and-forget the checkpoint write for one op's outcome. sig.op_id
         (not sig.name, which a spawned clone can share with a planned node)
@@ -3857,7 +4036,7 @@ async def _execute_dag(
         # the parent-terminal check does not apply. Not recording is the honest
         # answer: nothing about the phase needs restoring, since it is derived
         # from results the checkpoint already holds.
-        if sig.op_id in checkpoint_skip_ids:
+        if sig.op_id in checkpoint_skip_ids or sig.op_id in _restored_spawns:
             return
         if _graph_v2 and sig.op_id in known_node_strs:
             # A version 2 node's end is written by _on_operation_ended, awaited before any
@@ -3874,86 +4053,76 @@ async def _execute_dag(
             with contextlib.suppress(Exception):
                 flow_ctx = dict(executor.context.content)
         if sig.op_id in known_node_strs:
-            _checkpoint_tasks.append(
-                _asyncio.ensure_future(
-                    _record_planned(
-                        sig.name, status=status, response=response, flow_context=flow_ctx
-                    )
-                )
+            write = _record_planned(
+                sig.name, status=status, response=response, flow_context=flow_ctx
             )
         else:
-            # Capture what resume needs to rebuild this node: operation type,
-            # routed role, and instruction, read off the still-live graph
-            # node. A lookup failure leaves these unset, which resume treats
-            # as unreconstructable for this node alone (see flow.py's resume path).
-            spawn_fields: dict[str, Any] = {"parent_id": sig.parent_id}
-            escalation_retry = None
-            with contextlib.suppress(Exception):
-                from lionagi.protocols.ids import to_uuid
+            write = _save_spawn(sig.op_id, sig.parent_id, status, response, flow_ctx)
+        task = _asyncio.ensure_future(write)
+        _checkpoint_tasks.append(task)
+        _outcomes[sig.op_id] = task
 
-                spawned_node = env.builder.get_graph().internal_nodes.get(to_uuid(sig.op_id))
-                if spawned_node is not None:
-                    params = spawned_node.parameters
-                    spawn_fields["operation"] = spawned_node.operation
-                    spawn_fields["assignee"] = spawned_node.metadata.get("assignee")
-                    spawn_fields["instruction"] = (
-                        params.get("instruction")
-                        if isinstance(params, dict)
-                        else getattr(params, "instruction", None)
-                    )
-                    # role_node_builder stamps spawn_id unconditionally, so
-                    # it's captured the same way regardless of assignee.
-                    spawn_fields["spawn_id"] = spawned_node.metadata.get("spawn_id")
-                    # context carries payload the generic `instruction` text
-                    # doesn't (e.g. a team round op's prior_team_messages) —
-                    # without it, resume reconstructs the node with only the
-                    # boilerplate instruction and silently loses that data.
-                    spawn_fields["context"] = (
-                        params.get("context")
-                        if isinstance(params, dict)
-                        else getattr(params, "context", None)
-                    )
-                    spawn_fields["emitter_workload"] = spawned_node.metadata.get("emitter_workload")
-                    spawn_fields["emitter_confinement"] = spawned_node.metadata.get(
-                        "emitter_confinement"
-                    )
-                    spawn_fields["emitter_contains_user_settings"] = bool(
-                        spawned_node.metadata.get("emitter_contains_user_settings")
-                    )
-                    spawn_fields["profile_mcp_disabled"] = bool(
-                        spawned_node.metadata.get("profile_mcp_disabled")
-                    )
-                    if spawned_node.metadata.get("escalated_from") is not None:
-                        # An escalation retry runs on a clone of the branch of the node it
-                        # retries, at that node's class, and is built with no record of it:
-                        # the class is read off the branch it ran on, so a resume that would
-                        # rebuild it on the orchestrator's branch refuses it as it refuses a
-                        # spawn a light worker asked for.
-                        escalation_retry = spawned_node
-            if escalation_retry is not None:
-                # Outside the suppression above: a missing branch entry is a record that
-                # would misstate the class this retry ran at, not a lookup to skip.
-                for key in ("workload", "confinement"):
-                    retry_class = _escalation_retry_workload(executor, escalation_retry, key=key)
-                    if retry_class is not _NO_RECORDED_BRANCH_MODEL:
-                        spawn_fields[f"emitter_{key}"] = retry_class
-                # Read off the same branch: a retry of a contained node ran contained.
-                retry_branch = executor.operation_branches.get(escalation_retry.id)
-                if _claude_worker_contained(getattr(retry_branch, "chat_model", None)):
-                    spawn_fields["emitter_contains_user_settings"] = True
-                if _profile_mcp.branch_disables_mcp(retry_branch):
-                    spawn_fields["profile_mcp_disabled"] = True
-            _checkpoint_tasks.append(
-                _asyncio.ensure_future(
-                    _checkpoint_writer.record_spawned(
-                        sig.op_id,
-                        status=status,
-                        response=response,
-                        flow_context=flow_ctx,
-                        **spawn_fields,
-                    )
-                )
-            )
+    async def _save_spawn(
+        op_id: str, parent_id: str | None, status: str, response: Any, flow_context: dict | None
+    ) -> None:
+        """Snapshot the graph edge and the restrictions of the actual branch."""
+        from lionagi.protocols.ids import to_uuid
+
+        node = None
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            node = env.builder.get_graph().internal_nodes.get(to_uuid(op_id), None)
+        if node is None and status == "pending":
+            raise FlowPlanError("Cannot checkpoint missing deferred operation.")
+        meta = node.metadata if node is not None else {}
+        params = node.parameters if node is not None else {}
+
+        def parameter(key: str) -> Any:
+            return params.get(key) if isinstance(params, dict) else getattr(params, key, None)
+
+        entry = {
+            "node_id": op_id,
+            "status": status,
+            "response": response,
+            "operation": node.operation if node is not None else None,
+            "instruction": parameter("instruction"),
+            "context": parameter("context"),
+            "assignee": meta.get("assignee"),
+            "spawn_id": meta.get("spawn_id"),
+            # An observer can see the logical emitter before it sees NodeSpawned.
+            "parent_id": meta.get("parent_id", parent_id),
+            "emitter_workload": meta.get("emitter_workload"),
+            "emitter_confinement": meta.get("emitter_confinement"),
+            "emitter_contains_user_settings": bool(meta.get("emitter_contains_user_settings")),
+            "profile_mcp_disabled": bool(meta.get("profile_mcp_disabled")),
+        }
+        if parameter("actions") is True and (status != "completed" or meta.get("escalated_from")):
+            entry["actions"] = True
+        if meta.get("escalated_from") is not None:
+            entry["escalated_from"] = str(meta["escalated_from"])
+        if "escalated_from" in entry or status == "pending":
+            executor = _executor_ref.get("executor")
+            for key in ("workload", "confinement"):
+                value = _escalation_retry_workload(executor, node, key=key)
+                if value is not _NO_RECORDED_BRANCH_MODEL and value is not None:
+                    entry[f"emitter_{key}"] = value
+            branch = executor.operation_branches.get(node.id)
+            if _claude_worker_contained(getattr(branch, "chat_model", None)):
+                entry["emitter_contains_user_settings"] = True
+            if _profile_mcp.branch_disables_mcp(branch):
+                entry["profile_mcp_disabled"] = True
+        if status == "pending":
+            _check_pending_spawn(entry)
+        # A planned emitter's digest may still be running in another thread.
+        # Publish its outcome before exposing a dependent or a splice.
+        anchor = _outcomes.get(entry["parent_id"])
+        if anchor is not None and anchor is not _asyncio.current_task():
+            await anchor
+        # Untimed and legacy runs must promote before the first splice, even when
+        # that retry completed immediately and no pending intent was ever written.
+        promote = "escalated_from" in entry or status == "pending"
+        await _checkpoint_writer._save_spawn(
+            entry, flow_context, planned_ids=list(map(str, node_ids)) if promote else None
+        )
 
     def _on_node_started(sig, _ctx):
         progress(f"  ▶ {sig.name} started")
@@ -4398,6 +4567,8 @@ async def _execute_dag(
                 CLIInputRefusedError, env.mcp_config_explicit, action="spawn"
             )
         node = _role_spawn_node(req, emitter)
+        if getattr(req, "independent", False):
+            node.metadata["parent_id"] = None
         if workload is not None:
             node.metadata["emitter_workload"] = workload
         if confinement is not None:
@@ -4546,6 +4717,17 @@ async def _execute_dag(
             if teams_dir not in add_dir:
                 add_dir.append(teams_dir)
 
+    # An initial graph node bypasses the executor's injected-branch hook. Apply
+    # the same isolation, profile and artifact settings before admitting it.
+    for operation, source in dag_state.spawn_sources:
+        clone = source.clone(sender=env.session.id)
+        _register_clone_khive_actor(env, clone, source)
+        env.session.include_branches(clone)
+        if env._live_persist:
+            register_branch_hook(env._live_persist, clone)
+        _spawn_branch_setup(operation, clone)
+        operation.branch_id = clone.id
+
     t_exec = time.monotonic()
     # The run-start publish is bounded the same way as the stop marker, and has
     # the same limit: a cooperative write is cut at the budget, while one parked
@@ -4647,6 +4829,23 @@ async def _execute_dag(
     await _settle_item_sends(env, wait=ITEM_DELIVERY_WAIT_SECONDS)
     t_exec_elapsed = time.monotonic() - t_exec
 
+    deferred = {str(key) for key in _executor_ref.deferred}
+    if _checkpoint_writer is not None and not _graph_v2:
+        if _checkpoint_failures and (planner_deadline is not None or dag_state.reactive):
+            raise FlowPlanError("Could not save a flow operation.") from _checkpoint_failures[0]
+        if deferred - known_node_strs:
+            # Preserve graph order. A chain can contain two retries of the same
+            # emitter, both accepted but still waiting when admission closed.
+            # A withheld retry of a previously failed attempt still needs consent.
+            failed = {row["node_id"] for row in seed if row.get("status") == "failed"}
+            pending = deferred - known_node_strs - failed
+            for node in env.builder.get_graph().internal_nodes.values():
+                if str(node.id) in pending:
+                    try:
+                        await _save_spawn(str(node.id), None, "pending", None, None)
+                    except Exception as exc:
+                        raise FlowPlanError("Could not save a pending operation.") from exc
+
     _surface_dropped_spawns(env, list(dag_result.get("dropped_spawns") or []))
     op_results = dag_result.get("operation_results", {})
     # Includes restored spawns from a prior checkpoint generation, not just
@@ -4729,6 +4928,7 @@ async def _execute_dag(
         {"kind": "lost_operation", "id": agent_ids[i], "label": assignments[i].assignee}
         for i in range(len(assignments))
         if str(node_ids[i]) not in observed_op_ids
+        and str(node_ids[i]) not in deferred
         and str(node_ids[i]) not in skipped_op_ids
         and str(node_ids[i]) not in escalated_op_ids
     ]
@@ -4745,7 +4945,7 @@ async def _execute_dag(
     # never enters spawned_ids, so it stays excluded here too.
     spawned_ids = {str(x) for x in dag_result.get("spawned_ids", [])}
     lost_spawn_ids = (
-        spawned_ids - observed_op_ids - skipped_op_ids - escalated_op_ids - failed_op_ids
+        spawned_ids - observed_op_ids - skipped_op_ids - escalated_op_ids - failed_op_ids - deferred
     )
     lost_spawn_evidence = []
     for spawned_nid in sorted(lost_spawn_ids):
@@ -4832,6 +5032,8 @@ async def _execute_dag(
 
     for i in range(len(assignments)):
         nid = node_ids[i]
+        if str(nid) in deferred:
+            continue
         res = op_results.get(nid)
         _record_result(
             {
@@ -4929,7 +5131,9 @@ async def _execute_dag(
     if _checkpoint_writer is not None and response_digests:
         try:
             await _checkpoint_writer.record_response_digests(response_digests)
-        except Exception:
+        except Exception as exc:
+            if planner_deadline is not None:
+                raise FlowPlanError("Could not save flow response digests.") from exc
             # The entries then hold no response digest, and a resume refuses a response
             # file it finds in their directories.
             logger.warning("the response file digests were not recorded", exc_info=True)
@@ -5730,14 +5934,13 @@ async def _run_flow(
                 checkpoint_config=_checkpoint_config,
             )
             if timeout:
-                # Keep both clocks anchored before planning. A call already made
-                # finishes, as does the first save. Arm the worker scope with
-                # the original deadline only after that save.
+                # A planned flow or version 1 graph closes admission without
+                # cancelling a running worker. Version 2 graphs retain H9.
                 env.budget_deadline_epoch = time.time() + timeout
-                planning = graph_source is None and resume_checkpoint is None
+                drain_workers = graph_source is None or graph_source.version != 2
                 deadline = current_time() + timeout
-                with move_on_after(None if planning else timeout) as cancel_scope:
-                    if planning:
+                with move_on_after(None if drain_workers else timeout) as cancel_scope:
+                    if drain_workers:
                         inner_kw["planner_deadline"] = (deadline, cancel_scope)
                     result = await _run_flow_inner(model_spec, prompt, **inner_kw)
                 if cancel_scope.cancelled_caught:
@@ -5946,13 +6149,15 @@ def _read_planned_ids(plan: list[dict], spawned: list[dict]) -> list[str]:
     """Read the complete set of planned operation IDs before building a v2 graph."""
     from uuid import UUID
 
-    if any("escalated_from" in row for row in spawned):
-        raise FlowResumeError("Cannot resume a checkpoint with escalation retries.")
-    if not any("node_id" in entry for entry in plan):
+    marked = any("node_id" in entry for entry in plan)
+    pending = any(row.get("status") == "pending" for row in spawned)
+    if not marked and not pending:
+        if any("escalated_from" in row for row in spawned):
+            raise FlowResumeError("Checkpoint has an unguarded escalation retry.")
         return []
-    # A partial or ambiguous association cannot be recovered from the display names.
+
     seen: set[str] = set()
-    for row in (*plan, *spawned):
+    for row in (*(plan if marked else ()), *spawned):
         value = row.get("node_id")
         try:
             valid = isinstance(value, str) and str(UUID(value)) == value and value not in seen
@@ -5961,7 +6166,17 @@ def _read_planned_ids(plan: list[dict], spawned: list[dict]) -> list[str]:
         if not valid:
             raise FlowResumeError("Checkpoint has a missing, invalid or duplicate operation UUID.")
         seen.add(value)
-    return [entry["node_id"] for entry in plan]
+    for row in spawned:
+        if row.get("status") == "pending":
+            _check_pending_spawn(row)
+        if "escalated_from" in row and (
+            not isinstance(row["escalated_from"], str)
+            or row["escalated_from"] not in seen
+            or not isinstance(row.get("parent_id"), str)
+            or row["parent_id"] not in seen
+        ):
+            raise FlowResumeError("Missing or unknown escalation emitter or anchor.")
+    return [entry["node_id"] for entry in plan] if marked else []
 
 
 async def _run_flow_inner(
@@ -5995,6 +6210,11 @@ async def _run_flow_inner(
     resume still replays the checkpoint's plan, never the graph file.
     """
     t0 = time.monotonic()
+    # Written graphs have fixed topology even for direct calls and restored options.
+    if graph_source is not None:
+        reactive_spec = "off"
+        if checkpoint_config is not None:
+            checkpoint_config = {**checkpoint_config, "reactive_spec": reactive_spec}
     recorded_ids: list[str] = []
     spawned = (resume_checkpoint or {}).get("spawned")
 
@@ -6006,6 +6226,14 @@ async def _run_flow_inner(
         plan_entries = [dict(entry) for entry in resume_checkpoint.get("plan") or []]
         if not plan_entries:
             raise FlowResumeError("Checkpoint has an empty plan — nothing to resume.")
+        if (
+            graph_source is None
+            and resume_checkpoint.get("version") != CHECKPOINT_VERSION
+            and any(
+                row.get("status") == "pending" or "escalated_from" in row for row in spawned or ()
+            )
+        ):
+            raise FlowResumeError("Deferred spawns and retries require checkpoint version 2.")
         if graph_source is None and resume_checkpoint.get("version") == CHECKPOINT_VERSION:
             recorded_ids = _read_planned_ids(plan_entries, spawned or [])
             if recorded_ids:
@@ -6342,12 +6570,11 @@ async def _run_flow_inner(
             # Remap before dropping descendants of retried parents. The next writer
             # must see these same references, including on an untimed resume.
             remap = dict(zip(recorded_ids, map(str, dag_state.node_ids), strict=True))
-            spawned = [
-                {**row, "parent_id": remap[row["parent_id"]]}
-                if row.get("parent_id") in remap
-                else row
-                for row in spawned
-            ]
+            spawned = [row.copy() for row in spawned]
+            for row in spawned:
+                for key in ("parent_id", "escalated_from"):
+                    if isinstance(row.get(key), str) and row[key] in remap:
+                        row[key] = remap[row[key]]
         _apply_checkpoint_precompletion(
             env,
             plan_result,
@@ -6395,8 +6622,13 @@ async def _run_flow_inner(
 
     # Preserve each planned worker's profile-origin refusal and its source.
     # A current profile can tighten a resumed plan, never loosen one.
+    publish_ids = graph_source is None and (
+        recorded_ids
+        or env.budget_deadline_epoch is not None
+        or any(row.get("status") == "pending" or "escalated_from" in row for row in spawned or ())
+    )
     for i, agent_id in enumerate(agent_ids):
-        if recorded_ids or (graph_source is None and env.budget_deadline_epoch is not None):
+        if publish_ids:
             checkpoint_plan[i]["node_id"] = str(dag_state.node_ids[i])
         source = dag_state.contained_worker_profiles.get(agent_id)
         if source is not None:
@@ -6421,6 +6653,15 @@ async def _run_flow_inner(
         team_max_rounds=team_max_rounds,
         **({"planner_deadline": planner_deadline} if planner_deadline else {}),
     )
+
+    if planner_deadline is not None:
+        deadline, scope = planner_deadline
+        if current_time() >= deadline:
+            if getattr(env, "_failed_operation_evidence", None):
+                raise FlowPlanError("A flow operation failed while draining workers.")
+            raise LionTimeoutError("Flow timed out after saving worker progress.")
+        # Keep the existing budget for the subsequent synthesis phase.
+        scope.deadline = deadline
 
     synthesis_result = None
     # A written graph's result is each node's output: it has no synthesis pass, and a
