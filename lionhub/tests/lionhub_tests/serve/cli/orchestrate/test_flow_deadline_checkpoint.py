@@ -133,13 +133,13 @@ async def test_blocked_publication_checks_the_clock_at_replacement(tmp_path, mon
 
                 monkeypatch.setattr(checkpoint.os, "replace", lost_ack)
             else:
-                dump = writer.to_dict
+                assemble = writer._snapshot
 
-                def blocked():
+                def blocked(**parts):
                     now[0] = run.cutoff
-                    return dump()
+                    return assemble(**parts)
 
-                monkeypatch.setattr(writer, "to_dict", blocked)
+                monkeypatch.setattr(writer, "_snapshot", blocked)
             await writer.record("a", status="completed", response="answer")
 
     saved = json.loads(writer.path.read_bytes())
