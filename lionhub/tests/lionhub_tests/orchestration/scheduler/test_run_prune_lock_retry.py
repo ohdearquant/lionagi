@@ -10,11 +10,17 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from lionhub.orchestration.scheduler import db_maintenance as maint
+from lionhub.orchestration.scheduler import settings as scheduler_settings
 from lionhub.orchestration.scheduler.retention_archive import read_archive_chunk
 from lionhub.state.db import StateDB
 
 from ._helpers import run_async
-from .test_db_maintenance import _make_schedule_run, _patch_db, _patch_prune_config
+from .test_db_maintenance import (
+    _make_schedule_run,
+    _patch_db,
+    _patch_prune_config,
+    _record_chunks_and_pauses,
+)
 
 
 class _DriverError(Exception):
@@ -23,13 +29,13 @@ class _DriverError(Exception):
         self.sqlstate = sqlstate
 
 
-def _setup(tmp_path, monkeypatch, fail):
+def _setup(tmp_path, monkeypatch, fail, *, chunk_rows=10):
     """Two old runs and a chunk that commits its work, then fails when *fail* says so."""
     db_path = tmp_path / "state.db"
     archive_dir = tmp_path / "archive"
     archive_dir.mkdir()
     _patch_db(monkeypatch, db_path)
-    _patch_prune_config(monkeypatch, archive_dir=archive_dir, chunk_rows=10)
+    _patch_prune_config(monkeypatch, archive_dir=archive_dir, chunk_rows=chunk_rows)
     original = maint._prune_run_chunk
     attempts: list[str] = []
 
@@ -78,15 +84,60 @@ def test_a_run_chunk_that_lost_a_lock_is_retried_without_its_archive(
     assert run_async(_run_ids(db_path)) == set()
 
 
+def _record(monkeypatch, db_path) -> list:
+    """Record each run chunk attempt and each wait; a wait taken while the store's write lock
+    is held is recorded as ``pause-while-locked``. Waits return at once."""
+    monkeypatch.setattr(scheduler_settings, "PRUNE_CHUNK_PAUSE_SECONDS", 0.0, raising=False)
+    events: list = []
+    _record_chunks_and_pauses(monkeypatch, events, db_path)
+    return events
+
+
+def test_a_retried_run_chunk_waits_with_no_transaction_open(tmp_path, monkeypatch):
+    db_path, archive_dir, attempts, ids = _setup(
+        tmp_path, monkeypatch, lambda attempt: "55P03" if attempt < 3 else None
+    )
+    events = _record(monkeypatch, db_path)
+
+    result = run_async(maint.prune_old_data(keep_days=30, actor="test"))
+
+    first, second = maint._ARCHIVE_RETRY_WAITS
+    assert events == [("runs", 2), ("pause", first), ("runs", 2), ("pause", second), ("runs", 2)]
+    assert result["runs_pruned"] == 2
+    assert [p.name for p in archive_dir.glob("run-*.zip")] == [f"{attempts[2]}.zip"]
+    assert run_async(_run_ids(db_path)) == set()
+
+
 def test_a_run_chunk_that_keeps_losing_its_locks_stops_the_pass(tmp_path, monkeypatch):
     db_path, archive_dir, attempts, ids = _setup(tmp_path, monkeypatch, lambda attempt: "55P03")
+    events = _record(monkeypatch, db_path)
 
     with pytest.raises(maint.PruneArchiveRetryExhaustedError, match="3 attempts"):
         run_async(maint.prune_old_data(keep_days=30, actor="test"))
 
+    first, second = maint._ARCHIVE_RETRY_WAITS
+    assert events == [("runs", 2), ("pause", first), ("runs", 2), ("pause", second), ("runs", 2)]
     assert len(attempts) == 3
     assert not list(archive_dir.glob("run-*.zip"))
     assert run_async(_run_ids(db_path)) == set(ids)
+
+
+def test_retry_waits_stop_when_the_pass_budget_is_spent(tmp_path, monkeypatch):
+    """Two one-run chunks that each lose their locks twice. The first spends the pass's
+    whole wait budget; the second retries without waiting and still prunes its run."""
+    first, _ = maint._ARCHIVE_RETRY_WAITS
+    monkeypatch.setattr(maint, "_ARCHIVE_RETRY_PASS_WAIT_SECONDS", 2 * first)
+    db_path, archive_dir, attempts, ids = _setup(
+        tmp_path, monkeypatch, lambda attempt: None if attempt % 3 == 0 else "55P03", chunk_rows=1
+    )
+    events = _record(monkeypatch, db_path)
+
+    result = run_async(maint.prune_old_data(keep_days=30, actor="test"))
+
+    run = ("runs", 1)
+    assert events == [run, ("pause", first), run, ("pause", first), run, run, run, run]
+    assert result["runs_pruned"] == 2
+    assert run_async(_run_ids(db_path)) == set()
 
 
 def test_a_run_chunk_error_that_is_not_a_lock_conflict_is_not_retried(tmp_path, monkeypatch):
