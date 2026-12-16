@@ -4081,10 +4081,14 @@ async def _execute_dag(
         _checkpoint_tasks.append(task)
         _outcomes[sig.op_id] = task
 
-    async def _save_spawn(
-        op_id: str, parent_id: str | None, status: str, response: Any, flow_context: dict | None
-    ) -> None:
-        """Snapshot the graph edge and the restrictions of the actual branch."""
+    def _spawn_row(
+        op_id: str, parent_id: str | None, status: str, response: Any
+    ) -> tuple[dict[str, Any], bool]:
+        """Build one spawned node's checkpoint row from the graph edge and the restrictions
+        of the actual branch, and say whether its save must also publish the planned node ids.
+
+        Writes nothing; :func:`_save_spawn` orders the save behind the parent's outcome.
+        """
         from lionagi.protocols.ids import to_uuid
 
         node = None
@@ -4131,14 +4135,20 @@ async def _execute_dag(
                 entry["profile_mcp_disabled"] = True
         if status == "pending":
             _check_pending_spawn(entry)
+        # Untimed and legacy runs must promote before the first splice, even when
+        # that retry completed immediately and no pending intent was ever written.
+        return entry, "escalated_from" in entry or status == "pending"
+
+    async def _save_spawn(
+        op_id: str, parent_id: str | None, status: str, response: Any, flow_context: dict | None
+    ) -> None:
+        """Save one spawned node's row once its parent's outcome is on disk."""
+        entry, promote = _spawn_row(op_id, parent_id, status, response)
         # A planned emitter's digest may still be running in another thread.
         # Publish its outcome before exposing a dependent or a splice.
         anchor = _outcomes.get(entry["parent_id"])
         if anchor is not None and anchor is not _asyncio.current_task():
             await anchor
-        # Untimed and legacy runs must promote before the first splice, even when
-        # that retry completed immediately and no pending intent was ever written.
-        promote = "escalated_from" in entry or status == "pending"
         await _checkpoint_writer._save_spawn(
             entry, flow_context, planned_ids=list(map(str, node_ids)) if promote else None
         )

@@ -173,28 +173,53 @@ class CheckpointWriter:
     _confirmed: bool = field(default=False, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
+        """The writer's committed checkpoint, refused when its recovery fields are unsafe."""
+        checkpoint = self._snapshot()
+        _check_recovery_fields(checkpoint)
+        return checkpoint
+
+    def _snapshot(
+        self,
+        *,
+        plan: list[dict] | None = None,
+        ops: dict[str, dict[str, Any]] | None = None,
+        spawned: list[dict] | None = None,
+        flow_context: dict[str, Any] | None = None,
+        config: dict[str, Any] | None = None,
+        items: dict[str, dict[str, Any]] | None = None,
+        item_events: list[dict[str, Any]] | None = None,
+        manifest_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Assemble a checkpoint from the writer's committed state with each given part in
+        place of the writer's own. Nothing here validates the result; :meth:`to_dict` and
+        :meth:`_write_locked` each check the checkpoint they hand out or write."""
+        config = self.config if config is None else config
         # A written graph's run is the only writer of version 4 (ADR-0069 Amendment 4 G4),
         # and a version 2 graph's of version 5 (Amendment 6 H9); the config's ``graph``
         # record is what a resume checks the run's copies against. A run without one writes
         # this module's CHECKPOINT_VERSION as it reads now, under either import path.
-        version = checkpoint_version_for(self.config, plain=CHECKPOINT_VERSION)
+        version = checkpoint_version_for(config, plain=CHECKPOINT_VERSION)
         checkpoint = {
             "version": version,
             "session_id": self.session_id,
             "prompt": self.prompt,
-            "plan": self.plan,
-            "flow_context": self.flow_context,
-            "ops": self.ops,
-            "spawned": self.spawned,
-            "config": self.config,
+            "plan": self.plan if plan is None else plan,
+            "flow_context": self.flow_context if flow_context is None else flow_context,
+            "ops": self.ops if ops is None else ops,
+            "spawned": self.spawned if spawned is None else spawned,
+            "config": config,
         }
         if self.max_spawn is not None:
             checkpoint["max_spawn"] = self.max_spawn
-        if self.items or self.item_events:
+        # The item rows, their events and the manifest revision are written together.
+        if items is not None:
+            checkpoint[ITEMS_KEY] = items
+            checkpoint[ITEM_EVENTS_KEY] = item_events
+            checkpoint[MANIFEST_REVISION_KEY] = manifest_revision
+        elif self.items or self.item_events:
             checkpoint[ITEMS_KEY] = self.items
             checkpoint[ITEM_EVENTS_KEY] = self.item_events
             checkpoint[MANIFEST_REVISION_KEY] = self.manifest_revision
-        _check_recovery_fields(checkpoint)
         return checkpoint
 
     async def record(
@@ -539,29 +564,24 @@ class CheckpointWriter:
         run = self._deadline
         if run is not None and terminal is not run:
             run.check()
+        state = self._snapshot(
+            plan=plan,
+            ops=ops,
+            spawned=spawned,
+            flow_context=flow_context,
+            config=config,
+            items=items,
+            item_events=item_events,
+            manifest_revision=manifest_revision,
+        )
+        if terminal is not None and terminal.stopped is not None:
+            state["flow_deadline"] = terminal.report
+        # The candidate is checked once, whole, before any of it reaches disk: a refused
+        # write leaves the file on disk and the writer's committed parts as they were.
+        _check_recovery_fields(state)
         self._seq += 1
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(f"checkpoint.{self._seq}.tmp")
-        state = self.to_dict()
-        if terminal is not None and terminal.stopped is not None:
-            state["flow_deadline"] = terminal.report
-        parts = (
-            ("plan", plan),
-            ("ops", ops),
-            ("spawned", spawned),
-            ("flow_context", flow_context),
-            ("config", config),
-        )
-        for key, part in parts:
-            if part is not None:
-                state[key] = part
-        if spawned is not None or config is not None:
-            _check_recovery_fields(state)
-        # The item rows, their events and the manifest revision are written together.
-        if items is not None:
-            state[ITEMS_KEY] = items
-            state[ITEM_EVENTS_KEY] = item_events
-            state[MANIFEST_REVISION_KEY] = manifest_revision
         # A non-finite float would be written as the token NaN/Infinity, which
         # Python reads back and strict readers reject; refuse it at the write.
         raise_if_non_finite(state, default=str)
