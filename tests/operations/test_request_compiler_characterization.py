@@ -26,9 +26,8 @@ import lionagi.operations.chat.chat as chat_mod
 import lionagi.operations.run.run as run_mod
 from lionagi.operations.types import ChatParam
 from lionagi.protocols.messages import ActionRequest, prepare_messages_for_chat
-from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.session.branch import Branch
-from tests.operations.run.test_run import _make_fake_cli_model
+from lionagi.testing import TestBranch
 
 
 class _Answer(BaseModel):
@@ -62,9 +61,6 @@ def test_chat_and_run_bind_the_same_compiler():
         pytest.param("hi", lambda b: b.chat("q"), id="chat"),
         pytest.param("hi", lambda b: b.communicate("q"), id="communicate"),
         pytest.param(
-            '{"x": 1}', lambda b: b.operate(instruction="q", response_format=_Answer), id="operate"
-        ),
-        pytest.param(
             '{"x": 2}',
             lambda b: b.parse("no json here", response_format=_Answer),
             id="parse-reformat-retry",
@@ -72,36 +68,59 @@ def test_chat_and_run_bind_the_same_compiler():
         pytest.param("better", lambda b: b.interpret("q"), id="interpret"),
     ],
 )
-async def test_each_model_call_is_compiled_once_by_the_chat_binding(
-    make_mocked_branch, compiles, response, call
-):
-    branch = make_mocked_branch(response=response)
+@pytest.mark.parametrize("cli", [True, False], ids=["cli-model", "api-model"])
+async def test_each_model_call_is_compiled_once_by_the_chat_binding(compiles, response, call, cli):
+    branch = _scripted(response, cli=cli)
     await call(branch)
-    assert branch.chat_model.invoke.call_count == 1
+    assert len(TestBranch.calls(branch)) == 1
     assert compiles == ["chat"]
 
 
+def _scripted(replies, *, cli: bool) -> Branch:
+    """A scripted branch whose model reports the CLI or the API transport."""
+    branch = TestBranch.from_text(replies)
+    if not cli:
+        branch.chat_model.endpoint.is_cli = False
+    assert branch.chat_model.is_cli is cli
+    return branch
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("interpret", "calls"), [(False, 2), (True, 3)])
-async def test_react_compiles_every_model_call_through_the_chat_binding(
-    make_mocked_branch, compiles, interpret, calls
-):
+@pytest.mark.parametrize(("cli", "binding"), [(True, "run"), (False, "chat")])
+async def test_operate_compiles_through_the_binding_of_its_models_transport(compiles, cli, binding):
+    branch = _scripted('{"x": 1}', cli=cli)
+    await branch.operate(instruction="q", response_format=_Answer)
+    assert len(TestBranch.calls(branch)) == 1
+    assert compiles == [binding]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cli", "interpret", "expected"),
+    [
+        (True, False, ["run", "run"]),
+        (True, True, ["chat", "run", "run"]),
+        (False, False, ["chat", "chat"]),
+        (False, True, ["chat", "chat", "chat"]),
+    ],
+)
+async def test_react_compiles_each_model_call_once(compiles, cli, interpret, expected):
+    """Interpretation goes through chat; analysis and the answer go through operate."""
     replies = ['{"analysis": "a", "extension_needed": false}', '{"answer": "FINAL"}']
     if interpret:
         replies.insert(0, "a clearer task")
-    branch = make_mocked_branch(responses=replies)
+    branch = _scripted(replies, cli=cli)
     result = await branch.ReAct(
         instruct={"instruction": "solve"}, interpret=interpret, extension_allowed=False
     )
     assert result == "FINAL"
-    assert branch.chat_model.invoke.call_count == calls
-    assert compiles == ["chat"] * calls
+    assert len(TestBranch.calls(branch)) == len(expected)
+    assert compiles == expected
 
 
 @pytest.mark.asyncio
 async def test_run_compiles_through_its_own_binding(compiles):
-    branch = Branch()
-    branch.chat_model, _ = _make_fake_cli_model([StreamChunk(type="text", content="ok")])
+    branch = TestBranch.from_text("ok")
     chunks = [chunk async for chunk in branch.run("q")]
     assert chunks
     assert compiles == ["run"]
@@ -130,7 +149,7 @@ def test_no_library_module_calls_prepare_messages_for_chat():
 
 
 def _history() -> Branch:
-    branch = Branch(system="SYS-TEXT")
+    branch = TestBranch.from_text("unused", system="SYS-TEXT")
     branch.msgs.add_message(instruction="FIRST-QUESTION")
     branch.msgs.add_message(assistant_response="ASSISTANT-SAYS")
     request = ActionRequest(
