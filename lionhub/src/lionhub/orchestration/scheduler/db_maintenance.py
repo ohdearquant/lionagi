@@ -373,8 +373,10 @@ class _ArchiveChangedError(Exception):
 
 
 _ARCHIVE_ATTEMPTS = 3
-# PostgreSQL row locks taken in one order by every prune, so two prunes never wait on each other
-# in a cycle.
+# PostgreSQL row locks on runs and on their child rows, taken in one order by every prune, so two
+# prunes locking overlapping chunks never wait on each other in a cycle. The order does not cover
+# a writer that holds a link to one run of a chunk and waits on another: that cycle is broken by
+# PostgreSQL's deadlock detector, and the chunk retries when the prune is the one it cancels.
 _LOCK_BY_ID = ' ORDER BY id COLLATE "C" FOR UPDATE'
 # SQLSTATEs that certify a rolled-back transaction a run chunk may retry: lock not available,
 # deadlock detected, serialization failure.
@@ -953,11 +955,21 @@ async def _prune_run_chunk(
     # are locked when their preimages are read.
     archive_links = archive_destination is not None and conn.dialect.name == "postgresql"
 
-    await _exec_chunked(conn, "UPDATE schedule_runs SET fired_at = fired_at WHERE id", run_ids)
     if archive_links:
-        await _fetch_chunked(
+        # The key-level lock is the first lock this chunk takes on the runs. A weaker lock
+        # taken before it would let a writer link a child to a run in between and then wait
+        # on this prune while the prune waits on that link, a cycle on one run.
+        locked = await _fetch_chunked(
             conn, "SELECT id FROM schedule_runs WHERE id", run_ids, suffix=_LOCK_BY_ID
         )
+        # Only the runs the lock returned belong to this chunk. A run absent when the lock was
+        # taken can be created after it, unlocked, so it cannot become a candidate by
+        # appearing in a later statement.
+        run_ids = sorted({r[0] for r in locked})
+        if not run_ids:
+            return 0, 0
+    else:
+        await _exec_chunked(conn, "UPDATE schedule_runs SET fired_at = fired_at WHERE id", run_ids)
 
     rows = await _fetch_chunked(
         conn,

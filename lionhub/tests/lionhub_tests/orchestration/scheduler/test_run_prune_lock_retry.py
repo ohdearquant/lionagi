@@ -97,3 +97,42 @@ def test_a_run_chunk_error_that_is_not_a_lock_conflict_is_not_retried(tmp_path, 
 
     assert len(attempts) == 1
     assert run_async(_run_ids(db_path)) == set(ids)
+
+
+class _PostgresConnection:
+    dialect = type("Dialect", (), {"name": "postgresql"})()
+
+
+@pytest.mark.parametrize("locked", [["run-a"], []])
+def test_a_postgres_archive_chunk_locks_its_runs_first_and_keeps_only_the_locked_ids(
+    tmp_path, monkeypatch, locked
+):
+    statements: list[tuple[str, list[str]]] = []
+
+    async def exec_chunked(conn, prefix, ids, *args, **kwargs):
+        statements.append((prefix, list(ids)))
+        return 0
+
+    async def fetch_chunked(conn, prefix, ids, *args, suffix="", **kwargs):
+        statements.append((prefix + suffix, list(ids)))
+        return [(rid,) for rid in locked] if suffix == maint._LOCK_BY_ID else []
+
+    monkeypatch.setattr(maint, "_exec_chunked", exec_chunked)
+    monkeypatch.setattr(maint, "_fetch_chunked", fetch_chunked)
+
+    result = run_async(
+        maint._prune_run_chunk(
+            _PostgresConnection(),
+            ["run-b", "run-a"],
+            run_ph="?",
+            retention_sql="1 = 1",
+            retention_params=(),
+            archive_destination=tmp_path,
+            archive_id="run-chunk",
+        )
+    )
+
+    assert result == (0, 0)
+    lock = ("SELECT id FROM schedule_runs WHERE id" + maint._LOCK_BY_ID, ["run-a", "run-b"])
+    eligibility = [("SELECT id FROM schedule_runs WHERE 1 = 1 AND id", locked)] if locked else []
+    assert statements == [lock, *eligibility]
