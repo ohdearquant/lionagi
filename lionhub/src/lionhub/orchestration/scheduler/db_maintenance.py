@@ -373,6 +373,12 @@ class _ArchiveChangedError(Exception):
 
 
 _ARCHIVE_ATTEMPTS = 3
+# PostgreSQL row locks taken in one order by every prune, so two prunes never wait on each other
+# in a cycle.
+_LOCK_BY_ID = ' ORDER BY id COLLATE "C" FOR UPDATE'
+# SQLSTATEs that certify a rolled-back transaction a run chunk may retry: lock not available,
+# deadlock detected, serialization failure.
+_RETRYABLE_SQLSTATES = frozenset({"55P03", "40P01", "40001"})
 _SESSION_PREIMAGES = ("artifacts", "plays", "team_messages", "dispatch_outbox")
 
 
@@ -940,8 +946,18 @@ async def _prune_run_chunk(
         return 0, 0
 
     run_ids = sorted(set(run_ids))
+    # On PostgreSQL the archive must hold exactly the child links the NULL updates below clear.
+    # Read committed lets each statement see rows committed after the previous one, so the
+    # runs take a key-level lock, which waits for and then fences every new chain or dispatch
+    # link (each takes FOR KEY SHARE on its run through the foreign key), and the child rows
+    # are locked when their preimages are read.
+    archive_links = archive_destination is not None and conn.dialect.name == "postgresql"
 
     await _exec_chunked(conn, "UPDATE schedule_runs SET fired_at = fired_at WHERE id", run_ids)
+    if archive_links:
+        await _fetch_chunked(
+            conn, "SELECT id FROM schedule_runs WHERE id", run_ids, suffix=_LOCK_BY_ID
+        )
 
     rows = await _fetch_chunked(
         conn,
@@ -963,15 +979,23 @@ async def _prune_run_chunk(
         run_rows = await _fetch_chunked(
             conn, "SELECT * FROM schedule_runs WHERE id", run_ids, fetch_mappings=True
         )
-        # Preimages of soft-FK rows this chunk is about to NULLIFY below.
+        # Preimages of soft-FK rows this chunk is about to NULLIFY below. On PostgreSQL each
+        # row stays locked until commit; a row another transaction holds fails the chunk at
+        # once rather than waiting behind the delivery locks, and the caller retries it.
+        child_lock = _LOCK_BY_ID + " NOWAIT" if archive_links else ""
         chain_child_rows = await _fetch_chunked(
-            conn, "SELECT * FROM schedule_runs WHERE chain_parent_id", run_ids, fetch_mappings=True
+            conn,
+            "SELECT * FROM schedule_runs WHERE chain_parent_id",
+            run_ids,
+            fetch_mappings=True,
+            suffix=child_lock,
         )
         dispatch_child_rows = await _fetch_chunked(
             conn,
             "SELECT * FROM dispatch_outbox WHERE schedule_run_id",
             run_ids,
             fetch_mappings=True,
+            suffix=child_lock,
         )
         write_archive_chunk(
             archive_destination,
@@ -1213,27 +1237,46 @@ async def prune_old_data(
             size=PRUNE_CHUNK_ROWS,
         ):
             chunk_index += 1
-            archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index, kind="run")
-            try:
-                async with AsyncExitStack() as after_transaction, db.transaction() as conn:
-                    chunk_pruned, retained = await _prune_run_chunk(
-                        conn,
-                        chunk_ids,
-                        run_ph=run_ph,
-                        retention_sql=run_retention_sql,
-                        retention_params=run_retention_params,
-                        archive_destination=PRUNE_ARCHIVE_DIR,
-                        archive_id=archive_id,
-                        after_transaction=after_transaction,
+            for attempt in range(1, _ARCHIVE_ATTEMPTS + 1):
+                archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index, kind="run")
+                try:
+                    async with AsyncExitStack() as after_transaction, db.transaction() as conn:
+                        chunk_pruned, retained = await _prune_run_chunk(
+                            conn,
+                            chunk_ids,
+                            run_ph=run_ph,
+                            retention_sql=run_retention_sql,
+                            retention_params=run_retention_params,
+                            archive_destination=PRUNE_ARCHIVE_DIR,
+                            archive_id=archive_id,
+                            after_transaction=after_transaction,
+                        )
+                except _DeliveryReadError as exc:
+                    runs_unverified += exc.count
+                except DBAPIError as exc:
+                    # These states certify that the chunk's transaction rolled back, so an
+                    # archive it wrote names rows that were not deleted.
+                    if getattr(exc.orig, "sqlstate", None) not in _RETRYABLE_SQLSTATES:
+                        raise
+                    if PRUNE_ARCHIVE_DIR is not None:
+                        (PRUNE_ARCHIVE_DIR / f"{archive_id}.zip").unlink(missing_ok=True)
+                    if attempt == _ARCHIVE_ATTEMPTS:
+                        raise PruneArchiveRetryExhaustedError(
+                            f"Could not lock run chunk {chunk_index} after {attempt} attempts"
+                        ) from exc
+                    _log.info(
+                        "PostgreSQL run prune retry: candidates=%d attempt=%d",
+                        len(chunk_ids),
+                        attempt,
                     )
-            except _DeliveryReadError as exc:
-                runs_unverified += exc.count
-            else:
-                runs_pruned += chunk_pruned
-                runs_retained_for_delivery += retained
-                if PRUNE_ARCHIVE_DIR is not None and chunk_pruned:
-                    run_archive_ids.append(archive_id)
-                await _after_prune_chunk_committed(chunk_index=chunk_index, chunk_ids=chunk_ids)
+                    continue
+                else:
+                    runs_pruned += chunk_pruned
+                    runs_retained_for_delivery += retained
+                    if PRUNE_ARCHIVE_DIR is not None and chunk_pruned:
+                        run_archive_ids.append(archive_id)
+                    await _after_prune_chunk_committed(chunk_index=chunk_index, chunk_ids=chunk_ids)
+                break
             # Same wait as in the session loop: let queued writers in between chunks.
             if PRUNE_CHUNK_PAUSE_SECONDS > 0:
                 await asyncio.sleep(PRUNE_CHUNK_PAUSE_SECONDS)
