@@ -373,6 +373,12 @@ class _ArchiveChangedError(Exception):
 
 
 _ARCHIVE_ATTEMPTS = 3
+# Seconds a run chunk waits before its second and third attempt after a lock conflict. The
+# failed attempt has rolled back by then, so nothing is locked while it waits. One chunk waits
+# at most their sum, and one pass at most _ARCHIVE_RETRY_PASS_WAIT_SECONDS in all; once that is
+# spent, a chunk retries without waiting.
+_ARCHIVE_RETRY_WAITS = (0.25, 1.0)
+_ARCHIVE_RETRY_PASS_WAIT_SECONDS = 10.0
 # PostgreSQL row locks on runs and on their child rows, taken in one order by every prune, so two
 # prunes locking overlapping chunks never wait on each other in a cycle. The order does not cover
 # a writer that holds a link to one run of a chunk and waits on another: that cycle is broken by
@@ -1241,6 +1247,7 @@ async def prune_old_data(
         # independently committed chunks (ADR-R3 shape, applied to runs).
         run_retention_sql, run_retention_params = _run_retention_predicate(cutoff)
         chunk_index = -1
+        retry_waited = 0.0
         async for chunk_ids in _candidate_chunks(
             db,
             table="schedule_runs",
@@ -1276,11 +1283,19 @@ async def prune_old_data(
                         raise PruneArchiveRetryExhaustedError(
                             f"Could not lock run chunk {chunk_index} after {attempt} attempts"
                         ) from exc
+                    wait = min(
+                        _ARCHIVE_RETRY_WAITS[attempt - 1],
+                        _ARCHIVE_RETRY_PASS_WAIT_SECONDS - retry_waited,
+                    )
                     _log.info(
-                        "PostgreSQL run prune retry: candidates=%d attempt=%d",
+                        "PostgreSQL run prune retry: candidates=%d attempt=%d wait=%.2fs",
                         len(chunk_ids),
                         attempt,
+                        max(wait, 0.0),
                     )
+                    if wait > 0:
+                        retry_waited += wait
+                        await asyncio.sleep(wait)
                     continue
                 else:
                     runs_pruned += chunk_pruned
