@@ -86,6 +86,42 @@ Decision:
    12).
 5. #3299 joins the issue relationships under the contract and fixture gate.
 
+## Amendment 2 (2026-12-17): a chat is a Run, and a Branch may hold its Runs in memory
+
+The record stays Proposed. [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D4 and D5 decide
+this change, and this amendment carries out D4's Scope clause here so the two records do not
+disagree. It covers independently admitted chats only. Every other execution path keeps D1 to D13
+as written.
+
+1. Scope. The last bullet under Context no longer excludes chat. An independently admitted chat on
+   a Branch is a Run. A Branch without requested persistence binds a private in-memory
+   `RunRepository` below the public chat adapter. A low-level model turn inside an admitted chat is
+   still not a Run.
+2. D1, the paragraph on low-level SDK operations. The in-memory repository records one Run per
+   admitted chat, with its terminal state, for the life of its Branch. It keeps D2: a Run's
+   identity is minted once and its terminal state is never rewritten, for as long as the Branch
+   lives. It claims no continuation of a named parent Run and no history after the Branch is gone.
+   A requested durable store that is missing, unavailable, schema-incompatible or lacks the
+   requested continuation fails before work is accepted, with a distinct error for each, and never
+   falls back to memory.
+3. D1, creation for chat. Exactly one Run is created after invocation admission allows the chat,
+   in the selected repository (the in-memory one included), and before any compilation,
+   provisioning or execution. A Branch with no admission gate configured has no decision to wait
+   for: its admission allows, and that allow is still the point where the Run is created. A
+   refusal, or a cancellation before admission, creates no Run. A failed creation prevents
+   compilation and every effect. A later compilation failure terminalizes the Run created for that
+   chat.
+4. D6. Nested model turns, parse repair, tools and delegated work inside an admitted chat borrow
+   its Run. Each operation keeps its own attempt identity. Only an independent admission starts
+   another Run, and a delegation edge to an independently governed child is kept.
+5. D9. An explicit continuation of a named parent Run creates a new Run with an immutable
+   `RunLineage(child_run_id, parent_run_id, "resume")` edge. It requires a verified parent in the
+   selected repository and never reopens the terminal parent. The next independent chat on the same
+   Branch is a new Run with no lineage edge. It replays the Branch's recorded conversation, which is
+   not the D9 `replay` relation.
+6. D4 and D10. Session readers keep their v1 projections. `sessions.run_id` stays CLI-run
+   provenance, including its null, and is never backfilled with a chat Run ID.
+
 ## Context
 
 `Run` is already one of LionAGI's most important product nouns. It is the unit listed in Studio,
