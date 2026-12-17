@@ -496,7 +496,7 @@
             "nargs": 0,
             "default": false,
             "choices": null,
-            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it."
+            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it."
           },
           {
             "option_strings": [
@@ -974,7 +974,7 @@
             "nargs": 0,
             "default": false,
             "choices": null,
-            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it."
+            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it."
           },
           {
             "option_strings": [

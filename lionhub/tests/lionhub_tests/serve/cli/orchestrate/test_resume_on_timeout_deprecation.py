@@ -15,6 +15,7 @@ import warnings as _warnings
 
 import pytest
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionhub.serve.cli.orchestrate import _warn_resume_on_timeout_is_inert
 
 
@@ -37,6 +38,35 @@ def test_passing_the_flag_emits_a_deprecation_warning_naming_the_command(caplog)
     assert "no effect" in message
     assert "li orchestrate flow" in message
     assert "li agent" in message
+
+
+def test_the_warning_names_the_release_that_removes_the_flag_from_orchestrate():
+    with _warnings.catch_warnings(record=True) as caught:
+        _warnings.simplefilter("always")
+        _warn_resume_on_timeout_is_inert(_args(resume_on_timeout=True))
+
+    (deprecation,) = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+    message = str(deprecation.message)
+    assert f"removed from it in lionagi {REMOVAL_RELEASE}" in message
+    assert "`li agent` implements it and keeps it" in message
+    assert "future" not in message
+
+
+@pytest.mark.parametrize("surface", ["flow", "fanout"])
+def test_the_help_text_names_the_release_and_that_li_agent_keeps_the_flag(surface):
+    from lionhub.serve.cli.orchestrate import add_orchestrate_subparser
+
+    root = argparse.ArgumentParser(prog="li", add_help=False)
+    commands = root.add_subparsers(dest="command")
+    add_orchestrate_subparser(commands)
+    orchestrate = commands.choices["o"]
+    command = next(
+        action for action in orchestrate._actions if isinstance(action, argparse._SubParsersAction)
+    ).choices[surface]
+    (option,) = [a for a in command._actions if "--resume-on-timeout" in a.option_strings]
+    assert f"removed from this command in lionagi {REMOVAL_RELEASE}" in option.help
+    assert "`li agent` implements it and keeps it" in option.help
+    assert "future" not in option.help
 
 
 def test_not_passing_the_flag_warns_nothing():
