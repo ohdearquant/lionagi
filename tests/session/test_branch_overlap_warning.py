@@ -21,7 +21,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from lionagi.operations.flow import flow, flow_stream
+from lionagi.operations.node import Operation
+from lionagi.protocols.graph.graph import Graph
 from lionagi.session.branch import _OVERLAP_WARNING, Branch
+from lionagi.session.session import Session
 from lionagi.testing import TestBranch as ScriptedBranch
 
 OVERLAP_TEXT = (
@@ -154,7 +158,7 @@ async def test_a_second_call_started_while_the_first_runs_warns_at_its_line(
     assert Path(warning.filename).resolve() == Path(__file__).resolve()
     marker = "stream" if second in STREAMS else "await"
     assert warning.lineno == _line(f"# the second call starts here: {marker}")
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 @pytest.mark.parametrize("name", COUNTED)
@@ -166,7 +170,7 @@ async def test_calls_one_after_another_never_warn(monkeypatch, name):
         await _call(branch, name)
         await _call(branch, name)
     assert _overlaps(record) == []
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 @pytest.mark.parametrize("outer", COUNTED)
@@ -184,7 +188,7 @@ async def test_a_call_made_inside_a_running_call_is_part_of_it(monkeypatch, oute
         await _call(branch, outer)
     assert replies == ["hello"]
     assert _overlaps(record) == []
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 async def test_a_custom_operation_counts_through_the_first_call_it_reaches(monkeypatch):
@@ -221,7 +225,7 @@ async def test_act_is_not_counted_as_the_first_call_or_the_second(monkeypatch):
         rig.gate.set()
         await asyncio.gather(acting, chatting, acting_again)
     assert _overlaps(record) == []
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 async def test_calls_on_separate_branches_never_warn(monkeypatch):
@@ -242,7 +246,7 @@ async def test_a_failed_call_is_no_longer_counted(monkeypatch, name):
     rig.fail = RuntimeError("provider down")
     with pytest.raises(RuntimeError, match="provider down"):
         await _call(branch, name)
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 @pytest.mark.parametrize("name", COUNTED)
@@ -251,11 +255,11 @@ async def test_a_cancelled_call_is_no_longer_counted(monkeypatch, name):
     branch = rig.branch()
     task = asyncio.create_task(_call(branch, name))
     await rig.entered_at_least(1)
-    assert branch._independent_calls == 1
+    assert branch._running_calls >= 1
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 async def test_an_overlap_raised_as_an_error_leaves_the_running_call_counted(monkeypatch):
@@ -267,10 +271,10 @@ async def test_an_overlap_raised_as_an_error_leaves_the_running_call_counted(mon
         warnings.simplefilter("error", FutureWarning)
         with pytest.raises(FutureWarning, match="one at a time"):
             await branch.chat("second")
-    assert branch._independent_calls == 1
+    assert branch._running_calls == 1
     rig.gate.set()
     await running
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 @pytest.mark.parametrize("name", STREAMS)
@@ -289,7 +293,7 @@ async def test_a_chat_in_the_loop_body_of_a_stream_is_a_second_call(monkeypatch,
     with _recorded() as record:
         await branch.chat("after the stream is exhausted")
     assert _overlaps(record) == []
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 @pytest.mark.parametrize("name", STREAMS)
@@ -308,7 +312,7 @@ async def test_an_abandoned_stream_stays_counted_until_closed(monkeypatch, name)
     with _recorded() as record:
         await branch.chat("after the stream is closed")
     assert _overlaps(record) == []
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 @pytest.mark.parametrize("name", STREAMS)
@@ -321,7 +325,7 @@ async def test_a_stream_that_never_took_a_step_is_not_counted(monkeypatch, name)
         await branch.chat("before the stream starts")
     assert _overlaps(record) == []
     await stream.aclose()
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 @pytest.mark.parametrize(("action", "expected"), [("default", 1), ("always", 50)])
@@ -350,11 +354,11 @@ async def test_a_task_started_inside_a_call_is_part_of_it_while_the_call_runs(mo
     with _recorded() as record:
         running = asyncio.create_task(branch.chat("first"))
         await rig.entered_at_least(2)
-        assert branch._independent_calls == 1
+        assert branch._running_calls == 2
         rig.gate.set()
         await asyncio.gather(running, *started)
     assert _overlaps(record) == []
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
 
 async def test_a_task_started_inside_a_call_is_its_own_call_after_that_call_ends(monkeypatch):
@@ -375,7 +379,7 @@ async def test_a_task_started_inside_a_call_is_its_own_call_after_that_call_ends
 
     rig.inside = inside
     await branch.chat("first")
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
 
     rig.gate = asyncio.Event()
     before = rig.entered
@@ -393,4 +397,175 @@ async def test_a_task_started_inside_a_call_is_its_own_call_after_that_call_ends
     (warning,) = _overlaps(from_the_inherited_task)
     assert warning.lineno == _line("# the late call starts here")
     assert len(_overlaps(from_a_fresh_task)) == 1
-    assert branch._independent_calls == 0
+    assert branch._running_calls == 0
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    for _ in range(10_000):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition never held")
+
+
+async def test_a_call_that_outlives_the_call_it_was_part_of_still_counts():
+    """A call made from a task of a running call is part of it, and stays counted until it
+    ends: a call started after the first one ended overlaps it."""
+    branch = ScriptedBranch.from_text(["hello"] * 8)
+    reply = branch.chat_model.invoke
+    gates = [asyncio.Event() for _ in range(3)]
+    held: list[asyncio.Event] = []
+    started: list[asyncio.Task] = []
+
+    async def invoke(*args, **kwargs):
+        gate = gates[len(held)]
+        held.append(gate)
+        if len(held) == 1:
+            started.append(asyncio.create_task(branch.chat("from a task of the first call")))
+        await gate.wait()
+        return await reply(*args, **kwargs)
+
+    branch.chat_model.invoke = AsyncMock(side_effect=invoke)
+    with _recorded() as record:
+        first = asyncio.create_task(branch.chat("first"))
+        await _until(lambda: len(held) == 2)
+        assert branch._running_calls == 2
+        gates[0].set()
+        await first
+        assert branch._running_calls == 1
+        later = asyncio.create_task(_call(branch, "chat"))
+        await _until(lambda: len(held) == 3)
+    gates[1].set()
+    gates[2].set()
+    await asyncio.gather(later, *started)
+
+    (warning,) = _overlaps(record)
+    assert warning.lineno == _line("# the second call starts here: await")
+    assert branch._running_calls == 0
+
+
+FLOWS = ("flow", "Session.flow", "flow_stream", "Session.flow_stream")
+
+
+def _session(branch: Branch) -> Session:
+    return Session(default_branch=branch)
+
+
+def _parallel_graph(count: int = 3) -> Graph:
+    graph = Graph()
+    for number in range(count):
+        graph.add_node(Operation(operation="chat", parameters={"instruction": f"task {number}"}))
+    return graph
+
+
+async def _flow(session: Session, graph: Graph, entry: str) -> Any:
+    if entry == "flow":
+        return await flow(session, graph, parallel=True)  # the flow starts here: flow
+    if entry == "Session.flow":
+        return await session.flow(graph, parallel=True)  # the flow starts here: Session.flow
+    stream = flow_stream(session, graph) if entry == "flow_stream" else session.flow_stream(graph)
+    return [event async for event in stream]  # the flow starts here: stream
+
+
+@pytest.mark.parametrize("entry", FLOWS)
+async def test_operations_a_flow_runs_on_its_branch_are_part_of_it(monkeypatch, entry):
+    rig = _Rig(monkeypatch)
+    branch = rig.branch()
+    session = _session(branch)
+    with _recorded() as record:
+        running = asyncio.create_task(_flow(session, _parallel_graph(), entry))
+        await rig.entered_at_least(3)
+        rig.gate.set()
+        await running
+    assert _overlaps(record) == []
+    assert branch._running_calls == 0
+
+
+@pytest.mark.parametrize("entry", FLOWS)
+async def test_a_chat_started_from_outside_a_running_flow_warns_at_its_line(monkeypatch, entry):
+    rig = _Rig(monkeypatch)
+    branch = rig.branch()
+    session = _session(branch)
+    with _recorded() as record:
+        running = asyncio.create_task(_flow(session, _parallel_graph(), entry))
+        await rig.entered_at_least(3)
+        outside = asyncio.create_task(_call(branch, "chat"))
+        await rig.entered_at_least(4)
+        rig.gate.set()
+        await asyncio.gather(running, outside)
+
+    (warning,) = _overlaps(record)
+    assert warning.lineno == _line("# the second call starts here: await")
+    assert branch._running_calls == 0
+
+
+@pytest.mark.parametrize("entry", FLOWS)
+async def test_a_flow_started_while_a_chat_runs_warns_at_its_line(monkeypatch, entry):
+    rig = _Rig(monkeypatch)
+    branch = rig.branch()
+    session = _session(branch)
+    running = asyncio.create_task(branch.chat("first"))
+    await rig.entered_at_least(1)
+    with _recorded() as record:
+        flowing = asyncio.create_task(_flow(session, _parallel_graph(), entry))
+        await rig.entered_at_least(4)
+    rig.gate.set()
+    await asyncio.gather(running, flowing)
+
+    (warning,) = _overlaps(record)
+    marker = entry if entry in ("flow", "Session.flow") else "stream"
+    assert warning.lineno == _line(f"# the flow starts here: {marker}")
+    assert branch._running_calls == 0
+
+
+@pytest.mark.parametrize("entry", FLOWS)
+async def test_a_flow_after_a_flow_never_warns(monkeypatch, entry):
+    rig = _Rig(monkeypatch)
+    rig.gate.set()
+    branch = rig.branch()
+    session = _session(branch)
+    with _recorded() as record:
+        await _flow(session, _parallel_graph(), entry)
+        assert branch._running_calls == 0
+        await _flow(session, _parallel_graph(), entry)
+    assert _overlaps(record) == []
+    assert branch._running_calls == 0
+
+
+@pytest.mark.parametrize("entry", FLOWS)
+async def test_a_flow_whose_operations_failed_is_no_longer_counted(monkeypatch, entry):
+    rig = _Rig(monkeypatch)
+    rig.fail = RuntimeError("provider down")
+    branch = rig.branch()
+    session = _session(branch)
+    with contextlib.suppress(Exception):
+        await _flow(session, _parallel_graph(), entry)
+    assert rig.entered >= 1
+    assert branch._running_calls == 0
+
+    rig.fail = None
+    rig.gate.set()
+    with _recorded() as record:
+        await _flow(session, _parallel_graph(), entry)
+    assert _overlaps(record) == []
+    assert branch._running_calls == 0
+
+
+@pytest.mark.parametrize("entry", FLOWS)
+async def test_a_cancelled_flow_is_no_longer_counted(monkeypatch, entry):
+    rig = _Rig(monkeypatch)
+    branch = rig.branch()
+    session = _session(branch)
+    running = asyncio.create_task(_flow(session, _parallel_graph(), entry))
+    await rig.entered_at_least(3)
+    assert branch._running_calls > 0
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert branch._running_calls == 0
+
+    rig.gate.set()
+    with _recorded() as record:
+        await _flow(session, _parallel_graph(), entry)
+    assert _overlaps(record) == []
+    assert branch._running_calls == 0

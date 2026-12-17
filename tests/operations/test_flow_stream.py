@@ -105,6 +105,39 @@ async def test_early_break_does_not_hang():
     assert seen == 1
 
 
+@pytest.mark.parametrize("entry", ["session", "module"])
+def test_a_stream_left_open_at_loop_shutdown_lets_the_loop_close(entry):
+    """A stream abandoned mid-way is closed by the event loop's shutdown, after the loop has
+    already cancelled the stream's driver task; closing it must not wait for that driver."""
+    import asyncio
+    import threading
+
+    async def quick(**kw):
+        return "x"
+
+    async def slow(**kw):
+        await anyio.sleep(10)
+        return "never"
+
+    async def main():
+        session = _session(quick=quick, slow=slow)
+        g = Graph()
+        g.add_node(create_operation("quick", parameters={}))
+        g.add_node(create_operation("slow", parameters={}))
+        stream = session.flow_stream(g) if entry == "session" else flow_stream(session, g)
+        async for _ev in stream:
+            break
+
+    closed = threading.Event()
+
+    def run():
+        asyncio.run(main())
+        closed.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    assert closed.wait(10), "the event loop never finished closing"
+
+
 @pytest.mark.asyncio
 async def test_dependent_op_streams_after_predecessor():
     order = []

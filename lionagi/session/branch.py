@@ -141,18 +141,20 @@ _COUNTED_CALLS: ContextVar[tuple["_IndependentCall", ...]] = ContextVar(
 
 
 class _IndependentCall:
-    """One independent call on a Branch, counted so that an overlap can be reported.
+    """One call on a Branch, counted while it runs so that an overlap can be reported.
 
     lionagi 2.0.0 runs the independent calls on one Branch one at a time. Until then, an
-    independent call that starts while another is still running on the same Branch emits a
-    ``FutureWarning`` that names the line which started it.
+    independent call that starts while another call is still running on the same Branch emits
+    a ``FutureWarning`` that names the line which started it.
 
-    Counted: ``chat``, ``chat_and_record``, ``communicate``, ``operate``, ``ReAct``, and the
-    streams ``run`` and ``ReActStream``. ``act`` is not counted, as the first call or as the
-    second. A custom operation counts through the first of these it reaches. A counted method
-    called while the current context is inside a counted call on the same Branch is part of
-    that call: ``chat_and_record`` reaching ``chat``, or ``operate`` reaching ``communicate``,
-    is one call.
+    Counted: ``chat``, ``chat_and_record``, ``communicate``, ``operate``, ``ReAct``, the
+    streams ``run`` and ``ReActStream``, and a flow on the Branch its root operations run on.
+    ``act`` is not counted, as the first call or as the second. A custom operation counts
+    through the first of these it reaches. A counted method called while the current context
+    is inside a running call on the same Branch is part of that call and never warns:
+    ``chat_and_record`` reaching ``chat``, ``operate`` reaching ``communicate``, or an
+    operation a flow dispatches. It is still counted until it ends, so if it outlives the
+    call it was part of, a call started after that one ended overlaps it.
 
     A stream is one call from its first step until it is exhausted or closed. The consumer's
     loop body runs outside it, so a chat started there is a second call. A stream abandoned
@@ -171,11 +173,10 @@ class _IndependentCall:
 
     def _admit(self, stacklevel: int) -> None:
         branch = self._branch
-        if any(held._counted and held._branch is branch for held in _COUNTED_CALLS.get()):
-            return
-        if branch._independent_calls:
+        nested = any(held._counted and held._branch is branch for held in _COUNTED_CALLS.get())
+        if not nested and branch._running_calls:
             warnings.warn(_OVERLAP_WARNING, FutureWarning, stacklevel=stacklevel + 1)
-        branch._independent_calls += 1
+        branch._running_calls += 1
         self._counted = True
 
     def _inside(self) -> Any:
@@ -184,8 +185,7 @@ class _IndependentCall:
     def __enter__(self) -> "_IndependentCall":
         # Entered by the entry point itself, so stacklevel 3 is the line that called it.
         self._admit(3)
-        if self._counted:
-            self._token = self._inside()
+        self._token = self._inside()
         return self
 
     def __exit__(self, *exc_info: object) -> None:
@@ -211,7 +211,7 @@ class _IndependentCall:
         """End the call; a second release does nothing."""
         if self._counted:
             self._counted = False
-            self._branch._independent_calls -= 1
+            self._branch._running_calls -= 1
 
 
 class Branch(Element, Relational):
@@ -247,8 +247,8 @@ class Branch(Element, Relational):
         default_factory=lambda: ContextVar("last_context_report", default=None)
     )
     _last_context_report_fallback: Any = PrivateAttr(None)
-    # Independent calls running on this Branch; see _IndependentCall.
-    _independent_calls: int = PrivateAttr(0)
+    # Calls running on this Branch, a call part of another included; see _IndependentCall.
+    _running_calls: int = PrivateAttr(0)
 
     def __init__(
         self,
