@@ -1,13 +1,15 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+import functools
 import logging
 import warnings
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal, NoReturn
 
 from pydantic import BaseModel, JsonValue
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._errors import ItemNotFoundError
 from lionagi.ln.concurrency._compat import BaseExceptionGroup as _BaseExceptionGroup
 
@@ -617,14 +619,35 @@ def create_message(
     action_request: ActionRequest | None = None,
     action_response: ActionResponse | Any = None,
 ) -> System | ActionResponse | ActionRequest | AssistantResponse | Instruction:
-    warnings.warn(
-        "lionagi.protocols.messages.create_message is deprecated; "
-        "use MessageManager.create_message instead.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
     params = {k: v for k, v in locals().items() if v is not None}
     return MessageManager.create_message(**params)
+
+
+# The implementation keeps the public name, so each published spelling copies the name and
+# qualname ``create_message`` from it; the module attribute is rebound to a warning spelling below.
+_create_message = create_message
+
+
+def _deprecated_create_message(spelling: str) -> Callable[..., Any]:
+    """Return the free ``create_message`` published as ``spelling``.
+
+    Each spelling is its own function so that its warning names the path the caller used.
+    """
+
+    @functools.wraps(_create_message)
+    def create_message(*args: Any, **kwargs: Any):
+        warnings.warn(
+            f"{spelling} is deprecated and will be removed in lionagi {REMOVAL_RELEASE}; "
+            "use MessageManager.create_message instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return _create_message(*args, **kwargs)
+
+    return create_message
+
+
+create_message = _deprecated_create_message("lionagi.protocols.messages.manager.create_message")
 
 
 # File: lionagi/protocols/messages/manager.py

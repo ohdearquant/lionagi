@@ -103,6 +103,37 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "TomlAdapter": ("adapters", "TomlAdapter"),
 }
 
+_LNDL_ROOT_NAMES = frozenset(name for name, (module, _) in _LAZY_MAP.items() if module == "lndl")
+
+
+def _lndl_root_name(name: str):
+    """Return a root LNDL name from the package it moved to, warning by that name.
+
+    The destination and removal release come from the move table row for ``lionagi.lndl``.
+    The destination is imported directly, so the module-level move warning does not stand in
+    for this name's own warning.
+    """
+    import importlib
+    import warnings
+
+    from ._moved import _row
+
+    row = _row(f"{__name__}.lndl")
+    try:
+        module = importlib.import_module(row.new)
+    except ImportError:
+        # Without the hub, the old path reports the missing installation as it always has.
+        return lazy_import(name, _LAZY_MAP, __name__, globals())
+    value = getattr(module, name)
+    warnings.warn(
+        f"lionagi.{name} is deprecated and will be removed in lionagi {row.removed_in}; "
+        f"import {name} from {row.new} instead.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    globals()[name] = value
+    return value
+
 
 def __getattr__(name: str):
     if name in ("BaseModel", "Field"):
@@ -116,6 +147,14 @@ def __getattr__(name: str):
 
         globals()["types"] = types
         return types
+    if name == "create_message":
+        # Its own function, so the warning names this spelling.
+        from .protocols.messages.manager import _deprecated_create_message
+
+        value = globals()[name] = _deprecated_create_message("lionagi.create_message")
+        return value
+    if name in _LNDL_ROOT_NAMES:
+        return _lndl_root_name(name)
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 
