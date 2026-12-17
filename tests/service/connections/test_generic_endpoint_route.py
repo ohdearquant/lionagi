@@ -81,6 +81,23 @@ def test_imodel_without_an_endpoint_name_reaches_chat_completions():
     assert _through_imodel().config.full_url == f"{BASE_URL}/chat/completions"
 
 
+def test_an_endpoint_given_as_none_reaches_chat_completions():
+    through_match = _through_match_endpoint(endpoint=None)
+    through_imodel = iModel(
+        provider="openai",
+        model="a-model",
+        base_url=BASE_URL,
+        openai_compatible=True,
+        api_key=KEY,
+        provider_catalog=_empty_catalog(),
+        endpoint=None,
+    ).endpoint
+
+    for built in (through_match, through_imodel):
+        assert built.config.endpoint == "chat/completions"
+        assert built.config.full_url == f"{BASE_URL}/chat/completions"
+
+
 @pytest.mark.parametrize("path", ["v1/chat/completions", "responses", "Chat"])
 def test_any_other_endpoint_name_is_the_callers_path(path):
     built = _through_match_endpoint(endpoint=path)
