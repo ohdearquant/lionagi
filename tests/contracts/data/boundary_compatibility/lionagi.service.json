@@ -73,7 +73,7 @@
       "__all__ = (\"APICalling\", \"estimate_payload_input_tokens\")"
     ],
     "lionagi/service/connections/cli_endpoint.py": [
-      "def __getattr__(name: str):\n    if name == \"CLIEndpoint\":\n        warnings.warn(\n            f\"CLIEndpoint is deprecated and will be removed in lionagi {KEPT_USE_REMOVAL_RELEASE}. \"\n            \"Use AgenticEndpoint from lionagi.service.connections instead.\",\n            DeprecationWarning,\n            stacklevel=2,\n        )\n        return AgenticEndpoint\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
+      "def __getattr__(name: str):\n    if name == \"CLIEndpoint\":\n        # Imported here so the module's public names stay what they were.\n        from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE\n\n        warnings.warn(\n            f\"CLIEndpoint is deprecated and will be removed in lionagi {KEPT_USE_REMOVAL_RELEASE}. \"\n            \"Use AgenticEndpoint from lionagi.service.connections instead.\",\n            DeprecationWarning,\n            stacklevel=2,\n        )\n        return AgenticEndpoint\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
     ],
     "lionagi/service/connections/endpoint.py": [
       "__all__ = (\"Endpoint\",)"
