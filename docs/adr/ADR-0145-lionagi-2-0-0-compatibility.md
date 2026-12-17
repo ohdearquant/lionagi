@@ -10,6 +10,12 @@
   [ADR-0093](ADR-0093-external-memory-adapter-fidelity-contract.md) D5. Applies [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D7, [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) D1, D4, D5 and H3, [ADR-0138](ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md) F7,
   [ADR-0139](ADR-0139-cli-package-location-and-console-script-ownership.md) Amendment 7 and [ADR-0140](ADR-0140-provider-discovery-contract.md) D1, D2 and D7.
 
+## Amendment 1 (2026-12-17): a second spelling of `adapt_legacy_hook`
+
+The D1 row for `adapt_legacy_hook` also covers `lionhub.agent.gate.adapt_legacy_hook`, which
+re-exports the same function; that spelling is removed with it in 2.0.0 and carries its own D3
+warning test.
+
 ## Context
 
 Source locations refer to [the examined tree](https://github.com/ohdearquant/lionagi/tree/a11bb2b264ec547d097e014cdd9271a74dcbbd5e).
