@@ -15,6 +15,10 @@ async def store(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "DEFAULT_DB_PATH", tmp_path / "state.db")
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("LIONAGI_RUN_ID", raising=False)
+    # A run allocated earlier in this process would otherwise become the session's run_id.
+    from lionhub.orchestration import runs as _runs
+
+    monkeypatch.setattr(_runs, "_ALLOCATED_RUN_ID", None)
     yield module
     await module.close_shared_db()
 
