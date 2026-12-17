@@ -10,7 +10,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
-from hypothesis.stateful import Bundle, RuleBasedStateMachine, invariant, rule
+from hypothesis.stateful import (
+    Bundle,
+    RuleBasedStateMachine,
+    invariant,
+    rule,
+    run_state_machine_as_test,
+)
 
 from lionagi._errors import ExistsError, NotFoundError
 from lionagi._runs.lifecycle import RunLifecycle
@@ -286,7 +292,8 @@ class RunLifecycleMachine(RuleBasedStateMachine):
                 assert record is self.ended[run_id]
 
 
-RunLifecycleMachine.TestCase.settings = settings(
-    max_examples=60, stateful_step_count=40, deadline=None
-)
-TestRunLifecycleMachine = RunLifecycleMachine.TestCase
+def test_random_command_sequences_keep_every_run_consistent():
+    run_state_machine_as_test(
+        RunLifecycleMachine,
+        settings=settings(max_examples=60, stateful_step_count=40, deadline=None),
+    )
