@@ -34,6 +34,7 @@ from lionagi.ln.concurrency import (
     is_cancelled,
 )
 from lionagi.models.note import Note
+from lionagi.operations._overlap import _counts_calls, _IndependentCall
 from lionagi.operations.node import Operation, create_operation
 from lionagi.protocols.generic.event import Event
 from lionagi.protocols.graph.edge import Edge
@@ -1568,24 +1569,28 @@ class ReactiveExecutor(DependencyAwareExecutor):
             # generator must not span a task group across `yield` — anyio forbids
             # it — so the driver runs detached and the generator only drains the
             # channel. Closing `send` on completion ends the consumer's loop.
-            with driver_cancel_scope:
-                try:
-                    async with create_task_group() as tg:
-                        self._tg = tg
-                        for node in initial:
-                            self._announce_queued(node)
-                            tg.start_soon(self._run_tracked, node)
-                except get_cancelled_exc_class():
-                    # Any entry point that announces must also sweep -- see the
-                    # note at the first of these. Hand-placed, so a new entry
-                    # point repeats it or strands its announced operations.
-                    self._cancel_announced_unfinished()
-                    raise  # let driver_cancel_scope absorb our own cancellation
-                except BaseException as e:  # noqa: BLE001
-                    driver_errors.append(e)
-                finally:
-                    await send.aclose()
-            driver_done.set()
+            try:
+                with driver_cancel_scope:
+                    try:
+                        async with create_task_group() as tg:
+                            self._tg = tg
+                            for node in initial:
+                                self._announce_queued(node)
+                                tg.start_soon(self._run_tracked, node)
+                    except get_cancelled_exc_class():
+                        # Any entry point that announces must also sweep -- see the
+                        # note at the first of these. Hand-placed, so a new entry
+                        # point repeats it or strands its announced operations.
+                        self._cancel_announced_unfinished()
+                        raise  # let driver_cancel_scope absorb our own cancellation
+                    except BaseException as e:  # noqa: BLE001
+                        driver_errors.append(e)
+                    finally:
+                        await send.aclose()
+            finally:
+                # Also when the driver task itself is cancelled from outside (the event loop
+                # shutting down): a stream closed after that waits on this and would never end.
+                driver_done.set()
 
         # The driver needs a detached task: the generator must outlive any single
         # anyio task-group scope, which is unsafe on Trio once the consumer can
@@ -2075,7 +2080,13 @@ async def flow(
     if on_progress is not None:
         executor.on_progress = on_progress
 
-    return await executor.execute()
+    root = branch or session.default_branch
+    if not _counts_calls(root):
+        return await executor.execute()
+    # One call on the Branch its root operations run on: the operations it dispatches there
+    # are part of it, and a chat started on that Branch from outside the flow overlaps it.
+    with _IndependentCall(root):
+        return await executor.execute()
 
 
 async def flow_stream(
@@ -2104,8 +2115,27 @@ async def flow_stream(
         node_builder=node_builder,
         max_spawn=max_spawn,
     )
-    async for event in executor.execute_stream():
-        yield event
+    root = branch or session.default_branch
+    if not _counts_calls(root):
+        async for event in executor.execute_stream():
+            yield event
+        return
+    # Counted from its first step until it ends or is closed; see flow(). The operations run in
+    # the driver task the first step starts, which copies the context that step runs in, so
+    # only that step runs inside the call.
+    events = executor.execute_stream()
+    call = _IndependentCall(root)
+    call.open()
+    try:
+        try:
+            first = await call.step(events)
+        except StopAsyncIteration:
+            return
+        yield first
+        async for event in events:
+            yield event
+    finally:
+        call.release()
 
 
 def cleanup_flow_results(

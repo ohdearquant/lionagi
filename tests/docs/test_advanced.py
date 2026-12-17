@@ -46,12 +46,17 @@ class TestPerformance:
 
     @pytest.mark.asyncio
     async def test_parallel_communicate_with_gather(self, mocked_branch):
-        """asyncio.gather works with multiple mocked branch.communicate calls."""
-        results = await asyncio.gather(
-            mocked_branch.communicate("Task A"),
-            mocked_branch.communicate("Task B"),
-            mocked_branch.communicate("Task C"),
-        )
+        """asyncio.gather works with multiple mocked branch.communicate calls.
+
+        The calls overlap on one Branch, which 1.x allows with a FutureWarning:
+        2.0.0 runs chats on one Branch one at a time.
+        """
+        with pytest.warns(FutureWarning, match="A chat started on a Branch"):
+            results = await asyncio.gather(
+                mocked_branch.communicate("Task A"),
+                mocked_branch.communicate("Task B"),
+                mocked_branch.communicate("Task C"),
+            )
         assert len(results) == 3
         for r in results:
             assert isinstance(r, str)
