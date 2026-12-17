@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
+from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.config import settings
 from lionagi.ln import AlcallParams
 from lionagi.ln.types import Unset
@@ -194,8 +195,8 @@ class Branch(Element, Relational):
             warnings.warn(
                 "system_template is deprecated and has no effect. "
                 "Template rendering has been removed from the message "
-                "system. This parameter will be removed in a future "
-                "release.",
+                f"system. This parameter will be removed in lionagi "
+                f"{KEPT_USE_REMOVAL_RELEASE}.",
                 DeprecationWarning,
                 stacklevel=2,
             )
@@ -206,8 +207,8 @@ class Branch(Element, Relational):
             warnings.warn(
                 "system_template_context is deprecated and has no "
                 "effect. Template rendering has been removed from the "
-                "message system. This parameter will be removed in a "
-                "future release.",
+                f"message system. This parameter will be removed in "
+                f"lionagi {KEPT_USE_REMOVAL_RELEASE}.",
                 DeprecationWarning,
                 stacklevel=2,
             )

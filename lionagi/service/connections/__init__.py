@@ -4,6 +4,8 @@
 import warnings
 from typing import TYPE_CHECKING
 
+from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
+
 from .agentic_endpoint import AgenticEndpoint
 from .api_calling import APICalling
 from .endpoint import Endpoint
@@ -55,7 +57,7 @@ def __getattr__(name: str):
         return compose_provider_catalog
     if name == "CLIEndpoint":
         warnings.warn(
-            "CLIEndpoint is deprecated and will be removed in a future release. "
+            f"CLIEndpoint is deprecated and will be removed in lionagi {KEPT_USE_REMOVAL_RELEASE}. "
             "Use AgenticEndpoint from lionagi.service.connections instead.",
             DeprecationWarning,
             stacklevel=2,

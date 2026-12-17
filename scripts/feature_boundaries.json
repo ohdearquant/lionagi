@@ -9,6 +9,10 @@
       "layer": "foundation",
       "owner": "class_registry"
     },
+    "lionagi._deprecation": {
+      "layer": "foundation",
+      "owner": "compatibility"
+    },
     "lionagi._errors": {
       "layer": "contracts",
       "owner": "errors"

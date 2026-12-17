@@ -52,6 +52,7 @@ MODULE_RULES = {
 ROOT_MODULES = {
     "lionagi": ("sdk", "public_api"),
     "lionagi._class_registry": ("foundation", "class_registry"),
+    "lionagi._deprecation": ("foundation", "compatibility"),
     "lionagi._errors": ("contracts", "errors"),
     "lionagi._feature_errors": ("contracts", "errors"),
     "lionagi._lionagi_dir_trust": ("sdk", "configuration"),

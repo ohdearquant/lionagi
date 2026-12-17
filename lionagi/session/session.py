@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 from pydantic import Field, JsonValue, PrivateAttr, field_serializer, model_validator
 from typing_extensions import Self
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.protocols.memory import InMemoryStore, MemoryStore
 from lionagi.protocols.types import (
     ID,
@@ -464,7 +465,7 @@ def _warn_inert_param(method: str, name: str) -> None:
 
     warnings.warn(
         f"Session.{method}({name}=...) has no effect and is deprecated; "
-        "it will be removed in a future minor release.",
+        f"it will be removed in lionagi {REMOVAL_RELEASE}.",
         DeprecationWarning,
         stacklevel=3,
     )
