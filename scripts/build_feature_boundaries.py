@@ -32,6 +32,7 @@ MODULE_RULES = {
     "lionagi.protocols.graph": ("sdk", "graph"),
     "lionagi.protocols.messages": ("sdk", "messages"),
     "lionagi.session": ("sdk", "session"),
+    "lionagi._runs": ("sdk", "runs"),
     "lionagi.operations": ("sdk", "operations"),
     "lionagi.service": ("sdk", "model_invocation"),
     "lionagi.service.accounts": ("adapter", "accounts"),
