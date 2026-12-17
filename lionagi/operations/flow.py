@@ -2085,7 +2085,7 @@ async def flow(
         return await executor.execute()
     # One call on the Branch its root operations run on: the operations it dispatches there
     # are part of it, and a chat started on that Branch from outside the flow overlaps it.
-    with _IndependentCall(root):
+    async with _IndependentCall(root):
         return await executor.execute()
 
 
@@ -2124,9 +2124,7 @@ async def flow_stream(
     # the driver task the first step starts, which copies the context that step runs in, so
     # only that step runs inside the call.
     events = executor.execute_stream()
-    call = _IndependentCall(root)
-    call.open()
-    try:
+    async with _IndependentCall(root, stream=True) as call:
         try:
             first = await call.step(events)
         except StopAsyncIteration:
@@ -2134,8 +2132,6 @@ async def flow_stream(
         yield first
         async for event in events:
             yield event
-    finally:
-        call.release()
 
 
 def cleanup_flow_results(

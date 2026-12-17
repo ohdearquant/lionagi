@@ -404,7 +404,7 @@ class Session(Node, Relational):
 
         # Counted here as well as in flow(), so an overlap names the line that called this.
         counted = isinstance(branch, Branch)
-        with _IndependentCall(branch) if counted else contextlib.nullcontext():
+        async with _IndependentCall(branch) if counted else contextlib.nullcontext():
             return await flow(
                 session=self,
                 graph=graph,
@@ -467,9 +467,7 @@ class Session(Node, Relational):
             return
         # Counted here as well as in flow_stream(), so an overlap names the consumer's line;
         # only the first step runs inside the call, as there.
-        call = _IndependentCall(branch)
-        call.open()
-        try:
+        async with _IndependentCall(branch, stream=True) as call:
             try:
                 first = await call.step(events)
             except StopAsyncIteration:
@@ -477,8 +475,6 @@ class Session(Node, Relational):
             yield first
             async for event in events:
                 yield event
-        finally:
-            call.release()
 
 
 def _warn_inert_param(method: str, name: str) -> None:

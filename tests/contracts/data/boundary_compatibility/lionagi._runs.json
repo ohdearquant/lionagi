@@ -1,5 +1,8 @@
 {
   "package_exports": {
+    "lionagi/_runs/chat.py": [
+      "__all__ = (\"ChatRuns\",)"
+    ],
     "lionagi/_runs/lifecycle.py": [
       "__all__ = (\"RunLifecycle\", \"RunLifecycleOutcome\")"
     ],
@@ -14,6 +17,9 @@
     ]
   },
   "public_definitions": {
+    "lionagi/_runs/chat.py": [
+      "ChatRuns"
+    ],
     "lionagi/_runs/lifecycle.py": [
       "RunLifecycle",
       "RunLifecycleOutcome"
