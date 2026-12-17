@@ -86,7 +86,7 @@
       "from .assistant_response import AssistantResponse, AssistantResponseContent",
       "from .base import MESSAGE_FIELDS, MessageRole, SenderRecipient",
       "from .instruction import Instruction, InstructionContent",
-      "from .manager import MessageManager, create_message",
+      "from .manager import MessageManager, _deprecated_create_message",
       "from .message import Message, MessageContent, RoledMessage",
       "from .prepare import prepare_messages_for_chat",
       "from .rendering import CustomParser, CustomRenderer, StructureFormat",
@@ -247,8 +247,7 @@
       "InstructionContent"
     ],
     "lionagi/protocols/messages/manager.py": [
-      "MessageManager",
-      "create_message"
+      "MessageManager"
     ],
     "lionagi/protocols/messages/message.py": [
       "Message",
