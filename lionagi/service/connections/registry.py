@@ -701,9 +701,13 @@ class EndpointRegistry:
 
         from .endpoint import Endpoint, EndpointConfig
 
+        # "chat" is the endpoint key every declared provider maps to its chat-completions path,
+        # and iModel's default; the generic endpoint has no declaration to map it, so it is mapped
+        # here, and so is an unset endpoint (None or empty). Any other name is the caller's path
+        # and is kept.
         config = EndpointConfig(
             provider=provider,
-            endpoint=endpoint or "chat/completions",
+            endpoint="chat/completions" if not endpoint or endpoint == "chat" else endpoint,
             name="openai_compatible_chat",
             auth_type="bearer",
             content_type="application/json",

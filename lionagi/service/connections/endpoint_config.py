@@ -121,6 +121,15 @@ class EndpointConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_api_key(self):
+        self._resolve_api_key()
+        return self
+
+    def _resolve_api_key(self) -> None:
+        """Set the key requests send from ``api_key`` and ``api_key_env``.
+
+        Construction runs it once; ``update`` runs it again whenever either field changes, so a
+        key handed to an endpoint after its config was built is the key its requests carry.
+        """
         if name := self._api_key_reference():
             self._api_key = self._resolve_api_key_reference(name)
         elif self.api_key is not None:
@@ -141,8 +150,6 @@ class EndpointConfig(BaseModel):
                         self._api_key = os.getenv(self.api_key)
                     except AttributeError:
                         self._api_key = os.getenv(self.api_key, self.api_key)
-
-        return self
 
     def _api_key_reference(self) -> str | None:
         if not self.api_key_env or isinstance(self.api_key, SecretStr):
@@ -258,13 +265,19 @@ class EndpointConfig(BaseModel):
         if "kwargs" in kwargs:
             self.kwargs.update(kwargs.pop("kwargs"))
 
+        key_changed = False
         for key, value in kwargs.items():
             if hasattr(self, key):
                 setattr(self, key, value)
                 if key == "api_key":
                     self._api_key_explicit = True
+                if key in ("api_key", "api_key_env"):
+                    key_changed = True
             else:
                 self.kwargs[key] = value
+        if key_changed:
+            self._api_key = None
+            self._resolve_api_key()
 
     def validate_payload(self, data: dict[str, Any]) -> dict[str, Any]:
         """Validate payload data against the request_options model."""
