@@ -8,8 +8,11 @@ from .agentic_endpoint import AgenticEndpoint
 
 def __getattr__(name: str):
     if name == "CLIEndpoint":
+        # Imported here so the module's public names stay what they were.
+        from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
+
         warnings.warn(
-            "CLIEndpoint is deprecated and will be removed in a future release. "
+            f"CLIEndpoint is deprecated and will be removed in lionagi {KEPT_USE_REMOVAL_RELEASE}. "
             "Use AgenticEndpoint from lionagi.service.connections instead.",
             DeprecationWarning,
             stacklevel=2,

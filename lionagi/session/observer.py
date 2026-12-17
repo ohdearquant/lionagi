@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln.concurrency import Lock, maybe_await
 from lionagi.ln.types import Filter, RoleFilter, TypeFilter, all_of
 from lionagi.protocols._concepts import Observable, Observer
@@ -555,8 +556,10 @@ class SessionObserver(Observer):
         if _bound_db is None:
             logger.warning(
                 "bind_db_persistence for session %s was given no store, so no signal is written; "
-                "pass db= an open state store (lionhub.state.db.StateDB) to persist signals",
+                "pass db= an open state store (lionhub.state.db.StateDB) to persist signals; "
+                "lionagi %s rejects a call without one",
                 session_id,
+                REMOVAL_RELEASE,
             )
             return
 

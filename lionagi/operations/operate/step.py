@@ -6,6 +6,7 @@
 import warnings
 from typing import TYPE_CHECKING, Literal
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln.types import Operable, Spec
 
 from ..fields import _get_default_spec
@@ -67,7 +68,7 @@ class Step:
         for _pname, _pval in _deprecated_ignored.items():
             if _pval is not None:
                 warnings.warn(
-                    f"{_pname} is deprecated and will be removed in v0.29.0",
+                    f"{_pname} is deprecated, has no effect, and will be removed in lionagi {REMOVAL_RELEASE}",
                     DeprecationWarning,
                     stacklevel=2,
                 )

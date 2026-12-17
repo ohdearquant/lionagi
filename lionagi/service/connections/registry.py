@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import BaseModel
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln import (
     HashAlgorithm,
     compute_hash,
@@ -686,7 +687,7 @@ class EndpointRegistry:
                 warnings.warn(
                     f"provider {provider!r} is not registered; routing to the "
                     "generic OpenAI-compatible endpoint because base_url= was "
-                    "given. This implicit fallback is deprecated -- pass "
+                    f"given. This implicit fallback is removed in lionagi {REMOVAL_RELEASE}; pass "
                     "openai_compatible=True explicitly (e.g. "
                     "match_endpoint(..., openai_compatible=True)) to silence "
                     "this warning.",
