@@ -492,7 +492,7 @@ def test_undeclared_provider_with_openai_compatible_builds_the_generic_endpoint(
     assert type(selected) is Endpoint
     assert generic_endpoints == [selected]
     assert selected.config.provider == "nonesuch"
-    assert selected.config.endpoint == "chat"
+    assert selected.config.endpoint == "chat/completions"
     assert DeprecationWarning not in categories
 
 

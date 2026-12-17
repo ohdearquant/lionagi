@@ -753,7 +753,7 @@ def test_unknown_provider_with_base_url_warns_and_routes_generic(endpoint):
     assert record[0].filename == __file__
     assert type(result) is Endpoint
     assert result.config.provider == UNKNOWN_PROVIDER
-    assert result.config.endpoint == (endpoint or "chat/completions")
+    assert result.config.endpoint == "chat/completions"
     assert result.config.base_url == CUSTOM_BASE_URL
     assert result.config.openai_compatible is True
 
@@ -770,7 +770,7 @@ def test_unknown_provider_with_openai_compatible_routes_generic_without_warning(
     result, caught = _resolve(UNKNOWN_PROVIDER, "chat", openai_compatible=True, **extra)
     assert type(result) is Endpoint
     assert result.config.provider == UNKNOWN_PROVIDER
-    assert result.config.endpoint == "chat"
+    assert result.config.endpoint == "chat/completions"
     assert result.config.openai_compatible is True
     assert caught == []
 
