@@ -7,11 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from lionagi.operations._overlap import _OVERLAP_WARNING
 from lionagi.operations.flow import flow
 from lionagi.operations.node import Operation
 from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.branch import _OVERLAP_WARNING, Branch
+from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 from lionagi.testing import LionAGIMockFactory
 

@@ -33,9 +33,10 @@ from lionagi.protocols.types import (
 
 from .._errors import ItemNotFoundError
 from ..ln import lcall
+from ..operations._overlap import _IndependentCall
 from ..protocols.generic import Flow
 from ..protocols.messages import Message
-from .branch import Branch, OperationManager, Tool, _IndependentCall
+from .branch import Branch, OperationManager, Tool
 from .exchange import Exchange
 
 

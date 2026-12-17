@@ -34,6 +34,7 @@ from lionagi.ln.concurrency import (
     is_cancelled,
 )
 from lionagi.models.note import Note
+from lionagi.operations._overlap import _counts_calls, _IndependentCall
 from lionagi.operations.node import Operation, create_operation
 from lionagi.protocols.generic.event import Event
 from lionagi.protocols.graph.edge import Edge
@@ -2079,10 +2080,8 @@ async def flow(
     if on_progress is not None:
         executor.on_progress = on_progress
 
-    from lionagi.session.branch import Branch, _IndependentCall
-
     root = branch or session.default_branch
-    if not isinstance(root, Branch):
+    if not _counts_calls(root):
         return await executor.execute()
     # One call on the Branch its root operations run on: the operations it dispatches there
     # are part of it, and a chat started on that Branch from outside the flow overlaps it.
@@ -2116,10 +2115,8 @@ async def flow_stream(
         node_builder=node_builder,
         max_spawn=max_spawn,
     )
-    from lionagi.session.branch import Branch, _IndependentCall
-
     root = branch or session.default_branch
-    if not isinstance(root, Branch):
+    if not _counts_calls(root):
         async for event in executor.execute_stream():
             yield event
         return

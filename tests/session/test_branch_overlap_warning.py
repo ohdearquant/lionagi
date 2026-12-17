@@ -17,14 +17,15 @@ import warnings
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lionagi.operations._overlap import _OVERLAP_WARNING
 from lionagi.operations.flow import flow, flow_stream
 from lionagi.operations.node import Operation
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.branch import _OVERLAP_WARNING, Branch
+from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 from lionagi.testing import TestBranch as ScriptedBranch
 
@@ -549,6 +550,21 @@ async def test_a_flow_whose_operations_failed_is_no_longer_counted(monkeypatch, 
         await _flow(session, _parallel_graph(), entry)
     assert _overlaps(record) == []
     assert branch._running_calls == 0
+
+
+@pytest.mark.parametrize("entry", FLOWS)
+async def test_a_flow_whose_root_is_not_a_branch_is_not_counted(monkeypatch, entry):
+    stand_in = MagicMock()
+    stand_in.id = "stand-in"
+    stand_in.chat = AsyncMock(return_value="answer")
+    stand_in.get_operation = MagicMock(return_value=stand_in.chat)
+    session = _session(_Rig(monkeypatch).branch())
+    session.branches.include(stand_in)
+    session.default_branch = stand_in
+    with _recorded() as record:
+        await _flow(session, _parallel_graph(), entry)
+    assert stand_in.chat.await_count == 3
+    assert _overlaps(record) == []
 
 
 @pytest.mark.parametrize("entry", FLOWS)
