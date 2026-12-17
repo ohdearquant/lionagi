@@ -131,9 +131,11 @@ _OVERLAP_WARNING = (
     "concurrent work."
 )
 
-# The Branches whose counted call the current context is inside. The Branch objects are held,
-# not their ids, so a Branch rebuilt from another's serialized form stays a separate Branch.
-_COUNTED_CALLS: ContextVar[tuple["Branch", ...]] = ContextVar(
+# The counted calls the current context was entered from. A task started inside a call copies
+# this, and can outlive the call, so an entry only makes a call nested while it is still
+# counted. The Branch objects are compared, not their ids, so a Branch rebuilt from another's
+# serialized form stays a separate Branch.
+_COUNTED_CALLS: ContextVar[tuple["_IndependentCall", ...]] = ContextVar(
     "lionagi_branch_counted_calls", default=()
 )
 
@@ -156,23 +158,20 @@ class _IndependentCall:
     loop body runs outside it, so a chat started there is a second call. A stream abandoned
     without being closed stays counted until it is finalized.
 
-    Known gap: a task started inside a counted call copies that call's context. A call it
-    makes on the same Branch after the counted call has ended is still taken as part of that
-    call, so it does not warn, even when it overlaps another call.
+    A task started inside a counted call is part of that call only while the call runs. A
+    call it makes on the same Branch after the counted call has ended is a call of its own.
     """
 
-    __slots__ = ("_branch", "_counted", "_nested", "_token")
+    __slots__ = ("_branch", "_counted", "_token")
 
     def __init__(self, branch: "Branch") -> None:
         self._branch = branch
         self._counted = False
-        self._nested = False
         self._token = None
 
     def _admit(self, stacklevel: int) -> None:
         branch = self._branch
-        if any(held is branch for held in _COUNTED_CALLS.get()):
-            self._nested = True
+        if any(held._counted and held._branch is branch for held in _COUNTED_CALLS.get()):
             return
         if branch._independent_calls:
             warnings.warn(_OVERLAP_WARNING, FutureWarning, stacklevel=stacklevel + 1)
@@ -180,7 +179,7 @@ class _IndependentCall:
         self._counted = True
 
     def _inside(self) -> Any:
-        return _COUNTED_CALLS.set((*_COUNTED_CALLS.get(), self._branch))
+        return _COUNTED_CALLS.set((*_COUNTED_CALLS.get(), self))
 
     def __enter__(self) -> "_IndependentCall":
         # Entered by the entry point itself, so stacklevel 3 is the line that called it.

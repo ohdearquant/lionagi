@@ -264,7 +264,6 @@ tests/service/test_token_budget_import_contract.py
 tests/session/test_branch.py
 tests/session/test_branch_actionmanager_coverage.py
 tests/session/test_branch_emit.py
-tests/session/test_branch_overlap_warning.py
 tests/session/test_capabilities.py
 tests/session/test_clone_provider_session.py
 tests/session/test_control.py

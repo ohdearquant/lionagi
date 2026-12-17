@@ -22,7 +22,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from lionagi.session.branch import _OVERLAP_WARNING, Branch
-from lionagi.testing import LionAGIMockFactory
+from lionagi.testing import TestBranch as ScriptedBranch
 
 OVERLAP_TEXT = (
     "A chat started on a Branch while another was still running on it. lionagi 2.0.0 runs "
@@ -90,12 +90,12 @@ class _Rig:
         await self.gate.wait()
 
     def branch(self) -> Branch:
-        branch = LionAGIMockFactory.create_mocked_branch(response="hello")
-        reply = branch.chat_model.invoke.side_effect
+        branch = ScriptedBranch.from_text(["hello"] * 8)
+        reply = branch.chat_model.invoke
 
-        async def invoke(**kwargs):
+        async def invoke(*args, **kwargs):
             await self.hold(branch)
-            return await reply(**kwargs)
+            return await reply(*args, **kwargs)
 
         branch.chat_model.invoke = AsyncMock(side_effect=invoke)
         return branch
@@ -338,9 +338,28 @@ async def test_fifty_branches_overlapping_from_one_line(monkeypatch, action, exp
     assert len(_overlaps(record)) == expected
 
 
-async def test_known_gap_a_task_started_inside_a_call_is_taken_as_part_of_it(monkeypatch):
-    """A task started inside a counted call copies its context, so a call it makes on the
-    same Branch after that call has ended does not warn, even when it overlaps another."""
+async def test_a_task_started_inside_a_call_is_part_of_it_while_the_call_runs(monkeypatch):
+    rig = _Rig(monkeypatch)
+    branch = rig.branch()
+    started: list[asyncio.Task] = []
+
+    async def inside(_: Branch) -> None:
+        started.append(asyncio.create_task(branch.chat("from a task of the running call")))
+
+    rig.inside = inside
+    with _recorded() as record:
+        running = asyncio.create_task(branch.chat("first"))
+        await rig.entered_at_least(2)
+        assert branch._independent_calls == 1
+        rig.gate.set()
+        await asyncio.gather(running, *started)
+    assert _overlaps(record) == []
+    assert branch._independent_calls == 0
+
+
+async def test_a_task_started_inside_a_call_is_its_own_call_after_that_call_ends(monkeypatch):
+    """A task started inside a counted call copies its context and can outlive the call. A
+    call it makes on the same Branch once that call has ended overlaps like any other."""
     rig = _Rig(monkeypatch)
     rig.gate.set()
     branch = rig.branch()
@@ -349,7 +368,7 @@ async def test_known_gap_a_task_started_inside_a_call_is_taken_as_part_of_it(mon
 
     async def late_chat() -> None:
         await go.wait()
-        await branch.chat("late")
+        await branch.chat("late")  # the late call starts here
 
     async def inside(_: Branch) -> None:
         late.append(asyncio.create_task(late_chat()))
@@ -371,6 +390,7 @@ async def test_known_gap_a_task_started_inside_a_call_is_taken_as_part_of_it(mon
     rig.gate.set()
     await asyncio.gather(running, fresh, *late)
 
-    assert _overlaps(from_the_inherited_task) == []
+    (warning,) = _overlaps(from_the_inherited_task)
+    assert warning.lineno == _line("# the late call starts here")
     assert len(_overlaps(from_a_fresh_task)) == 1
     assert branch._independent_calls == 0
