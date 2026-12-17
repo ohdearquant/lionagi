@@ -4,11 +4,11 @@
 
 With no ``provider_catalog``, a selection made from the bundled provider catalog, a runtime
 registration or a provider plugin warns that lionagi 2.0.0 removes it. The warning names the
-first line on the call stack outside lionagi and lionhub, which for ``iModel``,
-``iModel.from_dict``, ``match_endpoint``, ``Branch`` and ``Session`` is the line that called
-them, so Python's default filter shows it once per call site. A call with no frame outside
-still warns, naming the outermost frame. A supplied
-catalog, a supplied ``Endpoint`` instance and the generic pair (``base_url`` with
+first line on the call stack outside lionagi and pydantic, which for ``iModel``,
+``iModel.from_dict``, ``match_endpoint``, ``Branch``, ``Session`` and a user's own pydantic
+model is the line that called them, so Python's default filter shows it once per call site. A
+call with no frame outside still warns, naming the outermost frame. A selection lionhub makes
+is not warned about, since its caller cannot change it. A supplied catalog, a supplied ``Endpoint`` instance and the generic pair (``base_url`` with
 ``openai_compatible=True``) for a provider nothing declares stay silent.
 
 The bundled catalog is lionhub's, so the tests that select from it are skipped when lionhub
@@ -17,10 +17,13 @@ cannot be imported; the runtime registration and the supplied endpoint need only
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import warnings
 
 import pytest
+from pydantic import BaseModel, model_validator
 
 from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.service.connections import (
@@ -120,6 +123,14 @@ def test_the_walk_names_the_first_frame_outside_the_prefixes():
     assert (warning.filename, warning.lineno) == (caller.f_code.co_filename, caller.f_lineno)
 
 
+def test_the_walk_returns_none_when_the_first_frame_outside_is_silent():
+    # The caller is this test, which lies outside no looked-past prefix and in a silent one.
+    assert registry._stacklevel_outside((), (__file__,)) is None
+    # This file is looked past, so the first frame outside is the test's caller.
+    caller = sys._getframe(1).f_code.co_filename
+    assert registry._stacklevel_outside((__file__,), (caller,)) is None
+
+
 def test_the_walk_names_its_caller_when_the_caller_is_outside():
     warning = _recorded(lambda: _warn_through(()))
 
@@ -187,13 +198,89 @@ def test_session_warns_at_the_line_that_constructs_it():
     assert warning.filename == __file__
 
 
+@needs_hub
+def test_a_user_model_whose_validator_selects_is_named_at_the_validator_line():
+    lines = []
+
+    class _UserModel(BaseModel):
+        @model_validator(mode="after")
+        def _select(self):
+            lines.append(sys._getframe().f_lineno + 1)
+            iModel(provider="openai", model="gpt-4.1-mini", api_key="test-key")
+            return self
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        _UserModel()
+
+    [warning] = _selection_warnings(record)
+    assert (warning.filename, warning.lineno) == (__file__, lines[0])
+
+
+_THROUGH_LIONHUB = """\
+import os
+
+import lionhub
+
+# Compiled under a file name inside the lionhub package, this runs as a lionhub module does.
+SOURCE = '''
+from lionagi.service.imodel import iModel
+
+def build():
+    return iModel(provider="openai", model="gpt-4.1-mini", api_key="test-key")
+'''
+namespace = {}
+filename = os.path.join(lionhub.__path__[0], "_selection_probe.py")
+exec(compile(SOURCE, filename, "exec"), namespace)
+namespace["build"]()
+"""
+
+_DIRECT = """\
+from lionagi.service.imodel import iModel
+
+iModel(provider="openai", model="gpt-4.1-mini", api_key="test-key")
+"""
+
+
+def _run_as_main(tmp_path, source):
+    """Run ``source`` as ``__main__`` under Python's default warning filters; return the
+    script's path and its stderr."""
+    script = tmp_path / "launcher.py"
+    script.write_text(source)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONWARNINGS"}
+    env["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
+    completed = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    return script, completed.stderr
+
+
+@needs_hub
+def test_a_launcher_whose_selection_comes_through_lionhub_prints_nothing(tmp_path):
+    _, stderr = _run_as_main(tmp_path, _THROUGH_LIONHUB)
+
+    assert stderr == ""
+
+
+@needs_hub
+def test_a_launcher_that_calls_lionagi_directly_is_named_at_its_line(tmp_path):
+    script, stderr = _run_as_main(tmp_path, _DIRECT)
+
+    assert f"{script}:3: DeprecationWarning: {BUNDLED}" in stderr
+
+
 def test_a_selection_with_no_frame_outside_warns_at_the_outermost_frame(monkeypatch):
     @register_endpoint(provider="runtime-only", endpoint="chat")
     class _RuntimeOnly(Endpoint):
         pass
 
     # Every file is treated as inside, so no frame on the stack is outside.
-    monkeypatch.setattr(registry, "_own_package_prefixes", lambda: ("",))
+    monkeypatch.setattr(registry, "_package_prefixes", lambda: (("",), ()))
     outermost = _outermost_frame()
 
     with warnings.catch_warnings(record=True) as record:

@@ -49,9 +49,14 @@ logger = logging.getLogger(__name__)
 _SCRIPTED_MODULE = "lionagi.testing._endpoint"
 _PROVIDERS_FEATURE = "providers"
 
-# The packages whose frames a selection warning looks past, so that it names the line that
-# called into them.
-_OWN_PACKAGES = ("lionagi", "lionhub")
+# The packages whose frames a selection warning never names. It looks past the first two to
+# the line that called into them, and stays silent when that line is in the third.
+_UNNAMED_PACKAGES = (
+    "lionagi",  # the selection is made inside it
+    "pydantic",  # Session builds its Branch inside the pydantic model constructor
+    "lionhub",  # its own selections stay silent until it selects explicitly
+)
+_SILENT_PACKAGES = ("lionhub",)
 
 # (mtime_ns, ctime_ns, size, inode) for one file -- see _plugin_entry_stat.
 # A cheap first gate only; see _plugin_entry_digest for the correctness guarantee.
@@ -352,8 +357,8 @@ class EndpointRegistry:
 
         A selection made with no ``provider_catalog`` from the bundled catalog, a runtime
         registration or a provider plugin emits a ``DeprecationWarning``: that automatic
-        selection is removed in lionagi 2.0.0. The warning names the first line on the call
-        stack outside lionagi and lionhub, which is the line that called into them.
+        selection is removed in lionagi 2.0.0. The warning names the line that called into
+        lionagi; a selection lionhub makes is not warned about.
         """
         if provider_catalog is not None:
             matched = cls._match_catalog(provider_catalog, provider, endpoint, kwargs)
@@ -679,7 +684,8 @@ class EndpointRegistry:
     def _warn_automatic_selection(cls, provider: str, source: str, generic_pair: bool) -> None:
         """Warn that a selection made with no ``provider_catalog`` changes in 2.0.0.
 
-        The warning names the first line on the call stack outside lionagi and lionhub.
+        The warning names the first line on the call stack outside lionagi and pydantic, and
+        is not emitted when that line is in lionhub.
 
         ``source`` is ``"bundled"`` for a selection the bundled provider catalog made and
         ``"registered"`` for one a runtime registration or a provider plugin made.
@@ -687,6 +693,9 @@ class EndpointRegistry:
         which at 2.0.0 builds the generic OpenAI-compatible endpoint instead of the endpoint
         selected here.
         """
+        stacklevel = _stacklevel_outside(*_package_prefixes())
+        if stacklevel is None:
+            return
         if source == "bundled":
             selected = "selected its endpoint from the bundled provider catalog"
             catalog = (
@@ -710,9 +719,7 @@ class EndpointRegistry:
                 f"{catalog}, or an Endpoint instance for core alone; an OpenAI-compatible "
                 "server can also be reached with base_url= and openai_compatible=True."
             )
-        warnings.warn(
-            message, DeprecationWarning, stacklevel=_stacklevel_outside(_own_package_prefixes())
-        )
+        warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)
 
     @classmethod
     def _generic_endpoint(
@@ -1399,36 +1406,41 @@ def _import_provider_module(mod: str) -> None:
         )
 
 
-def _own_package_prefixes() -> tuple[str, ...]:
-    """The directory prefixes of the loaded packages a selection warning looks past.
+def _package_prefixes() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The directory prefixes of the loaded packages in ``_UNNAMED_PACKAGES``: those a
+    selection warning looks past, then those at which it stays silent.
 
     A package that is not loaded has no frame on the stack, so it adds no prefix.
     """
-    return tuple(
-        os.path.join(path, "")
-        for name in _OWN_PACKAGES
-        for path in getattr(sys.modules.get(name), "__path__", ())
-    )
+    looked_past: list[str] = []
+    silent: list[str] = []
+    for name in _UNNAMED_PACKAGES:
+        for path in getattr(sys.modules.get(name), "__path__", ()):
+            (silent if name in _SILENT_PACKAGES else looked_past).append(os.path.join(path, ""))
+    return tuple(looked_past), tuple(silent)
 
 
-def _stacklevel_outside(prefixes: tuple[str, ...]) -> int:
+def _stacklevel_outside(looked_past: tuple[str, ...], silent: tuple[str, ...] = ()) -> int | None:
     """The ``stacklevel`` at which the caller's ``warnings.warn`` names the innermost frame
-    whose file lies outside ``prefixes``, the caller itself being level 1.
+    whose file lies outside ``looked_past``, the caller itself being level 1, or ``None``
+    when that frame's file lies in ``silent``.
 
-    When every frame lies inside, it is the level of the outermost frame, so the warning is
-    still emitted. Frames of the import machinery are not counted, because ``warnings.warn``
-    skips them when it counts.
+    When every frame lies inside ``looked_past``, it is the level of the outermost frame, so
+    the warning is still emitted. Frames of the import machinery are not counted, because
+    ``warnings.warn`` skips them when it counts.
     """
     frame = sys._getframe(1)
     level = 1
-    while frame.f_code.co_filename.startswith(prefixes):
+    while not frame.f_code.co_filename.startswith(silent):
+        if not frame.f_code.co_filename.startswith(looked_past):
+            return level
         parent = frame.f_back
         while parent is not None and (
             "importlib" in parent.f_code.co_filename and "_bootstrap" in parent.f_code.co_filename
         ):
             parent = parent.f_back
         if parent is None:
-            break
+            return level
         frame = parent
         level += 1
-    return level
+    return None

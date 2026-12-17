@@ -39,8 +39,8 @@ def match_endpoint(
     ``openai_compatible=True`` or ``base_url=`` authorizes the generic endpoint as above.
     Omitting it keeps the default selection, which emits a ``DeprecationWarning`` when it
     selects from the bundled catalog, a runtime registration or a provider plugin: lionagi
-    2.0.0 removes that automatic selection. The warning names the first line on the call
-    stack outside lionagi and lionhub.
+    2.0.0 removes that automatic selection. The warning names the line that called into
+    lionagi; a selection lionhub makes is not warned about.
     """
     return EndpointRegistry.match(
         provider,
