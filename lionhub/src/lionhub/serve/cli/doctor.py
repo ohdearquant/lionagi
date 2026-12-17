@@ -444,9 +444,11 @@ def collect_checks() -> dict[str, dict[str, str]]:
 
 
 async def _probe_anthropic_account(name: str):
-    from lionagi.service.connections.match_endpoint import match_endpoint
+    from lionagi.service.connections import compose_provider_catalog, match_endpoint
+    from lionhub.providers import get_provider_manifest
 
-    endpoint = match_endpoint("anthropic", "messages")
+    catalog = compose_provider_catalog(get_provider_manifest())
+    endpoint = match_endpoint("anthropic", "messages", provider_catalog=catalog)
     return await endpoint.probe_blocked_account(name)
 
 
