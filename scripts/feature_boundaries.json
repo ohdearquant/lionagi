@@ -413,6 +413,10 @@
       "layer": "sdk",
       "owner": "operations"
     },
+    "lionagi.operations._overlap": {
+      "layer": "sdk",
+      "owner": "operations"
+    },
     "lionagi.operations._turn_origin": {
       "layer": "sdk",
       "owner": "operations"
