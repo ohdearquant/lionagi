@@ -115,10 +115,11 @@ as written.
    its Run. Each operation keeps its own attempt identity. Only an independent admission starts
    another Run, and a delegation edge to an independently governed child is kept.
 5. D9. An explicit continuation of a named parent Run creates a new Run with an immutable
-   `RunLineage(child_run_id, parent_run_id, "resume")` edge. It requires a verified parent in the
-   selected repository and never reopens the terminal parent. The next independent chat on the same
-   Branch is a new Run with no lineage edge. It replays the Branch's recorded conversation, which is
-   not the D9 `replay` relation.
+   `RunLineage(child_run_id, parent_run_id, "resume")` edge. It requires a verified parent in a
+   selected durable repository and never reopens the terminal parent; on a Branch whose Runs are
+   held in memory, a continuation request fails before work is accepted, as item 2 says. The next
+   independent chat on the same Branch is a new Run with no lineage edge. It replays the Branch's
+   recorded conversation, which is not the D9 `replay` relation.
 6. D4 and D10. Session readers keep their v1 projections. `sessions.run_id` stays CLI-run
    provenance, including its null, and is never backfilled with a chat Run ID.
 
