@@ -18,6 +18,15 @@ warning test. The D1 row for `log_tool_use` also covers `lionhub.agent.hooks.log
 hub's own deprecated function with the same replacement, `log_tool_call`; it is removed in 2.0.0
 and carries its own D3 warning test.
 
+## Amendment 2 (2026-12-17): two inert hub options leave in 2.0.0
+
+D1 gains two removals. `CodingToolkit(notify_threshold=..., notify_max_tokens=...)` is removed in
+2.0.0: both arguments are unread today and have no replacement on `CodingToolkit`.
+`--resume-on-timeout` is removed from `li orchestrate` in 2.0.0, which carries out the omission
+that [ADR-0062](ADR-0062-cli-command-surface-ownership.md) row 4 allows for flow and fanout: it has
+no replacement on that command, and `li agent` keeps it. Each removal carries its own D3 warning
+test.
+
 ## Context
 
 Source locations refer to [the examined tree](https://github.com/ohdearquant/lionagi/tree/a11bb2b264ec547d097e014cdd9271a74dcbbd5e).

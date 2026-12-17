@@ -5,6 +5,7 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from hypothesis import settings
@@ -156,6 +157,30 @@ def test_a_clock_that_steps_back_cannot_reverse_time():
     clock.now = T0 - timedelta(days=1)
     record = lifecycle.terminalize(_end("r1")).record
     assert record.ended_at == record.started_at
+
+
+def test_a_clock_across_a_dst_rollback_cannot_reverse_time():
+    # 2026-11-01 01:00-02:00 happens twice in New York. 01:15 on its second pass (fold=1,
+    # 06:15 UTC) is later than 01:45 on its first pass (fold=0, 05:45 UTC), though its wall
+    # clock is earlier.
+    zone = ZoneInfo("America/New_York")
+    second_pass = datetime(2026, 11, 1, 1, 15, fold=1, tzinfo=zone)
+    first_pass = datetime(2026, 11, 1, 1, 45, fold=0, tzinfo=zone)
+    # A time in the repeated hour never compares equal to one in another zone (PEP 495), so
+    # the expected values are written as UTC instants.
+    instant = second_pass.astimezone(UTC)
+    assert instant > first_pass.astimezone(UTC)
+    clock = _Clock(second_pass)
+    lifecycle = RunLifecycle(clock=clock)
+    created = lifecycle.initialize(run_id="r1", invocation_id="i1")
+    clock.now = first_pass
+    lifecycle.transition(RunTransition(run_id="r1", to_status="queued"))
+    record = lifecycle.transition(RunTransition(run_id="r1", to_status="running")).record
+    assert created.created_at == instant
+    assert created.created_at.utcoffset() == timedelta(0)
+    assert record.started_at == record.created_at == instant
+    record = lifecycle.terminalize(_end("r1")).record
+    assert record.ended_at == instant
 
 
 def test_a_naive_clock_is_refused_before_anything_is_written():

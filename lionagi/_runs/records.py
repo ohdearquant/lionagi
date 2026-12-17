@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -153,7 +153,13 @@ class RunRecord(Params):
         _moment(self.started_at, "started_at", optional=True)
         _moment(self.ended_at, "ended_at", optional=True)
         _moment(self.terminalized_at, "terminalized_at", optional=True)
-        moments = [m for m in (self.created_at, self.started_at, self.ended_at) if m is not None]
+        # Ordered as UTC instants: two times that share one zone compare by wall clock and
+        # ignore fold, so the repeated hour after a DST rollback would sort the wrong way.
+        moments = [
+            m.astimezone(UTC)
+            for m in (self.created_at, self.started_at, self.ended_at)
+            if m is not None
+        ]
         if moments != sorted(moments):
             raise ValueError("a Run's created_at, started_at and ended_at must not go backwards")
         terminal = self.status in TERMINAL_RUN_STATUSES

@@ -17,6 +17,7 @@ from .records import (
     RUN_EDGES,
     TERMINAL_RUN_STATUSES,
     RunRecord,
+    RunStatus,
     RunTerminalOutcome,
     RunTransition,
 )
@@ -41,8 +42,8 @@ class RunLifecycleOutcome:
     """
 
     result: LifecycleResult
-    previous_status: str
-    current_status: str
+    previous_status: RunStatus
+    current_status: RunStatus
     record: RunRecord
 
 
@@ -51,8 +52,9 @@ class RunLifecycle:
 
     Each command checks and writes under one lock, so concurrent commands against a Run
     (from tasks or threads) are applied one at a time and exactly one terminal outcome
-    wins. Timestamps come from ``clock`` and are never earlier than the Run's previous
-    timestamp, so a clock that steps back cannot break the D2 time order.
+    wins. Timestamps come from ``clock``, are stored in UTC, and are never earlier than the
+    Run's previous timestamp, so a clock that steps back, or a zone that repeats an hour,
+    cannot break the D2 time order.
     """
 
     def __init__(self, *, clock: Callable[[], datetime] = _utc_now) -> None:
@@ -157,6 +159,9 @@ class RunLifecycle:
         now = self._clock()
         if not isinstance(now, datetime) or now.utcoffset() is None:
             raise TypeError(f"the clock must return a timezone-aware datetime, got {now!r}")
+        # Compare instants, not wall clocks: times sharing one zone compare by wall clock and
+        # ignore fold, so a clock in a zone that repeats an hour could otherwise step back.
+        now = now.astimezone(UTC)
         if current is None:
             return now
         latest = max(m for m in (current.created_at, current.started_at) if m is not None)

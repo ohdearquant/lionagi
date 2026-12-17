@@ -4,6 +4,7 @@
 
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -141,6 +142,19 @@ def test_time_never_goes_backwards():
             terminalized_at=T0 + timedelta(seconds=1),
             outcome=_outcome(status="failed", acceptance="rejected"),
         )
+
+
+def test_time_order_is_read_in_utc_across_a_dst_rollback():
+    # 2026-11-01 01:00-02:00 happens twice in New York. 01:15 on its second pass (fold=1,
+    # 06:15 UTC) is later than 01:45 on its first pass (fold=0, 05:45 UTC), though its wall
+    # clock is earlier.
+    zone = ZoneInfo("America/New_York")
+    second_pass = datetime(2026, 11, 1, 1, 15, fold=1, tzinfo=zone)
+    first_pass = datetime(2026, 11, 1, 1, 45, fold=0, tzinfo=zone)
+    with pytest.raises(ValueError, match="must not go backwards"):
+        _record(status="running", created_at=second_pass, started_at=first_pass)
+    record = _record(status="running", created_at=first_pass, started_at=second_pass)
+    assert record.started_at == second_pass
 
 
 def test_a_naive_time_is_refused():

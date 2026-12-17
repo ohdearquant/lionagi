@@ -555,12 +555,13 @@ def _warn_resume_on_timeout_is_inert(args: argparse.Namespace) -> None:
 
     import warnings
 
+    from lionagi._deprecation import REMOVAL_RELEASE
     from lionhub.orchestration.console import warn
 
     message = (
         "--resume-on-timeout has no effect on `li orchestrate "
-        f"{args.orch_command}` and will be removed in a future release. "
-        "Only `li agent` implements it."
+        f"{args.orch_command}` and will be removed from it in lionagi {REMOVAL_RELEASE}. "
+        "`li agent` implements it and keeps it."
     )
     warnings.warn(message, DeprecationWarning, stacklevel=2)
     warn(message)

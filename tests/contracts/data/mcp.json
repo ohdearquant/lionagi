@@ -1619,7 +1619,7 @@
           "project": "@fixture/run-project",
           "resume_on_timeout": {
             "type": "boolean",
-            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it.",
+            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it.",
             "default": false,
             "x-flag": "--resume-on-timeout"
           },
@@ -1864,7 +1864,7 @@
           "project": "@fixture/run-project",
           "resume_on_timeout": {
             "type": "boolean",
-            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it.",
+            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it.",
             "default": false,
             "x-flag": "--resume-on-timeout"
           },
