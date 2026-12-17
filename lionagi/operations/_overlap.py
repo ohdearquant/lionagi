@@ -3,8 +3,9 @@
 
 """Counting the calls running on a Branch, so that an overlap can be reported.
 
-This module imports nothing from lionagi, so the Branch, the Session and the flow functions can
-all import it at module level.
+This module imports nothing from lionagi at module level, so the Branch, the Session and the
+flow functions can all import it at module level. The Run package is imported at a Branch's
+first counted call that is not part of another.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from lionagi._runs.chat import ChatRuns
     from lionagi.session.branch import Branch
 
 _OVERLAP_WARNING = (
@@ -59,19 +61,29 @@ class _IndependentCall:
 
     A task started inside a counted call is part of that call only while the call runs. A
     call it makes on the same Branch after the counted call has ended is a call of its own.
+
+    Each counted call that is not part of another is one Run (ADR-0123 Amendment 2), created
+    once the call is admitted and ended with it; ``lionagi._runs.chat.ChatRuns`` holds the
+    rules. A call that is part of another borrows that call's Run, so a flow is one Run and
+    the operations it dispatches on its root Branch write none of their own.
     """
 
-    __slots__ = ("_branch", "_counted", "_token")
+    __slots__ = ("_branch", "_counted", "_nested", "_run_id", "_stream", "_token")
 
-    def __init__(self, branch: Branch) -> None:
+    def __init__(self, branch: Branch, *, stream: bool = False) -> None:
         self._branch = branch
         self._counted = False
+        self._nested = False
+        self._run_id: str | None = None
+        self._stream = stream
         self._token = None
 
     def _admit(self, stacklevel: int) -> None:
         branch = self._branch
-        nested = any(held._counted and held._branch is branch for held in _COUNTED_CALLS.get())
-        if not nested and branch._running_calls:
+        self._nested = any(
+            held._counted and held._branch is branch for held in _COUNTED_CALLS.get()
+        )
+        if not self._nested and branch._running_calls:
             warnings.warn(_OVERLAP_WARNING, FutureWarning, stacklevel=stacklevel + 1)
         branch._running_calls += 1
         self._counted = True
@@ -79,21 +91,37 @@ class _IndependentCall:
     def _inside(self) -> Any:
         return _COUNTED_CALLS.set((*_COUNTED_CALLS.get(), self))
 
-    def __enter__(self) -> _IndependentCall:
-        # Entered by the entry point itself, so stacklevel 3 is the line that called it.
+    def _runs(self) -> ChatRuns:
+        runs = self._branch._chat_runs
+        if runs is None:
+            from lionagi._runs.chat import ChatRuns
+
+            runs = self._branch._chat_runs = ChatRuns()
+        return runs
+
+    async def __aenter__(self) -> _IndependentCall:
+        # Awaited by the entry point itself, or by a stream's body at its first step, so
+        # stacklevel 3 is the line that called the entry point or took that step.
         self._admit(3)
-        self._token = self._inside()
+        if not self._nested:
+            try:
+                self._run_id = (await self._runs().begin()).run_id
+            except BaseException:
+                self.release()
+                raise
+        # A stream's consumer runs between its steps, so a stream is inside only per step.
+        if not self._stream:
+            self._token = self._inside()
         return self
 
-    def __exit__(self, *exc_info: object) -> None:
+    async def __aexit__(self, exc_type: object, error: BaseException | None, tb: object) -> None:
         if self._token is not None:
             _COUNTED_CALLS.reset(self._token)
             self._token = None
+        run_id, self._run_id = self._run_id, None
         self.release()
-
-    def open(self) -> None:
-        """Count a stream at its first step; called from the stream's own body."""
-        self._admit(3)
+        if run_id is not None:
+            await self._runs().end(run_id, error)
 
     async def step(self, stream: AsyncIterator[Any]) -> Any:
         """Take one step of ``stream`` inside this call."""
@@ -105,7 +133,7 @@ class _IndependentCall:
                 _COUNTED_CALLS.reset(token)
 
     def release(self) -> None:
-        """End the call; a second release does nothing."""
+        """Stop counting the call; a second release does nothing."""
         if self._counted:
             self._counted = False
             self._branch._running_calls -= 1

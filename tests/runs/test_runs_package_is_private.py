@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""No public module reaches the Run package before its first caller lands."""
+"""The call counter is the only module outside the Run package that imports it."""
 
 import ast
 import subprocess
@@ -34,7 +34,7 @@ def _imports_of_runs(path: Path) -> list[str]:
     return found
 
 
-def test_no_module_outside_the_package_imports_it():
+def test_only_the_call_counter_imports_it_from_outside():
     outside = {
         str(path.relative_to(PACKAGE.parent)): hits
         for path in sorted(PACKAGE.rglob("*.py"))
@@ -43,7 +43,11 @@ def test_no_module_outside_the_package_imports_it():
     # The same scan, run inside the package, must see its own imports.
     inside = [hit for path in RUNS.rglob("*.py") for hit in _imports_of_runs(path)]
     assert "lionagi._runs.records.RunRecord" in inside
-    assert outside == {}
+    assert list(outside) == ["lionagi/operations/_overlap.py"]
+    assert set(outside["lionagi/operations/_overlap.py"]) == {
+        "lionagi._runs.chat",
+        "lionagi._runs.chat.ChatRuns",
+    }
 
 
 def test_importing_the_public_surface_does_not_load_it():

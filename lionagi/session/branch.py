@@ -160,6 +160,9 @@ class Branch(Element, Relational):
     _last_context_report_fallback: Any = PrivateAttr(None)
     # Calls running on this Branch, a call part of another included; see _IndependentCall.
     _running_calls: int = PrivateAttr(0)
+    # The Runs of this Branch's calls that are not part of another, made at the first one: a
+    # lionagi._runs.chat.ChatRuns, which only lionagi.operations._overlap imports.
+    _chat_runs: Any = PrivateAttr(None)
 
     def __init__(
         self,
@@ -1041,7 +1044,7 @@ class Branch(Element, Relational):
         """Invoke the chat model. Does not auto-add messages to the branch."""
         from lionagi.operations.chat.chat import ChatParam, chat
 
-        with _IndependentCall(self):
+        async with _IndependentCall(self):
             return await chat(
                 self,
                 instruction=instruction,
@@ -1076,7 +1079,7 @@ class Branch(Element, Relational):
         from lionagi.operations._turn_origin import TurnOrigin
 
         kwargs.pop("return_ins_res_message", None)
-        with _IndependentCall(self):
+        async with _IndependentCall(self):
             turn_origin = TurnOrigin.unset().mint_if_unset()
             ins, res = await self.chat(
                 instruction, return_ins_res_message=True, _turn_origin=turn_origin, **kwargs
@@ -1151,7 +1154,7 @@ class Branch(Element, Relational):
             _pms.update(kwargs)
         from lionagi.operations.operate.operate import operate, prepare_operate_kw
 
-        with _IndependentCall(self):
+        async with _IndependentCall(self):
             return await self._observed_run(operate(self, **prepare_operate_kw(self, **_pms)))
 
     async def communicate(
@@ -1189,7 +1192,7 @@ class Branch(Element, Relational):
             prepare_communicate_kw,
         )
 
-        with _IndependentCall(self):
+        async with _IndependentCall(self):
             return await self._observed_run(
                 communicate(self, **prepare_communicate_kw(self, **_pms))
             )
@@ -1269,7 +1272,7 @@ class Branch(Element, Relational):
         }
 
         options = _react_options(locals(), verbose_analysis=verbose)
-        with _IndependentCall(self):
+        async with _IndependentCall(self):
             return await self._observe_call(
                 lambda: ReAct(
                     self, instruct, return_analysis=return_analysis, **options, **kwargs_filtered
@@ -1316,9 +1319,7 @@ class Branch(Element, Relational):
         )
 
         stream = ReActStream(self, **kw)
-        call = _IndependentCall(self)
-        call.open()
-        try:
+        async with _IndependentCall(self, stream=True) as call:
             while True:
                 try:
                     result = await call.step(stream)
@@ -1333,8 +1334,6 @@ class Branch(Element, Relational):
                     yield analysis
                 else:
                     yield result
-        finally:
-            call.release()
 
     async def run(
         self,
@@ -1377,14 +1376,10 @@ class Branch(Element, Relational):
             param_kw["imodel_kw"] = kwargs
 
         stream = _run(self, instruction, RunParam(**param_kw))
-        call = _IndependentCall(self)
-        call.open()
-        try:
+        async with _IndependentCall(self, stream=True) as call:
             while True:
                 try:
                     msg = await call.step(stream)
                 except StopAsyncIteration:
                     break
                 yield msg
-        finally:
-            call.release()

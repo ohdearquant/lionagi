@@ -41,6 +41,10 @@
       "layer": "sdk",
       "owner": "runs"
     },
+    "lionagi._runs.chat": {
+      "layer": "sdk",
+      "owner": "runs"
+    },
     "lionagi._runs.lifecycle": {
       "layer": "sdk",
       "owner": "runs"
