@@ -90,13 +90,14 @@ Decision:
 
 The record stays Proposed. [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D4 and D5 decide
 this change, and this amendment carries out D4's Scope clause here so the two records do not
-disagree. It covers independently admitted chats only. Every other execution path keeps D1 to D13
-as written.
+disagree. It covers independently admitted chats and a flow counted on its root Branch. Every
+other execution path keeps D1 to D13 as written.
 
 1. Scope. The last bullet under Context no longer excludes chat. An independently admitted chat on
    a Branch is a Run. A Branch without requested persistence binds a private in-memory
    `RunRepository` below the public chat adapter. A low-level model turn inside an admitted chat is
-   still not a Run.
+   still not a Run. A flow counted on its root Branch is one such Run, and the operations it
+   dispatches there borrow it.
 2. D1, the paragraph on low-level SDK operations. The in-memory repository records one Run per
    admitted chat, with its terminal state, for the life of its Branch. It keeps D2: a Run's
    identity is minted once and its terminal state is never rewritten, for as long as the Branch
