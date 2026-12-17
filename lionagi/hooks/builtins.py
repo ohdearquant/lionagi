@@ -15,6 +15,8 @@ import logging
 import warnings
 from typing import Any
 
+from lionagi._deprecation import REMOVAL_RELEASE
+
 logger = logging.getLogger("lionagi.hooks.builtins")
 
 # The five persistence handler names stay listed while the hub ships in the same distribution as
@@ -104,7 +106,7 @@ async def log_tool_use(
 ) -> None:
     """Deprecated: use log_tool_call instead."""
     warnings.warn(
-        "log_tool_use is deprecated and will be removed in a future minor release. "
+        f"log_tool_use is deprecated and will be removed in lionagi {REMOVAL_RELEASE}. "
         "Use log_tool_call instead.",
         DeprecationWarning,
         stacklevel=2,

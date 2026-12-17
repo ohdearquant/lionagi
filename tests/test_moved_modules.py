@@ -2101,7 +2101,14 @@ def test_a_root_lndl_export_is_the_moved_object_and_warns_at_the_callers_line():
     assert result["first_same"] is True
     assert result["same"] == dict.fromkeys(_ROOT_LNDL_EXPORTS, True)
     moved = [w for w in result["warnings"] if "lionhub.lndl" in w[3]]
-    assert [(w[0], w[1], w[2]) for w in moved] == [("DeprecationWarning", "<string>", 6)], result
+    # Each root name warns once, by its own name: the first read on line 6, the rest on line 7.
+    # LNDLOutput is read again on line 7 and does not warn twice.
+    assert [(w[0], w[1], w[2]) for w in moved] == [("DeprecationWarning", "<string>", 6)] + [
+        ("DeprecationWarning", "<string>", 7)
+    ] * (len(_ROOT_LNDL_EXPORTS) - 1), result
+    assert [w[3].split(" ", 1)[0] for w in moved] == ["lionagi.LNDLOutput"] + [
+        f"lionagi.{name}" for name in _ROOT_LNDL_EXPORTS if name != "LNDLOutput"
+    ], result
 
 
 # Every lionhub.lndl module a file under lionagi/ names, by file (relative to lionagi/). The CLI's
