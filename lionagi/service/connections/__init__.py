@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import warnings
+from typing import TYPE_CHECKING
 
 from .agentic_endpoint import AgenticEndpoint
 from .api_calling import APICalling
@@ -39,10 +40,19 @@ __all__ = (
     "ProviderConfig",
     "ProviderNotFoundError",
     "register_endpoint",
+    "compose_provider_catalog",
 )
+
+if TYPE_CHECKING:
+    from .provider_catalog import compose_provider_catalog
 
 
 def __getattr__(name: str):
+    # Resolved on first use so that importing this package does not load the catalog module.
+    if name == "compose_provider_catalog":
+        from .provider_catalog import compose_provider_catalog
+
+        return compose_provider_catalog
     if name == "CLIEndpoint":
         warnings.warn(
             "CLIEndpoint is deprecated and will be removed in a future release. "
