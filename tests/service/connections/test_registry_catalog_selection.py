@@ -201,7 +201,8 @@ def _outcome(provider, endpoint="", **kwargs):
     ``("selected", class, provider, endpoint, categories)`` carries the routing of the
     selected endpoint (set for the generic endpoint); ``("raises", exception type, None,
     None, categories)`` records a raised exception. ``categories`` is the tuple of warning
-    categories the call emitted.
+    categories the call emitted, leaving out the deprecation of selecting without a provider
+    catalog: only the automatic path emits it, and test_automatic_selection_warning.py pins it.
     """
     with _recorded_warnings() as caught:
         try:
@@ -216,7 +217,14 @@ def _outcome(provider, endpoint="", **kwargs):
                 getattr(config, "provider", None),
                 getattr(config, "endpoint", None),
             )
-    return (*result, tuple(warning.category for warning in caught))
+    return (
+        *result,
+        tuple(
+            warning.category
+            for warning in caught
+            if "because no provider_catalog was passed" not in str(warning.message)
+        ),
+    )
 
 
 def _combinations(catalog):

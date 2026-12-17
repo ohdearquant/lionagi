@@ -20,6 +20,7 @@ def match_endpoint(
     *,
     openai_compatible: bool = False,
     provider_catalog: ProviderCatalog | None = None,
+    _stacklevel: int = 2,
     **kwargs,
 ) -> Endpoint:
     """Match a provider + endpoint to an Endpoint class via EndpointRegistry.
@@ -37,12 +38,17 @@ def match_endpoint(
     and those endpoints, whatever ``openai_compatible`` or ``base_url`` say. A provider the
     catalog does not declare is rejected with an error naming the catalog, unless
     ``openai_compatible=True`` or ``base_url=`` authorizes the generic endpoint as above.
-    Omitting it keeps the default selection.
+    Omitting it keeps the default selection, which emits a ``DeprecationWarning`` when it
+    selects from the bundled catalog, a runtime registration or a provider plugin: lionagi
+    2.0.0 removes that automatic selection. ``_stacklevel`` places that warning: 2 names the
+    line that called this function, and a public entry point that calls it passes the depth
+    of its own caller.
     """
     return EndpointRegistry.match(
         provider,
         endpoint,
         openai_compatible=openai_compatible,
         provider_catalog=provider_catalog,
+        _stacklevel=_stacklevel + 1,
         **kwargs,
     )

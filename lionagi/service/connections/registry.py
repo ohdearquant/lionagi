@@ -337,12 +337,19 @@ class EndpointRegistry:
         *,
         openai_compatible: bool = False,
         provider_catalog: ProviderCatalog | None = None,
+        _stacklevel: int = 2,
         **kwargs,
     ) -> Any:
         """Select and instantiate an endpoint. An explicit catalog supplies its own declarations.
 
         Selection order, activation errors, and fallback behavior are documented in
         docs/internals/core.md#endpointregistry-match.
+
+        A selection made with no ``provider_catalog`` from the bundled catalog, a runtime
+        registration or a provider plugin emits a ``DeprecationWarning``: that automatic
+        selection is removed in lionagi 2.0.0. ``_stacklevel`` is the ``stacklevel`` that
+        warning would take if this method emitted it directly; a public entry point that calls
+        this method passes the depth of its own caller, so the warning names the user's line.
         """
         if provider_catalog is not None:
             matched = cls._match_catalog(provider_catalog, provider, endpoint, kwargs)
@@ -352,6 +359,8 @@ class EndpointRegistry:
                 provider, endpoint, openai_compatible, kwargs, provider_catalog
             )
 
+        # base_url with openai_compatible=True is the selection 2.0 keeps without a catalog.
+        generic_pair = bool(openai_compatible and kwargs.get("base_url"))
         catalog, unavailable = cls._bundled_catalog()
         if catalog is not None:
             fragment = catalog.fragment(provider)
@@ -359,7 +368,13 @@ class EndpointRegistry:
                 # Selection uses the catalog even if a listing already loaded the class.
                 declared = cls._match_declared(catalog, fragment, provider, endpoint, kwargs)
                 if declared is not None:
+                    cls._warn_automatic_selection(
+                        provider, "bundled", generic_pair, _stacklevel + 1
+                    )
                     return declared
+                # The generic pair reaches the generic endpoint here and at 2.0 alike.
+                if not generic_pair:
+                    cls._warn_automatic_selection(provider, "bundled", False, _stacklevel + 1)
                 return cls._generic_endpoint(provider, endpoint, openai_compatible, kwargs, None)
 
         matched = cls._match_registered(provider, endpoint, kwargs)
@@ -367,13 +382,11 @@ class EndpointRegistry:
             # The scripted provider registers on the first lookup nothing else answered.
             _import_provider_module(_SCRIPTED_MODULE)
             matched = cls._match_registered(provider, endpoint, kwargs)
-        if matched is not None:
-            return matched
-
-        if cls._consult_plugin_providers():
+        if matched is None and cls._consult_plugin_providers():
             matched = cls._match_registered(provider, endpoint, kwargs)
-            if matched is not None:
-                return matched
+        if matched is not None:
+            cls._warn_automatic_selection(provider, "registered", generic_pair, _stacklevel + 1)
+            return matched
 
         if unavailable is not None:
             raise cls._unavailable_catalog_error(unavailable, provider)
@@ -659,6 +672,43 @@ class EndpointRegistry:
                 failure = outcome
             raise failure.with_traceback(None) from outcome.__cause__
         return outcome(None, **kwargs)
+
+    @classmethod
+    def _warn_automatic_selection(
+        cls, provider: str, source: str, generic_pair: bool, stacklevel: int
+    ) -> None:
+        """Warn that a selection made with no ``provider_catalog`` changes in 2.0.0.
+
+        ``source`` is ``"bundled"`` for a selection the bundled provider catalog made and
+        ``"registered"`` for one a runtime registration or a provider plugin made.
+        ``generic_pair`` says the call passed ``base_url`` with ``openai_compatible=True``,
+        which at 2.0.0 builds the generic OpenAI-compatible endpoint instead of the endpoint
+        selected here.
+        """
+        if source == "bundled":
+            selected = "selected its endpoint from the bundled provider catalog"
+            catalog = (
+                "provider_catalog=compose_provider_catalog(get_provider_manifest()) "
+                "(from lionagi.service.connections and lionhub.providers)"
+            )
+        else:
+            selected = "selected an endpoint registered at runtime or by a provider plugin"
+            catalog = "a provider_catalog that declares this provider"
+        if generic_pair:
+            message = (
+                f"iModel(provider={provider!r}) {selected} because no provider_catalog was "
+                f"passed. In lionagi {REMOVAL_RELEASE} this call, which passes base_url= and "
+                "openai_compatible=True, builds the generic OpenAI-compatible endpoint "
+                f"instead; to keep the provider's own endpoint, pass {catalog}."
+            )
+        else:
+            message = (
+                f"iModel(provider={provider!r}) {selected} because no provider_catalog was "
+                f"passed. lionagi {REMOVAL_RELEASE} removes this automatic selection: pass "
+                f"{catalog}, or an Endpoint instance for core alone; an OpenAI-compatible "
+                "server can also be reached with base_url= and openai_compatible=True."
+            )
+        warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)
 
     @classmethod
     def _generic_endpoint(
