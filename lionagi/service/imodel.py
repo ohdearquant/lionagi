@@ -547,7 +547,6 @@ class iModel:  # noqa: N801
                 provider=provider,
                 endpoint=endpoint,
                 provider_catalog=provider_catalog,
-                _stacklevel=3,  # the line that constructs this iModel
                 **match_kwargs,
             )
         if provider:
@@ -1351,7 +1350,6 @@ class iModel:  # noqa: N801
             endpoint=endpoint.config.endpoint,
             openai_compatible=True,
             provider_catalog=provider_catalog,
-            _stacklevel=3,  # the line that calls from_dict
         ):
             registered = e1.config
             e1.config = endpoint.config

@@ -4,8 +4,10 @@
 
 With no ``provider_catalog``, a selection made from the bundled provider catalog, a runtime
 registration or a provider plugin warns that lionagi 2.0.0 removes it. The warning names the
-line that called the public entry point (``iModel``, ``iModel.from_dict`` or
-``match_endpoint``), so Python's default filter shows it once per call site. A supplied
+first line on the call stack outside lionagi and lionhub, which for ``iModel``,
+``iModel.from_dict``, ``match_endpoint``, ``Branch`` and ``Session`` is the line that called
+them, so Python's default filter shows it once per call site. A call with no frame outside
+still warns, naming the outermost frame. A supplied
 catalog, a supplied ``Endpoint`` instance and the generic pair (``base_url`` with
 ``openai_compatible=True``) for a provider nothing declares stay silent.
 
@@ -15,6 +17,7 @@ cannot be imported; the runtime registration and the supplied endpoint need only
 
 from __future__ import annotations
 
+import sys
 import warnings
 
 import pytest
@@ -27,8 +30,11 @@ from lionagi.service.connections import (
     compose_provider_catalog,
     match_endpoint,
     register_endpoint,
+    registry,
 )
 from lionagi.service.imodel import iModel
+from lionagi.session.branch import Branch
+from lionagi.session.session import Session
 from tests.service.connections._registry_fixtures import (
     _isolate_endpoint_registry as _isolate_endpoint_registry,
 )
@@ -78,6 +84,49 @@ def _deprecations(record):
     return [w for w in record if issubclass(w.category, DeprecationWarning)]
 
 
+def _selection_warnings(record):
+    return [w for w in record if "because no provider_catalog was passed" in str(w.message)]
+
+
+def _warn_through(prefixes):
+    warnings.warn("probe", DeprecationWarning, stacklevel=registry._stacklevel_outside(prefixes))
+
+
+def _recorded(call):
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        call()
+    [warning] = record
+    return warning
+
+
+def _outermost_frame():
+    # warnings.warn does not count the frames of the import machinery, so neither does this.
+    frame = sys._getframe()
+    outermost = frame
+    while frame is not None:
+        name = frame.f_code.co_filename
+        if not ("importlib" in name and "_bootstrap" in name):
+            outermost = frame
+        frame = frame.f_back
+    return outermost
+
+
+def test_the_walk_names_the_first_frame_outside_the_prefixes():
+    caller = sys._getframe(1)
+    # Every frame of this file is inside, so the first frame outside is the test's caller.
+    warning = _recorded(lambda: _warn_through((__file__,)))
+
+    assert (warning.filename, warning.lineno) == (caller.f_code.co_filename, caller.f_lineno)
+
+
+def test_the_walk_names_its_caller_when_the_caller_is_outside():
+    warning = _recorded(lambda: _warn_through(()))
+
+    assert warning.filename == __file__
+    assert warning.lineno == _warn_through.__code__.co_firstlineno + 1
+
+
 @needs_hub
 def test_imodel_warns_at_the_line_that_constructs_it():
     with warnings.catch_warnings(record=True) as record:
@@ -116,6 +165,47 @@ def test_from_dict_warns_at_the_line_that_calls_it(manifest_catalog):
     [warning] = _deprecations(record)
     assert str(warning.message) == BUNDLED
     assert warning.filename == __file__
+
+
+@needs_hub
+def test_branch_warns_at_the_line_that_constructs_it():
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        Branch()
+
+    [warning] = _selection_warnings(record)
+    assert warning.filename == __file__
+
+
+@needs_hub
+def test_session_warns_at_the_line_that_constructs_it():
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        Session()
+
+    [warning] = _selection_warnings(record)
+    assert warning.filename == __file__
+
+
+def test_a_selection_with_no_frame_outside_warns_at_the_outermost_frame(monkeypatch):
+    @register_endpoint(provider="runtime-only", endpoint="chat")
+    class _RuntimeOnly(Endpoint):
+        pass
+
+    # Every file is treated as inside, so no frame on the stack is outside.
+    monkeypatch.setattr(registry, "_own_package_prefixes", lambda: ("",))
+    outermost = _outermost_frame()
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        EndpointRegistry.match("runtime-only", "chat")
+
+    [warning] = _deprecations(record)
+    assert str(warning.message) == REGISTERED
+    assert (warning.filename, warning.lineno) == (
+        outermost.f_code.co_filename,
+        outermost.f_lineno,
+    )
 
 
 @needs_hub

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,10 @@ from ._types import RecordedCall
 
 __all__ = ("TestBranch", "scripted_imodel")
 
+# The keywords iModel takes for itself. Every other keyword configures the endpoint, as it
+# does when iModel selects an endpoint by name.
+_IMODEL_KEYWORDS = frozenset(inspect.signature(iModel.__init__).parameters) - {"self", "kwargs"}
+
 
 def scripted_imodel(
     script: Any,
@@ -25,18 +30,21 @@ def scripted_imodel(
     **imodel_kwargs: Any,
 ) -> iModel:
     """Build an iModel wired to a ``ScriptedEndpoint``. ``script`` accepts a path, dict,
-    list of response dicts, or ``ScriptModel`` instance."""
+    list of response dicts, or ``ScriptModel`` instance.
+
+    The endpoint is built here and handed to ``iModel``, so no endpoint is selected. The
+    keywords ``iModel`` takes go to it; ``api_key`` and every other keyword configure the
+    endpoint.
+    """
 
     script_obj = ScriptModel.coerce(script)
-    # iModel doesn't know about ``script``; the endpoint pops it. We pass it
-    # through kwargs so EndpointRegistry.match → ScriptedEndpoint sees it.
-    return iModel(
-        provider="scripted",
-        endpoint="chat",
-        model=model,
-        script=script_obj,
-        **imodel_kwargs,
-    )
+    model_kwargs = {k: v for k, v in imodel_kwargs.items() if k in _IMODEL_KEYWORDS}
+    endpoint_kwargs = {k: v for k, v in imodel_kwargs.items() if k not in _IMODEL_KEYWORDS}
+    api_key = model_kwargs.pop("api_key", None)
+    if api_key is not None:
+        endpoint_kwargs["api_key"] = api_key
+    endpoint = ScriptedEndpoint(None, script=script_obj, model=model, **endpoint_kwargs)
+    return iModel(provider="scripted", endpoint=endpoint, **model_kwargs)
 
 
 class TestBranch:

@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import threading
 import warnings
 from contextlib import ExitStack, contextmanager
@@ -46,6 +48,10 @@ logger = logging.getLogger(__name__)
 # registry's typed absence errors carry.
 _SCRIPTED_MODULE = "lionagi.testing._endpoint"
 _PROVIDERS_FEATURE = "providers"
+
+# The packages whose frames a selection warning looks past, so that it names the line that
+# called into them.
+_OWN_PACKAGES = ("lionagi", "lionhub")
 
 # (mtime_ns, ctime_ns, size, inode) for one file -- see _plugin_entry_stat.
 # A cheap first gate only; see _plugin_entry_digest for the correctness guarantee.
@@ -337,7 +343,6 @@ class EndpointRegistry:
         *,
         openai_compatible: bool = False,
         provider_catalog: ProviderCatalog | None = None,
-        _stacklevel: int = 2,
         **kwargs,
     ) -> Any:
         """Select and instantiate an endpoint. An explicit catalog supplies its own declarations.
@@ -347,9 +352,8 @@ class EndpointRegistry:
 
         A selection made with no ``provider_catalog`` from the bundled catalog, a runtime
         registration or a provider plugin emits a ``DeprecationWarning``: that automatic
-        selection is removed in lionagi 2.0.0. ``_stacklevel`` is the ``stacklevel`` that
-        warning would take if this method emitted it directly; a public entry point that calls
-        this method passes the depth of its own caller, so the warning names the user's line.
+        selection is removed in lionagi 2.0.0. The warning names the first line on the call
+        stack outside lionagi and lionhub, which is the line that called into them.
         """
         if provider_catalog is not None:
             matched = cls._match_catalog(provider_catalog, provider, endpoint, kwargs)
@@ -368,13 +372,11 @@ class EndpointRegistry:
                 # Selection uses the catalog even if a listing already loaded the class.
                 declared = cls._match_declared(catalog, fragment, provider, endpoint, kwargs)
                 if declared is not None:
-                    cls._warn_automatic_selection(
-                        provider, "bundled", generic_pair, _stacklevel + 1
-                    )
+                    cls._warn_automatic_selection(provider, "bundled", generic_pair)
                     return declared
                 # The generic pair reaches the generic endpoint here and at 2.0 alike.
                 if not generic_pair:
-                    cls._warn_automatic_selection(provider, "bundled", False, _stacklevel + 1)
+                    cls._warn_automatic_selection(provider, "bundled", False)
                 return cls._generic_endpoint(provider, endpoint, openai_compatible, kwargs, None)
 
         matched = cls._match_registered(provider, endpoint, kwargs)
@@ -385,7 +387,7 @@ class EndpointRegistry:
         if matched is None and cls._consult_plugin_providers():
             matched = cls._match_registered(provider, endpoint, kwargs)
         if matched is not None:
-            cls._warn_automatic_selection(provider, "registered", generic_pair, _stacklevel + 1)
+            cls._warn_automatic_selection(provider, "registered", generic_pair)
             return matched
 
         if unavailable is not None:
@@ -674,10 +676,10 @@ class EndpointRegistry:
         return outcome(None, **kwargs)
 
     @classmethod
-    def _warn_automatic_selection(
-        cls, provider: str, source: str, generic_pair: bool, stacklevel: int
-    ) -> None:
+    def _warn_automatic_selection(cls, provider: str, source: str, generic_pair: bool) -> None:
         """Warn that a selection made with no ``provider_catalog`` changes in 2.0.0.
+
+        The warning names the first line on the call stack outside lionagi and lionhub.
 
         ``source`` is ``"bundled"`` for a selection the bundled provider catalog made and
         ``"registered"`` for one a runtime registration or a provider plugin made.
@@ -708,7 +710,9 @@ class EndpointRegistry:
                 f"{catalog}, or an Endpoint instance for core alone; an OpenAI-compatible "
                 "server can also be reached with base_url= and openai_compatible=True."
             )
-        warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)
+        warnings.warn(
+            message, DeprecationWarning, stacklevel=_stacklevel_outside(_own_package_prefixes())
+        )
 
     @classmethod
     def _generic_endpoint(
@@ -1393,3 +1397,38 @@ def _import_provider_module(mod: str) -> None:
             mod,
             e,
         )
+
+
+def _own_package_prefixes() -> tuple[str, ...]:
+    """The directory prefixes of the loaded packages a selection warning looks past.
+
+    A package that is not loaded has no frame on the stack, so it adds no prefix.
+    """
+    return tuple(
+        os.path.join(path, "")
+        for name in _OWN_PACKAGES
+        for path in getattr(sys.modules.get(name), "__path__", ())
+    )
+
+
+def _stacklevel_outside(prefixes: tuple[str, ...]) -> int:
+    """The ``stacklevel`` at which the caller's ``warnings.warn`` names the innermost frame
+    whose file lies outside ``prefixes``, the caller itself being level 1.
+
+    When every frame lies inside, it is the level of the outermost frame, so the warning is
+    still emitted. Frames of the import machinery are not counted, because ``warnings.warn``
+    skips them when it counts.
+    """
+    frame = sys._getframe(1)
+    level = 1
+    while frame.f_code.co_filename.startswith(prefixes):
+        parent = frame.f_back
+        while parent is not None and (
+            "importlib" in parent.f_code.co_filename and "_bootstrap" in parent.f_code.co_filename
+        ):
+            parent = parent.f_back
+        if parent is None:
+            break
+        frame = parent
+        level += 1
+    return level
