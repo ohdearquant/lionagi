@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import inspect
-from collections.abc import AsyncGenerator, Awaitable, Callable
+import warnings
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, overload
 
@@ -124,6 +125,96 @@ def _merge_instruct(
     return merged
 
 
+_OVERLAP_WARNING = (
+    "A chat started on a Branch while another was still running on it. lionagi 2.0.0 runs "
+    "chats on one Branch one at a time; await the first call, or use a separate Branch for "
+    "concurrent work."
+)
+
+# The Branches whose counted call the current context is inside. The Branch objects are held,
+# not their ids, so a Branch rebuilt from another's serialized form stays a separate Branch.
+_COUNTED_CALLS: ContextVar[tuple["Branch", ...]] = ContextVar(
+    "lionagi_branch_counted_calls", default=()
+)
+
+
+class _IndependentCall:
+    """One independent call on a Branch, counted so that an overlap can be reported.
+
+    lionagi 2.0.0 runs the independent calls on one Branch one at a time. Until then, an
+    independent call that starts while another is still running on the same Branch emits a
+    ``FutureWarning`` that names the line which started it.
+
+    Counted: ``chat``, ``chat_and_record``, ``communicate``, ``operate``, ``ReAct``, and the
+    streams ``run`` and ``ReActStream``. ``act`` is not counted, as the first call or as the
+    second. A custom operation counts through the first of these it reaches. A counted method
+    called while the current context is inside a counted call on the same Branch is part of
+    that call: ``chat_and_record`` reaching ``chat``, or ``operate`` reaching ``communicate``,
+    is one call.
+
+    A stream is one call from its first step until it is exhausted or closed. The consumer's
+    loop body runs outside it, so a chat started there is a second call. A stream abandoned
+    without being closed stays counted until it is finalized.
+
+    Known gap: a task started inside a counted call copies that call's context. A call it
+    makes on the same Branch after the counted call has ended is still taken as part of that
+    call, so it does not warn, even when it overlaps another call.
+    """
+
+    __slots__ = ("_branch", "_counted", "_nested", "_token")
+
+    def __init__(self, branch: "Branch") -> None:
+        self._branch = branch
+        self._counted = False
+        self._nested = False
+        self._token = None
+
+    def _admit(self, stacklevel: int) -> None:
+        branch = self._branch
+        if any(held is branch for held in _COUNTED_CALLS.get()):
+            self._nested = True
+            return
+        if branch._independent_calls:
+            warnings.warn(_OVERLAP_WARNING, FutureWarning, stacklevel=stacklevel + 1)
+        branch._independent_calls += 1
+        self._counted = True
+
+    def _inside(self) -> Any:
+        return _COUNTED_CALLS.set((*_COUNTED_CALLS.get(), self._branch))
+
+    def __enter__(self) -> "_IndependentCall":
+        # Entered by the entry point itself, so stacklevel 3 is the line that called it.
+        self._admit(3)
+        if self._counted:
+            self._token = self._inside()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        if self._token is not None:
+            _COUNTED_CALLS.reset(self._token)
+            self._token = None
+        self.release()
+
+    def open(self) -> None:
+        """Count a stream at its first step; called from the stream's own body."""
+        self._admit(3)
+
+    async def step(self, stream: AsyncIterator[Any]) -> Any:
+        """Take one step of ``stream`` inside this call."""
+        token = self._inside() if self._counted else None
+        try:
+            return await stream.__anext__()
+        finally:
+            if token is not None:
+                _COUNTED_CALLS.reset(token)
+
+    def release(self) -> None:
+        """End the call; a second release does nothing."""
+        if self._counted:
+            self._counted = False
+            self._branch._independent_calls -= 1
+
+
 class Branch(Element, Relational):
     """Conversation branch: facade over message, action, model, and log managers."""
 
@@ -157,6 +248,8 @@ class Branch(Element, Relational):
         default_factory=lambda: ContextVar("last_context_report", default=None)
     )
     _last_context_report_fallback: Any = PrivateAttr(None)
+    # Independent calls running on this Branch; see _IndependentCall.
+    _independent_calls: int = PrivateAttr(0)
 
     def __init__(
         self,
@@ -1038,27 +1131,28 @@ class Branch(Element, Relational):
         """Invoke the chat model. Does not auto-add messages to the branch."""
         from lionagi.operations.chat.chat import ChatParam, chat
 
-        return await chat(
-            self,
-            instruction=instruction,
-            chat_param=ChatParam(
-                guidance=guidance,
-                context=context,
-                sender=sender or self.user or "user",
-                recipient=recipient or self.id,
-                response_format=response_format or request_fields,
-                progression=progression,
-                tool_schemas=tool_schemas or [],
-                images=images or [],
-                image_detail=image_detail or "auto",
-                plain_content=plain_content or "",
-                include_token_usage_to_model=include_token_usage_to_model,
-                imodel=self.chat_model if ChatParam._is_sentinel(imodel) else imodel,
-                imodel_kw=kwargs,
-                turn_origin=_turn_origin,
-            ),
-            return_ins_res_message=return_ins_res_message,
-        )
+        with _IndependentCall(self):
+            return await chat(
+                self,
+                instruction=instruction,
+                chat_param=ChatParam(
+                    guidance=guidance,
+                    context=context,
+                    sender=sender or self.user or "user",
+                    recipient=recipient or self.id,
+                    response_format=response_format or request_fields,
+                    progression=progression,
+                    tool_schemas=tool_schemas or [],
+                    images=images or [],
+                    image_detail=image_detail or "auto",
+                    plain_content=plain_content or "",
+                    include_token_usage_to_model=include_token_usage_to_model,
+                    imodel=self.chat_model if ChatParam._is_sentinel(imodel) else imodel,
+                    imodel_kw=kwargs,
+                    turn_origin=_turn_origin,
+                ),
+                return_ins_res_message=return_ins_res_message,
+            )
 
     async def chat_and_record(self, instruction: Instruction | JsonValue = None, **kwargs) -> str:
         """Like ``chat()``, but adds the turn via the hooked async add-path
@@ -1072,13 +1166,14 @@ class Branch(Element, Relational):
         from lionagi.operations._turn_origin import TurnOrigin
 
         kwargs.pop("return_ins_res_message", None)
-        turn_origin = TurnOrigin.unset().mint_if_unset()
-        ins, res = await self.chat(
-            instruction, return_ins_res_message=True, _turn_origin=turn_origin, **kwargs
-        )
-        await self.msgs.a_add_message(instruction=ins)
-        await self.msgs.a_add_message(assistant_response=res)
-        return res.response
+        with _IndependentCall(self):
+            turn_origin = TurnOrigin.unset().mint_if_unset()
+            ins, res = await self.chat(
+                instruction, return_ins_res_message=True, _turn_origin=turn_origin, **kwargs
+            )
+            await self.msgs.a_add_message(instruction=ins)
+            await self.msgs.a_add_message(assistant_response=res)
+            return res.response
 
     async def parse(
         self,
@@ -1146,7 +1241,8 @@ class Branch(Element, Relational):
             _pms.update(kwargs)
         from lionagi.operations.operate.operate import operate, prepare_operate_kw
 
-        return await self._observed_run(operate(self, **prepare_operate_kw(self, **_pms)))
+        with _IndependentCall(self):
+            return await self._observed_run(operate(self, **prepare_operate_kw(self, **_pms)))
 
     async def communicate(
         self,
@@ -1183,7 +1279,10 @@ class Branch(Element, Relational):
             prepare_communicate_kw,
         )
 
-        return await self._observed_run(communicate(self, **prepare_communicate_kw(self, **_pms)))
+        with _IndependentCall(self):
+            return await self._observed_run(
+                communicate(self, **prepare_communicate_kw(self, **_pms))
+            )
 
     async def act(
         self,
@@ -1260,11 +1359,12 @@ class Branch(Element, Relational):
         }
 
         options = _react_options(locals(), verbose_analysis=verbose)
-        return await self._observe_call(
-            lambda: ReAct(
-                self, instruct, return_analysis=return_analysis, **options, **kwargs_filtered
+        with _IndependentCall(self):
+            return await self._observe_call(
+                lambda: ReAct(
+                    self, instruct, return_analysis=return_analysis, **options, **kwargs_filtered
+                )
             )
-        )
 
     async def ReActStream(  # noqa: N802
         self,
@@ -1305,16 +1405,26 @@ class Branch(Element, Relational):
             imodel_kw=kwargs,
         )
 
-        async for result in ReActStream(self, **kw):
-            if verbose:
-                analysis, str_ = result
-                from lionagi.libs.schema.as_readable import as_readable
+        stream = ReActStream(self, **kw)
+        call = _IndependentCall(self)
+        call.open()
+        try:
+            while True:
+                try:
+                    result = await call.step(stream)
+                except StopAsyncIteration:
+                    break
+                if verbose:
+                    analysis, str_ = result
+                    from lionagi.libs.schema.as_readable import as_readable
 
-                str_ += "\n---------\n"
-                as_readable(str_, md=True, display_str=True)
-                yield analysis
-            else:
-                yield result
+                    str_ += "\n---------\n"
+                    as_readable(str_, md=True, display_str=True)
+                    yield analysis
+                else:
+                    yield result
+        finally:
+            call.release()
 
     async def run(
         self,
@@ -1356,5 +1466,15 @@ class Branch(Element, Relational):
         if kwargs:
             param_kw["imodel_kw"] = kwargs
 
-        async for msg in _run(self, instruction, RunParam(**param_kw)):
-            yield msg
+        stream = _run(self, instruction, RunParam(**param_kw))
+        call = _IndependentCall(self)
+        call.open()
+        try:
+            while True:
+                try:
+                    msg = await call.step(stream)
+                except StopAsyncIteration:
+                    break
+                yield msg
+        finally:
+            call.release()

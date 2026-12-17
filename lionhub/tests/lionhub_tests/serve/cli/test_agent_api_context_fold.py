@@ -1637,8 +1637,11 @@ async def test_amendment2_parallel_main_requests_match_their_own_captured_views(
         tasks.append(asyncio.create_task(branch.chat("request-a")))
         await asyncio.wait_for(started["request-a"].wait(), timeout=5)
         later = await branch.msgs.a_add_message(instruction="arrived between requests")
-        tasks.append(asyncio.create_task(branch.chat("request-b")))
-        await asyncio.wait_for(started["request-b"].wait(), timeout=5)
+        # request-b overlaps request-a on one Branch, which 1.x allows with a
+        # FutureWarning: 2.0.0 runs chats on one Branch one at a time.
+        with pytest.warns(FutureWarning, match="A chat started on a Branch"):
+            tasks.append(asyncio.create_task(branch.chat("request-b")))
+            await asyncio.wait_for(started["request-b"].wait(), timeout=5)
         release["request-a"].set()
         await tasks[0]
         assert str(earlier.id) in branch.metadata["context_delivered"]
