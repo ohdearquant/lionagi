@@ -197,13 +197,13 @@ each retention explicitly. A warning cannot on its own add an item to D1.
 
 ### D4. Chat admission, overlap and reader compatibility
 
-Amend ADR-0123 in four places for independently admitted chats. All other execution paths keep
-their existing contracts. Bind the repository below the public chat adapter and
-retain the repository and lifecycle boundaries in ADR-0123:417–432.
+Amend ADR-0123 in four places for independently admitted chats and a flow counted on its root
+Branch. All other execution paths keep their existing contracts. Bind the repository below the
+public chat adapter and retain the repository and lifecycle boundaries in ADR-0123:417–432.
 
 | Clause | Change for chat |
 |---|---|
-| Scope, ADR-0123:189–191 | Allow a Branch-scoped in-memory `RunRepository` for chat without a durability claim. An ordinary low-level turn does not itself start a Run. |
+| Scope, ADR-0123:189–191 | Allow a Branch-scoped in-memory `RunRepository` for chat without a durability claim. An ordinary low-level turn does not itself start a Run. A flow counted on its root Branch is one such Run, and the operations it dispatches there borrow it. |
 | D1, ADR-0123:223–234,250–253 | Create exactly one Run after invocation admission allows the request and before any compilation, provisioning or execution. Use the selected repository even for an ephemeral chat. |
 | D6, ADR-0123:514–540 | Nested model turns, parse repair, tools and delegated work within the admitted chat borrow its identity. Give each operation its own attempt identity. Only an independent admission starts another Run. Preserve the delegation edge for an independently governed child. |
 | D9, ADR-0123:596–617 | An explicit continuation of a named parent Run creates a new Run with an immutable `RunLineage(child_run_id, parent_run_id, "resume")` edge. Never reopen the terminal parent. Same-Session reuse cannot supply the child ID. |
