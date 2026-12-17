@@ -14,6 +14,7 @@ import warnings
 
 import pytest
 
+from lionagi.service.connections.registry import _NO_CATALOG_REASON
 from lionagi.testing import LionAGIMockFactory, TestBranch, scripted_imodel
 from lionagi.testing._endpoint import ScriptedEndpoint
 
@@ -33,7 +34,7 @@ def _selection_warnings(call):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         result = call()
-    selection = [w for w in record if "because no provider_catalog was passed" in str(w.message)]
+    selection = [w for w in record if _NO_CATALOG_REASON in str(w.message)]
     return result, selection
 
 

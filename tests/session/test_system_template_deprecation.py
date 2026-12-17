@@ -4,6 +4,7 @@ import warnings
 
 import pytest
 
+from lionagi.service.connections.registry import _NO_CATALOG_REASON
 from lionagi.session.branch import Branch
 
 
@@ -14,8 +15,7 @@ def _deprecations(caught):
     return [
         w
         for w in caught
-        if issubclass(w.category, DeprecationWarning)
-        and "because no provider_catalog was passed" not in str(w.message)
+        if issubclass(w.category, DeprecationWarning) and _NO_CATALOG_REASON not in str(w.message)
     ]
 
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import warnings
@@ -542,7 +543,7 @@ def test_an_endpoint_a_healthy_provider_does_not_declare_routes_to_the_generic_e
         # pins that warning, and any other warning still fails this test.
         warnings.filterwarnings(
             "ignore",
-            message=".*because no provider_catalog was passed",
+            message=f".*{re.escape(registry_module._NO_CATALOG_REASON)}",
             category=DeprecationWarning,
         )
         result = match_endpoint("alpha", "undeclared/endpoint")

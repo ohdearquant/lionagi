@@ -58,6 +58,9 @@ _UNNAMED_PACKAGES = (
 )
 _SILENT_PACKAGES = ("lionhub",)
 
+# The reason every automatic selection warning gives; tests filter the warning by it.
+_NO_CATALOG_REASON = "because no provider_catalog was passed"
+
 # (mtime_ns, ctime_ns, size, inode) for one file -- see _plugin_entry_stat.
 # A cheap first gate only; see _plugin_entry_digest for the correctness guarantee.
 _FileStat = tuple[int, int, int, int]
@@ -707,15 +710,15 @@ class EndpointRegistry:
             catalog = "a provider_catalog that declares this provider"
         if generic_pair:
             message = (
-                f"iModel(provider={provider!r}) {selected} because no provider_catalog was "
-                f"passed. In lionagi {REMOVAL_RELEASE} this call, which passes base_url= and "
+                f"iModel(provider={provider!r}) {selected} {_NO_CATALOG_REASON}. In lionagi "
+                f"{REMOVAL_RELEASE} this call, which passes base_url= and "
                 "openai_compatible=True, builds the generic OpenAI-compatible endpoint "
                 f"instead; to keep the provider's own endpoint, pass {catalog}."
             )
         else:
             message = (
-                f"iModel(provider={provider!r}) {selected} because no provider_catalog was "
-                f"passed. lionagi {REMOVAL_RELEASE} removes this automatic selection: pass "
+                f"iModel(provider={provider!r}) {selected} {_NO_CATALOG_REASON}. lionagi "
+                f"{REMOVAL_RELEASE} removes this automatic selection: pass "
                 f"{catalog}, or an Endpoint instance for core alone; an OpenAI-compatible "
                 "server can also be reached with base_url= and openai_compatible=True."
             )

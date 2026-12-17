@@ -25,9 +25,9 @@ catalog = compose_provider_catalog(get_provider_manifest())
 model = iModel(provider="openai", model="gpt-4.1-mini", provider_catalog=catalog)
 ```
 
-With the core alone, pass an `Endpoint` instance as `endpoint=` instead. An OpenAI-compatible
-server needs neither: `base_url=` together with `openai_compatible=True` selects the generic
-OpenAI-compatible endpoint, now and in 2.0.0.
+With the core alone, pass an `Endpoint` instance as `endpoint=` instead. With lionhub installed,
+an OpenAI-compatible server needs no catalog: `base_url=` together with `openai_compatible=True`
+selects the generic OpenAI-compatible endpoint.
 
 ## API providers
 

@@ -29,6 +29,7 @@ from lionagi.service.connections.provider_catalog import (
     compose_provider_catalog,
 )
 from lionagi.service.connections.registry import (
+    _NO_CATALOG_REASON,
     EndpointRegistry,
     ProviderNotFoundError,
     register_endpoint,
@@ -220,9 +221,7 @@ def _outcome(provider, endpoint="", **kwargs):
     return (
         *result,
         tuple(
-            warning.category
-            for warning in caught
-            if "because no provider_catalog was passed" not in str(warning.message)
+            warning.category for warning in caught if _NO_CATALOG_REASON not in str(warning.message)
         ),
     )
 

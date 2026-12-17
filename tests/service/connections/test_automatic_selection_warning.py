@@ -88,7 +88,7 @@ def _deprecations(record):
 
 
 def _selection_warnings(record):
-    return [w for w in record if "because no provider_catalog was passed" in str(w.message)]
+    return [w for w in record if registry._NO_CATALOG_REASON in str(w.message)]
 
 
 def _warn_through(prefixes):

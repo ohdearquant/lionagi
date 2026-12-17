@@ -37,6 +37,7 @@ from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.match_endpoint import match_endpoint
 from lionagi.service.connections.provider_catalog import _ActivationState
 from lionagi.service.connections.registry import (
+    _NO_CATALOG_REASON,
     EndpointRegistry,
     ProviderAliasCollisionError,
     ProviderNotFoundError,
@@ -169,11 +170,7 @@ def _resolve(provider: str, endpoint: str, **kwargs):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = match_endpoint(provider=provider, endpoint=endpoint, **kwargs)
-    return result, [
-        warning
-        for warning in caught
-        if "because no provider_catalog was passed" not in str(warning.message)
-    ]
+    return result, [warning for warning in caught if _NO_CATALOG_REASON not in str(warning.message)]
 
 
 # This checkout and its lionhub package, put first on each child's path so a fresh
