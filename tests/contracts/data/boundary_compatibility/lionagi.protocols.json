@@ -247,7 +247,8 @@
       "InstructionContent"
     ],
     "lionagi/protocols/messages/manager.py": [
-      "MessageManager"
+      "MessageManager",
+      "create_message"
     ],
     "lionagi/protocols/messages/message.py": [
       "Message",

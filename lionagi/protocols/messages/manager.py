@@ -593,7 +593,7 @@ class MessageManager(Manager):
         return message in self.messages
 
 
-def _create_message(
+def create_message(
     sender: SenderRecipient = None,
     recipient: SenderRecipient = None,
     metadata: dict[str, Any] | None = None,
@@ -623,6 +623,11 @@ def _create_message(
     return MessageManager.create_message(**params)
 
 
+# The implementation keeps the public name, so each published spelling copies the name and
+# qualname ``create_message`` from it; the module attribute is rebound to a warning spelling below.
+_create_message = create_message
+
+
 def _deprecated_create_message(spelling: str) -> Callable[..., Any]:
     """Return the free ``create_message`` published as ``spelling``.
 
@@ -639,7 +644,6 @@ def _deprecated_create_message(spelling: str) -> Callable[..., Any]:
         )
         return _create_message(*args, **kwargs)
 
-    create_message.__name__ = create_message.__qualname__ = "create_message"
     return create_message
 
 
