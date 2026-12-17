@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi import iModel
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._errors import ConfigurationError, RequireHooksRefusedError
 from lionagi._paths import (
     AmbiguousProfileNameError,
@@ -924,7 +925,8 @@ def add_common_cli_args(
             help=(
                 "Deprecated and ignored on this command: it is accepted so existing "
                 "invocations keep working, but nothing here reads it and it will be "
-                "removed in a future release. Only `li agent` implements it."
+                f"removed from this command in lionagi {REMOVAL_RELEASE}. `li agent` "
+                "implements it and keeps it."
             ),
         )
     parser.add_argument(

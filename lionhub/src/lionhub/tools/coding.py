@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.libs.path_safety import resolve_workspace_path as _resolve_workspace_path
 from lionagi.ln.concurrency import run_sync
 from lionagi.ln.types import Enum
@@ -419,7 +420,7 @@ class CodingToolkit(LionTool):
             if value is not None:
                 warnings.warn(
                     f"CodingToolkit({name}=...) has no effect and is deprecated; "
-                    "it will be removed in a future minor release.",
+                    f"it will be removed in lionagi {REMOVAL_RELEASE}.",
                     DeprecationWarning,
                     stacklevel=2,
                 )

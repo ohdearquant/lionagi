@@ -10,6 +10,7 @@ import warnings
 import pytest
 from pydantic import ValidationError
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.session.branch import Branch
 from lionhub.tools.coding import CodingToolkit, SubagentRequest
 
@@ -603,6 +604,9 @@ def test_unread_nudge_settings_warn_at_the_caller_when_passed(tmp_path, name, va
     found = _toolkit_deprecations(caught)
     assert len(found) == 1
     assert f"CodingToolkit({name}=...)" in str(found[0].message)
+    assert "has no effect" in str(found[0].message)
+    assert f"lionagi {REMOVAL_RELEASE}" in str(found[0].message)
+    assert "future" not in str(found[0].message)
     assert found[0].filename == __file__
     assert getattr(tk, name) == value
 
