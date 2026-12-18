@@ -27,6 +27,51 @@ that [ADR-0062](ADR-0062-cli-command-surface-ownership.md) row 4 allows for flow
 no replacement on that command, and `li agent` keeps it. Each removal carries its own D3 warning
 test.
 
+## Amendment 3 (2026-12-18): a flow's concurrent operations on one Branch
+
+This amendment answers a case found while adding the D4 overlap warning in lionagi #5779: the
+parallel root operations of a flow share one Branch, run at the same time on it, and are not
+covered by that warning. No other request asked for it.
+
+A root operation here has no predecessor, no `branch_id` and no `inherit_context`, and today runs
+on the flow's Branch: the `branch=` argument, or `session.default_branch` when none is given.
+In 2.0.0 a flow with one root operation, or one that cannot run operations at the same time
+(`parallel=False`, or `max_concurrent=1`, which `parallel=False` sets), keeps its root operations
+on its Branch as today; a flow with two or more root operations that can run at the same time
+gives each of them its own clone of its Branch instead.
+
+The placement is decided once, when the flow pre-allocates Branches and before any operation
+starts, from the graph and those two arguments. It never depends on which operations happen to
+overlap while the flow runs, so the same graph with the same arguments is placed the same way on
+every run. Operations a reactive flow adds while it runs keep the placement they have today.
+
+After such a flow, `operation_results` is unchanged. Each cloned root operation's messages are on
+its clone, not on the flow's Branch. The clones are included in the Session, as the clones of
+dependent operations are today. The flow's result gains `operation_branches`, which maps each
+operation's ID to the ID of the Branch it ran on, so
+`session.branches[result["operation_branches"][operation.id]]` reads an operation's messages.
+That key ships in 1.5.0 with the warning below, so a caller can read through it before 2.0.0.
+The flow does not set the operation's own `branch_id`: a set `branch_id` would make a second run
+of the same graph a different placement.
+
+A clone is a Branch other than the flow's, so each cloned root operation is its own Run under
+ADR-0123 Amendment 2, as an operation on a dependent's clone is today; the operations the flow
+runs on its own Branch still borrow the flow's Run.
+
+Two or more operations given the same explicit `branch_id` stay on that Branch, because the
+caller named it. When the graph lets them run at the same time (neither depends on the other,
+directly or through other operations, and the flow can run operations at the same time), 2.0.0
+runs them one at a time on that Branch, each finishing, message recording included, before the
+next starts. Their order among themselves is not defined.
+
+D1's behavior inventory gains both changes, and D3 applies to them. 1.5.0 emits one
+`FutureWarning` per flow, when it pre-allocates Branches, if the graph has either case: two or
+more root operations that 2.0.0 clones, or two or more operations with the same explicit
+`branch_id` that can run at the same time. The warning names the 2.0.0 change and both ways to
+keep the placement: give each operation its own `branch_id`, or pass `parallel=False`. A flow with
+one root operation, or with `parallel=False`, emits nothing. D3's tests show the warning firing
+once for each case and both of those flows staying silent.
+
 ## Context
 
 Source locations refer to [the examined tree](https://github.com/ohdearquant/lionagi/tree/a11bb2b264ec547d097e014cdd9271a74dcbbd5e).
@@ -221,7 +266,8 @@ message recording. A waiting call cannot compile against an unfinished predecess
 the Branch on completion, error or cancellation. A nested call reuses its existing execution
 context and never waits on its own outer call. Separate Branches need no common lock. Warn in
 1.5.0 on same-Branch overlap that 2.0.0 serializes it. Recommend awaiting completion or using
-separate Branches for independent concurrent work.
+separate Branches for independent concurrent work. Amendment 3 decides where a flow runs operations
+that would otherwise run at the same time on one Branch.
 
 The next independent chat call on a Branch starts a new Run. It rebuilds its context by
 replaying the Branch's recorded conversation. With the in-memory repository, the Branch's
