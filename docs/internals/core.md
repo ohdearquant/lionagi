@@ -7,7 +7,8 @@ path. Inline comments stay short; the full contract lives here.
 ## `operations/`
 
 **`flow.py`** — `run_dag()` returns `{completed_operations, operation_results,
-final_context, skipped_operations}` always; with `reactive=True` also
+final_context, skipped_operations, operation_branches}` always (`operation_branches`
+maps each started operation's id to the id of the Branch it ran on); with `reactive=True` also
 `spawned_operations` (successful-spawn count), `escalated_operations` (emitter
 ids), and `dropped_spawns` (rejected spawn/inject attempts as `{reason,
 assignee, emitter_id, ...}`; reasons: builder_error, null_child, cycle,

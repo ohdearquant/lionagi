@@ -99,7 +99,7 @@ results = await session.flow(
     max_concurrent=5,
 )
 # results keys: "completed_operations", "operation_results",
-#               "final_context", "skipped_operations"
+#               "final_context", "skipped_operations", "operation_branches"
 print(results["operation_results"][n1])
 ```
 
@@ -120,7 +120,15 @@ print(results["operation_results"][n1])
 
 Returns: `dict[str, Any]` — wrapper with keys `"completed_operations"` (list of node IDs),
 `"operation_results"` (dict mapping node ID to output), `"final_context"` (merged context dict),
-and `"skipped_operations"` (list of skipped node IDs).
+`"skipped_operations"` (list of skipped node IDs), and `"operation_branches"` (dict mapping the ID
+of each operation that started to the ID of the Branch it ran on, so
+`session.branches[results["operation_branches"][node_id]]` holds that operation's messages).
+
+A flow that can run two or more root operations (no predecessor, `branch_id` or `inherit_context`)
+at the same time on one Branch, or two or more operations given the same `branch_id` at the same
+time, emits one `FutureWarning`: lionagi 2.0.0 gives each such root operation its own clone of the
+Branch and runs operations sharing a `branch_id` one at a time. Give each operation its own
+`branch_id`, or pass `parallel=False`, to keep the same placement before and after 2.0.0.
 
 For building `graph`, see [flow.md](flow.md).
 
