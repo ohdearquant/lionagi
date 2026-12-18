@@ -69,8 +69,9 @@ D1's behavior inventory gains both changes, and D3 applies to them. 1.5.0 emits 
 more root operations that 2.0.0 clones, or two or more operations with the same explicit
 `branch_id` that can run at the same time. The warning names the 2.0.0 change and both ways to
 keep the placement: give each operation its own `branch_id`, or pass `parallel=False`. A flow with
-one root operation, or with `parallel=False`, emits nothing. D3's tests show the warning firing
-once for each case and both of those flows staying silent.
+neither case emits nothing: every flow with `parallel=False`, and a flow with one root operation
+and no two operations that share a `branch_id` and can run at the same time. D3's tests show the
+warning firing once for each case and both of those flows staying silent.
 
 ## Context
 
