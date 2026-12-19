@@ -74,8 +74,10 @@ SQLite store using the standard library's `sqlite3`. `khive.py` and the khive ha
 the core. A store that writes to khive or khive-os is an adapter that implements the protocol, lives
 outside the core package, and is installed and configured by the user. Nothing in the core's
 storage imports, starts or contacts an external service, and installing an adapter changes no
-existing object's storage (ADR-0125 D5). The only outside calls the core makes are the model and
-integration requests a user configures (D5).
+existing object's storage (ADR-0125 D5). Beyond its storage, the core acts outside its own
+process state in two ways only, each chosen by the application: the model and integration requests
+a user configures (D5), and the file, shell and edit tools of the built-in tool provider, each off
+until the application turns it on by name, which then act with the process's own authority (D8).
 
 The protocol is the interface for connecting to khive-os later. The other points of contact are a
 profile's role prose and its specs, which a host may supply, the handlers a host offers (D3), and the
