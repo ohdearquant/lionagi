@@ -1,0 +1,915 @@
+{
+  "format_version": 1,
+  "modules": [
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.serve.cli.registration",
+      "old": "lionagi._auto",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.flow.checkpoint_codec",
+      "old": "lionagi._checkpoint_v3_codec",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.flow.checkpoint_version",
+      "old": "lionagi._checkpoint_version",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.state.cli_worker_context",
+      "old": "lionagi._cli_worker_context",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.tools.command_env",
+      "old": "lionagi._command_env",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.tools.command_env_metadata",
+      "old": "lionagi._command_env_metadata",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.flow.spec",
+      "old": "lionagi._flow_spec",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.state.log_channels",
+      "old": "lionagi._log_channels",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.spec_limits",
+      "old": "lionagi._spec_limits",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.1.0",
+      "new": "lionhub.integrations.postgres_adapter",
+      "old": "lionagi.adapters.async_postgres_adapter",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.agent",
+      "old": "lionagi.agent",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.agent.casts",
+      "old": "lionagi.casts",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.cli",
+      "old": "lionagi.cli",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.arguments",
+      "old": "lionagi.cli._argtypes",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.diagnostics",
+      "old": "lionagi.cli._code_identity",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.engine_definitions",
+      "old": "lionagi.cli._engine_definitions",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.inspection",
+      "old": "lionagi.cli._inspection",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.kill",
+      "old": "lionagi.cli._kill_service",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.console",
+      "old": "lionagi.cli._logging",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.mcp_config",
+      "old": "lionagi.cli._mcp_resolve",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.mirror",
+      "old": "lionagi.cli._mirror_service",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.mirror_settings",
+      "old": "lionagi.cli._mirror_settings",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.flow.parsing",
+      "old": "lionagi.cli._orchestrate_parsing",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.project",
+      "old": "lionagi.cli._project",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.spawn",
+      "old": "lionagi.cli._providers",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.runs",
+      "old": "lionagi.cli._runs",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule.parsing",
+      "old": "lionagi.cli._schedule_parsing",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.team",
+      "old": "lionagi.cli._team_service",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.job",
+      "old": "lionagi.cli._util",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.flow.checkpoint",
+      "old": "lionagi.cli.orchestrate._checkpoint",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.orchestration.dispatch",
+      "old": "lionagi.dispatch",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.orchestration.engines",
+      "old": "lionagi.engines",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.state.message_retry",
+      "old": "lionagi.hooks._message_retry",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.run_persistence",
+      "old": "lionagi.hooks._persistence_handlers",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.hooks.external",
+      "old": "lionagi.hooks.external",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.integrations",
+      "old": "lionagi.integrations",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.5.0",
+      "new": "lionhub.tools.chunking",
+      "old": "lionagi.libs.file",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.frontmatter",
+      "old": "lionagi.libs.frontmatter",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.tools._paths",
+      "old": "lionagi.ln._paths",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl",
+      "old": "lionagi.lndl",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.serve.mcp",
+      "old": "lionagi.mcp",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.middle",
+      "old": "lionagi.operations.lndl_middle",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.orchestration",
+      "old": "lionagi.orchestration",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.providers",
+      "old": "lionagi.providers",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionagi._provider_errors",
+      "old": "lionagi.providers._provider_errors",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionagi.service.accounts._secret_resolution",
+      "old": "lionagi.providers._secret_resolution",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.providers._subagent_admission",
+      "old": "lionagi.providers._subagent_admission",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.providers._chat_schemas",
+      "old": "lionagi.providers.openai._chat_schemas",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec",
+      "old": "lionagi.service._model_spec",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers._subagent_admission",
+      "old": "lionagi.service._subagent_admission",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.anthropic.accounts._credentials",
+      "old": "lionagi.service.accounts._credentials",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.anthropic.accounts._ledger",
+      "old": "lionagi.service.accounts._ledger",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.anthropic.accounts._pricing",
+      "old": "lionagi.service.accounts._pricing",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.anthropic.accounts._router",
+      "old": "lionagi.service.accounts._router",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.5.0",
+      "new": "lionhub.providers._chat_schemas",
+      "old": "lionagi.service.connections._chat_schemas",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.state",
+      "old": "lionagi.state",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionagi_studio",
+      "old": "lionagi.studio",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon._host",
+      "old": "lionagi.studio._host",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule._timezone_rules",
+      "old": "lionagi.studio._timezone_rules",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon._traceback_dump",
+      "old": "lionagi.studio._traceback_dump",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.daemon_log",
+      "old": "lionagi.studio.daemon_log",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.launch_access",
+      "old": "lionagi.studio.launch_access",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.redact",
+      "old": "lionagi.studio.operator.redact",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.reconnect",
+      "old": "lionagi.studio.reconnect",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.scheduler",
+      "old": "lionagi.studio.scheduler",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.state_store",
+      "old": "lionagi.studio.services._db",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services._io",
+      "old": "lionagi.studio.services._io",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services._path_safety",
+      "old": "lionagi.studio.services._path_safety",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule.validation",
+      "old": "lionagi.studio.services._schedule_validation",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services._session_tail",
+      "old": "lionagi.studio.services._session_tail",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services._sse",
+      "old": "lionagi.studio.services._sse",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.admin",
+      "old": "lionagi.studio.services.admin",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.artifact_verification",
+      "old": "lionagi.studio.services.artifact_verification",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.scheduler.db_maintenance",
+      "old": "lionagi.studio.services.db_maintenance",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.engine_runs",
+      "old": "lionagi.studio.services.engine_runs",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.identity",
+      "old": "lionagi.studio.services.identity",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.invocations",
+      "old": "lionagi.studio.services.invocations",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.launches",
+      "old": "lionagi.studio.services.launches",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.scheduler.lifecycle",
+      "old": "lionagi.studio.services.lifecycle",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.pairing",
+      "old": "lionagi.studio.services.pairing",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.project_store",
+      "old": "lionagi.studio.services.project_lookup",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.scheduler.retention_archive",
+      "old": "lionagi.studio.services.retention_archive",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.run_resume",
+      "old": "lionagi.studio.services.run_resume",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.run_resume_worker",
+      "old": "lionagi.studio.services.run_resume_worker",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.run_view",
+      "old": "lionagi.studio.services.run_view",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.runs",
+      "old": "lionagi.studio.services.runs",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule.action_validation",
+      "old": "lionagi.studio.services.schedule_action_validation",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule.declaration",
+      "old": "lionagi.studio.services.schedule_declaration",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule.execution_root",
+      "old": "lionagi.studio.services.schedule_execution_root",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule.export",
+      "old": "lionagi.studio.services.schedule_export",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.schedule.timing",
+      "old": "lionagi.studio.services.schedule_timing",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.scheduler.scheduler_state",
+      "old": "lionagi.studio.services.scheduler_state",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.schedules",
+      "old": "lionagi.studio.services.schedules",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.sessions",
+      "old": "lionagi.studio.services.sessions",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.signals",
+      "old": "lionagi.studio.services.signals",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.serve.daemon.services.task_applications",
+      "old": "lionagi.studio.services.task_applications",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.orchestration.scheduler.terminal_reconciliation",
+      "old": "lionagi.studio.services.terminal_reconciliation",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.38.0",
+      "new": "lionhub.tools",
+      "old": "lionagi.tools",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.orchestration.work",
+      "old": "lionagi.work",
+      "removed_in": "2.0.0"
+    }
+  ],
+  "source_release": "1.5.0",
+  "symbols": [
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.InvalidConstructorError",
+      "old": "lionagi.InvalidConstructorError",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.LNDLError",
+      "old": "lionagi.LNDLError",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.LNDLOutput",
+      "old": "lionagi.LNDLOutput",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.MissingFieldError",
+      "old": "lionagi.MissingFieldError",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.MissingLvarError",
+      "old": "lionagi.MissingLvarError",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.TypeMismatchError",
+      "old": "lionagi.TypeMismatchError",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.serve.cli.catalog.build_cli_parser",
+      "old": "lionagi._auto.build_cli_parser",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.serve.cli.catalog.command_exists",
+      "old": "lionagi._auto.command_exists",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.serve.cli.catalog.iter_cli_seeds",
+      "old": "lionagi._auto.iter_cli_seeds",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.serve.cli.catalog.load_cli_command",
+      "old": "lionagi._auto.load_cli_command",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.serve.cli.catalog.seed_for",
+      "old": "lionagi._auto.seed_for",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.extract_lndl_blocks",
+      "old": "lionagi.extract_lndl_blocks",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.get_lndl_system_prompt",
+      "old": "lionagi.get_lndl_system_prompt",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.run_persistence.persist_branch_end",
+      "old": "lionagi.hooks.builtins.persist_branch_end",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.run_persistence.persist_branch_provenance",
+      "old": "lionagi.hooks.builtins.persist_branch_provenance",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.run_persistence.persist_message",
+      "old": "lionagi.hooks.builtins.persist_message",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.run_persistence.persist_session_end",
+      "old": "lionagi.hooks.builtins.persist_session_end",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.orchestration.run_persistence.persist_session_start",
+      "old": "lionagi.hooks.builtins.persist_session_start",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "0.37.0",
+      "new": "lionhub.lndl.normalize_lndl_text",
+      "old": "lionagi.normalize_lndl_text",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.BACKENDS",
+      "old": "lionagi.service.providers.BACKENDS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.CLI_PROVIDERS",
+      "old": "lionagi.service.providers.CLI_PROVIDERS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.ModelSpec",
+      "old": "lionagi.service.providers.ModelSpec",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDERS_EFFORT_VIA_MODEL_NAME",
+      "old": "lionagi.service.providers.PROVIDERS_EFFORT_VIA_MODEL_NAME",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDERS_NO_EFFORT",
+      "old": "lionagi.service.providers.PROVIDERS_NO_EFFORT",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDER_BYPASS_KWARGS",
+      "old": "lionagi.service.providers.PROVIDER_BYPASS_KWARGS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDER_EFFORT_KWARG",
+      "old": "lionagi.service.providers.PROVIDER_EFFORT_KWARG",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDER_FAST_KWARGS",
+      "old": "lionagi.service.providers.PROVIDER_FAST_KWARGS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDER_REPO_KWARG",
+      "old": "lionagi.service.providers.PROVIDER_REPO_KWARG",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDER_TO_ALIAS",
+      "old": "lionagi.service.providers.PROVIDER_TO_ALIAS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.PROVIDER_YOLO_KWARGS",
+      "old": "lionagi.service.providers.PROVIDER_YOLO_KWARGS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CLAMP_IGNORED_CATEGORIES",
+      "old": "lionagi.service.providers._CLAMP_IGNORED_CATEGORIES",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CLAUDE_MODEL_PREFIXES",
+      "old": "lionagi.service.providers._CLAUDE_MODEL_PREFIXES",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CLAUDE_PROVIDER_NAMES",
+      "old": "lionagi.service.providers._CLAUDE_PROVIDER_NAMES",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CODEX_KNOWN_EFFORT_MODELS",
+      "old": "lionagi.service.providers._CODEX_KNOWN_EFFORT_MODELS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CODEX_MAX_ONLY_MODELS",
+      "old": "lionagi.service.providers._CODEX_MAX_ONLY_MODELS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CODEX_NO_MINIMAL_MODELS",
+      "old": "lionagi.service.providers._CODEX_NO_MINIMAL_MODELS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CODEX_ULTRA_MODELS",
+      "old": "lionagi.service.providers._CODEX_ULTRA_MODELS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CODEX_UNSET_EFFORT_METHOD",
+      "old": "lionagi.service.providers._CODEX_UNSET_EFFORT_METHOD",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._CODEX_XHIGH_CEILING_MODELS",
+      "old": "lionagi.service.providers._CODEX_XHIGH_CEILING_MODELS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._GEMINI_EFFORT_CLAMP",
+      "old": "lionagi.service.providers._GEMINI_EFFORT_CLAMP",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._GEMINI_XHIGH_EFFORTS",
+      "old": "lionagi.service.providers._GEMINI_XHIGH_EFFORTS",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._clamp_claude_effort",
+      "old": "lionagi.service.providers._clamp_claude_effort",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._clamp_codex_effort",
+      "old": "lionagi.service.providers._clamp_codex_effort",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._clamp_gemini_effort",
+      "old": "lionagi.service.providers._clamp_gemini_effort",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._clamp_name",
+      "old": "lionagi.service.providers._clamp_name",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._codex_unset_effort_from_reader",
+      "old": "lionagi.service.providers._codex_unset_effort_from_reader",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._normalize_model",
+      "old": "lionagi.service.providers._normalize_model",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._normalize_model_name",
+      "old": "lionagi.service.providers._normalize_model_name",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec._validate_provider_permission_tables",
+      "old": "lionagi.service.providers._validate_provider_permission_tables",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.codex_unset_effort_default",
+      "old": "lionagi.service.providers.codex_unset_effort_default",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.parse_model_spec",
+      "old": "lionagi.service.providers.parse_model_spec",
+      "removed_in": "2.0.0"
+    },
+    {
+      "deprecated_in": "1.0.0",
+      "new": "lionhub.providers.model_spec.reclamp_effort_for_model",
+      "old": "lionagi.service.providers.reclamp_effort_for_model",
+      "removed_in": "2.0.0"
+    }
+  ],
+  "target_release": "2.0.0"
+}

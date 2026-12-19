@@ -292,6 +292,7 @@ build-backend = "hatchling.build"
 packages = ["lionagi", "lionhub/src/lionhub", "apps/studio/backend/src/lionagi_studio"]
 artifacts = [
     "lionagi/py.typed",
+    "lionagi/migration/mapping-*.json",
     "lionhub/src/lionhub/py.typed",
     "lionhub/src/lionhub/state/schema.sql",
     "lionhub/src/lionhub/agent/casts/packs/*.yaml",

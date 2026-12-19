@@ -1,14 +1,19 @@
 # ADR-0145: LionAGI 2.0.0 compatibility and migration
 
-- **Status**: Proposed
+- **Status**: Proposed; D1, D2, D3 and Amendments 1 to 4 are accepted for 1.5.0; D4 is accepted in
+  its 1.5.0 scope; D5, D6, D7 and every removal stay open
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial: the 1.5.0 deprecation warnings of D3, and the D2 mapping
+  and converter for Element JSON, JSON Lines and settings files (Amendment 4). The D2 database
+  report, the D4 changes for 2.0.0 and every removal remain.
 - **Area**: governance
 - **Date**: 2026-12-13
 - **Relations**: extends [ADR-0125](ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D4, narrows its D5 installation guarantee,
   amends [ADR-0123](ADR-0123-canonical-run-identity-and-execution-projections.md) scope, D1, D6 and D9 for chat, and ends the adapter deferral in
   [ADR-0093](ADR-0093-external-memory-adapter-fidelity-contract.md) D5. Applies [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D7, [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) D1, D4, D5 and H3, [ADR-0138](ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md) F7,
   [ADR-0139](ADR-0139-cli-package-location-and-console-script-ownership.md) Amendment 7 and [ADR-0140](ADR-0140-provider-discovery-contract.md) D1, D2 and D7.
+
+Serves the plan to move lionagi 2.0 to the lion1 architecture.
 
 ## Amendment 1 (2026-12-17): hub spellings of `adapt_legacy_hook` and `log_tool_use`
 
@@ -80,6 +85,38 @@ neither case emits nothing: every flow with `parallel=False`, and a flow with on
 and no two operations on the same Branch that can run at the same time. D3's tests show the
 warning firing once for each case, the second case both for a shared `branch_id` and for a root
 operation beside an operation naming the flow's Branch, and both of those flows staying silent.
+
+## Amendment 4 (2026-12-19): the D2 converter's formats, records and load check
+
+D2's converter ships in 1.5.0 as the package `lionagi.migration`, run as
+`python -m lionagi.migration`. It imports only the standard library, so it also runs as its one
+file beside its mapping. The mapping is package data named by its target release
+(`mapping-2.0.0.json`), generated from the D1 tables, and the converter refuses it unless its
+bytes match the digest published with the converter. The package and every published mapping
+version stay in the 2.0 wheel.
+
+It converts three formats: Element JSON and JSON Lines (each `lion_class` in a `metadata` object,
+and a serialized Pile's `item_type`), and a `.lionagi/settings.yaml` file (each `module:callable`
+reference outside a comment, which covers the `hooks:` entries and the `notify.on_terminal`
+python adapter `ref`). A settings file is rewritten as text, keeping its comments and layout.
+`trusted_hook_modules` is an argument of `create_agent` and `apply_hooks_from_settings`, never
+stored, so it changes with the caller's code. Engine `cls_path` values and pickles are not
+converted; the pickle procedure in D2 is documented with the converter. Each converted copy is
+written with a record beside it naming the converter version, the mapping and its digest, the
+digests of the original and the copy, and every rewrite, and the command's report names the same
+converter version and digest.
+
+The converter writes no state database. For a database it reads the one the caller names,
+SQLite or PostgreSQL, and reports each table and column that holds an old name with its row
+count: `message_types.lion_class`, and the `lion_class` inside the `messages.node_metadata` JSON
+column. Rewriting those rows is the state store's own 2.0 schema step, driven by the same
+mapping.
+
+D2 item 4 asks for a load in a clean 2.0 environment, which cannot run at 1.5.0 because no 2.0
+package exists until the 2.0 candidate is built. In 1.5.0 the check loads converted output in a fresh process from which the
+moved-module finder, the old-name rewrite of `lion_class` and every old prefix on the class
+allow-list are removed, and requires the unconverted original to fail to load in the same
+process. The 2.0 candidate repeats the load on the published fixtures (D6 step 3).
 
 ## Context
 
