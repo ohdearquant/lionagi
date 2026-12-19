@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, field_serializer, field_validator
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
-from lionagi.adapters._base import Adaptable, AsyncAdaptable
+from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi.adapters._base import Adaptable, AdapterNotFoundError, AsyncAdaptable
 from lionagi.ln import json_loads, now_utc
 from lionagi.ln.types import DataClass
 
@@ -16,6 +18,7 @@ from .._concepts import Relational
 from ..generic.element import Element
 
 _ADAPTER_REGISTERED = False
+_POSTGRES_ADAPTER_KEY = "lionagi_async_pg"
 
 
 class Node(Element, Relational, AsyncAdaptable, Adaptable):
@@ -53,8 +56,8 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
 
     async def adapt_to_async(self, obj_key: str, many=False, **kwargs: Any) -> Any:
         # Only register postgres adapter if this specific operation needs it
-        if obj_key == "lionagi_async_pg":
-            _ensure_postgres_adapter()
+        if obj_key == _POSTGRES_ADAPTER_KEY:
+            _ensure_postgres_adapter(type(self))
 
         kwargs["adapt_meth"] = "to_dict"
         kwargs["adapt_kw"] = {"mode": "db"}
@@ -69,8 +72,8 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
         **kwargs: Any,
     ) -> Node:
         # Only register postgres adapter if this specific operation needs it
-        if obj_key == "lionagi_async_pg":
-            _ensure_postgres_adapter()
+        if obj_key == _POSTGRES_ADAPTER_KEY:
+            _ensure_postgres_adapter(cls)
 
         kwargs["adapt_meth"] = "from_dict"
         return await super().adapt_from_async(obj, obj_key=obj_key, many=many, **kwargs)
@@ -210,17 +213,58 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
         return new_hash
 
 
-def _ensure_postgres_adapter() -> None:
+def _registry_holder(owner: type) -> type | None:
+    """The class whose async registry ``owner`` uses, or ``None`` when no class has one.
+
+    That is the first class in ``owner``'s MRO holding a registry of its own, as
+    ``AsyncAdaptable._areg`` resolves it. It never calls ``_areg``: that would give a
+    subclass a registry of its own now, so it no longer saw the one ``Node`` holds.
+    """
+    for klass in owner.__mro__:
+        if klass.__dict__.get("_async_registry") is not None:
+            return klass
+    return None
+
+
+def _has_postgres_adapter(owner: type) -> bool:
+    """Whether ``owner`` already finds an async adapter under ``lionagi_async_pg``."""
+    holder = _registry_holder(owner)
+    if holder is None:
+        return False
+    try:
+        holder.__dict__["_async_registry"].get(_POSTGRES_ADAPTER_KEY)
+    except AdapterNotFoundError:
+        return False
+    return True
+
+
+def _ensure_postgres_adapter(owner: type | None = None) -> None:
     """Register the async PostgreSQL adapter (key ``lionagi_async_pg``) on first use.
 
-    The adapter is built by ``lionhub.integrations.postgres_adapter``. When sqlalchemy or
-    asyncpg is missing this raises the ``ImportError`` that names the ``postgres`` extra, and
-    when lionhub is not installed it raises the same error, chained to the
-    ``ModuleNotFoundError``. Any other failure to import or build the adapter propagates.
-    The adapter is recorded as registered only once it is, so a call after a failure tries
-    again.
+    ``owner`` is the class whose adapter is about to be used, ``Node`` when not given. When
+    it already finds an adapter under the key, registered by the caller on it or on a class
+    it inherits adapters from, nothing is registered and nothing is warned.
+
+    Otherwise the adapter is built by ``lionhub.integrations.postgres_adapter`` and
+    registered where ``owner`` will look it up: on ``Node``, or, when ``owner`` uses an async
+    registry that a class below ``Node`` holds of its own, in that registry, which ``Node``
+    does not share. Either way a ``DeprecationWarning`` at the caller of ``adapt_to_async`` or
+    ``adapt_from_async`` names the class to register the adapter on: lionagi 2.0.0 registers
+    nothing on first use.
+    When sqlalchemy or asyncpg is missing this raises the ``ImportError`` that names the
+    ``postgres`` extra, and when lionhub is not installed it raises the same error, chained
+    to the ``ModuleNotFoundError``. Any other failure to import or build the adapter
+    propagates. The adapter is recorded as registered only once it is, so a call after a
+    failure tries again.
     """
-    if getattr(Node, "_postgres_adapter_checked", False):
+    owner = Node if owner is None else owner
+    holder = _registry_holder(owner)
+    # A registry that ``Node`` itself resolves, its own or one it inherits, is the one the
+    # flag below speaks for; a registry held below ``Node`` is checked every time.
+    shared = holder is None or holder in Node.__mro__
+    if shared and getattr(Node, "_postgres_adapter_checked", False):
+        return
+    if _has_postgres_adapter(owner):
         return
     from lionagi.adapters._utils import check_async_postgres_available, postgres_extra_error
 
@@ -234,8 +278,20 @@ def _ensure_postgres_adapter() -> None:
         if exc.name != "lionhub":
             raise
         raise postgres_extra_error() from exc
-    Node.register_async_adapter(create_lionagi_async_postgres_adapter())
-    Node._postgres_adapter_checked = True
+    target = Node if shared else holder
+    target.register_async_adapter(create_lionagi_async_postgres_adapter())
+    if shared:
+        Node._postgres_adapter_checked = True
+    name = target.__name__
+    warnings.warn(
+        f"{name} registered the {_POSTGRES_ADAPTER_KEY} adapter automatically on its first "
+        f"use. lionagi {REMOVAL_RELEASE} no longer does: register it before using the key, "
+        f"with {name}.register_async_adapter(create_lionagi_async_postgres_adapter()) and "
+        "create_lionagi_async_postgres_adapter imported from "
+        "lionhub.integrations.postgres_adapter.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 if not _ADAPTER_REGISTERED:
