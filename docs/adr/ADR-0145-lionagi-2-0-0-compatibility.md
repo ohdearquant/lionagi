@@ -58,20 +58,28 @@ A clone is a Branch other than the flow's, so each cloned root operation is its 
 ADR-0123 Amendment 2, as an operation on a dependent's clone is today; the operations the flow
 runs on its own Branch still borrow the flow's Run.
 
-Two or more operations given the same explicit `branch_id` stay on that Branch, because the
-caller named it. When the graph lets them run at the same time (neither depends on the other,
-directly or through other operations, and the flow can run operations at the same time), 2.0.0
-runs them one at a time on that Branch, each finishing, message recording included, before the
-next starts. Their order among themselves is not defined.
+An operation given an explicit `branch_id` stays on the Branch it names, because the caller named
+it. The operations a flow runs on its own Branch without a `branch_id` are its root operations
+when it keeps them there; a dependent operation or an `inherit_context` operation without a
+`branch_id` runs on a clone, before and after 2.0.0. Two or more operations are on one Branch when
+they are given the same `branch_id`, or when one is a root operation the flow keeps on its Branch
+and the other's `branch_id` names that Branch. When the graph lets such operations run at the
+same time (neither depends on the other, directly or through other operations, and the flow can
+run operations at the same time), 2.0.0 runs them one at a time on that Branch, each finishing,
+message recording included, before the next starts. Their order among themselves is not defined.
+The placement of each operation is the same as without this rule. A flow with two or more root
+operations that can run at the same time clones them, so an operation whose `branch_id` names the
+flow's Branch is not on one Branch with any of them.
 
 D1's behavior inventory gains both changes, and D3 applies to them. 1.5.0 emits one
 `FutureWarning` per flow, when it pre-allocates Branches, if the graph has either case: two or
-more root operations that 2.0.0 clones, or two or more operations with the same explicit
-`branch_id` that can run at the same time. The warning names the 2.0.0 change and both ways to
-keep the placement: give each operation its own `branch_id`, or pass `parallel=False`. A flow with
+more root operations that 2.0.0 clones, or two or more operations on the same Branch, as defined
+above, that can run at the same time. The warning names the 2.0.0 change and both ways to keep
+the placement: give each operation its own `branch_id`, or pass `parallel=False`. A flow with
 neither case emits nothing: every flow with `parallel=False`, and a flow with one root operation
-and no two operations that share a `branch_id` and can run at the same time. D3's tests show the
-warning firing once for each case and both of those flows staying silent.
+and no two operations on the same Branch that can run at the same time. D3's tests show the
+warning firing once for each case, the second case both for a shared `branch_id` and for a root
+operation beside an operation naming the flow's Branch, and both of those flows staying silent.
 
 ## Context
 
