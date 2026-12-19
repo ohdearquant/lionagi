@@ -54,7 +54,7 @@ The runtime moves into the
 removed from the repository in the same change. It is developed there for 2.0 while 1.x is
 maintained from a release branch (D7).
 
-### D2: storage is an interface; the core depends on no external service
+### D2: storage is an interface; the core's storage depends on no external service
 
 The runtime's store becomes a protocol for a run's record only: the six methods the actor uses
 (`open`, `flush`, `call_open`, `call_close`, `close` and `history`) and the five a flow uses
@@ -72,9 +72,12 @@ be remote, and states the rules a host relies on:
 The core ships two implementations: an in-memory store, the default, and a
 SQLite store using the standard library's `sqlite3`. `khive.py` and the khive half of `store.py` leave
 the core. A store that writes to khive or khive-os is an adapter that implements the protocol, lives
-outside the core package, and is installed and configured by the user. Nothing in the core imports,
-starts or contacts an external service, and installing an adapter changes no existing object's
-storage (ADR-0125 D5).
+outside the core package, and is installed and configured by the user. Nothing in the core's
+storage imports, starts or contacts an external service, and installing an adapter changes no
+existing object's storage (ADR-0125 D5). Beyond its storage, the core acts outside its own
+process state in two ways only, each chosen by the application: the model and integration requests
+a user configures (D5), and the file, shell and edit tools of the built-in tool provider, each off
+until the application turns it on by name, which then act with the process's own authority (D8).
 
 The protocol is the interface for connecting to khive-os later. The other points of contact are a
 profile's role prose and its specs, which a host may supply, the handlers a host offers (D3), and the
@@ -172,7 +175,9 @@ record, and on khive-os falls under its grants and audit. A built-in tool acts w
 program's own authority, outside the record and outside any host's grants, which is why it is not
 allowed. The tools the program would otherwise bring, such as reading and editing files and running
 commands, come from the runtime's built-in tool provider (ADR-0013), offered over MCP like any other
-handler and sandboxed by the host when there is one. A command-line backend that cannot be started with its built-in tools off is not offered;
+handler and sandboxed by the host when there is one. With no host nothing sandboxes them, so each is
+off until the application turns it on by name, and it then acts with the process's own authority.
+A command-line backend that cannot be started with its built-in tools off is not offered;
 step 3 verifies this per backend by the arguments it actually starts the program with. The external
 hook contract (ADR-0048, ADR-0134) carries over only as far as it still has tool calls to observe.
 
@@ -231,9 +236,9 @@ implementation of the host's control.
 | flows, operation graphs, delegation logic | keeps | |
 | model provider calls, routing, prompts | keeps (D5) | |
 | integrations (search, MCP client, AG2, memory adapters) | keeps (D5) | |
-| file, shell and edit tools | keeps: the built-in tool provider (ADR-0013), offered over MCP (D8) | the process's own authority |
+| file, shell and edit tools | keeps: the built-in tool provider (ADR-0013), offered over MCP (D8) | off; the application turns each on by name, and it then acts with the process's own authority |
 | token, cost and context budgets of a run | keeps (bounds) | |
-| who may call which command | declares what a handler needs | allow all |
+| who may call which command | declares what a handler needs and checks it against the profile | the profile's commands and privileges, as the application sets them |
 | sandboxing of commands and tools | none | none |
 | supervision, lifetimes, cancellation, leases | cancels its own run | the calling process |
 | invocation budgets and rate limits | none | none |
