@@ -7,7 +7,7 @@ lionagi 2.0.0 no longer loads on its own. The lookup warns at the first line on 
 outside lionagi and pydantic, as automatic endpoint selection does, so Python's default filter
 shows it once per call site. A model built from an ``Endpoint`` instance cannot carry a catalog,
 so its token budget reaches this lookup; a ``context_window`` on the endpoint's config and a
-supplied catalog stay silent.
+supplied catalog stay silent, as does a model no table of the bundled catalog matches.
 
 The bundled catalog is lionhub's, so these tests are skipped when lionhub cannot be imported.
 """
@@ -102,6 +102,16 @@ def test_a_supplied_catalog_is_silent():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         lookup_context_window("gpt-4.1", provider_catalog=catalog)
+
+
+def test_a_model_no_table_matches_gets_the_estimate_without_a_warning():
+    model_name = "zz-unlisted-9"
+    catalog = compose_provider_catalog(get_provider_manifest())
+    assert catalog.context_window(model_name, None) is None
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert lookup_context_window(model_name) == 128_000
 
 
 def test_a_context_window_on_the_endpoint_config_is_silent():

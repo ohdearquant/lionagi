@@ -29,24 +29,30 @@ def lookup_context_window(
     lower-cased form is a provider key of the catalog; an alias or any other name is no hint.
 
     ``provider_catalog`` is used as given; when it is None the installed provider hub's catalog
-    is loaded and a ``DeprecationWarning`` says that lionagi 2.0.0 no longer loads it. A hub
+    is loaded, and a window found in it comes with a ``DeprecationWarning`` saying that
+    lionagi 2.0.0 no longer loads it; the estimate comes without one. A hub
     that is missing or cannot be loaded raises the loader's typed error
     (``MissingFeatureError``, ``ProviderContractVersionError`` or ``ProviderActivationError``)
     rather than answering with the estimate.
     """
-    if provider_catalog is None:
+    bundled = provider_catalog is None
+    if bundled:
         from lionagi.service.connections._provider_compat import default_provider_catalog
-        from lionagi.service.connections.registry import _warn_automatic_context_window
 
         provider_catalog = default_provider_catalog()
-        _warn_automatic_context_window(model_name)
     # The earlier lookup matched a hint against provider keys only, so an alias or a padded
     # name was no hint; the catalog also resolves aliases, which would read another table.
     provider_keys = {fragment.key for fragment in provider_catalog.providers}
     if provider is not None and provider.lower() not in provider_keys:
         provider = None
     window = provider_catalog.context_window(model_name, provider)
-    return _DEFAULT_CONTEXT_WINDOW if window is None else window
+    if window is None:
+        return _DEFAULT_CONTEXT_WINDOW
+    if bundled:
+        from lionagi.service.connections.registry import _warn_automatic_context_window
+
+        _warn_automatic_context_window(model_name)
+    return window
 
 
 @dataclass(frozen=True)
