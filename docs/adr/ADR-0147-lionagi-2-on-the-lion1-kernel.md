@@ -62,15 +62,36 @@ merge commit, so each file's history follows it.
 `validate_by_name` setting that 2.11 introduced, and an older pydantic would read it as unset
 without an error. The lock already holds 2.13.3. Nothing else is added.
 
-**A7. Design records.** lion1's records follow ADR-0125 D8, except that a record a later step still
-draws on cannot stay under `lion1/`:
+**A7. Design records.** lion1's records follow ADR-0125 D8 with two changes: the records of the
+code that moves whole migrate whole, and a record a later step still draws on cannot stay under
+`lion1/`:
 
-- Restated now and then removed: lion1 ADR-0001 to ADR-0008 (the actor, the run, the bounds, the
-  language, command handling with the bus and hooks, the notification, the record and the view
-  without notes, the program); the restore from the record that lion1 ADR-0019 and ADR-0025
-  describe and `checkpoint` implements; the chat loop of lion1 ADR-0018 D1; and the flow file and
-  driver of lion1 ADR-0026 D3. They are restated in one new record for the runtime, written to D8:
-  each adopted decision in full, each rejected one under Alternatives considered.
+- Migrated whole now: lion1 ADR-0001 to ADR-0008, the records of the code that moves. The runtime
+  moves whole (D1), so its records do too, renumbered into this corpus:
+
+  | lion1 | here | title |
+  |---|---|---|
+  | ADR-0001 | ADR-0148 | The actor and its privileges |
+  | ADR-0002 | ADR-0149 | The run |
+  | ADR-0003 | ADR-0150 | The bounds |
+  | ADR-0004 | ADR-0151 | The language |
+  | ADR-0005 | ADR-0152 | Command handling, the bus and hooks |
+  | ADR-0006 | ADR-0153 | The notification |
+  | ADR-0007 | ADR-0154 | The record, the view and the notes |
+  | ADR-0008 | ADR-0155 | The program |
+
+  Each is converted by a committed script, and nothing else changes its text: the front matter
+  becomes this corpus's header, a link to a migrated record becomes a link to its new number, a
+  link to a record that is not migrated reads "lion1 ADR-NNNN", each source pin is repointed to
+  `lionagi/runtime/` at the head where the records land, and the parts of lion1 ADR-0007 that
+  describe notes are marked removed by D3. A test shows each migrated record equals its source
+  after those conversions only; the pins pass the code-citation test at that head, and no link to
+  a migrated record still reads "lion1 ADR-NNNN".
+- Restated now in one new record, ADR-0156: the parts of records that are otherwise not migrated
+  but whose code A2 moves, namely the chat loop of lion1 ADR-0018 D1, the restore from the record
+  that lion1 ADR-0019 and ADR-0025 describe and `checkpoint` implements, and the flow file and
+  driver of lion1 ADR-0026 D3. Each adopted decision is stated in full and each rejected one under
+  Alternatives considered, as ADR-0125 D8 asks.
 - Kept unchanged under `docs/lion1-adr/` until their step, and still cited as "lion1 ADR-NNNN":
   ADR-0009 (backends), ADR-0011 (the box and the coding tools), ADR-0023 (the web tools) and
   ADR-0028 (the Messages backend) for step 3, and ADR-0010 (delegation) for step 5. They sit
@@ -105,6 +126,10 @@ Alternatives considered for this step:
   history keeps it at a named commit.
 - **Restate every lion1 record now.** It holds step 2 until the designs of steps 3 and 5 are
   written.
+- **Restate lion1 ADR-0001 to ADR-0008 in one new record, as ADR-0125 D8 first said.** It is a
+  rewrite by hand of about 2,100 lines of records whose code moves unchanged, and each rewritten
+  sentence is a chance to lose or alter a decision; migrating them whole keeps one corpus and
+  loses nothing.
 - **Export the runtime's names from `lionagi` now.** They would sit beside the 1.x API before
   step 4 decides what the 2.0 public names are.
 
