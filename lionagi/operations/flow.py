@@ -61,8 +61,9 @@ _CLONED_ROOTS_WARNING = (
     "longer land on it; the result's operation_branches names the Branch each operation ran on."
 )
 _SHARED_BRANCH_WARNING = (
-    "This flow can run two or more operations given the same branch_id at the same time. "
-    "lionagi 2.0.0 runs them on that Branch one at a time."
+    "This flow can run two or more operations on one Branch at the same time: operations "
+    "given the same branch_id, or its root operation and one whose branch_id names the "
+    "flow's Branch. lionagi 2.0.0 runs them on that Branch one at a time."
 )
 _PLACEMENT_FIX = (
     "Give each operation its own branch_id, or pass parallel=False; either runs the same way "
@@ -551,7 +552,9 @@ class DependencyAwareExecutor:
         ADR-0145 Amendment 3. Decided from the graph and ``max_concurrent`` alone, before any
         operation starts, so the same graph and arguments give the same answer on every run.
         A root operation has no predecessor, no ``branch_id`` and no ``inherit_context``; two
-        operations can run at the same time when neither precedes the other.
+        operations can run at the same time when neither precedes the other. Operations are
+        grouped by the Branch they run on: the one their ``branch_id`` names, and the flow's
+        Branch for a sole root operation, which 2.0.0 keeps there.
         """
         if self.max_concurrent == 1:
             return None
@@ -567,6 +570,9 @@ class DependencyAwareExecutor:
         for op in operations:
             if op.branch_id:
                 named.setdefault(str(op.branch_id), []).append(op)
+        flow_branch = self._default_branch or self.session.default_branch
+        if len(roots) == 1 and flow_branch is not None:
+            named.setdefault(str(flow_branch.id), []).append(roots[0])
         ancestors: dict[Any, set[Any]] = {}
 
         def ancestors_of(op: Operation) -> set[Any]:

@@ -847,3 +847,79 @@ async def test_an_operation_that_inherits_context_is_not_a_root_operation():
         await flow(session, graph)
 
     assert _placement_warnings(record) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", PLACEMENT_ENTRIES)
+async def test_a_sole_root_and_an_operation_named_onto_the_flows_branch_warn(entry):
+    """The root stays on the flow's Branch, so an operation named onto it shares that Branch."""
+    session = _placement_session()
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=session.default_branch.id)
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await _placement_run(session, _placement_graph(root, named), entry)
+
+    (warning,) = _placement_warnings(record)
+    assert SHARED in str(warning.message)
+    assert CLONED not in str(warning.message)
+    assert FIX in str(warning.message)
+    assert warning.filename == __file__
+
+
+@pytest.mark.asyncio
+async def test_an_operation_named_onto_the_flows_branch_after_its_root_stays_silent():
+    session = _placement_session()
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=session.default_branch.id)
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(root, named, edges=((root, named),)))
+
+    assert _placement_warnings(record) == []
+
+
+@pytest.mark.asyncio
+async def test_the_flows_branch_is_the_one_it_was_given():
+    """Given another Branch, the root runs there: naming the session default shares nothing."""
+    session = _placement_session()
+    given = LionAGIMockFactory.create_mocked_branch(
+        name="Given", user="test_user", response="mocked_response", model="gpt-4.1-mini"
+    )
+    session.branches.include(given)
+
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=session.default_branch.id)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(root, named), branch=given)
+    assert _placement_warnings(record) == []
+
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=given.id)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(root, named), branch=given)
+    (warning,) = _placement_warnings(record)
+    assert SHARED in str(warning.message)
+
+
+@pytest.mark.asyncio
+async def test_two_roots_and_an_operation_named_onto_the_flows_branch_warn_only_for_the_clones():
+    """Two overlapping roots are cloned, so the named operation is alone on the flow's Branch."""
+    session = _placement_session()
+    graph = _placement_graph(
+        _placement_chat("one"),
+        _placement_chat("two"),
+        _placement_chat("named", branch_id=session.default_branch.id),
+    )
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, graph)
+
+    (warning,) = _placement_warnings(record)
+    assert CLONED in str(warning.message)
+    assert SHARED not in str(warning.message)

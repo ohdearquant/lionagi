@@ -125,9 +125,10 @@ of each operation that started to the ID of the Branch it ran on, so
 `session.branches[results["operation_branches"][node_id]]` holds that operation's messages).
 
 A flow that can run two or more root operations (no predecessor, `branch_id` or `inherit_context`)
-at the same time on one Branch, or two or more operations given the same `branch_id` at the same
-time, emits one `FutureWarning`: lionagi 2.0.0 gives each such root operation its own clone of the
-Branch and runs operations sharing a `branch_id` one at a time. Give each operation its own
+at the same time on one Branch, or two or more operations on one Branch at the same time (given the
+same `branch_id`, or the flow's only root operation beside one whose `branch_id` names the flow's
+Branch), emits one `FutureWarning`: lionagi 2.0.0 gives each such root operation its own clone of
+the Branch and runs operations on one Branch one at a time. Give each operation its own
 `branch_id`, or pass `parallel=False`, to keep the same placement before and after 2.0.0.
 
 For building `graph`, see [flow.md](flow.md).
