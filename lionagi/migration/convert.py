@@ -500,8 +500,10 @@ def _write_new(target: Path, text: str, mode: int) -> None:
     fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
+            # Before the text goes in: the temporary file is 0600, broader than an original
+            # without an owner write bit. The descriptor stays writable whatever the bits.
             _set_mode(handle.fileno(), temp, mode)
+            handle.write(text)
         try:
             os.link(temp, target)
         except FileExistsError:
@@ -524,8 +526,8 @@ def _write_exclusively(target: Path, text: str, mode: int) -> None:
     fd = os.open(target, flags, mode)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
             _set_mode(handle.fileno(), target, mode)
+            handle.write(text)
     except BaseException:
         target.unlink(missing_ok=True)
         raise
