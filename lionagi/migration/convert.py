@@ -1,0 +1,515 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""Convert stored lionagi 1.x references to the names lionagi 2.0.0 uses.
+
+lionagi 2.0.0 removes the old import paths of the modules that moved out of ``lionagi``, so data
+that names a class or a callable by an old path stops loading. This module rewrites those names
+in copies of the files it is given, from a fixed mapping published with lionagi 1.5.0
+(``mapping-2.0.0.json`` beside this file).
+
+It imports only the standard library and never imports or runs a name it reads, so it runs
+under lionagi 1.x, under lionagi 2.0, or as this file on its own::
+
+    python -m lionagi.migration convert --output-dir converted/ session.json
+    python convert.py convert --output-dir converted/ session.json
+
+What is rewritten, per format:
+
+``element-json`` (``.json``) and ``element-jsonl`` (``.jsonl``, one document per line)
+    The output of ``Element.to_dict`` / ``to_json`` at any nesting: the ``lion_class`` of every
+    ``metadata`` object, and the ``item_type`` class list of a serialized ``Pile`` (an object
+    with ``metadata.lion_class``, ``collections`` and ``item_type``). Every other value,
+    message text and ids included, is left as it is.
+
+``settings-yaml`` (``.yaml``, ``.yml``)
+    A ``.lionagi/settings.yaml`` file: every ``module:callable`` reference outside a comment,
+    which covers the ``hooks:`` entries and a ``notify.on_terminal`` python adapter ``ref``.
+    The file is rewritten as text, so its comments, quoting and layout are kept. A reference
+    is only ever replaced by another made of the same characters (letters, digits, ``_``,
+    ``.`` and ``:``), which cannot change how the file parses.
+
+A name is rewritten by an exact symbol row first, then by the longest module row that ends at
+the name or at a dot, keeping the rest of the name. Originals are never changed: each file is
+written to the output directory under its own name, only after its converted form converts
+again with no further change. Beside each copy a record, ``<name>.migration.json``, names the
+converter version, the mapping and its digest, the digests of both files and every rewrite. A
+file in an unsupported format, or with a malformed name in one of those fields, is reported and
+not written.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+__all__ = (
+    "CONVERTER_VERSION",
+    "FORMATS",
+    "MAPPING_SHA256",
+    "RECORD_SUFFIX",
+    "FileReport",
+    "Mapping",
+    "MappingError",
+    "Rewrite",
+    "convert_document",
+    "convert_file",
+    "convert_files",
+    "convert_settings_text",
+    "main",
+)
+
+# Raised whenever what the converter writes for the same input changes.
+CONVERTER_VERSION = 1
+MAPPING_FILE = "mapping-2.0.0.json"
+# The digest of the mapping published with this converter, over the file's bytes.
+MAPPING_SHA256 = "28f76b39ed537e2a8d015cfe35c19f97e7f450220e618684ca5222ac7ed590f4"
+FORMAT_VERSION = 1
+FORMATS = ("element-json", "element-jsonl", "settings-yaml")
+RECORD_SUFFIX = ".migration.json"
+_SUFFIX_FORMATS = {
+    ".json": "element-json",
+    ".jsonl": "element-jsonl",
+    ".yaml": "settings-yaml",
+    ".yml": "settings-yaml",
+}
+_DOTTED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+_ROW_FIELDS = ("old", "new", "deprecated_in", "removed_in")
+# A module:callable reference standing on its own: not part of a longer word, path or URL.
+_REFERENCE = re.compile(
+    r"(?<![A-Za-z0-9_.:/\\-])"
+    r"(?P<module>[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)"
+    r":(?P<attr>[A-Za-z_][A-Za-z0-9_]*)"
+    r"(?![A-Za-z0-9_.:])"
+)
+# A quote opens a quoted YAML scalar only where a token can start.
+_SCALAR_STARTS = " \t[{,:"
+
+
+class MappingError(ValueError):
+    """The mapping file is missing, altered or not a mapping this converter reads."""
+
+
+@dataclass(frozen=True)
+class Rewrite:
+    """One name rewritten in one file: where, the old name and the new one."""
+
+    pointer: str
+    old: str
+    new: str
+
+
+@dataclass
+class FileReport:
+    """The outcome for one input file."""
+
+    path: str
+    format: str | None
+    status: str  # "converted", "unchanged" or "refused"
+    output: str | None = None
+    record: str | None = None
+    rewrites: list[Rewrite] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "format": self.format,
+            "status": self.status,
+            "output": self.output,
+            "record": self.record,
+            "rewrites": [vars(r) for r in self.rewrites],
+            "problems": list(self.problems),
+        }
+
+
+class Mapping:
+    """The old-to-new names lionagi 2.0.0 needs, read from a published mapping file."""
+
+    def __init__(self, document: dict[str, Any], *, digest: str, name: str = MAPPING_FILE) -> None:
+        _validate_document(document)
+        self.digest = digest
+        self.name = name
+        self.source_release: str = document["source_release"]
+        self.target_release: str = document["target_release"]
+        self._symbols = {row["old"]: row["new"] for row in document["symbols"]}
+        self._modules = {row["old"]: row["new"] for row in document["modules"]}
+        # Longest first, so the first match is the longest one.
+        self._module_order = sorted(self._modules, key=len, reverse=True)
+        for new in (*self._symbols.values(), *self._modules.values()):
+            if self.rewrite(new) is not None:
+                raise MappingError(f"mapping rewrites its own target {new!r} again")
+
+    @classmethod
+    def load(
+        cls, path: str | os.PathLike[str] | None = None, *, sha256: str | None = None
+    ) -> Mapping:
+        """Read a mapping file and check its digest.
+
+        With no ``path``, the mapping beside this file is read and must match
+        :data:`MAPPING_SHA256`. Another file is read only with its expected ``sha256``.
+        """
+        if path is None:
+            path = Path(__file__).with_name(MAPPING_FILE)
+            sha256 = MAPPING_SHA256
+        elif sha256 is None:
+            raise MappingError("a mapping file other than the published one needs its sha256")
+        try:
+            raw = Path(path).read_bytes()
+        except OSError as exc:
+            raise MappingError(f"cannot read mapping {os.fspath(path)!r}: {exc}") from exc
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest != sha256.lower():
+            raise MappingError(
+                f"mapping {os.fspath(path)!r} has sha256 {digest}, expected {sha256}"
+            )
+        try:
+            document = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise MappingError(f"mapping {os.fspath(path)!r} is not JSON: {exc}") from exc
+        return cls(document, digest=digest, name=Path(path).name)
+
+    def rewrite(self, name: str) -> str | None:
+        """The 2.0.0 name for ``name``, or None when it needs no change."""
+        new = self._symbols.get(name)
+        if new is not None:
+            return new
+        for old in self._module_order:
+            if name == old or name.startswith(old + "."):
+                return self._modules[old] + name[len(old) :]
+        return None
+
+
+def _validate_document(document: Any) -> None:
+    if not isinstance(document, dict):
+        raise MappingError("mapping is not a JSON object")
+    if document.get("format_version") != FORMAT_VERSION:
+        raise MappingError(f"mapping format_version is not {FORMAT_VERSION}")
+    for key in ("source_release", "target_release"):
+        if not isinstance(document.get(key), str):
+            raise MappingError(f"mapping {key} is missing")
+    seen: set[str] = set()
+    for section in ("modules", "symbols"):
+        rows = document.get(section)
+        if not isinstance(rows, list):
+            raise MappingError(f"mapping {section} is not a list")
+        for row in rows:
+            if not isinstance(row, dict) or sorted(row) != sorted(_ROW_FIELDS):
+                raise MappingError(f"mapping {section} row {row!r} does not have {_ROW_FIELDS}")
+            if not all(isinstance(row[k], str) for k in _ROW_FIELDS):
+                raise MappingError(f"mapping {section} row {row!r} has a non-string field")
+            for key in ("old", "new"):
+                if not _DOTTED.fullmatch(row[key]):
+                    raise MappingError(f"mapping {section} row names {row[key]!r}")
+            if row["old"] in seen:
+                raise MappingError(f"mapping names {row['old']!r} twice")
+            seen.add(row["old"])
+
+
+def _pointer(parts: Iterable[str | int]) -> str:
+    return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
+
+
+def _walk(
+    value: Any, path: tuple[str | int, ...], mapping: Mapping, rewrites: list, problems: list
+) -> Any:
+    """Return ``value`` with its declared class fields rewritten, recording each change."""
+    if isinstance(value, list):
+        return [_walk(v, (*path, i), mapping, rewrites, problems) for i, v in enumerate(value)]
+    if not isinstance(value, dict):
+        return value
+    out: dict[str, Any] = {}
+    for key, item in value.items():
+        out[key] = _walk(item, (*path, key), mapping, rewrites, problems)
+    metadata = out.get("metadata")
+    if isinstance(metadata, dict) and "lion_class" in metadata:
+        new_metadata = dict(metadata)
+        new_metadata["lion_class"] = _rewrite_name(
+            metadata["lion_class"], (*path, "metadata", "lion_class"), mapping, rewrites, problems
+        )
+        out["metadata"] = new_metadata
+        if "collections" in out and isinstance(out.get("item_type"), list):
+            out["item_type"] = [
+                _rewrite_name(name, (*path, "item_type", i), mapping, rewrites, problems)
+                for i, name in enumerate(out["item_type"])
+            ]
+    return out
+
+
+def _rewrite_name(
+    name: Any, path: tuple[str | int, ...], mapping: Mapping, rewrites: list, problems: list
+) -> Any:
+    pointer = _pointer(path)
+    if not isinstance(name, str) or not _DOTTED.fullmatch(name):
+        problems.append(f"{pointer}: {name!r} is not a dotted class name")
+        return name
+    new = mapping.rewrite(name)
+    if new is None:
+        return name
+    rewrites.append(Rewrite(pointer, name, new))
+    return new
+
+
+def convert_document(document: Any, mapping: Mapping) -> tuple[Any, list[Rewrite], list[str]]:
+    """Convert one parsed JSON document: the result, the rewrites made and any problems."""
+    rewrites: list[Rewrite] = []
+    problems: list[str] = []
+    converted = _walk(document, (), mapping, rewrites, problems)
+    return converted, rewrites, problems
+
+
+def _code_end(line: str) -> int:
+    """Where the YAML comment on ``line`` starts, or the line's length when it has none."""
+    quote: str | None = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                quote = None
+        elif char in "\"'" and (index == 0 or line[index - 1] in _SCALAR_STARTS):
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1] in " \t"):
+            return index
+        index += 1
+    return len(line)
+
+
+def convert_settings_text(text: str, mapping: Mapping) -> tuple[str, list[Rewrite]]:
+    """Rewrite the ``module:callable`` references of a settings file's text.
+
+    Comments and every other character are kept. Each reference is looked up as the dotted
+    name ``module.callable``, so a moved callable follows its symbol row and a callable of a
+    moved module follows the module row.
+    """
+    rewrites: list[Rewrite] = []
+    lines_out: list[str] = []
+    for number, line in enumerate(text.splitlines(keepends=True), start=1):
+        end = _code_end(line)
+        code = line[:end]
+        pieces: list[str] = []
+        last = 0
+        for match in _REFERENCE.finditer(code):
+            old = f"{match['module']}:{match['attr']}"
+            new_name = mapping.rewrite(f"{match['module']}.{match['attr']}")
+            if new_name is None:
+                continue
+            new_module, _, new_attr = new_name.rpartition(".")
+            new = f"{new_module}:{new_attr}"
+            if new == old:
+                continue
+            pieces.append(code[last : match.start()])
+            pieces.append(new)
+            last = match.end()
+            rewrites.append(Rewrite(f"line {number} column {match.start() + 1}", old, new))
+        pieces.append(code[last:])
+        lines_out.append("".join(pieces) + line[end:])
+    return "".join(lines_out), rewrites
+
+
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _loads(text: str) -> Any:
+    return json.loads(text, parse_constant=_refuse_constant)
+
+
+def _dumps(document: Any) -> str:
+    return json.dumps(document, ensure_ascii=False, allow_nan=False)
+
+
+def _convert_text(text: str, fmt: str, mapping: Mapping) -> tuple[str, list[Rewrite], list[str]]:
+    """Convert a whole file's text in ``fmt``; raises ValueError when it does not parse."""
+    if fmt == "settings-yaml":
+        converted_text, rewrites = convert_settings_text(text, mapping)
+        return converted_text, rewrites, []
+    if fmt == "element-json":
+        converted, rewrites, problems = convert_document(_loads(text), mapping)
+        return _dumps(converted) + "\n", rewrites, problems
+    lines_out: list[str] = []
+    rewrites = []
+    problems = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            lines_out.append(line)
+            continue
+        try:
+            document = _loads(line)
+        except ValueError as exc:
+            raise ValueError(f"line {number}: {exc}") from exc
+        converted, line_rewrites, line_problems = convert_document(document, mapping)
+        rewrites.extend(Rewrite(f"line {number}{r.pointer}", r.old, r.new) for r in line_rewrites)
+        problems.extend(f"line {number}: {p}" for p in line_problems)
+        lines_out.append(_dumps(converted))
+    return "\n".join(lines_out) + ("\n" if lines_out else ""), rewrites, problems
+
+
+def _format_of(path: Path, requested: str | None) -> str | None:
+    if requested is not None:
+        return requested if requested in FORMATS else None
+    return _SUFFIX_FORMATS.get(path.suffix.lower())
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def convert_file(
+    path: str | os.PathLike[str],
+    output_dir: str | os.PathLike[str],
+    mapping: Mapping,
+    *,
+    fmt: str | None = None,
+) -> FileReport:
+    """Convert one file into ``output_dir`` and report the outcome; the original is not changed.
+
+    The copy is written with its record, ``<name>.migration.json``, beside it. Neither is
+    written when the file is refused, and an existing copy or record is never replaced.
+    """
+    source = Path(path)
+    report = FileReport(path=os.fspath(source), format=_format_of(source, fmt), status="refused")
+    if report.format is None:
+        report.problems.append(
+            "unsupported format: pass --format or use .json, .jsonl, .yaml or .yml"
+        )
+        return report
+    target = Path(output_dir) / source.name
+    record_path = Path(output_dir) / (source.name + RECORD_SUFFIX)
+    try:
+        if target.resolve() == source.resolve():
+            report.problems.append("the output would replace the original")
+            return report
+        for existing in (target, record_path):
+            if existing.exists():
+                report.problems.append(f"{os.fspath(existing)} already exists")
+                return report
+        with open(source, encoding="utf-8", newline="") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        report.problems.append(f"cannot read: {exc}")
+        return report
+    try:
+        converted, rewrites, problems = _convert_text(text, report.format, mapping)
+    except ValueError as exc:
+        report.problems.append(f"not {report.format}: {exc}")
+        return report
+    if problems:
+        report.problems.extend(problems)
+        return report
+    # The converted file must convert again to itself before it is written.
+    again, more, problems = _convert_text(converted, report.format, mapping)
+    if more or problems or again != converted:
+        report.problems.append("the converted file does not convert to itself")
+        return report
+    record = {
+        "converter": "lionagi.migration",
+        "converter_version": CONVERTER_VERSION,
+        "mapping": mapping.name,
+        "mapping_sha256": mapping.digest,
+        "source_release": mapping.source_release,
+        "target_release": mapping.target_release,
+        "format": report.format,
+        "source": os.fspath(source),
+        "source_sha256": _sha256_text(text),
+        "output": target.name,
+        "output_sha256": _sha256_text(converted),
+        "rewrites": [vars(r) for r in rewrites],
+    }
+    # The record goes first, so a copy never exists without it.
+    _write_atomically(record_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    try:
+        _write_atomically(target, converted)
+    except BaseException:
+        record_path.unlink(missing_ok=True)
+        raise
+    report.rewrites = rewrites
+    report.output = os.fspath(target)
+    report.record = os.fspath(record_path)
+    report.status = "converted" if rewrites else "unchanged"
+    return report
+
+
+def _write_atomically(target: Path, text: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        os.replace(temp, target)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def convert_files(
+    paths: Iterable[str | os.PathLike[str]],
+    output_dir: str | os.PathLike[str],
+    mapping: Mapping,
+    *,
+    fmt: str | None = None,
+) -> Iterator[FileReport]:
+    """Convert each of ``paths`` into ``output_dir``; an empty selection yields nothing."""
+    for path in paths:
+        yield convert_file(path, output_dir, mapping, fmt=fmt)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the command line; returns 0, 1 when a file was refused, 2 on a mapping error."""
+    parser = argparse.ArgumentParser(
+        prog="python -m lionagi.migration",
+        description="Convert stored lionagi 1.x names to their lionagi 2.0.0 names.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    convert = commands.add_parser("convert", help="convert files into an output directory")
+    convert.add_argument("paths", nargs="*", help="files to convert; the originals are kept")
+    convert.add_argument("--output-dir", required=True, help="where the converted copies go")
+    convert.add_argument("--format", choices=FORMATS, help="the format of every input file")
+    convert.add_argument("--mapping", help="a mapping file other than the published one")
+    convert.add_argument("--mapping-sha256", help="the expected sha256 of --mapping")
+    commands.add_parser("mapping", help="print the published mapping's releases and digest")
+    args = parser.parse_args(argv)
+    try:
+        mapping = Mapping.load(
+            getattr(args, "mapping", None), sha256=getattr(args, "mapping_sha256", None)
+        )
+    except MappingError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    header = {
+        "converter_version": CONVERTER_VERSION,
+        "mapping": mapping.name,
+        "mapping_sha256": mapping.digest,
+        "source_release": mapping.source_release,
+        "target_release": mapping.target_release,
+    }
+    if args.command == "mapping":
+        print(json.dumps(header, indent=2))
+        return 0
+    reports = [
+        r.as_dict() for r in convert_files(args.paths, args.output_dir, mapping, fmt=args.format)
+    ]
+    print(json.dumps({**header, "files": reports}, ensure_ascii=False, indent=2))
+    return 1 if any(r["status"] == "refused" for r in reports) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -61,7 +61,9 @@ def _symbol_rows() -> list[dict[str, str]]:
             )
         )
     for name in lionagi._LNDL_ROOT_NAMES:
-        rows.append((f"lionagi.{name}", f"{_module_row('lionagi.lndl').new}.{name}", "lionagi.lndl"))
+        rows.append(
+            (f"lionagi.{name}", f"{_module_row('lionagi.lndl').new}.{name}", "lionagi.lndl")
+        )
     for name, (target, _removed_in) in registration._DEPRECATED_ALIASES.items():
         rows.append((f"{registration._OLD_NAME}.{name}", target, registration._OLD_NAME))
 
@@ -113,7 +115,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         current = MAPPING_PATH.read_text(encoding="utf-8") if MAPPING_PATH.exists() else None
         if current != text:
-            print(f"{MAPPING_PATH.relative_to(ROOT)} is out of date; regenerate it", file=sys.stderr)
+            print(
+                f"{MAPPING_PATH.relative_to(ROOT)} is out of date; regenerate it", file=sys.stderr
+            )
             return 1
         return 0
     MAPPING_PATH.parent.mkdir(parents=True, exist_ok=True)
