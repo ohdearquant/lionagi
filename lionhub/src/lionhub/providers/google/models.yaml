@@ -21,14 +21,15 @@ gemini_code:
   bare_specs: [gemini-code, gemini_code, gemini-cli, gemini_cli]
 
   # `agy --model` takes a display name, and a Gemini display name carries its
-  # effort as a tier in brackets: "Gemini 4 Neon (High)". Each family below is
+  # effort as a tier in brackets: "Gemini Neon (High)". Each family below is
   # the display name without the bracket, with the tiers agy serves for it. A
   # display name is the family, a space, and one tier in brackets.
   families:
     Gemini 4 Argon: [Low, Medium, High]
-    Gemini 4 Neon: [Low, Medium, High, XHigh]
-    Gemini 4 Carbon: [Low, Medium, High]
-    Gemini 4 Hydrogen: [Low, Medium, High, XHigh]
+    Gemini Neon: [Low, Medium, High, XHigh]
+    Gemini Carbon: [Low, Medium, High]
+    Gemini Hydrogen: [Low, Medium, High, XHigh]
+    Gemini Helium: [Low, Medium, High, XHigh]
     Gemini 3.8 Flash: [Low, Medium, High]
     Gemini 3.6 Flash: [Low, Medium, High]
     Gemini 3.5 Flash: [Low, Medium, High]
@@ -39,6 +40,15 @@ gemini_code:
     - Claude Sonnet 4.6 (Thinking)
     - Claude Opus 4.6 (Thinking)
     - GPT-OSS 120B (Medium)
+
+  # Families agy has renamed: the name it served a family under, and the name it
+  # serves that family under now. A display name under the former name, such as
+  # the model a run recorded before the rename, is sent under the current name
+  # at the same tier.
+  renamed_families:
+    Gemini 4 Neon: Gemini Neon
+    Gemini 4 Carbon: Gemini Carbon
+    Gemini 4 Hydrogen: Gemini Hydrogen
 
   # Short names and the display name each stands for. A short name is matched
   # with case and surrounding spaces ignored. When the display name has a tier,
@@ -51,12 +61,14 @@ gemini_code:
     gemini-4: Gemini 4 Argon (High)
     gemini-4-argon: Gemini 4 Argon (High)
     argon: Gemini 4 Argon (High)
-    gemini-4-neon: Gemini 4 Neon (High)
-    neon: Gemini 4 Neon (High)
-    gemini-4-carbon: Gemini 4 Carbon (High)
-    carbon: Gemini 4 Carbon (High)
-    gemini-4-hydrogen: Gemini 4 Hydrogen (High)
-    hydrogen: Gemini 4 Hydrogen (High)
+    gemini-4-neon: Gemini Neon (High)
+    neon: Gemini Neon (High)
+    gemini-4-carbon: Gemini Carbon (High)
+    carbon: Gemini Carbon (High)
+    gemini-4-hydrogen: Gemini Hydrogen (High)
+    hydrogen: Gemini Hydrogen (High)
+    gemini-helium: Gemini Helium (High)
+    helium: Gemini Helium (High)
     gemini-3.8-flash: Gemini 3.8 Flash (Medium)
     gemini-flash: Gemini 3.8 Flash (Medium)
     flash: Gemini 3.8 Flash (Medium)
@@ -96,13 +108,13 @@ gemini_code:
     gemini-4-argon: 1048576
     gemini-4: 1048576
     argon: 1048576
-    # The other Gemini 4 families by the display names the resolver writes
-    # ("Gemini 4 Neon (XHigh)"); their short names already read the
-    # "gemini-4" entry. Their family words are not entries of their own, so
-    # another model whose name contains neon, carbon or hydrogen keeps its own window.
-    gemini 4 neon: 1048576
-    gemini 4 carbon: 1048576
-    gemini 4 hydrogen: 1048576
+    # Neon, Carbon and Hydrogen by the display names the resolver writes
+    # ("Gemini Neon (XHigh)"); their short names already read the "gemini-4"
+    # entry. Their family words are not entries of their own, so another model
+    # whose name contains neon, carbon or hydrogen keeps its own window.
+    gemini neon: 1048576
+    gemini carbon: 1048576
+    gemini hydrogen: 1048576
     gemini-3.8-flash: 1048576
     gemini-3.6-flash: 1048576
     gemini-3.5-flash: 1048576

@@ -61,7 +61,7 @@ file only when one of its facts matters, never a code change.
   family's tier. `effort_tiers` lists, for each effort level, the tiers it
   asks for in order of preference, and `families` lists the tiers each
   family has, so `xhigh`, `max` and `ultra` take `XHigh` where a family has
-  it (Gemini 4 Neon and Hydrogen) and `High` elsewhere, and `medium` takes
+  it (Gemini Neon and Hydrogen) and `High` elsewhere, and `medium` takes
   `High` on Gemini 3.1 Pro, which has no `Medium`.
 
 ## Runtime-state adoption
