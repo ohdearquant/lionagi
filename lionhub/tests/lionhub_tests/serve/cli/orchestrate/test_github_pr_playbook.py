@@ -277,3 +277,88 @@ class TestSynthesisText:
     def test_no_synthesis_reads_as_none(self):
         assert synthesis_text(_flow_output(synthesis=None)) is None
         assert synthesis_text('{"workers": []}') is None
+
+
+@pytest.mark.parametrize("source", ["play", "flow", "file", "forwarded"])
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        (None, None, None),
+        ({}, None, None),
+        ({"default": "dry"}, None, "dry"),
+        ({"default": "dry"}, "full", "full"),
+        ({"type": "bool", "default": False}, False, "False"),
+        ({"type": "int", "default": 1}, 0, "0"),
+        ({"default": "dry"}, "", ""),
+        ({}, "{pr_meta}", "{pr_meta}"),
+    ],
+    ids=["undeclared", "unbound", "default", "override", "false", "zero", "empty", "literal"],
+)
+def test_github_pr_checks_the_effective_prompt(
+    tmp_path, monkeypatch, gh, capsys, source, field, value, expected
+):
+    import json
+
+    path = tmp_path / "review.playbook.yaml"
+    monkeypatch.setattr(orch_mod, "_resolve_playbook_path", lambda name: (path, None))
+    gh.diff = "+{sample} {pr_meta}\n"
+    fields = {} if field is None else {"sample": dict(field)}
+    spec = {
+        "github-pr": {"pr": "42"},
+        "prompt": "value={sample}|{pr_meta}|{pr_diff}",
+        "args": fields,
+    }
+    if source != "play":
+        spec["strict_args"] = False
+    if source == "file":
+        command = ["o", "flow", "-f", str(path)]
+        if value is not None:
+            fields["sample"]["default"] = value
+    elif source == "forwarded":
+        args = {} if value is None else {"sample": value}
+        if value is False:
+            fields["sample"]["default"] = True
+        command = ["play", "review", flow_spec.forward_playbook_args(args)]
+    else:
+        command = ["play", "review"] if source == "play" else ["o", "flow", "-p", "review"]
+        if value is not None and value is not False:
+            command.append(f"--sample={value}")
+    path.write_text(json.dumps(spec))
+    code, run, seen = _run(command, _flow_output())
+    assert gh.comment() is None
+    if expected is None:
+        assert code == 1
+        run.assert_not_called()
+        reason = "undeclared" if field is None else "unbound"
+        assert f"{reason} playbook placeholder 'sample'" in capsys.readouterr().err
+    else:
+        assert code == 0
+        run.assert_awaited_once()
+        assert seen["prompt"] == f"value={expected}|{META}|{gh.diff}"
+
+
+@pytest.mark.parametrize("name", ["pr_meta", "pr_diff"])
+def test_only_a_pr_supplies_pull_request_fields(gh, tmp_path, name):
+    path = tmp_path / "local.yaml"
+    path.write_text(f"strict_args: true\nprompt: 'review {{{name}}}'\n")
+    code, run, _seen = _run(["o", "flow", "-f", str(path)], _flow_output())
+    assert code == 1
+    run.assert_not_called()
+    assert gh.calls() == []
+
+
+@pytest.mark.parametrize("extra", [0, 1], ids=["at", "above"])
+def test_github_pr_counts_the_fetched_text_in_the_prompt(gh, tmp_path, extra):
+    from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+
+    path = tmp_path / "review.yaml"
+    path.write_text("github_pr: {pr: '42'}\nprompt: 'x{pr_diff}'\n")
+    gh.diff = "d" * (MAX_SPEC_PROMPT_CHARS - 1 + extra)
+    code, run, seen = _run(["o", "flow", "-f", str(path)], _flow_output())
+    if extra:
+        assert code == 1
+        run.assert_not_called()
+    else:
+        assert code == 0
+        run.assert_awaited_once()
+        assert seen["prompt"] == "x" + gh.diff

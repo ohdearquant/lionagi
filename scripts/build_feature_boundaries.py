@@ -18,6 +18,7 @@ MODULE_RULES = {
     "lionagi.libs.path_safety": ("foundation", "path_safety"),
     "lionagi.libs.schema": ("foundation", "schema"),
     "lionagi.libs.validate": ("foundation", "validation"),
+    "lionagi.migration": ("foundation", "compatibility"),
     "lionagi.models": ("foundation", "models"),
     "lionagi.protocols": ("sdk", "protocols"),
     "lionagi.protocols._concepts": ("contracts", "protocol_contracts"),
@@ -32,6 +33,7 @@ MODULE_RULES = {
     "lionagi.protocols.graph": ("sdk", "graph"),
     "lionagi.protocols.messages": ("sdk", "messages"),
     "lionagi.session": ("sdk", "session"),
+    "lionagi._runs": ("sdk", "runs"),
     "lionagi.operations": ("sdk", "operations"),
     "lionagi.service": ("sdk", "model_invocation"),
     "lionagi.service.accounts": ("adapter", "accounts"),
@@ -52,6 +54,7 @@ MODULE_RULES = {
 ROOT_MODULES = {
     "lionagi": ("sdk", "public_api"),
     "lionagi._class_registry": ("foundation", "class_registry"),
+    "lionagi._deprecation": ("foundation", "compatibility"),
     "lionagi._errors": ("contracts", "errors"),
     "lionagi._feature_errors": ("contracts", "errors"),
     "lionagi._lionagi_dir_trust": ("sdk", "configuration"),

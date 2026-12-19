@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from lionagi.service.connections.registry import _NO_CATALOG_REASON
 from lionhub.serve.cli.doctor import (
     _STUDIO_READINESS_URL_DEFAULT,
     _check_core_deps,
@@ -109,6 +110,32 @@ def test_nonbilling_account_probe_reports_the_refusal_code(monkeypatch, capsys):
         "Account probe refused "
         "(probe_block_not_billing account=primary block_reason=ceiling_exceeded).\n"
     )
+
+
+def test_account_probe_selects_its_endpoint_from_the_composed_catalog(monkeypatch):
+    import warnings
+
+    from lionagi.ln.concurrency import run_async
+    from lionagi.service.connections import compose_provider_catalog, match_endpoint
+    from lionhub.providers import get_provider_manifest
+    from lionhub.serve.cli import doctor
+
+    catalog = compose_provider_catalog(get_provider_manifest())
+    endpoint_class = type(match_endpoint("anthropic", "messages", provider_catalog=catalog))
+    probed = []
+
+    async def probe_blocked_account(self, name):
+        probed.append((type(self), name))
+        return "probed"
+
+    monkeypatch.setattr(endpoint_class, "probe_blocked_account", probe_blocked_account)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        result = run_async(doctor._probe_anthropic_account("primary"))
+
+    assert result == "probed"
+    assert probed == [(endpoint_class, "primary")]
+    assert [w for w in record if _NO_CATALOG_REASON in str(w.message)] == []
 
 
 # _looks_editable

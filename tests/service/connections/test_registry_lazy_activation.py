@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import warnings
@@ -384,7 +385,7 @@ def test_an_absent_declared_dependency_of_a_built_in_provider_raises_a_missing_f
         "feature": "providers",
         "provider": "ollama",
         "distribution": "ollama",
-        "hint": "pip install lionagi[ollama]",
+        "hint": 'pip install "lionagi[ollama]"',
         "source": "lionhub.providers",
         "name": "ollama",
         "type": "MissingFeatureError",
@@ -538,6 +539,13 @@ def test_an_endpoint_a_healthy_provider_does_not_declare_routes_to_the_generic_e
     _install(monkeypatch, alpha)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        # Selecting without a provider catalog is deprecated; test_automatic_selection_warning.py
+        # pins that warning, and any other warning still fails this test.
+        warnings.filterwarnings(
+            "ignore",
+            message=f".*{re.escape(registry_module._NO_CATALOG_REASON)}",
+            category=DeprecationWarning,
+        )
         result = match_endpoint("alpha", "undeclared/endpoint")
     assert type(result) is Endpoint
     assert result.config.provider == "alpha"

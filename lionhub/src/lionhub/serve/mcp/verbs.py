@@ -624,7 +624,9 @@ _REGISTERED: tuple[Verb, ...] = (
         admits=("run_id",),
     ),
     _machine(
-        "schedule list", "Every schedule this Studio holds, with its trigger and enabled state."
+        "schedule list",
+        "One page of schedules, newest first, with the matching total and whether rows were omitted.",
+        admits=("limit", "offset"),
     ),
     _machine(
         "schedule get", "One schedule in full, including its ten most recent runs.", admits=("id",)
@@ -937,6 +939,11 @@ ABSENT: tuple[AbsentVerb, ...] = (
         "state",
         ("doctor",),
         "Read-only inspection of the lifecycle store.",
+    ),
+    *_absent(
+        "state",
+        ("report-old-names",),
+        "Stored message class names lionagi 2.0.0 no longer loads.",
     ),
     # `plugin trust`/`hooks trust` are deliberately absent from this list too:
     # they're accounted for by FENCED_PATHS, and naming them here would

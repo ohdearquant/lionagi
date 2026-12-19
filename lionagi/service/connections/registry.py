@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import threading
 import warnings
 from contextlib import ExitStack, contextmanager
@@ -12,6 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import BaseModel
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln import (
     HashAlgorithm,
     compute_hash,
@@ -45,6 +48,18 @@ logger = logging.getLogger(__name__)
 # registry's typed absence errors carry.
 _SCRIPTED_MODULE = "lionagi.testing._endpoint"
 _PROVIDERS_FEATURE = "providers"
+
+# The packages whose frames a selection warning never names. It looks past the first two to
+# the line that called into them, and stays silent when that line is in the third.
+_UNNAMED_PACKAGES = (
+    "lionagi",  # the selection is made inside it
+    "pydantic",  # Session builds its Branch inside the pydantic model constructor
+    "lionhub",  # its own selections stay silent until it selects explicitly
+)
+_SILENT_PACKAGES = ("lionhub",)
+
+# The reason every automatic selection warning gives; tests filter the warning by it.
+_NO_CATALOG_REASON = "because no provider_catalog was passed"
 
 # (mtime_ns, ctime_ns, size, inode) for one file -- see _plugin_entry_stat.
 # A cheap first gate only; see _plugin_entry_digest for the correctness guarantee.
@@ -342,6 +357,11 @@ class EndpointRegistry:
 
         Selection order, activation errors, and fallback behavior are documented in
         docs/internals/core.md#endpointregistry-match.
+
+        A selection made with no ``provider_catalog`` from the bundled catalog, a runtime
+        registration or a provider plugin emits a ``DeprecationWarning``: that automatic
+        selection is removed in lionagi 2.0.0. The warning names the line that called into
+        lionagi; a selection lionhub makes is not warned about.
         """
         if provider_catalog is not None:
             matched = cls._match_catalog(provider_catalog, provider, endpoint, kwargs)
@@ -351,6 +371,8 @@ class EndpointRegistry:
                 provider, endpoint, openai_compatible, kwargs, provider_catalog
             )
 
+        # base_url with openai_compatible=True is the selection 2.0 keeps without a catalog.
+        generic_pair = bool(openai_compatible and kwargs.get("base_url"))
         catalog, unavailable = cls._bundled_catalog()
         if catalog is not None:
             fragment = catalog.fragment(provider)
@@ -358,7 +380,11 @@ class EndpointRegistry:
                 # Selection uses the catalog even if a listing already loaded the class.
                 declared = cls._match_declared(catalog, fragment, provider, endpoint, kwargs)
                 if declared is not None:
+                    cls._warn_automatic_selection(provider, "bundled", generic_pair)
                     return declared
+                # The generic pair reaches the generic endpoint here and at 2.0 alike.
+                if not generic_pair:
+                    cls._warn_automatic_selection(provider, "bundled", False)
                 return cls._generic_endpoint(provider, endpoint, openai_compatible, kwargs, None)
 
         matched = cls._match_registered(provider, endpoint, kwargs)
@@ -366,13 +392,11 @@ class EndpointRegistry:
             # The scripted provider registers on the first lookup nothing else answered.
             _import_provider_module(_SCRIPTED_MODULE)
             matched = cls._match_registered(provider, endpoint, kwargs)
-        if matched is not None:
-            return matched
-
-        if cls._consult_plugin_providers():
+        if matched is None and cls._consult_plugin_providers():
             matched = cls._match_registered(provider, endpoint, kwargs)
-            if matched is not None:
-                return matched
+        if matched is not None:
+            cls._warn_automatic_selection(provider, "registered", generic_pair)
+            return matched
 
         if unavailable is not None:
             raise cls._unavailable_catalog_error(unavailable, provider)
@@ -660,6 +684,47 @@ class EndpointRegistry:
         return outcome(None, **kwargs)
 
     @classmethod
+    def _warn_automatic_selection(cls, provider: str, source: str, generic_pair: bool) -> None:
+        """Warn that a selection made with no ``provider_catalog`` changes in 2.0.0.
+
+        The warning names the first line on the call stack outside lionagi and pydantic, and
+        is not emitted when that line is in lionhub.
+
+        ``source`` is ``"bundled"`` for a selection the bundled provider catalog made and
+        ``"registered"`` for one a runtime registration or a provider plugin made.
+        ``generic_pair`` says the call passed ``base_url`` with ``openai_compatible=True``,
+        which at 2.0.0 builds the generic OpenAI-compatible endpoint instead of the endpoint
+        selected here.
+        """
+        stacklevel = _stacklevel_outside(*_package_prefixes())
+        if stacklevel is None:
+            return
+        if source == "bundled":
+            selected = "selected its endpoint from the bundled provider catalog"
+            catalog = (
+                "provider_catalog=compose_provider_catalog(get_provider_manifest()) "
+                "(from lionagi.service.connections and lionhub.providers)"
+            )
+        else:
+            selected = "selected an endpoint registered at runtime or by a provider plugin"
+            catalog = "a provider_catalog that declares this provider"
+        if generic_pair:
+            message = (
+                f"iModel(provider={provider!r}) {selected} {_NO_CATALOG_REASON}. In lionagi "
+                f"{REMOVAL_RELEASE} this call, which passes base_url= and "
+                "openai_compatible=True, builds the generic OpenAI-compatible endpoint "
+                f"instead; to keep the provider's own endpoint, pass {catalog}."
+            )
+        else:
+            message = (
+                f"iModel(provider={provider!r}) {selected} {_NO_CATALOG_REASON}. lionagi "
+                f"{REMOVAL_RELEASE} removes this automatic selection: pass "
+                f"{catalog}, or an Endpoint instance for core alone; an OpenAI-compatible "
+                "server can also be reached with base_url= and openai_compatible=True."
+            )
+        warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)
+
+    @classmethod
     def _generic_endpoint(
         cls,
         provider: str,
@@ -686,7 +751,7 @@ class EndpointRegistry:
                 warnings.warn(
                     f"provider {provider!r} is not registered; routing to the "
                     "generic OpenAI-compatible endpoint because base_url= was "
-                    "given. This implicit fallback is deprecated -- pass "
+                    f"given. This implicit fallback is removed in lionagi {REMOVAL_RELEASE}; pass "
                     "openai_compatible=True explicitly (e.g. "
                     "match_endpoint(..., openai_compatible=True)) to silence "
                     "this warning.",
@@ -700,9 +765,13 @@ class EndpointRegistry:
 
         from .endpoint import Endpoint, EndpointConfig
 
+        # "chat" is the endpoint key every declared provider maps to its chat-completions path,
+        # and iModel's default; the generic endpoint has no declaration to map it, so it is mapped
+        # here, and so is an unset endpoint (None or empty). Any other name is the caller's path
+        # and is kept.
         config = EndpointConfig(
             provider=provider,
-            endpoint=endpoint or "chat/completions",
+            endpoint="chat/completions" if not endpoint or endpoint == "chat" else endpoint,
             name="openai_compatible_chat",
             auth_type="bearer",
             content_type="application/json",
@@ -1338,3 +1407,65 @@ def _import_provider_module(mod: str) -> None:
             mod,
             e,
         )
+
+
+def _package_prefixes() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The directory prefixes of the loaded packages in ``_UNNAMED_PACKAGES``: those a
+    selection warning looks past, then those at which it stays silent.
+
+    A package that is not loaded has no frame on the stack, so it adds no prefix.
+    """
+    looked_past: list[str] = []
+    silent: list[str] = []
+    for name in _UNNAMED_PACKAGES:
+        for path in getattr(sys.modules.get(name), "__path__", ()):
+            (silent if name in _SILENT_PACKAGES else looked_past).append(os.path.join(path, ""))
+    return tuple(looked_past), tuple(silent)
+
+
+def _stacklevel_outside(looked_past: tuple[str, ...], silent: tuple[str, ...] = ()) -> int | None:
+    """The ``stacklevel`` at which the caller's ``warnings.warn`` names the innermost frame
+    whose file lies outside ``looked_past``, the caller itself being level 1, or ``None``
+    when that frame's file lies in ``silent``.
+
+    When every frame lies inside ``looked_past``, it is the level of the outermost frame, so
+    the warning is still emitted. Frames of the import machinery are not counted, because
+    ``warnings.warn`` skips them when it counts.
+    """
+    frame = sys._getframe(1)
+    level = 1
+    while not frame.f_code.co_filename.startswith(silent):
+        if not frame.f_code.co_filename.startswith(looked_past):
+            return level
+        parent = frame.f_back
+        while parent is not None and (
+            "importlib" in parent.f_code.co_filename and "_bootstrap" in parent.f_code.co_filename
+        ):
+            parent = parent.f_back
+        if parent is None:
+            return level
+        frame = parent
+        level += 1
+    return None
+
+
+def _warn_automatic_context_window(model_name: str) -> None:
+    """Warn that a context window read from the bundled provider catalog, with no
+    ``provider_catalog`` given, is not read that way in 2.0.0.
+
+    The warning is named and silenced as the automatic selection warning is: it names the
+    first line on the call stack outside lionagi and pydantic, and is not emitted when that
+    line is in lionhub.
+    """
+    stacklevel = _stacklevel_outside(*_package_prefixes())
+    if stacklevel is None:
+        return
+    message = (
+        f"The context window of {model_name!r} was read from the bundled provider catalog "
+        f"{_NO_CATALOG_REASON}. lionagi {REMOVAL_RELEASE} removes this automatic lookup: set "
+        "context_window on the endpoint's config, or pass "
+        "provider_catalog=compose_provider_catalog(get_provider_manifest()) "
+        "(from lionagi.service.connections and lionhub.providers) to the lookup or to an "
+        "iModel built from a provider name."
+    )
+    warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)

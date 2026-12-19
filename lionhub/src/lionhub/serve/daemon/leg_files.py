@@ -25,7 +25,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, ClassVar
 
 __all__ = (
     "BLOB_RETENTION_SECONDS",
@@ -88,9 +88,6 @@ _MAX_PATH_CHARS = 1024
 #: configuration a leg would load from its tree.
 _RESERVED_NAMES = frozenset({".git", ".lionagi", ".mcp.json", ".claude"})
 
-#: Digests a launch being set up or a running leg names, with how many name each. The sweep
-#: leaves them, whatever their age.
-_pinned: Counter[str] = Counter()
 #: The store's temporary files being written now, each with the most bytes it may reach. The
 #: store total counts each at that size, so writes running at once cannot each pass the check
 #: and together take the store past it.
@@ -223,10 +220,21 @@ def open_blob(digest: str) -> tuple[BinaryIO, int] | None:
 class BlobPins:
     """One launch's pins on its input blobs, released once, by whichever path is first."""
 
+    _counts: ClassVar[Counter[str]] = Counter()
+
+    @classmethod
+    def _snapshot(cls) -> Counter[str]:
+        """A copy of the pin counts across all launches on this host."""
+        return cls._counts.copy()
+
+    @classmethod
+    def _is_pinned(cls, digest: str) -> bool:
+        return digest in cls._counts
+
     def __init__(self, digests: Iterable[str]) -> None:
         self._digests: tuple[str, ...] | None = tuple(digests)
         for digest in self._digests:
-            _pinned[digest] += 1
+            self._counts[digest] += 1
             refresh_blob(digest)
 
     def release(self) -> None:
@@ -238,9 +246,9 @@ class BlobPins:
         """
         digests, self._digests = self._digests, None
         for digest in digests or ():
-            _pinned[digest] -= 1
-            if _pinned[digest] <= 0:
-                del _pinned[digest]
+            self._counts[digest] -= 1
+            if self._counts[digest] <= 0:
+                del self._counts[digest]
 
 
 def pin_blobs(digests: Iterable[str]) -> BlobPins:
@@ -384,7 +392,7 @@ def sweep_blobs(*, now: float | None = None) -> list[str]:
             if name in _in_flight:
                 continue
             if _DIGEST.fullmatch(name):
-                limit = None if name in _pinned else BLOB_RETENTION_SECONDS
+                limit = None if BlobPins._is_pinned(name) else BLOB_RETENTION_SECONDS
             elif _PART.fullmatch(name):
                 limit = _PART_RETENTION_SECONDS
             else:
@@ -439,6 +447,8 @@ async def store_blob(digest: str, chunks: AsyncIterator[bytes], *, length: int) 
     if blob_size(digest) is not None:
         refresh_blob(digest)
         return False
+    from lionagi.ln.concurrency import run_sync
+
     # The declared length is held for the whole upload, so uploads running at once are
     # checked against the store together and not each against what the others have sent.
     with _part_file(digest, length, what="this upload") as part:
@@ -447,7 +457,8 @@ async def store_blob(digest: str, chunks: AsyncIterator[bytes], *, length: int) 
             # received to the cap, whatever the body goes on to send.
             if part.written + len(chunk) > length:
                 raise ValueError(f"the body is longer than its declared {length} bytes")
-            part.write(chunk)
+            if chunk:
+                await run_sync(part.write, chunk)
         if part.written != length:
             raise ValueError(f"the body is {part.written} bytes, not its declared {length}")
         if part.hexdigest() != digest:

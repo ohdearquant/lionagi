@@ -235,6 +235,7 @@ nav:
           - 0.22.5 → 0.22.6: migration/0.22.5-to-0.22.6.md
           - 0.22.9 → 0.23.0: migration/0.22.9-to-0.23.0.md
           - 0.23.0 → 0.23.1: migration/0.23.0-to-0.23.1.md
+          - 1.x → 2.0.0 stored data: migration/1.x-to-2.0.0-data.md
 
   - Contribute:
       - Contributing: contributing.md

@@ -1489,12 +1489,12 @@ compat even though the underlying binary is `agy`.
   display name without its tier, with the tiers agy serves for it), `untiered_models`,
   `aliases` (short names) and `default_model`.
   Effort is expressed via a tier suffix baked into the model display name: Low/Medium/High,
-  plus XHigh for the Gemini 4 Neon and Hydrogen families. lionagi's effort scale
+  plus XHigh for the Gemini Neon, Hydrogen and Helium families. lionagi's effort scale
   (`none|minimal|low|medium|high|xhigh|max|ultra`) maps onto a family's tiers through
   `effort_tiers`: `xhigh`, `max` and `ultra` are XHigh on a family that has it and High
-  elsewhere, and `medium` is High on Gemini 3.1 Pro, which has only Low and High. The Gemini 4
-  families are Argon, Neon, Carbon and Hydrogen; `gemini-4-<family>` and `<family>` resolve to
-  the family's High tier, and a tier suffix to that tier. An exact, already-`(...)`-qualified
+  elsewhere. The Gemini families are Neon, Carbon, Hydrogen and Helium; their short names
+  (`gemini-4-neon`, `neon`, `gemini-helium`, `helium` and so on) resolve to the family's High
+  tier, and a tier suffix to that tier. An exact, already-`(...)`-qualified
   `model` (a concrete agy display name) wins over `effort` by default. `reapply_effort=True`
   exists specifically to let a new `effort` replace the suffix baked into a *persisted* prior
   resolution (e.g. `li agent -r ... --effort ...`), while a `model` the caller explicitly typed
@@ -1705,8 +1705,8 @@ codex CLI's live model list: `gpt-5.6-sol`/`gpt-5.6-terra` accept `max`/`ultra`,
 `gpt-5.6-luna` accepts `max` only, and every earlier model tops out at `xhigh`; unrecognized
 (future) models intentionally pass through unclamped so a genuinely supported new tier is
 never silently degraded. For agy (the Antigravity CLI), lionagi expresses effort only as a
-Low/Medium/High suffix baked into the resolved `--model` name, plus XHigh on the Gemini 4 Neon
-and Hydrogen families, and Gemini 3.1 Pro has no Medium tier, so lionagi's 8-level
+Low/Medium/High suffix baked into the resolved `--model` name, plus XHigh on the Gemini Neon,
+Hydrogen and Helium families, so lionagi's 8-level
 `none|minimal|low|medium|high|xhigh|max|ultra` vocabulary collapses onto this scale through
 `effort_tiers` in `google/models.yaml`, with `xhigh`, `max` and `ultra` taking XHigh where it
 exists.

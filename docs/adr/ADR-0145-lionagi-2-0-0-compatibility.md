@@ -1,14 +1,122 @@
 # ADR-0145: LionAGI 2.0.0 compatibility and migration
 
-- **Status**: Proposed
+- **Status**: Proposed; D1, D2, D3 and Amendments 1 to 4 are accepted for 1.5.0; D4 is accepted in
+  its 1.5.0 scope; D5, D6, D7 and every removal stay open
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial: the 1.5.0 deprecation warnings of D3, and the D2 mapping
+  and converter for Element JSON, JSON Lines and settings files (Amendment 4). The D2 database
+  report, the D4 changes for 2.0.0 and every removal remain.
 - **Area**: governance
 - **Date**: 2026-12-13
 - **Relations**: extends [ADR-0125](ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D4, narrows its D5 installation guarantee,
   amends [ADR-0123](ADR-0123-canonical-run-identity-and-execution-projections.md) scope, D1, D6 and D9 for chat, and ends the adapter deferral in
   [ADR-0093](ADR-0093-external-memory-adapter-fidelity-contract.md) D5. Applies [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D7, [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) D1, D4, D5 and H3, [ADR-0138](ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md) F7,
   [ADR-0139](ADR-0139-cli-package-location-and-console-script-ownership.md) Amendment 7 and [ADR-0140](ADR-0140-provider-discovery-contract.md) D1, D2 and D7.
+
+Serves the plan to move lionagi 2.0 to the lion1 architecture.
+
+## Amendment 1 (2026-12-17): hub spellings of `adapt_legacy_hook` and `log_tool_use`
+
+The D1 row for `adapt_legacy_hook` also covers `lionhub.agent.gate.adapt_legacy_hook`, which
+re-exports the same function; that spelling is removed with it in 2.0.0 and carries its own D3
+warning test. The D1 row for `log_tool_use` also covers `lionhub.agent.hooks.log_tool_use`, the
+hub's own deprecated function with the same replacement, `log_tool_call`; it is removed in 2.0.0
+and carries its own D3 warning test.
+
+## Amendment 2 (2026-12-17): two inert hub options leave in 2.0.0
+
+D1 gains two removals. `CodingToolkit(notify_threshold=..., notify_max_tokens=...)` is removed in
+2.0.0: both arguments are unread today and have no replacement on `CodingToolkit`.
+`--resume-on-timeout` is removed from `li orchestrate` in 2.0.0, which carries out the omission
+that [ADR-0062](ADR-0062-cli-command-surface-ownership.md) row 4 allows for flow and fanout: it has
+no replacement on that command, and `li agent` keeps it. Each removal carries its own D3 warning
+test.
+
+## Amendment 3 (2026-12-18): a flow's concurrent operations on one Branch
+
+This amendment answers a case found while adding the D4 overlap warning in lionagi #5779: the
+parallel root operations of a flow share one Branch, run at the same time on it, and are not
+covered by that warning. No other request asked for it.
+
+A root operation here has no predecessor, no `branch_id` and no `inherit_context`, and today runs
+on the flow's Branch: the `branch=` argument, or `session.default_branch` when none is given.
+In 2.0.0 a flow with one root operation, or one that cannot run operations at the same time
+(`parallel=False`, or `max_concurrent=1`, which `parallel=False` sets), keeps its root operations
+on its Branch as today; a flow with two or more root operations that can run at the same time
+gives each of them its own clone of its Branch instead.
+
+The placement is decided once, when the flow pre-allocates Branches and before any operation
+starts, from the graph and those two arguments. It never depends on which operations happen to
+overlap while the flow runs, so the same graph with the same arguments is placed the same way on
+every run. Operations a reactive flow adds while it runs keep the placement they have today.
+
+After such a flow, `operation_results` is unchanged. Each cloned root operation's messages are on
+its clone, not on the flow's Branch. The clones are included in the Session, as the clones of
+dependent operations are today. The flow's result gains `operation_branches`, which maps each
+operation's ID to the ID of the Branch it ran on, so
+`session.branches[result["operation_branches"][operation.id]]` reads an operation's messages.
+That key ships in 1.5.0 with the warning below, so a caller can read through it before 2.0.0.
+The flow does not set the operation's own `branch_id`: a set `branch_id` would make a second run
+of the same graph a different placement.
+
+A clone is a Branch other than the flow's, so each cloned root operation is its own Run under
+ADR-0123 Amendment 2, as an operation on a dependent's clone is today; the operations the flow
+runs on its own Branch still borrow the flow's Run.
+
+An operation given an explicit `branch_id` stays on the Branch it names, because the caller named
+it. The operations a flow runs on its own Branch without a `branch_id` are its root operations
+when it keeps them there; a dependent operation or an `inherit_context` operation without a
+`branch_id` runs on a clone, before and after 2.0.0. Two or more operations are on one Branch when
+they are given the same `branch_id`, or when one is a root operation the flow keeps on its Branch
+and the other's `branch_id` names that Branch. When the graph lets such operations run at the
+same time (neither depends on the other, directly or through other operations, and the flow can
+run operations at the same time), 2.0.0 runs them one at a time on that Branch, each finishing,
+message recording included, before the next starts. Their order among themselves is not defined.
+The placement of each operation is the same as without this rule. A flow with two or more root
+operations that can run at the same time clones them, so an operation whose `branch_id` names the
+flow's Branch is not on one Branch with any of them.
+
+D1's behavior inventory gains both changes, and D3 applies to them. 1.5.0 emits one
+`FutureWarning` per flow, when it pre-allocates Branches, if the graph has either case: two or
+more root operations that 2.0.0 clones, or two or more operations on the same Branch, as defined
+above, that can run at the same time. The warning names the 2.0.0 change and both ways to keep
+the placement: give each operation its own `branch_id`, or pass `parallel=False`. A flow with
+neither case emits nothing: every flow with `parallel=False`, and a flow with one root operation
+and no two operations on the same Branch that can run at the same time. D3's tests show the
+warning firing once for each case, the second case both for a shared `branch_id` and for a root
+operation beside an operation naming the flow's Branch, and both of those flows staying silent.
+
+## Amendment 4 (2026-12-19): the D2 converter's formats, records and load check
+
+D2's converter ships in 1.5.0 as the package `lionagi.migration`, run as
+`python -m lionagi.migration`. It imports only the standard library, so it also runs as its one
+file beside its mapping. The mapping is package data named by its target release
+(`mapping-2.0.0.json`), generated from the D1 tables, and the converter refuses it unless its
+bytes match the digest published with the converter. The package and every published mapping
+version stay in the 2.0 wheel.
+
+It converts three formats: Element JSON and JSON Lines (each `lion_class` in a `metadata` object,
+and a serialized Pile's `item_type`), and a `.lionagi/settings.yaml` file (each `module:callable`
+reference outside a comment, which covers the `hooks:` entries and the `notify.on_terminal`
+python adapter `ref`). A settings file is rewritten as text, keeping its comments and layout.
+`trusted_hook_modules` is an argument of `create_agent` and `apply_hooks_from_settings`, never
+stored, so it changes with the caller's code. Engine `cls_path` values and pickles are not
+converted; the pickle procedure in D2 is documented with the converter. Each converted copy is
+written with a record beside it naming the converter version, the mapping and its digest, the
+digests of the original and the copy, and every rewrite, and the command's report names the same
+converter version and digest.
+
+The converter neither reads nor writes a state database. For a SQLite or PostgreSQL state store
+the lionhub command `li state report-old-names` opens the configured store read-only and reports
+each column that holds an old name, with the number of messages carrying it there:
+`message_types.lion_class`, and the `lion_class` inside the `messages.node_metadata` JSON column.
+Rewriting those rows is the state store's own 2.0 schema step, driven by the same mapping.
+
+D2 item 4 asks for a load in a clean 2.0 environment, which cannot run at 1.5.0 because no 2.0
+package exists until the 2.0 candidate is built. In 1.5.0 the check loads converted output in a fresh process from which the
+moved-module finder, the old-name rewrite of `lion_class` and every old prefix on the class
+allow-list are removed, and requires the unconverted original to fail to load in the same
+process. The 2.0 candidate repeats the load on the published fixtures (D6 step 3).
 
 ## Context
 
@@ -180,13 +288,13 @@ each retention explicitly. A warning cannot on its own add an item to D1.
 
 ### D4. Chat admission, overlap and reader compatibility
 
-Amend ADR-0123 in four places for independently admitted chats. All other execution paths keep
-their existing contracts. Bind the repository below the public chat adapter and
-retain the repository and lifecycle boundaries in ADR-0123:417–432.
+Amend ADR-0123 in four places for independently admitted chats and a flow counted on its root
+Branch. All other execution paths keep their existing contracts. Bind the repository below the
+public chat adapter and retain the repository and lifecycle boundaries in ADR-0123:417–432.
 
 | Clause | Change for chat |
 |---|---|
-| Scope, ADR-0123:189–191 | Allow a Branch-scoped in-memory `RunRepository` for chat without a durability claim. An ordinary low-level turn does not itself start a Run. |
+| Scope, ADR-0123:189–191 | Allow a Branch-scoped in-memory `RunRepository` for chat without a durability claim. An ordinary low-level turn does not itself start a Run. A flow counted on its root Branch is one such Run, and the operations it dispatches there borrow it. |
 | D1, ADR-0123:223–234,250–253 | Create exactly one Run after invocation admission allows the request and before any compilation, provisioning or execution. Use the selected repository even for an ephemeral chat. |
 | D6, ADR-0123:514–540 | Nested model turns, parse repair, tools and delegated work within the admitted chat borrow its identity. Give each operation its own attempt identity. Only an independent admission starts another Run. Preserve the delegation edge for an independently governed child. |
 | D9, ADR-0123:596–617 | An explicit continuation of a named parent Run creates a new Run with an immutable `RunLineage(child_run_id, parent_run_id, "resume")` edge. Never reopen the terminal parent. Same-Session reuse cannot supply the child ID. |
@@ -204,7 +312,8 @@ message recording. A waiting call cannot compile against an unfinished predecess
 the Branch on completion, error or cancellation. A nested call reuses its existing execution
 context and never waits on its own outer call. Separate Branches need no common lock. Warn in
 1.5.0 on same-Branch overlap that 2.0.0 serializes it. Recommend awaiting completion or using
-separate Branches for independent concurrent work.
+separate Branches for independent concurrent work. Amendment 3 decides where a flow runs operations
+that would otherwise run at the same time on one Branch.
 
 The next independent chat call on a Branch starts a new Run. It rebuilds its context by
 replaying the Branch's recorded conversation. With the in-memory repository, the Branch's

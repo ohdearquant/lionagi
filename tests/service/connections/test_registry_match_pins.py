@@ -37,6 +37,7 @@ from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.match_endpoint import match_endpoint
 from lionagi.service.connections.provider_catalog import _ActivationState
 from lionagi.service.connections.registry import (
+    _NO_CATALOG_REASON,
     EndpointRegistry,
     ProviderAliasCollisionError,
     ProviderNotFoundError,
@@ -165,11 +166,13 @@ def _mixed_case(name: str) -> str:
 
 
 def _resolve(provider: str, endpoint: str, **kwargs):
-    """Call ``match_endpoint`` and return the result with every warning raised."""
+    """Call ``match_endpoint`` and return the result with every warning raised, leaving out
+    the deprecation of selecting without a provider catalog, which
+    test_automatic_selection_warning.py pins."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = match_endpoint(provider=provider, endpoint=endpoint, **kwargs)
-    return result, caught
+    return result, [warning for warning in caught if _NO_CATALOG_REASON not in str(warning.message)]
 
 
 # This checkout and its lionhub package, put first on each child's path so a fresh
@@ -755,7 +758,7 @@ def test_unknown_provider_with_base_url_warns_and_routes_generic(endpoint):
     assert record[0].filename == __file__
     assert type(result) is Endpoint
     assert result.config.provider == UNKNOWN_PROVIDER
-    assert result.config.endpoint == (endpoint or "chat/completions")
+    assert result.config.endpoint == "chat/completions"
     assert result.config.base_url == CUSTOM_BASE_URL
     assert result.config.openai_compatible is True
 
@@ -772,7 +775,7 @@ def test_unknown_provider_with_openai_compatible_routes_generic_without_warning(
     result, caught = _resolve(UNKNOWN_PROVIDER, "chat", openai_compatible=True, **extra)
     assert type(result) is Endpoint
     assert result.config.provider == UNKNOWN_PROVIDER
-    assert result.config.endpoint == "chat"
+    assert result.config.endpoint == "chat/completions"
     assert result.config.openai_compatible is True
     assert caught == []
 

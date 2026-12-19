@@ -129,3 +129,38 @@ def test_the_import_time_check_fails_for_either_writer_outside_the_set(writers):
         checkpoint_version._check_writer_versions(
             writers, checkpoint_version._SUPPORTED_CHECKPOINT_VERSIONS
         )
+
+
+@pytest.mark.parametrize(
+    "field, row",
+    [
+        ("plan", {"node_id": None}),
+        ("spawned", {"status": "pending", "response": None}),
+        ("spawned", {"status": "completed", "escalated_from": None}),
+    ],
+    ids=["planned-id", "pending", "splice"],
+)
+async def test_graph_v4_excludes_planned_recovery_fields(tmp_path, field, row):
+    path = tmp_path / "checkpoint.json"
+    writer = CheckpointWriter(path, "s", "", [], {"graph": _RECORD})
+    good = writer.to_dict()
+    path.write_text(json.dumps({**good, field: [row]}))
+    with pytest.raises(UnsupportedFlowCheckpointVersionError, match="version 4"):
+        load_checkpoint(path)
+
+    await writer.flush()
+    getattr(writer, field).append(row)
+    with pytest.raises(checkpoint_version.UnsupportedCheckpointVersionError, match="version 4"):
+        await writer.flush()
+    assert load_checkpoint(path)[field] == []
+
+
+async def test_graph_v4_refuses_pending_replacement_before_commit(tmp_path):
+    path = tmp_path / "checkpoint.json"
+    writer = CheckpointWriter(path, "s", "", [], {"graph": _RECORD})
+    await writer.flush()
+    before = path.read_bytes()
+    with pytest.raises(checkpoint_version.UnsupportedCheckpointVersionError, match="version 4"):
+        await writer.record_spawned("child", status="pending", response=None)
+    assert path.read_bytes() == before
+    assert writer.spawned == []

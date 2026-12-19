@@ -13,9 +13,11 @@ import json
 import logging
 import math
 import os
+import sys
 import threading
+import warnings
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -34,6 +36,7 @@ from lionagi.ln.concurrency import (
     is_cancelled,
 )
 from lionagi.models.note import Note
+from lionagi.operations._overlap import _counts_calls, _IndependentCall
 from lionagi.operations.node import Operation, create_operation
 from lionagi.protocols.generic.event import Event
 from lionagi.protocols.graph.edge import Edge
@@ -49,6 +52,44 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 UNLIMITED_CONCURRENCY = int(os.environ.get("LIONAGI_MAX_CONCURRENCY", "10000"))
+
+# Where lionagi 2.0.0 places a flow's operations that can run at the same time on one Branch
+# (ADR-0145 Amendment 3). Until then a flow emits one FutureWarning, before any operation starts.
+_CLONED_ROOTS_WARNING = (
+    "This flow can run two or more of its root operations at the same time on one Branch. "
+    "lionagi 2.0.0 gives each of them its own clone of that Branch, so their messages no "
+    "longer land on it; the result's operation_branches names the Branch each operation ran on."
+)
+_SHARED_BRANCH_WARNING = (
+    "This flow can run two or more operations on one Branch at the same time: operations "
+    "given the same branch_id, or its root operation and one whose branch_id names the "
+    "flow's Branch. lionagi 2.0.0 runs them on that Branch one at a time."
+)
+_PLACEMENT_FIX = (
+    "Give each operation its own branch_id, or pass parallel=False; either runs the same way "
+    "before and after 2.0.0."
+)
+
+# The files a flow is started through, skipped so that the warning names the caller's line.
+_FLOW_ENTRY_FILES = frozenset(
+    {
+        __file__,
+        os.path.join(os.path.dirname(__file__), "_overlap.py"),
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), "session", "session.py"),
+    }
+)
+
+
+def _stacklevel_outside_flow_entry() -> int:
+    """The ``warnings.warn`` stacklevel, counted from the function that calls this, of the
+    first frame outside the files a flow is started through."""
+    frame = sys._getframe(1)
+    level = 1
+    while frame.f_back is not None and frame.f_code.co_filename in _FLOW_ENTRY_FILES:
+        frame = frame.f_back
+        level += 1
+    return level
+
 
 # Gate-reject contract: see docs/internals/core.md (operations/flow.py).
 GATE_VERDICT_KEY = "gate_verdict"
@@ -192,6 +233,17 @@ class FlowEvent:
         return self.status == "completed"
 
 
+@dataclass(eq=False, repr=False)
+class _FlowAdmission(dict):
+    """The CLI passes admission state alongside the shared executor reference."""
+
+    deadline: float | None
+    replacements: dict[UUID, UUID]
+    settled_inputs_for: UUID | None = None
+    invoke: Callable[[Operation], Awaitable[None]] | None = None
+    deferred: set[UUID] = field(default_factory=set, init=False)
+
+
 class DependencyAwareExecutor:
     """Executes operation graphs with dependency management and context inheritance."""
 
@@ -275,7 +327,10 @@ class DependencyAwareExecutor:
         # dependent's incoming edge is resolved once, up front, so a retry
         # spliced in later needs this to redirect that already-captured edge
         # onto the node that actually produced the result.
-        self._escalation_replacement: dict[Any, Any] = {}
+        self._admission = executor_ref if isinstance(executor_ref, _FlowAdmission) else None
+        self._escalation_replacement: dict[Any, Any] = (
+            dict(self._admission.replacements) if self._admission is not None else {}
+        )
         self._op_start_times = {}
         # Identity bookkeeping so every started operation gets exactly one
         # terminal on_progress signal, whichever exit path it takes.
@@ -354,6 +409,7 @@ class DependencyAwareExecutor:
             "final_context": self.context.content,
             "skipped_operations": list(self.skipped_operations),
             "failed_operations": list(self.failed_operations),
+            "operation_branches": self._operation_branch_ids(),
             **self._gate_result_fields(),
         }
 
@@ -452,9 +508,11 @@ class DependencyAwareExecutor:
         if not operations_needing_branches:
             return
 
+        # Clone the Branch the flow was given, the one its root operations run on.
+        base = self._default_branch or self.session.default_branch
         async with self.session.branches.async_lock:
             for operation in operations_needing_branches:
-                branch_clone = self.session.default_branch.clone(sender=self.session.id)
+                branch_clone = base.clone(sender=self.session.id)
                 self.operation_branches[operation.id] = branch_clone
                 try:
                     if hasattr(branch_clone, "id"):
@@ -487,6 +545,71 @@ class DependencyAwareExecutor:
         use. Delegates to Graph's own memoized accessor, invalidated by
         Graph's own mutators, so this always reflects current topology."""
         return self.graph.get_predecessors_cached(operation)
+
+    def _placement_change_warning(self) -> str | None:
+        """The ``FutureWarning`` text for a graph that lionagi 2.0.0 places differently, or None.
+
+        ADR-0145 Amendment 3. Decided from the graph and ``max_concurrent`` alone, before any
+        operation starts, so the same graph and arguments give the same answer on every run.
+        A root operation has no predecessor, no ``branch_id`` and no ``inherit_context``; two
+        operations can run at the same time when neither precedes the other. Operations are
+        grouped by the Branch they run on: the one their ``branch_id`` names, and the flow's
+        Branch for a sole root operation, which 2.0.0 keeps there.
+        """
+        if self.max_concurrent == 1:
+            return None
+        operations = [n for n in self.graph.internal_nodes.values() if isinstance(n, Operation)]
+        roots = [
+            op
+            for op in operations
+            if not op.branch_id
+            and not op.metadata.get("inherit_context")
+            and not self._get_predecessors(op)
+        ]
+        named: dict[str, list[Operation]] = {}
+        for op in operations:
+            if op.branch_id:
+                named.setdefault(str(op.branch_id), []).append(op)
+        flow_branch = self._default_branch or self.session.default_branch
+        if len(roots) == 1 and flow_branch is not None:
+            named.setdefault(str(flow_branch.id), []).append(roots[0])
+        ancestors: dict[Any, set[Any]] = {}
+
+        def ancestors_of(op: Operation) -> set[Any]:
+            found = ancestors.get(op.id)
+            if found is None:
+                found = set()
+                pending = list(self._get_predecessors(op))
+                while pending:
+                    node = pending.pop()
+                    if node.id not in found:
+                        found.add(node.id)
+                        pending.extend(self._get_predecessors(node))
+                ancestors[op.id] = found
+            return found
+
+        shared = any(
+            first.id not in ancestors_of(second) and second.id not in ancestors_of(first)
+            for group in named.values()
+            for index, first in enumerate(group)
+            for second in group[index + 1 :]
+        )
+        parts = []
+        if len(roots) > 1:
+            parts.append(_CLONED_ROOTS_WARNING)
+        if shared:
+            parts.append(_SHARED_BRANCH_WARNING)
+        if not parts:
+            return None
+        return " ".join((*parts, _PLACEMENT_FIX))
+
+    def _operation_branch_ids(self) -> dict[Any, Any]:
+        """Each started operation's ID mapped to the ID of the Branch it ran on."""
+        return {
+            op_id: branch.id
+            for op_id, branch in self.operation_branches.items()
+            if op_id in self._started_ops
+        }
 
     def pause(self) -> None:
         """Install a pause gate at the next operation boundary; idempotent."""
@@ -684,7 +807,8 @@ class DependencyAwareExecutor:
 
         branch = self.operation_branches.get(operation.id, self.session.default_branch)
         branch_name, name_is_fallback = self._branch_display_name(operation, branch)
-        elapsed = _time.monotonic() - self._op_start_times.get(operation.id, _time.monotonic())
+        now = _time.monotonic()
+        elapsed = now - self._op_start_times.get(operation.id, now)
         self._emit_terminal_once(operation, branch_name, status, elapsed, name_is_fallback)
 
     def _restored_failure_origins(self, operation: Operation) -> list[dict[str, str]]:
@@ -718,6 +842,19 @@ class DependencyAwareExecutor:
             "gate_id": metadata.get("skip_reason_gate_id"),
             "gate_name": metadata.get("skip_reason_gate_name"),
         }
+
+    def _defer_if_expired(self, operation: Operation) -> bool:
+        """End the queued attempt, leaving the assignment pending for resume."""
+        admission = self._admission
+        if (
+            admission is None
+            or admission.deadline is None
+            or anyio.current_time() < admission.deadline
+        ):
+            return False
+        admission.deferred.add(operation.id)
+        self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
+        return True
 
     async def _execute_operation(self, operation: Operation, limiter: CapacityLimiter):
         if operation.execution.status in Event._TERMINAL_STATUSES:
@@ -771,7 +908,16 @@ class DependencyAwareExecutor:
 
         settle = True
         try:
+            # A separate synthesis pass has only settled inputs. Resolve its gate veto
+            # before deciding whether the deadline withheld an invocation (ADR-0069 A3).
+            settled = (
+                self._admission is not None and self._admission.settled_inputs_for == operation.id
+            )
+            if not settled and self._defer_if_expired(operation):
+                return
             should_execute = await self._check_edge_conditions(operation)
+            if (should_execute or not settled) and self._defer_if_expired(operation):
+                return
 
             if not should_execute:
                 operation.execution.status = EventStatus.SKIPPED
@@ -824,14 +970,33 @@ class DependencyAwareExecutor:
             # instance, so a resume followed by a fresh pause re-emits and
             # re-waits correctly.
             while (gate := self._pause_event) is not None:
+                if self._defer_if_expired(operation):
+                    return
                 self._emit_paused(operation)
-                await gate.wait()
+                if self._admission is None or self._admission.deadline is None:
+                    await gate.wait()
+                else:
+                    # Expiry wakes this waiter only. An invocation holds no deadline scope.
+                    with anyio.CancelScope(deadline=self._admission.deadline):
+                        await gate.wait()
 
             async with limiter:
+                if self._defer_if_expired(operation):
+                    return
                 self._prepare_operation(operation)
 
                 branch = self.operation_branches.get(operation.id, self.session.default_branch)
                 branch_name, name_is_fallback = self._branch_display_name(operation, branch)
+                operation._branch = branch
+
+                # The hook can suspend past the deadline. Announce only an admitted call.
+                if self._on_operation_starting is not None:
+                    try:
+                        await self._on_operation_starting(operation)
+                    except Exception as exc:
+                        raise _HookError(exc) from exc
+                if self._defer_if_expired(operation):
+                    return
 
                 import time as _time
 
@@ -842,14 +1007,14 @@ class DependencyAwareExecutor:
                 if self.verbose:
                     logger.debug("Executing operation: %s", branch_name)
 
-                operation._branch = branch
+                # A steer can arrive during the hook or in the started callback itself.
                 self._render_pending_operator_steers(operation)
-                if self._on_operation_starting is not None:
-                    try:
-                        await self._on_operation_starting(operation)
-                    except Exception as exc:
-                        raise _HookError(exc) from exc
-                await operation.invoke()
+                if self._admission is not None and self._admission.invoke is not None:
+                    if self._defer_if_expired(operation):
+                        return
+                    await self._admission.invoke(operation)
+                else:
+                    await operation.invoke()
 
                 elapsed = _time.monotonic() - self._op_start_times.get(
                     operation.id, _time.monotonic()
@@ -1098,6 +1263,9 @@ class DependencyAwareExecutor:
                 if head_id in self.completion_events:
                     await self.completion_events[head_id].wait()
 
+            if self._admission is not None and head_id in self._admission.deferred:
+                # There is no result to test. The caller rechecks admission after this wait.
+                return False
             upstream_reason = self._skip_reasons.get(head_id) or self._gate_rejections.get(head_id)
             if upstream_reason is not None:
                 gate_reason = gate_reason or upstream_reason
@@ -1411,7 +1579,10 @@ class ReactiveExecutor(DependencyAwareExecutor):
         self._seen_escalations: set[tuple[Any, ...]] = set()
         self._spawned_ids: set[Any] = set()
         self._result_sink: Any = None
-        self._escalated_ids: set[Any] = set()
+        self._escalated_ids: set[Any] = {
+            UUID(self.graph.internal_nodes[retry].metadata["escalated_from"])
+            for retry in self._escalation_replacement.values()
+        }
 
     async def execute(self) -> dict[str, Any]:
         if not self.graph.is_acyclic():
@@ -1472,6 +1643,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
             "spawned_ids": list(self._spawned_ids),
             "escalated_operations": list(self._escalated_ids),
             "dropped_spawns": self._dropped_spawns,
+            "operation_branches": self._operation_branch_ids(),
             **self._gate_result_fields(),
         }
         self._validate_execution_results(result)
@@ -1506,24 +1678,28 @@ class ReactiveExecutor(DependencyAwareExecutor):
             # generator must not span a task group across `yield` — anyio forbids
             # it — so the driver runs detached and the generator only drains the
             # channel. Closing `send` on completion ends the consumer's loop.
-            with driver_cancel_scope:
-                try:
-                    async with create_task_group() as tg:
-                        self._tg = tg
-                        for node in initial:
-                            self._announce_queued(node)
-                            tg.start_soon(self._run_tracked, node)
-                except get_cancelled_exc_class():
-                    # Any entry point that announces must also sweep -- see the
-                    # note at the first of these. Hand-placed, so a new entry
-                    # point repeats it or strands its announced operations.
-                    self._cancel_announced_unfinished()
-                    raise  # let driver_cancel_scope absorb our own cancellation
-                except BaseException as e:  # noqa: BLE001
-                    driver_errors.append(e)
-                finally:
-                    await send.aclose()
-            driver_done.set()
+            try:
+                with driver_cancel_scope:
+                    try:
+                        async with create_task_group() as tg:
+                            self._tg = tg
+                            for node in initial:
+                                self._announce_queued(node)
+                                tg.start_soon(self._run_tracked, node)
+                    except get_cancelled_exc_class():
+                        # Any entry point that announces must also sweep -- see the
+                        # note at the first of these. Hand-placed, so a new entry
+                        # point repeats it or strands its announced operations.
+                        self._cancel_announced_unfinished()
+                        raise  # let driver_cancel_scope absorb our own cancellation
+                    except BaseException as e:  # noqa: BLE001
+                        driver_errors.append(e)
+                    finally:
+                        await send.aclose()
+            finally:
+                # Also when the driver task itself is cancelled from outside (the event loop
+                # shutting down): a stream closed after that waits on this and would never end.
+                driver_done.set()
 
         # The driver needs a detached task: the generator must outlive any single
         # anyio task-group scope, which is unsafe on Trio once the consumer can
@@ -1562,11 +1738,14 @@ class ReactiveExecutor(DependencyAwareExecutor):
             raise refusal or driver_errors[0]
 
     async def _run_tracked(self, node: Operation) -> None:
+        restored = self._admission is not None and node.execution.status in Event._TERMINAL_STATUSES
         token = _CURRENT_OP.set(node)
         try:
             await self._execute_operation(node, self._limiter)
         finally:
             _CURRENT_OP.reset(token)
+        if restored or (self._admission is not None and node.id in self._admission.deferred):
+            return
         if self._result_sink is not None:
             self._result_sink.send_nowait(self._make_event(node))
         from lionagi.protocols.flow_requests import EscalationRequest  # noqa: PLC0415
@@ -2010,7 +2189,17 @@ async def flow(
     if on_progress is not None:
         executor.on_progress = on_progress
 
-    return await executor.execute()
+    placement = executor._placement_change_warning()
+    if placement is not None:
+        warnings.warn(placement, FutureWarning, stacklevel=_stacklevel_outside_flow_entry())
+
+    root = branch or session.default_branch
+    if not _counts_calls(root):
+        return await executor.execute()
+    # One call on the Branch its root operations run on: the operations it dispatches there
+    # are part of it, and a chat started on that Branch from outside the flow overlaps it.
+    async with _IndependentCall(root):
+        return await executor.execute()
 
 
 async def flow_stream(
@@ -2039,8 +2228,26 @@ async def flow_stream(
         node_builder=node_builder,
         max_spawn=max_spawn,
     )
-    async for event in executor.execute_stream():
-        yield event
+    placement = executor._placement_change_warning()
+    if placement is not None:
+        warnings.warn(placement, FutureWarning, stacklevel=_stacklevel_outside_flow_entry())
+    root = branch or session.default_branch
+    if not _counts_calls(root):
+        async for event in executor.execute_stream():
+            yield event
+        return
+    # Counted from its first step until it ends or is closed; see flow(). The operations run in
+    # the driver task the first step starts, which copies the context that step runs in, so
+    # only that step runs inside the call.
+    events = executor.execute_stream()
+    async with _IndependentCall(root, stream=True) as call:
+        try:
+            first = await call.step(events)
+        except StopAsyncIteration:
+            return
+        yield first
+        async for event in events:
+            yield event
 
 
 def cleanup_flow_results(

@@ -4,7 +4,19 @@ import warnings
 
 import pytest
 
+from lionagi.service.connections.registry import _NO_CATALOG_REASON
 from lionagi.session.branch import Branch
+
+
+def _deprecations(caught):
+    """The deprecation warnings in ``caught``, leaving out the one a Branch built with no
+    provider catalog emits for selecting its model's endpoint automatically, which
+    tests/service/connections/test_automatic_selection_warning.py pins."""
+    return [
+        w
+        for w in caught
+        if issubclass(w.category, DeprecationWarning) and _NO_CATALOG_REASON not in str(w.message)
+    ]
 
 
 class TestSystemTemplateDeprecation:
@@ -13,7 +25,7 @@ class TestSystemTemplateDeprecation:
             warnings.simplefilter("always")
             Branch(system_template="Hello {{ name }}")
 
-        deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        deprecations = _deprecations(caught)
         assert len(deprecations) == 1
         assert "system_template" in str(deprecations[0].message)
         assert "deprecated" in str(deprecations[0].message).lower()
@@ -23,7 +35,7 @@ class TestSystemTemplateDeprecation:
             warnings.simplefilter("always")
             Branch(system_template_context={"name": "world"})
 
-        deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        deprecations = _deprecations(caught)
         assert len(deprecations) == 1
         assert "system_template_context" in str(deprecations[0].message)
         assert "deprecated" in str(deprecations[0].message).lower()
@@ -36,7 +48,7 @@ class TestSystemTemplateDeprecation:
                 system_template_context={"name": "world"},
             )
 
-        deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        deprecations = _deprecations(caught)
         assert len(deprecations) == 2
         messages = {str(d.message) for d in deprecations}
         assert any("system_template " in m for m in messages)
@@ -47,7 +59,7 @@ class TestSystemTemplateDeprecation:
             warnings.simplefilter("always")
             Branch(system="You are helpful.")
 
-        deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        deprecations = _deprecations(caught)
         assert len(deprecations) == 0
 
     def test_branch_still_functional_with_template_param(self):

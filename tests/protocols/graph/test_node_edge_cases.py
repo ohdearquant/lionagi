@@ -4,6 +4,7 @@ import builtins
 import importlib.abc
 import sys
 import types
+import warnings
 from unittest.mock import patch
 
 import orjson
@@ -11,6 +12,8 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
+from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi.adapters._base import AdapterNotFoundError, AsyncAdaptable, AsyncAdapterRegistry
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.graph.node import Node, _ensure_postgres_adapter
 
@@ -335,6 +338,7 @@ class TestPostgresAdapterIntegration:
     @pytest.fixture
     def unchecked(self, monkeypatch):
         monkeypatch.setattr(Node, "_postgres_adapter_checked", False, raising=False)
+        monkeypatch.setattr(Node, "_async_registry", AsyncAdapterRegistry(), raising=False)
         registered = []
         monkeypatch.setattr(Node, "register_async_adapter", registered.append)
         return registered
@@ -480,6 +484,202 @@ class TestPostgresAdapterIntegration:
         assert unchecked == hub_adapter
         assert len(hub_adapter) == 1
         assert Node._postgres_adapter_checked is True
+
+    def test_registering_on_first_use_warns_once_that_2_0_0_stops(
+        self, unchecked, extra_present, hub_adapter
+    ):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            _ensure_postgres_adapter()
+            _ensure_postgres_adapter()
+
+        (warning,) = _first_use_warnings(record)
+        message = str(warning.message)
+        assert warning.category is DeprecationWarning
+        assert f"lionagi {REMOVAL_RELEASE} no longer does" in message
+        assert "Node.register_async_adapter(create_lionagi_async_postgres_adapter())" in message
+        assert "lionhub.integrations.postgres_adapter" in message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("direction", ["to", "from"])
+    async def test_the_warning_names_the_line_that_used_the_key(
+        self, monkeypatch, unchecked, extra_present, hub_adapter, direction
+    ):
+        async def adapt_to(self, **kwargs):
+            return {}
+
+        async def adapt_from(cls, obj, **kwargs):
+            return Node()
+
+        monkeypatch.setattr(AsyncAdaptable, "adapt_to_async", adapt_to)
+        monkeypatch.setattr(AsyncAdaptable, "adapt_from_async", classmethod(adapt_from))
+
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            if direction == "to":
+                await Node(content="x").adapt_to_async("lionagi_async_pg")
+            else:
+                await Node.adapt_from_async({}, "lionagi_async_pg")
+
+        (warning,) = _first_use_warnings(record)
+        assert warning.filename == __file__
+
+    def test_an_adapter_the_caller_registered_on_node_is_kept_without_a_warning(
+        self, monkeypatch, hub_absent
+    ):
+        monkeypatch.setattr(Node, "_postgres_adapter_checked", False, raising=False)
+        registry = AsyncAdapterRegistry()
+        own = type("OwnAdapter", (), {"obj_key": "lionagi_async_pg"})
+        registry.register(own)
+        monkeypatch.setattr(Node, "_async_registry", registry, raising=False)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _ensure_postgres_adapter()
+
+        assert registry.get("lionagi_async_pg") is own
+
+    def test_an_adapter_registered_on_a_subclass_counts_for_that_subclass_only(
+        self, monkeypatch, hub_absent
+    ):
+        monkeypatch.setattr(Node, "_postgres_adapter_checked", False, raising=False)
+        node_registry = AsyncAdapterRegistry()
+        monkeypatch.setattr(Node, "_async_registry", node_registry, raising=False)
+
+        class OwnAdapterNode(Node):
+            pass
+
+        own = type("OwnAdapter", (), {"obj_key": "lionagi_async_pg"})
+        OwnAdapterNode.register_async_adapter(own)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _ensure_postgres_adapter(OwnAdapterNode)
+
+        assert OwnAdapterNode._areg().get("lionagi_async_pg") is own
+        with pytest.raises(AdapterNotFoundError):
+            node_registry.get("lionagi_async_pg")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("direction", ["to", "from"])
+    async def test_a_subclass_using_its_own_adapter_registers_and_warns_nothing(
+        self, monkeypatch, hub_absent, direction
+    ):
+        monkeypatch.setattr(Node, "_postgres_adapter_checked", False, raising=False)
+        monkeypatch.setattr(Node, "_async_registry", AsyncAdapterRegistry(), raising=False)
+
+        async def adapt_to(self, **kwargs):
+            return {}
+
+        async def adapt_from(cls, obj, **kwargs):
+            return cls()
+
+        monkeypatch.setattr(AsyncAdaptable, "adapt_to_async", adapt_to)
+        monkeypatch.setattr(AsyncAdaptable, "adapt_from_async", classmethod(adapt_from))
+
+        class OwnPostgresNode(Node):
+            pass
+
+        OwnPostgresNode.register_async_adapter(
+            type("OwnAdapter", (), {"obj_key": "lionagi_async_pg"})
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            if direction == "to":
+                await OwnPostgresNode(content="x").adapt_to_async("lionagi_async_pg")
+            else:
+                await OwnPostgresNode.adapt_from_async({}, "lionagi_async_pg")
+
+        assert Node._postgres_adapter_checked is False
+
+    def test_checking_a_subclass_does_not_give_it_a_registry(
+        self, unchecked, extra_present, hub_adapter
+    ):
+        class LaterNode(Node):
+            pass
+
+        assert "_async_registry" not in LaterNode.__dict__
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            _ensure_postgres_adapter(LaterNode)
+
+        assert "_async_registry" not in LaterNode.__dict__
+        assert len(_first_use_warnings(record)) == 1
+        assert unchecked == hub_adapter
+
+    @pytest.mark.parametrize("node_checked", [False, True])
+    def test_a_subclass_holding_its_own_registry_gets_the_adapter_there(
+        self, monkeypatch, extra_present, hub_adapter, node_checked
+    ):
+        monkeypatch.setattr(Node, "_postgres_adapter_checked", node_checked, raising=False)
+        node_registry = AsyncAdapterRegistry()
+        monkeypatch.setattr(Node, "_async_registry", node_registry, raising=False)
+
+        class OtherAdaptersNode(Node):
+            pass
+
+        OtherAdaptersNode._async_registry = AsyncAdapterRegistry()
+        OtherAdaptersNode.register_async_adapter(
+            type("OtherAdapter", (), {"obj_key": "other_async"})
+        )
+
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            _ensure_postgres_adapter(OtherAdaptersNode)
+            _ensure_postgres_adapter(OtherAdaptersNode)
+
+        assert len(hub_adapter) == 1
+        assert OtherAdaptersNode._areg().get("lionagi_async_pg") is hub_adapter[0]
+        with pytest.raises(AdapterNotFoundError):
+            node_registry.get("lionagi_async_pg")
+        assert Node._postgres_adapter_checked is node_checked
+        (warning,) = _first_use_warnings(record)
+        message = str(warning.message)
+        assert message.startswith("OtherAdaptersNode registered the lionagi_async_pg adapter")
+        assert (
+            "OtherAdaptersNode.register_async_adapter(create_lionagi_async_postgres_adapter())"
+            in message
+        )
+        assert "Node.register_async_adapter" not in message.replace(
+            "OtherAdaptersNode.register_async_adapter", ""
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_subclass_holding_its_own_registry_adapts_with_the_key(
+        self, monkeypatch, extra_present
+    ):
+        monkeypatch.setattr(Node, "_postgres_adapter_checked", False, raising=False)
+        monkeypatch.setattr(Node, "_async_registry", None, raising=False)
+
+        class HubAdapter:
+            obj_key = "lionagi_async_pg"
+
+            @classmethod
+            async def to_obj(cls, subj, **kwargs):
+                return "stored"
+
+        module = types.ModuleType(_HUB_ADAPTER)
+        module.create_lionagi_async_postgres_adapter = lambda: HubAdapter
+        monkeypatch.setitem(sys.modules, _HUB_ADAPTER, module)
+
+        class OtherAdaptersNode(Node):
+            pass
+
+        OtherAdaptersNode.register_async_adapter(
+            type("OtherAdapter", (), {"obj_key": "other_async"})
+        )
+        assert "_async_registry" in OtherAdaptersNode.__dict__
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            stored = await OtherAdaptersNode(content="x").adapt_to_async("lionagi_async_pg")
+
+        assert stored == "stored"
+
+
+def _first_use_warnings(record) -> list:
+    return [w for w in record if "adapter automatically on its first use" in str(w.message)]
 
 
 class TestNodeIntegration:

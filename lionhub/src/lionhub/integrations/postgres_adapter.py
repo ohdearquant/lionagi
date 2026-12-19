@@ -3,8 +3,13 @@
 
 """Async PostgreSQL adapter for lionagi Nodes; requires the ``lionagi[postgres]`` extra, loaded lazily.
 
-``Node.adapt_to_async`` and ``Node.adapt_from_async`` register it under the key
-``lionagi_async_pg`` the first time that key is requested.
+Register it before using the key ``lionagi_async_pg``::
+
+    Node.register_async_adapter(create_lionagi_async_postgres_adapter())
+
+Through lionagi 1.x, ``Node.adapt_to_async`` and ``Node.adapt_from_async`` still register it
+the first time that key is requested of a class that has no adapter under it, and warn that
+lionagi 2.0.0 no longer does.
 """
 
 from __future__ import annotations

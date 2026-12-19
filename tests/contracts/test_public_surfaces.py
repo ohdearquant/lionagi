@@ -387,7 +387,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
     assert shapes == {
         # a deliberately unavailable verb says so and routes the caller; its
         # reason is one targeted help call away, not in every read of the listing
-        ("available", "cli_path", "summary", "verb"): 31,
+        ("available", "cli_path", "summary", "verb"): 32,
         # a runnable verb with required parameters names them and nothing else
         ("required", "summary", "verb"): 27,
         # a runnable verb with no required parameters carries neither key
@@ -403,7 +403,7 @@ def test_mcp_catalog_entry_shapes_are_locked_by_hand():
             "verb",
         ): 1,
     }
-    assert sum(shapes.values()) == 84
+    assert sum(shapes.values()) == 85
     # No shape pairs cli_path with an inline reason. A verb whose schema failed
     # to build is the one entry that does carry a reason inline, and it has no
     # cli_path — that path reports a defect in this server and must stay
@@ -422,8 +422,8 @@ def test_mcp_projections_match_baseline():
 def test_mcp_projects_every_available_path():
     live = _capture.capture_mcp()
     assert live["projection_count"] + live["projection_error_count"] == live["available_path_count"]
-    assert live["available_path_count"] == 102
-    assert live["projection_count"] == 78
+    assert live["available_path_count"] == 103
+    assert live["projection_count"] == 79
     assert live["projection_error_count"] == 24
 
 
@@ -466,7 +466,7 @@ def test_mcp_aliases_derived_from_live_seed_table():
 
 def test_mcp_absent_verbs_are_captured_in_full():
     live = _capture.capture_mcp()
-    assert live["absent_verb_count"] == 31
+    assert live["absent_verb_count"] == 32
     by_name = {v["name"]: v for v in live["absent_verbs"]}
     assert "mirror" in by_name
     assert "casts" in by_name

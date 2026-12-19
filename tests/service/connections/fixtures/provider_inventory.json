@@ -580,7 +580,7 @@
                 "import_roots": [
                   "ollama"
                 ],
-                "install_hint": "pip install lionagi[ollama]",
+                "install_hint": "pip install \"lionagi[ollama]\"",
                 "version_constraint": ">=0.6.1"
               }
             ],
@@ -606,7 +606,7 @@
                 "import_roots": [
                   "ollama"
                 ],
-                "install_hint": "pip install lionagi[ollama]",
+                "install_hint": "pip install \"lionagi[ollama]\"",
                 "version_constraint": ">=0.6.1"
               }
             ],
@@ -633,7 +633,7 @@
                 "import_roots": [
                   "ollama"
                 ],
-                "install_hint": "pip install lionagi[ollama]",
+                "install_hint": "pip install \"lionagi[ollama]\"",
                 "version_constraint": ">=0.6.1"
               }
             ],
@@ -1110,15 +1110,23 @@
             1048576
           ],
           [
-            "gemini 4 neon",
+            "gemini neon",
             1048576
           ],
           [
-            "gemini 4 carbon",
+            "gemini carbon",
             1048576
           ],
           [
-            "gemini 4 hydrogen",
+            "gemini hydrogen",
+            1048576
+          ],
+          [
+            "gemini helium",
+            1048576
+          ],
+          [
+            "gemini-helium",
             1048576
           ],
           [
@@ -1395,7 +1403,7 @@
                 "import_roots": [
                   "autogen"
                 ],
-                "install_hint": "pip install lionagi[ag2]",
+                "install_hint": "pip install \"lionagi[ag2]\"",
                 "version_constraint": ">=0.13.0"
               }
             ],
@@ -1422,7 +1430,7 @@
                 "import_roots": [
                   "autogen"
                 ],
-                "install_hint": "pip install lionagi[ag2]",
+                "install_hint": "pip install \"lionagi[ag2]\"",
                 "version_constraint": ">=0.13.0"
               }
             ],

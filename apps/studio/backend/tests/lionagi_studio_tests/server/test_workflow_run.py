@@ -18,6 +18,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from lionhub_tests.state.conftest import pg_url as pg_url
 
 import lionhub.state.db as state_db_mod
 from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
@@ -800,10 +801,13 @@ async def test_run_route_returns_404_for_missing_def(patched_env):
     assert exc_info.value.status_code == 404
 
 
-async def test_admitted_revision_runs_after_concurrent_edit_and_delete(patched_env, monkeypatch):
+async def _run_during_edit_and_delete(patched_env, monkeypatch, url):
+    from types import SimpleNamespace
+
     from lionagi.session.session import Session
     from lionagi_studio.services import workflow_run
-    from lionhub.serve.daemon.services.sessions import get_session
+
+    monkeypatch.setattr(state_db_mod, "settings", SimpleNamespace(LIONAGI_STATE_DB_URL=url))
 
     svc, _ = patched_env
     draft = await svc.create_workflow_def({"name": "original"})
@@ -832,7 +836,46 @@ async def test_admitted_revision_runs_after_concurrent_edit_and_delete(patched_e
         def_id, {"topic": "private-runtime-value"}, _session=session
     )
     assert result["status"] == "completed"
-    detail = await get_session(result["run_id"])
+    # Check the durable pin on both stores. The daemon's session reader requires a file.
+    async with state_db_mod.StateDB(url=url) as db:
+        stored = await db.get_session(result["run_id"])
+        metadata = stored["node_metadata"]
+        assert metadata["workflow_def_id"] == def_id
+        assert metadata["workflow_def_name"] == "original"
+        assert metadata["workflow_revision"] == 2
+        assert metadata["workflow_revision_id"] == pinned["revision_id"]
+        assert metadata["workflow_content_hash"] == pinned["content_hash"]
+        revision = await db.get_workflow_revision(metadata["workflow_revision_id"])
+        assert revision["spec_json"] == spec
+        assert "private-runtime-value" not in repr(revision)
+    return result["run_id"], def_id, pinned, spec
+
+
+async def test_postgresql_run_keeps_admitted_revision_after_edit_and_delete(
+    patched_env, monkeypatch, pg_url
+):
+    from uuid import uuid4
+
+    from lionhub_tests.state.conftest import _manage_runner_database, _runner_database_url
+    from sqlalchemy.engine import make_url
+
+    url = _runner_database_url(
+        make_url(pg_url).set(database="workflow_run"), uuid4().hex[:16], "main"
+    )
+    assert await _manage_runner_database(pg_url, url, create=True)
+    try:
+        await _run_during_edit_and_delete(patched_env, monkeypatch, url)
+    finally:
+        await _manage_runner_database(pg_url, url, create=False)
+
+
+async def test_admitted_revision_runs_after_concurrent_edit_and_delete(patched_env, monkeypatch):
+    from lionhub.serve.daemon.services.sessions import get_session
+    from lionhub.state.workflow_revisions import canonical_workflow_json
+
+    svc, _ = patched_env
+    run_id, def_id, pinned, spec = await _run_during_edit_and_delete(patched_env, monkeypatch, None)
+    detail = await get_session(run_id)
     assert {node["id"] for node in detail["graph"]["nodes"]} == {"in", "chat1"}
     assert detail["workflow_provenance"] == "pinned"
     assert detail["workflow_def_id"] == def_id
@@ -845,11 +888,62 @@ async def test_admitted_revision_runs_after_concurrent_edit_and_delete(patched_e
     )
     assert historical["id"] == detail["workflow_revision_id"]
     assert historical["spec_json"] == spec
+    encoded = canonical_workflow_json(historical["spec_json"]).encode("utf-8")
+    assert sha256(encoded).hexdigest() == detail["workflow_content_hash"]
     assert "private-runtime-value" not in repr(historical)
     assert "private-runtime-value" not in repr(detail["graph"])
 
 
-async def test_legacy_run_reports_unpinned_without_resolving_head(patched_env):
+async def test_engine_edit_changes_execution_without_changing_the_workflow_pin(
+    patched_env, temp_db_path_without_url, monkeypatch
+):
+    from lionagi_studio.services.workflow_run import run_workflow_def
+    from lionhub.serve.daemon.services.sessions import get_session
+
+    svc, engines = patched_env
+    preset = await engines.create_engine_def(
+        {"name": "changeable", "kind": "research", "max_agents": 2}
+    )
+    spec = _spec()
+    spec["nodes"].pop(1)
+    spec["nodes"][1]["config"] = {"engine_def_id": preset["id"]}
+    spec["edges"] = [{"id": "e1", "from": "in", "to": "eng1"}]
+    created = await svc.create_workflow_def({"name": "reuse", "spec_json": spec})
+    def_id = created["id"]
+    head = await svc.get_workflow_def(def_id)
+    limits = []
+    original_run = _FakeEngine.run
+
+    async def record_limit(self, *args, **kwargs):
+        limits.append(self.kwargs["max_agents"])
+        return await original_run(self, *args, **kwargs)
+
+    monkeypatch.setattr(_FakeEngine, "run", record_limit)
+    monkeypatch.setattr(_FakeEngine, "calls", [])
+
+    async def launch():
+        result = await run_workflow_def(def_id, {"topic": "draft"}, _expected_spec=spec)
+        assert result["status"] == "completed"
+        return result["run_id"]
+
+    before = await launch()
+    assert await engines.update_engine_def(preset["id"], {"max_agents": 3})
+    after = await launch()
+    assert before != after
+    assert limits == [2, 3]
+    assert await svc.get_workflow_def(def_id) == head
+    for run_id in (before, after):
+        detail = await get_session(run_id)
+        assert detail["workflow_provenance"] == "pinned"
+        assert detail["workflow_revision_id"] == head["revision_id"]
+        assert detail["workflow_revision"] == head["revision"]
+        assert detail["workflow_content_hash"] == head["content_hash"]
+        assert "workflow_profiles" not in detail
+
+
+async def test_legacy_run_reports_unpinned_without_resolving_head(
+    patched_env, temp_db_path_without_url
+):
     from lionhub.serve.daemon.services.sessions import get_session
     from lionhub.state.db import StateDB
 
@@ -868,10 +962,14 @@ async def test_legacy_run_reports_unpinned_without_resolving_head(patched_env):
                 },
             }
         )
+    assert await svc.update_workflow_def(workflow["id"], {"spec_json": {"version": 1}})
+    assert (await svc.get_workflow_def(workflow["id"]))["revision"] == 2
     detail = await get_session("legacy-session")
     assert detail["workflow_provenance"] == "unpinned"
     assert detail["workflow_revision_id"] is None
     assert detail["workflow_def_name"] == "old-name"
+    assert "workflow_revision" not in detail
+    assert "workflow_profiles" not in detail
     assert "workflow_content_hash" not in detail
 
 
@@ -1945,6 +2043,7 @@ async def test_changed_profile_pin_refuses_before_session(
     svc, _ = patched_env
     spec = _profile_definition()
     saved = await svc.create_workflow_def({"name": "checked agent roles", "spec_json": spec})
+    original = await svc.get_workflow_def(saved["id"])
     url = f"/api/workflow-defs/{saved['id']}"
     body = {"inputs": {"topic": "bound value"}, "expected_spec": spec}
     async with httpx.AsyncClient(
@@ -1958,6 +2057,12 @@ async def test_changed_profile_pin_refuses_before_session(
         assert profiles["gate"]["content_hash"] == sha256(raw).hexdigest()
         if change == "edited-profile":
             fixed_profile.write_bytes(raw + b"\nA new instruction.")
+            fresh = await client.post(url + "/check-run", json=body)
+            assert fresh.status_code == 200, fresh.text
+            digest = fresh.json()["profiles"]["gate"]["content_hash"]
+            assert digest == sha256(fixed_profile.read_bytes()).hexdigest()
+            assert digest != profiles["gate"]["content_hash"]
+            assert await svc.get_workflow_def(saved["id"]) == original
             mismatched_node = min(profiles)
         else:
             mismatched_node = "unexpected-node"

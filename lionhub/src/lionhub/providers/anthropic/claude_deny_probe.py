@@ -43,14 +43,11 @@ Run ``python -m lionhub.providers.anthropic.claude_deny_probe``.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
-import os
 import shlex
 import shutil
 import sys
-import tempfile
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -59,6 +56,8 @@ from typing import Any
 
 from lionagi._errors import ConfigurationError
 from lionhub.hooks.hooks_from import HooksFromError, plan_carry
+from lionhub.providers._probe_record import _prepare_record, _record_dir, _replace_record
+from lionhub.providers._probe_run import _basic_args, _in_root, _make_parent
 from lionhub.providers.anthropic import claude_read_probe as read_probe
 
 __all__ = (
@@ -324,18 +323,7 @@ def _probe(
 def _scratch_parent(scratch: Path | str | None) -> Path:
     """The directory the probe makes its root in, created when absent: a caller-given path, else
     ``<lionagi home>/state/claude-deny-probe``."""
-    from lionagi import _paths
-
-    chosen = (
-        scratch
-        if scratch is not None
-        else _paths.checked_lionagi_home("the claude deny probe scratch directory")
-        / "state"
-        / "claude-deny-probe"
-    )
-    parent = Path(os.path.realpath(os.path.expanduser(chosen)))
-    parent.mkdir(parents=True, exist_ok=True)
-    return parent
+    return _make_parent(scratch, "claude deny", "claude-deny-probe")
 
 
 def probe(
@@ -352,18 +340,12 @@ def probe(
     the rendered rules name the files by the spelling Claude Code resolves.
     """
     parent = _scratch_parent(scratch)
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
-    try:
-        return _probe(binary, runner or read_probe.run_claude, root)
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    return _in_root(parent, lambda root: _probe(binary, runner or read_probe.run_claude, root))
 
 
 def deny_record_dir() -> Path:
     """Where deny records live: ``LIONAGI_HOME/claude-deny-probes``."""
-    from lionagi._paths import checked_lionagi_home
-
-    return checked_lionagi_home("the claude deny probe records") / "claude-deny-probes"
+    return _record_dir("claude", "deny")
 
 
 def deny_record_path(resolved: str, version: str, sha256: str) -> Path:
@@ -380,43 +362,27 @@ def write_record(
     runs: Mapping[str, Any],
 ) -> Path:
     """Write the deny record for ``binary``, replacing any earlier one."""
-    resolved = os.path.realpath(binary)
-    version = read_probe._binary_version(binary)
-    if version is None:
-        raise RuntimeError(f"the version of {binary!r} cannot be read")
-    sha256 = read_probe._sha256(resolved)
-    if sha256 is None:
-        raise RuntimeError(f"the bytes of {binary!r} cannot be read")
-    path = deny_record_path(resolved, version, sha256)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "format": _RECORD_FORMAT,
-        "binary": resolved,
-        "version": version,
-        "sha256": sha256,
-        "rules": dict(rendering),
-        "runs": {name: dict(run) for name, run in runs.items()},
-        "probed_at": datetime.now(UTC).isoformat(),
-        "arms": {name: dict(arm) for name, arm in arms.items()},
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path, record = _prepare_record(
+        binary, read_probe._binary_version, read_probe._sha256, deny_record_path, _RECORD_FORMAT
+    )
+    record.update(
+        rules=dict(rendering),
+        runs={name: dict(run) for name, run in runs.items()},
+        probed_at=datetime.now(UTC).isoformat(),
+        arms={name: dict(arm) for name, arm in arms.items()},
+    )
+    _replace_record(path, record)
     return path
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Probe the claude binary on PATH and write its deny record; 0 only when every arm passed."""
-    parser = argparse.ArgumentParser(prog="python -m lionhub.providers.anthropic.claude_deny_probe")
-    parser.add_argument("--binary", help="claude binary to probe (default: claude on PATH)")
-    parser.add_argument(
-        "--scratch",
-        help=(
-            "directory to make the probe's root in (default: "
-            "<lionagi home>/state/claude-deny-probe)"
-        ),
+    args = _basic_args(
+        argv,
+        "anthropic.claude_deny_probe",
+        "claude",
+        "directory to make the probe's root in (default: <lionagi home>/state/claude-deny-probe)",
     )
-    args = parser.parse_args(argv)
     binary = args.binary or shutil.which("claude")
     if not binary:
         print("claude is not on PATH", file=sys.stderr)

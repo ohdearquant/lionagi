@@ -335,6 +335,17 @@ async def test_legacy_export_apply_adopts_supported_rows_in_place(
             action_playbook_args={},
         ),
         _legacy_row(
+            "adopt-playbook-empty",
+            "demo/playbook-empty",
+            cwd=agent_profile,
+            action_project="demo",
+            resolved_timezone="Europe/Berlin",
+            action_kind="play",
+            action_agent=None,
+            action_prompt="",
+            action_playbook="health-audit",
+        ),
+        _legacy_row(
             "adopt-flow",
             "demo/flow",
             cwd=agent_profile,
@@ -372,7 +383,11 @@ async def test_legacy_export_apply_adopts_supported_rows_in_place(
         )
         assert [line.status for line in report] == ["READY"] * len(rows)
         assert len(documents) == 1
-        document = parse_schedule_set(dump_schedule_set_yaml(documents[0]))
+        exported = dump_schedule_set_yaml(documents[0])
+        members = yaml.safe_load(exported)["schedules"]
+        assert members["playbook-empty"]["target"]["prompt"] == ""
+        assert "prompt" not in members["playbook"]["target"]
+        document = parse_schedule_set(exported)
 
         plan, _ = await build_plan(db, document, agent_profile, adopt=True)
         assert len(plan) == len(rows)
@@ -388,9 +403,14 @@ async def test_legacy_export_apply_adopts_supported_rows_in_place(
         for row in rows:
             assert await db.list_schedule_runs(row["id"]) == original_runs[row["id"]]
 
-        second_plan, _ = await build_plan(db, document, agent_profile)
+        stored = await db.get_schedule_by_name("demo/playbook-empty")
+        assert stored["action_prompt"] == ""
+        second_plan, _ = await build_plan(db, document, agent_profile, adopt=True)
         assert len(second_plan) == len(rows)
         assert {entry.action for entry in second_plan} == {"UNCHANGED"}
+        result = await apply_schedule_set(db, document, agent_profile, adopt=True)
+        assert result.unchanged == len(rows)
+        assert await db.get_schedule_by_name("demo/playbook-empty") == stored
 
 
 @pytest.mark.asyncio
@@ -723,7 +743,7 @@ async def test_legacy_flow_yaml_with_action_model_is_blocked(temp_db_path, agent
 
 @pytest.mark.asyncio
 async def test_legacy_play_row_with_a_prompt_is_blocked(temp_db_path, agent_profile):
-    """The launch passes a play row's prompt to the play; a playbook target cannot carry it."""
+    """A playbook target cannot carry a non-empty launch prompt."""
     async with StateDB() as db:
         await db.create_schedule(
             _legacy_row(

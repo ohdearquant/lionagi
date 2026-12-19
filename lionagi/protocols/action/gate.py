@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln.concurrency import maybe_await
 
 __all__ = (
@@ -112,7 +113,8 @@ class GateDeniedError(PermissionError):
 def adapt_legacy_hook(control: str, hook: Callable) -> GateEvaluator:
     """Deprecated spelling of adapt_tool_hook."""
     warnings.warn(
-        "adapt_legacy_hook is deprecated; use adapt_tool_hook",
+        f"adapt_legacy_hook is deprecated and will be removed in lionagi {REMOVAL_RELEASE}; "
+        "use adapt_tool_hook",
         DeprecationWarning,
         stacklevel=2,
     )

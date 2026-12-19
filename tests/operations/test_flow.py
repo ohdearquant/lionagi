@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import warnings
 from unittest.mock import AsyncMock
 
 import pytest
 
-from lionagi.operations.flow import flow
+from lionagi.operations._overlap import _OVERLAP_WARNING
+from lionagi.operations.flow import flow, flow_stream
 from lionagi.operations.node import Operation
 from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
@@ -501,16 +503,59 @@ async def test_flow_max_concurrent_limit():
     branch.chat_model.invoke = tracking_invoke
 
     # Execute with max_concurrent=3
-    await flow(
-        session,
-        graph,
-        parallel=True,
-        max_concurrent=3,
-        verbose=False,
-    )
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(
+            session,
+            graph,
+            parallel=True,
+            max_concurrent=3,
+            verbose=False,
+        )
 
     # Verify concurrent limit was respected
     assert max_concurrent_seen <= 3
+    # The operations the flow runs at once on its Branch are part of the flow: no overlap.
+    assert [w for w in record if str(w.message) == _OVERLAP_WARNING] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reactive", [False, True])
+async def test_flow_dependents_start_from_the_branch_the_flow_was_given(reactive):
+    """A dependent operation starts from a copy of flow(branch=...), not the session default."""
+    session = Session()
+    default = make_mock_branch("Default")
+    given = make_mock_branch("Given")
+    session.branches.include(default)
+    session.branches.include(given)
+    session.default_branch = default
+    default.msgs.add_message(instruction="only on the session default")
+    given.msgs.add_message(instruction="only on the given branch")
+
+    root = Operation(operation="chat", parameters={"instruction": "root"})
+    dependent = Operation(operation="chat", parameters={"instruction": "dependent"})
+    graph = Graph()
+    graph.add_node(root)
+    graph.add_node(dependent)
+    graph.add_edge(Edge(head=root.id, tail=dependent.id))
+
+    executor_ref: dict = {}
+    await flow(
+        session,
+        graph,
+        branch=given,
+        parallel=False,
+        reactive=reactive,
+        executor_ref=executor_ref,
+    )
+
+    branches = executor_ref["executor"].operation_branches
+    assert branches[root.id] is given
+    history = [
+        getattr(message.content, "instruction", None) for message in branches[dependent.id].messages
+    ]
+    assert "only on the given branch" in history
+    assert "only on the session default" not in history
 
 
 def test_cleanup_flow_results_filters_results_and_completed_operations():
@@ -565,3 +610,316 @@ async def test_flow_rejects_non_condition_object_via_public_flow():
 
     with pytest.raises(TypeError, match="invalid condition type"):
         await flow(session, graph, parallel=False, verbose=False)
+
+
+# Placement of operations that can run at the same time on one Branch (ADR-0145 Amendment 3)
+
+CLONED = "gives each of them its own clone of that Branch"
+SHARED = "runs them on that Branch one at a time"
+FIX = "Give each operation its own branch_id, or pass parallel=False"
+
+
+def _placement_session() -> Session:
+    session = Session()
+    branch = LionAGIMockFactory.create_mocked_branch(
+        name="Main", user="test_user", response="mocked_response", model="gpt-4.1-mini"
+    )
+    session.branches.include(branch)
+    session.default_branch = branch
+    return session
+
+
+def _placement_chat(instruction: str, **fields) -> Operation:
+    operation = Operation(operation="chat", parameters={"instruction": instruction})
+    for name, value in fields.items():
+        setattr(operation, name, value)
+    return operation
+
+
+def _placement_graph(
+    *operations: Operation, edges: tuple[tuple[Operation, Operation], ...] = ()
+) -> Graph:
+    graph = Graph()
+    for operation in operations:
+        graph.add_node(operation)
+    for head, tail in edges:
+        graph.add_edge(Edge(head=head.id, tail=tail.id))
+    return graph
+
+
+def _placement_warnings(record) -> list:
+    return [
+        w
+        for w in record
+        if issubclass(w.category, FutureWarning) and str(w.message).startswith("This flow can run")
+    ]
+
+
+async def _placement_run(session: Session, graph: Graph, entry: str, **kwargs):
+    if entry == "flow":
+        return await flow(session, graph, **kwargs)
+    if entry == "session.flow":
+        return await session.flow(graph, **kwargs)
+    kwargs.pop("parallel", None)
+    stream = (
+        flow_stream(session, graph, **kwargs)
+        if entry == "flow_stream"
+        else (session.flow_stream(graph, **kwargs))
+    )
+    return [event async for event in stream]
+
+
+PLACEMENT_ENTRIES = ["flow", "session.flow", "flow_stream", "session.flow_stream"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", PLACEMENT_ENTRIES)
+async def test_two_root_operations_that_can_overlap_warn_once_at_the_callers_line(entry):
+    session = _placement_session()
+    graph = _placement_graph(_placement_chat("one"), _placement_chat("two"))
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await _placement_run(session, graph, entry)
+
+    (warning,) = _placement_warnings(record)
+    assert CLONED in str(warning.message)
+    assert FIX in str(warning.message)
+    assert SHARED not in str(warning.message)
+    assert warning.filename == __file__
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["flow", "session.flow"])
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"parallel": False}, {"max_concurrent": 1}],
+    ids=["parallel_false", "max_concurrent_1"],
+)
+async def test_operations_that_cannot_overlap_stay_silent(entry, kwargs):
+    session = _placement_session()
+    first = Operation(operation="chat", parameters={"instruction": "one"})
+    second = Operation(operation="chat", parameters={"instruction": "two"})
+    named = session.default_branch.id
+    graph = _placement_graph(
+        first,
+        second,
+        _placement_chat("three", branch_id=named),
+        _placement_chat("four", branch_id=named),
+    )
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await _placement_run(session, graph, entry, **kwargs)
+
+    assert _placement_warnings(record) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", PLACEMENT_ENTRIES)
+async def test_a_single_root_operation_stays_silent(entry):
+    session = _placement_session()
+    root = _placement_chat("root")
+    after = _placement_chat("after")
+    graph = _placement_graph(root, after, edges=((root, after),))
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await _placement_run(session, graph, entry)
+
+    assert _placement_warnings(record) == []
+
+
+@pytest.mark.asyncio
+async def test_operations_named_onto_one_branch_warn_only_when_they_can_overlap():
+    session = _placement_session()
+    named = session.default_branch.id
+    first = _placement_chat("one", branch_id=named)
+    second = _placement_chat("two", branch_id=named)
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(first, second))
+    (warning,) = _placement_warnings(record)
+    assert SHARED in str(warning.message)
+    assert CLONED not in str(warning.message)
+
+    first = _placement_chat("one", branch_id=named)
+    second = _placement_chat("two", branch_id=named)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(first, second, edges=((first, second),)))
+    assert _placement_warnings(record) == []
+
+
+@pytest.mark.asyncio
+async def test_a_dependent_named_onto_a_roots_branch_overlaps_through_a_side_path():
+    """Two operations on one named Branch overlap unless one precedes the other, however far."""
+    session = _placement_session()
+    named = session.default_branch.id
+    start = _placement_chat("start")
+    left = _placement_chat("left", branch_id=named)
+    middle = _placement_chat("middle")
+    right = _placement_chat("right", branch_id=named)
+    chained = _placement_graph(
+        start, left, middle, right, edges=((start, left), (left, middle), (middle, right))
+    )
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, chained)
+    assert _placement_warnings(record) == []
+
+    start = _placement_chat("start")
+    left = _placement_chat("left", branch_id=named)
+    right = _placement_chat("right", branch_id=named)
+    forked = _placement_graph(start, left, right, edges=((start, left), (start, right)))
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, forked)
+    (warning,) = _placement_warnings(record)
+    assert SHARED in str(warning.message)
+
+
+@pytest.mark.asyncio
+async def test_both_cases_in_one_graph_are_one_warning():
+    session = _placement_session()
+    named = session.default_branch.id
+    graph = _placement_graph(
+        _placement_chat("one"),
+        _placement_chat("two"),
+        _placement_chat("three", branch_id=named),
+        _placement_chat("four", branch_id=named),
+    )
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, graph)
+
+    (warning,) = _placement_warnings(record)
+    assert CLONED in str(warning.message)
+    assert SHARED in str(warning.message)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reactive", [False, True])
+async def test_the_result_names_the_branch_each_started_operation_ran_on(reactive):
+    session = _placement_session()
+    main = session.default_branch
+    root = _placement_chat("root")
+    after = _placement_chat("after")
+    graph = _placement_graph(root, after, edges=((root, after),))
+
+    result = await flow(session, graph, parallel=False, reactive=reactive)
+
+    branches = result["operation_branches"]
+    assert set(branches) == {root.id, after.id}
+    assert branches[root.id] == main.id
+    assert branches[after.id] != main.id
+    assert branches[after.id] in session.branches
+
+
+@pytest.mark.asyncio
+async def test_an_operation_that_never_started_is_not_in_operation_branches():
+    """A dependent gets its Branch before the flow starts; skipped, it never ran on it."""
+    session = _placement_session()
+    root = _placement_chat("root")
+    skipped = _placement_chat("skipped")
+    graph = _placement_graph(root, skipped)
+    graph.add_edge(Edge(head=root.id, tail=skipped.id, condition=AlwaysFalseCondition()))
+
+    result = await flow(session, graph, parallel=False)
+
+    assert skipped.id in result["skipped_operations"]
+    assert set(result["operation_branches"]) == {root.id}
+
+
+@pytest.mark.asyncio
+async def test_an_operation_that_inherits_context_is_not_a_root_operation():
+    """It already runs on a clone of its own, so it does not share the flow's Branch."""
+    session = _placement_session()
+    inheriting = _placement_chat("two")
+    inheriting.metadata["inherit_context"] = True
+    graph = _placement_graph(_placement_chat("one"), inheriting)
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, graph)
+
+    assert _placement_warnings(record) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", PLACEMENT_ENTRIES)
+async def test_a_sole_root_and_an_operation_named_onto_the_flows_branch_warn(entry):
+    """The root stays on the flow's Branch, so an operation named onto it shares that Branch."""
+    session = _placement_session()
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=session.default_branch.id)
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await _placement_run(session, _placement_graph(root, named), entry)
+
+    (warning,) = _placement_warnings(record)
+    assert SHARED in str(warning.message)
+    assert CLONED not in str(warning.message)
+    assert FIX in str(warning.message)
+    assert warning.filename == __file__
+
+
+@pytest.mark.asyncio
+async def test_an_operation_named_onto_the_flows_branch_after_its_root_stays_silent():
+    session = _placement_session()
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=session.default_branch.id)
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(root, named, edges=((root, named),)))
+
+    assert _placement_warnings(record) == []
+
+
+@pytest.mark.asyncio
+async def test_the_flows_branch_is_the_one_it_was_given():
+    """Given another Branch, the root runs there: naming the session default shares nothing."""
+    session = _placement_session()
+    given = LionAGIMockFactory.create_mocked_branch(
+        name="Given", user="test_user", response="mocked_response", model="gpt-4.1-mini"
+    )
+    session.branches.include(given)
+
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=session.default_branch.id)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(root, named), branch=given)
+    assert _placement_warnings(record) == []
+
+    root = _placement_chat("root")
+    named = _placement_chat("named", branch_id=given.id)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, _placement_graph(root, named), branch=given)
+    (warning,) = _placement_warnings(record)
+    assert SHARED in str(warning.message)
+
+
+@pytest.mark.asyncio
+async def test_two_roots_and_an_operation_named_onto_the_flows_branch_warn_only_for_the_clones():
+    """Two overlapping roots are cloned, so the named operation is alone on the flow's Branch."""
+    session = _placement_session()
+    graph = _placement_graph(
+        _placement_chat("one"),
+        _placement_chat("two"),
+        _placement_chat("named", branch_id=session.default_branch.id),
+    )
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(session, graph)
+
+    (warning,) = _placement_warnings(record)
+    assert CLONED in str(warning.message)
+    assert SHARED not in str(warning.message)

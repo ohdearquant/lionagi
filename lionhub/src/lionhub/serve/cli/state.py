@@ -979,6 +979,46 @@ async def _migrate() -> str:
     return f"State store already at schema version {SCHEMA_VERSION}; nothing to migrate."
 
 
+def _report_old_names() -> int:
+    from lionagi._feature_errors import MissingFeatureError
+    from lionagi.ln.concurrency import run_async
+    from lionagi.migration.convert import Mapping, MappingError
+    from lionhub.orchestration.console import log_error
+    from lionhub.state.db import StateDB
+    from lionhub.state.engine import mask_credentials, mask_db_url
+
+    from ._state_old_names import find_old_names
+
+    try:
+        mapping = Mapping.load()
+    except MappingError as exc:
+        log_error(f"error reading the lionagi 2.0.0 mapping: {exc}")
+        return 1
+    db = StateDB()
+    try:
+        found = run_async(find_old_names(db, mapping))
+    except (ModuleNotFoundError, MissingFeatureError):
+        raise
+    except Exception as exc:  # noqa: BLE001 -- report store errors without their traceback
+        log_error(f"error reading state store: {mask_credentials(str(exc))}")
+        return 1
+    if found is None:
+        print(f"No state store at {mask_db_url(db.url)}, so no stored name needs converting.")
+        return 0
+    if not found:
+        print("No stored message class name needs converting for lionagi 2.0.0.")
+        return 0
+    print("column\told_name\tnew_name\tmessages")
+    for row in found:
+        print(f"{row.column}\t{row.old}\t{row.new}\t{row.messages}")
+    names = len({row.old for row in found})
+    print(
+        f"{names} stored class name(s) are rewritten by mapping {mapping.name} "
+        f"(sha256 {mapping.digest}). The store was not changed."
+    )
+    return 0
+
+
 def _state_version(argv: list[str]) -> dict[str, Any]:
     from lionagi._feature_errors import MissingFeatureError
     from lionagi.ln.concurrency import run_async
@@ -1102,6 +1142,13 @@ async def _prune(
         _prune_temp_table,
         _retained_message_ids_sql,
     )
+    from lionhub.state.lifecycle._retention import (
+        _checking_delivery,
+        _DeliveryReadError,
+        _lock_delivery_writes,
+        _lock_session_resolvers,
+        _owed_retention_sql,
+    )
 
     counts: dict[str, Any] = {"sessions": 0, "branches": 0, "messages": 0}
 
@@ -1137,7 +1184,11 @@ async def _prune(
                 # collecting and deleting one chunk at a time can misclassify
                 # progressions or messages shared by multiple victim sessions.
                 await conn.execute(text(f"DROP TABLE IF EXISTS {victims}"))
-                await conn.execute(text(f"CREATE TEMPORARY TABLE {victims} (id TEXT PRIMARY KEY)"))
+                await conn.execute(
+                    text(
+                        f"CREATE TEMPORARY TABLE {victims} (id TEXT PRIMARY KEY, owed INTEGER DEFAULT 0)"
+                    )
+                )
                 for start in range(0, len(victim_ids), _PRUNE_VICTIM_INSERT_BATCH_SIZE):
                     await conn.execute(
                         text(f"INSERT INTO {victims} (id) VALUES (:id)"),  # noqa: S608
@@ -1154,6 +1205,23 @@ async def _prune(
                     ),
                     {"keep_n": keep_n, "cutoff": cutoff},
                 )
+
+                select_victims = text(f"SELECT id FROM {victims} ORDER BY id")  # noqa: S608
+                eligible = (await conn.execute(select_victims)).scalars().all()
+                if not eligible:
+                    raise _PreviewOnlyError(counts)
+                await _lock_session_resolvers(conn, eligible)
+                await _lock_delivery_writes(conn)
+                debt = _owed_retention_sql("session", f"SELECT id FROM {victims}")  # noqa: S608
+                with _checking_delivery("session", len(eligible)):
+                    await conn.execute(
+                        text(f"UPDATE {victims} SET owed = 1 WHERE id IN ({debt})")  # noqa: S608
+                    )
+                    owed_count = (
+                        await conn.execute(
+                            text(f"SELECT COUNT(*) FROM {victims} WHERE owed = 1")  # noqa: S608
+                        )
+                    ).scalar_one()
 
                 retained_tables = (
                     "artifacts",
@@ -1180,20 +1248,21 @@ async def _prune(
                         "WHERE session_id IS NOT NULL)"
                         for table in retained_tables
                     )
-                    skipped = (
-                        await conn.execute(
-                            text(f"SELECT COUNT(*) FROM {victims} WHERE {referenced}")  # noqa: S608
-                        )
-                    ).scalar_one()
-                    counts["skipped_sessions"] = skipped
                     counts["skipped_by_reference"] = by_reference
                     await conn.execute(
                         text(f"DELETE FROM {victims} WHERE {referenced}")  # noqa: S608
                     )
 
+                if owed_count:
+                    counts["sessions_retained_for_delivery"] = owed_count
+                    counts.setdefault("skipped_by_reference", {})
+                    await conn.execute(text(f"DELETE FROM {victims} WHERE owed = 1"))  # noqa: S608
                 victim_count = (
                     await conn.execute(text(f"SELECT COUNT(*) FROM {victims}"))  # noqa: S608
                 ).scalar_one()
+                # A play reference and an outstanding event can protect the same root.
+                if skipped := len(eligible) - victim_count:
+                    counts["skipped_sessions"] = skipped
                 if not victim_count:
                     raise _PreviewOnlyError(counts)
 
@@ -1335,6 +1404,12 @@ async def _prune(
                 )
                 if dry_run:
                     raise _PreviewOnlyError(counts)
+        except _DeliveryReadError as exc:
+            counts.update(
+                skipped_sessions=exc.count,
+                skipped_by_reference={},
+                sessions_with_unverified_delivery=exc.count,
+            )
         except _PreviewOnlyError as preview:
             return preview.counts
 
@@ -2025,6 +2100,17 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
         "--machine", action="store_true", help="Emit the versioned machine-readable result."
     )
 
+    state_sub.add_parser(
+        "report-old-names",
+        help="List stored message class names lionagi 2.0.0 no longer loads.",
+        description=(
+            "Read the configured SQLite or PostgreSQL state store without changing it, and list "
+            "each stored message class name the lionagi 2.0.0 mapping rewrites, the name it "
+            "becomes and how many messages carry it. Convert exported files with "
+            "'python -m lionagi.migration convert'."
+        ),
+    )
+
     consumers = state_sub.add_parser(
         "terminal-consumer",
         help="Inspect durable terminal notification consumers.",
@@ -2357,6 +2443,9 @@ def run_state(args: argparse.Namespace) -> int:
             )
         return 0
 
+    if args.state_command == "report-old-names":
+        return _report_old_names()
+
     if args.state_command == "terminal-consumer":
         from lionhub.orchestration.console import log_error
         from lionhub.state.lifecycle.consumer_inspection import ConsumerInspectionBackendError
@@ -2432,9 +2521,13 @@ def run_state(args: argparse.Namespace) -> int:
             f"{result['messages']} orphan message(s)"
         )
         if result.get("skipped_sessions"):
-            print(f"  skipped {result['skipped_sessions']} session(s) referenced by retained rows:")
+            print(f"  skipped {result['skipped_sessions']} session(s):")
             for table, count in result["skipped_by_reference"].items():
                 print(f"    {table}: {count}")
+            if held := result.get("sessions_retained_for_delivery"):
+                print(f"    {held} session(s) with owed terminal deliveries")
+            if unknown := result.get("sessions_with_unverified_delivery"):
+                print(f"    {unknown} session(s) with unreadable terminal delivery state")
         kept = result.get("deferred_victim_progressions", 0)
         kept_arrays = result.get("deferred_array_progressions", 0)
         verb, owners = ("would keep", "selected") if args.dry_run else ("kept", "deleted")

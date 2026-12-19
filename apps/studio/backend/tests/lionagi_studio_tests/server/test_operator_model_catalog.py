@@ -64,11 +64,11 @@ def test_catalog_entries_cover_claude_codex_and_gemini_with_a_fable_entry():
     assert {"max", "ultra"}.isdisjoint(codex_entry["efforts"])
     assert "max" in by_id["gpt-6-sol"]["efforts"]
     assert "ultra" not in by_id["gpt-6-sol"]["efforts"]
-    # gemini-code folds effort into the model name -- only 3 tiers are
-    # meaningful, and Pro has no Medium tier.
-    assert set(by_id["gemini-3.8-flash"]["efforts"]) == {"low", "medium", "high"}
-    assert set(by_id["gemini-3.5-flash"]["efforts"]) == {"low", "medium", "high"}
-    assert set(by_id["gemini-3.1-pro"]["efforts"]) == {"low", "high"}
+    # gemini-code folds effort into the model name -- the catalog offers the
+    # tiers each family has: XHigh on Neon, Hydrogen and Helium, not on Carbon.
+    for model in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"):
+        assert set(by_id[model]["efforts"]) == {"low", "medium", "high", "xhigh"}
+    assert set(by_id["gemini-4-carbon"]["efforts"]) == {"low", "medium", "high"}
 
 
 @pytest.mark.parametrize(
@@ -110,8 +110,8 @@ def test_catalog_entries_cover_claude_codex_and_gemini_with_a_fable_entry():
             "codex",
             {"none", "low", "medium", "high", "xhigh", "max"},
         ),
-        ("gemini-4-argon", "Gemini 4 Argon", "gemini_code", {"low", "medium", "high"}),
-        ("gemini-3.8-flash", "Gemini 3.8 Flash", "gemini_code", {"low", "medium", "high"}),
+        ("gemini-4-neon", "Gemini Neon", "gemini_code", {"low", "medium", "high", "xhigh"}),
+        ("gemini-4-carbon", "Gemini Carbon", "gemini_code", {"low", "medium", "high"}),
     ],
 )
 def test_catalog_includes_current_model_rows(model, label, provider, efforts):
@@ -124,9 +124,9 @@ def test_catalog_includes_current_model_rows(model, label, provider, efforts):
 # ── resolve_selection() ─────────────────────────────────────────────────────
 
 
-def test_gemini_4_argon_is_the_first_gemini_code_model():
+def test_gemini_neon_is_the_first_gemini_code_model():
     gemini = [entry["id"] for entry in catalog_entries() if entry["provider"] == "gemini_code"]
-    assert gemini[0] == "gemini-4-argon"
+    assert gemini[0] == "gemini-4-neon"
 
 
 def test_resolve_selection_rejects_an_unknown_model():
@@ -145,9 +145,9 @@ def test_resolve_selection_rejects_a_provider_model_mismatch():
 
 
 def test_resolve_selection_rejects_an_effort_the_providers_cannot_accept():
-    # gemini-code only accepts low/medium/high (folded into the --model name).
+    # Gemini Carbon has no XHigh tier (effort is folded into the --model name).
     with pytest.raises(OperatorSelectionError, match="does not accept effort"):
-        resolve_selection(provider=None, model="gemini-3.8-flash", effort="xhigh")
+        resolve_selection(provider=None, model="gemini-4-carbon", effort="xhigh")
     # codex has no "ultra-plus" tier at all.
     with pytest.raises(OperatorSelectionError, match="does not accept effort"):
         resolve_selection(provider="codex", model=None, effort="not-a-real-effort")
@@ -233,7 +233,7 @@ async def test_submit_rejects_an_effort_the_selected_provider_cannot_honor(tmp_p
             instruction="hello",
             context={"space": "mission", "route": "/", "filters": {}},
             expected_last_sequence=0,
-            model="gemini-3.8-flash",
+            model="gemini-4-carbon",
             effort="xhigh",
         )
     await coordinator.shutdown()
@@ -373,14 +373,38 @@ def test_build_operator_branch_folds_gemini_effort_into_the_model_name(tmp_path)
             request_permission=request_permission,
             store_path=str(tmp_path / "state.db"),
             provider="gemini_code",
-            model="gemini-3.8-flash",
+            model="gemini-4-carbon",
             effort="high",
         )
     )
     # gemini-code has no effort kwarg -- it is folded into the resolved model name.
     assert "reasoning_effort" not in branch.chat_model.endpoint.config.kwargs
     assert "effort" not in branch.chat_model.endpoint.config.kwargs
-    assert branch.chat_model.endpoint.config.kwargs["model"] == "Gemini 3.8 Flash (High)"
+    assert branch.chat_model.endpoint.config.kwargs["model"] == "Gemini Carbon (High)"
+
+
+def test_build_operator_branch_sends_xhigh_on_a_family_that_has_it(tmp_path):
+    from lionagi_studio.operator.engine import build_operator_branch
+    from lionagi_studio.operator.types import OperatorEngineTurn
+
+    async def request_permission(*_args):
+        raise AssertionError("branch construction cannot request permission")
+
+    branch = build_operator_branch(
+        OperatorEngineTurn(
+            conversation_id="conversation",
+            request_id="request",
+            instruction="hi",
+            context={},
+            history=(),
+            request_permission=request_permission,
+            store_path=str(tmp_path / "state.db"),
+            provider="gemini_code",
+            model="gemini-4-neon",
+            effort="xhigh",
+        )
+    )
+    assert branch.chat_model.endpoint.config.kwargs["model"] == "Gemini Neon (XHigh)"
 
 
 # ── store: provider/model/effort persistence ────────────────────────────────
@@ -522,13 +546,13 @@ def test_the_catalog_never_offers_an_effort_the_request_path_would_change():
     rather than spot-checking, so a model added later cannot quietly offer a
     level that gets rewritten."""
     from lionagi_studio.operator.catalog import OPERATOR_MODEL_CATALOG
+    from lionhub.providers.google._agy_models import resolve_agy_model
     from lionhub.providers.model_spec import (
-        _GEMINI_EFFORT_CLAMP,
         _clamp_claude_effort,
         _clamp_codex_effort,
-        _clamp_gemini_effort,
     )
 
+    tiers = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh"}
     checked = 0
     for spec in OPERATOR_MODEL_CATALOG:
         for effort in model_effort_choices(spec.id):
@@ -538,28 +562,24 @@ def test_the_catalog_never_offers_an_effort_the_request_path_would_change():
             elif spec.provider == "codex":
                 assert _clamp_codex_effort(effort, spec.id) == effort, (spec.id, effort)
             else:
-                is_pro = "pro" in spec.id
-                assert _clamp_gemini_effort(effort, is_pro) == _GEMINI_EFFORT_CLAMP[effort], (
-                    spec.id,
-                    effort,
-                )
+                resolved = resolve_agy_model(spec.id, effort)
+                assert resolved.endswith(f" ({tiers[effort]})"), (spec.id, effort, resolved)
     assert checked > 20, "sanity: the walk must actually have examined the catalog"
 
 
 def test_a_clamped_effort_is_rejected_rather_than_silently_downgraded():
-    """The three measured cases where the provider used to receive a level the
+    """The measured cases where the provider used to receive a level the
     operator never chose."""
     for model, effort in (
         ("gpt-5.4", "ultra"),
-        ("gemini-3.1-pro", "medium"),
-        ("gemini-3.8-flash", "xhigh"),
+        ("gemini-4-carbon", "xhigh"),
     ):
         with pytest.raises(OperatorSelectionError, match="does not accept effort"):
             resolve_selection(provider=None, model=model, effort=effort)
 
 
 def test_a_model_that_does_honor_the_level_still_accepts_it():
-    """Rejecting must not become rejecting everything: each of the three above
+    """Rejecting must not become rejecting everything: each of the cases above
     has a sibling for which the same level is honored."""
     assert resolve_selection(provider=None, model="opus", effort="xhigh") == (
         "claude_code",
@@ -571,10 +591,15 @@ def test_a_model_that_does_honor_the_level_still_accepts_it():
         "gpt-5.4",
         "xhigh",
     )
-    assert resolve_selection(provider=None, model="gemini-3.8-flash", effort="medium") == (
+    assert resolve_selection(provider=None, model="gemini-4-carbon", effort="medium") == (
         "gemini_code",
-        "gemini-3.8-flash",
+        "gemini-4-carbon",
         "medium",
+    )
+    assert resolve_selection(provider=None, model="gemini-4-neon", effort="xhigh") == (
+        "gemini_code",
+        "gemini-4-neon",
+        "xhigh",
     )
 
 
@@ -1064,12 +1089,12 @@ async def test_a_first_explicit_selection_drops_the_default_providers_session(tm
         context={},
         expected_last_sequence=0,
         select_provider="gemini_code",
-        select_model="gemini-3.8-flash",
+        select_model="gemini-4-carbon",
     )
 
     conversation = await store.get_conversation(conversation_id)
     assert conversation["provider"] == "gemini_code"
-    assert conversation["providerModel"] == "gemini-3.8-flash"
+    assert conversation["providerModel"] == "gemini-4-carbon"
     assert conversation["providerSessionId"] is None
 
 

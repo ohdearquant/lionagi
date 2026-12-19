@@ -24,6 +24,7 @@ from lionagi_studio.operator.store import (
     OperatorStore,
 )
 from lionagi_studio.operator.types import OperatorEngineEvent
+from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli_logging
 
 
 class ScriptedEngine:
@@ -652,6 +653,176 @@ async def test_application_mcp_generic_value_error_scrubs_known_env_secret_value
     assert "greenelephant" not in text
 
 
+@pytest.mark.parametrize(
+    ("spec", "arguments", "expected"),
+    [
+        ({"prompt": "value={sample}"}, {}, None),
+        ({"prompt": "value={sample}", "args": {"sample": {}}}, {}, None),
+        ({"prompt": "value={sample}", "args": {"sample": {"default": "dry"}}}, {}, "value=dry"),
+        (
+            {"prompt": "value={sample}", "args": {"sample": {"default": "dry"}}},
+            {"args": {"sample": "full"}},
+            "value=full",
+        ),
+        (
+            {"prompt": "value={sample}", "args": {"sample": {"type": "bool", "default": True}}},
+            {"args": {"sample": False}},
+            "value=False",
+        ),
+        (
+            {"prompt": "value={sample}", "args": {"sample": {"type": "int", "default": 2}}},
+            {"args": {"sample": 0}},
+            "value=0",
+        ),
+        (
+            {"prompt": "value={sample}", "args": {"sample": {"default": "dry"}}},
+            {"args": {"sample": ""}},
+            "value=",
+        ),
+        (
+            {"prompt": "value={sample}", "args": {"sample": {}}},
+            {"args": {"sample": "{other}"}},
+            "value={other}",
+        ),
+        ({"prompt": "value={input}"}, {}, None),
+        ({"prompt": "value={input}"}, {"input": ""}, "value="),
+        ({"prompt": "value={input}"}, {"input": "audit {sample}"}, "value=audit {sample}"),
+        (
+            {"prompt": "value={input}", "args": {"input": {"default": "default"}}},
+            {},
+            "value=default",
+        ),
+        (
+            {"prompt": "value={input}", "args": {"input": {"default": "default"}}},
+            {"input": ""},
+            "value=",
+        ),
+        (
+            {"prompt": "value={sample}", "argument-hint": "[--sample TEXT]"},
+            {"args": {"sample": "hint"}},
+            "value=hint",
+        ),
+        ({"prompt": "fixed"}, {"args": {"other": False}}, None),
+    ],
+    ids=[
+        "undeclared",
+        "unbound",
+        "default",
+        "override",
+        "false",
+        "zero",
+        "empty",
+        "literal",
+        "missing-input",
+        "empty-input",
+        "literal-input",
+        "input-default",
+        "empty-over-default",
+        "hint",
+        "unknown",
+    ],
+)
+def test_operator_playbook_checks_values_before_approval(
+    tmp_path, monkeypatch, spec, arguments, expected
+):
+    from unittest.mock import AsyncMock
+
+    from lionagi_studio.operator import application_mcp
+    from lionagi_studio.services import playbooks
+    from lionhub.serve.cli import orchestrate
+    from lionhub.serve.cli.main import main
+    from lionhub.serve.daemon.services import launches
+    from lionhub.state.db import StateDB
+
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "state.db"
+    _patch_state_db(monkeypatch, path)
+    books = tmp_path / "playbooks"
+    books.mkdir()
+    monkeypatch.setattr(playbooks, "_PLAYBOOKS_ROOT", books)
+    monkeypatch.setenv("LIONAGI_HOME", str(tmp_path))
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", tmp_path)
+    monkeypatch.setattr(orchestrate, "_plugin_playbook_files", dict)
+    (books / "daily.playbook.yaml").write_text(json.dumps({**spec, "strict_args": False}))
+    run = AsyncMock(return_value=("ok", "completed"))
+    spawn = AsyncMock(return_value="inv-1")
+    monkeypatch.setattr(orchestrate, "_run_flow", run)
+    monkeypatch.setattr(launches.leg_host, "enabled", lambda: False)
+    monkeypatch.setattr(launches, "resolve_li_executable", lambda: (["li"], None))
+    monkeypatch.setattr(launches, "launch_detached_argv", spawn)
+
+    async def execute(kind, command):
+        assert kind == "launch"
+        return await launches.launch(command)
+
+    async def propose():
+        async with StateDB():
+            pass
+        store = OperatorStore(path)
+        coordinator = OperatorCoordinator(
+            store=store, engine_factory=ScriptedEngine, command_executor=execute
+        )
+        await coordinator.startup()
+        try:
+            cid = (await coordinator.create_conversation())["conversation"]["id"]
+            turn = await _start_mcp_turn(store, monkeypatch, path, cid, instruction="launch daily")
+
+            async def confirm(_store, proposal, **_policy):
+                assert expected is not None
+                saved = await store.get_proposal(proposal["id"])
+                command = {"action_kind": "play", "action_playbook": "daily"}
+                if "args" in arguments:
+                    command["action_playbook_args"] = arguments["args"]
+                if "input" in arguments:
+                    command["action_prompt"] = arguments["input"]
+                    assert "with input " + json.dumps(arguments["input"]) in saved["summary"]
+                else:
+                    assert " with input " not in saved["summary"]
+                if arguments.get("args") == {"sample": ""}:
+                    assert 'sample=""' in saved["summary"]
+                assert saved["command"] == command
+                assert saved["commandHash"] == store.canonical_hash(command)
+                stable = store.canonical_hash(
+                    {
+                        "requestId": turn["requestId"],
+                        "tool": "launch_playbook",
+                        "command": command,
+                        "targetVersion": saved["targetVersion"],
+                    }
+                )
+                assert saved["idempotencyKey"] == f"operator-app:{stable}"
+                await coordinator.decide(
+                    cid,
+                    saved["id"],
+                    allow=True,
+                    expected_command_hash=saved["commandHash"],
+                    expected_target_version=saved["targetVersion"],
+                )
+                return await store.get_proposal(saved["id"])
+
+            monkeypatch.setattr(application_mcp._common, "wait_for_proposal", confirm)
+            result = await application_mcp.launch_playbook({"playbook": "daily", **arguments})
+            if expected is None:
+                assert result["status"] == "refused" and result["reason"]
+                assert all(frame["type"] != "proposal" for frame in await store.list_frames(cid))
+            else:
+                assert result["status"] == "succeeded"
+            await store.finish_turn(turn["requestId"], outcome="completed")
+        finally:
+            await coordinator.shutdown()
+
+    asyncio.run(propose())
+    if expected is None:
+        spawn.assert_not_called()
+        run.assert_not_called()
+        return
+    spawn.assert_awaited_once()
+    spawn.await_args.kwargs["pins"].release()
+    assert main(spawn.await_args.args[0][1:]) == 0
+    run.assert_awaited_once()
+    assert run.await_args.kwargs["prompt"] == expected
+
+
 @pytest.mark.asyncio
 async def test_application_mcp_launch_blocks_on_real_durable_human_proposal(tmp_path, monkeypatch):
     from lionagi_studio.operator.application_mcp import launch_playbook
@@ -730,10 +901,14 @@ async def test_application_mcp_launch_blocks_on_real_durable_human_proposal(tmp_
             "launch",
             {
                 "action_kind": "play",
-                "action_playbook": "daily-triage",
+                "action_playbook": "global/daily-triage",
+                "_playbook_version": proposal["targetVersion"],
             },
         )
     ]
+    recorded = await store.get_proposal(proposal["id"])
+    assert recorded["command"] == proposal["command"]
+    assert recorded["commandHash"] == proposal["commandHash"]
     assert result == {
         "status": "succeeded",
         "proposalId": proposal["id"],

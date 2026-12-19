@@ -1295,7 +1295,7 @@ class TestPluginProviderMiss:
 
         assert type(result).__name__ == "Endpoint"
         assert result.config.provider == "totally-unknown"
-        assert result.config.endpoint == "chat"
+        assert result.config.endpoint == "chat/completions"
         assert result.config.auth_type == "bearer"
         assert result.config.content_type == "application/json"
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import math
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from lionagi.service.providers import EFFORT_LEVELS
 from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
@@ -49,6 +51,149 @@ GITHUB_PR_COMMENT_STYLES: tuple[str, ...] = ("none", "brief", "substantive", "fu
 _PRESERVE_DASHED = frozenset({"argument-hint"})
 
 
+# The dot cannot collide with a playbook's own flag. This option is consumed
+# at CLI entry, outside the parser used to publish help and MCP schemas.
+_PLAYBOOK_ARGS = "--playbook.args"
+_MAX_PLAYBOOK_ARG_BYTES = 64 * 1024
+
+
+def _playbook_arg_map(pairs):
+    result = {}
+    for key, value in pairs:
+        if not isinstance(key, str):
+            raise ValueError("Invalid playbook argument name")
+        name = key.replace("-", "_")
+        if name in result or not name.replace("_", "").isalnum():
+            raise ValueError("Duplicate or invalid playbook argument name")
+        if not isinstance(value, str | int | float | bool) or (
+            isinstance(value, float) and not math.isfinite(value)
+        ):
+            raise ValueError("Playbook arguments must be finite scalars")
+        if isinstance(value, str):
+            if "\0" in value:
+                raise ValueError("Invalid playbook argument")
+            value.encode()
+        result[name] = value
+    return result
+
+
+def _check_playbook_arg_size(raw: str) -> None:
+    if len(raw) > _MAX_PLAYBOOK_ARG_BYTES or len(raw.encode()) > _MAX_PLAYBOOK_ARG_BYTES:
+        raise ValueError("Playbook arguments exceed 64 KiB")
+
+
+def forward_playbook_args(values: dict) -> str:
+    payload = _playbook_arg_map(values.items())
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    _check_playbook_arg_size(raw)
+    return f"{_PLAYBOOK_ARGS}={raw}"
+
+
+def take_playbook_args(argv: list[str]) -> dict | None:
+    """Consume a single option from the private copy of the flow command line."""
+    values = None
+    for i, arg in enumerate(argv):
+        if arg == "--":
+            break
+        option, _, raw = arg.partition("=")
+        if option != _PLAYBOOK_ARGS:
+            continue
+        if values is not None:
+            raise ValueError("Repeated playbook argument map")
+        _check_playbook_arg_size(raw)
+        try:
+            values = json.loads(raw, object_pairs_hook=_playbook_arg_map)
+        except (ValueError, RecursionError):
+            raise ValueError("Invalid playbook argument map") from None
+        if not isinstance(values, dict):
+            raise ValueError("Expected a playbook argument map")
+        index = i
+    if values is not None:
+        del argv[index]
+    return values
+
+
+def parse_argument_hint(hint: str) -> dict:
+    """Parse CC-style argument-hint string into an args schema."""
+    import re
+
+    schema: dict = {}
+    pattern = re.compile(r"\[--([a-zA-Z][a-zA-Z0-9_-]*)(?:\s+([A-Z_][A-Z0-9_]*))?\]")
+    for match in pattern.finditer(hint or ""):
+        flag_name = match.group(1).replace("-", "_")
+        value_placeholder = match.group(2)
+        if value_placeholder is None:
+            schema[flag_name] = {"type": "bool", "default": False}
+        else:
+            schema[flag_name] = {"type": "str", "default": None}
+    return schema
+
+
+def coerce_arg_value(name: str, value, type_str: str):
+    if value is None:
+        return None, None
+    if type_str == "bool":
+        return bool(value), None
+    if type_str == "str":
+        return str(value), None
+    try:
+        if type_str == "int":
+            return int(value), None
+        if type_str == "float":
+            return float(value), None
+    except (TypeError, ValueError):
+        return (
+            None,
+            f"arg --{name.replace('_', '-')} expected {type_str}, got {value!r}",
+        )
+    return value, None
+
+
+def derive_args_schema_from_spec(spec: dict) -> dict:
+    if isinstance(spec.get("args"), dict):
+        schema: dict = {}
+        for name, field in spec["args"].items():
+            if not isinstance(field, dict):
+                continue
+            schema[name] = {
+                "type": field.get("type", "str"),
+                "default": field.get("default"),
+                "help": field.get("help", ""),
+            }
+        return schema
+    if spec.get("argument-hint"):
+        return parse_argument_hint(spec["argument-hint"])
+    return {}
+
+
+def playbook_values(schema: dict, supplied: dict, *, forwarded: bool) -> dict:
+    """Apply defaults and coerce supplied values using the declared types."""
+    values = {}
+    for name, field in schema.items():
+        if field.get("default") is not None:
+            values[name] = field["default"]
+        raw = supplied.get(name)
+        if raw is None:
+            continue
+        kind = field.get("type", "str")
+        if forwarded:
+            if kind == "bool":
+                if str(raw).lower() not in ("true", "false"):
+                    raise ValueError(f"Expected boolean playbook argument {name!r}")
+                raw = str(raw).lower() == "true"
+            elif isinstance(raw, bool):
+                raise ValueError(f"Unexpected boolean playbook argument {name!r}")
+            else:
+                raw = str(raw)
+        value, err = coerce_arg_value(name, raw, kind)
+        if forwarded and (err or isinstance(value, float) and not math.isfinite(value)):
+            raise ValueError(f"Invalid playbook argument {name!r}")
+        if err:
+            raise ValueError(err)
+        values[name] = value
+    return values
+
+
 def normalize_flow_spec_keys(data: dict[Any, Any]) -> dict[str, Any]:
     """Normalize dashed top-level keys exactly as the CLI loader does."""
     normalized: dict[str, Any] = {}
@@ -71,19 +216,34 @@ def flow_spec_yaml_key(key: str) -> str:
 
 def load_flow_spec(path: str | Path) -> dict[str, Any]:
     """Load and normalize one YAML or JSON flow spec."""
-    spec_path = Path(path).expanduser()
+    return read_flow_spec(Path(path).expanduser())
+
+
+class ApprovedPlaybook(NamedTuple):
+    qualified_name: str
+    path: Path
+    spec: dict
+
+
+def read_flow_spec(spec_path: Path, version: str | None = None) -> dict[str, Any]:
     if not spec_path.is_file():
         raise ValueError(f"spec file not found: {spec_path}")
     try:
-        text = spec_path.read_text()
+        if version is None:
+            text = spec_path.read_text()
+        else:
+            from hashlib import sha256
+
+            raw = spec_path.read_bytes()
+            if version != f"sha256:{sha256(raw).hexdigest()}":
+                raise ValueError("Playbook version changed")
+            text = raw.decode("utf-8")
         suffix = spec_path.suffix.lower()
         if suffix in (".yaml", ".yml"):
             import yaml
 
             data = yaml.safe_load(text) or {}
         elif suffix == ".json":
-            import json
-
             data = json.loads(text)
         else:
             import yaml
@@ -91,8 +251,6 @@ def load_flow_spec(path: str | Path) -> dict[str, Any]:
             try:
                 data = yaml.safe_load(text) or {}
             except Exception:
-                import json
-
                 data = json.loads(text)
     except Exception as exc:
         raise ValueError(f"failed to parse spec file {spec_path}: {exc}") from exc

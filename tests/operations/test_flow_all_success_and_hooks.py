@@ -184,12 +184,18 @@ async def test_each_operation_is_announced_before_it_runs_and_ended_before_its_d
     builder.add_operation("d", node_id="d", depends_on=[a])
     graph = builder.get_graph()
     statuses: dict[str, EventStatus] = {}
+    names = {str(node.id): node.operation for node in graph.internal_nodes.values()}
+
+    def progress(op_id, name, status, elapsed):
+        if status == "started":
+            log.append(f"announced:{names[op_id]}")
 
     # Each hook gives up the loop, so a dependent released before its hook finished would
     # get there first.
     async def starting(operation):
         log.append(f"start:{operation.operation}")
         await asyncio.sleep(0)
+        log.append(f"ready:{operation.operation}")
 
     async def ended(operation):
         await asyncio.sleep(0.01)
@@ -202,12 +208,20 @@ async def test_each_operation_is_announced_before_it_runs_and_ended_before_its_d
         reactive=reactive,
         needs_all_success=True,
         max_concurrent=max_concurrent,
+        on_progress=progress,
         on_operation_starting=starting,
         on_operation_ended=ended,
     )
 
     for name in ("a", "b", "d"):
-        assert log.index(f"start:{name}") < log.index(f"run:{name}") < log.index(f"end:{name}")
+        assert log.count(f"announced:{name}") == 1
+        assert (
+            log.index(f"start:{name}")
+            < log.index(f"ready:{name}")
+            < log.index(f"announced:{name}")
+            < log.index(f"run:{name}")
+            < log.index(f"end:{name}")
+        )
     assert log.index("end:a") < min(log.index("start:b"), log.index("start:d"))
     if max_concurrent == 1:
         # No other operation runs between one's start and its end; a skipped one takes no
@@ -216,7 +230,7 @@ async def test_each_operation_is_announced_before_it_runs_and_ended_before_its_d
             window = log[log.index(f"start:{name}") : log.index(f"end:{name}")]
             assert [event for event in window if event.startswith("run:")] == [f"run:{name}"]
     # c is skipped: never started, never run, ended once, after b ended.
-    assert "start:c" not in log and "run:c" not in log
+    assert "start:c" not in log and "announced:c" not in log and "run:c" not in log
     assert log.count("end:c") == 1
     assert log.index("end:b") < log.index("end:c")
     assert statuses == {
@@ -242,6 +256,7 @@ async def test_a_starting_hook_that_raises_stops_the_flow_before_the_operation_r
     log: list[str] = []
     session, graph = _chain(log)
     ended: list[str] = []
+    executor_ref = {}
 
     async def starting(operation):
         log.append(f"start:{operation.operation}")
@@ -256,6 +271,7 @@ async def test_a_starting_hook_that_raises_stops_the_flow_before_the_operation_r
             graph,
             reactive=reactive,
             needs_all_success=True,
+            executor_ref=executor_ref,
             on_operation_starting=starting,
             on_operation_ended=on_ended,
         )
@@ -264,6 +280,8 @@ async def test_a_starting_hook_that_raises_stops_the_flow_before_the_operation_r
     assert type(raised.value) is OSError
     assert log == ["start:a"], "the operation ran, or its dependent was released"
     assert ended == []
+    assert not executor_ref["executor"]._started_ops
+    assert not executor_ref["executor"]._op_start_times
 
 
 @pytest.mark.parametrize("fail_a", [False, True])

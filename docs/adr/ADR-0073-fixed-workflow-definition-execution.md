@@ -315,6 +315,14 @@ to the binder even if the flag is absent or false. The CLI also forces strict mo
 resolved spec contains a non-null `github_pr`, including on a direct local run. All other direct
 local runs retain today's default and honor the playbook's `strict_args` setting.
 
+The internal `--playbook.args` option always forces strict binding, accepts at most 64 KiB of
+UTF-8 JSON and rejects malformed, duplicate or conflicting arguments before model work, stays
+out of public help and the MCP schema, and adds no new exposure because values already travel
+in argv and a playbook argument is never a credential.
+The internal `--playbook.version` option requires the Operator's approved SHA-256 for the bytes
+used to project flags and run the playbook, rejects malformed versions before model work and
+stays out of public help, launch requests and MCP schemas.
+
 Before dispatch check the actual playbook and final arguments, even after schema projection or
 approval. Refuse undeclared or unbound names. Keep existing types (`str`, `int`, `float`, `bool`)
 and applicable built-ins. Preserve false, zero and empty values through each handoff. Render once

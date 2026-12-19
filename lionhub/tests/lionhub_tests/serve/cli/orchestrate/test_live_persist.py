@@ -3622,7 +3622,7 @@ async def test_flow_timeout_shields_completed_branch_status_until_commit(
     temp_db_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    from lionagi._errors import TimeoutError as LionTimeoutError
+    """Only caller cancellation interrupts an invoked worker, even on a timed run."""
     from lionagi.operations.builder import OperationGraphBuilder
     from lionagi.session.signal import NodeCompleted
     from lionhub.agent.casts.emission import TaskAssignment
@@ -3636,6 +3636,7 @@ async def test_flow_timeout_shields_completed_branch_status_until_commit(
     env.builder = OperationGraphBuilder()
 
     release_write = asyncio.Event()
+    entered = asyncio.Event()
     execution_cancelled = asyncio.Event()
     status_write_cancelled = asyncio.Event()
     write_committed = asyncio.Event()
@@ -3681,13 +3682,14 @@ async def test_flow_timeout_shields_completed_branch_status_until_commit(
         async def run_dag(self, graph, **kwargs):
             node_id = str(next(iter(graph.internal_nodes)))
             await env.session.emit(NodeCompleted(op_id=node_id, name="worker"))
+            entered.set()
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
                 execution_cancelled.set()
                 raise
 
-    async def release_after_timeout():
+    async def release_after_cancel():
         await execution_cancelled.wait()
         await asyncio.sleep(0.05)
         release_write.set()
@@ -3701,14 +3703,19 @@ async def test_flow_timeout_shields_completed_branch_status_until_commit(
     monkeypatch.setattr(flow_module, "build_worker_branch", build_worker)
     monkeypatch.setattr(PlanningEngine, "new_run", lambda self, *, session: BlockingEngineRun())
 
-    release_task = asyncio.create_task(release_after_timeout())
+    release_task = asyncio.create_task(release_after_cancel())
+    execution = asyncio.create_task(flow_module._run_flow("test/model", "run once", timeout=20))
     try:
-        with pytest.raises(LionTimeoutError):
-            await flow_module._run_flow("test/model", "run once", timeout=2)
+        await asyncio.wait_for(entered.wait(), timeout=8)
+        execution.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(execution, timeout=8)
     finally:
         release_write.set()
         release_task.cancel()
-        await asyncio.gather(release_task, return_exceptions=True)
+        if not execution.done():
+            execution.cancel()
+        await asyncio.gather(release_task, execution, return_exceptions=True)
 
     assert env.run.checkpoint_path.is_file()
     assert execution_cancelled.is_set()

@@ -1,0 +1,754 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""The lionagi 1.x to 2.0.0 data converter and the mapping it reads."""
+
+from __future__ import annotations
+
+import ast
+import errno
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from lionagi.migration import convert as conv
+
+ROOT = Path(__file__).resolve().parents[2]
+PACKAGE = ROOT / "lionagi" / "migration"
+OLD_FORM = "lionagi.work.form.WorkForm"
+NEW_FORM = "lionhub.orchestration.work.form.WorkForm"
+PILE = "lionagi.protocols.generic.pile.Pile"
+
+
+@pytest.fixture(scope="module")
+def mapping() -> conv.Mapping:
+    return conv.Mapping.load()
+
+
+def _mapping_document(modules=(), symbols=()) -> dict:
+    def rows(pairs):
+        return [
+            {"old": old, "new": new, "deprecated_in": "1.0.0", "removed_in": "2.0.0"}
+            for old, new in pairs
+        ]
+
+    return {
+        "format_version": 1,
+        "source_release": "1.5.0",
+        "target_release": "2.0.0",
+        "modules": rows(modules),
+        "symbols": rows(symbols),
+    }
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# The package itself
+
+
+def test_package_imports_only_the_standard_library():
+    allowed = set(sys.stdlib_module_names) | {"__future__"}
+    sources = sorted(PACKAGE.glob("*.py"))
+    assert {p.name for p in sources} >= {"__init__.py", "__main__.py", "convert.py"}
+    seen = 0
+    for source in sources:
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    # Relative: only this package's own modules.
+                    assert node.module == "convert", (source.name, node.module)
+                    seen += 1
+                    continue
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                seen += 1
+                assert name.split(".")[0] in allowed, (source.name, name)
+    # The walk saw the imports it checks.
+    assert seen > 10
+
+
+def test_published_digest_names_the_mapping_file(mapping):
+    assert _sha256(PACKAGE / conv.MAPPING_FILE) == conv.MAPPING_SHA256
+    assert mapping.digest == conv.MAPPING_SHA256
+    assert (mapping.source_release, mapping.target_release) == ("1.5.0", "2.0.0")
+
+
+def test_mapping_file_matches_its_generator():
+    result = subprocess.run(
+        [sys.executable, "scripts/generate_migration_mapping.py", "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_module_runs_as_a_file_on_its_own(tmp_path):
+    shutil.copy(PACKAGE / "convert.py", tmp_path)
+    shutil.copy(PACKAGE / conv.MAPPING_FILE, tmp_path)
+    # -I ignores PYTHONPATH and the user site, so lionagi is out of reach.
+    result = subprocess.run(
+        [sys.executable, "-I", "convert.py", "mapping"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["mapping_sha256"] == conv.MAPPING_SHA256
+
+
+# The mapping
+
+
+def test_an_altered_mapping_is_refused(tmp_path):
+    altered = tmp_path / conv.MAPPING_FILE
+    altered.write_bytes((PACKAGE / conv.MAPPING_FILE).read_bytes() + b" ")
+    with pytest.raises(conv.MappingError, match="has sha256"):
+        conv.Mapping.load(altered, sha256=conv.MAPPING_SHA256)
+    with pytest.raises(conv.MappingError, match="needs its sha256"):
+        conv.Mapping.load(altered)
+    assert conv.main(["mapping"]) == 0
+    assert conv.main(["convert", "--output-dir", str(tmp_path), "--mapping", str(altered)]) == 2
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        (_mapping_document(modules=[("a.b", "c.d"), ("c", "e")]), "rewrites its own target"),
+        (_mapping_document(modules=[("a", "b")], symbols=[("a", "c")]), "twice"),
+        (_mapping_document(modules=[("a", "b c")]), "row names"),
+        ({**_mapping_document(), "format_version": 2}, "format_version"),
+    ],
+)
+def test_an_inconsistent_mapping_is_refused(document, message):
+    with pytest.raises(conv.MappingError, match=message):
+        conv.Mapping(document, digest="0" * 64)
+
+
+def test_longest_module_row_wins_and_keeps_the_suffix(mapping):
+    assert mapping.rewrite("lionagi.studio") == "lionagi_studio"
+    assert mapping.rewrite("lionagi.studio.operator.redact") == (
+        "lionhub.serve.daemon.services.redact"
+    )
+    assert mapping.rewrite("lionagi.studio.operator.redact.Thing") == (
+        "lionhub.serve.daemon.services.redact.Thing"
+    )
+    assert mapping.rewrite(OLD_FORM) == NEW_FORM
+
+
+def test_a_symbol_row_wins_over_its_module_row(mapping):
+    assert mapping.rewrite("lionagi.hooks.builtins.persist_message") == (
+        "lionhub.orchestration.run_persistence.persist_message"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "lionagi.studiox.Thing",  # shares the characters of an old module, not the module
+        "lionagi.workx.form.WorkForm",
+        "lionhubx.agent.hooks",
+        NEW_FORM,  # already canonical
+        "lionagi.protocols.generic.element.Element",  # never moved
+        "mypkg.work.form.WorkForm",
+    ],
+)
+def test_names_outside_the_mapping_are_left_alone(mapping, name):
+    assert mapping.rewrite(name) is None
+
+
+# Element JSON
+
+
+def _form_pile_json() -> str:
+    """A real serialized Pile of a WorkForm, as lionagi 1.x writes it today.
+
+    WorkForm lives in lionhub, so a test that needs this data is skipped where lionhub cannot
+    be imported; the converter itself imports only the standard library.
+    """
+    from lionagi.protocols.generic.pile import Pile
+
+    form_module = pytest.importorskip("lionhub.orchestration.work.form")
+    FieldSpec, WorkForm = form_module.FieldSpec, form_module.WorkForm
+
+    form = WorkForm(
+        title="names lionagi.work.form.WorkForm in text", fields={"a": FieldSpec(name="a")}
+    )
+    data = json.loads(Pile(collections=[form], item_type={WorkForm}).to_json())
+    # Pile leaves item_type out by default; a writer that keeps it writes this list.
+    assert "item_type" not in data
+    data["item_type"] = [NEW_FORM]
+    return json.dumps(data)
+
+
+def _aged(text: str) -> str:
+    """The same data as written before the class moved."""
+    return text.replace(f'"{NEW_FORM}"', f'"{OLD_FORM}"')
+
+
+def test_nested_class_fields_are_rewritten_and_text_is_not(tmp_path, mapping):
+    original = _aged(_form_pile_json())
+    assert original.count(f'"{OLD_FORM}"') == 2  # the item's lion_class and item_type
+    source = tmp_path / "pile.json"
+    source.write_text(original, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+    assert sorted(r.pointer for r in report.rewrites) == [
+        "/collections/0/metadata/lion_class",
+        "/item_type/0",
+    ]
+    converted = (tmp_path / "out" / "pile.json").read_text(encoding="utf-8")
+    assert f'"{OLD_FORM}"' not in converted
+    assert converted.count(f'"{NEW_FORM}"') == 2
+    # Message text that names the old path is data, not a declared class field.
+    assert "names lionagi.work.form.WorkForm in text" in converted
+    assert json.loads(converted)["metadata"]["lion_class"] == PILE
+    assert source.read_text(encoding="utf-8") == original
+
+
+def test_mixed_old_and_new_names_convert_to_new_only(tmp_path, mapping):
+    document = [
+        {"id": "1", "metadata": {"lion_class": OLD_FORM}},
+        {"id": "2", "metadata": {"lion_class": NEW_FORM}},
+        {"id": "3", "metadata": {"lion_class": "lionagi.protocols.messages.system.System"}},
+        {"id": "4", "metadata": {"other": OLD_FORM}, "lion_class": OLD_FORM},
+    ]
+    converted, rewrites, problems = conv.convert_document(document, mapping)
+    assert problems == []
+    assert [r.pointer for r in rewrites] == ["/0/metadata/lion_class"]
+    assert [d["metadata"].get("lion_class") for d in converted] == [
+        NEW_FORM,
+        NEW_FORM,
+        "lionagi.protocols.messages.system.System",
+        None,
+    ]
+    # A lion_class outside a metadata object, or another metadata key, is not a declared field.
+    assert converted[3] == document[3]
+
+
+@pytest.mark.parametrize("bad", [123, None, "not a name", "lionagi..work", ""])
+def test_a_malformed_class_name_refuses_the_file(tmp_path, mapping, bad):
+    source = tmp_path / "bad.json"
+    source.write_text(json.dumps({"metadata": {"lion_class": bad}}), encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "refused"
+    assert report.problems == [f"/metadata/lion_class: {bad!r} is not a dotted class name"]
+    assert not (tmp_path / "out").exists()
+
+
+def test_non_json_constants_refuse_the_file(tmp_path, mapping):
+    source = tmp_path / "nan.json"
+    source.write_text(f'{{"metadata": {{"lion_class": "{OLD_FORM}"}}, "x": NaN}}', encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "refused"
+    assert "NaN is not JSON" in report.problems[0]
+
+
+@pytest.mark.parametrize("name", ["repeated.json", "repeated.jsonl"])
+def test_a_repeated_key_refuses_the_file(tmp_path, mapping, name):
+    # A parse keeps only the last of two equal keys, so the copy would lose the first value.
+    source = tmp_path / name
+    source.write_text(
+        f'{{"metadata": {{"lion_class": "{OLD_FORM}", "lion_class": "{NEW_FORM}"}}}}\n',
+        encoding="utf-8",
+    )
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "refused"
+    assert "the key 'lion_class' is repeated in one object" in report.problems[0]
+    assert not (tmp_path / "out").exists()
+
+
+def test_jsonl_converts_line_by_line_and_keeps_blank_lines(tmp_path, mapping):
+    source = tmp_path / "rows.jsonl"
+    lines = [
+        json.dumps({"metadata": {"lion_class": OLD_FORM}}),
+        "",
+        json.dumps({"metadata": {"lion_class": NEW_FORM}}),
+    ]
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert [(r.pointer, r.new) for r in report.rewrites] == [
+        ("line 1/metadata/lion_class", NEW_FORM)
+    ]
+    out = (tmp_path / "out" / "rows.jsonl").read_text(encoding="utf-8").split("\n")
+    assert out[1] == "" and out[-1] == ""
+    assert [json.loads(line)["metadata"]["lion_class"] for line in out if line] == [NEW_FORM] * 2
+
+
+# Settings files
+
+SETTINGS = """\
+# lionagi.agent.hooks:guard_destructive stays as written in a comment
+hooks:
+  pre:
+    bash: lionagi.agent.hooks:guard_destructive  # so does lionagi.agent:x here
+    edit:
+      - python: "lionagi.hooks.builtins:persist_message"
+      - lionhub.agent.hooks:guard_paths
+      - 'lionagi.studio.operator.redact:redact'
+      - mypkg.hooks:check
+notify:
+  on_terminal:
+    adapter: {kind: python, ref: "lionagi.work.form:fill_form"}
+other:
+  lookalike: lionagi.agentx:fn
+  url: http://x.lionagi.agent:y
+  text: it's lionagi.agent:z # 'quoted' lionagi.agent:w
+  path: /srv/lionagi.agent:y
+  dashed: my-lionagi.agent:fn
+"""
+
+
+def test_settings_references_are_rewritten_as_text(tmp_path, mapping):
+    converted, rewrites = conv.convert_settings_text(SETTINGS, mapping)
+    assert [(r.pointer, r.old, r.new) for r in rewrites] == [
+        (
+            "line 4 column 11",
+            "lionagi.agent.hooks:guard_destructive",
+            "lionhub.agent.hooks:guard_destructive",
+        ),
+        (
+            "line 6 column 18",
+            "lionagi.hooks.builtins:persist_message",
+            "lionhub.orchestration.run_persistence:persist_message",
+        ),
+        (
+            "line 8 column 10",
+            "lionagi.studio.operator.redact:redact",
+            "lionhub.serve.daemon.services.redact:redact",
+        ),
+        (
+            "line 12 column 35",
+            "lionagi.work.form:fill_form",
+            "lionhub.orchestration.work.form:fill_form",
+        ),
+        ("line 16 column 14", "lionagi.agent:z", "lionhub.agent:z"),
+    ]
+    # Comments, quoting and layout are kept; only the references changed.
+    old_lines, new_lines = SETTINGS.splitlines(), converted.splitlines()
+    assert len(old_lines) == len(new_lines)
+    changed = {i + 1 for i, (a, b) in enumerate(zip(old_lines, new_lines)) if a != b}
+    assert changed == {4, 6, 8, 12, 16}
+    assert new_lines[0] == old_lines[0]
+    assert new_lines[3].endswith("# so does lionagi.agent:x here")
+    assert new_lines[15].endswith("# 'quoted' lionagi.agent:w")
+    # It parses to the same structure with the new references in place.
+    parsed = yaml.safe_load(converted)
+    assert parsed["hooks"]["pre"]["bash"] == "lionhub.agent.hooks:guard_destructive"
+    assert parsed["hooks"]["pre"]["edit"][2] == "lionhub.serve.daemon.services.redact:redact"
+    assert parsed["hooks"]["pre"]["edit"][3] == "mypkg.hooks:check"
+    assert parsed["notify"] == {
+        "on_terminal": {
+            "adapter": {"kind": "python", "ref": "lionhub.orchestration.work.form:fill_form"}
+        }
+    }
+    assert parsed["other"]["lookalike"] == "lionagi.agentx:fn"
+    assert parsed["other"]["url"] == "http://x.lionagi.agent:y"
+    # Part of a path or a longer word is not a reference of its own.
+    assert parsed["other"]["path"] == "/srv/lionagi.agent:y"
+    assert parsed["other"]["dashed"] == "my-lionagi.agent:fn"
+    old_parsed = yaml.safe_load(SETTINGS)
+    assert old_parsed.keys() == parsed.keys()
+
+
+# Files, records and idempotence
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("pile.json", None),
+        ("rows.jsonl", json.dumps({"metadata": {"lion_class": OLD_FORM}}) + "\n\n"),
+        ("settings.yaml", SETTINGS),
+    ],
+)
+def test_each_format_converts_once_then_to_itself(tmp_path, mapping, name, text):
+    source = tmp_path / name
+    source.write_text(_aged(_form_pile_json()) if text is None else text, encoding="utf-8")
+    first = conv.convert_file(source, tmp_path / "first", mapping)
+    assert first.status == "converted", first.problems
+    second = conv.convert_file(tmp_path / "first" / name, tmp_path / "second", mapping)
+    assert second.status == "unchanged", second.problems
+    assert second.rewrites == []
+    assert (tmp_path / "second" / name).read_bytes() == (tmp_path / "first" / name).read_bytes()
+
+
+def test_each_copy_carries_its_record(tmp_path, mapping):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    copy = tmp_path / "out" / "settings.yaml"
+    record_path = tmp_path / "out" / ("settings.yaml" + conv.RECORD_SUFFIX)
+    assert report.record == os.fspath(record_path)
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert record["converter_version"] == conv.CONVERTER_VERSION
+    assert record["mapping"] == conv.MAPPING_FILE
+    assert record["mapping_sha256"] == conv.MAPPING_SHA256
+    assert record["format"] == "settings-yaml"
+    assert record["source_sha256"] == _sha256(source)
+    assert record["output_sha256"] == _sha256(copy)
+    assert record["rewrites"] == [vars(r) for r in report.rewrites]
+
+
+def test_an_existing_copy_or_record_is_never_replaced(tmp_path, mapping):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    for existing in ("settings.yaml", "settings.yaml" + conv.RECORD_SUFFIX):
+        (out / existing).write_text("kept", encoding="utf-8")
+        report = conv.convert_file(source, out, mapping)
+        assert report.status == "refused"
+        assert report.problems == [f"{os.fspath(out / existing)} already exists"]
+        assert (out / existing).read_text(encoding="utf-8") == "kept"
+        (out / existing).unlink()
+    assert sorted(os.listdir(out)) == []
+
+
+def test_the_original_is_never_the_output(tmp_path, mapping):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path, mapping)
+    assert report.problems == ["the output would replace the original"]
+    assert source.read_text(encoding="utf-8") == SETTINGS
+
+
+def test_an_interrupted_write_leaves_neither_copy_nor_record(tmp_path, mapping, monkeypatch):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    out = tmp_path / "out"
+    real_link = os.link
+
+    def link(src, dst):
+        if Path(dst).name == "settings.yaml":
+            raise OSError(errno.ENOSPC, "disk full")
+        real_link(src, dst)
+
+    monkeypatch.setattr(conv.os, "link", link)
+    with pytest.raises(OSError, match="disk full"):
+        conv.convert_file(source, out, mapping)
+    assert sorted(os.listdir(out)) == []
+    assert source.read_text(encoding="utf-8") == SETTINGS
+    # Starting again from the original succeeds.
+    monkeypatch.setattr(conv.os, "link", real_link)
+    assert conv.convert_file(source, out, mapping).status == "converted"
+
+
+def _appears_after_the_check(monkeypatch, name: str) -> None:
+    """Make another writer create ``name`` after convert_file has checked that it is absent."""
+    real_mkstemp = conv.tempfile.mkstemp
+
+    def mkstemp(*args, **kwargs):
+        if kwargs.get("prefix") == f".{name}.":
+            (Path(kwargs["dir"]) / name).write_text("written by another process", encoding="utf-8")
+        return real_mkstemp(*args, **kwargs)
+
+    monkeypatch.setattr(conv.tempfile, "mkstemp", mkstemp)
+
+
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+@pytest.mark.parametrize("name", ["settings.yaml", "settings.yaml" + conv.RECORD_SUFFIX])
+def test_a_file_created_after_the_check_is_never_replaced(
+    tmp_path, mapping, monkeypatch, name, hard_links
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    out = tmp_path / "out"
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+    _appears_after_the_check(monkeypatch, name)
+    report = conv.convert_file(source, out, mapping)
+    assert report.status == "refused"
+    assert report.problems == [f"{os.fspath(out / name)} already exists"]
+    # The other writer's file is kept, and nothing of this conversion is left beside it.
+    assert sorted(os.listdir(out)) == [name]
+    assert (out / name).read_text(encoding="utf-8") == "written by another process"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+def test_the_copy_and_its_record_keep_the_original_permissions(
+    tmp_path, mapping, monkeypatch, hard_links
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    # A temporary file is 0600, and a file created with the default mode never has an execute
+    # bit whatever the umask, so neither write path reaches this mode without copying it.
+    source.chmod(0o750)
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted"
+    for written in (report.output, report.record):
+        assert stat.S_IMODE(os.stat(written).st_mode) == 0o750, written
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+def test_a_private_original_is_never_readable_more_broadly_while_it_is_copied(
+    tmp_path, mapping, monkeypatch, hard_links
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    source.chmod(0o600)
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+    # The mode of every file the converter opens for writing, read before any text goes in.
+    created = []
+    real_fdopen = os.fdopen
+
+    def fdopen(fd, *args, **kwargs):
+        created.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(conv.os, "fdopen", fdopen)
+    previous = os.umask(0o022)
+    try:
+        report = conv.convert_file(source, tmp_path / "out", mapping)
+    finally:
+        os.umask(previous)
+    assert report.status == "converted"
+    # A temporary file for the record and one for the copy, then, without hard links, each
+    # created again under its own name.
+    assert len(created) == (2 if hard_links else 4), created
+    assert all(mode & ~0o600 == 0 for mode in created), created
+    for written in (report.output, report.record):
+        assert stat.S_IMODE(os.stat(written).st_mode) == 0o600, written
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.parametrize("original", [0o400, 0o444], ids=["0400", "0444"])
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+def test_a_read_only_original_is_never_writable_more_broadly_while_it_is_copied(
+    tmp_path, mapping, monkeypatch, hard_links, original
+):
+    # 0000 and 0200 are left out: the converter cannot read such an original, so it refuses
+    # it before anything is written.
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    source.chmod(original)
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+    # The mode of each file at the moment text is written into it.
+    while_written = []
+    real_fdopen = os.fdopen
+
+    class Recording:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __enter__(self):
+            self._handle.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._handle.__exit__(*exc)
+
+        def __getattr__(self, name):
+            return getattr(self._handle, name)
+
+        def write(self, text):
+            while_written.append(stat.S_IMODE(os.fstat(self._handle.fileno()).st_mode))
+            return self._handle.write(text)
+
+    def fdopen(fd, *args, **kwargs):
+        return Recording(real_fdopen(fd, *args, **kwargs))
+
+    monkeypatch.setattr(conv.os, "fdopen", fdopen)
+    try:
+        report = conv.convert_file(source, tmp_path / "out", mapping)
+    finally:
+        source.chmod(0o600)
+    assert report.status == "converted", report.problems
+    # The record and the copy, each written once more under its own name without hard links.
+    assert while_written == [original] * (2 if hard_links else 4), while_written
+    for written in (report.output, report.record):
+        assert stat.S_IMODE(os.stat(written).st_mode) == original, written
+
+
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="the path form is the only one there")
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+def test_the_bits_are_set_on_the_open_file_never_through_its_name(
+    tmp_path, mapping, monkeypatch, hard_links
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+
+    def chmod(*args, **kwargs):
+        raise AssertionError("a name can be replaced by a link before chmod follows it")
+
+    monkeypatch.setattr(conv.os, "chmod", chmod)
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_setuid_setgid_and_sticky_bits_are_not_copied(tmp_path, mapping, monkeypatch):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    source.chmod(0o750)
+    # Many file systems refuse these bits to an unprivileged owner, so the original reports
+    # them instead of carrying them.
+    special = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
+    original = source.stat()
+    real_fstat = os.fstat
+
+    def fstat(fd):
+        result = real_fstat(fd)
+        if os.path.samestat(result, original):
+            return os.stat_result((result.st_mode | special, *tuple(result)[1:]))
+        return result
+
+    monkeypatch.setattr(conv.os, "fstat", fstat)
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted"
+    for written in (report.output, report.record):
+        assert stat.S_IMODE(os.stat(written).st_mode) == 0o750, written
+
+
+def test_a_file_system_without_hard_links_still_gets_the_copy_and_record(
+    tmp_path, mapping, monkeypatch
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    linked = conv.convert_file(source, tmp_path / "linked", mapping)
+
+    def link(src, dst):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(conv.os, "link", link)
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == linked.status == "converted"
+    assert sorted(os.listdir(tmp_path / "out")) == sorted(os.listdir(tmp_path / "linked"))
+    assert (tmp_path / "out" / "settings.yaml").read_bytes() == (
+        tmp_path / "linked" / "settings.yaml"
+    ).read_bytes()
+
+
+def test_the_help_names_the_state_store_report(capsys):
+    with pytest.raises(SystemExit) as exited:
+        conv.main(["--help"])
+    assert exited.value.code == 0
+    assert "li state report-old-names" in " ".join(capsys.readouterr().out.split())
+
+
+def test_unsupported_formats_and_empty_selections(tmp_path, mapping, capsys):
+    source = tmp_path / "notes.txt"
+    source.write_text(OLD_FORM, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "refused" and report.format is None
+    assert list(conv.convert_files([], tmp_path / "out", mapping)) == []
+    assert conv.main(["convert", "--output-dir", str(tmp_path / "out")]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["files"] == []
+    assert printed["converter_version"] == conv.CONVERTER_VERSION
+    assert printed["mapping_sha256"] == conv.MAPPING_SHA256
+    assert not (tmp_path / "out").exists()
+    assert conv.main(["convert", "--output-dir", str(tmp_path / "out"), str(source)]) == 1
+
+
+# Loading converted data with no old-name resolver
+
+# lionagi 2.0.0 drops the moved-module finder and the lion_class rewrite that read old names
+# today. This process takes both away, and any old prefix from the class allow-list, before it
+# loads a file.
+_FRESH_LOAD = r"""
+import json, sys
+from lionagi import _moved
+from lionagi.ln import _utils
+import lionagi.protocols.generic.element as element
+
+sys.meta_path[:] = [f for f in sys.meta_path if not getattr(f, "lionagi_moved", False)]
+element._resolve_moved = lambda name: None
+_moved.resolve = lambda name: None
+_utils._ALLOWED_MODULE_PREFIXES.difference_update({row.old + "." for row in _moved.MOVED})
+assert not any(getattr(f, "lionagi_moved", False) for f in sys.meta_path)
+
+from lionagi.protocols.generic.element import Element
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+try:
+    loaded = Element.from_dict(data)
+except Exception as exc:
+    print(json.dumps({"loaded": False, "error": str(exc)[:300]}))
+else:
+    again = json.loads(loaded.to_json())
+    items = list(loaded.collections.values()) if hasattr(loaded, "collections") else []
+    print(json.dumps({
+        "loaded": True,
+        "lion_class": again["metadata"]["lion_class"],
+        "item_type": sorted(t.__module__ + "." + t.__qualname__ for t in loaded.item_type or ()),
+        "items": [type(i).__module__ + "." + type(i).__qualname__ for i in items],
+    }))
+"""
+
+
+def _load_fresh(path: Path, cwd: Path) -> dict:
+    result = subprocess.run(
+        [sys.executable, "-c", _FRESH_LOAD, os.fspath(path)],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def test_converted_data_loads_without_the_old_name_resolver(tmp_path, mapping):
+    source = tmp_path / "pile.json"
+    source.write_text(_aged(_form_pile_json()), encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+
+    # Control: the unconverted original does not load once old names stop resolving.
+    original = _load_fresh(source, tmp_path)
+    assert original["loaded"] is False, original
+    assert OLD_FORM in original["error"]
+
+    converted = _load_fresh(tmp_path / "out" / "pile.json", tmp_path)
+    assert converted == {
+        "loaded": True,
+        "lion_class": PILE,
+        "item_type": [NEW_FORM],
+        "items": [NEW_FORM],
+    }

@@ -90,6 +90,59 @@ async def test_invalid_field_reports_node_before_admission(
     setup.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        ("string", "private\ud800"),
+        ("object", {"private\udc00": "text"}),
+        ("array", [{"name": "private\udfff"}]),
+        ("number", float("nan")),
+        ("number", float("inf")),
+        ("number", float("-inf")),
+    ],
+    ids=["high", "key", "nested-low", "nan", "positive", "negative"],
+)
+def test_workflow_default_and_input_reject_the_same_scalars(kind, value):
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+
+    definition = spec()
+    definition["inputs"]["topic"] = {"type": kind, "default": value}
+    with pytest.raises(ValueError, match="topic") as default:
+        workflow_defs._validate_spec(definition)
+    assert "private" not in str(default.value)
+    definition["inputs"]["topic"] = {"type": kind, "required": True}
+    with pytest.raises(WorkflowCompileError, match="topic") as supplied:
+        _bind_inputs(definition, {"topic": value})
+    assert supplied.value.node_id == "review"
+    assert "private" not in supplied.value.message
+
+
+def test_workflow_integer_binding_preserves_digits_and_type():
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+
+    definition = spec()
+    definition["inputs"]["topic"] = {"type": "integer", "required": True}
+    for number in (9007199254740991, 9007199254740992, 9007199254740993):
+        for value in (number, -number):
+            bound = _bind_inputs(definition, {"topic": value})
+            assert bound["nodes"][0]["config"]["prompt"] == f"Review {value}"
+    for invalid in ("9007199254740993", 9007199254740993.0):
+        with pytest.raises(WorkflowCompileError, match="integer"):
+            _bind_inputs(definition, {"topic": invalid})
+
+
+def test_workflow_finite_defaults_match_supplied_inputs():
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+
+    definition = spec()
+    values = [0, -0.0, 0.125, "\U0001f310"]
+    definition["inputs"]["topic"] = {"type": "array", "default": values}
+    workflow_defs._validate_spec(definition)
+    bound = _bind_inputs(definition, {})
+    assert bound == _bind_inputs(definition, {"topic": values})
+    assert bound["nodes"][0]["config"]["prompt"] == 'Review [0,0,0.125,"\U0001f310"]'
+
+
 def test_binding_is_literal_canonical_and_preserves_falsy_inputs():
     from lionagi_studio.services._workflow_bindings import _bind_inputs
 
@@ -167,6 +220,46 @@ def test_closed_declarations_and_safe_defaults():
     with pytest.raises(ValueError, match="unrecognized") as failure:
         workflow_defs._validate_spec(definition)
     assert "do-not-disclose" not in str(failure.value)
+
+
+def test_workflow_input_counts_the_root_and_multibyte_object_keys():
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+    from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+
+    definition = spec()
+    definition["nodes"][0]["config"]["prompt"] = "{topic}"
+    definition["inputs"]["topic"] = {"type": "object", "required": True}
+
+    def bind(value):
+        return _bind_inputs(definition, {"topic": value})["nodes"][0]["config"]["prompt"]
+
+    wide = {f"é{i}": 0 for i in range(4095)}
+    assert bind(wide).count(":0") == 4095
+    with pytest.raises(WorkflowCompileError, match="4096 JSON values"):
+        bind({**wide, "extra": 0})
+    key = "é" * (MAX_SPEC_PROMPT_CHARS - len('{"":0}'))
+    assert len(bind({key: 0})) == MAX_SPEC_PROMPT_CHARS
+    with pytest.raises(WorkflowCompileError, match="characters"):
+        bind({key + "é": 0})
+
+
+async def test_workflow_prompt_combines_individually_valid_inputs(monkeypatch, save_definition):
+    from lionagi_studio.services._workflow_bindings import _bind_inputs
+    from lionhub.orchestration.spec_limits import MAX_SPEC_PROMPT_CHARS
+
+    definition = spec()
+    definition["nodes"][0]["config"]["prompt"] = "{first}{last}"
+    definition["inputs"] = {k: {"type": "string", "required": True} for k in ("first", "last")}
+    half = "x" * (MAX_SPEC_PROMPT_CHARS // 2)
+    bound = _bind_inputs(definition, {"first": half, "last": half})
+    assert bound["nodes"][0]["config"]["prompt"] == half + half
+    await save_definition(definition)
+    session = Mock()
+    monkeypatch.setattr("lionagi.session.session.Session", session)
+    with pytest.raises(WorkflowCompileError, match="assembled prompt") as failure:
+        await workflow_run.run_workflow_def("example", {"first": half, "last": half + "y"})
+    assert half not in str(failure.value)
+    session.assert_not_called()
 
 
 def test_missing_placeholders_unknown_inputs_and_expanded_limit():

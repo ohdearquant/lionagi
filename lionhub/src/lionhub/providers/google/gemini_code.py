@@ -468,8 +468,8 @@ class GeminiCodeRequest(BaseModel):
         description=(
             "Model spec; mapped onto an `agy --model` name by resolve_agy_model. "
             "An agy display name is used as written. A short name listed in "
-            "lionhub/providers/google/models.yaml (gemini-4-argon, gemini-4-neon, "
-            "gemini-3.8-flash, flash, pro, ...) becomes its display name, and takes a "
+            "lionhub/providers/google/models.yaml (gemini-4-neon, neon, gemini-helium, "
+            "claude-opus-5-5, ...) becomes its display name, and takes a "
             "-low/-medium/-high/-xhigh suffix for each tier its family has. Any other "
             "name is sent to agy as written."
         ),
@@ -698,9 +698,11 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
     """Check the selected run's model using its own CLI, account and child policy.
 
     An ``unknown`` answer says why: the CLI is not installed, the listing did not finish in
-    ``_MODEL_LIST_TIMEOUT`` seconds, it printed more than ``_MODEL_LIST_MAX_BYTES``, it wrote to
-    its standard error or that could not be read whole, the CLI failed, or what it printed is
-    not a complete, recognized model list. A configuration refusal is raised.
+    ``_MODEL_LIST_TIMEOUT`` seconds, it printed more than ``_MODEL_LIST_MAX_BYTES``, its
+    standard error could not be read whole, the CLI failed, or what it printed is not a
+    complete, recognized model list. A complete listing is read whatever the CLI wrote to its
+    standard error (agy reports its progress there); that text is never given as a reason, since
+    it can name the signed-in account. A configuration refusal is raised.
     """
     from lionhub.agent.child_sandbox import resolve_child_sandbox, with_profile_deny_read
     from lionhub.agent.subscription_accounts import resolve_leg_account
@@ -712,6 +714,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
     if not AGY_CLI:
         return unknown("the Antigravity CLI 'agy' was not found")
     output = bytearray()
+    wrote_stderr = False
 
     def receive(chunk: bytes) -> None:
         if len(output) + len(chunk) > _MODEL_LIST_MAX_BYTES:
@@ -721,8 +724,8 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
         output.extend(chunk)
 
     def clean_exit(stderr: str, incomplete: str | None) -> None:
-        if stderr:
-            raise _ListingRefusedError("the CLI wrote to its standard error while listing models")
+        nonlocal wrote_stderr
+        wrote_stderr = bool(stderr)
         if incomplete:
             raise _ListingRefusedError(
                 f"the CLI's standard error could not be read whole ({incomplete})"
@@ -788,6 +791,11 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
     if answer == "unavailable":
         return ModelAvailability(
             model, "unavailable", "the account's model list, read now, does not name it"
+        )
+    if wrote_stderr:
+        return unknown(
+            "the CLI wrote to its standard error, and what it printed is not a complete, "
+            "recognized model list"
         )
     return unknown("what the CLI printed is not a complete, recognized model list")
 

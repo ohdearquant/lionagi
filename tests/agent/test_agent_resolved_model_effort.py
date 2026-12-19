@@ -268,7 +268,7 @@ def test_supplied_cli_effort_uses_the_provider_request_fields():
     for provider, field in PROVIDER_EFFORT_KWARG.items():
         assert fields(provider, "gpt-5.5") == {field: "high"}
     for provider in PROVIDERS_EFFORT_VIA_MODEL_NAME:
-        assert fields(provider, "Gemini 4 Argon (Low)") == {"model": "Gemini 4 Argon (High)"}
+        assert fields(provider, "Gemini Carbon (Low)") == {"model": "Gemini Carbon (High)"}
 
 
 @pytest.mark.asyncio

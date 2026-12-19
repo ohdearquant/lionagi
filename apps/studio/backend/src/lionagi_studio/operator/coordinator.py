@@ -1242,7 +1242,17 @@ class OperatorCoordinator:
             return self._proposal_result(proposal)
 
         try:
-            result = await self.command_executor(proposal["commandType"], proposal["command"])
+            command = proposal["command"]
+            if (version := proposal.get("targetVersion")) is not None:
+                name = (
+                    command["action_playbook"].removesuffix(".playbook.yaml").removesuffix(".yaml")
+                )
+                command = {
+                    **command,
+                    "action_playbook": f"global/{name}",
+                    "_playbook_version": version,
+                }
+            result = await self.command_executor(proposal["commandType"], command)
         except Exception as exc:  # noqa: BLE001
             if proposal["commandType"] == "cancel":
                 from lionhub.orchestration.kill import CancelPersistenceError

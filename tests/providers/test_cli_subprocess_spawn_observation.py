@@ -1814,6 +1814,24 @@ class TestReapedAndUnreapedTeardownBoundaries:
         signal_group.assert_called_once_with(4242, (), signal.SIGKILL)
         proc.kill.assert_called_once()
 
+    @pytest.mark.parametrize("case", ["missing-start", "empty", "different-marker", "matching"])
+    def test_reaped_cli_needs_an_initial_identity_and_a_matching_member(self, monkeypatch, case):
+        from lionagi.ln import _proc
+        from lionhub.providers import _cli_subprocess as cs
+
+        pid = os.getpgrp() + 100
+        child = SimpleNamespace(pid=pid, returncode=0)
+        start = None if case == "missing-start" else 1.0
+        marker = "different" if case == "different-marker" else "original"
+        members = [] if case == "empty" else [(pid + 1, 2.0, marker, True)]
+        scan = MagicMock(return_value=(members, True))
+        monkeypatch.setattr(_proc, "live_group_members", scan)
+
+        observed = SpawnedProcess(pid, pid, start, _group_marker="original")
+        witnesses = cs._witnesses_for_spawn(child, observed)
+        assert scan.call_count == (0 if start is None else 1)
+        assert witnesses == (((pid + 1, 2.0),) if case == "matching" else ())
+
     def test_a_handle_without_returncode_cannot_claim_to_be_unreaped(self, monkeypatch):
         """Missing lifecycle state is unknown, never positive identity evidence."""
         import lionhub.providers._cli_subprocess as cs

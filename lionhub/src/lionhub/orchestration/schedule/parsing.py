@@ -511,7 +511,7 @@ def build_create_body(args: argparse.Namespace) -> tuple[dict[str, Any] | None, 
         if args.max_tokens <= 0:
             return None, f"--max-tokens must be a positive integer, got {args.max_tokens}."
         body["budget_tokens"] = args.max_tokens
-    if args.prompt:
+    if args.prompt or (action_kind == "play" and args.prompt == ""):
         body["action_prompt"] = args.prompt
     if args.model:
         body["action_model"] = args.model
@@ -598,6 +598,43 @@ def suggest_schedule_flag(token: str) -> str | None:
     return matches[0] if matches else None
 
 
+_LIST_LIMIT_MIN = 1
+_LIST_LIMIT_MAX = 200
+_LIST_LIMIT_DEFAULT = 100
+
+
+def _schedule_list_path(args: argparse.Namespace) -> str:
+    if not _LIST_LIMIT_MIN <= args.limit <= _LIST_LIMIT_MAX:
+        raise ValueError(f"--limit must be between {_LIST_LIMIT_MIN} and {_LIST_LIMIT_MAX}")
+    if not 0 <= args.offset < 2**63:
+        raise ValueError("--offset must be between 0 and 9223372036854775807")
+    if args.limit == _LIST_LIMIT_DEFAULT and args.offset == 0:
+        return "/"
+    return f"/?limit={args.limit}&offset={args.offset}"
+
+
+def _schedule_list_result(args: argparse.Namespace, result: dict | None) -> dict[str, Any]:
+    if not isinstance(result, dict) or not isinstance(result.get("schedules"), list):
+        raise ValueError("The daemon did not return a list of schedules.")
+    rows = result["schedules"]
+    total, truncated = result.get("total"), result.get("truncated")
+    if total is None and truncated is None:
+        # Older daemons ignore unknown query parameters and return page one.
+        if args.offset or args.limit != _LIST_LIMIT_DEFAULT:
+            raise ValueError("Update the running daemon to request a schedule page.")
+    elif (
+        type(total) is not int
+        or total < 0
+        or type(truncated) is not bool
+        or truncated != (len(rows) < total)
+        or len(rows) != min(args.limit, max(total - args.offset, 0))
+        or result.get("offset", args.offset) != args.offset
+        or result.get("limit", args.limit) != args.limit
+    ):
+        raise ValueError("The daemon returned inconsistent schedule paging information.")
+    return {"schedules": rows, "count": len(rows), "total": total, "truncated": truncated}
+
+
 def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     """Register `li schedule` sub-command. Returns the `schedule` parser."""
     sched = subparsers.add_parser(
@@ -613,11 +650,28 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
     sched_sub.required = True
 
     # list
-    sched_sub.add_parser(
+    list_p = sched_sub.add_parser(
         "list",
-        help="List all schedules.",
-        epilog="Example: li schedule list",
+        help="List a page of schedules.",
+        epilog="Example: li schedule list --limit 25 --offset 25",
         formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    list_p.add_argument(
+        "--limit",
+        type=int,
+        default=_LIST_LIMIT_DEFAULT,
+        metavar="N",
+        help=(
+            f"Maximum schedules to return, {_LIST_LIMIT_MIN}-{_LIST_LIMIT_MAX} "
+            f"(default {_LIST_LIMIT_DEFAULT})."
+        ),
+    )
+    list_p.add_argument(
+        "--offset",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Number of matching schedules to skip (default 0).",
     )
 
     # get

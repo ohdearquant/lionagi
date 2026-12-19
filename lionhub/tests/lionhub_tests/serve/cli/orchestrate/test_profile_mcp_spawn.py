@@ -80,18 +80,15 @@ async def _spawn(
         mcp_disabled_by_profile=False,
         mcp_launch_dir=str(tmp_path),
     )
-    dag = SimpleNamespace(
+    dag = flow._DagState(
         reactive=True,
         spawn_roles=None,
-        node_ids={},
+        node_ids=[],
         known_nodes=set(),
         deps_by_node={},
-        worker_models={},
+        worker_models=[],
         role_base={"reviewer": role},
-        role_artifact_defaults={},
-        op_segments=[],
         max_spawn=5,
-        retry_spawns=None,
     )
     plan = SimpleNamespace(assignments=[], agent_ids=[])
     with pytest.raises(Captured):

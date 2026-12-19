@@ -28,6 +28,11 @@
     ]
   },
   "package_exports": {
+    "lionhub/src/lionhub/providers/__init__.py": [
+      "from typing import TYPE_CHECKING",
+      "__all__ = (\"get_provider_manifest\",)",
+      "def __getattr__(name: str):\n    if name == \"get_provider_manifest\":\n        from .manifest import get_provider_manifest\n\n        return get_provider_manifest\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
+    ],
     "lionhub/src/lionhub/providers/_agentic_handlers.py": [
       "__all__ = (\"RUNTIME_STATE_NAMES\", \"AgenticHandlersMixin\")"
     ],
@@ -185,7 +190,7 @@
       "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/google/_agy_models.py": [
-      "__all__ = (\"resolve_agy_model\",)"
+      "__all__ = (\"agy_serves_effort\", \"resolve_agy_model\")"
     ],
     "lionhub/src/lionhub/providers/google/_config.py": [
       "__all__ = (\n    \"GeminiChatConfigs\",\n    \"GeminiCodeConfigs\",\n    \"GEMINI_CONTEXT_WINDOWS\",\n    \"GEMINI_CODE_CONTEXT_WINDOWS\",\n)"
@@ -641,6 +646,7 @@
       "FirecrawlScrapeRequest"
     ],
     "lionhub/src/lionhub/providers/google/_agy_models.py": [
+      "agy_serves_effort",
       "resolve_agy_model"
     ],
     "lionhub/src/lionhub/providers/google/_config.py": [
