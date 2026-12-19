@@ -327,6 +327,8 @@ its area block.
   core into lionhub, and removing their old import paths in 2.0 (sequential number; see Numbering)
 - [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) LionAGI 2.0.0 compatibility and migration
   (sequential number, see Numbering)
+- [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) lionagi 2 is built on the lion1 kernel,
+  with storage behind an interface (sequential number, see Numbering)
 
 ### substrates (0090-0095)
 
