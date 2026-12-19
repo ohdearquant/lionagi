@@ -252,7 +252,8 @@ def install(actor: Actor, notes: Callable[[str], NoteStore]) -> Callable[[str], 
     async def read(req: NoteRead, ctx: Context) -> dict:
         name = Profile(req.profile).name  # a name a profile may have, or refused
         # the store kept under that name, or one made for this read alone: a read registers none
-        n = (stores.get(name) or notes(name)).get(req.key)
+        kept = stores.get(name)
+        n = (notes(name) if kept is None else kept).get(req.key)
         if n is None:
             raise KeyError(f"no note {req.key!r} in the notes of {req.profile}")
         return {"profile": req.profile, "key": n.key, "value": n.value, "run": n.run, "version": n.version}

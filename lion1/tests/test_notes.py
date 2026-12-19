@@ -283,6 +283,25 @@ def test_reading_profiles_that_have_no_notes_keeps_no_store_for_them(store):
     assert made.count("reader") == 1 and all(made.count(f"ghost{i}") == 2 for i in range(50))
 
 
+def test_note_read_takes_the_kept_store_even_when_that_store_reads_as_false(store):
+    class Falsy(KhiveNoteStore):  # a store may define its own truth, as an empty collection does
+        def __bool__(self) -> bool:
+            return False
+
+    actor = Actor("n-falsy", store=store, privileges={"note.read"})
+    made: list[str] = []
+    # each store the lookup makes is a fresh khive, so only the kept one holds what was written
+    install(actor, lambda profile: made.append(profile) or Falsy(LionKhive(), profile))
+    backend = scripted(
+        '<lact p1>note.put(key="plan", value="kept")</lact>',
+        '<lact r1>note.read(profile="p", key="plan")</lact>',
+    )
+    writer = Profile("p", privileges=frozenset({"note.read"}))
+    run = asyncio.run(actor.run(writer, RunRequest(max_turns=2), backend))
+    assert run.record.get("r1").content.value["value"] == "kept"
+    assert made == ["p"]
+
+
 def test_note_read_reads_another_profiles_rows_through_the_store_alone(tmp_path, kkernel_stub):
     (tmp_path / ".khive").mkdir()
     (tmp_path / ".khive" / "config.toml").write_text(routed_config("lion1:n-file", tmp_path))
