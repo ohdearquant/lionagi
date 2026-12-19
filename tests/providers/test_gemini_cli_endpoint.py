@@ -4,7 +4,7 @@
 
 Covers argv construction (json output-format, model resolution, resume/yolo
 flags), nonzero-exit error surfacing, endpoint _call session mapping, default
-model gemini-4-argon, and the REST-vs-CLI helpful error.
+model gemini-4-neon, and the REST-vs-CLI helpful error.
 """
 
 from __future__ import annotations
@@ -30,12 +30,12 @@ class TestCmdArgs:
         assert args[:2] == ["-p", "hello"]
         assert "--output-format" in args and "json" in args
         i = args.index("--model")
-        assert args[i + 1] == "Gemini 4 Argon (High)"
+        assert args[i + 1] == "Gemini Neon (High)"
 
-    def test_pro_model_resolves_to_high(self):
-        args = GeminiCodeRequest(prompt="hi", model="gemini-3.1-pro").as_cmd_args()
+    def test_a_short_name_resolves_to_its_high_tier(self):
+        args = GeminiCodeRequest(prompt="hi", model="gemini-4-carbon").as_cmd_args()
         i = args.index("--model")
-        assert args[i + 1] == "Gemini 3.1 Pro (High)"
+        assert args[i + 1] == "Gemini Carbon (High)"
 
     def test_an_unlisted_model_reaches_agy_as_written(self):
         args = GeminiCodeRequest(prompt="hi", model="gemini-5-pro").as_cmd_args()
@@ -234,9 +234,9 @@ def test_direct_gemini_payload_keeps_default_print_timeout(monkeypatch):
 class TestDefaultModel:
     """GeminiCodeRequest default model must be the newest agy family."""
 
-    def test_default_model_is_gemini_4_argon(self):
+    def test_default_model_is_gemini_4_neon(self):
         req = GeminiCodeRequest(prompt="hello")
-        assert req.model == "gemini-4-argon"
+        assert req.model == "gemini-4-neon"
 
     def test_explicit_model_is_preserved(self):
         req = GeminiCodeRequest(prompt="hello", model="gemini-2.5-pro")
@@ -246,13 +246,13 @@ class TestDefaultModel:
 class TestBackendsDefaultModel:
     """BACKENDS entries for gemini-cli must point to the newest agy family."""
 
-    def test_gemini_cli_backends_use_4_argon(self):
+    def test_gemini_cli_backends_use_4_neon(self):
         from lionhub.providers.model_spec import BACKENDS
 
-        assert BACKENDS["gemini-cli"] == "gemini_code/gemini-4-argon"
-        assert BACKENDS["gemini_cli"] == "gemini_code/gemini-4-argon"
-        assert BACKENDS["gemini-code"] == "gemini_code/gemini-4-argon"
-        assert BACKENDS["gemini_code"] == "gemini_code/gemini-4-argon"
+        assert BACKENDS["gemini-cli"] == "gemini_code/gemini-4-neon"
+        assert BACKENDS["gemini_cli"] == "gemini_code/gemini-4-neon"
+        assert BACKENDS["gemini-code"] == "gemini_code/gemini-4-neon"
+        assert BACKENDS["gemini_code"] == "gemini_code/gemini-4-neon"
 
 
 class TestCliProvidersSet:
