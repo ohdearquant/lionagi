@@ -1917,8 +1917,9 @@ the codex effort-ceiling tables in `lionhub.providers.model_spec` for `codex`, a
 taking a separate parameter — for `gemini_code`). `model_effort_choices`
 derives the efforts it offers for a given model from the same functions
 the request-build path applies (`_clamp_claude_effort`,
-`_clamp_codex_effort`, and for `gemini_code` the tier `resolve_agy_model`
-puts in the display name), rather than restating a second copy of the
+`_clamp_codex_effort`, and for `gemini_code` `agy_serves_effort`, which reads
+each family's tiers from the same models.yaml table `resolve_agy_model` reads),
+rather than restating a second copy of the
 ceilings: an effort is offered only when the request sends it unchanged.
 This matters because the request path clamps silently — Claude turns
 `ultra` into `max`, most Codex models turn `max`/`ultra` into `xhigh`,
