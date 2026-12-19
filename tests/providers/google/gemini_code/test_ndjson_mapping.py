@@ -864,28 +864,28 @@ def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
     "spec,effort,expected",
     [
         # Each family's ids resolve to that family; a bare id is the High tier.
-        ("gemini-4-neon", None, "Gemini 4 Neon (High)"),
-        ("gemini-4-neon-low", None, "Gemini 4 Neon (Low)"),
-        ("gemini-4-neon-medium", None, "Gemini 4 Neon (Medium)"),
-        ("gemini-4-neon-high", None, "Gemini 4 Neon (High)"),
-        ("gemini-4-neon-xhigh", None, "Gemini 4 Neon (XHigh)"),
-        ("neon", None, "Gemini 4 Neon (High)"),
-        ("gemini-4-carbon", None, "Gemini 4 Carbon (High)"),
-        ("gemini-4-carbon-low", None, "Gemini 4 Carbon (Low)"),
-        ("gemini-4-hydrogen", None, "Gemini 4 Hydrogen (High)"),
-        ("gemini-4-hydrogen-xhigh", None, "Gemini 4 Hydrogen (XHigh)"),
+        ("gemini-4-neon", None, "Gemini Neon (High)"),
+        ("gemini-4-neon-low", None, "Gemini Neon (Low)"),
+        ("gemini-4-neon-medium", None, "Gemini Neon (Medium)"),
+        ("gemini-4-neon-high", None, "Gemini Neon (High)"),
+        ("gemini-4-neon-xhigh", None, "Gemini Neon (XHigh)"),
+        ("neon", None, "Gemini Neon (High)"),
+        ("gemini-4-carbon", None, "Gemini Carbon (High)"),
+        ("gemini-4-carbon-low", None, "Gemini Carbon (Low)"),
+        ("gemini-4-hydrogen", None, "Gemini Hydrogen (High)"),
+        ("gemini-4-hydrogen-xhigh", None, "Gemini Hydrogen (XHigh)"),
         # Carbon has no XHigh tier, so it has no xhigh id either: the name is sent
         # as written, for agy to refuse.
         ("gemini-4-carbon-xhigh", None, "gemini-4-carbon-xhigh"),
         # xhigh, max and ultra take XHigh where the family has it, and High elsewhere.
-        ("gemini-4-neon", "xhigh", "Gemini 4 Neon (XHigh)"),
-        ("gemini-4-neon", "max", "Gemini 4 Neon (XHigh)"),
-        ("gemini-4-neon", "ultra", "Gemini 4 Neon (XHigh)"),
-        ("gemini-4-hydrogen-low", "xhigh", "Gemini 4 Hydrogen (XHigh)"),
-        ("gemini-4-carbon", "xhigh", "Gemini 4 Carbon (High)"),
+        ("gemini-4-neon", "xhigh", "Gemini Neon (XHigh)"),
+        ("gemini-4-neon", "max", "Gemini Neon (XHigh)"),
+        ("gemini-4-neon", "ultra", "Gemini Neon (XHigh)"),
+        ("gemini-4-hydrogen-low", "xhigh", "Gemini Hydrogen (XHigh)"),
+        ("gemini-4-carbon", "xhigh", "Gemini Carbon (High)"),
         ("gemini-4-argon", "xhigh", "Gemini 4 Argon (High)"),
-        ("gemini-4-neon-xhigh", "low", "Gemini 4 Neon (Low)"),
-        ("gemini-4-neon", "medium", "Gemini 4 Neon (Medium)"),
+        ("gemini-4-neon-xhigh", "low", "Gemini Neon (Low)"),
+        ("gemini-4-neon", "medium", "Gemini Neon (Medium)"),
         # Other spellings, qualifiers and tier words are sent as written.
         ("neon xhigh", None, "neon xhigh"),
         ("neon-max", None, "neon-max"),
@@ -906,7 +906,7 @@ def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
         ("hydrogenated-flash", None, "hydrogenated-flash"),
         ("gemini-4-neon_high", None, "gemini-4-neon_high"),
         ("Gemini-4-NEON xhigh", None, "Gemini-4-NEON xhigh"),
-        ("Gemini-4-NEON-xhigh", None, "Gemini 4 Neon (XHigh)"),
+        ("Gemini-4-NEON-xhigh", None, "Gemini Neon (XHigh)"),
     ],
 )
 def test_resolve_agy_model_gemini_4_families(spec, effort, expected):
@@ -916,14 +916,48 @@ def test_resolve_agy_model_gemini_4_families(spec, effort, expected):
 @pytest.mark.parametrize(
     "model,effort,expected",
     [
-        ("Gemini 4 Neon (High)", "xhigh", "Gemini 4 Neon (XHigh)"),
-        ("Gemini 4 Neon (XHigh)", "medium", "Gemini 4 Neon (Medium)"),
-        ("Gemini 4 Hydrogen (Low)", "max", "Gemini 4 Hydrogen (XHigh)"),
-        ("Gemini 4 Carbon (Low)", "xhigh", "Gemini 4 Carbon (High)"),
+        ("Gemini Neon (High)", "xhigh", "Gemini Neon (XHigh)"),
+        ("Gemini Neon (XHigh)", "medium", "Gemini Neon (Medium)"),
+        ("Gemini Hydrogen (Low)", "max", "Gemini Hydrogen (XHigh)"),
+        ("Gemini Carbon (Low)", "xhigh", "Gemini Carbon (High)"),
     ],
 )
 def test_resolve_agy_model_reapplies_effort_onto_each_gemini_4_family(model, effort, expected):
     assert resolve_agy_model(model, effort=effort, reapply_effort=True) == expected
+
+
+@pytest.mark.parametrize(
+    "spec,effort,expected",
+    [
+        # agy serves Helium under ids without the 4: gemini-helium-<tier>.
+        ("gemini-helium", None, "Gemini Helium (High)"),
+        ("gemini-helium-low", None, "Gemini Helium (Low)"),
+        ("gemini-helium-xhigh", None, "Gemini Helium (XHigh)"),
+        ("helium", "xhigh", "Gemini Helium (XHigh)"),
+        ("gemini-4-helium", None, "gemini-4-helium"),
+    ],
+)
+def test_resolve_agy_model_helium(spec, effort, expected):
+    assert resolve_agy_model(spec, effort=effort) == expected
+
+
+@pytest.mark.parametrize(
+    "model,effort,reapply,expected",
+    [
+        # A display name under a family's former name, as a run recorded it before
+        # agy renamed the family, is sent under the current name at the same tier.
+        ("Gemini 4 Neon (High)", None, False, "Gemini Neon (High)"),
+        ("Gemini 4 Carbon (Low)", None, False, "Gemini Carbon (Low)"),
+        ("Gemini 4 Hydrogen (XHigh)", None, False, "Gemini Hydrogen (XHigh)"),
+        ("Gemini 4 Neon (High)", "low", True, "Gemini Neon (Low)"),
+        ("Gemini 4 Neon (High)", "low", False, "Gemini Neon (High)"),
+        # A tier the family does not have names no model of it: sent as written.
+        ("Gemini 4 Carbon (XHigh)", None, False, "Gemini 4 Carbon (XHigh)"),
+        ("Gemini 4 Neon", None, False, "Gemini 4 Neon"),
+    ],
+)
+def test_a_former_family_name_is_sent_under_the_current_one(model, effort, reapply, expected):
+    assert resolve_agy_model(model, effort=effort, reapply_effort=reapply) == expected
 
 
 @pytest.mark.parametrize(
@@ -948,8 +982,8 @@ _GEMINI_4_DISPLAY_NAMES = sorted(
 
 def test_the_display_names_cover_every_gemini_4_tier():
     assert len(set(_GEMINI_4_DISPLAY_NAMES)) == 14
-    assert "Gemini 4 Neon (XHigh)" in _GEMINI_4_DISPLAY_NAMES
-    assert "Gemini 4 Hydrogen (XHigh)" in _GEMINI_4_DISPLAY_NAMES
+    assert "Gemini Neon (XHigh)" in _GEMINI_4_DISPLAY_NAMES
+    assert "Gemini Hydrogen (XHigh)" in _GEMINI_4_DISPLAY_NAMES
 
 
 @pytest.mark.parametrize(
@@ -1115,11 +1149,21 @@ def test_a_family_added_to_the_data_resolves_without_a_code_change(monkeypatch):
     [
         ({"aliases": {"x": "Gemini 9 Foo (High)"}}, "_agy_aliases", "not a display name"),
         (
-            {"aliases": {"argon": "Gemini 4 Argon (High)", "ARGON ": "Gemini 4 Neon (High)"}},
+            {"aliases": {"argon": "Gemini 4 Argon (High)", "ARGON ": "Gemini Neon (High)"}},
             "_agy_aliases",
             "stands for both",
         ),
         ({"families": {"Gemini 9 Foo": []}}, "_agy_families", "at least one tier"),
+        (
+            {"renamed_families": {"Gemini 4 Neon": "Gemini 9 Foo"}},
+            "_renamed_families",
+            "not a family",
+        ),
+        (
+            {"renamed_families": {"Gemini Carbon": "Gemini Neon"}},
+            "_renamed_families",
+            "still listed",
+        ),
     ],
 )
 def test_models_yaml_entries_that_name_nothing_are_refused(monkeypatch, data, reader, message):
