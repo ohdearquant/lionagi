@@ -82,6 +82,7 @@
     "state migrate",
     "state null-content",
     "state prune",
+    "state report-old-names",
     "state runs",
     "state runs list",
     "state runs remove",
@@ -103,9 +104,9 @@
     "team send",
     "team show"
   ],
-  "available_path_count": 102,
+  "available_path_count": 103,
   "catalog": {
-    "verb_count": 84,
+    "verb_count": 85,
     "available_count": 53,
     "max_ops": 8,
     "verb_names": [
@@ -178,6 +179,7 @@
       "state.ls",
       "state.null-content",
       "state.prune",
+      "state.report-old-names",
       "state.runs.list",
       "state.runs.remove",
       "state.stats",
@@ -257,7 +259,7 @@
           "summary",
           "verb"
         ],
-        31
+        32
       ],
       [
         [
@@ -2823,6 +2825,17 @@
         "description": "Delete sessions older than `keep_days` (default 30), keeping the most recent `keep_n` (default 100). Foreign key cascades drop branches; messages are dropped if no other session references them via progression. Sessions referenced by retained records are skipped and reported by table. Use `dry_run` to preview.\n\nSESSIONS ARE THE AXIS, AND MESSAGES HOLD THE BYTES. A message a surviving progression still names is kept whatever its age, so a run can delete thousands of sessions and free no message rows. Read the message counts, not the session count, to judge whether this reclaimed space; `li state stats` shows both distributions.\n\n`dry_run` is not a read. It runs the real deletes and rolls the transaction back, which is what makes its counts exact rather than estimated, and which means it takes the same write lock for the same duration as the real thing."
       }
     },
+    "state report-old-names": {
+      "path": "state report-old-names",
+      "stage": "static",
+      "schema": {
+        "type": "object",
+        "title": "state report-old-names",
+        "properties": {},
+        "additionalProperties": false,
+        "description": "Read the configured SQLite or PostgreSQL state store without changing it, and list each stored message class name the lionagi 2.0.0 mapping rewrites, the name it becomes and how many messages carry it. Convert exported files with 'python -m lionagi.migration convert'."
+      }
+    },
     "state runs remove": {
       "path": "state runs remove",
       "stage": "static",
@@ -3190,7 +3203,7 @@
       }
     }
   },
-  "projection_count": 78,
+  "projection_count": 79,
   "projection_errors": {
     "dispatch": {
       "kind": "SchemaProjectionError",
@@ -3280,7 +3293,7 @@
     "state": {
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'report-old-names', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
     },
     "state runs": {
       "kind": "SchemaProjectionError",
@@ -3478,6 +3491,12 @@
       "cli_path": "state prune"
     },
     {
+      "name": "state.report-old-names",
+      "summary": "Stored message class names lionagi 2.0.0 no longer loads.",
+      "reason": "the CLI path emits no versioned machine result (`li <path> --machine`), so there is nothing to return that is not scraped console text",
+      "cli_path": "state report-old-names"
+    },
+    {
       "name": "state.runs.list",
       "summary": "Run directories by age, with each one's status and size.",
       "reason": "the CLI path emits no versioned machine result (`li <path> --machine`), so there is nothing to return that is not scraped console text",
@@ -3502,7 +3521,7 @@
       "cli_path": "studio start"
     }
   ],
-  "absent_verb_count": 31,
+  "absent_verb_count": 32,
   "errors": [
     {
       "input": "",
@@ -3526,7 +3545,7 @@
       "input": "state",
       "kind": "SchemaProjectionError",
       "class": "unresolved_subcommand",
-      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
+      "message": "cannot project 'state' action 'state_command': path stops at an unresolved subcommand; name one of ['checkpoint', 'doctor', 'import', 'import-teams', 'ls', 'migrate', 'null-content', 'prune', 'report-old-names', 'runs', 'stats', 'terminal-consumer', 'vacuum', 'version']"
     },
     {
       "input": "mirror",
