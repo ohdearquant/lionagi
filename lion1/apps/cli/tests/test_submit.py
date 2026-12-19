@@ -17,9 +17,9 @@ from lion_cli import submit
 from lion_cli.main import main
 from lion_cli.submit import SubmitError, cast, profile_from
 
+from hub.khive import Khive, KhiveError
 from hub.notes import COMMANDS as NOTE_COMMANDS
 from lion1.actor import DEFAULT_HANDLERS
-from lion1.khive import Khive, KhiveError
 
 PROFILES = """
 [profile.writer]
@@ -1228,7 +1228,7 @@ def closing(monkeypatch, cancels: int, fails: bool = False) -> list[str]:
     """`Store.close_flow` cancels the command's own task `cancels` times as it starts, as interrupts
     landing in the flow's close would, then closes the row, or is refused when `fails`. What it did,
     `mail` as the result mail goes, in order."""
-    from lion1 import Store
+    from hub.store import Store
 
     real, exec_, seen = Store.close_flow, Khive.exec, []
 
@@ -1318,7 +1318,7 @@ def opening(monkeypatch, cancels: int, fails: bool = False, torn: bool = False) 
     landing in the flow's open would, then opens the row, or is refused when `fails`. `torn`: the row
     opened, two interrupts come and the open's own task is cancelled first, as the loop's end does after
     a second SIGINT. What it did, in order, beside what `closing` sees of the close and the mail."""
-    from lion1 import Store
+    from hub.store import Store
 
     real, seen = Store.open_flow, closing(monkeypatch, cancels=0)
 

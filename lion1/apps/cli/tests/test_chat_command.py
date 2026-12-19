@@ -130,8 +130,8 @@ def test_khive_absent_kkernel_refuses_the_chat_naming_it(tmp_path, monkeypatch):
     (tmp_path / ".khive").mkdir()
     (tmp_path / ".khive" / "config.toml").write_text(routed_config("agent-a", tmp_path))
     # neither PATH nor the ~/.cargo/bin fallback resolves a kkernel, on any machine this runs on
-    monkeypatch.setattr("lion1.khive.shutil.which", lambda name: None)
-    monkeypatch.setattr("lion1.khive.Path.home", lambda: tmp_path / "no-kkernel-here")
+    monkeypatch.setattr("hub.khive.shutil.which", lambda name: None)
+    monkeypatch.setattr("hub.khive.Path.home", lambda: tmp_path / "no-kkernel-here")
     with pytest.raises(
         ValueError, match="kkernel not found on PATH or under ~/.cargo/bin; a chat's record is rows of khive"
     ):

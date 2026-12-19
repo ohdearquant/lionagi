@@ -28,7 +28,7 @@ from typing import Any
 from urllib.parse import quote
 
 from hub.areas import agent_notes
-from lion1.khive import Khive, KhiveError, lit
+from hub.khive import Khive, KhiveError, lit
 
 from ..notes import NoteStore
 from .agent import LoopLock

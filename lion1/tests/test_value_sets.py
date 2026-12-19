@@ -9,6 +9,7 @@ import typing
 
 import pytest
 
+from hub.store import CallStatus, Store
 from lion1.actor import (
     Effect,
     Exhausted,
@@ -26,7 +27,6 @@ from lion1.actor import (
 from lion1.bus import Event
 from lion1.checkpoint import Var, entry_of, entry_row, load_log
 from lion1.record import Directive, Entry, Kind, Op
-from lion1.store import CallStatus, Store
 from tests.lionfake import store
 
 from .test_actor import Echo

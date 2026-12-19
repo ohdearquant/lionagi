@@ -35,8 +35,9 @@ from pydantic import BaseModel, Field
 
 from hub.agent import Agent, AgentError
 from hub.backend import OpenRouter
-from lion1 import Actor, Context, Profile, Store
-from lion1.khive import Khive, lit
+from hub.khive import Khive, lit
+from hub.store import Store
+from lion1 import Actor, Context, Profile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / ".khive" / "agents" / "bench"

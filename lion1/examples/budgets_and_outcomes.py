@@ -20,8 +20,9 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from lion1 import Actor, Context, Kind, Profile, RunRequest, Store, fold
-from lion1.khive import Khive
+from hub.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Context, Kind, Profile, RunRequest, fold
 
 
 class Echo(BaseModel):

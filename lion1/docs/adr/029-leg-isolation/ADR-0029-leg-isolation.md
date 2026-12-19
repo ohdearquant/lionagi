@@ -33,7 +33,7 @@ trusted; arbitrary task programs and model-directed operations are not.
 
 Source: `submit.py:cast/run_main`, `chat.py:console/signer` in `apps/cli/lion_cli/`;
 `hub/tools/shell.py`, `code.py`, `fs.py`, `khive.py`, `runta.py`;
-`hub/backend/claude_code/__init__.py`, `hub/backend/codex/__init__.py`; `src/lion1/khive.py`.
+`hub/backend/claude_code/__init__.py`, `hub/backend/codex/__init__.py`; `hub/khive.py`.
 
 ## Definitions
 

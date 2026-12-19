@@ -21,8 +21,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from lion1 import Actor, Context, Kind, Profile, RunRequest, Store
-from lion1.khive import Khive
+from hub.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Context, Kind, Profile, RunRequest
 
 
 class Write(BaseModel):

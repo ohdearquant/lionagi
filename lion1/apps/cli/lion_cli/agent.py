@@ -22,12 +22,13 @@ from hub.areas import agent_notes, day_spend, partial
 from hub.backend import ClaudeCodeSession, Codex, CodexSession, OpenRouter
 from hub.guidance import guidance
 from hub.hooks import install, load
+from hub.khive import Khive, KhiveError, actor_name
 from hub.notes import COMMANDS as NOTE_COMMANDS
 from hub.notes import KhiveNoteStore
+from hub.store import Store
 from hub.tools import LocalTree, files, khive_ops
-from lion1 import Actor, Profile, Store
+from lion1 import Actor, Profile
 from lion1.actor import DEFAULT_HANDLERS
-from lion1.khive import Khive, KhiveError, actor_name
 
 __all__ = (
     "DEFAULT_MODEL",

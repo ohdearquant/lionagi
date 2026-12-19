@@ -23,14 +23,15 @@ from hub.backend import ClaudeCodeError, ClaudeCodeSession, CodexError, CodexSes
 from hub.backend.claude_code import _prompt_tokens
 from hub.chat import chat, load_log
 from hub.hooks import install, load
+from hub.khive import Khive, KhiveError
 from hub.notes import COMMANDS as NOTE_COMMANDS
 from hub.notes import KhiveNoteStore, installed
 from hub.notes import install as install_notes
+from hub.store import Store
 from hub.tools import send
 from hub.tools.code import Tree
-from lion1 import Actor, Kind, Profile, Store, lndl
+from lion1 import Actor, Kind, Profile, lndl
 from lion1.actor import DEFAULT_HANDLERS, Run, _text
-from lion1.khive import Khive, KhiveError
 from lion1.record import Entry
 
 from .agent import backend_for

@@ -30,8 +30,6 @@ records, indexed in [adr/INDEX.md](adr/INDEX.md); the code cites one claim of a 
 | [`record.py`](../src/lion1/record.py) | the record, its four kinds, the view directives and the fold | ADR-0007 |
 | [`bus.py`](../src/lion1/bus.py) | the in-process bus a run's events go out on | ADR-0005 |
 | [`runstore.py`](../src/lion1/runstore.py) | the store protocol a host implements, and the stores that need no other program: in memory and in a SQLite file | lionagi ADR-0147 |
-| [`store.py`](../src/lion1/store.py) | a run's rows in khive and the replay a resumed run reads | ADR-0025, ADR-0026 |
-| [`khive.py`](../src/lion1/khive.py) | the khive client: one `kkernel exec` per call, always as one actor | ADR-0001, ADR-0025 |
 | [`checkpoint.py`](../src/lion1/checkpoint.py) | the named values and folded view of a harness session at a turn, read from the store | ADR-0019, ADR-0025 |
 | [`__init__.py`](../src/lion1/__init__.py) | the names `import lion1` exports | |
 
@@ -104,11 +102,14 @@ A profile with `language="program"` takes one fenced program per turn instead (A
 
 ### The store
 
-- **Store** (`Store`): writes a run into khive through the `lion` pack: a session and a run row when
+- **RunStore** (`RunStore`, `MemoryStore`, `SqliteStore`): what an actor is built with. The runtime
+  depends on no outside service for it: the in-memory store is the default and the SQLite store
+  needs only the standard library. A store that writes elsewhere is an adapter a host installs.
+- **Store** (`hub.store.Store`), the hub's khive adapter: writes a run into khive through the `lion` pack: a session and a run row when
   it starts, a message row for each entry, a call row around each model request, and the outcome at
   the end, each signed as the actor. `store.history(run_id)` reads a session back as entries, which a
   resumed run replays (`RunRequest.history`).
-- **Khive** (`lion1.khive.Khive`): the client. It is bound to a directory or a config file and checks
+- **Khive** (`hub.khive.Khive`): the hub's khive client. It is bound to a directory or a config file and checks
   on every call that khive resolves to the actor it was built for.
 - **Checkpoint** (`lion1.checkpoint`): for a harness session that is not a run of this runtime, such
   as Claude Code or Codex, its named values (`Var`) and folded view at a turn, computed from the

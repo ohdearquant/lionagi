@@ -18,10 +18,11 @@ import pytest
 from pydantic import BaseModel
 
 from hub.chat import chat
+from hub.khive import Khive, KhiveError
 from hub.notes import KhiveNoteStore
-from lion1 import Actor, Kind, Profile, Reply, RunRequest, Store, Success
+from hub.store import Store
+from lion1 import Actor, Kind, Profile, Reply, RunRequest, Success
 from lion1.checkpoint import row_json
-from lion1.khive import Khive, KhiveError
 from tests.lionfake import LionFake, LionKhive, parse, routed_config
 from tests.test_actor import Done, scripted
 from tests.test_chat import asks, reader

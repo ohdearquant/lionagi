@@ -42,6 +42,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from hub.khive import Khive, KhiveError, lit
 from lion1.actor import (
     Actor,
     Backend,
@@ -54,7 +55,6 @@ from lion1.actor import (
     Success,
     reported_cost,
 )
-from lion1.khive import Khive, KhiveError, lit
 from lion1.lndl import plain
 from lion1.record import Kind
 

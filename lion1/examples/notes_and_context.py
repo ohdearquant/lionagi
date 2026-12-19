@@ -21,9 +21,10 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from hub.khive import Khive
 from hub.notes import KhiveNoteStore, install
-from lion1 import Actor, Context, Kind, Profile, RunRequest, Store, fold
-from lion1.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Context, Kind, Profile, RunRequest, fold
 
 root = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, root, ignore_errors=True)  # the scratch goes with the process

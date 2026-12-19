@@ -95,7 +95,7 @@ __all__ = (
 # --- what a backend sees ---------------------------------------------------------------------
 
 if TYPE_CHECKING:
-    from .store import Store
+    from .runstore import RunStore
 
 
 Role = Literal["system", "user", "assistant"]
@@ -690,7 +690,7 @@ class Actor:
         *,
         privileges: Iterable[str] = (),
         bus: Bus | None = None,
-        store: Store,
+        store: RunStore,
     ):
         if store is None:
             raise TypeError("an Actor is built with a store: a run's rows are kept in it (ADR-0025 D3)")

@@ -33,7 +33,7 @@ import fcntl, json, os, sys
 from pathlib import Path
 
 sys.path.insert(0, REPO)
-from lion1.khive import KhiveError  # noqa: E402
+from hub.khive import KhiveError  # noqa: E402
 from tests.lionfake import LionFake  # noqa: E402
 
 actor = sys.argv[sys.argv.index("--expect-actor") + 1]  # one store per actor, as the binary's namespaces

@@ -1245,8 +1245,8 @@ def test_guidance_shows_a_data_dependent_default_without_calling_it():
 
 
 def test_the_khive_note_store_refuses_what_json_cannot_carry_before_any_call(tmp_path, kkernel_stub):
-    from lion1 import Store
-    from lion1.khive import Khive
+    from hub.khive import Khive
+    from hub.store import Store
 
     (tmp_path / ".khive").mkdir()
     (tmp_path / ".khive" / "config.toml").write_text(routed_config("lion1:notes", tmp_path))

@@ -24,8 +24,8 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from lion1 import Store
-from lion1.khive import Khive, KhiveError
+from hub.khive import Khive, KhiveError
+from hub.store import Store
 
 from .submit import SubmitError, _submitter
 

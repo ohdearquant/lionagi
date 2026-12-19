@@ -23,9 +23,10 @@ from hub.agent import Agent, AgentError, Budget, Wake, WakeRule
 from hub.agent.chores import ALLOWED_VERBS
 from hub.backend import claude_code
 from hub.backend.claude_code import ClaudeCodeSession
+from hub.khive import LOST, Khive, KhiveError
 from hub.notes import KhiveNoteStore
-from lion1 import Actor, Kind, Message, Profile, Store, Success
-from lion1.khive import LOST, Khive, KhiveError
+from hub.store import Store
+from lion1 import Actor, Kind, Message, Profile, Success
 from tests.lionfake import LionFake, LionKhive, resident_store, routed_config
 from tests.lionfake import store as fresh_store
 

@@ -5,7 +5,11 @@ a flow's steps are rows of their own; and the SQLite store's rows outlive the st
 
 import asyncio
 import json
+import os
+import subprocess
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -92,7 +96,7 @@ def test_a_run_writes_its_rows_and_a_second_run_replays_them(store):
 def test_the_stores_write_the_rows_the_khive_store_writes():
     """One scripted run through each store: the same message rows and the same replay, so a run moves
     between stores without changing what it records."""
-    from lion1 import Store
+    from hub.store import Store
 
     got = {}
     for name, s in (("memory", MemoryStore()), ("khive", Store(LionKhive()))):
@@ -322,3 +326,28 @@ def test_a_store_error_names_one_kind_of_its_set():
     assert StoreError("bad").kind == "invalid"
     with pytest.raises(ValueError, match="not one of not_found, conflict, invalid"):
         StoreError("x", "missing")
+
+
+_PROBE = """\
+import importlib, pkgutil, sys
+import lion1
+names = sorted(m.name for m in pkgutil.iter_modules(lion1.__path__))
+for name in names:
+    importlib.import_module("lion1." + name)
+print(names)
+print(sorted(n for n in sys.modules if n == "hub" or n.startswith("hub.") or "khive" in n))
+"""
+
+
+def test_the_runtime_imports_with_its_own_source_alone_and_loads_nothing_of_khive():
+    # lionagi ADR-0147 D2: no module of the runtime reaches khive or the hub; a khive store is an
+    # adapter the host installs. Only the runtime's source is on the path, so a module that imported
+    # the hub would fail to import here, and one that loaded khive by another name is listed.
+    src = Path(__file__).resolve().parent.parent / "src"
+    env = {**os.environ, "PYTHONPATH": str(src)}
+    done = subprocess.run([sys.executable, "-c", _PROBE], capture_output=True, text=True, cwd=src, env=env)
+    assert done.returncode == 0, done.stderr
+    names, loaded = done.stdout.splitlines()
+    assert "'actor'" in names and "'runstore'" in names  # the probe walked the runtime
+    assert "'khive'" not in names and "'store'" not in names
+    assert loaded == "[]"

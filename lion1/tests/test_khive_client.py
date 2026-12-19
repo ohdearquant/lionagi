@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from lion1.khive import LOST, UNSTARTED, Khive, KhiveError, actor_name, actor_name_display
+from hub.khive import LOST, UNSTARTED, Khive, KhiveError, actor_name, actor_name_display
 from tests.lionfake import routed_config
 
 

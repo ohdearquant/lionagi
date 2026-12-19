@@ -21,9 +21,9 @@ from hub.agent import desk as desk_module
 from hub.agent.chores import Bounded, Chores, Outcome
 from hub.agent.desk import READ_VERBS, Desk, Leave, Reader, after
 from hub.agent.verdicts import Verdicts
+from hub.khive import LOST, UNSTARTED, Khive, KhiveError
 from hub.notes import KhiveNoteStore
 from lion1 import Actor, Kind, RunRequest
-from lion1.khive import LOST, UNSTARTED, Khive, KhiveError
 from tests.lionfake import LionFake, routed_config
 from tests.lionfake import store as fresh_store
 from tests.test_agent import own

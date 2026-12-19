@@ -9,9 +9,10 @@ from datetime import date
 
 import pytest
 
+from hub.khive import Khive
 from hub.notes import COMMANDS, KhiveNoteStore, Note, install, installed
-from lion1 import Actor, Kind, Profile, RunRequest, Store
-from lion1.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Kind, Profile, RunRequest
 from tests.lionfake import LionKhive, routed_config
 from tests.lionfake import store as fresh_store
 from tests.test_actor import scripted

@@ -28,9 +28,9 @@ from typing import Any
 from urllib.parse import urlencode
 from xml.parsers.expat import ExpatError
 
+from hub.khive import Khive, KhiveError, actor_name, lit
+from hub.store import Store
 from lion1.actor import reported_cost
-from lion1.khive import Khive, KhiveError, actor_name, lit
-from lion1.store import Store
 
 from .notes import KhiveNoteStore
 

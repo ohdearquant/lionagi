@@ -19,9 +19,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from lion1 import khive as khive_module
-from lion1.khive import Khive, KhiveError, lit
-from lion1.store import Store
+from hub import khive as khive_module
+from hub.khive import Khive, KhiveError, lit
+from hub.store import Store
 
 __all__ = (
     "LionFake",

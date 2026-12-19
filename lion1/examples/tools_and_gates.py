@@ -20,8 +20,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from lion1 import Actor, Context, Kind, Profile, ProfileError, RunRequest, Store
-from lion1.khive import Khive
+from hub.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Context, Kind, Profile, ProfileError, RunRequest
 
 root = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, root, ignore_errors=True)  # the scratch goes with the process

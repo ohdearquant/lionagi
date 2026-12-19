@@ -17,9 +17,9 @@ from hub.agent import AgentError, Posture
 from hub.agent import desk as desk_module
 from hub.agent.chores import Bounded
 from hub.agent.desk import Answer, Clarify, Leave, after
+from hub.khive import LOST, Khive, KhiveError
 from hub.notes import KhiveNoteStore
 from lion1 import Kind, RunRequest
-from lion1.khive import LOST, Khive, KhiveError
 from tests.lionfake import store as fresh_store
 from tests.test_desk import (
     ASKER,

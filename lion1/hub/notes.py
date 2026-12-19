@@ -20,9 +20,9 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
+from hub.khive import Khive, KhiveError, lit
 from lion1 import Actor, Context, Handler, Profile, Run
 from lion1.actor import _text  # a value as the model reads it, the size note.list tells
-from lion1.khive import Khive, KhiveError, lit
 
 __all__ = (
     "Note",

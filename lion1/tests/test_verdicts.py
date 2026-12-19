@@ -18,9 +18,9 @@ from hub.agent import Posture
 from hub.agent import desk as dm
 from hub.agent.chores import Bounded
 from hub.agent.instruments import GH, CiRed, VerdictFreshness
+from hub.khive import KhiveError
 from hub.notes import KhiveNoteStore
 from lion1 import RunRequest
-from lion1.khive import KhiveError
 from tests.lionfake import store as fresh_store
 from tests.test_chores import DONE, OWNER, SELF, STEWARD, FakeKhive, Scripted
 from tests.test_desk import (

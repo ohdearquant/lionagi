@@ -582,7 +582,7 @@ least two and at most all of them.
   `test_the_guards_refuse_a_peer_off_the_tailnet_a_foreign_host_or_origin_and_admit_a_native_post`.
 - **S17**: A name carries no kind, except that `email:` mail is never an agent and `owner:`
   addresses the owner. A name is a string of 3 to 100 characters: an ASCII letter or digit, then
-  ASCII letters, digits and `. _ - : @` (`lion1.khive.actor_name`), checked where it enters: the
+  ASCII letters, digits and `. _ - : @` (`hub.khive.actor_name`), checked where it enters: the
   khive client, an `areas.toml` chair and the names `chores.toml` gives. A refusal names the broken
   rule, showing a value over 6 characters as its first 6 and length; shorter ones appear whole,
   their first 6 being all of them.

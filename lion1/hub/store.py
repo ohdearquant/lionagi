@@ -22,9 +22,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from .checkpoint import entry_of, entry_row, row_json
-from .khive import ARGUMENT_BYTES, Khive, KhiveError, lit
-from .record import Entry, Kind, ViewEntry
+from hub.khive import ARGUMENT_BYTES, Khive, KhiveError, lit
+from lion1.checkpoint import entry_of, entry_row, row_json
+from lion1.record import Entry, Kind, ViewEntry
 
 __all__ = (
     "SOURCE",
@@ -40,7 +40,7 @@ __all__ = (
 )
 
 if TYPE_CHECKING:
-    from .actor import Run
+    from lion1.actor import Run
 
 SOURCE = "lion1"
 # how a model call closed: a reply taken, a reply the backend refused to hand on, a call an interrupt

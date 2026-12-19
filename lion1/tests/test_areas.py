@@ -46,7 +46,7 @@ from hub.areas import (
     waiting_mail,
     wakes,
 )
-from lion1.khive import KhiveError, lit
+from hub.khive import KhiveError, lit
 from tests.lionfake import resident_store, unread
 
 TODAY = "2026-09-22"

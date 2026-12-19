@@ -14,7 +14,8 @@ from pathlib import Path
 from pydantic import BaseModel
 
 import hub.serve.service as service
-from lion1 import actor, record, runstore, store
+from hub import store
+from lion1 import actor, record, runstore
 from lion1.actor import Run
 from lion1.spec import spec_name
 

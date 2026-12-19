@@ -13,17 +13,18 @@ from dataclasses import dataclass, field, replace
 import pytest
 
 from hub.backend.checkpoint import exchanges_of, record_exchanges
-from lion1 import Actor, Profile, Reply, RunRequest, Store
-from lion1.checkpoint import row_json
-from lion1.khive import ARGUMENT_BYTES, LOST, Khive, KhiveError, lit
-from lion1.store import (
+from hub.khive import ARGUMENT_BYTES, LOST, Khive, KhiveError, lit
+from hub.store import (
     INLINE_BYTES,
     PIECE_BYTES,
     PIECES_PER_READ,
     REFS_INLINE,
+    Store,
     append_messages,
     read_messages,
 )
+from lion1 import Actor, Profile, Reply, RunRequest
+from lion1.checkpoint import row_json
 from tests.lionfake import LionKhive, routed_config
 from tests.test_actor import Done, scripted
 from tests.test_checkpoint import turn
