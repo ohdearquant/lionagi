@@ -609,6 +609,13 @@ def test_a_file_system_without_hard_links_still_gets_the_copy_and_record(
     ).read_bytes()
 
 
+def test_the_help_names_the_state_store_report(capsys):
+    with pytest.raises(SystemExit) as exited:
+        conv.main(["--help"])
+    assert exited.value.code == 0
+    assert "li state report-old-names" in " ".join(capsys.readouterr().out.split())
+
+
 def test_unsupported_formats_and_empty_selections(tmp_path, mapping, capsys):
     source = tmp_path / "notes.txt"
     source.write_text(OLD_FORM, encoding="utf-8")

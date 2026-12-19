@@ -34,8 +34,12 @@ the name or at a dot, keeping the rest of the name. Originals are never changed:
 written to the output directory under its own name, only after its converted form converts
 again with no further change. Beside each copy a record, ``<name>.migration.json``, names the
 converter version, the mapping and its digest, the digests of both files and every rewrite. Each
-is created with the original's read, write and execute bits and none it lacks. A file in an unsupported format, with a JSON object that
-repeats a key, or with a malformed name in one of those fields, is reported and not written.
+is created with the original's read, write and execute bits and none it lacks. A file in an
+unsupported format, with a JSON object that repeats a key, or with a malformed name in one of
+those fields, is reported and not written.
+
+A state store is not converted here: ``li state report-old-names`` lists the old names one holds,
+without changing it.
 """
 
 from __future__ import annotations
@@ -557,6 +561,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m lionagi.migration",
         description="Convert stored lionagi 1.x names to their lionagi 2.0.0 names.",
+        epilog=(
+            "This converts files. To list the old names a SQLite or PostgreSQL state store "
+            "holds, without changing it, run 'li state report-old-names'."
+        ),
     )
     commands = parser.add_subparsers(dest="command", required=True)
     convert = commands.add_parser("convert", help="convert files into an output directory")

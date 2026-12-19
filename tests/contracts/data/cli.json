@@ -3473,6 +3473,7 @@
                 "migrate",
                 "null-content",
                 "prune",
+                "report-old-names",
                 "runs",
                 "stats",
                 "terminal-consumer",
@@ -3505,6 +3506,13 @@
                   "choices": null,
                   "help": "Emit the versioned machine-readable result."
                 }
+              ],
+              "subparsers": {}
+            },
+            "report-old-names": {
+              "prog": "li state report-old-names",
+              "actions": [
+                "@fixture/help-option"
               ],
               "subparsers": {}
             },
