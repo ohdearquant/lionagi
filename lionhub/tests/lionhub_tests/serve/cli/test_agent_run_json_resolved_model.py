@@ -3,7 +3,7 @@
 
 """run.json records the exact agy model name an agy spec resolved to, beside the spec.
 
-agy takes a display name such as "Gemini 4 Neon (High)", and the spec a run is launched
+agy takes a display name such as "Gemini Neon (High)", and the spec a run is launched
 with is mapped onto one. A spec that the mapping sends to another family, or passes
 through untouched, would otherwise be visible only in the provider's own stream.
 """
@@ -22,12 +22,12 @@ from .test_agent_run_json_error import _run
 @pytest.mark.parametrize(
     "spec,effort,resolved",
     [
-        ("gemini-cli/gemini-4-neon", None, "Gemini 4 Neon (High)"),
-        ("gemini-cli/gemini-4-neon", "xhigh", "Gemini 4 Neon (XHigh)"),
-        ("gemini-code/gemini-4-hydrogen-low", None, "Gemini 4 Hydrogen (Low)"),
+        ("gemini-cli/gemini-4-neon", None, "Gemini Neon (High)"),
+        ("gemini-cli/gemini-4-neon", "xhigh", "Gemini Neon (XHigh)"),
+        ("gemini-code/gemini-4-hydrogen-low", None, "Gemini Hydrogen (Low)"),
         ("gemini-cli/gemini-4-xenon", None, "gemini-4-xenon"),
         # The provider prefix is matched case-insensitively, as the launch itself matches it.
-        ("Gemini-CLI/gemini-4-neon", "xhigh", "Gemini 4 Neon (XHigh)"),
+        ("Gemini-CLI/gemini-4-neon", "xhigh", "Gemini Neon (XHigh)"),
     ],
 )
 async def test_an_agy_run_records_the_model_its_spec_resolved_to(

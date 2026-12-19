@@ -1083,15 +1083,23 @@
             1048576
           ],
           [
-            "gemini 4 neon",
+            "gemini neon",
             1048576
           ],
           [
-            "gemini 4 carbon",
+            "gemini carbon",
             1048576
           ],
           [
-            "gemini 4 hydrogen",
+            "gemini hydrogen",
+            1048576
+          ],
+          [
+            "gemini helium",
+            1048576
+          ],
+          [
+            "gemini-helium",
             1048576
           ],
           [

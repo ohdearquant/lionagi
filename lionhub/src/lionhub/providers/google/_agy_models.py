@@ -44,6 +44,36 @@ _AGY_MODELS: frozenset[str] = frozenset(
 )
 
 
+def _renamed_families() -> dict[str, str]:
+    """Each family name agy no longer serves, to the name it serves that family under now."""
+    renamed = _AGY_DATA.string_map("renamed_families")
+    for former, current in renamed.items():
+        if current not in _FAMILY_TIERS:
+            raise _AGY_DATA.invalid(
+                f"renamed_families.{former}", f"{current!r} is not a family this file lists"
+            )
+        if former in _FAMILY_TIERS:
+            raise _AGY_DATA.invalid(
+                f"renamed_families.{former}", f"{former!r} is still listed as a family"
+            )
+    return renamed
+
+
+# Families agy has renamed, by their former display names without the tier.
+_RENAMED_FAMILIES: dict[str, str] = _renamed_families()
+
+
+def _current_name(name: str) -> str:
+    """``name`` under its family's current name when it is a display name under a family
+    name agy has since changed, at a tier the family still has; otherwise ``name``."""
+    family, sep, rest = name.rpartition(" (")
+    current = _RENAMED_FAMILIES.get(family) if sep else None
+    if current is None:
+        return name
+    renamed = f"{current} ({rest}"
+    return renamed if renamed in _AGY_MODELS else name
+
+
 def _family_and_tier(name: str) -> tuple[str, str] | None:
     """``name``'s family and tier when it is a display name with a tier, else None."""
     family, sep, rest = name.rpartition(" (")
@@ -104,8 +134,10 @@ def _agy_alias_target(model: str) -> str | None:
     spaces ignored, stands for its display name, and with a suffix naming one of its
     family's tiers (``gemini-4-neon-xhigh``) for its family at that tier. No other name
     is read as one of these: a retired id, a release qualifier or a tier the family does
-    not have is sent to agy as written.
+    not have is sent to agy as written. A display name under a family's former name
+    stands for the same tier under the family's current name.
     """
+    model = _current_name(model)
     if model in _AGY_MODELS:
         return model
     return _MODEL_ALIASES.get(model.strip().lower())
@@ -120,7 +152,9 @@ def resolve_agy_model(
     """Map a lionagi model spec and effort onto an `agy --model` display name.
 
     A display name agy serves is used as written; with ``reapply_effort=True`` an effort
-    replaces its tier. A name models.yaml lists (see ``_agy_alias_target``) becomes its
+    replaces its tier. A display name under a family name agy has since changed (one a
+    run recorded before the rename) is first written under the family's current name.
+    A name models.yaml lists (see ``_agy_alias_target``) becomes its
     display name, at the tier ``effort`` selects when an effort is given. Any other name
     is returned exactly as written, for agy to run or to refuse: nothing here guesses
     which model a name meant, and an effort cannot be folded into a name whose tiers are
@@ -132,6 +166,7 @@ def resolve_agy_model(
     effort = (effort.strip().lower() or None) if isinstance(effort, str) else None
     if not model:
         model = _DEFAULT_MODEL
+    model = _current_name(model)
     if model in _AGY_MODELS:
         if reapply_effort and effort is not None:
             return _with_tier(model, effort) or model
@@ -148,7 +183,7 @@ def resolve_agy_model(
         return model
     if effort is None:
         return target
-    # A display name with no tier (Claude or GPT-OSS through agy) takes no effort.
+    # A display name with no tier (an Orchestrator model through agy) takes no effort.
     return _with_tier(target, effort) or target
 
 
