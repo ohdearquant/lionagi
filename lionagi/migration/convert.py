@@ -33,9 +33,10 @@ A name is rewritten by an exact symbol row first, then by the longest module row
 the name or at a dot, keeping the rest of the name. Originals are never changed: each file is
 written to the output directory under its own name, only after its converted form converts
 again with no further change. Beside each copy a record, ``<name>.migration.json``, names the
-converter version, the mapping and its digest, the digests of both files and every rewrite. A
-file in an unsupported format, or with a malformed name in one of those fields, is reported and
-not written.
+converter version, the mapping and its digest, the digests of both files and every rewrite. Each
+is created with the original's read, write and execute bits and none it lacks. A file in an
+unsupported format, with a JSON object that repeats a key, or with a malformed name in one of
+those fields, is reported and not written.
 
 A state store is not converted here: ``li state report-old-names`` lists the old names one holds,
 without changing it.
@@ -49,6 +50,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -330,8 +332,20 @@ def _refuse_constant(name: str) -> Any:
     raise ValueError(f"{name} is not JSON")
 
 
+def _refuse_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # json.loads keeps only the last of two equal keys, so a copy would silently lose a value.
+    document: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in document:
+            raise ValueError(f"the key {key!r} is repeated in one object")
+        document[key] = value
+    return document
+
+
 def _loads(text: str) -> Any:
-    return json.loads(text, parse_constant=_refuse_constant)
+    return json.loads(
+        text, parse_constant=_refuse_constant, object_pairs_hook=_refuse_repeated_keys
+    )
 
 
 def _dumps(document: Any) -> str:
@@ -383,8 +397,9 @@ def convert_file(
 ) -> FileReport:
     """Convert one file into ``output_dir`` and report the outcome; the original is not changed.
 
-    The copy is written with its record, ``<name>.migration.json``, beside it. Neither is
-    written when the file is refused, and an existing copy or record is never replaced.
+    The copy is written with its record, ``<name>.migration.json``, beside it; each is created
+    with the original's read, write and execute bits and none it lacks. Neither is written when the file is refused, and an existing
+    copy or record is never replaced.
     """
     source = Path(path)
     report = FileReport(path=os.fspath(source), format=_format_of(source, fmt), status="refused")
@@ -405,6 +420,8 @@ def convert_file(
                 return report
         with open(source, encoding="utf-8", newline="") as handle:
             text = handle.read()
+            # Read, write and execute bits only: a copy never inherits setuid, setgid or sticky.
+            mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode) & 0o777
     except (OSError, UnicodeDecodeError) as exc:
         report.problems.append(f"cannot read: {exc}")
         return report
@@ -437,12 +454,12 @@ def convert_file(
     }
     # The record goes first, so a copy never exists without it.
     try:
-        _write_new(record_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+        _write_new(record_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n", mode)
     except FileExistsError:
         report.problems.append(f"{os.fspath(record_path)} already exists")
         return report
     try:
-        _write_new(target, converted)
+        _write_new(target, converted, mode)
     except FileExistsError:
         record_path.unlink(missing_ok=True)
         report.problems.append(f"{os.fspath(target)} already exists")
@@ -470,8 +487,9 @@ _NO_HARD_LINKS = frozenset(
 )
 
 
-def _write_new(target: Path, text: str) -> None:
-    """Write ``text`` to ``target``, raising ``FileExistsError`` if ``target`` exists.
+def _write_new(target: Path, text: str, mode: int) -> None:
+    """Write ``text`` to ``target`` with permission bits ``mode``, raising ``FileExistsError``
+    if ``target`` exists.
 
     The text is written to a temporary file beside ``target``, which is then hard-linked to
     ``target``. A link never replaces a path, so a file another process creates there after
@@ -482,6 +500,9 @@ def _write_new(target: Path, text: str) -> None:
     fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            # Before the text goes in: the temporary file is 0600, broader than an original
+            # without an owner write bit. The descriptor stays writable whatever the bits.
+            _set_mode(handle.fileno(), temp, mode)
             handle.write(text)
         try:
             os.link(temp, target)
@@ -490,7 +511,7 @@ def _write_new(target: Path, text: str) -> None:
         except OSError as exc:
             if exc.errno not in _NO_HARD_LINKS:
                 raise
-            _write_exclusively(target, text)
+            _write_exclusively(target, text, mode)
     finally:
         try:
             os.unlink(temp)
@@ -498,14 +519,31 @@ def _write_new(target: Path, text: str) -> None:
             pass
 
 
-def _write_exclusively(target: Path, text: str) -> None:
-    with open(target, "x", encoding="utf-8", newline="") as handle:
-        try:
+def _write_exclusively(target: Path, text: str, mode: int) -> None:
+    # Created with no bit beyond ``mode`` (the umask can only remove some), so the text is never
+    # readable more broadly than the original while it is written.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(target, flags, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            _set_mode(handle.fileno(), target, mode)
             handle.write(text)
-        except BaseException:
-            handle.close()
-            target.unlink(missing_ok=True)
-            raise
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def _set_mode(fd: int, path: Path | str, mode: int) -> None:
+    """Give the open file ``fd`` exactly the permission bits ``mode``.
+
+    The bits go on the descriptor, so a name replaced by a link in the meantime cannot carry
+    them to another file. ``path`` is used only where ``os.fchmod`` does not exist (Windows
+    before Python 3.13), where the bits mean little.
+    """
+    if hasattr(os, "fchmod"):
+        os.fchmod(fd, mode)
+    else:
+        os.chmod(path, mode)
 
 
 def convert_files(
