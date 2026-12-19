@@ -176,11 +176,11 @@ The four relocated modules reduce upward imports but do not prove all their cont
 
 ## Amendment 1 (2026-12-17): the generic pair at 2.0, and the public names of composition
 
-The record stays Accepted. This amendment states how D4 reads at 2.0 for a caller that asks for the generic OpenAI-compatible endpoint without a catalog, and proposes the public names a composition root imports. No other decision changes.
+The record stays Accepted. This amendment states how D4 reads at 2.0 for a caller that asks for the generic OpenAI-compatible endpoint without a catalog, and names the public imports a composition root uses. No other decision changes.
 
 **The generic pair.** D4 kept the generic endpoint for "explicit caller selection" at 2.0 but did not say whether a call with no supplied catalog can make that selection, and the table's two 2.0 rows read as if every such call fails. The sentence added under D4's paragraph on the generic endpoint settles it by the arguments, never by a provider name: `base_url` together with `openai_compatible=True` is the selection, and the table's 2.0 rows govern every other call that supplies no catalog. Reason: at 2.0 the core has no automatic source, so there is no declared provider for the generic route to hide, and the core has to stay usable without the hub. A supplied catalog is unchanged: it stays closed, and a provider it declares never reaches the generic endpoint.
 
-**The public names (proposed).** A composition root at 2.0 calls two functions that today have only module paths: `compose_provider_catalog` in `lionagi.service.connections.provider_catalog` and `get_provider_manifest` in `lionhub.providers.manifest`. This amendment proposes `compose_provider_catalog` exported from `lionagi.service.connections` and `get_provider_manifest` exported from `lionhub.providers`, each resolved lazily on first attribute access so that importing either package loads nothing new, and no new top-level `lionagi` name. The module paths stay importable. A 2.0 composition root then reads:
+**The public names.** A composition root at 2.0 calls two functions that had only module paths: `compose_provider_catalog` in `lionagi.service.connections.provider_catalog` and `get_provider_manifest` in `lionhub.providers.manifest`. `compose_provider_catalog` is exported from `lionagi.service.connections` and `get_provider_manifest` from `lionhub.providers`, each resolved lazily on first attribute access so that importing either package loads nothing new, and there is no new top-level `lionagi` name. The 1.x warning on a selection made without a catalog names both imports. The module paths stay importable. A 2.0 composition root then reads:
 
 ```python
 from lionagi import iModel
