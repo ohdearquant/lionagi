@@ -29,14 +29,17 @@ def lookup_context_window(
     lower-cased form is a provider key of the catalog; an alias or any other name is no hint.
 
     ``provider_catalog`` is used as given; when it is None the installed provider hub's catalog
-    is loaded. A hub that is missing or cannot be loaded raises the loader's typed error
+    is loaded and a ``DeprecationWarning`` says that lionagi 2.0.0 no longer loads it. A hub
+    that is missing or cannot be loaded raises the loader's typed error
     (``MissingFeatureError``, ``ProviderContractVersionError`` or ``ProviderActivationError``)
     rather than answering with the estimate.
     """
     if provider_catalog is None:
         from lionagi.service.connections._provider_compat import default_provider_catalog
+        from lionagi.service.connections.registry import _warn_automatic_context_window
 
         provider_catalog = default_provider_catalog()
+        _warn_automatic_context_window(model_name)
     # The earlier lookup matched a hint against provider keys only, so an alias or a padded
     # name was no hint; the catalog also resolves aliases, which would read another table.
     provider_keys = {fragment.key for fragment in provider_catalog.providers}
@@ -73,7 +76,8 @@ def get_context_window(branch: Branch) -> int:
     """Resolve context window: endpoint config > provider lookup > default (128k).
 
     The provider lookup reads the catalog the branch's chat model was built with
-    (``provider_catalog``). A model built without one uses the installed provider hub's catalog.
+    (``provider_catalog``). A model built without one uses the installed provider hub's catalog,
+    with the deprecation warning :func:`lookup_context_window` gives.
     """
     try:
         endpoint = branch.chat_model.endpoint

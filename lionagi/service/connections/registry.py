@@ -1447,3 +1447,25 @@ def _stacklevel_outside(looked_past: tuple[str, ...], silent: tuple[str, ...] = 
         frame = parent
         level += 1
     return None
+
+
+def _warn_automatic_context_window(model_name: str) -> None:
+    """Warn that a context window read from the bundled provider catalog, with no
+    ``provider_catalog`` given, is not read that way in 2.0.0.
+
+    The warning is named and silenced as the automatic selection warning is: it names the
+    first line on the call stack outside lionagi and pydantic, and is not emitted when that
+    line is in lionhub.
+    """
+    stacklevel = _stacklevel_outside(*_package_prefixes())
+    if stacklevel is None:
+        return
+    message = (
+        f"The context window of {model_name!r} was read from the bundled provider catalog "
+        f"{_NO_CATALOG_REASON}. lionagi {REMOVAL_RELEASE} removes this automatic lookup: set "
+        "context_window on the endpoint's config, or pass "
+        "provider_catalog=compose_provider_catalog(get_provider_manifest()) "
+        "(from lionagi.service.connections and lionhub.providers) to the lookup or to an "
+        "iModel built from a provider name."
+    )
+    warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)
