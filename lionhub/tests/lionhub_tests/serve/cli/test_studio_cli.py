@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1608,6 +1609,106 @@ def test_backend_starts_from_a_pip_install_without_apps_tree(monkeypatch, capsys
     mock_run.assert_called_once()
     captured = capsys.readouterr()
     assert "studio backend not found" not in captured.err
+
+
+# lionagi 2.0.0 stops shipping the application: a launch that serves it says so, once
+
+
+@pytest.fixture()
+def bundled_warning(monkeypatch):
+    """The Studio CLI module with no warning given yet and its console line recorded."""
+    import lionhub.serve.cli.studio as studio_mod
+
+    lines: list[str] = []
+    monkeypatch.setattr(studio_mod, "_bundled_application_warned", False)
+    monkeypatch.setattr(studio_mod, "warn", lines.append)
+    monkeypatch.setattr(studio_mod, "console_lines", lines, raising=False)
+    return studio_mod
+
+
+def _bundled_warnings(caught) -> list:
+    return [
+        item
+        for item in caught
+        if issubclass(item.category, DeprecationWarning)
+        and "ships inside lionagi" in str(item.message)
+    ]
+
+
+@pytest.mark.parametrize("argv", [["studio", "--no-open"], ["studio", "--no-frontend"]])
+def test_a_launch_says_once_that_2_0_0_stops_shipping_the_application(bundled_warning, argv):
+    from lionagi._deprecation import REMOVAL_RELEASE
+    from lionhub.serve.cli.main import main
+
+    with _stubbed_serve() as mock_run, warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert main(argv) == 0
+    mock_run.assert_called_once()
+    found = _bundled_warnings(caught)
+    assert len(found) == 1, [str(item.message) for item in caught]
+    message = str(found[0].message)
+    assert f"lionagi {REMOVAL_RELEASE} no longer includes it" in message
+    assert "installed separately" in message
+    assert found[0].filename == bundled_warning.__file__
+    assert bundled_warning.console_lines == [message]
+
+
+def test_a_second_launch_in_the_same_process_does_not_repeat_it(bundled_warning):
+    with _stubbed_serve(), warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert bundled_warning._start_backend_only("127.0.0.1", 8765) == 0
+        assert bundled_warning._start_backend_only("127.0.0.1", 8765) == 0
+    assert len(_bundled_warnings(caught)) == 1
+    assert len(bundled_warning.console_lines) == 1
+
+
+def test_the_dev_launch_says_it_too(bundled_warning, tmp_path, monkeypatch):
+    monkeypatch.setattr(bundled_warning.shutil, "which", lambda name: "/usr/bin/node")
+    monkeypatch.setattr(bundled_warning, "_ensure_apps_importable", lambda: True)
+    with (
+        _stubbed_serve() as mock_run,
+        patch.object(bundled_warning, "_launch_vite_dev", return_value=None),
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always")
+        assert bundled_warning._start_local("127.0.0.1", 45241, 4000, tmp_path, True) == 0
+    mock_run.assert_called_once()
+    assert len(_bundled_warnings(caught)) == 1
+    assert len(bundled_warning.console_lines) == 1
+
+
+def test_an_absent_application_is_reported_without_it(bundled_warning, monkeypatch):
+    import uvicorn
+
+    monkeypatch.setattr(bundled_warning, "_studio_application_missing", lambda: True)
+
+    def run(*args, **kwargs):
+        raise AssertionError("the server started without an application")
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert bundled_warning._start_backend_only("127.0.0.1", 8765) == 1
+    assert _bundled_warnings(caught) == []
+    assert bundled_warning.console_lines == []
+
+
+def test_pairing_with_a_running_daemon_serves_nothing_and_says_nothing(
+    bundled_warning, monkeypatch
+):
+    import uvicorn
+
+    monkeypatch.setattr(bundled_warning, "_code_from_running_daemon", lambda port: "a-code")
+
+    def run(*args, **kwargs):
+        raise AssertionError("a second server started")
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert bundled_warning._start_hosted("127.0.0.1", 8765, no_open=True) == 0
+    assert _bundled_warnings(caught) == []
+    assert bundled_warning.console_lines == []
 
 
 # pairing: `li studio` opens the hosted page with a one-time code, never the bearer
