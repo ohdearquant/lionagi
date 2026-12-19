@@ -970,37 +970,40 @@ def test_an_argon_name_has_the_argon_context_window(spec):
     assert lookup_context_window(spec, "gemini_code") == 1_048_576
 
 
-_GEMINI_4_DISPLAY_NAMES = sorted(
-    resolve_agy_model(f"gemini-4-{family}-{tier}")
-    for family, tiers in (
-        ("neon", ("low", "medium", "high", "xhigh")),
-        ("carbon", ("low", "medium", "high")),
-        ("hydrogen", ("low", "medium", "high", "xhigh")),
+_GEMINI_DISPLAY_NAMES = sorted(
+    resolve_agy_model(f"{short_name}-{tier}")
+    for short_name, tiers in (
+        ("gemini-4-neon", ("low", "medium", "high", "xhigh")),
+        ("gemini-4-carbon", ("low", "medium", "high")),
+        ("gemini-4-hydrogen", ("low", "medium", "high", "xhigh")),
+        ("gemini-helium", ("low", "medium", "high", "xhigh")),
     )
     for tier in tiers
 )
 
 
-def test_the_display_names_cover_every_gemini_4_tier():
-    assert len(set(_GEMINI_4_DISPLAY_NAMES)) == 11
-    assert "Gemini Neon (XHigh)" in _GEMINI_4_DISPLAY_NAMES
-    assert "Gemini Hydrogen (XHigh)" in _GEMINI_4_DISPLAY_NAMES
+def test_the_display_names_cover_every_gemini_family_tier():
+    assert len(set(_GEMINI_DISPLAY_NAMES)) == 15
+    assert "Gemini Neon (XHigh)" in _GEMINI_DISPLAY_NAMES
+    assert "Gemini Hydrogen (XHigh)" in _GEMINI_DISPLAY_NAMES
+    assert "Gemini Helium (XHigh)" in _GEMINI_DISPLAY_NAMES
 
 
 @pytest.mark.parametrize(
     "name",
     [
-        *sorted(set(_GEMINI_4_DISPLAY_NAMES)),
+        *sorted(set(_GEMINI_DISPLAY_NAMES)),
         "gemini-4-neon",
         "gemini-4-carbon",
         "gemini-4-hydrogen",
+        "gemini-helium",
     ],
 )
-def test_every_gemini_4_name_reads_its_family_window(name):
+def test_every_gemini_family_name_reads_its_window(name):
     assert lookup_context_window(name, "gemini_code") == 1_048_576
 
 
-@pytest.mark.parametrize("name", ["neon-7b", "carbon-7b", "hydrogen-7b"])
+@pytest.mark.parametrize("name", ["neon-7b", "carbon-7b", "hydrogen-7b", "helium-7b"])
 def test_a_family_word_in_another_name_reads_no_gemini_window(name):
     assert lookup_context_window(name) == 128_000
 

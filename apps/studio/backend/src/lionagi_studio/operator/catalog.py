@@ -33,8 +33,15 @@ CODEX_EFFORTS: tuple[OperatorEffort, ...] = (
     "ultra",
 )
 # agy (the gemini-code CLI) has no effort kwarg at all -- effort folds into the
-# --model name as Low/Medium/High, so only those three tiers are meaningful.
-GEMINI_EFFORTS: tuple[OperatorEffort, ...] = ("low", "medium", "high")
+# --model name as a tier: Low, Medium, High, and XHigh on a family that has it.
+GEMINI_EFFORTS: tuple[OperatorEffort, ...] = ("low", "medium", "high", "xhigh")
+# The tier each Gemini effort names in the display name agy is sent.
+_GEMINI_TIER_NAMES: dict[str, str] = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh",
+}
 
 _PROVIDER_EFFORTS: dict[OperatorProvider, tuple[OperatorEffort, ...]] = {
     "claude_code": CLAUDE_EFFORTS,
@@ -99,12 +106,11 @@ def model_effort_choices(model: str) -> tuple[OperatorEffort, ...]:
     spec = _BY_ID.get(model)
     if spec is None:
         return ()
+    from lionhub.providers.google._agy_models import resolve_agy_model
     from lionhub.providers.model_spec import (
         _CODEX_NO_MINIMAL_MODELS,
-        _GEMINI_EFFORT_CLAMP,
         _clamp_claude_effort,
         _clamp_codex_effort,
-        _clamp_gemini_effort,
     )
 
     offered = _PROVIDER_EFFORTS[spec.provider]
@@ -118,12 +124,14 @@ def model_effort_choices(model: str) -> tuple[OperatorEffort, ...]:
             and not (spec.id in _CODEX_NO_MINIMAL_MODELS and e == "minimal")
         )
     if spec.provider == "gemini_code":
-        # Gemini has no effort kwarg: the level becomes part of the model name,
-        # so "honored" means the tier this effort names is the tier that gets
-        # requested.
-        is_pro = "pro" in spec.id
+        # Gemini has no effort kwarg: the level becomes the tier in the model
+        # name, so "honored" means the display name the request resolves to
+        # carries the tier this effort names. XHigh is offered only on a family
+        # that has it.
         return tuple(
-            e for e in offered if _clamp_gemini_effort(e, is_pro) == _GEMINI_EFFORT_CLAMP.get(e)
+            e
+            for e in offered
+            if resolve_agy_model(spec.id, e).endswith(f" ({_GEMINI_TIER_NAMES[e]})")
         )
     return offered
 
