@@ -175,9 +175,15 @@ def test_names_outside_the_mapping_are_left_alone(mapping, name):
 
 
 def _form_pile_json() -> str:
-    """A real serialized Pile of a WorkForm, as lionagi 1.x writes it today."""
+    """A real serialized Pile of a WorkForm, as lionagi 1.x writes it today.
+
+    WorkForm lives in lionhub, so a test that needs this data is skipped where lionhub cannot
+    be imported; the converter itself imports only the standard library.
+    """
     from lionagi.protocols.generic.pile import Pile
-    from lionhub.orchestration.work.form import FieldSpec, WorkForm
+
+    form_module = pytest.importorskip("lionhub.orchestration.work.form")
+    FieldSpec, WorkForm = form_module.FieldSpec, form_module.WorkForm
 
     form = WorkForm(
         title="names lionagi.work.form.WorkForm in text", fields={"a": FieldSpec(name="a")}
