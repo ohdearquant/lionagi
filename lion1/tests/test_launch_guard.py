@@ -1488,9 +1488,9 @@ _IMPORTED = frozenset(
     | {"email", "errno", "fcntl", "fnmatch", "fractions", "functools", "getpass", "glob", "hashlib", "html"}
     | {"http", "importlib", "inspect", "io", "ipaddress", "itertools", "json", "keyword", "math"}
     | {"operator", "os", "pathlib", "plistlib", "posixpath", "re", "secrets", "select", "selectors"}
-    | {"shlex", "shutil", "signal", "socket", "ssl", "stat", "string", "struct", "subprocess", "sys"}
-    | {"tarfile", "tempfile", "termios", "textwrap", "threading", "time", "tokenize", "tomllib", "types"}
-    | {"typing", "unicodedata", "urllib", "uuid", "warnings", "weakref", "xml"}
+    | {"shlex", "shutil", "signal", "socket", "sqlite3", "ssl", "stat", "string", "struct", "subprocess"}
+    | {"sys", "tarfile", "tempfile", "termios", "textwrap", "threading", "time", "tokenize", "tomllib"}
+    | {"types", "typing", "unicodedata", "urllib", "uuid", "warnings", "weakref", "xml"}
     | {"daytona", "fastapi", "httpx", "mcp", "mlx_whisper", "numpy", "prompt_toolkit", "pydantic"}
     | {"pydantic_core", "rich", "runta", "sounddevice", "starlette", "swebench", "uvicorn"}
 )

@@ -35,17 +35,17 @@ from .record import Entry, Kind, ViewEntry
 __all__ = (
     "CallStatus",
     "ErrorKind",
-    "MemoryStore",
-    "RunStore",
-    "SqliteStore",
     "StoreError",
+    "RunStore",
     "message_row",
+    "MemoryStore",
+    "SqliteStore",
 )
 
 if TYPE_CHECKING:
     from .actor import Run
 
-T = TypeVar("T")
+_T = TypeVar("_T")
 
 # how a model call closed: a reply taken, a reply the backend refused to hand on, a call an interrupt
 # cut, a call that raised or that the run's end left open
@@ -217,7 +217,7 @@ class _TableStore:
     """The protocol over four tables; a subclass gives `_tx`, which runs a function on one
     transaction's `_Rows` and returns what it returns, all of its writes or none."""
 
-    async def _tx(self, fn: Callable[[_Rows], T], *, write: bool) -> T:
+    async def _tx(self, fn: Callable[[_Rows], _T], *, write: bool) -> _T:
         raise NotImplementedError
 
     async def open(
@@ -520,7 +520,7 @@ class MemoryStore(_TableStore):
         self._calls: dict[str, dict] = {}
         self._steps: dict[str, dict[int, dict]] = {}
 
-    async def _tx(self, fn: Callable[[_Rows], T], *, write: bool) -> T:
+    async def _tx(self, fn: Callable[[_Rows], _T], *, write: bool) -> _T:
         return fn(_MemoryRows(self))
 
 
@@ -642,7 +642,7 @@ class SqliteStore(_TableStore):
                 self._conn.close()
                 self._conn = None
 
-    def _run(self, fn: Callable[[_Rows], T], write: bool) -> T:
+    def _run(self, fn: Callable[[_Rows], _T], write: bool) -> _T:
         with self._lock:
             conn = self._conn
             if conn is None:
@@ -656,5 +656,5 @@ class SqliteStore(_TableStore):
             conn.execute("COMMIT")
             return out
 
-    async def _tx(self, fn: Callable[[_Rows], T], *, write: bool) -> T:
+    async def _tx(self, fn: Callable[[_Rows], _T], *, write: bool) -> _T:
         return await asyncio.to_thread(self._run, fn, write)
