@@ -31,7 +31,7 @@ def test_show_cli_and_machine_report_missing_program_as_unknown(profile, monkeyp
     assert main(["profile", "show", "reviewer", "--check-availability", "--machine"]) == 0
     result = json.loads(capfd.readouterr().out)
     assert result["ok"], result
-    assert result["data"]["cli_model"]["name"] == "Gemini 4 Hydrogen (High)"
+    assert result["data"]["cli_model"]["name"] == "Gemini Hydrogen (High)"
     assert result["data"]["cli_model"]["availability"] == "unknown"
     assert result["data"]["cli_model"]["reason"] == "the Antigravity CLI 'agy' was not found"
 
@@ -91,8 +91,8 @@ def listing(*rows, name="models", status="SUCCESS", **extra):
     )
 
 
-_MATCH = {"id": "hydrogen-high", "label": "Gemini 4 Hydrogen (High)"}
-_OTHER = {"id": "hydrogen-low", "label": "Gemini 4 Hydrogen (Low)"}
+_MATCH = {"id": "hydrogen-high", "label": "Gemini Hydrogen (High)"}
+_OTHER = {"id": "hydrogen-low", "label": "Gemini Hydrogen (Low)"}
 
 
 _UNREAD = "what the CLI printed is not a complete, recognized model list"
@@ -103,7 +103,7 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
     [
         ("normal", listing(_MATCH), "available", "the account's model list names it"),
         ("normal", listing(_OTHER), "unavailable", "read now, does not name it"),
-        ("normal", listing({"id": "Gemini 4 Hydrogen (High)"}), "available", "names it"),
+        ("normal", listing({"id": "Gemini Hydrogen (High)"}), "available", "names it"),
         ("normal", listing(), "unknown", _UNREAD),
         ("normal", listing(_MATCH, {}), "unknown", _UNREAD),
         ("normal", listing(_OTHER, next_page_token="more"), "unknown", _UNREAD),
@@ -119,7 +119,10 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
             "unknown",
             "the model listing failed (the CLI exited with status 1)",
         ),
-        ("warning", listing(_OTHER), "unknown", "wrote to its standard error"),
+        # agy reports progress on its standard error: a complete listing is read anyway.
+        ("warning", listing(_OTHER), "unavailable", "read now, does not name it"),
+        ("warning", listing(_MATCH), "available", "the account's model list names it"),
+        ("warning", listing(_MATCH, status="ERROR"), "unknown", "wrote to its standard error"),
         ("normal", listing(_MATCH, {"id": "x" * 65537}), "unknown", "more than 64 KiB"),
     ],
     ids=(
@@ -137,6 +140,8 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
         "unsupported",
         "failure",
         "diagnostic",
+        "diagnostic-names-it",
+        "diagnostic-unread",
         "oversize",
     ),
 )
@@ -164,7 +169,7 @@ def test_a_failed_listing_reports_its_status_and_none_of_what_the_cli_wrote(prof
     ("mode", "rows", "reason"),
     [
         ("helper", [_MATCH, {"id": "x" * 65537}], "more than 64 KiB"),
-        ("helper-warning", [_MATCH], "wrote to its standard error"),
+        ("helper-warning", [], "wrote to its standard error"),
     ],
     ids=["oversize", "diagnostic"],
 )
@@ -231,7 +236,7 @@ def test_a_listing_refused_unread_leaves_no_process_of_its_group(
 def test_plain_profile_does_not_start_cli(profile, agy, capfd):
     assert main(["profile", "show", "reviewer"]) == 0
     shown = capfd.readouterr().out
-    assert "Gemini 4 Hydrogen (High)" in shown
+    assert "Gemini Hydrogen (High)" in shown
     assert "not_checked" in shown
     assert not (agy / "launched").exists()
 
@@ -312,7 +317,7 @@ async def test_cancelling_the_listing_reaps_the_child(profile, agy):
     from lionhub.providers.google.gemini_code import _probe_agy_model
 
     (agy / "mode").write_text("wait")
-    task = asyncio.create_task(_probe_agy_model("Gemini 4 Hydrogen (High)", {}))
+    task = asyncio.create_task(_probe_agy_model("Gemini Hydrogen (High)", {}))
     try:
         async with asyncio.timeout(5):
             while not (agy / "launched").exists():

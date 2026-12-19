@@ -1915,13 +1915,14 @@ the provider request models themselves (`ClaudeEffort` for `claude_code`,
 the codex effort-ceiling tables in `lionhub.providers.model_spec` for `codex`, and
 `resolve_agy_model` — which folds effort into the model name rather than
 taking a separate parameter — for `gemini_code`). `model_effort_choices`
-derives the efforts it offers for a given model from the same clamp
-functions the request-build path applies (`_clamp_claude_effort`,
-`_clamp_codex_effort`, `_clamp_gemini_effort`), rather than restating a
-second copy of the ceilings: an effort is offered only when clamping it
-for that model is a no-op. This matters because the request path clamps
-silently — Claude turns `ultra` into `max`, most Codex models turn
-`max`/`ultra` into `xhigh`, Gemini Pro has no Medium tier — and
+derives the efforts it offers for a given model from the same functions
+the request-build path applies (`_clamp_claude_effort`,
+`_clamp_codex_effort`, and for `gemini_code` the tier `resolve_agy_model`
+puts in the display name), rather than restating a second copy of the
+ceilings: an effort is offered only when the request sends it unchanged.
+This matters because the request path clamps silently — Claude turns
+`ultra` into `max`, most Codex models turn `max`/`ultra` into `xhigh`,
+Gemini Carbon has no XHigh tier and is sent High — and
 offering a value the request would silently change is worse than not
 offering it: the operator picks one level and a different one runs with
 nothing said. `resolve_selection` validates a client's requested
