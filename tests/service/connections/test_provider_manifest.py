@@ -26,6 +26,7 @@ _PROVIDERS = "lionhub.providers"
 _CONFIG_PACKAGES = (
     "ag2",
     "anthropic",
+    "context_dev",
     "deepseek",
     "exa",
     "firecrawl",
@@ -377,8 +378,8 @@ def test_manifest_import_and_call_load_no_implementation():
         }
     )
     # A shrinking population would make the absence checks below vacuous.
-    assert len(config_modules) == 15
-    assert len(implementation_modules) == 34
+    assert len(config_modules) == 16
+    assert len(implementation_modules) == 35
 
     result = _run_child(
         _PURITY_CHILD,
@@ -404,7 +405,7 @@ def test_manifest_import_and_call_load_no_implementation():
 
 def test_import_and_reload_preserve_metadata_without_publishing_before_a_default_listing():
     result = _run_child(_IMPORT_CHILD, _LIONHUB_SRC)
-    assert result["count"] == 37
+    assert result["count"] == 38
     assert result["plain"]
     assert result["reloaded"]
     assert result["unchanged"]
@@ -474,7 +475,7 @@ def test_manifest_matches_registry_registration():
         _describe(mismatch) for mismatch in mismatches
     )
     # A shrinking registry population would make the comparisons above vacuous.
-    assert result["counts"] == {"fragments": 18, "compared": 37}
+    assert result["counts"] == {"fragments": 19, "compared": 38}
 
 
 # The order in which an unhinted context-window lookup scans the providers' tables.
