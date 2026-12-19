@@ -33,8 +33,8 @@ A name is rewritten by an exact symbol row first, then by the longest module row
 the name or at a dot, keeping the rest of the name. Originals are never changed: each file is
 written to the output directory under its own name, only after its converted form converts
 again with no further change. Beside each copy a record, ``<name>.migration.json``, names the
-converter version, the mapping and its digest, the digests of both files and every rewrite. Both
-take the original's permission bits. A file in an unsupported format, with a JSON object that
+converter version, the mapping and its digest, the digests of both files and every rewrite. Each
+is created with the original's read, write and execute bits and none it lacks. A file in an unsupported format, with a JSON object that
 repeats a key, or with a malformed name in one of those fields, is reported and not written.
 """
 
@@ -393,8 +393,8 @@ def convert_file(
 ) -> FileReport:
     """Convert one file into ``output_dir`` and report the outcome; the original is not changed.
 
-    The copy is written with its record, ``<name>.migration.json``, beside it; both take the
-    original's permission bits. Neither is written when the file is refused, and an existing
+    The copy is written with its record, ``<name>.migration.json``, beside it; each is created
+    with the original's read, write and execute bits and none it lacks. Neither is written when the file is refused, and an existing
     copy or record is never replaced.
     """
     source = Path(path)
@@ -416,7 +416,8 @@ def convert_file(
                 return report
         with open(source, encoding="utf-8", newline="") as handle:
             text = handle.read()
-            mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
+            # Read, write and execute bits only: a copy never inherits setuid, setgid or sticky.
+            mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode) & 0o777
     except (OSError, UnicodeDecodeError) as exc:
         report.problems.append(f"cannot read: {exc}")
         return report
@@ -496,7 +497,7 @@ def _write_new(target: Path, text: str, mode: int) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        os.chmod(temp, mode)
+            _set_mode(handle.fileno(), temp, mode)
         try:
             os.link(temp, target)
         except FileExistsError:
@@ -513,14 +514,30 @@ def _write_new(target: Path, text: str, mode: int) -> None:
 
 
 def _write_exclusively(target: Path, text: str, mode: int) -> None:
-    with open(target, "x", encoding="utf-8", newline="") as handle:
-        try:
+    # Created with no bit beyond ``mode`` (the umask can only remove some), so the text is never
+    # readable more broadly than the original while it is written.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(target, flags, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-            os.chmod(target, mode)
-        except BaseException:
-            handle.close()
-            target.unlink(missing_ok=True)
-            raise
+            _set_mode(handle.fileno(), target, mode)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def _set_mode(fd: int, path: Path | str, mode: int) -> None:
+    """Give the open file ``fd`` exactly the permission bits ``mode``.
+
+    The bits go on the descriptor, so a name replaced by a link in the meantime cannot carry
+    them to another file. ``path`` is used only where ``os.fchmod`` does not exist (Windows
+    before Python 3.13), where the bits mean little.
+    """
+    if hasattr(os, "fchmod"):
+        os.fchmod(fd, mode)
+    else:
+        os.chmod(path, mode)
 
 
 def convert_files(

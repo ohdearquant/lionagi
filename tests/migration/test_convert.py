@@ -507,6 +507,89 @@ def test_the_copy_and_its_record_keep_the_original_permissions(
         assert stat.S_IMODE(os.stat(written).st_mode) == 0o750, written
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+def test_a_private_original_is_never_readable_more_broadly_while_it_is_copied(
+    tmp_path, mapping, monkeypatch, hard_links
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    source.chmod(0o600)
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+    # The mode of every file the converter opens for writing, read before any text goes in.
+    created = []
+    real_fdopen = os.fdopen
+
+    def fdopen(fd, *args, **kwargs):
+        created.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(conv.os, "fdopen", fdopen)
+    previous = os.umask(0o022)
+    try:
+        report = conv.convert_file(source, tmp_path / "out", mapping)
+    finally:
+        os.umask(previous)
+    assert report.status == "converted"
+    # A temporary file for the record and one for the copy, then, without hard links, each
+    # created again under its own name.
+    assert len(created) == (2 if hard_links else 4), created
+    assert all(mode & ~0o600 == 0 for mode in created), created
+    for written in (report.output, report.record):
+        assert stat.S_IMODE(os.stat(written).st_mode) == 0o600, written
+
+
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="the path form is the only one there")
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+def test_the_bits_are_set_on_the_open_file_never_through_its_name(
+    tmp_path, mapping, monkeypatch, hard_links
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+
+    def chmod(*args, **kwargs):
+        raise AssertionError("a name can be replaced by a link before chmod follows it")
+
+    monkeypatch.setattr(conv.os, "chmod", chmod)
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_setuid_setgid_and_sticky_bits_are_not_copied(tmp_path, mapping, monkeypatch):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    source.chmod(0o750)
+    # Many file systems refuse these bits to an unprivileged owner, so the original reports
+    # them instead of carrying them.
+    special = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
+    original = source.stat()
+    real_fstat = os.fstat
+
+    def fstat(fd):
+        result = real_fstat(fd)
+        if os.path.samestat(result, original):
+            return os.stat_result((result.st_mode | special, *tuple(result)[1:]))
+        return result
+
+    monkeypatch.setattr(conv.os, "fstat", fstat)
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted"
+    for written in (report.output, report.record):
+        assert stat.S_IMODE(os.stat(written).st_mode) == 0o750, written
+
+
 def test_a_file_system_without_hard_links_still_gets_the_copy_and_record(
     tmp_path, mapping, monkeypatch
 ):
