@@ -14,8 +14,8 @@ def test_parse_model_spec_folds_effort_suffix_for_gemini_code():
     """gemini-code now supports effort levels — folded into the agy model-name
     suffix downstream via resolve_agy_model — so an embedded '-high' suffix
     parses instead of raising."""
-    ms = parse_model_spec("gemini-code/gemini-3.1-pro-high")
-    assert ms.model == "gemini-code/gemini-3.1-pro"
+    ms = parse_model_spec("gemini-code/gemini-4-carbon-high")
+    assert ms.model == "gemini-code/gemini-4-carbon"
     assert ms.effort == "high"
 
 
@@ -215,10 +215,10 @@ def test_build_chat_model_folds_effort_into_gemini_code_model_name():
     from lionhub.orchestration.spawn import build_chat_model
 
     chat_model = build_chat_model(
-        "gemini-code", "gemini-3.5-flash", False, False, None, "high", False
+        "gemini-code", "gemini-4-carbon", False, False, None, "high", False
     )
     assert isinstance(chat_model, str), f"expected bare spec string, got {type(chat_model)}"
-    assert chat_model == "gemini-code/Gemini 3.5 Flash (High)"
+    assert chat_model == "gemini-code/Gemini Carbon (High)"
 
 
 def test_build_chat_model_folds_max_effort_to_high_for_gemini_code():
@@ -226,19 +226,19 @@ def test_build_chat_model_folds_max_effort_to_high_for_gemini_code():
     from lionhub.orchestration.spawn import build_chat_model
 
     chat_model = build_chat_model(
-        "gemini-code", "gemini-3.5-flash", False, False, None, "max", False
+        "gemini-code", "gemini-4-carbon", False, False, None, "max", False
     )
-    assert chat_model == "gemini-code/Gemini 3.5 Flash (High)"
+    assert chat_model == "gemini-code/Gemini Carbon (High)"
 
 
-def test_build_chat_model_folds_medium_effort_to_high_for_gemini_pro():
-    """Gemini 3.1 Pro has no Medium tier — medium clamps to High."""
+def test_build_chat_model_folds_xhigh_effort_to_high_for_gemini_carbon():
+    """Gemini Carbon has no XHigh tier — xhigh clamps to High."""
     from lionhub.orchestration.spawn import build_chat_model
 
     chat_model = build_chat_model(
-        "gemini-code", "gemini-3.1-pro", False, False, None, "medium", False
+        "gemini-code", "gemini-4-carbon", False, False, None, "xhigh", False
     )
-    assert chat_model == "gemini-code/Gemini 3.1 Pro (High)"
+    assert chat_model == "gemini-code/Gemini Carbon (High)"
 
 
 def test_build_chat_model_explicit_qualified_model_wins_over_effort():
@@ -247,9 +247,9 @@ def test_build_chat_model_explicit_qualified_model_wins_over_effort():
     from lionhub.orchestration.spawn import build_chat_model
 
     chat_model = build_chat_model(
-        "gemini-code", "Gemini 3.5 Flash (Low)", False, False, None, "high", False
+        "gemini-code", "Gemini Carbon (Low)", False, False, None, "high", False
     )
-    assert chat_model == "gemini-code/Gemini 3.5 Flash (Low)"
+    assert chat_model == "gemini-code/Gemini Carbon (Low)"
 
 
 def test_build_chat_model_no_effort_leaves_gemini_model_unresolved():
@@ -258,10 +258,8 @@ def test_build_chat_model_no_effort_leaves_gemini_model_unresolved():
     spec passes through and is resolved lazily in GeminiCodeRequest.as_cmd_args()."""
     from lionhub.orchestration.spawn import build_chat_model
 
-    chat_model = build_chat_model(
-        "gemini-code", "gemini-3.5-flash", False, False, None, None, False
-    )
-    assert chat_model == "gemini-code/gemini-3.5-flash"
+    chat_model = build_chat_model("gemini-code", "gemini-4-carbon", False, False, None, None, False)
+    assert chat_model == "gemini-code/gemini-4-carbon"
 
 
 def test_resolve_persisted_effort_gemini_code_keeps_requested_effort():
@@ -277,7 +275,7 @@ def test_resolve_persisted_effort_gemini_code_keeps_requested_effort():
     provider = "gemini-code"
     assert provider not in PROVIDER_EFFORT_KWARG
 
-    chat_model = build_chat_model(provider, "gemini-3.5-flash", False, False, None, "high", False)
+    chat_model = build_chat_model(provider, "gemini-4-carbon", False, False, None, "high", False)
     assert isinstance(chat_model, str)
 
     result = resolve_persisted_effort(provider, chat_model, "high")
@@ -305,9 +303,9 @@ def test_build_chat_model_mixed_case_effort_folds_correct_gemini_tier():
     from lionhub.orchestration.spawn import build_chat_model
 
     chat_model = build_chat_model(
-        "gemini-code", "gemini-3.5-flash", False, False, None, "High", False
+        "gemini-code", "gemini-4-carbon", False, False, None, "High", False
     )
-    assert chat_model == "gemini-code/Gemini 3.5 Flash (High)", (
+    assert chat_model == "gemini-code/Gemini Carbon (High)", (
         f"mixed-case --effort must not misclamp, got {chat_model!r}"
     )
 
@@ -315,8 +313,8 @@ def test_build_chat_model_mixed_case_effort_folds_correct_gemini_tier():
 def test_build_chat_model_mixed_case_effort_matches_lowercase_equivalent():
     from lionhub.orchestration.spawn import build_chat_model
 
-    mixed = build_chat_model("gemini-code", "gemini-3.5-flash", False, False, None, "HIGH", False)
-    lower = build_chat_model("gemini-code", "gemini-3.5-flash", False, False, None, "high", False)
+    mixed = build_chat_model("gemini-code", "gemini-4-carbon", False, False, None, "HIGH", False)
+    lower = build_chat_model("gemini-code", "gemini-4-carbon", False, False, None, "high", False)
     assert mixed == lower
 
 
@@ -479,7 +477,7 @@ def test_gemini_ultra_folds_to_high():
     from lionhub.orchestration.spawn import build_chat_model
 
     chat_model = build_chat_model(
-        "gemini-code", "gemini-3.5-flash", False, False, None, "ultra", False
+        "gemini-code", "gemini-4-carbon", False, False, None, "ultra", False
     )
     assert isinstance(chat_model, str)
     assert "High" in chat_model

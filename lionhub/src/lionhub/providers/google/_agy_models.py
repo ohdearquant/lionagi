@@ -183,7 +183,7 @@ def resolve_agy_model(
         return model
     if effort is None:
         return target
-    # A display name with no tier (Claude or GPT-OSS through agy) takes no effort.
+    # A display name with no tier (an Orchestrator model through agy) takes no effort.
     return _with_tier(target, effort) or target
 
 

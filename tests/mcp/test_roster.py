@@ -633,7 +633,7 @@ def test_fields_can_ask_for_settings_a_profile_need_not_declare(roots):
 @pytest.mark.parametrize(
     ("model", "effort", "expected"),
     [
-        ("gemini-code", "low", "Gemini 4 Argon (Low)"),
+        ("gemini-code", "low", "Gemini Neon (Low)"),
         ("gemini_code/gemini-4-hydrogen", "xhigh", "Gemini Hydrogen (XHigh)"),
         ("gemini-code/gemini-4-hydrogen-low", "xhigh", "Gemini Hydrogen (XHigh)"),
         ("gemini-cli/custom-model-2027", "high", "custom-model-2027"),

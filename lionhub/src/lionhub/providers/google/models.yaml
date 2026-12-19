@@ -17,29 +17,29 @@ gemini:
 gemini_code:
   # The model a request that names none runs, and the specs that name only the
   # provider.
-  default_model: gemini-4-argon
+  default_model: gemini-4-neon
   bare_specs: [gemini-code, gemini_code, gemini-cli, gemini_cli]
 
-  # `agy --model` takes a display name, and a Gemini display name carries its
-  # effort as a tier in brackets: "Gemini Neon (High)". Each family below is
-  # the display name without the bracket, with the tiers agy serves for it. A
-  # display name is the family, a space, and one tier in brackets.
+  # Every model below is one `agy --output-format=json models` lists (agy
+  # 1.5.30): its rows are an id and a display name.
+  #
+  # `agy --model` takes a display name, and a display name carries its effort as
+  # a tier in brackets: "Gemini Neon (High)". Each family below is the display
+  # name without the bracket, with the tiers agy serves for it. A display name
+  # is the family, a space, and one tier in brackets.
   families:
-    Gemini 4 Argon: [Low, Medium, High]
     Gemini Neon: [Low, Medium, High, XHigh]
     Gemini Carbon: [Low, Medium, High]
     Gemini Hydrogen: [Low, Medium, High, XHigh]
     Gemini Helium: [Low, Medium, High, XHigh]
-    Gemini 3.8 Flash: [Low, Medium, High]
-    Gemini 3.6 Flash: [Low, Medium, High]
-    Gemini 3.5 Flash: [Low, Medium, High]
-    Gemini 3.1 Pro: [Low, High]
+    Claude Opus 5.5: [Low, Medium, High]
+    Claude Sonnet 5.5: [Low, Medium, High]
 
-  # Display names agy serves that take no tier: an effort does not change them.
+  # Display names agy serves whose bracket is not a tier: an effort does not
+  # change them.
   untiered_models:
-    - Claude Sonnet 4.6 (Thinking)
-    - Claude Opus 4.6 (Thinking)
-    - GPT-OSS 120B (Medium)
+    - Orchestrator (Neon)
+    - Orchestrator (Carbon)
 
   # Families agy has renamed: the name it served a family under, and the name it
   # serves that family under now. A display name under the former name, such as
@@ -53,14 +53,12 @@ gemini_code:
   # Short names and the display name each stands for. A short name is matched
   # with case and surrounding spaces ignored. When the display name has a tier,
   # the short name also takes a tier suffix, "-low", "-medium", "-high" or
-  # "-xhigh", for each tier its family has ("gemini-4-neon-xhigh"). A name that
-  # is neither a display name nor a short name here is sent to agy as written,
-  # and agy refuses a model it does not serve: a retired id is not turned into
-  # a newer model, and a preview id is not turned into the released one.
+  # "-xhigh", for each tier its family has ("gemini-4-neon-xhigh"); with its
+  # suffix, each short name is agy's own id for that model. A name that is
+  # neither a display name nor a short name here is sent to agy as written, and
+  # agy refuses a model it does not serve: a retired id is not turned into a
+  # newer model, and a preview id is not turned into the released one.
   aliases:
-    gemini-4: Gemini 4 Argon (High)
-    gemini-4-argon: Gemini 4 Argon (High)
-    argon: Gemini 4 Argon (High)
     gemini-4-neon: Gemini Neon (High)
     neon: Gemini Neon (High)
     gemini-4-carbon: Gemini Carbon (High)
@@ -69,21 +67,10 @@ gemini_code:
     hydrogen: Gemini Hydrogen (High)
     gemini-helium: Gemini Helium (High)
     helium: Gemini Helium (High)
-    gemini-3.8-flash: Gemini 3.8 Flash (Medium)
-    gemini-flash: Gemini 3.8 Flash (Medium)
-    flash: Gemini 3.8 Flash (Medium)
-    gemini-3.6-flash: Gemini 3.6 Flash (High)
-    gemini-3.6: Gemini 3.6 Flash (High)
-    gemini-3.5-flash: Gemini 3.5 Flash (Medium)
-    gemini-3.1-pro: Gemini 3.1 Pro (High)
-    gemini-pro: Gemini 3.1 Pro (High)
-    pro: Gemini 3.1 Pro (High)
-    claude-opus: Claude Opus 4.6 (Thinking)
-    opus: Claude Opus 4.6 (Thinking)
-    claude-sonnet: Claude Sonnet 4.6 (Thinking)
-    sonnet: Claude Sonnet 4.6 (Thinking)
-    gpt-oss: GPT-OSS 120B (Medium)
-    gpt-oss-120b: GPT-OSS 120B (Medium)
+    claude-opus-5-5: Claude Opus 5.5 (High)
+    claude-sonnet-5-5: Claude Sonnet 5.5 (High)
+    gemini-pro-orchestrator-neon: Orchestrator (Neon)
+    gemini-pro-orchestrator: Orchestrator (Carbon)
 
   # The tier each lionagi effort level asks for, in order of preference: the
   # first tier the model's family has is used. A family with no tier in the list
@@ -108,13 +95,16 @@ gemini_code:
     gemini-4-argon: 1048576
     gemini-4: 1048576
     argon: 1048576
-    # Neon, Carbon and Hydrogen by the display names the resolver writes
-    # ("Gemini Neon (XHigh)"); their short names already read the "gemini-4"
-    # entry. Their family words are not entries of their own, so another model
-    # whose name contains neon, carbon or hydrogen keeps its own window.
+    # Neon, Carbon, Hydrogen and Helium by the display names the resolver
+    # writes ("Gemini Neon (XHigh)"); the Neon, Carbon and Hydrogen short names
+    # already read the "gemini-4" entry, and Helium's reads "gemini-helium".
+    # Their family words are not entries of their own, so another model whose
+    # name contains neon, carbon, hydrogen or helium keeps its own window.
     gemini neon: 1048576
     gemini carbon: 1048576
     gemini hydrogen: 1048576
+    gemini helium: 1048576
+    gemini-helium: 1048576
     gemini-3.8-flash: 1048576
     gemini-3.6-flash: 1048576
     gemini-3.5-flash: 1048576
