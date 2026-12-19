@@ -22,10 +22,12 @@ from typing import Any
 from hub import khive as khive_module
 from hub.khive import Khive, KhiveError, lit
 from hub.store import Store
+from lion1 import MemoryStore, RunStore, SqliteStore
 
 __all__ = (
     "LionFake",
     "LionKhive",
+    "STORE_KIND",
     "actor_dir",
     "parse",
     "patch_khive",
@@ -585,7 +587,17 @@ class LionKhive:
         return self.lion.answer(ops)
 
 
-def store() -> Store:
+# what `store()` makes: the khive adapter over the in-memory pack, or one of the runtime's own stores
+# (lionagi ADR-0147 D2). conftest's `each_store` sets it per test, so the runtime's tests run on all three
+STORE_KIND = "khive"
+
+
+def store() -> RunStore:
+    """A fresh store of the kind `STORE_KIND` names; the SQLite one holds its database in memory."""
+    if STORE_KIND == "memory":
+        return MemoryStore()
+    if STORE_KIND == "sqlite":
+        return SqliteStore(":memory:")
     return Store(LionKhive())
 
 

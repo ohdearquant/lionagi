@@ -19,7 +19,8 @@ tags:
 > ordinary name on the record, so C5 and D7 (a declaration writes the store) no longer hold and S4
 > is moot. The note commands, their stores and the first-turn `notes kept:` line are a host's,
 > installed by `hub/notes.py`; C7, C8, D3, D6 and S6 describe those. `Actor.notes_for`,
-> `Profile.notes`, `MemoryNoteStore` and `src/lion1/notes.py` are gone. The record and the view stand.
+> `Profile.notes`, `MemoryNoteStore` and `src/lion1/notes.py` are gone. The record and the view
+> stand.
 
 ## Context
 

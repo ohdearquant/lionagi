@@ -15,6 +15,8 @@ from lion1.spec import spec_name
 from tests.lionfake import store as fresh_store
 from tests.test_actor import scripted
 
+pytestmark = pytest.mark.usefixtures("each_store")
+
 
 class Echo(BaseModel):
     text: str

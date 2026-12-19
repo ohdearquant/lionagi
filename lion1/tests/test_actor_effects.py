@@ -11,6 +11,8 @@ from lion1 import Actor, Handler, Kind, Profile, RunRequest
 from tests.lionfake import store as fresh_store
 from tests.test_actor import scripted
 
+pytestmark = pytest.mark.usefixtures("each_store")
+
 
 class Put(BaseModel):
     name: str

@@ -127,6 +127,14 @@ def build(khive: FakeKhive, *turns: str, store=None, **kw) -> Agent:
     )
 
 
+def test_an_agent_on_a_store_of_the_runtime_takes_the_notes_it_is_given():
+    from lion1 import MemoryStore
+
+    notes = KhiveNoteStore(fresh_store().khive, "agent")
+    agent = build(FakeKhive(), store=MemoryStore(), notes=lambda name: notes, state=notes)
+    assert agent.state is notes and agent.notes("agent") is notes
+
+
 REPLY = f'<lact s1>send(to="agent-d", thread="{THREAD}", text="hi back")</lact>'
 # a later wake continues the last run, whose aliases it replays: its reply takes a name of its own
 REPLY2 = REPLY.replace("<lact s1>", "<lact s2>")

@@ -818,6 +818,17 @@ def store():
     return _store()
 
 
+@pytest.fixture(params=("khive", "memory", "sqlite"))
+def each_store(request, monkeypatch):
+    """The test once on each store `tests.lionfake.store()` makes: the khive adapter over the in-memory
+    pack, and the runtime's own stores in memory and in SQLite (lionagi ADR-0147 D2). A module of the
+    runtime's tests takes it for every test with `pytestmark`."""
+    from tests import lionfake
+
+    monkeypatch.setattr(lionfake, "STORE_KIND", request.param)
+    return request.param
+
+
 @pytest.fixture
 def console_khive(tmp_path, kkernel_stub, monkeypatch):
     """`tmp_path` made the directory of the actor `console`, with every khive op answered in memory: what

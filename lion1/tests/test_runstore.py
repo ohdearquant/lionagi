@@ -3,6 +3,7 @@ Each test runs against both. A run writes its rows and a second run replays them
 with the same content is the same write and one with other content is refused and writes nothing;
 a flow's steps are rows of their own; and the SQLite store's rows outlive the store that wrote them."""
 
+import ast
 import asyncio
 import json
 import os
@@ -27,7 +28,7 @@ from lion1 import (
     Success,
 )
 from lion1.record import Record
-from lion1.runstore import message_row
+from lion1.runstore import _TableStore, message_row
 from tests.lionfake import LionKhive
 from tests.test_actor import Done, scripted
 
@@ -99,15 +100,32 @@ def test_the_stores_write_the_rows_the_khive_store_writes():
     from hub.store import Store
 
     got = {}
-    for name, s in (("memory", MemoryStore()), ("khive", Store(LionKhive()))):
-        run = a_run(s)
-        rows = asyncio.run(s.messages(run.id))
-        cols = ("seq", "role", "kind", "text", "raw", "turn", "alias", "directive")
-        got[name] = (
-            [tuple(r[c] for c in cols) for r in rows],
-            [(e.kind, e.content) for e in asyncio.run(s.history(run.id))],
-        )
-    assert got["memory"] == got["khive"]
+    with SqliteStore(":memory:") as sqlite:
+        stores = {"memory": MemoryStore(), "sqlite": sqlite, "khive": Store(LionKhive())}
+        for name, s in stores.items():
+            run = a_run(s)
+            rows = asyncio.run(s.messages(run.id))
+            cols = ("seq", "role", "kind", "text", "raw", "turn", "alias", "directive")
+            got[name] = (
+                [tuple(r[c] for c in cols) for r in rows],
+                [(e.kind, e.content) for e in asyncio.run(s.history(run.id))],
+            )
+    assert got["memory"] == got["sqlite"] == got["khive"]
+
+
+def test_an_actor_built_without_a_store_keeps_its_runs_in_a_store_in_memory():
+    actor = Actor("no-store")
+    assert isinstance(actor.store, MemoryStore)
+    req = RunRequest(inputs=("read the file",), emits=(Done,), max_turns=3)
+    run = asyncio.run(actor.run(Profile("clerk"), req, scripted(*TURNS)))
+    assert isinstance(run.outcome, Success)
+    assert asyncio.run(actor.store.result(run.id))["outcome"] == "success"
+
+
+def test_the_table_store_gives_no_transaction_of_its_own():
+    # the protocol over the four tables is shared; each store brings the transaction it runs on
+    with pytest.raises(NotImplementedError):
+        asyncio.run(_TableStore()._tx(lambda rows: None, write=False))
 
 
 def test_rows_in_a_sqlite_file_outlive_the_store_that_wrote_them(tmp_path):
@@ -266,6 +284,35 @@ def test_closing_again_is_the_same_write_and_another_outcome_is_refused(store):
         asyncio.run(store.close(run))
     assert e.value.kind == "conflict"
     assert asyncio.run(store.result("r7"))["turns"] == 1
+    with pytest.raises(StoreError) as e:
+        asyncio.run(store.close_flow("never-opened", "success", None))
+    assert e.value.kind == "not_found"
+
+
+def test_a_step_held_by_another_run_is_refused_and_the_run_is_not_opened(store):
+    step = {"flow_run_id": "f1", "idx": 0, "name": "plan", "inputs_from": None}
+    asyncio.run(store.open(fake_run("s1"), step=step))
+    asyncio.run(store.open(fake_run("s1"), step=step))  # a retry: the same write
+    with pytest.raises(StoreError, match="step 0 of flow f1 is held with another run_id") as e:
+        asyncio.run(store.open(fake_run("s2"), step=step))
+    assert e.value.kind == "conflict"
+    assert [s["run_id"] for s in asyncio.run(store.steps("f1"))] == ["s1"]
+    with pytest.raises(StoreError) as e:
+        asyncio.run(store.result("s2"))  # one write: the refused step took its run with it
+    assert e.value.kind == "not_found"
+
+
+def test_history_passes_over_a_row_that_is_not_an_entry(store):
+    # a SQLite file another program shares may hold rows of a kind of its own (a usage row): history
+    # reads the record's entries and leaves the rest
+    run = fake_run("h1", "one")
+    asyncio.run(store.open(run))
+    asyncio.run(store.flush(run))
+    row = message_row(run.record.entries[0])
+    other = {**row, "session_id": "h1", "seq": 1, "raw": json.dumps({"kind": "USAGE"}), "created": 0}
+    asyncio.run(store._tx(lambda t: t.put_message(other), write=True))
+    assert len(asyncio.run(store.messages("h1"))) == 2
+    assert [e.content for e in asyncio.run(store.history("h1"))] == ["one"]
 
 
 def test_a_flows_steps_are_rows_closed_with_their_runs(store):
@@ -351,3 +398,26 @@ def test_the_runtime_imports_with_its_own_source_alone_and_loads_nothing_of_khiv
     assert "'actor'" in names and "'runstore'" in names  # the probe walked the runtime
     assert "'khive'" not in names and "'store'" not in names
     assert loaded == "[]"
+
+
+def _khive_imports(source: str) -> list[str]:
+    """Every module an import statement of `source` names, at any depth, that is the hub or khive."""
+    named: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            named += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            named.append(node.module or "")
+            if node.level:  # `from . import khive` names the module among what it imports
+                named += [a.name for a in node.names]
+    return [n for n in named if n == "hub" or n.startswith("hub.") or "khive" in n]
+
+
+def test_no_import_statement_of_the_runtime_names_khive_or_the_hub_however_deep():
+    # the probe above sees what importing loads; an import in a function body runs only when it is
+    # called, so the source's every import statement is read as well
+    planted = "def later():\n    if True:\n        from hub import notes\n        from . import khive\n"
+    assert _khive_imports(planted) == ["hub", "khive"]  # the reading finds one at any depth
+    files = sorted((Path(__file__).resolve().parent.parent / "src" / "lion1").rglob("*.py"))
+    assert {"actor.py", "runstore.py"} <= {f.name for f in files}
+    assert {f.name: _khive_imports(f.read_text()) for f in files} == {f.name: [] for f in files}

@@ -40,7 +40,6 @@ from .lndl import (
     Pointer,
     Program,
     Script,
-    Value,
     _size,
     evaluate,
     program_guidance,
@@ -690,10 +689,12 @@ class Actor:
         *,
         privileges: Iterable[str] = (),
         bus: Bus | None = None,
-        store: RunStore,
+        store: RunStore | None = None,
     ):
-        if store is None:
-            raise TypeError("an Actor is built with a store: a run's rows are kept in it (ADR-0025 D3)")
+        if store is None:  # with none given, the runs' rows are kept in memory (lionagi ADR-0147 D2)
+            from .runstore import MemoryStore  # here: the store module imports this one
+
+            store = MemoryStore()
         self.name = name
         self.store = store  # the runs' rows (ADR-0025)
         self.privileges = frozenset(privileges)
@@ -1948,12 +1949,10 @@ class _Walk:
         self.acted = False
 
     def out_of_time(self, budget: float) -> None:
-        """The turn's refusal for a spent time budget, told once however many ways the walk finds it
-        spent. `budget` is the one the walk's deadline came from; a grant that landed after the
-        deadline is named beside it, never folded into it. Kept on the run's list: the spent budget
-        ends the run before a notification tells it."""
-        if self.told:
-            return
+        """The turn's refusal for a spent time budget, told once: the walk's deadline is the one way
+        it finds the budget spent. `budget` is the one that deadline came from; a grant that landed
+        after the deadline is named beside it, never folded into it. Kept on the run's list: the spent
+        budget ends the run before a notification tells it."""
         self.told = True
         raised = self.run.bounds["time_budget"] - budget
         late = f", and a grant of {raised:g} landed after the deadline" if raised > 0 else ""
@@ -2066,7 +2065,7 @@ class _Walk:
                 return fields
             elif isinstance(node, Command):
                 self.command(node)
-            elif isinstance(node, Value):
+            else:  # a Value, the last of the four kinds of node
                 self.values[node.alias] = self.run.unread[node.alias] = (self.seq, node.expr)
                 self.run.bound.append(node.alias)
         return None

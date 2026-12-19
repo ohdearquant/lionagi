@@ -435,8 +435,11 @@ class Agent:
     _waiting_said: int = field(default=-1, repr=False)  # the waiting count last said in the log
 
     def __post_init__(self) -> None:
-        khive = self.actor.store.khive
-        self.notes = install_notes(self.actor, self.notes or (lambda name: KhiveNoteStore(khive, name)))
+        if self.notes is None:  # with no notes given, the khive adapter the actor's store is keeps them
+            khive = self.actor.store.khive
+            self.notes = install_notes(self.actor, lambda name: KhiveNoteStore(khive, name))
+        else:
+            self.notes = install_notes(self.actor, self.notes)
         if self.state is None:  # the CLI hands the store's rows (ADR-0025 D6); else the actor's own
             self.state = self.notes("agent")
         if self.config is not None and self.config.exists():

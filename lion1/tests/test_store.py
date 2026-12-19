@@ -460,13 +460,6 @@ def test_a_replay_reads_a_float_that_is_not_finite_as_that_float_and_a_key_json_
     assert got["(1, 2)"] == "x" and math.isnan(got["nan"]) and got["inf"] == [math.inf]
 
 
-def test_an_actor_without_a_store_is_refused_at_construction():
-    with pytest.raises(TypeError, match="built with a store"):
-        Actor("bare", store=None)
-    with pytest.raises(TypeError):
-        Actor("bare")  # the keyword is required, not defaulted
-
-
 def test_the_fake_parses_the_dsl_the_client_writes():
     assert parse('lion.get(table="runs", id="a, b)")') == [("lion.get", {"table": "runs", "id": "a, b)"})]
     assert [v for v, _ in parse("[lion.runs(limit=1), lion.runs(limit=2)]")] == ["lion.runs", "lion.runs"]

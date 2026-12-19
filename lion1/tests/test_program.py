@@ -42,6 +42,8 @@ from lion1.lndl import (
 )
 from tests.lionfake import store as fresh_store
 
+pytestmark = pytest.mark.usefixtures("each_store")
+
 PROGRAM = Profile("p", language="program")
 
 
@@ -2023,6 +2025,45 @@ SPENT = ("turn", "the time_budget of 0.2 is spent; nothing after it ran")
 
 class Nap(BaseModel):
     seconds: float
+
+
+def test_a_walk_whose_settle_raises_stops_a_value_waiting_on_something_no_budget_ends(monkeypatch):
+    async def defect(self, run, la, subset, admitted):
+        raise RuntimeError("a command task left by a defect")
+
+    monkeypatch.setattr(actor_module.Actor, "_perform", defect)
+
+    async def main():
+        actor = _actor("settle-raises-waiting", [])
+        run = actor_module.Run(actor, PROGRAM, RunRequest(inputs=("go",), time_budget=100))
+        walk = actor_module._Walk(actor, run, actor.operable, 1)
+        waiting = walk.computed["v"] = asyncio.ensure_future(asyncio.Event().wait())
+        try:
+            with pytest.raises(RuntimeError, match="a command task left by a defect"):
+                await walk.execute(read(fenced('n = echo(text="hi")')))
+            await asyncio.sleep(0)
+            return waiting.cancelled()
+        finally:
+            waiting.cancel()
+
+    # a command task that leaves by any way but its own result is the runtime's defect, which the settle
+    # raises; the value was computing when the walk began and awaits an event that never comes: the walk
+    # stops it as it raises
+    assert asyncio.run(main())
+
+
+@pytest.mark.parametrize("budget", [60.0, None])
+def test_a_timeout_error_from_inside_the_walk_is_that_error_not_the_budget_spent(budget, monkeypatch):
+    async def foreign(self, nodes):
+        raise TimeoutError("something the walk read did not answer")
+
+    monkeypatch.setattr(actor_module._Walk, "block", foreign)
+    request = RunRequest(inputs=("go",), time_budget=budget, max_turns=1)
+    # the deadline is far off or there is none: nothing here expired, so the walk's error is the error
+    # raised, never a refusal telling the budget is spent and never a format of a budget that is None
+    with pytest.raises(TimeoutError, match="something the walk read did not answer"):
+        turn = scripted(fenced('n = echo(text="hi")'))
+        asyncio.run(_actor("walk-timeout", []).run(PROGRAM, request, turn))
 
 
 def test_a_time_extension_granted_inside_the_walk_moves_the_deadline_the_walk_runs_under():

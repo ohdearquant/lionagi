@@ -39,8 +39,8 @@ an actor, read a run's history from outside its process, or search what a model 
 This record fixes the vocabulary: which things are rows in tables of the runtime's own pack, their
 fields, and that none of them is an entity on the graph. It fixes who writes them and that a run
 restores by replaying its session. The pack that owns the tables is D4. Source:
-`src/lion1/record.py`, `src/lion1/actor.py` (`Run`), `src/lion1/checkpoint.py`,
-`hub/khive.py`, `hub/store.py` (moved out of the runtime by lionagi ADR-0147 D2).
+`src/lion1/record.py`, `src/lion1/actor.py` (`Run`), `src/lion1/checkpoint.py`, `hub/khive.py`,
+`hub/store.py` (moved out of the runtime by lionagi ADR-0147 D2).
 
 ## Definitions
 

@@ -5,6 +5,7 @@ ADR-0018/C6)."""
 import asyncio
 import json
 
+import pytest
 from pydantic import BaseModel
 
 from hub import files
@@ -13,6 +14,8 @@ from lion1 import Actor, Profile, RunRequest
 from lion1.actor import DEFAULT_HANDLERS
 from tests.lionfake import store as fresh_store
 from tests.test_actor import scripted
+
+pytestmark = pytest.mark.usefixtures("each_store")
 
 
 class Pair(BaseModel):

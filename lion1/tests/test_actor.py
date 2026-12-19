@@ -26,6 +26,8 @@ from lion1.spec import spec_name
 from tests.lionfake import routed_config
 from tests.lionfake import store as fresh_store
 
+pytestmark = pytest.mark.usefixtures("each_store")
+
 
 class Done(BaseModel):
     summary: str

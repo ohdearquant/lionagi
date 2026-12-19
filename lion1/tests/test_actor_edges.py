@@ -30,6 +30,8 @@ from lion1 import actor as runtime
 from tests.lionfake import store as fresh_store
 from tests.test_actor import Answer, Ask, Done, Echo, Tally, _big_actor, _echo_actor, scripted
 
+pytestmark = pytest.mark.usefixtures("each_store")
+
 
 class Boom(BaseModel):
     why: str
