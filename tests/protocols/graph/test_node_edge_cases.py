@@ -608,6 +608,66 @@ class TestPostgresAdapterIntegration:
         assert len(_first_use_warnings(record)) == 1
         assert unchecked == hub_adapter
 
+    @pytest.mark.parametrize("node_checked", [False, True])
+    def test_a_subclass_holding_its_own_registry_gets_the_adapter_there(
+        self, monkeypatch, extra_present, hub_adapter, node_checked
+    ):
+        monkeypatch.setattr(Node, "_postgres_adapter_checked", node_checked, raising=False)
+        node_registry = AsyncAdapterRegistry()
+        monkeypatch.setattr(Node, "_async_registry", node_registry, raising=False)
+
+        class OtherAdaptersNode(Node):
+            pass
+
+        OtherAdaptersNode._async_registry = AsyncAdapterRegistry()
+        OtherAdaptersNode.register_async_adapter(
+            type("OtherAdapter", (), {"obj_key": "other_async"})
+        )
+
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            _ensure_postgres_adapter(OtherAdaptersNode)
+            _ensure_postgres_adapter(OtherAdaptersNode)
+
+        assert len(hub_adapter) == 1
+        assert OtherAdaptersNode._areg().get("lionagi_async_pg") is hub_adapter[0]
+        with pytest.raises(AdapterNotFoundError):
+            node_registry.get("lionagi_async_pg")
+        assert Node._postgres_adapter_checked is node_checked
+        assert len(_first_use_warnings(record)) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_subclass_holding_its_own_registry_adapts_with_the_key(
+        self, monkeypatch, extra_present
+    ):
+        monkeypatch.setattr(Node, "_postgres_adapter_checked", False, raising=False)
+        monkeypatch.setattr(Node, "_async_registry", None, raising=False)
+
+        class HubAdapter:
+            obj_key = "lionagi_async_pg"
+
+            @classmethod
+            async def to_obj(cls, subj, **kwargs):
+                return "stored"
+
+        module = types.ModuleType(_HUB_ADAPTER)
+        module.create_lionagi_async_postgres_adapter = lambda: HubAdapter
+        monkeypatch.setitem(sys.modules, _HUB_ADAPTER, module)
+
+        class OtherAdaptersNode(Node):
+            pass
+
+        OtherAdaptersNode.register_async_adapter(
+            type("OtherAdapter", (), {"obj_key": "other_async"})
+        )
+        assert "_async_registry" in OtherAdaptersNode.__dict__
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            stored = await OtherAdaptersNode(content="x").adapt_to_async("lionagi_async_pg")
+
+        assert stored == "stored"
+
 
 def _first_use_warnings(record) -> list:
     return [w for w in record if "adapter automatically on its first use" in str(w.message)]

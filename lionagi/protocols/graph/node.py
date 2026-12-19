@@ -213,22 +213,29 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
         return new_hash
 
 
-def _has_postgres_adapter(owner: type) -> bool:
-    """Whether ``owner`` already finds an async adapter under ``lionagi_async_pg``.
+def _registry_holder(owner: type) -> type | None:
+    """The class whose async registry ``owner`` uses, or ``None`` when no class has one.
 
-    Reads the registry ``owner`` uses or would copy, the first class in its MRO that holds
-    one of its own, as ``AsyncAdaptable._areg`` resolves it. It never calls ``_areg``: that
-    would give a subclass its own registry now, copied before ``Node`` has the adapter.
+    That is the first class in ``owner``'s MRO holding a registry of its own, as
+    ``AsyncAdaptable._areg`` resolves it. It never calls ``_areg``: that would give a
+    subclass a registry of its own now, so it no longer saw the one ``Node`` holds.
     """
     for klass in owner.__mro__:
-        registry = klass.__dict__.get("_async_registry")
-        if registry is not None:
-            try:
-                registry.get(_POSTGRES_ADAPTER_KEY)
-            except AdapterNotFoundError:
-                return False
-            return True
-    return False
+        if klass.__dict__.get("_async_registry") is not None:
+            return klass
+    return None
+
+
+def _has_postgres_adapter(owner: type) -> bool:
+    """Whether ``owner`` already finds an async adapter under ``lionagi_async_pg``."""
+    holder = _registry_holder(owner)
+    if holder is None:
+        return False
+    try:
+        holder.__dict__["_async_registry"].get(_POSTGRES_ADAPTER_KEY)
+    except AdapterNotFoundError:
+        return False
+    return True
 
 
 def _ensure_postgres_adapter(owner: type | None = None) -> None:
@@ -239,7 +246,9 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
     it inherits adapters from, nothing is registered and nothing is warned.
 
     Otherwise the adapter is built by ``lionhub.integrations.postgres_adapter`` and
-    registered on ``Node``, with a ``DeprecationWarning`` at the caller of
+    registered where ``owner`` will look it up: on ``Node``, or, when ``owner`` uses an async
+    registry that a class below ``Node`` holds of its own, in that registry, which ``Node``
+    does not share. Either way a ``DeprecationWarning`` names the caller of
     ``adapt_to_async`` or ``adapt_from_async``: lionagi 2.0.0 registers nothing on first use.
     When sqlalchemy or asyncpg is missing this raises the ``ImportError`` that names the
     ``postgres`` extra, and when lionhub is not installed it raises the same error, chained
@@ -247,9 +256,14 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
     propagates. The adapter is recorded as registered only once it is, so a call after a
     failure tries again.
     """
-    if getattr(Node, "_postgres_adapter_checked", False):
+    owner = Node if owner is None else owner
+    holder = _registry_holder(owner)
+    # A registry that ``Node`` itself resolves, its own or one it inherits, is the one the
+    # flag below speaks for; a registry held below ``Node`` is checked every time.
+    shared = holder is None or holder in Node.__mro__
+    if shared and getattr(Node, "_postgres_adapter_checked", False):
         return
-    if _has_postgres_adapter(Node if owner is None else owner):
+    if _has_postgres_adapter(owner):
         return
     from lionagi.adapters._utils import check_async_postgres_available, postgres_extra_error
 
@@ -263,8 +277,12 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
         if exc.name != "lionhub":
             raise
         raise postgres_extra_error() from exc
-    Node.register_async_adapter(create_lionagi_async_postgres_adapter())
-    Node._postgres_adapter_checked = True
+    adapter = create_lionagi_async_postgres_adapter()
+    if shared:
+        Node.register_async_adapter(adapter)
+        Node._postgres_adapter_checked = True
+    else:
+        holder.register_async_adapter(adapter)
     warnings.warn(
         f"Node registered the {_POSTGRES_ADAPTER_KEY} adapter automatically on its first "
         f"use. lionagi {REMOVAL_RELEASE} no longer does: register it before using the key, "
