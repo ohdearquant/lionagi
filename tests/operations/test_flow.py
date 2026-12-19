@@ -519,6 +519,45 @@ async def test_flow_max_concurrent_limit():
     assert [w for w in record if str(w.message) == _OVERLAP_WARNING] == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reactive", [False, True])
+async def test_flow_dependents_start_from_the_branch_the_flow_was_given(reactive):
+    """A dependent operation starts from a copy of flow(branch=...), not the session default."""
+    session = Session()
+    default = make_mock_branch("Default")
+    given = make_mock_branch("Given")
+    session.branches.include(default)
+    session.branches.include(given)
+    session.default_branch = default
+    default.msgs.add_message(instruction="only on the session default")
+    given.msgs.add_message(instruction="only on the given branch")
+
+    root = Operation(operation="chat", parameters={"instruction": "root"})
+    dependent = Operation(operation="chat", parameters={"instruction": "dependent"})
+    graph = Graph()
+    graph.add_node(root)
+    graph.add_node(dependent)
+    graph.add_edge(Edge(head=root.id, tail=dependent.id))
+
+    executor_ref: dict = {}
+    await flow(
+        session,
+        graph,
+        branch=given,
+        parallel=False,
+        reactive=reactive,
+        executor_ref=executor_ref,
+    )
+
+    branches = executor_ref["executor"].operation_branches
+    assert branches[root.id] is given
+    history = [
+        getattr(message.content, "instruction", None) for message in branches[dependent.id].messages
+    ]
+    assert "only on the given branch" in history
+    assert "only on the session default" not in history
+
+
 def test_cleanup_flow_results_filters_results_and_completed_operations():
     """cleanup_flow_results keeps only requested operation IDs."""
     from lionagi.operations.flow import cleanup_flow_results
