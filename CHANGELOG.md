@@ -6,6 +6,752 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-19
+
+### Added
+
+- `load_agent_profile` now reports the selected file through `AgentProfile.source_path`.
+
+- An `APICalling` event now keeps the status, selected response headers and
+  measured retry sleeps of the latest 32 HTTP sends in metadata. Treat these
+  observations as sensitive.
+
+- A read-only SQLite report measures completed Anthropic request durations and open reservation ages for comparison with the default two-hour lease.
+
+- `li agent --machine` reports a foreground run and any automatic continuations in
+  one JSON result. A terminal result sets the process exit status from the recorded
+  lifecycle.
+
+- `create_agent` accepts `effort_in_model=True` when the caller already applied
+  the spec's effort to the supplied model. Pass `False` to apply the usual rules
+  for this call. Omission preserves the saved choice.
+
+- A leg host warns at startup about mirrored sessions left in its store.
+
+- `lionhub.orchestration.flow.spec` now exposes `ApprovedPlaybook`, `read_flow_spec` and the shared helpers for parsing, checking and forwarding playbook arguments.
+
+- `li stats accounts` reads a usage ledger for Claude Code accounts: a directory, named by `--usage-ledger DIR` or `LIONAGI_USAGE_LEDGER_DIR`, holding one `<account>.json` report per account written by an outside reader of the provider's limits. For each account the newer of the ledger report and the last run record is shown (on a tie, the ledger report); a report dated more than five minutes ahead of the clock reads as malformed, and a ledger file that cannot be read or has the wrong shape is reported beside the row instead of being read as zero use. The option is refused on the MCP and machine channels, which read the environment variable only.
+
+- `li state runs list [--older-than DAYS]` lists run directories with their status, age and size after a line stating how many were scanned, and `li state runs remove RUN_ID` removes one finished run's directory by its exact id, refusing a run that has not finished, whose status is unknown, or whose execution lease is held.
+
+- A profile's `account_fallback` now moves a Codex run too: when the run's account refuses its
+  first turn for quota, the model is built again on the next account's home (its config profile,
+  `config.toml` and generated MCP profile) and the prompt is sent there on a new thread that
+  carries the branch's messages. `account_attempts` names each Codex attempt's home, model and
+  effort, and a refusal the run could not move away from names the account and the reason.
+
+- `AgentSpec.set_origins()` records where a spec's model and effort came from. It refuses an
+  origin other than `explicit`, `profile` or `default`, and so does a `dataclasses.replace`
+  copy, so a spec can no longer save a file its own trusted loader refuses.
+
+- The run list and the invocation list accept `status=active`, which selects every entity still
+  in flight and is applied by the server before the page limit, so active work behind newer
+  finished entries is reachable by paging. Both list responses carry `active_only`, which is
+  `true` when the server applied that filter.
+
+- `lionagi.settings` is the public module for the settings readers that packages built on
+  lionagi import: `load_settings`, the global and project settings layers, `merge_settings_layers`,
+  `settings_layers`, `project_search_dirs`, `project_search_root`, `find_project_settings_file`,
+  `user_settings_path` and `check_project_settings_file`. The last runs the same refusal checks the
+  settings loader applies to a project settings file, so a caller that reads the file itself refuses
+  exactly what the loader refuses. lionhub now imports these from `lionagi.settings` instead of the
+  private `lionagi._settings`.
+
+- Enabling or disabling a schedule records who the client says made the change, from which
+  working directory and through which interface (`cli`, `mcp` or `http`), labelled as
+  client-reported, with `http`, the route the change arrived through, as its source;
+  `li schedule status` shows the latest change and who made it, with any
+  control character in the stored actor or reason printed as its escape.
+
+- LionAGI warns when a private khive configuration directory reaches 4,096 copies.
+
+- The Studio daemon can read its bearer token from an open file descriptor (`LIONAGI_STUDIO_AUTH_TOKEN_FD`) or from a file only its user can read (`LIONAGI_STUDIO_AUTH_TOKEN_FILE`), read once at startup. The sandboxes of the agents and commands it runs deny reading that file, and on Linux the daemon then marks itself non-dumpable.
+
+- Timed flows and playbooks accept `--deadline-grace SECONDS` to limit how
+  long the run waits for active work after it stops admitting assignments.
+  The run records unresolved calls and earlier limits in `run.json`.
+
+- `compose_provider_catalog` is importable from `lionagi.service.connections` and `get_provider_manifest` from `lionhub.providers`, so the built-in catalog is `compose_provider_catalog(get_provider_manifest())`. Both names resolve on first use: importing either package loads neither the catalog module nor the manifest, and the core name never imports `lionhub`.
+
+- The result of `flow()` and `Session.flow()` has a new key,
+  `operation_branches`, mapping the id of each operation that started to the
+  id of the Branch it ran on.
+
+- `python -m lionagi.migration convert` rewrites the lionagi 1.x module paths that 2.0.0
+  removes in copies of stored Element JSON, JSON Lines and `.lionagi/settings.yaml` files,
+  from a published mapping it checks by digest. Originals are kept, and each copy has a record
+  of the converter version, the mapping digest and every rewrite. See
+  `docs/migration/1.x-to-2.0.0-data.md`.
+
+- `li state report-old-names` lists the message class names a SQLite or PostgreSQL state store
+  holds that lionagi 2.0.0 no longer loads, in `message_types.lion_class` and in the `lion_class`
+  of `messages.node_metadata`, with the name each becomes and how many messages carry it. The
+  store is opened read-only and never changed.
+
+### Changed
+
+- A non-streaming `iModel.invoke()` request whose estimated tokens can never fit
+  a full positive token window now raises `RequestExceedsTokenWindow` from
+  `lionagi.service.rate_limited_processor` instead of returning a pending event
+  after ten seconds, and `except ValueError` does not catch it.
+
+- Cancelling an `iModel.invoke()` whose call is still waiting in the rate-limit
+  queue now withdraws that call: it is marked cancelled, is never sent and
+  spends no request or token quota. Before, the queue could still send it later.
+
+- Importing or reloading a built-in provider no longer registers extra endpoints.
+  The default listing still includes previously imported classes. Runtime providers
+  can continue to use the public registration decorators.
+
+- Share API agent launch setting validation, context-fold defaults and manifest fields across new and resumed runs.
+
+- Both consumer retirement APIs now use the same idempotent update. Repeated operator retirement reports the existing error without scanning delivery history.
+
+- Reserving an account with expired holds now looks up later settlements by scope and time. Existing credential ledgers gain the index on their next open.
+
+- Release source validation supplies the Python test matrix. Image preparation returns the verified source and the decision about tagging the image as latest.
+
+- The shared Studio client builds the public health probe without an authorization header, including when the daemon has a configured bearer token.
+
+- `lionagi.libs.file`, the text chunking and directory ingestion helpers (`chunk_by_chars`, `chunk_by_tokens`, `chunk_content`, `dir_to_files` and `chunk`), moves to `lionhub.tools.chunking`. With lionhub installed, the old import paths `lionagi.libs.file`, `lionagi.libs.file.chunk` and `lionagi.libs.file.process` still work with a deprecation warning and return the same modules; they are removed in 2.0.0. Without lionhub, importing an old path raises `ModuleNotFoundError` for `lionhub`.
+
+- The leg host hashes and writes incoming file chunks on a worker thread so it can answer other requests during an upload.
+
+- `li remote run` reuses a connection for input checks and uploads when the leg host keeps it open, and sends files in 64 KiB blocks.
+
+- khive injection runs its recall, graph and compose reads concurrently, so a turn waits for the slowest read instead of all three in turn. A transport failure of the recall or compose read now costs only that read's block, as one of the graph read already did; the turn gets no injection only when no read yields a block. The reported degradation reason is unchanged: the last in read order (recall, graph, compose).
+
+- A flow graph node that raises a `light` agent profile's `workload` to `heavy` is now admitted, where it was refused: its CLI worker counts against the agent caps as heavy and stays confined light. A worker is confined light when its profile's workload or its node's is `light`, as before for a node at `light`, and a node that sets `confinement` is refused. Existing profiles, commands and graphs keep their command lines.
+
+- A Claude Code, Codex, Gemini or Pi request with workload `light` and confinement `heavy` is now refused with `CLIInputRefusedError` before anything starts: an agent counted light runs confined light.
+
+- `li agent` runs an agent profile with `read_roots` on a Claude Code CLI model when the child sandbox is on, the user settings set `child_sandbox.single_tenant_uid: true`, and the Claude Code read probe has a passing record for that exact binary. The child gets Bash alone, no MCP server, the read rules the probe measured and a temporary directory of its own, and `run.json` records the admission. Every other route still refuses `read_roots` on Claude Code.
+
+- The Claude Code read probe records a state for each tool (passed, failed or absent), measures a `denyRead` entry inside a read root and a write root granted for reading, and writes record format 2.
+
+- An engine stage tells a profile's read-rule refusal from any other refusal by its type, never by the words of its message. The profile loader raises a `ConfigurationError` subclass for every refusal about `deny_read`, `read_roots` or `read_only`; the stage raises that one and reads any other loader refusal as a profile that did not load.
+
+- The CLI reference now states that the 1-second bound on a timed-out run covers the turn. Stopping the provider's process, writing the final records and handing off to the automatic continuation fall outside it, and the handoff is spent from the continuation's window.
+
+- `li profile show --check-availability` and the model check `li agent` makes before an Antigravity run now say why an answer is `unknown`: the CLI was not found, the listing timed out, printed more than 64 KiB, wrote to its standard error, the CLI failed (with the first line it gave), or the output was not a complete, recognized model list. `profile show` reports it as `cli_model.reason`. Its `cli_model.check_command` now shows the agy arguments the check passes (`--output-format=json`, and `--sandbox` where it applies), and a profile whose model runs on no CLI account reports `not_applicable` with a reason instead of `unknown`.
+
+- A declared secret lookup command that exits now has whatever it left running in its process
+  group ended: SIGTERM, then SIGKILL one second later, as for a flow's command step and a
+  scheduled command. A helper that stays in the lookup's process group is ended when the lookup
+  command exits, and the common agents (gpg-agent, rbw-agent, ssh-agent) are unaffected because
+  they start their own session. A helper in the group that keeps the command's output open no
+  longer holds the lookup until its timeout: the lookup returns what the command printed.
+
+- With `LIONAGI_PROJECT_SEARCH_ROOT` unset or empty, the project-settings search stops at the
+  nearest directory at or above the run's directory that holds a `.git` entry or is the account
+  home, and a run outside both reads only its own directory. Set the variable to `/` for the walk
+  through every parent directory.
+
+- A submodule or a worktree is its own bound, so a settings file in the superproject is no longer
+  read from inside the submodule.
+
+- Provider model facts (context windows, default models, Claude effort aliases and model
+  families, Codex effort ceilings, and the agy families, tiers and short names) are read from a
+  `models.yaml` in each provider package instead of being written in code. A model a file does
+  not list is sent to the provider as written, so a newly released model needs no code change.
+
+- Claude Code receives `xhigh` as asked on every model; only `ultra`, which Claude does not have,
+  is sent as `max`. Before, a model outside a fixed list of Opus names was sent `high` instead.
+  On the Messages API route a resumed run's inherited `xhigh` is still sent as `high` to the
+  models `anthropic/models.yaml` lists under `no_xhigh_effort`, and a model it does not list is
+  sent `xhigh`.
+
+- agy: a model name is a display name, a short name `models.yaml` lists, or a short name with a
+  suffix naming one of its family's tiers; any other name is sent to agy as written. Retired ids
+  (`gemini-2.5-flash`, `gemini-3-pro-preview` and the like) are no longer turned into a newer
+  model, a `-preview` or `-latest` qualifier is no longer dropped to reach the released model,
+  and other spellings (`argon high`, `gemini-v4`, `argon-max`) or a tier the family does not have
+  (`gemini-4-carbon-xhigh`) are no longer read as a listed name. An effort given with a name the
+  file does not list is not applied, and a warning on the `antigravity-cli` logger says so.
+
+- Studio's attention board (`GET /api/attention/`) reuses its last successful read of gated
+  plays for 5 seconds, so concurrent pollers share one walk of the shows on disk. A reused
+  read keeps its own `sampled_at`, and a failed read is retried on the next request.
+
+- Stdio MCP servers launched by LionAGI's connection pool and Studio's connection
+  check no longer inherit known third-party tokens by default. In the pool, list
+  the names a server needs in its `pass_env` list. Both launchers continue to
+  accept explicit server `env` values. To check an existing setup: a stdio server
+  whose program reads one of these tokens from its environment (such as `GH_TOKEN`,
+  `HF_TOKEN` or `NPM_TOKEN`; ADR-0041 lists them all) and does not set it in its own
+  `env` needs that name in the pool's `pass_env` list. Studio's connection check
+  accepts explicit server `env` values and has no `pass_env` field.
+
+- When a child agent's khive server is attributed to its actor, dropping a `--namespace` option
+  or args that are not a list is now logged as a warning naming the server.
+
+- `li schedule disable` and the machine-mode and MCP disable verbs refuse a missing or blank
+  `--reason`. The HTTP disable route still accepts no reason and records it as absent.
+
+- `json_loads` raises `TypeError` for a `memoryview` argument; pass `bytes` or `str`.
+
+- `json_loads`, `fuzzy_json` and `extract_json` refuse a document nested deeper than 512
+  arrays and objects, with `JSONDecodeError`, on every Python version. orjson refused past
+  1024 levels, and the standard parser's own limit differs between Python versions.
+
+- `to_dict` decodes a JSON string, and the JSON text an object's own `to_json` or `json`
+  method returns, with `json_loads`: `NaN`, `Infinity` and numbers that overflow a double raise
+  `JSONDecodeError`, and a document nested deeper than 512 arrays and objects is refused. When
+  decoder options such as `cls` or `parse_float` are passed, the standard parser still takes
+  them, after the same nesting check.
+
+- `json_loads`, and through it `fuzzy_json` and `extract_json`, parses a document without a Python call per number when no number in it can fall outside the 64-bit integer bounds or overflow a double: no run of 19 digits and no 3-digit exponent. A valid document of short numbers now costs about 1.7 standard `json` parses, where it cost about 4.3. Other documents are converted and checked as before.
+
+- Building the settings for a sandboxed Claude Code child reads the hook, playbook and skill
+  directories under the lionagi home once instead of twice, and reads the way to each directory
+  once for all the links it holds. On a home whose skills link to a large tree, a launch spends
+  about an eighth of the time it did there. The denied paths and refusals are unchanged.
+
+- The OpenAI chat, reasoning, embedding, image, moderation and audio model lists are read from
+  the `openai` section of `providers/openai/models.yaml`; `providers/openai_models.yaml` is
+  removed. The lists are unchanged.
+
+- `li agent` with a model spec that names only the provider (such as `codex`) says, when the
+  account does not list the provider's default model, that the model was the default and how to
+  name another.
+
+- The CLI reference lists how a `light` worker is confined per CLI under the workload table instead of in one table cell, and says the child sandbox denies khive's home at its default path `~/.khive` only: a home moved elsewhere is added with the `child_sandbox` key's `deny_read` list.
+
+- A `child_sandbox` `allow_read` exemption is matched to its deny entry by the location both name, so one written through a link, as an absolute path for a `~/` entry, or in another case on a case-insensitive volume finds its entry, and a refused exemption names every entry that still covers it.
+
+- A scheduled run an operator cancels, with `li kill`, the Studio cancel or Ctrl-C, no longer launches its schedule's `on_fail` follow-up; the run records the cancel's reason beside a `none` chain decision. A run stopped any other way (a timeout, an error, a reaper or an admin abort) still launches it. `li kill` records the request on the run before it signals the process, so a run that records its own end first still counts as cancelled; the request counts only for a run that ends cancelled or interrupted within the kill's grace period plus 30 seconds.
+
+- A Claude Code child sandbox takes an agent profile's `allow_read` exemption only from the
+  profile its launch is bound to (by `create_agent`, a resume that names the profile, or an
+  orchestration worker). The launch profile is runtime state on the endpoint and is never
+  serialized; a stored policy naming another profile runs on the default policy and logs a
+  warning. `effective_policy` takes the launch profile as the keyword `launch_profile`; a call
+  without it runs as a launch under no profile. `bind_launch_profile` binds a list of models.
+
+- Terminal notification replay stops searching once it finds evidence for each project diagnostic. Global replay reports unrecognized context labels and omits empty legacy delivery counters.
+
+- After a running notifier times out, `job.status` and `job.list` report whether its process group was confirmed empty. Delivery remains uncertain.
+
+- A daemon given its token through `LIONAGI_STUDIO_AUTH_TOKEN` logs a warning naming the two other sources. It refuses to start with more than one source set.
+
+- Agent profiles now use the same location rules for account integration grants and account selection.
+
+- Provider lookup during plugin activation now checks only the sources claiming the requested alias.
+
+- Cancelling a queued rate-limited call now removes it directly instead of cycling every waiting call through the queue.
+
+- `job.output` now preserves an empty or whitespace-only final answer when the reply records that text
+  was supplied without a tool call. An empty answer has a zero-byte file. Tool-only replies and blank
+  replies without that evidence still return `null` and no answer file.
+
+- The source archive now carries the Python packages and what they need to build, without the web
+  client tree under `apps/studio/frontend`. The wheel's contents are unchanged.
+
+- Clarified how `--max-ops` limits the operations in a flow's graph. Children replaced by a retried parent stop counting on the next resume.
+
+- The `lionagi.testing` helpers build or name their endpoints, so they emit no
+  selection warning; `LionAGIMockFactory.create_mocked_branch` passes its
+  mocked model to `Branch` instead of replacing a default model afterwards.
+
+- The `gemini_code` model table lists the models agy serves: Gemini Neon,
+  Carbon, Hydrogen and Helium, Claude Opus 5.5 and Claude Sonnet 5.5, and the
+  untiered Orchestrator (Neon) and Orchestrator (Carbon). The default model is
+  `gemini-4-neon`, Gemini Neon (High). New short names: `claude-opus-5-5`,
+  `claude-sonnet-5-5`, `gemini-pro-orchestrator-neon` and
+  `gemini-pro-orchestrator`.
+
+- Studio's Operator offers the `xhigh` effort on Gemini Neon, Hydrogen and
+  Helium, which agy serves at an XHigh tier, and still not on Gemini Carbon,
+  which has none.
+
+- Studio's model catalog reads which efforts a Gemini model honors from the
+  family tiers in the gemini_code model table, through the new
+  `agy_serves_effort`, instead of from the suffix of the resolved display name.
+  The efforts offered are unchanged.
+
+### Deprecated
+
+- The `AgentSpec` constructor argument `_effort_in_supplied_model` remains
+  available without a runtime warning for at least one full minor release.
+  Use `create_agent(..., chat_model=model, effort_in_model=True)` for one
+  model or `AgentSpec.set_origins` to record the choice.
+
+- Every deprecation warning in the `lionagi` package now names the release
+  that removes the deprecated spelling: 2.0.0 for spellings with a direct
+  replacement, 2.1.0 for the `CLIEndpoint` alias and the `Branch`
+  `system_template` and `system_template_context` arguments. The hub's
+  `lionhub.agent.gate.adapt_legacy_hook` and `lionhub.agent.hooks.log_tool_use`
+  name 2.0.0 as well.
+
+- The module-level `create_message` function is deprecated under each of its
+  three spellings; use `MessageManager.create_message` instead.
+
+- Each LNDL name re-exported at the `lionagi` root warns once per name, also
+  when `lionhub.lndl` was imported first; import it from `lionhub.lndl`.
+
+- Selecting an endpoint without a `provider_catalog` is deprecated and removed
+  in 2.0.0. `iModel`, `iModel.from_dict`, `match_endpoint`, `Branch` and
+  `Session` warn when they select from the bundled provider catalog, a runtime
+  registration or a provider plugin; pass
+  `provider_catalog=compose_provider_catalog(get_provider_manifest())`, or an
+  `Endpoint` instance. The warning names the line that called into lionagi.
+  Selections lionhub makes for its own commands stay silent.
+
+- `CodingToolkit(notify_threshold=..., notify_max_tokens=...)` is removed in
+  2.0.0; both arguments are unread and the warning now names that release.
+
+- `--resume-on-timeout` on `li orchestrate flow` and `li orchestrate fanout` is
+  removed from those commands in 2.0.0; the flag has no effect there, and
+  `li agent` keeps it. The warning and the option help name the release.
+
+- Starting a chat on a `Branch` while another is still running on it now emits
+  a `FutureWarning`: lionagi 2.0.0 runs chats on one Branch one at a time.
+  `chat`, `chat_and_record`, `communicate`, `operate`, `ReAct`, `run` and
+  `ReActStream` count, and a flow counts as one call on the Branch its root
+  operations run on; `act()` and calls made from inside a running call do not.
+  Use a separate Branch for concurrent work. The parallel root operations of a
+  flow share that Branch today and are not covered by this warning; their
+  behaviour in 2.0.0 is decided separately.
+
+- A flow that can run two or more of its root operations (no predecessor,
+  `branch_id` or `inherit_context`) at the same time on one Branch now emits a
+  `FutureWarning`: lionagi 2.0.0 gives each of them its own clone of that
+  Branch, so their messages no longer land on it. A flow that can run two or
+  more operations on one Branch at the same time warns too, whether they are
+  given the same `branch_id` or one is the flow's only root operation and the
+  other's `branch_id` names the flow's Branch: 2.0.0 runs them on that Branch
+  one at a time. One warning per flow, at the
+  caller's line; flows with `parallel=False` or `max_concurrent=1` stay
+  silent. Give each operation its own `branch_id`, or pass `parallel=False`,
+  to keep the same placement before and after 2.0.0.
+
+- The first `Node.adapt_to_async` or `Node.adapt_from_async` call with the
+  `lionagi_async_pg` key, which registers the PostgreSQL adapter on its own,
+  now emits a `DeprecationWarning`: lionagi 2.0.0 registers nothing on first
+  use. Register the adapter before using the key with
+  `Node.register_async_adapter(create_lionagi_async_postgres_adapter())`,
+  importing the factory from `lionhub.integrations.postgres_adapter`. A `Node`
+  subclass that holds async adapters of its own does not see adapters
+  registered on `Node`: register it on that subclass instead. The warning
+  names the class to use.
+
+- `li studio` now warns, once per process, that the Studio application it
+  serves ships inside lionagi and that lionagi 2.0.0 no longer includes it:
+  from that release Studio is installed separately. The hosted launch,
+  `--no-frontend` and `--dev` emit a `DeprecationWarning` and print the same
+  line; `--docker` runs the application from its image and is unaffected.
+
+- `lookup_context_window` called without `provider_catalog`, and so a Branch's token budget for a
+  model with no `context_window` on its config, now warns that the context window was read from the
+  bundled provider catalog. lionagi 2.0.0 removes that automatic lookup: set `context_window` on the
+  endpoint config, or pass `provider_catalog=compose_provider_catalog(get_provider_manifest())`.
+
+### Removed
+
+- Studio Mission Control and Attention need daemon 1.2.0 or later to show what needs attention.
+  On an older daemon the board still shows running and recent work, and says the daemon must
+  be upgraded instead of working out the attention queue in the browser.
+
+- `lionagi.operations.select` (`select`, `select_v1` and its `utils` helpers), deprecated since
+  0.29.0. Use `Branch.operate()` with a caller-owned response model.
+
+- Short names for models agy no longer serves no longer resolve and are sent
+  to agy as written: `gemini-4`, `gemini-4-argon`, `argon`,
+  `gemini-3.8-flash`, `gemini-flash`, `flash`, `gemini-3.6-flash`,
+  `gemini-3.6`, `gemini-3.5-flash`, `gemini-3.1-pro`, `gemini-pro`, `pro`
+  (with their tier suffixes), `claude-opus`, `opus`, `claude-sonnet`,
+  `sonnet`, `gpt-oss` and `gpt-oss-120b`.
+
+### Fixed
+
+- A flow, playbook or version 1 written graph can finish after its deadline when the last call or save runs late. A deadline that prevents required synthesis still leaves the run timed out. Resume can synthesize the saved worker results.
+
+- A flow or playbook deadline lets a planning call finish. If it returns a usable plan after the deadline, the run saves that plan for resume without starting workers. A timeout before a usable plan reports that there is no resumable checkpoint. Planning and save errors still fail the run.
+
+- A worker already running when a flow, playbook or version 1 written graph reaches its deadline can finish and save its result. Queued workers wait for resume. Checkpoints retain deferred follow-ups and the order of escalation retries.
+
+- A written graph always runs with a fixed topology. Its `reactive_spec` is treated as `off`, including when a direct caller passes `reactive_spec="all"` or a resumed run restores that option.
+
+- A worker reports its start after its start hook finishes and the run admits it. If the deadline passes during the hook, the queued attempt reports cancellation with zero running time.
+
+- When a session observer subscriber raises before the queued signal writes start, each unstarted write is now closed and counted as dropped on the persistence binding that created it, instead of being left unawaited and counted as still in flight.
+
+- Install hints for missing Ollama and AG2 dependencies now quote the package extras so shells pass the brackets to pip unchanged.
+
+- When a provider plugin fails to load, the endpoints and aliases it tried to register
+  no longer appear in provider listings or block another provider from using those names.
+
+- Account settlement and usage estimates now price complete Claude Opus 5.5 responses that report fast mode.
+  An interrupted fast stream or conflicting speed reports leave the reservation open and the cost unknown.
+
+- Anthropic API runs show the configured output limit at startup and record each request’s limit and effort. A tool-loop failure that exhausts its output budget reports the settings of the capped response.
+
+- A recorded provider validation failure clears traceback frames on its surviving parent and sibling exceptions. Ordinary failure diagnostics retain their existing tracebacks.
+
+- Session and schedule-run pruning now retains the records an active consumer needs for outstanding terminal deliveries. CLI prune and the maintenance audit report how many records delivery debt protected.
+
+- API usage estimates honor the service tier an Anthropic account route actually submitted.
+  Token summaries use consistent integer counts and preserve missing provider usage.
+
+- Building an agent with another provider no longer loads the Claude Code endpoint just to
+  check its type.
+
+- Saved branch snapshots and new database branch rows now filter provider-reported model
+  names with the same rules as run usage records. Other model metadata survives a reload.
+
+- Waiting for an account's keychain prompt no longer stalls other tasks on the event loop.
+
+- Naming a directly configured Codex home on resume now reports that the home stayed
+  the same. The history still records `null` for the original unnamed selection.
+
+- Remote launches distinguish invalid account names, missing entries, duplicate definitions
+  and registry errors.
+
+- The leg host records the requested account name on the launch invocation.
+
+- Studio starts its two built-in Operator MCP servers without automatically adding the working directory to Python's import path.
+
+- PostgreSQL state stores allocate new message class IDs above existing registrations, including the built-in types seeded on first open. Existing messages retain their type IDs.
+
+- Filtering admin events by target ID now works on PostgreSQL, including IDs recorded in batch event details. SQLite now compares those IDs literally and case-sensitively, so a different letter case or a SQL wildcard match no longer selects an event.
+
+- Studio rejects repeated JSON names when creating, updating, checking or running a workflow. The error identifies the duplicate field without exposing its value.
+
+- Workflow requests reject invalid UTF-8, unpaired surrogates and nonfinite numbers before saving or starting work. Defaults and supplied inputs follow the same rules.
+
+- Workflow requests accept identity encoding up to 2 MiB, including whitespace. New workflow revisions accept up to 1 MiB of canonical UTF-8 JSON. Older revisions remain readable.
+
+- MCP playbook and file submissions now reject undeclared or missing prompt arguments before model work and preserve explicit false values. Local runs with a GitHub pull request also require every prompt argument to be bound. Other direct local runs keep their playbook's strictness setting.
+
+- Playbook launches, schedules and worker tasks preserve empty inputs and explicit `false`, even when a boolean defaults to `true`. These runs and inline YAML flows reject unbound or undeclared prompt arguments before model work.
+
+- ScheduleSet playbook targets accept `prompt: ""` to keep an empty input through export and adoption, while omission or `null` means no input.
+
+- The Operator launches the playbook version shown for approval.
+
+- The Operator checks playbook arguments and defaults before asking for approval and preserves explicit empty input.
+
+- Playbooks without placeholders keep their prompt unchanged when given an empty input. Nonempty input still follows the prompt after a blank line.
+
+- Fanout records each worker’s observed start and end times on its own branch, including when a worker fails before sending a message.
+
+- Studio image uploads no longer hold the store's write lock while the file is moved into place.
+
+- `li stats accounts` and `stats.accounts` now include a Codex usage report that starts
+  exactly one MiB from the end of a rollout file.
+
+- On macOS, a CLI provider that exits cleanly and leaves a platform binary (such as `/bin/sleep`) running in its process group no longer leaves that process running after teardown; the group now keeps a member teardown can identify, so the group is ended.
+
+- Ending a process group no longer collects the direct child's exit status: the child is signalled by pid instead of through `Popen.send_signal`, whose poll could reap an already-exited child so that asyncio reported exit code 255 for a child that had exited 0.
+
+- `li state doctor` settles a `run.json` that a process which died left at `running`: after its session sweep it writes `cancelled` and `ended_at` when the file is older than `--stale-hours`, the store records at least one session for the run, every one has ended, and every process those sessions recorded, and any the run.json itself records, is gone. Any other run is left as it is and printed with the reason, and `--dry-run` writes nothing. `li state runs remove` can then remove such a run.
+
+- A Codex run that cannot move to its next account now closes the model it built for that account and removes the MCP profile it wrote into that account's home, whichever step refused the move. Before, a failure other than a configuration refusal left the profile in place until the process exited, and a model refused by a later step was not closed.
+
+- A Codex run that grants no MCP server now refuses a `-c` override whose key TOML cannot read
+  when the key's root holds a quote or a backslash, the characters a quoted or escaped
+  `mcp_servers` is written with. Such a root was read as its literal text and accepted, which
+  depended on how the Codex CLI reads a key it cannot parse. The check on the run's overrides
+  and the check on the final command both refuse it.
+
+- A spec saved with `to_yaml` and reloaded with `from_yaml(path, trust_origins=True)` keeps
+  `setting_origins.effort_in_model`, so `create_agent` no longer applies the effort a second
+  time to a supplied model that already carries it. The key is written only when true, and a
+  file without it loads as before.
+
+- A Codex CLI that stopped reading a prompt small enough to fit in its input pipe is now reported as not having received the whole prompt, with the number of bytes it left unread, in the turn's failure and in `run.json`, as a larger unread remainder already was.
+
+- The terminal error frame of a Studio Operator turn is now held to the 64 KiB per-frame payload limit and carries the same truncation note as other frames; when only its structure is over the limit it keeps a complete error (code, shortened message, retryable) and names the fields it dropped.
+
+- Studio attention: a gated play recorded with an empty status can be acknowledged again; its disposition sends the row's reason as the seen status instead of the empty string the server refuses.
+
+- Launching a saved Studio engine preset now checks its options as saving one does: a `test_cmd` or `export_dir` ending in a newline is refused, and `export_dir` resolves inside the Studio export root, so the engine writes to the same directory a workflow run uses. A preset saved before these checks existed whose `export_dir` falls outside the root is refused at launch. If the export root's own path holds a character outside the option rule (a non-ASCII user name, a parenthesis, a backslash), a launch that sets `export_dir` is refused with a message that names the root; set `LIONAGI_STUDIO_ENGINE_EXPORT_ROOT` to a directory whose path uses plain characters.
+
+- An unreadable play in the Studio attention queue can now be acknowledged like a gate: the row offers Acknowledge, counts until it is acknowledged, and is discharged by that acknowledgement. The acknowledgement covers the unreadable state only, so a play that reads as a gate again counts and offers Acknowledge until the gate itself is acknowledged.
+
+- A Studio workflow input or `input_from` result made of large integers is now refused by its character limit before it is encoded, instead of after the whole encoding has been built. The internals guide states the limits for inputs, declared outputs and `input_from` results separately.
+
+- A held leg-host bench window is now refused with one public error, `lionhub.serve.daemon.leg_host.HoldLockError`, on every launch path, including the launch service an attached application is handed; the Studio Operator resume command reports it as unavailable. A hold-lock setting that becomes empty or relative after startup now refuses each launch with HTTP 503 naming the setting instead of a 422, and the launch capabilities response no longer fails on it.
+
+- Studio Mission Control and Attention, on a daemon older than 1.2.0: a run or invocation without a status no longer turns the board into an error, and the board no longer asks such a daemon for the attention route on every poll. It asks again once a minute.
+
+- A process left running in its group after a declared lookup command, a flow's command step or a
+  scheduled command exits is now ended at teardown, including a platform binary on macOS whose
+  environment cannot be read. These spawns start through the group launcher, whose sentinel keeps
+  the group findable until the call is over.
+
+- A process left running in its group after the bash tool's command, an external hook or a
+  terminal-notice command exits is now ended at a deadline, a failed exchange or a cancellation,
+  including a platform binary on macOS whose environment cannot be read. These commands start
+  through the group launcher. A process a command leaves running in the background on purpose
+  keeps running once the call completes normally.
+
+- The bash tool and the terminal-notice hook no longer wait without limit for the group launcher
+  to report its exec. The wait comes out of the command's or the delivery's own timeout, and a
+  launch given up on is ended, its child collected and its pipes closed.
+
+- A spawn that raises an exception the caller does not handle closes the group launch instead of
+  leaving its pipes open, and `GroupLaunch` execs an empty `executable` as given, as `subprocess`
+  does.
+
+- The bash tool and the terminal-notice hook end a launch interrupted anywhere between its spawn
+  and its exec report, not only one interrupted during the wait for that report: the command is
+  killed, collected and its pipes closed instead of being left running.
+
+- Studio Fleet's live counts and org units are read from the active-filtered pages, so running
+  work no longer drops out of view when a page of newer finished runs or invocations sits ahead
+  of it. Against a server that does not report `active_only`, Fleet reads the unfiltered page as
+  before.
+
+- Studio Fleet says "Showing part of the live work" in its counts strip when an active read
+  stopped at its page bound, so a fleet with more active invocations or runs than Fleet reads
+  no longer looks complete.
+
+- The `status=active` invocation list (`GET /api/invocations/?status=active`) is ordered
+  newest start first and returns a `next_cursor` on `(started_at, id)`, so a row that finishes
+  or is updated while a client pages the list no longer pushes an unread active invocation
+  past it. Studio's Fleet view follows the cursor.
+
+- The `status=active` run list (`GET /api/runs/?status=active`, default order) is ordered
+  newest created first and returns a `next_cursor` on `(created_at, id)`, so a run that
+  finishes or is updated while a client pages the list no longer pushes an unread active run
+  past it. Studio's Fleet view follows the cursor.
+
+- Invocation, engine-run and run cursors whose position is not a finite number (an integer
+  past the float range, `1e999`, `NaN`, `Infinity`) are refused with a 422 instead of raising
+  a server error.
+
+- Studio Operator: a turn's `truncation` frame is no longer rewritten after it is stored, so a
+  client streaming past it no longer misses later counts. The first refused frame stores a
+  `truncation` frame with `final: false`; later refusals are counted on the turn; the turn's end
+  writes a second `truncation` frame with `final: true` and the totals immediately before `done`.
+
+- A `gemini_code` run on Gemini 4 Neon, Carbon or Hydrogen now reads its family's
+  1,048,576-token context window. The agy display names of those families (for example
+  `Gemini 4 Neon (XHigh)`) matched no row of the window table and read the 128,000-token
+  default.
+
+- Under a session gate, the gate and the tool each get their own copy of a tool call's
+  container arguments, including subclasses (`OrderedDict`, `defaultdict`, named tuples,
+  subclasses of `dict`, `list` and `tuple`), as the exact built-in types and built from
+  what each container stores. A subscriber that changes the gate's view after it allows
+  the call no longer changes what the tool receives, and a subclass that overrides how it
+  is read can no longer show the gate one value and the tool another. Under a gate a named
+  tuple therefore reaches the tool as a plain `tuple` (and an `OrderedDict` or `defaultdict`
+  as a plain `dict`), so a tool that reads an argument by attribute name should take a dict
+  or a Pydantic model instead. Calls without a gate are unchanged.
+
+- A Studio Operator JPEG upload is refused when its header holds 1024 or more markers, or
+  more than 1024 `0xFF` fill bytes, before the frame header, so an upload made of empty segments or
+  fill bytes no longer runs the header scan once per byte.
+
+- The child sandbox names the links of a configured path, such as an `extends` entry, on the
+  path that is read: a `..` after a link is taken where the link leads, as when the file is
+  read, instead of being removed as text.
+
+- Studio Operator attachment uploads refuse a conversation or store already at its count or
+  byte limit before reading the body, and the bytes of uploads still in flight count against the
+  conversation and storage limits as they stream, including uploads that registered while
+  another was staging. Concurrent uploads can no longer together stage more than the storage
+  limit, and an upload is never charged for a newer upload that is still staging.
+
+- Child agents use khive's configuration search order when a database path is set.
+
+- A required key in a provider's `models.yaml` that is present as `null` is refused with the key
+  named, as a missing one is, instead of reading as an empty value.
+
+- The variable names a configured MCP server reads its credentials from are removed from a coding
+  command's environment on every provider, including one that does not forward MCP servers.
+
+- `to_dict(..., recursive=True)` documents that strings inside the structure are returned as they
+  are, and the parse step that could never apply to them is removed.
+
+- The scan of `~/.lionagi/agents` for Codex homes, and `list_agents()`, skip profile names the loader refuses, such as a `._name.md` resource-fork file, instead of stopping every sandboxed launch or the profile list.
+
+- An unreadable global agents directory raises `SubscriptionAccountError` naming it, and a global profile's parse warnings print once per version of the file instead of on every launch.
+
+- A checkout profile hiding a global profile name with two spellings is refused, since whether that profile names an account cannot be checked.
+
+- A profile whose frontmatter cannot be read and names `account` or `codex_home` is refused instead of running on the machine's own login.
+
+- Coding commands now withhold common third-party tokens by default. Grant an exact variable name through `command_env_allowlist` when a command needs it.
+
+- Command filters and diagnostic redaction share sensitive environment name patterns.
+
+- `agent.submit` now refuses a new job before recording it when the selected provider is
+  known to lack support for the profile's `read_roots`. Launch still checks the actual run.
+
+- A Session gate now checks the final arguments of a Branch tool call when hooks, preprocessing,
+  request validation or lazy resolution change what would run. An unverified call is refused.
+  Stateful gates may receive a second proposal for one call.
+
+- A tool call with a `bytearray` argument now returns its result and records
+  `<unserializable>` in place of the arguments in the event log.
+
+- The Studio daemon refuses to start when `LIONAGI_STUDIO_AUTH_TOKEN` contains whitespace or a control character. The error names the variable and omits the token.
+
+- Error summaries from khive redact credential values in more forms: after any scheme word in
+  an authorization field, after a common scheme word in any secret field, and in quoted field
+  names and values.
+
+- A plugin provider module now loads outside the endpoint registry lock, so a provider that starts a thread which looks up providers no longer deadlocks, and unrelated plugin providers can load at the same time. A second thread that activates the same provider directly waits up to one second for it, then gets the published module or a `PluginActivationError` naming the target. While a provider is being reloaded, lookups neither use nor remove its previous endpoints, and its names no longer route to the generic endpoint unless `openai_compatible=True` is passed.
+
+- Studio readiness no longer probes an unrelated default `state.db` when the
+  configured store is a server URL or in memory. The store check reports
+  `unavailable` with `store_present: false` instead of reporting healthy.
+
+- A provider lookup made while a plugin's provider module is still loading, before that module has registered its first endpoint, no longer loads the module a second time.
+
+- An unknown field under `notify.on_terminal.filter` in a settings file now
+  produces one warning that names each unknown field, the settings file that
+  declared it, and the running lionagi version. Field values are not printed.
+  The terminal notifier stays disabled for that configuration, as before.
+
+- A provider catalog whose endpoint failed to activate is released once it is replaced, and each live catalog warns once about its own failed endpoint, instead of one process-wide failure table keeping every replaced catalog alive.
+
+- Codex runs with a reasoning effort now pass it under the key the Codex CLI accepts.
+
+- `Tool()`, `ActionManager.register_tool()` and `function_to_schema()` now accept functions defined under
+  `from __future__ import annotations`. String annotations are read from their spelling and never evaluated:
+  a built-in type name such as `int` or `str` maps to its JSON type, a class name such as `MyModel` or a
+  dotted one such as `models.MyModel` maps to the class name, `list[...]`, `dict[...]` and `tuple[...]` keep
+  their outer type, and a quoted forward reference is unwrapped once. Any other spelling, such as a union,
+  a call or a subscripted class, is described as `"string"`.
+
+- `Pile.adapt_from()` and `Pile.adapt_from_async()` no longer raise `TypeError` on every call. They passed
+  `obj_key` positionally to a base method that takes it by keyword only; it is now passed by keyword, and both
+  still accept `obj_key` positionally or by keyword.
+
+- `StateDB.activity_stats()` on a PostgreSQL state store no longer counts a session in the next time bucket
+  when it ended past the bucket's half-way point. PostgreSQL rounded the bucket number where SQLite drops the
+  fraction; the bucket number is now rounded down first, so both backends return the same buckets.
+
+- Resuming a flow a second time no longer restores children replaced when their parent ran again with `--retry-failed`.
+
+- Retrying a failed team follow-up with `--retry-failed` keeps its messaging tools. If the worker no longer has the required messenger, resume stops before running the follow-up.
+
+- `li schedule list` now reports omitted rows and shows how to reach them. The CLI, machine mode, `schedule.list` and `GET /api/schedules/` support stable pages with a default of 100 and a maximum of 200. API and machine results include the filtered total and a truncation flag.
+
+- PostgreSQL now returns spend by project, agent, and playbook, with unreported
+  totals after all reported amounts, including zero.
+
+- On PostgreSQL, a run prune's archive now holds exactly the chain and dispatch links the prune
+  clears. Each chunk locks its runs first and locks the child rows it archives without waiting
+  for them; a chunk whose transaction fails on a lock timeout, a deadlock or a serialization
+  conflict deletes the archive it wrote and is tried again, and after three attempts the prune
+  raises `PruneArchiveRetryExhaustedError`.
+
+- A run prune chunk retried after a lock conflict waits 0.25 seconds before its second attempt
+  and 1 second before its third, with nothing locked while it waits. One prune pass waits at
+  most 10 seconds in all; after that a chunk retries without waiting.
+
+- The generic OpenAI-compatible endpoint (`openai_compatible=True` with `base_url=`) sends the `api_key` it was given; before, an explicit key never reached the `Authorization` header and the first request failed with "API key is required". `EndpointConfig.update` now resolves the key again whenever `api_key` or `api_key_env` changes.
+
+- The generic OpenAI-compatible endpoint posts to `chat/completions` when the endpoint is unset or `"chat"` (iModel's default), instead of `<base_url>/chat`. Any other endpoint name is kept as the path. A server that really serves `<base_url>/chat` keeps that path through an explicit `Endpoint(EndpointConfig(..., endpoint="chat"))` passed as `iModel(endpoint=...)`.
+
+- `flow(session, graph, branch=...)` now starts each dependent operation from a copy of
+  the Branch it was given, the Branch its root operations run on. Before, dependents
+  started from a copy of `session.default_branch` whenever `branch=` named another Branch.
+
+- An adapter registered under the `lionagi_async_pg` key, on `Node` or on a
+  subclass, is no longer replaced by the built-in one the first time the key
+  is used.
+
+- A `Node` subclass that holds async adapters of its own gets the built-in
+  PostgreSQL adapter in its own registry the first time it uses the
+  `lionagi_async_pg` key. Before, the adapter went to `Node` only, and the
+  subclass failed with `AdapterNotFoundError` on every use of the key.
+
+- `gemini_code` and `gemini-cli` requests for the Gemini Neon, Carbon and
+  Hydrogen families are sent under the display names agy now serves, "Gemini
+  Neon (High)" and so on, instead of the former "Gemini 4 Neon (High)", which
+  agy refuses. `gemini-4-neon`, `neon` and the other short names resolve to
+  the current names, and a model recorded under a former family name is sent
+  under the current name at the same tier. Gemini Helium is added, with the
+  short names `gemini-helium` and `helium`.
+
+- The agy model probe reads a complete, successful model listing even when
+  agy also writes to its standard error, so a model's availability is
+  reported instead of left unknown.
+
+- Gemini Helium names, `gemini-helium` and "Gemini Helium (High)" among them,
+  read the same 1,048,576-token context window as the other Gemini families.
+
+- `python -m lionagi.migration convert` writes each copy and its record with the original
+  file's read, write and execute bits instead of 0600, never broader than the original's while
+  they are written, and refuses a JSON file in which an object repeats a
+  key rather than keeping only the last value.
+
+### Security
+
+- A resumed Claude Code agent gets an agent profile's `allow_read` exemption only when the
+  resume names that profile with `-a`. Before, the profile named in the sandbox policy stored
+  with the branch chose the exemption, so an edited branch file could pick another profile's.
+  A resume that names no profile, or a different one, keeps the stored deny lists, applies no
+  stored exemption, and logs a warning naming the `-a` flag that keeps it.
+
+- The response cache's digests of credential headers and call keywords are now HMAC-SHA256 under
+  a random key of each process's own, forked workers included, instead of a plain SHA-256. Cache
+  keys no longer let anyone who can read them test guessed secrets offline. The cache is in-memory
+  with a 300-second ttl by default, so a new key after a restart only costs a cache miss; with a
+  cache backend shared between processes, credential-keyed requests are cached per process.
+
+- A write-capable run's khive servers now start on a copy of its per-run actor config kept in
+  the run's job directory, with the actor pinned, so a child that rewrites the config in its own
+  tree, or writes a `khive.toml` there, through a shell command no longer changes who a server
+  started after that signs as. The copy is read-only and used only while its bytes match the
+  digest taken at submit, so a copy rewritten to keep the actor and widen its namespaces is
+  refused. `job.status` reports `child_actor_config_copy`, and once the run ends,
+  `child_actor_config_check` says whether either file differs from what was minted.
+
+- `json_loads`, `fuzzy_json` and `extract_json`, and the read-backs in `Element.to_dict`,
+  `HashableModel.to_dict` and `json_dumps(as_loaded=True)`, decode with the standard
+  library's `json` parser instead of orjson, whose `loads` has advisories with no fixed release. They still
+  refuse `NaN`, `Infinity` and numbers that overflow a double, read integers outside the
+  64-bit range as floats, refuse unpaired surrogates, and raise the same `JSONDecodeError`
+  class; error messages now come from the standard parser.
+
+- Every khive server a child agent starts, not only those of a write-capable run, is now given
+  `--config` naming a private read-only copy of the khive config it would have found from its
+  working directory, beside `--actor`. A `khive.toml` or `.khive/config.toml` the child writes
+  in its own tree after launch is no longer read by a server it starts, so the child cannot
+  widen the namespaces it reads or turn off `require_attributed`. When the config the server
+  would read leaves `require_attributed` unset and another config on the discovery path sets
+  it, the copy sets it too. A config that cannot be read or parsed refuses the launch instead
+  of falling back to discovery.
+
+- The copies are read-only files named by their digest in `khive-configs` under the lionagi
+  home, a directory only its owner can open and Claude Code children may not edit. A child
+  under the macOS sandbox whose writable roots would hold that directory, or lie inside it, is
+  refused. The one exception is a lionagi home under the temporary directory, which the child
+  may write: nothing in `khive-configs` can then be written, removed, renamed or linked, and the
+  directories between it and the temporary directory cannot be removed or renamed, so the
+  directory cannot be moved away and made again. Codex children run in Codex's own sandbox,
+  which this does not cover. They are kept after the configuring
+  process exits, so a server started or restarted later in the run still finds its copy. A
+  child running unsandboxed as the same user can still rewrite one; the next server configured
+  from that config writes it back.
+
+- The khive config minted for a write-capable child now sets `require_attributed` when any
+  config the submitting directory's khive server would consult sets it, not only when the
+  submitting directory's own config does. Before, a project `khive.toml` or a home config that
+  required attribution was lost in the child's config. A config on that path that cannot be
+  read or parsed refuses the mint, unless a config read before it already requires
+  attribution, and an earlier mint without the setting is written again.
+
+- A sandboxed Claude Code child is now denied a directory link on the way to the configuration
+  later runs load from the lionagi home, such as a linked parent directory of a hook, when the
+  link sits in a directory the child may write (its working directory or a writable root).
+  Before, the child could replace such a link and redirect what a later run loads. The link is
+  denied by its own entry, so its target becomes read-only to the child and the rest of the
+  working directory stays writable. A link whose target is, or holds, the working directory, a
+  writable root or the home directory cannot be denied this way, because that would make the
+  directory read-only, so a sandboxed launch that meets one is refused.
+
+- Behaviour change: a sandboxed Claude Code launch is refused when a directory link on the way to the configuration later runs load from the lionagi home sits in a directory the child may write and leads to the working directory, a writable root or the home directory, or to a directory holding one of them. Such a link cannot be denied without making that directory read-only to the child, and before, the child was started with a warning and could replace the link to redirect what a later run loads. The error names the link and its target and says how to fix it: move the link out of the working directory and the writable directories, or point it at a directory that holds none of them. Runs without the sandbox are unchanged.
+
+- A scheduled `command` action and a queued run resume start without the Studio daemon's `LIONAGI_STUDIO_AUTH_TOKEN` and without any `LIONAGI_REMOTE_*` token, so neither is handed a credential for a daemon's write routes.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added
