@@ -41,6 +41,7 @@ not written.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -432,9 +433,17 @@ def convert_file(
         "rewrites": [vars(r) for r in rewrites],
     }
     # The record goes first, so a copy never exists without it.
-    _write_atomically(record_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
     try:
-        _write_atomically(target, converted)
+        _write_new(record_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    except FileExistsError:
+        report.problems.append(f"{os.fspath(record_path)} already exists")
+        return report
+    try:
+        _write_new(target, converted)
+    except FileExistsError:
+        record_path.unlink(missing_ok=True)
+        report.problems.append(f"{os.fspath(target)} already exists")
+        return report
     except BaseException:
         record_path.unlink(missing_ok=True)
         raise
@@ -445,19 +454,55 @@ def convert_file(
     return report
 
 
-def _write_atomically(target: Path, text: str) -> None:
+# What os.link raises on a file system that has no hard links.
+_NO_HARD_LINKS = frozenset(
+    code
+    for code in (
+        getattr(errno, "EPERM", None),
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOSYS", None),
+    )
+    if code is not None
+)
+
+
+def _write_new(target: Path, text: str) -> None:
+    """Write ``text`` to ``target``, raising ``FileExistsError`` if ``target`` exists.
+
+    The text is written to a temporary file beside ``target``, which is then hard-linked to
+    ``target``. A link never replaces a path, so a file another process creates there after
+    the caller's check is kept, and an interrupted write leaves no ``target``. Where the file
+    system has no hard links, ``target`` is created exclusively and written in place.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        os.replace(temp, target)
-    except BaseException:
+        try:
+            os.link(temp, target)
+        except FileExistsError:
+            raise
+        except OSError as exc:
+            if exc.errno not in _NO_HARD_LINKS:
+                raise
+            _write_exclusively(target, text)
+    finally:
         try:
             os.unlink(temp)
         except FileNotFoundError:
             pass
-        raise
+
+
+def _write_exclusively(target: Path, text: str) -> None:
+    with open(target, "x", encoding="utf-8", newline="") as handle:
+        try:
+            handle.write(text)
+        except BaseException:
+            handle.close()
+            target.unlink(missing_ok=True)
+            raise
 
 
 def convert_files(

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ast
+import errno
 import hashlib
 import json
 import os
@@ -417,21 +418,75 @@ def test_an_interrupted_write_leaves_neither_copy_nor_record(tmp_path, mapping, 
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
     out = tmp_path / "out"
-    real_replace = os.replace
+    real_link = os.link
 
-    def replace(src, dst):
+    def link(src, dst):
         if Path(dst).name == "settings.yaml":
-            raise OSError("disk full")
-        real_replace(src, dst)
+            raise OSError(errno.ENOSPC, "disk full")
+        real_link(src, dst)
 
-    monkeypatch.setattr(conv.os, "replace", replace)
+    monkeypatch.setattr(conv.os, "link", link)
     with pytest.raises(OSError, match="disk full"):
         conv.convert_file(source, out, mapping)
     assert sorted(os.listdir(out)) == []
     assert source.read_text(encoding="utf-8") == SETTINGS
     # Starting again from the original succeeds.
-    monkeypatch.setattr(conv.os, "replace", real_replace)
+    monkeypatch.setattr(conv.os, "link", real_link)
     assert conv.convert_file(source, out, mapping).status == "converted"
+
+
+def _appears_after_the_check(monkeypatch, name: str) -> None:
+    """Make another writer create ``name`` after convert_file has checked that it is absent."""
+    real_mkstemp = conv.tempfile.mkstemp
+
+    def mkstemp(*args, **kwargs):
+        if kwargs.get("prefix") == f".{name}.":
+            (Path(kwargs["dir"]) / name).write_text("written by another process", encoding="utf-8")
+        return real_mkstemp(*args, **kwargs)
+
+    monkeypatch.setattr(conv.tempfile, "mkstemp", mkstemp)
+
+
+@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+@pytest.mark.parametrize("name", ["settings.yaml", "settings.yaml" + conv.RECORD_SUFFIX])
+def test_a_file_created_after_the_check_is_never_replaced(
+    tmp_path, mapping, monkeypatch, name, hard_links
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    out = tmp_path / "out"
+    if not hard_links:
+
+        def link(src, dst):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(conv.os, "link", link)
+    _appears_after_the_check(monkeypatch, name)
+    report = conv.convert_file(source, out, mapping)
+    assert report.status == "refused"
+    assert report.problems == [f"{os.fspath(out / name)} already exists"]
+    # The other writer's file is kept, and nothing of this conversion is left beside it.
+    assert sorted(os.listdir(out)) == [name]
+    assert (out / name).read_text(encoding="utf-8") == "written by another process"
+
+
+def test_a_file_system_without_hard_links_still_gets_the_copy_and_record(
+    tmp_path, mapping, monkeypatch
+):
+    source = tmp_path / "settings.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    linked = conv.convert_file(source, tmp_path / "linked", mapping)
+
+    def link(src, dst):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(conv.os, "link", link)
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == linked.status == "converted"
+    assert sorted(os.listdir(tmp_path / "out")) == sorted(os.listdir(tmp_path / "linked"))
+    assert (tmp_path / "out" / "settings.yaml").read_bytes() == (
+        tmp_path / "linked" / "settings.yaml"
+    ).read_bytes()
 
 
 def test_unsupported_formats_and_empty_selections(tmp_path, mapping, capsys):
