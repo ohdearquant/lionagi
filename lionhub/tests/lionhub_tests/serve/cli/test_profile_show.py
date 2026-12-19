@@ -119,7 +119,10 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
             "unknown",
             "the model listing failed (the CLI exited with status 1)",
         ),
-        ("warning", listing(_OTHER), "unknown", "wrote to its standard error"),
+        # agy reports progress on its standard error: a complete listing is read anyway.
+        ("warning", listing(_OTHER), "unavailable", "read now, does not name it"),
+        ("warning", listing(_MATCH), "available", "the account's model list names it"),
+        ("warning", listing(_MATCH, status="ERROR"), "unknown", "wrote to its standard error"),
         ("normal", listing(_MATCH, {"id": "x" * 65537}), "unknown", "more than 64 KiB"),
     ],
     ids=(
@@ -137,6 +140,8 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
         "unsupported",
         "failure",
         "diagnostic",
+        "diagnostic-names-it",
+        "diagnostic-unread",
         "oversize",
     ),
 )
@@ -164,7 +169,7 @@ def test_a_failed_listing_reports_its_status_and_none_of_what_the_cli_wrote(prof
     ("mode", "rows", "reason"),
     [
         ("helper", [_MATCH, {"id": "x" * 65537}], "more than 64 KiB"),
-        ("helper-warning", [_MATCH], "wrote to its standard error"),
+        ("helper-warning", [], "wrote to its standard error"),
     ],
     ids=["oversize", "diagnostic"],
 )

@@ -5,7 +5,7 @@
 gemini-cli (agy) branches.
 
 agy has no effort flag/kwarg; effort is folded into the `--model` display
-name (e.g. "Gemini 3.5 Flash (High)"), and `cfg["model"]` already holds that
+name (e.g. "Gemini Carbon (High)"), and `cfg["model"]` already holds that
 resolved display name on resume. `resolve_agy_model`'s exact-match
 short-circuit (correct for a caller-typed pin) was firing on this
 *persisted* value too, silently dropping a new `--effort` passed on resume
@@ -73,7 +73,7 @@ async def test_resume_explicit_effort_reapplies_onto_persisted_agy_model(
 ):
     """`li agent -r <id> --effort high` (no new model) must replace the
     persisted 'Low' suffix with 'High' rather than no-op."""
-    branch_id, branch_path = _make_gemini_branch_json(tmp_path, provider, "Gemini 3.5 Flash (Low)")
+    branch_id, branch_path = _make_gemini_branch_json(tmp_path, provider, "Gemini Carbon (Low)")
 
     import lionhub.serve.cli.agent as agent_mod
 
@@ -91,7 +91,7 @@ async def test_resume_explicit_effort_reapplies_onto_persisted_agy_model(
     )
 
     assert terminal_status == "completed"
-    assert captured == ["Gemini 3.5 Flash (High)"], (
+    assert captured == ["Gemini Carbon (High)"], (
         f"new --effort on resume must replace the persisted agy model suffix, got {captured}"
     )
 
@@ -101,7 +101,7 @@ async def test_resume_without_effort_keeps_persisted_agy_model(monkeypatch, tmp_
     """`li agent -r <id>` with no --effort must leave the persisted agy
     model name (and its baked-in effort suffix) untouched."""
     branch_id, branch_path = _make_gemini_branch_json(
-        tmp_path, "gemini-code", "Gemini 3.5 Flash (Low)"
+        tmp_path, "gemini-code", "Gemini Carbon (Low)"
     )
 
     import lionhub.serve.cli.agent as agent_mod
@@ -120,7 +120,7 @@ async def test_resume_without_effort_keeps_persisted_agy_model(monkeypatch, tmp_
     )
 
     assert terminal_status == "completed"
-    assert captured == ["Gemini 3.5 Flash (Low)"]
+    assert captured == ["Gemini Carbon (Low)"]
 
 
 @pytest.mark.asyncio
@@ -129,7 +129,7 @@ async def test_resume_new_model_pin_still_wins_over_effort(monkeypatch, tmp_path
     it must still win over --effort (unchanged pre-existing semantics),
     unlike the persisted-only case above."""
     branch_id, branch_path = _make_gemini_branch_json(
-        tmp_path, "gemini-code", "Gemini 3.5 Flash (Low)"
+        tmp_path, "gemini-code", "Gemini Carbon (Low)"
     )
 
     import lionhub.serve.cli.agent as agent_mod
@@ -141,14 +141,14 @@ async def test_resume_new_model_pin_still_wins_over_effort(monkeypatch, tmp_path
     from lionhub.serve.cli.agent import _run_agent
 
     _result, _provider, _bid, terminal_status, _sid = await _run_agent(
-        "gemini-code/Gemini 3.1 Pro (Low)",
+        "gemini-code/Claude Sonnet 5.5 (Low)",
         "continue",
         resume=branch_id,
         effort="high",
     )
 
     assert terminal_status == "completed"
-    assert captured == ["Gemini 3.1 Pro (Low)"]
+    assert captured == ["Claude Sonnet 5.5 (Low)"]
 
 
 @pytest.mark.asyncio
@@ -211,7 +211,7 @@ async def test_fresh_run_unaffected_by_reapply_effort(monkeypatch, tmp_path):
     from lionhub.serve.cli.agent import _run_agent
 
     _result, provider, _bid, terminal_status, _sid = await _run_agent(
-        "gemini-code/gemini-3.5-flash",
+        "gemini-code/gemini-4-carbon",
         "hello",
         effort="high",
     )
@@ -226,7 +226,7 @@ async def test_resume_mixed_case_effort_reapplies_correct_agy_tier(monkeypatch, 
     replace the persisted 'Low' suffix with 'High', not silently misclamp
     to 'Medium' via a lowercase-keyed dict miss."""
     branch_id, branch_path = _make_gemini_branch_json(
-        tmp_path, "gemini-code", "Gemini 3.5 Flash (Low)"
+        tmp_path, "gemini-code", "Gemini Carbon (Low)"
     )
 
     import lionhub.serve.cli.agent as agent_mod
@@ -245,7 +245,7 @@ async def test_resume_mixed_case_effort_reapplies_correct_agy_tier(monkeypatch, 
     )
 
     assert terminal_status == "completed"
-    assert captured == ["Gemini 3.5 Flash (High)"], (
+    assert captured == ["Gemini Carbon (High)"], (
         f"mixed-case --effort on resume must not misclamp, got {captured}"
     )
 
@@ -258,7 +258,7 @@ async def test_resume_mixed_case_profile_effort_reapplies_correct_agy_tier(monke
     from types import SimpleNamespace
 
     branch_id, branch_path = _make_gemini_branch_json(
-        tmp_path, "gemini-code", "Gemini 3.5 Flash (Low)"
+        tmp_path, "gemini-code", "Gemini Carbon (Low)"
     )
 
     import lionhub.serve.cli.agent as agent_mod
@@ -294,6 +294,6 @@ async def test_resume_mixed_case_profile_effort_reapplies_correct_agy_tier(monke
     )
 
     assert terminal_status == "completed"
-    assert captured == ["Gemini 3.5 Flash (High)"], (
+    assert captured == ["Gemini Carbon (High)"], (
         f"mixed-case profile effort on resume must not misclamp, got {captured}"
     )

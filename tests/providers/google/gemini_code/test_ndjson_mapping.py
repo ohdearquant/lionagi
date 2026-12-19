@@ -619,30 +619,24 @@ async def test_on_text_loop_closed_error_propagates():
 @pytest.mark.parametrize(
     "spec,expected",
     [
-        ("flash", "Gemini 3.8 Flash (Medium)"),
-        ("pro", "Gemini 3.1 Pro (High)"),
-        ("gemini-pro", "Gemini 3.1 Pro (High)"),
-        ("Gemini 3.5 Flash (High)", "Gemini 3.5 Flash (High)"),
-        (None, "Gemini 4 Argon (High)"),
-        ("gemini-4-argon", "Gemini 4 Argon (High)"),
-        ("gemini-4", "Gemini 4 Argon (High)"),
-        ("gemini-4-argon-low", "Gemini 4 Argon (Low)"),
-        ("gemini-4-argon-medium", "Gemini 4 Argon (Medium)"),
-        ("Gemini 4 Argon (Low)", "Gemini 4 Argon (Low)"),
-        ("argon", "Gemini 4 Argon (High)"),
-        ("ARGON", "Gemini 4 Argon (High)"),
-        ("argon-low", "Gemini 4 Argon (Low)"),
-        ("argon-medium", "Gemini 4 Argon (Medium)"),
-        ("argon-high", "Gemini 4 Argon (High)"),
-        ("  Gemini-4-Argon-High ", "Gemini 4 Argon (High)"),
-        ("gemini-4-low", "Gemini 4 Argon (Low)"),
-        ("gemini-3.8-flash", "Gemini 3.8 Flash (Medium)"),
-        ("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
-        ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
-        ("gemini-3.6-flash", "Gemini 3.6 Flash (High)"),
-        ("gemini-3.6", "Gemini 3.6 Flash (High)"),
-        ("gemini-3.6-flash-medium", "Gemini 3.6 Flash (Medium)"),
-        ("Gemini 3.6 Flash (Low)", "Gemini 3.6 Flash (Low)"),
+        (None, "Gemini Neon (High)"),
+        ("gemini-4-carbon", "Gemini Carbon (High)"),
+        ("gemini-4-carbon-low", "Gemini Carbon (Low)"),
+        ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
+        ("Gemini Carbon (Low)", "Gemini Carbon (Low)"),
+        ("carbon", "Gemini Carbon (High)"),
+        ("CARBON", "Gemini Carbon (High)"),
+        ("carbon-low", "Gemini Carbon (Low)"),
+        ("carbon-medium", "Gemini Carbon (Medium)"),
+        ("carbon-high", "Gemini Carbon (High)"),
+        ("  Gemini-4-Carbon-High ", "Gemini Carbon (High)"),
+        ("claude-opus-5-5", "Claude Opus 5.5 (High)"),
+        ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+        ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+        ("Claude Sonnet 5.5 (Low)", "Claude Sonnet 5.5 (Low)"),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+        ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+        ("Orchestrator (Neon)", "Orchestrator (Neon)"),
     ],
 )
 def test_resolve_agy_model(spec, expected):
@@ -658,49 +652,49 @@ def test_resolve_agy_model(spec, expected):
         "gemini-2.5-flash",
         "gemini-1.5-pro",
         # a release qualifier is not dropped to reach the released model
-        "gemini-4-argon-preview",
+        "gemini-4-carbon-preview",
         "gemini-3.8-flash-preview",
         "gemini-3.6-flash-preview",
         # other spellings, separators and tier words are not read as a short name
-        "gemini-argon-high",
-        "argon high",
-        "Argon High",
-        "argon-max",
-        "argon-4-high",
-        "argon_high",
-        "argon-xhigh",
-        "Gemini 4 Argon",
+        "gemini-carbon-high",
+        "carbon high",
+        "Carbon High",
+        "carbon-max",
+        "carbon-4-high",
+        "carbon_high",
+        "carbon-xhigh",
+        "Gemini 4 Carbon",
         "gemini-v4",
-        "gemini-14-argon",
-        "argon-highlights",
-        "argon-maxim",
-        "argon-allow",
-        "argon-lowrider",
-        "argon-lowé",
-        "argonélow",
+        "gemini-14-carbon",
+        "carbon-highlights",
+        "carbon-maxim",
+        "carbon-allow",
+        "carbon-lowrider",
+        "carbon-lowé",
+        "carbonélow",
         "gemini-highé",
-        "argon-low-é",
-        "argon-low2",
-        "argon-low²",
-        "argon-loẃ",
-        "argon-loẃ",
+        "carbon-low-é",
+        "carbon-low2",
+        "carbon-low²",
+        "carbon-loẃ",
+        "carbon-loẃ",
         "gemini-flash-lowest",
         "gemini-3.8-flash-maximum",
         "gemini-allow-high",
         "gemini-pro-highlights",
-        "gemini-3.8-flash-argon",
-        "gemini-argon-3.8-flash",
-        "gemini-3.6-flash-argon",
-        "gemini-3.5-flash-argon",
-        "gemini-argon-2.5-flash",
-        "gemini-4.5-argon",
-        "gemini-3.5.1-flash-argon",
-        "gemini-1.5.2-argon",
+        "gemini-3.8-flash-carbon",
+        "gemini-carbon-3.8-flash",
+        "gemini-3.6-flash-carbon",
+        "gemini-3.5-flash-carbon",
+        "gemini-carbon-2.5-flash",
+        "gemini-4.5-carbon",
+        "gemini-3.5.1-flash-carbon",
+        "gemini-1.5.2-carbon",
         "gemini-4-flash-3.5.1",
         "gemini-4-flash-3.5.",
-        "argon 3.5.",
-        "gemini-argon-pro",
-        "gemini-3.8-flash-pro-argon",
+        "carbon 3.5.",
+        "gemini-carbon-pro",
+        "gemini-3.8-flash-pro-carbon",
         "gemini-4-preview-2026.10",
         "gemini-4-preview-100.5",
         "gemini-4k-flash",
@@ -709,7 +703,7 @@ def test_resolve_agy_model(spec, expected):
         "gemini-4-flash-2026.10",
         "gemini-4-flash-100.5",
         "gemini-4-xenon-high",
-        "gemini-4-argon-neon",
+        "gemini-4-carbon-neon",
         "gemini4²",
         "gemini-3.8-flash-4",
         "gemini-3.6-flash-4",
@@ -731,10 +725,10 @@ def test_resolve_agy_model(spec, expected):
         "gemini-3.60-flash",
         "gemini-1.3.8-flash",
         "gemini-2.3.6-flash",
-        "2.3.6-argon",
-        "gemini-2026.3.8-argon",
+        "2.3.6-carbon",
+        "gemini-2026.3.8-carbon",
         "gemini-4-flash.3.5",
-        "argon.3.5",
+        "carbon.3.5",
         "gemini-4-flash.3.8",
         "gemini-4-flash.3.6-x",
         "argon-7b",
@@ -755,55 +749,40 @@ def test_unlisted_versions_qualifiers_and_families_are_literal(name):
 @pytest.mark.parametrize(
     "spec,effort,expected",
     [
-        # lionagi effort clamps onto agy's Low/Medium/High tier for flash.
-        ("gemini-3.5-flash", "low", "Gemini 3.5 Flash (Low)"),
-        ("gemini-3.5-flash", "medium", "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3.5-flash", "high", "Gemini 3.5 Flash (High)"),
-        # xhigh/max both clamp to High — agy has no tier above High.
-        ("gemini-3.5-flash", "xhigh", "Gemini 3.5 Flash (High)"),
-        ("gemini-3.5-flash", "max", "Gemini 3.5 Flash (High)"),
+        # lionagi effort clamps onto agy's Low/Medium/High tier for Claude Opus 5.5.
+        ("claude-opus-5-5", "low", "Claude Opus 5.5 (Low)"),
+        ("claude-opus-5-5", "medium", "Claude Opus 5.5 (Medium)"),
+        ("claude-opus-5-5", "high", "Claude Opus 5.5 (High)"),
+        # xhigh/max both clamp to High: this family has no tier above High.
+        ("claude-opus-5-5", "xhigh", "Claude Opus 5.5 (High)"),
+        ("claude-opus-5-5", "max", "Claude Opus 5.5 (High)"),
         # none/minimal both clamp to Low.
-        ("gemini-3.5-flash", "none", "Gemini 3.5 Flash (Low)"),
-        ("gemini-3.5-flash", "minimal", "Gemini 3.5 Flash (Low)"),
-        # Gemini 3.1 Pro has no Medium tier — medium (and anything clamping to
-        # Medium) bumps to High; Low and High pass through unchanged.
-        ("gemini-3.1-pro", "low", "Gemini 3.1 Pro (Low)"),
-        ("gemini-3.1-pro", "medium", "Gemini 3.1 Pro (High)"),
-        ("gemini-3.1-pro", "high", "Gemini 3.1 Pro (High)"),
-        ("gemini-3.1-pro", "max", "Gemini 3.1 Pro (High)"),
+        ("claude-opus-5-5", "none", "Claude Opus 5.5 (Low)"),
+        ("claude-opus-5-5", "minimal", "Claude Opus 5.5 (Low)"),
         # An exact (...)-qualified model is already a concrete agy display
         # name — it wins over effort rather than being reinterpreted.
-        ("Gemini 3.5 Flash (Low)", "high", "Gemini 3.5 Flash (Low)"),
-        ("Gemini 3.1 Pro (Low)", "high", "Gemini 3.1 Pro (Low)"),
-        # No effort given: family default from _MODEL_ALIASES, unaffected.
-        ("gemini-3.5-flash", None, "Gemini 3.5 Flash (Medium)"),
-        ("gemini-3.1-pro", None, "Gemini 3.1 Pro (High)"),
-        # gemini-3.6-flash: effort folds onto the 3.6 family (not a 3.5
-        # downgrade); bare default is High per the alias.
-        ("gemini-3.6-flash", "low", "Gemini 3.6 Flash (Low)"),
-        ("gemini-3.6-flash", "high", "Gemini 3.6 Flash (High)"),
-        ("gemini-3.6-flash", "xhigh", "Gemini 3.6 Flash (High)"),
-        ("gemini-3.6-flash", None, "Gemini 3.6 Flash (High)"),
-        # Gemini 4 Argon: effort folds onto its three tiers, whatever tier the
+        ("Claude Opus 5.5 (Low)", "high", "Claude Opus 5.5 (Low)"),
+        # No effort given: the tier the short name stands for, unaffected.
+        ("claude-opus-5-5", None, "Claude Opus 5.5 (High)"),
+        # Gemini Carbon: effort folds onto its three tiers, whatever tier the
         # id or alias carried.
-        ("gemini-4-argon", "minimal", "Gemini 4 Argon (Low)"),
-        ("gemini-4-argon", "medium", "Gemini 4 Argon (Medium)"),
-        ("gemini-4-argon", "max", "Gemini 4 Argon (High)"),
-        ("gemini-4-argon-high", "low", "Gemini 4 Argon (Low)"),
-        ("argon", "medium", "Gemini 4 Argon (Medium)"),
-        ("gemini-4", "xhigh", "Gemini 4 Argon (High)"),
-        ("gemini-argon-preview", "low", "gemini-argon-preview"),
-        ("argon high", "low", "argon high"),
-        ("argon 4", "high", "argon 4"),
-        ("argon-high", "low", "Gemini 4 Argon (Low)"),
-        ("argon-3.5", "high", "argon-3.5"),
-        ("Gemini 4 Argon (Low)", "high", "Gemini 4 Argon (Low)"),
+        ("gemini-4-carbon", "minimal", "Gemini Carbon (Low)"),
+        ("gemini-4-carbon", "medium", "Gemini Carbon (Medium)"),
+        ("gemini-4-carbon", "max", "Gemini Carbon (High)"),
+        ("gemini-4-carbon-high", "low", "Gemini Carbon (Low)"),
+        ("carbon", "medium", "Gemini Carbon (Medium)"),
+        ("gemini-carbon-preview", "low", "gemini-carbon-preview"),
+        ("carbon high", "low", "carbon high"),
+        ("carbon 4", "high", "carbon 4"),
+        ("carbon-high", "low", "Gemini Carbon (Low)"),
+        ("carbon-3.5", "high", "carbon-3.5"),
+        ("Gemini Carbon (Low)", "high", "Gemini Carbon (Low)"),
         # an effort is matched as a lowercase word, and a blank one is no effort
-        ("gemini-4-argon", "High", "Gemini 4 Argon (High)"),
-        ("gemini-4-argon", " low ", "Gemini 4 Argon (Low)"),
-        ("gemini-4-argon", "", "Gemini 4 Argon (High)"),
-        ("gemini-4-argon", "  ", "Gemini 4 Argon (High)"),
-        ("gemini-3.8-flash", "LOW", "Gemini 3.8 Flash (Low)"),
+        ("gemini-4-carbon", "High", "Gemini Carbon (High)"),
+        ("gemini-4-carbon", " low ", "Gemini Carbon (Low)"),
+        ("gemini-4-carbon", "", "Gemini Carbon (High)"),
+        ("gemini-4-carbon", "  ", "Gemini Carbon (High)"),
+        ("claude-sonnet-5-5", "LOW", "Claude Sonnet 5.5 (Low)"),
     ],
 )
 def test_resolve_agy_model_effort_folding(spec, effort, expected):
@@ -814,14 +793,13 @@ def test_resolve_agy_model_effort_folding(spec, effort, expected):
 @pytest.mark.parametrize(
     "spec,expected",
     [
-        # each name's own tier differs from the one an unknown effort clamps to (Medium,
-        # or High on Pro)
-        ("argon-high", "Gemini 4 Argon (High)"),
-        ("gemini-4-argon-low", "Gemini 4 Argon (Low)"),
-        ("gemini-4-argon", "Gemini 4 Argon (High)"),
-        ("gemini-3.6-flash", "Gemini 3.6 Flash (High)"),
-        ("Gemini 4 Argon (Low)", "Gemini 4 Argon (Low)"),
-        ("gemini-argon-pro", "gemini-argon-pro"),
+        # each name's own tier differs from the one an unknown effort clamps to (Medium)
+        ("carbon-high", "Gemini Carbon (High)"),
+        ("gemini-4-carbon-low", "Gemini Carbon (Low)"),
+        ("gemini-4-carbon", "Gemini Carbon (High)"),
+        ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+        ("Gemini Carbon (Low)", "Gemini Carbon (Low)"),
+        ("gemini-carbon-pro", "gemini-carbon-pro"),
     ],
 )
 def test_resolve_agy_model_ignores_an_effort_that_is_not_a_string(spec, expected, effort):
@@ -829,35 +807,59 @@ def test_resolve_agy_model_ignores_an_effort_that_is_not_a_string(spec, expected
     assert resolve_agy_model(spec, effort=effort, reapply_effort=True) == expected
 
 
-def test_resolve_agy_model_effort_ignored_for_cross_family_alias():
-    """Claude/GPT-OSS routed through agy have no Low/Medium/High tiers —
+def test_resolve_agy_model_effort_ignored_for_an_untiered_model():
+    """An Orchestrator model routed through agy has no Low/Medium/High tiers:
     effort is accepted but has no suffix to fold into."""
-    assert resolve_agy_model("opus", effort="high") == "Claude Opus 4.6 (Thinking)"
+    assert resolve_agy_model("gemini-pro-orchestrator", effort="high") == "Orchestrator (Carbon)"
 
 
-def test_resolve_agy_model_36_flash_defaults_high_never_downgrades():
-    """gemini-3.6-flash defaults to the High tier: gemini bakes effort into the
-    model id, so a bare 3.6 spec must land on the High variant, and no 3.6 spec
-    may ever silently resolve to a 3.5 name."""
-    assert resolve_agy_model("gemini-3.6-flash") == "Gemini 3.6 Flash (High)"
-    # every listed 3.6 name stays on the 3.6 family
-    for spec in ("gemini-3.6-flash", "gemini-3.6", "gemini-3.6-flash-medium"):
-        got = resolve_agy_model(spec)
-        assert got.startswith("Gemini 3.6 Flash"), (spec, got)
-    # explicit effort folds onto the 3.6 family, not a 3.5 downgrade
-    assert resolve_agy_model("gemini-3.6-flash", effort="low") == "Gemini 3.6 Flash (Low)"
-    # a number that merely contains "3.6" is NOT version 3.6 — no false upgrade
-    for spec in ("gemini-13.6-flash", "gemini-3.60-flash"):
-        assert not resolve_agy_model(spec).startswith("Gemini 3.6 Flash"), spec
+def test_resolve_agy_model_neon_is_the_default_and_stays_on_family():
+    assert resolve_agy_model(None) == "Gemini Neon (High)"
+    assert resolve_agy_model(None, effort="low") == "Gemini Neon (Low)"
+    assert resolve_agy_model("gemini-4-neon", effort="low") == "Gemini Neon (Low)"
+    for spec in ("gemini-4-neon", "neon", "gemini-4-neon-medium"):
+        assert resolve_agy_model(spec).startswith("Gemini Neon"), spec
+    for spec in ("gemini-14-neon", "gemini-4.5-neon"):
+        assert not resolve_agy_model(spec).startswith("Gemini Neon"), spec
 
 
-def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
-    assert resolve_agy_model(None) == "Gemini 4 Argon (High)"
-    assert resolve_agy_model("gemini-4-argon", effort="low") == "Gemini 4 Argon (Low)"
-    for spec in ("gemini-4-argon", "gemini-4", "gemini-4-argon-medium"):
-        assert resolve_agy_model(spec).startswith("Gemini 4 Argon"), spec
-    for spec in ("gemini-14-flash", "gemini-4.5-flash"):
-        assert not resolve_agy_model(spec).startswith("Gemini 4 Argon"), spec
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Short names whose models agy no longer lists: each is sent as written, and
+        # agy's refusal names it.
+        "gemini-4",
+        "gemini-4-low",
+        "gemini-4-argon",
+        "gemini-4-argon-high",
+        "argon",
+        "argon-low",
+        "gemini-3.8-flash",
+        "gemini-flash",
+        "flash",
+        "gemini-3.6-flash",
+        "gemini-3.6",
+        "gemini-3.5-flash",
+        "gemini-3.1-pro",
+        "gemini-pro",
+        "pro",
+        "claude-opus",
+        "opus",
+        "claude-sonnet",
+        "sonnet",
+        "gpt-oss",
+        "gpt-oss-120b",
+        # and their display names, which no family or untiered name lists now
+        "Gemini 4 Argon (High)",
+        "Gemini 3.8 Flash (Medium)",
+        "Gemini 3.1 Pro (Low)",
+        "Claude Opus 4.6 (Thinking)",
+        "GPT-OSS 120B (Medium)",
+    ],
+)
+def test_a_short_name_for_a_model_agy_no_longer_lists_is_sent_as_written(name):
+    assert resolve_agy_model(name) == name
+    assert resolve_agy_model(name, effort="low", reapply_effort=True) == name
 
 
 @pytest.mark.parametrize(
@@ -883,7 +885,7 @@ def test_resolve_agy_model_4_argon_is_the_default_and_stays_on_family():
         ("gemini-4-neon", "ultra", "Gemini Neon (XHigh)"),
         ("gemini-4-hydrogen-low", "xhigh", "Gemini Hydrogen (XHigh)"),
         ("gemini-4-carbon", "xhigh", "Gemini Carbon (High)"),
-        ("gemini-4-argon", "xhigh", "Gemini 4 Argon (High)"),
+        ("claude-sonnet-5-5", "xhigh", "Claude Sonnet 5.5 (High)"),
         ("gemini-4-neon-xhigh", "low", "Gemini Neon (Low)"),
         ("gemini-4-neon", "medium", "Gemini Neon (Medium)"),
         # Other spellings, qualifiers and tier words are sent as written.
@@ -971,7 +973,6 @@ def test_an_argon_name_has_the_argon_context_window(spec):
 _GEMINI_4_DISPLAY_NAMES = sorted(
     resolve_agy_model(f"gemini-4-{family}-{tier}")
     for family, tiers in (
-        ("argon", ("low", "medium", "high")),
         ("neon", ("low", "medium", "high", "xhigh")),
         ("carbon", ("low", "medium", "high")),
         ("hydrogen", ("low", "medium", "high", "xhigh")),
@@ -981,7 +982,7 @@ _GEMINI_4_DISPLAY_NAMES = sorted(
 
 
 def test_the_display_names_cover_every_gemini_4_tier():
-    assert len(set(_GEMINI_4_DISPLAY_NAMES)) == 14
+    assert len(set(_GEMINI_4_DISPLAY_NAMES)) == 11
     assert "Gemini Neon (XHigh)" in _GEMINI_4_DISPLAY_NAMES
     assert "Gemini Hydrogen (XHigh)" in _GEMINI_4_DISPLAY_NAMES
 
@@ -1004,16 +1005,6 @@ def test_a_family_word_in_another_name_reads_no_gemini_window(name):
     assert lookup_context_window(name) == 128_000
 
 
-def test_resolve_agy_model_38_flash_defaults_medium_and_stays_on_family():
-    assert resolve_agy_model("flash") == "Gemini 3.8 Flash (Medium)"
-    assert resolve_agy_model("gemini-3.8-flash") == "Gemini 3.8 Flash (Medium)"
-    assert resolve_agy_model("gemini-3.8-flash", effort="high") == "Gemini 3.8 Flash (High)"
-    for spec in ("gemini-3.8-flash", "gemini-3.8-flash-low"):
-        assert resolve_agy_model(spec).startswith("Gemini 3.8 Flash"), spec
-    for spec in ("gemini-13.8-flash", "gemini-3.80-flash"):
-        assert not resolve_agy_model(spec).startswith("Gemini 3.8 Flash"), spec
-
-
 # Model resolution — reapply_effort (li agent -r --effort re-applying effort
 # to an already-resolved persisted model)
 
@@ -1021,18 +1012,14 @@ def test_resolve_agy_model_38_flash_defaults_medium_and_stays_on_family():
 @pytest.mark.parametrize(
     "spec,effort,expected",
     [
-        ("Gemini 3.5 Flash (Low)", "high", "Gemini 3.5 Flash (High)"),
-        ("Gemini 3.5 Flash (High)", "low", "Gemini 3.5 Flash (Low)"),
-        ("Gemini 3.1 Pro (Low)", "high", "Gemini 3.1 Pro (High)"),
-        # medium clamps to High for the Pro family, same as fresh resolution.
-        ("Gemini 3.1 Pro (Low)", "medium", "Gemini 3.1 Pro (High)"),
-        # reapply on a persisted 3.6 model stays on the 3.6 family.
-        ("Gemini 3.6 Flash (Low)", "high", "Gemini 3.6 Flash (High)"),
-        ("Gemini 3.6 Flash (High)", "low", "Gemini 3.6 Flash (Low)"),
-        ("Gemini 4 Argon (High)", "low", "Gemini 4 Argon (Low)"),
-        ("Gemini 4 Argon (Low)", "max", "Gemini 4 Argon (High)"),
-        ("Gemini 4 Argon (Low)", "High", "Gemini 4 Argon (High)"),
-        ("Gemini 4 Argon (Low)", "", "Gemini 4 Argon (Low)"),
+        ("Claude Opus 5.5 (Low)", "high", "Claude Opus 5.5 (High)"),
+        ("Claude Opus 5.5 (High)", "low", "Claude Opus 5.5 (Low)"),
+        # reapply on a persisted Sonnet model stays on the Sonnet family.
+        ("Claude Sonnet 5.5 (Low)", "medium", "Claude Sonnet 5.5 (Medium)"),
+        ("Gemini Carbon (High)", "low", "Gemini Carbon (Low)"),
+        ("Gemini Carbon (Low)", "max", "Gemini Carbon (High)"),
+        ("Gemini Carbon (Low)", "High", "Gemini Carbon (High)"),
+        ("Gemini Carbon (Low)", "", "Gemini Carbon (Low)"),
     ],
 )
 def test_resolve_agy_model_reapply_effort_overrides_persisted_suffix(spec, effort, expected):
@@ -1042,24 +1029,24 @@ def test_resolve_agy_model_reapply_effort_overrides_persisted_suffix(spec, effor
 def test_resolve_agy_model_reapply_effort_default_false_preserves_pin():
     """Without reapply_effort, an exact qualified model still wins over effort
     (unchanged default — this is the semantics for a caller-typed pin)."""
-    assert resolve_agy_model("Gemini 3.5 Flash (Low)", effort="high") == "Gemini 3.5 Flash (Low)"
+    assert resolve_agy_model("Gemini Carbon (Low)", effort="high") == "Gemini Carbon (Low)"
 
 
 def test_resolve_agy_model_reapply_effort_no_new_effort_keeps_persisted():
     """reapply_effort=True with no new effort given must not touch the
     persisted model (nothing to reapply)."""
     assert (
-        resolve_agy_model("Gemini 3.5 Flash (Low)", effort=None, reapply_effort=True)
-        == "Gemini 3.5 Flash (Low)"
+        resolve_agy_model("Gemini Carbon (Low)", effort=None, reapply_effort=True)
+        == "Gemini Carbon (Low)"
     )
 
 
-def test_resolve_agy_model_reapply_effort_ignored_for_cross_family_alias():
-    """Cross-family agy models (Claude/GPT-OSS) have no effort tier to
-    reapply — reapply_effort has nothing to do and the model passes through."""
+def test_resolve_agy_model_reapply_effort_ignored_for_an_untiered_model():
+    """An Orchestrator model has no effort tier to reapply: reapply_effort has
+    nothing to do and the model passes through."""
     assert (
-        resolve_agy_model("Claude Opus 4.6 (Thinking)", effort="high", reapply_effort=True)
-        == "Claude Opus 4.6 (Thinking)"
+        resolve_agy_model("Orchestrator (Neon)", effort="high", reapply_effort=True)
+        == "Orchestrator (Neon)"
     )
 
 
@@ -1149,7 +1136,7 @@ def test_a_family_added_to_the_data_resolves_without_a_code_change(monkeypatch):
     [
         ({"aliases": {"x": "Gemini 9 Foo (High)"}}, "_agy_aliases", "not a display name"),
         (
-            {"aliases": {"argon": "Gemini 4 Argon (High)", "ARGON ": "Gemini Neon (High)"}},
+            {"aliases": {"carbon": "Gemini Carbon (High)", "CARBON ": "Gemini Neon (High)"}},
             "_agy_aliases",
             "stands for both",
         ),

@@ -168,7 +168,7 @@ the command, and the provider still discovers its own configuration normally.
 **Model spec**: `provider/model[-effort]` — for example
 `claude/opus-4-7-high` or `codex/gpt-5.4-xhigh`. Current bare aliases include
 `claude` → `claude_code/sonnet`, `codex` → `codex/gpt-5.3-codex-spark`,
-`gemini-code` → `gemini_code/gemini-4-argon`, and
+`gemini-code` → `gemini_code/gemini-4-neon`, and
 `pi` → `pi/gemini-2.5-flash`. Use `gemini`, without `-code`, for the direct Google
 API provider rather than the Gemini CLI backend.
 
