@@ -12,6 +12,91 @@
   and its D2 mapping and converter become the compatibility part of this plan, and its D5 to D7 are
   decided here.
 
+## Amendment 1 (2026-12-19): step 2, the runtime moves into `lionagi`
+
+Step 2 (D6) is one change that moves the runtime into `lionagi` and removes `lion1/`. It is
+decided as follows; where it narrows ADR-0125 D8, this amendment governs.
+
+**A1. The name.** The runtime becomes the subpackage `lionagi.runtime`. `import lionagi` does not
+import it, and `lionagi/__init__.py` exports none of its names until step 4 decides the public
+names of `Branch` and `Session` over it; until then it is imported by its own name.
+
+**A2. What moves.** The runtime's modules as step 1 leaves them (`actor`, `bus`, `checkpoint`,
+`lndl`, `record`, `runstore`, `spec` and the package `__init__`), and two modules of the hub that
+use nothing but the runtime and that 2.0 keeps (Appendix A, flows): the flow driver
+(`hub/flow/`, the one caller of the store's flow methods, retyped from the khive adapter to the
+store protocol) and the chat loop (`hub/chat.py`, which the runtime's resume tests drive).
+
+**A3. What leaves, and where later steps find it.** Everything else under `lion1/` leaves the
+repository in the same change: the rest of the hub (the agent, backends, tools, hooks, serving,
+accounts, areas, experience, notes, the khive client and its store adapter), the `lion` command
+and the Mac app, the bench, the examples, the notebooks and the khive pack. Step 3 ports the
+backends and tools by concept from the last commit that holds them, which the change names; nothing
+is kept in the tree for it.
+
+**A4. The tests.** The runtime's own tests move to `tests/runtime/` and run on the in-memory and
+SQLite stores; the khive arm of the per-store fixture leaves with the adapter. Every one of them
+reaches the hub today, since `conftest.py` and the shared test double build the khive adapter,
+and six import a hub module directly (the khive adapter, the notes module, the chat loop, the flow
+driver, the file tools); each is moved onto the runtime's stores and onto the modules A2 moves, and
+a test that needs the file tools registers a handler of its own. The hub's tests leave with its
+code. Branch coverage of `lionagi.runtime` stays at 100%,
+checked by a job that runs `tests/runtime/` alone and replaces the `lion1` job, and the hand-run
+mutation workflow points at `lionagi/runtime/`. The runtime's tests keep the stricter settings
+they run under today (warnings are errors, strict xfail, strict markers) through
+`tests/runtime/conftest.py`.
+
+**A5. Lint and format.** The runtime takes the repository's ruff settings: 100 columns, and the
+`W`, `N`, `S` and `A` rules beside lion1's. On step 1's head, 7 of the runtime's 8 modules
+reformat and the rules report 6 findings (2 `N818`, 2 `S608`, 1 `A002`, 1 `S110`). Each finding is
+fixed or carries a per-line exception that states its reason; no rule is waived for the package.
+The change moves each file in one commit and reformats it in a later one, and is merged with a
+merge commit, so each file's history follows it.
+
+**A6. Dependencies.** lionagi's floor rises to `pydantic>=2.11`. `spec` reads the
+`validate_by_name` setting that 2.11 introduced, and an older pydantic would read it as unset
+without an error. The lock already holds 2.13.3. Nothing else is added.
+
+**A7. Design records.** lion1's records follow ADR-0125 D8, except that a record a later step still
+draws on cannot stay under `lion1/`:
+
+- Restated now and then removed: lion1 ADR-0001 to ADR-0008 (the actor, the run, the bounds, the
+  language, command handling with the bus and hooks, the notification, the record and the view
+  without notes, the program); the restore from the record that lion1 ADR-0019 and ADR-0025
+  describe and `checkpoint` implements; the chat loop of lion1 ADR-0018 D1; and the flow file and
+  driver of lion1 ADR-0026 D3. They are restated in one new record for the runtime, written to D8:
+  each adopted decision in full, each rejected one under Alternatives considered.
+- Kept unchanged under `docs/lion1-adr/` until their step, and still cited as "lion1 ADR-NNNN":
+  ADR-0009 (backends), ADR-0011 (the box and the coding tools), ADR-0023 (the web tools) and
+  ADR-0028 (the Messages backend) for step 3, and ADR-0010 (delegation) for step 5. They sit
+  outside `docs/adr/` because the record checks there read every file under it, and these cite
+  code that is gone.
+- Not migrated, removed with their code: lion1 ADR-0012 to ADR-0017, ADR-0020 to ADR-0022,
+  ADR-0024, ADR-0027 and ADR-0029, and the parts of ADR-0018, ADR-0019, ADR-0025 and ADR-0026
+  that the first bullet does not take (the box, the harness checkpoint, the khive tables, and the
+  `lion` commands and MCP tools that submit a run).
+
+**A8. References.** Thirteen tracked files outside `lion1/` name a path inside it: records,
+tests, scripts, the two workflows, the README and `pyproject.toml`. The change updates each that
+points at a file it moves or removes; a record's account of what lion1 was stays as written. A
+test asserts that no code, test, script or workflow names a path under `lion1/`.
+
+**A9. Order.** The 1.x release branch (D7) is cut before the change merges. The workflow changes
+of A4 are reviewed as their own patch.
+
+Alternatives considered for this step:
+
+- **`lionagi.core`, `lionagi.kernel` or `lionagi.lion1` as the name.** `core` already reads as
+  the 1.x package to its users, `kernel` suggests the operating-system layer a host such as
+  khive-os is, and `lion1` names a project that no longer exists once the change lands.
+- **Keep the hub in the tree until steps 3 and 5, as ADR-0125 D8 allowed.** It leaves a second
+  package in the repository that 2.0 does not ship and that the checks must keep green; the
+  history keeps it at a named commit.
+- **Restate every lion1 record now.** It holds step 2 until the designs of steps 3 and 5 are
+  written.
+- **Export the runtime's names from `lionagi` now.** They would sit beside the 1.x API before
+  step 4 decides what the 2.0 public names are.
+
 ## Context
 
 ADR-0125 chose to bring lion1 into lionagi one concept at a time, by changing the lionagi construct
