@@ -1,6 +1,7 @@
 # ADR-0145: LionAGI 2.0.0 compatibility and migration
 
-- **Status**: Proposed
+- **Status**: Proposed; D1, D2, D3 and Amendments 1 to 4 are accepted for 1.5.0; D4 is accepted in
+  its 1.5.0 scope; D5, D6, D7 and every removal stay open
 - **Kind**: Aspirational
 - **Implementation-status**: partial: the 1.5.0 deprecation warnings of D3, and the D2 mapping
   and converter for Element JSON, JSON Lines and settings files (Amendment 4). The D2 database
@@ -11,6 +12,8 @@
   amends [ADR-0123](ADR-0123-canonical-run-identity-and-execution-projections.md) scope, D1, D6 and D9 for chat, and ends the adapter deferral in
   [ADR-0093](ADR-0093-external-memory-adapter-fidelity-contract.md) D5. Applies [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D7, [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) D1, D4, D5 and H3, [ADR-0138](ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md) F7,
   [ADR-0139](ADR-0139-cli-package-location-and-console-script-ownership.md) Amendment 7 and [ADR-0140](ADR-0140-provider-discovery-contract.md) D1, D2 and D7.
+
+Serves the plan to move lionagi 2.0 to the lion1 architecture.
 
 ## Amendment 1 (2026-12-17): hub spellings of `adapt_legacy_hook` and `log_tool_use`
 

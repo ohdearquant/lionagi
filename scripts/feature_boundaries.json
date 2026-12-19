@@ -357,6 +357,18 @@
       "layer": "foundation",
       "owner": "primitives"
     },
+    "lionagi.migration": {
+      "layer": "foundation",
+      "owner": "compatibility"
+    },
+    "lionagi.migration.__main__": {
+      "layer": "foundation",
+      "owner": "compatibility"
+    },
+    "lionagi.migration.convert": {
+      "layer": "foundation",
+      "owner": "compatibility"
+    },
     "lionagi.models": {
       "layer": "foundation",
       "owner": "models"
