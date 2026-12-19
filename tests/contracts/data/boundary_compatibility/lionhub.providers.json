@@ -178,7 +178,7 @@
       "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
     "lionhub/src/lionhub/providers/google/_agy_models.py": [
-      "__all__ = (\"resolve_agy_model\",)"
+      "__all__ = (\"agy_serves_effort\", \"resolve_agy_model\")"
     ],
     "lionhub/src/lionhub/providers/google/_config.py": [
       "__all__ = (\n    \"GeminiChatConfigs\",\n    \"GeminiCodeConfigs\",\n    \"GEMINI_CONTEXT_WINDOWS\",\n    \"GEMINI_CODE_CONTEXT_WINDOWS\",\n)"
@@ -626,6 +626,7 @@
       "FirecrawlScrapeRequest"
     ],
     "lionhub/src/lionhub/providers/google/_agy_models.py": [
+      "agy_serves_effort",
       "resolve_agy_model"
     ],
     "lionhub/src/lionhub/providers/google/_config.py": [

@@ -35,13 +35,6 @@ CODEX_EFFORTS: tuple[OperatorEffort, ...] = (
 # agy (the gemini-code CLI) has no effort kwarg at all -- effort folds into the
 # --model name as a tier: Low, Medium, High, and XHigh on a family that has it.
 GEMINI_EFFORTS: tuple[OperatorEffort, ...] = ("low", "medium", "high", "xhigh")
-# The tier each Gemini effort names in the display name agy is sent.
-_GEMINI_TIER_NAMES: dict[str, str] = {
-    "low": "Low",
-    "medium": "Medium",
-    "high": "High",
-    "xhigh": "XHigh",
-}
 
 _PROVIDER_EFFORTS: dict[OperatorProvider, tuple[OperatorEffort, ...]] = {
     "claude_code": CLAUDE_EFFORTS,
@@ -106,7 +99,7 @@ def model_effort_choices(model: str) -> tuple[OperatorEffort, ...]:
     spec = _BY_ID.get(model)
     if spec is None:
         return ()
-    from lionhub.providers.google._agy_models import resolve_agy_model
+    from lionhub.providers.google._agy_models import agy_serves_effort
     from lionhub.providers.model_spec import (
         _CODEX_NO_MINIMAL_MODELS,
         _clamp_claude_effort,
@@ -125,14 +118,10 @@ def model_effort_choices(model: str) -> tuple[OperatorEffort, ...]:
         )
     if spec.provider == "gemini_code":
         # Gemini has no effort kwarg: the level becomes the tier in the model
-        # name, so "honored" means the display name the request resolves to
-        # carries the tier this effort names. XHigh is offered only on a family
-        # that has it.
-        return tuple(
-            e
-            for e in offered
-            if resolve_agy_model(spec.id, e).endswith(f" ({_GEMINI_TIER_NAMES[e]})")
-        )
+        # name, so "honored" means the model's family has the tier this effort
+        # asks for, read from the same table the request path reads. XHigh is
+        # offered only on a family that has it.
+        return tuple(e for e in offered if agy_serves_effort(spec.id, e))
     return offered
 
 
