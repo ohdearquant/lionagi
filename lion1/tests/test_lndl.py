@@ -447,10 +447,9 @@ def test_out_strings_keep_their_commas_braces_and_colons(text, fields):
 
 def test_guidance_describes_only_the_default_commands_the_profile_has():
     everything = guidance(("done",))
-    assert "context.hide(refs=" in everything and "note.list() and note.find" in everything
+    assert "context.hide(refs=" in everything and "note.list" not in everything  # a host's commands
     bare = guidance(("done",), commands=("read_file",))
-    assert "context.hide" not in bare and "note.list" not in bare and "note.find" not in bare
-    assert "<lvar note.key>text</lvar>" in bare  # writing a note needs no command
+    assert "context.hide" not in bare
 
 
 def test_a_literal_that_looks_like_the_heredoc_marker_is_a_string():

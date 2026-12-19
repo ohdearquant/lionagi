@@ -9,6 +9,7 @@ import pytest
 from pydantic import BaseModel, Field, computed_field, field_validator
 
 import lion1.actor as actor_module
+from hub.notes import KhiveNoteStore
 from lion1 import (
     Actor,
     Exhausted,
@@ -1249,7 +1250,7 @@ def test_the_khive_note_store_refuses_what_json_cannot_carry_before_any_call(tmp
 
     (tmp_path / ".khive").mkdir()
     (tmp_path / ".khive" / "config.toml").write_text(routed_config("lion1:notes", tmp_path))
-    store = Store(Khive(tmp_path, "lion1:notes")).notes("clerk")
+    store = KhiveNoteStore(Store(Khive(tmp_path, "lion1:notes")).khive, "clerk")
     store.put("ok", {"payload": [1, 2]}, run="a", seq=0)
     calls = len(store.khive.calls)
     for bad in ({"payload": {1, 2}}, float("nan"), (1, 2), {1: "int key"}, {"deep": [float("inf")]}):
@@ -1259,7 +1260,7 @@ def test_the_khive_note_store_refuses_what_json_cannot_carry_before_any_call(tmp
         store.put("bad", "fine", run="a", seq=True)
     assert len(store.khive.calls) == calls  # refused before the binary ran
     assert store.get("bad") is None
-    again = Store(Khive(tmp_path, "lion1:notes")).notes("clerk")
+    again = KhiveNoteStore(Store(Khive(tmp_path, "lion1:notes")).khive, "clerk")
     assert again.get("ok").value == {"payload": [1, 2]} and again.version == store.version > 0
 
 
@@ -1847,35 +1848,6 @@ def test_a_walk_a_grant_reached_in_time_names_the_raised_budget_when_it_runs_out
     # one and no grant came after the deadline
     assert run.bounds["time_budget"] == 0.5
     assert run.refused == [("turn", "the time_budget of 0.5 is spent; nothing after it ran")]
-
-
-def test_a_write_waiting_when_the_walk_expired_commits_nothing_whatever_a_late_grant_did():
-    actor = _echo_actor("b-late-write")
-
-    @actor.handler(Nap)
-    async def nap(req: Nap, ctx) -> str:
-        await asyncio.sleep(req.seconds)
-        return "rested"
-
-    async def extend(run, bound, amount, reason) -> bool:
-        while not any(limit.expired() for limit in run.timeouts):
-            await asyncio.sleep(0)  # the walk's deadline has not fired
-        return True  # it has: the grant lands after it
-
-    grant = 'OUT{granted: DO run.more(bound="time_budget", amount=5, reason="late")}'
-    turn = f"```\nnote.k = nap(seconds=0.4)\n{grant}\n```"
-    profile = Profile("p", language="program")
-    run = asyncio.run(
-        actor.run(
-            profile, RunRequest(inputs=("go",), time_budget=0.2, max_turns=1, extend=extend), scripted(turn)
-        )
-    )
-    # the write waits on the nap, which ends at 0.4 s: after the walk's deadline fired and the grant raised
-    # the bound to 5.2 s, so the budget has time left and the walk has not: nothing it queued commits
-    late = "the time_budget of 0.2 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.2 and run.elapsed < 5.2
-    assert actor.notes_for(profile).get("k") is None and run.notes_written == []
-    assert run.refused == [("turn", f"{late}; nothing after it ran")]
 
 
 def test_a_grant_of_time_moves_the_deadline_of_every_limit_a_run_has_registered():

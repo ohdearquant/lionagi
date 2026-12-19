@@ -156,8 +156,8 @@ def directives(record: Record, consumed: Iterable[Directive] = ()) -> list[Direc
     """Directives in the order of their `at`, off the RESULT of a context command or a notification's
     SYSTEM entry: the hides of what a program consumed, each dated at its consumption and so earlier
     than the notification carrying it, then the fold event. A consumption dated `at` happened before
-    the entry at that seq landed (a reader settles before its RESULT, a branch or a note write reads
-    before the next entry), so among equals the consumed hides come first: a show carried by that
+    the entry at that seq landed (a reader settles before its RESULT, a branch reads before the next
+    entry), so among equals the consumed hides come first: a show carried by that
     entry stands over them (ADR-0008/D3); record order settles the rest. `consumed`: hides not on the
     record yet, the ones the notification being written will carry, folded as they will be."""
     out: list[tuple[int, int, Directive]] = [(d.at, 0, d) for d in consumed]

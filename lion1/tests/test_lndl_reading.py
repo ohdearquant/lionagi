@@ -43,20 +43,6 @@ def test_a_bare_alias_has_no_spec_and_no_field():
     assert parse("<lvar a1>x</lvar>").lvars == [Lvar(alias="a1", value="x", spec=None, field=None)]
 
 
-def test_a_note_alias_is_one_alias_whatever_its_dots():
-    p = parse("<lvar note.k>x</lvar><lvar note.plan.v2>y</lvar>")
-    assert [(v.alias, v.spec, v.field) for v in p.lvars] == [
-        ("note.k", None, None),
-        ("note.plan.v2", None, None),
-    ]
-    # only the exact `note.` prefix is the note namespace
-    p = parse("<lvar notes.k>x</lvar><lvar NOTE.k>y</lvar>")
-    assert [(v.alias, v.spec, v.field) for v in p.lvars] == [
-        ("notes.k", "notes", "k"),
-        ("NOTE.k", "NOTE", "k"),
-    ]
-
-
 def test_a_single_dotted_header_is_the_alias_and_names_its_field():
     p = parse("<lvar report.summary>x</lvar><lact out.body.text>fetch(url='u')</lact>")
     assert p.lvars == [Lvar(alias="report.summary", value="x", spec="report", field="summary")]

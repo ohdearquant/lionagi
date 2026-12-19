@@ -19,6 +19,9 @@ tags:
 
 # ADR-0020: Experience across runs
 
+> The note store this record compares against left the runtime with lionagi ADR-0147 D3; it is the
+> hub's now (`hub/notes.py`).
+
 ## Context
 
 Withdrawn: the runtime seam is gone, and the record, stores and lesson Spec sit in

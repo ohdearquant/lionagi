@@ -15,6 +15,12 @@ tags:
 
 # ADR-0007: The record, the view and the notes
 
+> **Superseded in part by lionagi ADR-0147 D3.** The runtime keeps no notes. A `note.` alias is an
+> ordinary name on the record, so C5 and D7 (a declaration writes the store) no longer hold and S4
+> is moot. The note commands, their stores and the first-turn `notes kept:` line are a host's,
+> installed by `hub/notes.py`; C7, C8, D3, D6 and S6 describe those. `Actor.notes_for`,
+> `Profile.notes`, `MemoryNoteStore` and `src/lion1/notes.py` are gone. The record and the view stand.
+
 ## Context
 
 A run needs one history that is never edited, a view of that history small enough for the model to

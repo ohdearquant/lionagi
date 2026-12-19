@@ -1,8 +1,8 @@
 """The actor, its profiles, its handlers, and the turn loop (ADR-0001, ADR-0002, ADR-0005,
 ADR-0006, ADR-0010).
 
-An actor is one addressable principal: its handlers are its Operable, and it has the inbox, the
-privileges and the notes. A profile is how the model is configured when the actor runs. A run is
+An actor is one addressable principal: its handlers are its Operable, and it has the inbox and the
+privileges. A profile is how the model is configured when the actor runs. A run is
 turns: one SYSTEM notification, one model call, extract, gate, dispatch, settle.
 Nothing a handler does is awaited by the loop inline; the next turn starts when what the model
 asked for has settled.
@@ -43,8 +43,6 @@ from .lndl import (
     Value,
     _size,
     evaluate,
-    note_keys,
-    pointers,
     program_guidance,
 )
 from .lndl import (
@@ -52,7 +50,6 @@ from .lndl import (
 )
 from .lndl import check as check_script
 from .lndl import read as read_script
-from .notes import Note, NoteStore, key_of
 from .record import Directive, Entry, Kind, Record, ViewEntry, fold
 from .spec import Operable, Spec, field_keys, render_guidance, spec_name
 
@@ -89,11 +86,6 @@ __all__ = (
     "ContextHide",
     "ContextShow",
     "ContextSummarize",
-    "NoteList",
-    "NoteFind",
-    "NoteGet",
-    "NoteDelete",
-    "NoteRead",
     "RunMore",
     "DEFAULT_HANDLERS",
     "Output",
@@ -201,13 +193,12 @@ class Profile:
     specs: frozenset[str] | None = None  # None: the actor's whole Operable
     privileges: frozenset[str] = frozenset()
     system: str = ""  # the role's own prose, ahead of the generated guidance
-    notes: NoteStore | None = None  # None: the actor keeps one per profile name
     language: Language = "core"
     # the role's values for the job's bounds, taken where the job leaves one unset (ADR-0003/C1)
     defaults: dict[str, float] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        # the name keys the profile's note in the store and names it on the command line, so it is one word
+        # the name keys the profile's runs in the store and names it on the command line, so it is one word
         if not _PROFILE_NAME.fullmatch(self.name) or ".." in self.name:
             raise ProfileError(f"profile name {self.name!r}: letters, digits, _ . - only, it names a file")
         if self.language not in _LANGUAGES:
@@ -349,18 +340,6 @@ _BOUNDS: dict[str, float | None] = {
 }
 
 
-_NOTES_TOLD = 10  # the first notification names this many of the notes already kept, then counts the rest
-_TOKEN = re.compile(r"[\w.:/-]+")  # a store's key or run id written as itself; anything else is quoted
-
-
-def _said(text: str) -> str:
-    """A key or run id a note store supplied, as the notification writes it: a plain token as itself,
-    anything else by its repr, so none breaks the line, reads as another entry, or runs past 60."""
-    text = str.__str__(text)  # the plain string: a subclass's own formatting never runs
-    shown = text if _TOKEN.fullmatch(text) else repr(text)
-    return shown if len(shown) <= 60 else shown[:57] + "..."
-
-
 def _grant(run: Run, bound: str, amount: float, reason: str) -> bool:
     return True
 
@@ -449,19 +428,16 @@ class Run:
         self.values: dict[str, tuple[int, Any]] = {}  # alias -> (seq of the TEXT that declared it, value)
         self.fields: dict[str, str] = {}  # alias -> the output field it was declared for, for the whole run
         self.pending: dict[str, asyncio.Task] = {}
-        self.tasks: set[asyncio.Task] = set()  # every command and note-write task no settle saw through
+        self.tasks: set[asyncio.Task] = set()  # every command task no settle saw through
         # the time limits of the walks and settles waiting now, which a grant of time by `run.more` moves
         self.timeouts: set[asyncio.Timeout] = set()
         self.entered: set[str] = set()  # pending aliases whose handler has been called
-        # pending alias -> the notes its command read from the store, each read once (None: absent)
-        self.reads: dict[str, dict[str, Note | None]] = {}
         self.pointing: dict[str, set[str]] = {}  # command alias -> the names its arguments point at
         self.waits: dict[str, set[str]] = {}  # command alias -> the earlier commands its effect waits for
         self.settled: list[str] = []  # aliases settled since the last notification
         self.refused: list[tuple[str, str]] = []  # (alias, why) since the last notification
         self.failed: list[tuple[str, str]] = []  # (alias, why) whose handler started, not succeeding
         self.unknown: list[tuple[str, str]] = []  # (alias, why) cancelled while their handler ran
-        self.notes_written: list[str] = []
         self.hook_errors: list[tuple[str, str]] = []  # (alias, what) an after hook raised, this turn
         self.consumed: list[Inbound] = []  # inbound items this run took as INPUT
         self.inbox: list[Inbound] = []  # answers addressed to this run, taken at its next turn
@@ -472,7 +448,7 @@ class Run:
         self.replied = (
             False  # under a conversation (request.wait), the last turn was the reply: plain text, or
             # commands that all landed (the work was done on the model's own tools; the turn carried
-            # what goes through the runtime: sends, notes, context operations)
+            # what goes through the runtime: sends, context operations)
         )
         self.pause = False  # hand the conversation back at the next turn boundary (a person's interrupt)
         self.call: asyncio.Future | None = None  # the backend call in flight, what `interrupt` cuts
@@ -527,13 +503,8 @@ class Run:
     def elapsed(self) -> float:
         return time.monotonic() - self.started
 
-    @property
-    def notes(self) -> NoteStore:
-        return self.actor.notes_for(self.profile)
-
-    def resolve(self, name: str, reads: dict[str, Note | None] | None = None) -> Any:
-        """Dereference a pointer: an alias, a runtime name, or a note. KeyError when nothing has that name.
-        With `reads`, a command's own, a note comes from the store once and every later read is that one."""
+    def resolve(self, name: str) -> Any:
+        """Dereference a pointer: an alias or a runtime name. KeyError when nothing has that name."""
         if name in self.values:
             return self.values[name][1]
         entry = self.record.get(name)
@@ -541,13 +512,6 @@ class Run:
             if entry.kind is Kind.RESULT:
                 return entry.content.value if entry.content.ok else entry.content
             return entry.content
-        key = key_of(name)
-        if key is not None:
-            note = reads[key] if reads is not None and key in reads else self.notes.get(key)
-            if reads is not None:
-                reads[key] = note
-            if note is not None:
-                return note.value
         raise KeyError(name)
 
     def known(self, name: str) -> bool:
@@ -569,12 +533,8 @@ class Context:
         self.handler = handler
         self.directive: Directive | None = None
 
-    @property
-    def notes(self) -> NoteStore:
-        return self.run.notes
-
     def get(self, name: str) -> Any:
-        return self.run.resolve(name, self.run.reads.get(self.alias))
+        return self.run.resolve(name)
 
     def emit(self, kind: str, **payload: Any) -> None:
         self.actor.bus.emit(kind, run=self.run.id, alias=self.alias, **payload)
@@ -611,47 +571,6 @@ class ContextSummarize(BaseModel):
     text: str
 
 
-class NoteList(BaseModel):
-    """List your notes: key, size, version, which run wrote it. The prefix is an exact, case-sensitive
-    start of the key, as a key is written."""
-
-    __spec_name__ = "note.list"
-    prefix: str = ""
-
-
-class NoteFind(BaseModel):
-    """Find notes whose key or content contains the query, case-insensitive; each hit carries a 120-char
-    preview, size and version. A blank query is refused: list is for everything. To read a note whole,
-    note.get(key), or point at it with *note.key."""
-
-    __spec_name__ = "note.find"
-    query: str
-
-
-class NoteGet(BaseModel):
-    """Read one note whole: its value, version and the run that wrote it. The view budget is the only
-    size control."""
-
-    __spec_name__ = "note.get"
-    key: str
-
-
-class NoteDelete(BaseModel):
-    """Delete one note by its exact key. Overwriting with an empty value keeps the key; this removes it."""
-
-    __spec_name__ = "note.delete"
-    key: str
-
-
-class NoteRead(BaseModel):
-    """Read one note of another profile whole: its value, version and the run that wrote it. Only a
-    profile holding the note.read privilege may."""
-
-    __spec_name__ = "note.read"
-    profile: str
-    key: str
-
-
 class RunMore(BaseModel):
     """Ask for more of a bound before it is spent; the job decides. A grant raises the bound from the
     next check on; a refusal leaves it as it was, and the run ends when it is spent."""
@@ -675,53 +594,6 @@ async def _show(req: ContextShow, ctx: Context) -> str:
 async def _summarize(req: ContextSummarize, ctx: Context) -> str:
     ctx.direct("summarize", req.refs, req.text)
     return f"summarized: {', '.join(req.refs)}"
-
-
-async def _note_list(req: NoteList, ctx: Context) -> list[dict]:
-    return [
-        {"key": n.key, "size": len(_text(n.value)), "run": n.run, "version": n.version}
-        for n in ctx.notes.list(req.prefix)
-    ]
-
-
-async def _note_find(req: NoteFind, ctx: Context) -> list[dict]:
-    return [
-        {
-            "key": n.key,
-            "preview": (text := _text(n.value))[:120],
-            "size": len(text),
-            "run": n.run,
-            "version": n.version,
-        }
-        for n in ctx.notes.find(req.query)
-    ]
-
-
-async def _note_get(req: NoteGet, ctx: Context) -> dict:
-    n = ctx.notes.get(req.key)
-    if n is None:
-        raise KeyError(f"no note {req.key!r}; note.list(prefix=...) shows what there is")
-    return {"key": n.key, "value": n.value, "run": n.run, "version": n.version}
-
-
-async def _note_delete(req: NoteDelete, ctx: Context) -> str:
-    n = ctx.notes.delete(req.key)
-    if n is None:
-        raise KeyError(f"no note {req.key!r}; nothing deleted")
-    return f"deleted note {n.key!r} (version {n.version}, written by run {n.run})"
-
-
-async def _note_read(req: NoteRead, ctx: Context) -> dict:
-    name, actor = Profile(req.profile).name, ctx.actor
-    # the notes kept under that name, or the profile's rows in the actor's store; a read registers no
-    # notes for the name
-    notes = actor._notes.get(name)
-    if notes is None:
-        notes = actor.store.notes(name)
-    n = notes.get(req.key)
-    if n is None:
-        raise KeyError(f"no note {req.key!r} in the notes of {req.profile}")
-    return {"profile": req.profile, "key": n.key, "value": n.value, "run": n.run, "version": n.version}
 
 
 async def _more(req: RunMore, ctx: Context) -> str:
@@ -765,11 +637,6 @@ DEFAULT_HANDLERS: tuple[Handler, ...] = (
     Handler(ContextHide, _hide),
     Handler(ContextShow, _show),
     Handler(ContextSummarize, _summarize),
-    Handler(NoteList, _note_list),
-    Handler(NoteFind, _note_find),
-    Handler(NoteGet, _note_get),
-    Handler(NoteDelete, _note_delete),
-    Handler(NoteRead, _note_read, frozenset({"note.read"})),
     Handler(RunMore, _more),
 )
 
@@ -826,12 +693,9 @@ class Actor:
         store: Store,
     ):
         if store is None:
-            raise TypeError(
-                "an Actor is built with a store: the run's rows and its profiles' notes are rows of khive "
-                "(ADR-0025 D3)"
-            )
+            raise TypeError("an Actor is built with a store: a run's rows are kept in it (ADR-0025 D3)")
         self.name = name
-        self.store = store  # the run's rows and the profiles' notes in khive (ADR-0025)
+        self.store = store  # the runs' rows (ADR-0025)
         self.privileges = frozenset(privileges)
         self.bus = bus or Bus()
         self.handlers: dict[str, Handler] = {}
@@ -841,7 +705,6 @@ class Actor:
         self.sections: list[Callable[[Run], Awaitable[str | None] | str | None]] = []
         self.befores: list[BeforeFn] = []
         self.afters: list[AfterFn] = []
-        self._notes: dict[str, NoteStore] = {}
         for h in DEFAULT_HANDLERS:
             self.register(h)
         _ACTORS[name] = self
@@ -915,15 +778,6 @@ class Actor:
     def subset(self, profile: Profile) -> Operable:
         names = profile.specs if profile.specs is not None else self.operable.names()
         return self.operable.subset(sorted(names, key=list(self.operable).index))
-
-    def notes_for(self, profile: Profile) -> NoteStore:
-        if profile.notes is not None:
-            return profile.notes
-        notes = self._notes.get(profile.name)
-        if notes is None:
-            notes = self.store.notes(profile.name)
-            self._notes[profile.name] = notes
-        return notes
 
     def queue(self, content: Any, context: Context) -> Handle:
         """Hand something to this actor from inside a handler (ADR-0010/C1, ADR-0010/C2).
@@ -1310,20 +1164,15 @@ class Actor:
                 run.refused.append((lv.alias, why))
                 continue
             if lv.spec is not None and lv.spec not in {spec_name(sp) for sp in run.request.emits}:
-                # `<lvar qa.smoke>` reads as spec `qa`, field `smoke`; with no such output it is almost
-                # always a note missing its prefix
+                # `<lvar qa.smoke>` reads as spec `qa`, field `smoke`; with no such output the model is
+                # told the value stands under its alias alone
                 run.refused.append(
                     (
                         lv.alias,
                         f"<lvar {lv.spec}.{lv.field}> names an output `{lv.spec}` this run does not emit, "
-                        f"so it is a plain value `{lv.alias}`; a note is written as "
-                        f"<lvar note.{lv.spec}.{lv.field}>",
+                        f"so it is a plain value `{lv.alias}`",
                     )
                 )
-            key = key_of(lv.alias)
-            if key is not None:
-                run.notes.put(key, lv.value, run=run.id, seq=seq)
-                run.notes_written.append(lv.alias)
 
     def _dispatch(self, run: Run, program: Program, subset: Operable) -> list[asyncio.Task]:
         # Every command in the turn runs, OUT{} or not: a model writes "edit, then done" in one turn
@@ -1448,9 +1297,6 @@ class Actor:
             except ValueError as e:  # the alias was taken meanwhile; the call ran, its result has no name
                 told.append((la.alias, str(e)))
                 return
-            read = {k: n.version for k, n in run.reads.get(la.alias, {}).items() if n is not None}
-            if read:  # the version each note was read at: a later write is told apart
-                entry.meta["notes"] = read
             if directive is not None:
                 seqs = tuple(run.record.get(ref).seq for ref in directive.refs)
                 entry.meta["directive"] = Directive(
@@ -1475,7 +1321,6 @@ class Actor:
             run.pointing.pop(la.alias, None)
             run.thunks.pop(la.alias, None)  # refused before its arguments were computed
             run.entered.discard(la.alias)
-            run.reads.pop(la.alias, None)
             run.halts.pop(la.alias, None)
         if cancelled:
             raise asyncio.CancelledError
@@ -1487,7 +1332,6 @@ class Actor:
             run.misnamed.append(_nearest(la.name, subset.names()))
             return Result(la.name, False, error=f"unknown command {la.name!r}", reason="unknown"), None
         handler = self.handlers[la.name]
-        run.reads[la.alias] = {}
         prior = [run.pending[a] for a in run.waits.get(la.alias, ()) if a in run.pending]
         if prior:  # the effect wait (C6); a command it waits for settles itself, however it ends
             await asyncio.wait(prior)
@@ -1635,7 +1479,7 @@ class Actor:
 
         def sub(v: Any) -> Any:
             if isinstance(v, Pointer):
-                return run.resolve(v.name, run.reads[la.alias])
+                return run.resolve(v.name)
             if isinstance(v, dict):
                 return {k: sub(x) for k, x in v.items()}
             if isinstance(v, list):
@@ -1908,25 +1752,6 @@ class Actor:
             lines.append("not executed:")
             for alias, why in run.refused:
                 lines.append(f"  {alias}: {why}")
-        if run.notes_written:
-            lines.append("notes written: " + ", ".join(run.notes_written))
-        if run.turn == 1:  # the notes this profile already keeps, from earlier runs, so none goes unread
-            try:
-                kept = sorted(run.notes.list(), key=lambda n: n.key)  # a store need not list in order
-                told = []
-                for n in kept[:_NOTES_TOLD]:
-                    told.append(f"{_said(n.key)} ({len(_text(n.value))} chars, run {_said(n.run)})")
-            except Exception as e:  # a store that cannot be read is a line, not the run's end
-                try:
-                    why = repr(f"{type(e).__name__}: {e}")[1:-1]  # escaped onto one line, unquoted
-                    why = why if len(why) <= 200 else why[:197] + "..."
-                except Exception:  # an error that cannot be said is not said
-                    why = "an error that cannot be printed"
-                lines.append(f"notes kept: unknown, the store could not be read: {why}")
-            else:
-                if kept:
-                    more = f", and {len(kept) - _NOTES_TOLD} more" if len(kept) > _NOTES_TOLD else ""
-                    lines.append(f"notes kept: {', '.join(told)}{more}")
         if run.hook_errors:
             lines.append("hooks failed (the commands ran; their results stand):")
             for alias, what in run.hook_errors:
@@ -1947,7 +1772,7 @@ class Actor:
             if text:
                 lines.append(text)
         lines.append("</system>")
-        for told in (run.settled, run.refused, run.failed, run.unknown, run.notes_written, run.hook_errors):
+        for told in (run.settled, run.refused, run.failed, run.unknown, run.hook_errors):
             told.clear()
         return "\n".join(lines), folded
 
@@ -2101,9 +1926,9 @@ class _Limit(asyncio.Timeout):
 
 class _Walk:
     """One program over the dispatcher (ADR-0008/D1, D3): a command runs as its own task when its block
-    reaches it, a value is computed when first read, a note is written when its assignment is reached,
-    and a branch's control result gates the rest of its block. The results a reader that settled ok
-    read, and those a note took, are consumed: the next notification hides them."""
+    reaches it, a value is computed when first read, and a branch's control result gates the rest of
+    its block. The results a reader that settled ok read are consumed: the next notification hides
+    them."""
 
     def __init__(self, actor: Actor, run: Run, subset: Operable, seq: int):
         self.actor, self.run, self.subset, self.seq = actor, run, subset, seq
@@ -2113,12 +1938,8 @@ class _Walk:
         self.values: dict[str, tuple[int, ast.expr]] = dict(run.unread)
         self.computed: dict[str, asyncio.Future] = {}
         self.value_reads: dict[str, set[str]] = {}  # a value's reads, charged to whoever reads the value
-        self.writes: dict[str, asyncio.Task] = {}  # note key -> the latest assignment reached
-        # a write's task -> the values it and the writes before it read (through the values they read)
-        # and the write before it
-        self.write_reads: dict[asyncio.Task, tuple[frozenset[str], asyncio.Task | None]] = {}
         self.reads: dict[str, set[str]] = {}  # this program's command -> the results its arguments read
-        # results read by a reader that settled ok, or taken by a note: the seq each was first consumed at
+        # results read by a reader that settled ok: the seq each was first consumed at
         self.used: dict[str, int] = {}
         self.named: set[str] = set()  # what OUT{} points at: never consumed
         self.told = False  # the turn's refusal for a spent time budget is on the run's list
@@ -2143,18 +1964,6 @@ class _Walk:
         """Whether the walk's own limit or its settlement's has fired, whatever a later grant raised;
         a refusal on this alone tells nothing of the turn."""
         return any(t is not None and t.expired() for t in (self.limit, self.settling))
-
-    def spent(self) -> bool:
-        """Whether nothing the walk still holds may commit: its own limit has expired, or the time
-        budget is spent. A grant that landed after the limit expired raised the bound for what follows
-        the walk and leaves the walk expired. The refusal is told, once."""
-        # the settlement's limit counts as the walk's own: a write it fired under, queued behind the grant
-        # that held the loop past it, runs before the cut lands and must find the walk spent
-        fired = next((t for t in (self.limit, self.settling) if t is not None and t.expired()), None)
-        if fired is None and _left(self.run) != 0.0:
-            return False
-        self.out_of_time((fired or self.limit).budget)
-        return True
 
     async def execute(self, script: Script) -> dict[str, Any] | None:
         # what the walk computes itself, a branch's test and OUT{}'s fields, the time budget bounds
@@ -2183,14 +1992,11 @@ class _Walk:
             raise
         finally:
             try:
-                # the time budget bounds it as any turn's; a write it cuts while the write waited for its
-                # command is cut by the budget as the walk's own cut is, and is told as that is, once
+                # the time budget bounds it as any turn's
                 self.settling = _Limit(self.run)
-                cut, budget = await _settle(self.run, self.tasks, limit=self.settling)
-                if any(task in self.write_reads for task in cut):
-                    self.out_of_time(budget)
-                # a turn told spent, by a write the settlement cut or one refused as its deadline fired,
-                # commits nothing the walk held: the output goes too, whatever bound a late grant raised
+                await _settle(self.run, self.tasks, limit=self.settling)
+                # a turn told spent commits nothing the walk held: the output goes too, whatever bound a
+                # late grant raised
                 if self.told:
                     found = None
             finally:
@@ -2215,7 +2021,7 @@ class _Walk:
     async def block(self, nodes: tuple) -> dict[str, Any] | None:
         for node in nodes:
             if isinstance(node, Branch):
-                reader = _Reader(self, self._snapshot(node.test))
+                reader = _Reader(self)
                 try:
                     taken = await evaluate(node.test, reader)
                 except lndl.LNDLError as e:
@@ -2227,7 +2033,7 @@ class _Walk:
                     return ended
             elif isinstance(node, ProgramOutput):
                 self.acted = True
-                reader = _Reader(self, self._snapshot(*(v for _, v in node.fields)))
+                reader = _Reader(self)
                 self.named |= node.named
                 fields: dict[str, Any] = {}
                 sizes: dict[str, int] = {}  # what each field landed as
@@ -2263,8 +2069,6 @@ class _Walk:
             elif isinstance(node, Value):
                 self.values[node.alias] = self.run.unread[node.alias] = (self.seq, node.expr)
                 self.run.bound.append(node.alias)
-            else:
-                self.write(node)
         return None
 
     def auto(self) -> str:
@@ -2291,7 +2095,7 @@ class _Walk:
 
     def command(self, node: Command) -> str:
         alias = node.alias or self.auto()
-        reader = _Reader(self, self._snapshot(*(v for _, v in node.args)))
+        reader = _Reader(self)
 
         async def args() -> dict[str, Any]:
             return {key: await evaluate(v, reader) for key, v in node.args}
@@ -2300,46 +2104,11 @@ class _Walk:
         self.launch(Lact(alias, node.name, {}), args)
         return alias
 
-    async def value(self, name: str, writes: dict[str, asyncio.Task] | None = None) -> Any:
+    async def value(self, name: str) -> Any:
         if name not in self.computed:
             seq, expr = self.values[name]
-            # the reader's line decides: the value reads after the note writes before its first reader,
-            # whichever turn bound it (ADR-0008/D4)
-            reader = _Reader(self, self._before(name, self.writes if writes is None else writes))
-            self.computed[name] = asyncio.ensure_future(self._compute(name, seq, expr, reader))
+            self.computed[name] = asyncio.ensure_future(self._compute(name, seq, expr, _Reader(self)))
         return await _waited(self.computed[name])
-
-    def _before(self, name: str, writes: dict[str, asyncio.Task]) -> dict[str, asyncio.Task]:
-        """The writes a value reads after, of the notes it reads. A write that reads the value comes
-        after the value, not before it (waiting for it would wait for itself), and so does every write
-        queued behind it: the value reads after the last write before that."""
-        out: dict[str, asyncio.Task] = {}
-        for key in self._keys(self.values[name][1]):
-            task = writes.get(key)
-            while task is not None and name in self.write_reads[task][0]:
-                task = self.write_reads[task][1]
-            if task is not None:
-                out[key] = task
-        return out
-
-    def _reads(self, *exprs: ast.expr) -> frozenset[str]:
-        """The values the expressions read, and the values those read, as far as it goes."""
-        names, todo = set(), list(pointers(*exprs))
-        while todo:
-            n = todo.pop()
-            if n not in names and n in self.values:
-                names.add(n)
-                todo += pointers(self.values[n][1])
-        return frozenset(names)
-
-    def _keys(self, *exprs: ast.expr) -> frozenset[str]:
-        """The notes the expressions read, and those the values they read read."""
-        return note_keys(*exprs, *(self.values[n][1] for n in self._reads(*exprs)))
-
-    def _snapshot(self, *exprs: ast.expr) -> dict[str, asyncio.Task]:
-        """The latest writes reached of the notes the expressions read: what their reader waits for,
-        and no write it never reads, so a reader costs its reads, not the program's writes."""
-        return {key: self.writes[key] for key in self._keys(*exprs) if key in self.writes}
 
     async def _compute(self, name: str, seq: int, expr: ast.expr, reader: _Reader) -> Any:
         try:
@@ -2356,80 +2125,18 @@ class _Walk:
         self.value_reads[name] = reader.reads  # consumed only once a reader of the value settles ok
         return value
 
-    def write(self, node: Any) -> None:
-        # a write reached on a spent walk launches nothing: not the command on its right side, not that
-        # command's arguments or the hooks that gate it
-        if self.spent():
-            return
-        prior = self.writes.get(node.key)
-        target = ".".join(("note", node.key, *node.path))
-        producer = self.command(node.value) if isinstance(node.value, Command) else None
-        exprs = tuple(v for _, v in node.value.args) if producer is not None else (node.value,)
-        # the writes before this one, of the notes it reads: what it and a value it names read after
-        reader = _Reader(self, self._snapshot(*exprs))
-        # what this write reads, and what the write it waits for reads: a value read by any write in
-        # the chain is read before the whole chain
-        reads = self._reads(*exprs)
-        if prior is not None:
-            reads |= self.write_reads[prior][0]
-        # the values the expression itself names: computing one reaches what its branches reach and
-        # nothing more, so a command in a branch not taken never runs for a write (C3)
-        named = pointers(*exprs)
-        named &= self.values.keys()
-
-        async def put() -> None:
-            if prior is not None:  # two assignments to one note are two writes, in the order written
-                await _waited(prior)
-            # a write reached after the walk expired or the budget is spent is refused as spent, whatever
-            # its evaluation would have raised
-            if self.spent():
-                return
-            try:
-                # a write that names a value comes after it, whether or not evaluating reaches the
-                # pointer (`false and *v`): the value reads the note before this write lands
-                for name in sorted(named):
-                    await self.value(name, reader.writes)
-                value = await (
-                    reader.point(producer) if producer is not None else evaluate(node.value, reader)
-                )
-            except lndl.LNDLError as e:  # what it writes failed: the note keeps its value
-                self.run.refused.append((target, f"not written: {e}"))
-                return
-            # the deadline cuts the walk at its next yield, and a write that reached the store with none
-            # in between is past it: once it is spent nothing is committed, the store as it was
-            if self.spent():
-                return
-            try:
-                old = self.run.notes.get(node.key)
-                whole = _put_path(old.value if old is not None else {}, node.path, value)
-                self.run.notes.put(node.key, whole, run=self.run.id, seq=self.seq)
-            except Exception as e:  # the store refused: the result stands and no write is claimed
-                self.run.refused.append((target, f"not written: {type(e).__name__}: {e}"))
-                return
-            self.run.notes_written.append(target)
-            self.consume(reader.reads, len(self.run.record))
-
-        task = asyncio.create_task(put())
-        self.write_reads[task] = (reads, prior)
-        self.writes[node.key] = task
-        self.run.tasks.add(task)
-        self.tasks.append(task)
-
 
 class _Reader:
-    """One node's reads while its expressions are computed: each note read once, so one expression
-    sees one version (ADR-0008/C3), and the program's results it read."""
+    """One node's reads while its expressions are computed: the program's results it read."""
 
-    def __init__(self, walk: _Walk, writes: dict[str, asyncio.Task]):
+    def __init__(self, walk: _Walk):
         self.walk = walk
-        self.writes = writes  # its own: the writes of the notes it reads (`_Walk._snapshot`, `_before`)
         self.reads: set[str] = set()
-        self.notes: dict[str, Any] = {}
 
     async def point(self, name: str) -> Any:
         walk = self.walk
         if name in walk.values:
-            value = await walk.value(name, self.writes)
+            value = await walk.value(name)
             self.reads |= walk.value_reads.get(name, set())
             return value
         task = walk.run.pending.get(name)
@@ -2442,17 +2149,6 @@ class _Reader:
             self.reads.add(name)
         return value
 
-    async def note(self, key: str) -> Any:
-        if key not in self.notes:
-            write = self.writes.get(key)
-            if write is not None:
-                await _waited(write)
-            note = self.walk.run.notes.get(key)
-            if note is None:
-                raise EvalError(f"note[{key!r}] is not in the store")
-            self.notes[key] = note.value
-        return self.notes[key]
-
     async def do(self, name: str, args: dict[str, Any], line: int) -> Any:
         alias = self.walk.auto()
 
@@ -2461,15 +2157,6 @@ class _Reader:
 
         await _waited(self.walk.launch(Lact(alias, name, {}), given))
         return await self.point(alias)
-
-
-def _put_path(base: Any, path: tuple[str, ...], value: Any) -> Any:
-    """`value` written at `path` inside a note's JSON object, the rest of it kept."""
-    if not path:
-        return value
-    if not isinstance(base, dict):
-        raise EvalError(f"the note holds {type(base).__name__} where {path[0]!r} is written, not an object")
-    return {**base, path[0]: _put_path(base.get(path[0], {}), path[1:], value)}
 
 
 def _nearest(name: str, names: Iterable[str]) -> tuple[str, str | None, int | None]:

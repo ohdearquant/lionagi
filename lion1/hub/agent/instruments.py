@@ -29,8 +29,8 @@ from urllib.parse import quote
 
 from hub.areas import agent_notes
 from lion1.khive import Khive, KhiveError, lit
-from lion1.notes import NoteStore
 
+from ..notes import NoteStore
 from .agent import LoopLock
 from .chores import Outcome
 

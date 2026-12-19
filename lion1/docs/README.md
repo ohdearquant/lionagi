@@ -28,10 +28,9 @@ records, indexed in [adr/INDEX.md](adr/INDEX.md); the code cites one claim of a 
 | [`lndl.py`](../src/lion1/lndl.py) | the language: the three constructs a turn's text carries, the program form, the parser and the repairs it names back | ADR-0004, ADR-0008 |
 | [`spec.py`](../src/lion1/spec.py) | a Spec, the Operable, and the guidance rendered from them | ADR-0001 |
 | [`record.py`](../src/lion1/record.py) | the record, its four kinds, the view directives and the fold | ADR-0007 |
-| [`notes.py`](../src/lion1/notes.py) | notes: named values per profile that outlive a run | ADR-0007 |
 | [`bus.py`](../src/lion1/bus.py) | the in-process bus a run's events go out on | ADR-0005 |
 | [`runstore.py`](../src/lion1/runstore.py) | the store protocol a host implements, and the stores that need no other program: in memory and in a SQLite file | lionagi ADR-0147 |
-| [`store.py`](../src/lion1/store.py) | a run's rows in khive, the replay a resumed run reads, notes as rows | ADR-0025, ADR-0026 |
+| [`store.py`](../src/lion1/store.py) | a run's rows in khive and the replay a resumed run reads | ADR-0025, ADR-0026 |
 | [`khive.py`](../src/lion1/khive.py) | the khive client: one `kkernel exec` per call, always as one actor | ADR-0001, ADR-0025 |
 | [`checkpoint.py`](../src/lion1/checkpoint.py) | the named values and folded view of a harness session at a turn, read from the store | ADR-0019, ADR-0025 |
 | [`__init__.py`](../src/lion1/__init__.py) | the names `import lion1` exports | |
@@ -41,7 +40,7 @@ records, indexed in [adr/INDEX.md](adr/INDEX.md); the code cites one claim of a 
 ### The actor and the run
 
 - **Actor** (`Actor`): one addressable principal. It holds the handlers (its Operable), the
-  privileges, the inbox, the notes, a bus and a store, and is built as `Actor(name, store=...)`.
+  privileges, the inbox, a bus and a store, and is built as `Actor(name, store=...)`.
 - **Spec**: a Pydantic model class registered under a name. It is the guidance the model reads and
   the validator the system runs, so there is no second schema.
 - **Operable** (`Operable`): the specs an actor offers. A profile names a subset of them.
@@ -88,8 +87,10 @@ A profile with `language="program"` takes one fenced program per turn instead (A
   record is never edited; only the view changes.
 - **Directive** (`Directive`): `hide`, `show` or `summarize` over named entries, carried by a context
   command's result or by a fold.
-- **Notes** (`Note`, `NoteStore`): a name with the `note.` prefix goes to the profile's note store
-  instead of the record. A note outlives the run and carries the run and sequence that wrote it.
+- **Notes** are not part of the runtime (lionagi ADR-0147 D3). A host offers them as commands:
+  [`hub/notes.py`](../hub/notes.py) installs `note.put`, `note.get` and the rest on an actor
+  (`install(actor, notes)`), each backed by a profile's `NoteStore`, such as `KhiveNoteStore`. A
+  note outlives the run and carries the run and sequence that wrote it.
 
 ### The bus
 
@@ -107,7 +108,6 @@ A profile with `language="program"` takes one fenced program per turn instead (A
   it starts, a message row for each entry, a call row around each model request, and the outcome at
   the end, each signed as the actor. `store.history(run_id)` reads a session back as entries, which a
   resumed run replays (`RunRequest.history`).
-- **KhiveNoteStore** (`KhiveNoteStore`): a profile's notes as rows of the same store.
 - **Khive** (`lion1.khive.Khive`): the client. It is bound to a directory or a config file and checks
   on every call that khive resolves to the actor it was built for.
 - **Checkpoint** (`lion1.checkpoint`): for a harness session that is not a run of this runtime, such

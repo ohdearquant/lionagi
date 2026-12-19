@@ -18,6 +18,9 @@ tags:
 
 # ADR-0026: The submission
 
+> Notes left the runtime with lionagi ADR-0147 D3; a resident's notes are the hub's note commands
+> (`hub/notes.py`).
+
 ## Context
 
 [[ADR-0025-the-graph|ADR-0025]] S4 names this record: how a caller submits a run of a profile, a

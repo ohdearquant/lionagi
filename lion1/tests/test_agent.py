@@ -23,7 +23,8 @@ from hub.agent import Agent, AgentError, Budget, Wake, WakeRule
 from hub.agent.chores import ALLOWED_VERBS
 from hub.backend import claude_code
 from hub.backend.claude_code import ClaudeCodeSession
-from lion1 import Actor, KhiveNoteStore, Kind, Message, Profile, Store, Success
+from hub.notes import KhiveNoteStore
+from lion1 import Actor, Kind, Message, Profile, Store, Success
 from lion1.khive import LOST, Khive, KhiveError
 from tests.lionfake import LionFake, LionKhive, resident_store, routed_config
 from tests.lionfake import store as fresh_store
@@ -154,7 +155,7 @@ def test_a_wake_marks_mail_read_before_the_model_sees_it_answers_on_the_thread_a
     # a note's seq is the record's checkpoint (the next append), as Record.seq defines it, never
     # the last entry's own index
     assert agent.state.get("cursor").seq == run.record.seq == len(run.record) > 0
-    assert agent.actor.notes_for(ACTING).get("posture").value == "answered hello"
+    assert agent.notes(ACTING.name).get("posture").value == "answered hello"
     assert agent.state.get("threads").value == {THREAD: 1}
 
 
@@ -194,7 +195,7 @@ def test_a_continuous_chair_keeps_one_run_across_bursts_and_books_each_quiet_poi
     assert cursor["wake"] == 2 and cursor["mail"] == ["c3d4e5f6"] and cursor["run"] == run.id
     spend = agent.state.get("spend").value
     assert spend["runs"] == 2 and spend["mail"] == 2 and spend["calls"] == 4  # each burst booked once
-    assert agent.actor.notes_for(ACTING).get("posture").value == "answered again"
+    assert agent.notes(ACTING.name).get("posture").value == "answered again"
     assert not (tmp_path / "agent.pid").exists()
     system = next(m.content for m in backend.seen[-1] if m.role == "system")
     assert "Finish by filling these with OUT{}" not in system  # no declared output, no OUTPUT section
@@ -225,7 +226,7 @@ def test_a_continuous_chairs_out_is_its_stop_and_its_posture_as_written(tmp_path
         continuous=True,
         poll_ms=20,
     )
-    agent.actor.notes_for(ACTING).put("posture", "an earlier wake's posture", run="r-old", seq=3)
+    agent.notes(ACTING.name).put("posture", "an earlier wake's posture", run="r-old", seq=3)
 
     def wakes() -> int:
         return sum(1 for line in lines if line.startswith("wake "))
@@ -260,10 +261,10 @@ def test_an_empty_turn_ending_a_burst_leaves_an_empty_posture_of_that_burst(tmp_
         continuous=True,
         poll_ms=20,
     )
-    agent.actor.notes_for(ACTING).put("posture", "an earlier wake's posture", run="r-old", seq=3)
+    agent.notes(ACTING.name).put("posture", "an earlier wake's posture", run="r-old", seq=3)
     asyncio.run(agent.serve(until=lambda: len(lines) >= 1, log=lines.append))
     (run,) = agent.runs
-    note, cursor = agent.actor.notes_for(ACTING).get("posture"), agent.state.get("cursor")
+    note, cursor = agent.notes(ACTING.name).get("posture"), agent.state.get("cursor")
     assert lines[0].startswith("wake 1: Quiet after 2 turns") and khive.sent == [SENT]
     assert (note.value, note.run, note.seq) == ("", run.id, cursor.seq) and cursor.run == run.id
 
@@ -712,7 +713,7 @@ def test_a_refused_command_does_not_end_the_batch(tmp_path):
     agent = build(khive, slip, "sent once; the second was a slip", continuous=True, poll_ms=20)
     asyncio.run(agent.serve(until=lambda: len(lines) >= 1, log=lines.append))
     assert lines[0].startswith("wake 1: Quiet after 2 turns, 1 mail, 1 sent; 2 model call(s)")
-    assert agent.actor.notes_for(ACTING).get("posture").value == "sent once; the second was a slip"
+    assert agent.notes(ACTING.name).get("posture").value == "sent once; the second was a slip"
 
 
 def test_a_hold_inside_the_conversation_is_logged_once(tmp_path):
@@ -753,12 +754,12 @@ def test_mail_from_an_unknown_sender_runs_the_reader_profile_which_cannot_answer
     assert run.profile is READER and khive.sent == []
     cursor = agent.state.get("cursor").value
     assert cursor["sent"] == 0 and cursor["profile"] == "reader"
-    assert agent.actor.notes_for(ACTING).get("posture") is None
+    assert agent.notes(ACTING.name).get("posture") is None
 
 
 def test_the_wake_number_continues_from_the_stored_cursor_across_processes():
     store = fresh_store()
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     for n in (1, 2, 3):  # one Agent per process; the store, its rows and its notes, is what survives
         khive = FakeKhive(mail("agent-d", "hi", mid=f"m{n}"))
         agent = build(khive, REPLY.replace("<lact s1>", f"<lact s{n}>"), DONE, state=state, store=store)
@@ -778,7 +779,7 @@ def test_the_cursor_names_the_batch_before_the_run_so_a_wake_that_dies_still_sho
 
 def test_the_hop_limit_refuses_a_send_past_the_cap_on_one_thread():
     store = fresh_store()
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     for n in (1, 2, 3):
         khive = FakeKhive(mail("agent-d", "again", mid=f"m{n}"))
         reply = REPLY.replace("<lact s1>", f"<lact s{n}>")
@@ -844,7 +845,7 @@ def test_a_call_of_unknown_or_incomplete_cost_adds_nothing_to_the_cost_and_the_r
             self.calls[-1] = envelopes.pop(0)
             return text
 
-    state = fresh_store().notes("agent")
+    state = KhiveNoteStore(fresh_store().khive, "agent")
     backend = Billed(DONE, DONE, DONE, khive=khive)
     actor = Actor("echo", privileges={"comm.send"}, store=store)
     cap = Budget(cost_per_day=0.65)
@@ -968,7 +969,7 @@ def test_a_day_row_the_agent_would_not_have_written_reads_as_none_spent_and_part
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     if ROWS[kind] is None:
         state.put("spend", [_day(now), 0.6, 0], run="-", seq=0)
     else:
@@ -999,7 +1000,7 @@ def test_a_day_row_whose_count_is_no_number_of_calls_keeps_its_dollars_and_reads
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     row = {"day": _day(now), "cost": 0.1, "unknown": count, "calls": 2, "wakes": [], "runs": 1}
     state.put("spend", row, run="-", seq=0)
     backend = Scripted(REPLY, DONE, cost=0.3, khive=khive)
@@ -1040,7 +1041,7 @@ def test_a_same_day_row_from_before_the_count_reads_as_partial_by_an_unknown_num
             self.calls[-1] = envelopes.pop(0)
             return text
 
-    state = fresh_store().notes("agent")
+    state = KhiveNoteStore(fresh_store().khive, "agent")
     # the day's row as the version before the count wrote it: dollars, no `unknown` key
     state.put("spend", {"day": _day(now[0]), "cost": 0.5, "calls": 2, "wakes": [], "runs": 1}, run="-", seq=0)
     backend = Billed(DONE, DONE, DONE, DONE, khive=khive)
@@ -1218,7 +1219,7 @@ def test_a_failed_session_cli_call_is_counted_in_the_days_spend_row_and_still_en
 
 
 def test_a_wake_killed_after_its_mark_read_is_reported_to_the_owner_and_rerun_takes_it_back(store):
-    state = fresh_store().notes("agent")
+    state = KhiveNoteStore(fresh_store().khive, "agent")
     khive = FakeKhive(mail("agent-d", "hi"))
 
     class Died(Scripted):
@@ -1273,14 +1274,16 @@ def test_serve_refuses_a_held_identity_reports_a_died_wake_first_and_logs_one_li
     try:
         assert holder.stdout.readline().strip() == "locked"
         with pytest.raises(AgentError, match="held by live process"):
-            asyncio.run(build(khive, state=fresh_store().notes("agent")).serve(until=lambda: True))
+            asyncio.run(
+                build(khive, state=KhiveNoteStore(fresh_store().khive, "agent")).serve(until=lambda: True)
+            )
     finally:
         holder.stdin.close()
         holder.wait(timeout=5)
         holder.stdout.close()
     (tmp_path / "agent.pid").write_text("999999999")  # a stale file nobody holds does not
     khive.mail.append(mail("agent-d", "hi"))
-    state = fresh_store().notes("agent")
+    state = KhiveNoteStore(fresh_store().khive, "agent")
     state.put(
         "cursor", {"wake": 4, "outcome": "running", "mail": ["deadbeef"]}, run="-", seq=0
     )  # a died wake
@@ -1307,7 +1310,7 @@ def test_two_sends_in_one_turn_share_the_thread_cap():
             return await super().send(*args, **kwargs)
 
     khive = Yielding(mail("agent-d", "reply twice"))
-    state = fresh_store().notes("agent")
+    state = KhiveNoteStore(fresh_store().khive, "agent")
     twice = REPLY + "\n" + REPLY.replace("s1>", "s2>")
     agent = build(khive, twice, DONE, state=state, budget=Budget(hops_per_thread=1))
     run = asyncio.run(agent.wake(wait_ms=0))
@@ -1324,7 +1327,7 @@ def test_a_wake_that_dies_after_taking_its_mail_is_reported_on_the_next_start():
             raise RuntimeError("audit failed after the mark-read committed")
 
     khive = ReadThenDie(mail("agent-d", "do this once", mid="deadbeef"))
-    state = fresh_store().notes("agent")
+    state = KhiveNoteStore(fresh_store().khive, "agent")
     agent = build(khive, DONE, state=state, owner="agent-d")
     with pytest.raises(RuntimeError):
         asyncio.run(agent.wake(wait_ms=0))
@@ -1339,15 +1342,15 @@ def test_a_wake_that_dies_after_taking_its_mail_is_reported_on_the_next_start():
 
 def test_the_identity_is_a_lock_the_process_keeps_not_a_pid_it_wrote(tmp_path):
     khive = FakeKhive(cwd=tmp_path)
-    first = build(khive, state=fresh_store().notes("agent"))
+    first = build(khive, state=KhiveNoteStore(fresh_store().khive, "agent"))
     path = first._claim()
     assert path.read_text() == str(os.getpid())
     with pytest.raises(AgentError, match="held by live process"):  # a second claim while the first holds
-        build(khive, state=fresh_store().notes("agent"))._claim()
+        build(khive, state=KhiveNoteStore(fresh_store().khive, "agent"))._claim()
     first._release(path)
     assert not path.exists()
     path.write_text("999999999")  # a stale file, nobody holding it
-    second = build(khive, state=fresh_store().notes("agent"))
+    second = build(khive, state=KhiveNoteStore(fresh_store().khive, "agent"))
     assert second._claim() == path and path.read_text() == str(os.getpid())
     second._release(path)
 
@@ -1358,7 +1361,7 @@ def test_a_claim_that_locked_a_file_its_holder_just_removed_takes_the_live_one_a
     import fcntl
 
     khive = FakeKhive(cwd=tmp_path)
-    first, second, late = (build(khive, state=fresh_store().notes("agent")) for _ in range(3))
+    first, second, late = (build(khive, state=KhiveNoteStore(fresh_store().khive, "agent")) for _ in range(3))
     path = first._claim()
     real, raced = fcntl.flock, []
 
@@ -1386,7 +1389,7 @@ def test_a_recovery_notice_the_transport_dropped_is_told_at_the_next_start():
                 raise RuntimeError("transport down")
             return await super().send(*args, **kwargs)
 
-    khive, state = FirstSendFails(), fresh_store().notes("agent")
+    khive, state = FirstSendFails(), KhiveNoteStore(fresh_store().khive, "agent")
     state.put("taking", {"mail": ["deadbeef"]}, run="-", seq=0)
     first = build(khive, state=state, owner="agent-d")
     asyncio.run(first.serve(until=lambda: True))
@@ -1541,7 +1544,7 @@ class Boom(Scripted):
 def test_raise_then_failed_tell_survives_restart(store):
     """A wake whose run raises owes its batch to the owner (ADR-0013/C3); the telling was dropped, so
     the next start tells it, with the error and the ids."""
-    khive, state = FailingSends(mail("agent-d", "hi"), fail=1), fresh_store().notes("agent")
+    khive, state = FailingSends(mail("agent-d", "hi"), fail=1), KhiveNoteStore(fresh_store().khive, "agent")
     agent = Agent(
         Actor("echo", privileges={"comm.send"}, store=store),
         khive,
@@ -1562,7 +1565,10 @@ def test_raise_then_failed_tell_survives_restart(store):
 def test_new_failure_preserves_older_owed_batch(store):
     """A batch already owed stays owed while a new failure is recorded beside it; both are told once the
     transport comes back."""
-    khive, state = FailingSends(mail("agent-d", "hi", mid="bbbbbbbb"), fail=2), fresh_store().notes("agent")
+    khive, state = (
+        FailingSends(mail("agent-d", "hi", mid="bbbbbbbb"), fail=2),
+        KhiveNoteStore(fresh_store().khive, "agent"),
+    )
     state.put("unreported", [{"why": "an earlier wake died mid-run", "mail": ["aaaaaaaa"]}], run="-", seq=0)
     agent = Agent(
         Actor("echo", privileges={"comm.send"}, store=store),
@@ -2124,7 +2130,7 @@ def test_serve_keeps_the_lock_its_process_already_claimed(tmp_path):
     """The CLI claims before its first act; serve takes that lock over instead of claiming it again, and
     lets it go when it stops."""
     khive = FakeKhive(cwd=tmp_path)
-    agent = build(khive, state=fresh_store().notes("agent"))
+    agent = build(khive, state=KhiveNoteStore(fresh_store().khive, "agent"))
     path = agent._claim()
     asyncio.run(agent.serve(until=lambda: True))
     assert agent.errors == [] and not path.exists() and agent._lock_fd is None
@@ -2527,7 +2533,7 @@ def test_a_chair_wakes_on_the_owners_mail_reads_its_directory_and_answers_on_the
     sends = [op for op in ops if op.startswith("comm.send(")]
     assert len(sends) == 1 and '"agent-a"' in sends[0] and THREAD in sends[0] and "README.md says" in sends[0]
     assert agent.state.get("cursor").value["sent"] == 1
-    assert agent.actor.notes_for(run.profile).get("posture").value == "answered the README question"
+    assert agent.notes(run.profile.name).get("posture").value == "answered the README question"
     # the outsider: read, noted, never run
     assert asyncio.run(agent.wake(wait_ms=0)) is None
     assert [op for op in ops if op.startswith("comm.send(")] == sends and agent.wakes == 1
@@ -2648,7 +2654,7 @@ def test_a_chair_with_a_due_task_names_it_in_the_posture_and_its_gtd_write_is_re
     assert len(refused) == 1 and "agent boundary" in str(refused[0].error)
     assert "gtd.transition" in str(refused[0].error)
     assert not [op for op in ops if "gtd.transition" in op or "gtd.complete" in op]  # nothing moved
-    posture = agent.actor.notes_for(run.profile).get("posture").value
+    posture = agent.notes(run.profile.name).get("posture").value
     assert "t1 cost report is due" in posture and "the owner to move t1" in posture
 
 
@@ -2902,7 +2908,7 @@ def test_released_mail_is_named_under_taking_before_deferred_lets_go_so_a_failed
 
 def test_a_batch_told_as_lost_leaves_deferred_so_it_is_never_run_later_too():
     rules = Wake(default="batch", batch_after=3600, batch_size=5)
-    khive, state = FakeKhive(), fresh_store().notes("agent")
+    khive, state = FakeKhive(), KhiveNoteStore(fresh_store().khive, "agent")
     waiting = [{**mail("agent-d", "a verdict", mid="d1d1d1d1"), "deferred_ts": 0.0}]
     waiting.append({**mail("agent-d", "another", mid="f3f3f3f3"), "deferred_ts": 0.0})
     state.put("deferred", {"mail": waiting}, run="-", seq=0)  # a take whose `deferred` write never landed
@@ -2983,7 +2989,7 @@ def test_a_rerun_of_waiting_mail_takes_it_out_of_deferred_so_its_due_wake_does_n
 
 def test_a_batch_under_taking_and_a_running_cursor_both_is_told_once():
     """A wake that died entering its run left its batch under `taking` and on the cursor at once."""
-    khive, state = FakeKhive(), fresh_store().notes("agent")
+    khive, state = FakeKhive(), KhiveNoteStore(fresh_store().khive, "agent")
     state.put("taking", {"mail": ["c3d4e5f6"]}, run="-", seq=0)
     running = {"wake": 4, "outcome": "running", "mail": ["c3d4e5f6"], "notices": []}
     state.put("cursor", running, run="-", seq=0)
@@ -3368,7 +3374,7 @@ def test_a_day_row_whose_wakes_are_not_times_still_starts_the_agent_and_counts_t
 
     now = 3000.0  # inside the first hour, so a bool read as a time would count as recent
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     stored = [now - 10, *wakes] if isinstance(wakes, list) else wakes
     # every count the agent writes is in the row, so only the wakes can make the day partial
     row = {"day": _day(now), "cost": 0.1, "unknown": 0, "wakes": stored, **_WHOLE}
@@ -3404,7 +3410,7 @@ def test_a_day_row_whose_count_the_agent_would_not_have_written_is_dropped_and_t
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     row = {"day": _day(now), "cost": 0.1, "unknown": 0, "wakes": [], "calls": 2, "mail": 1, field: count}
     state.put("spend", row, run="-", seq=0)
     assert day_spend(row, _day(now)) == (0.1, None)  # the cap and the views read it partial before the write
@@ -3424,7 +3430,7 @@ def test_a_day_row_as_the_agent_wrote_it_is_not_partial_for_its_counts(store):
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     row = {"day": _day(now), "cost": 0.1, "unknown": 0, "wakes": [now - 10], **_WHOLE, "idle": 3}
     state.put("spend", row, run="-", seq=0)
     backend = Scripted(REPLY, DONE, cost=0.3, khive=khive)
@@ -3451,7 +3457,7 @@ def test_an_idle_last_the_agent_would_not_have_written_is_0_to_the_facts_and_to_
 
     now = 1_000_000.0
     khive = FakeKhive()
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     row = {"day": _day(now), "cost": 0.1, "unknown": 0, "wakes": [now - 10], **_WHOLE, "idle_last": count}
     state.put("spend", row, run="-", seq=0)
     assert _counts(state.get("spend").value)[0]["idle_last"] == 0
@@ -3469,7 +3475,7 @@ def test_the_largest_count_reads_as_written_and_a_write_past_it_holds_there(stor
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     top = 9007199254740991  # 2**53 - 1, the literal so a cap moved by one is caught
     row = {
         "day": _day(now),
@@ -3509,7 +3515,7 @@ def test_a_day_row_whose_unknown_count_is_past_the_cap_is_partial_not_lowered(st
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     row = {"day": _day(now), "cost": 0.1, "unknown": 2**53, "wakes": [now - 10], **_WHOLE}
     state.put("spend", row, run="-", seq=0)
     assert _counts(row)[1] is True  # the seven counts and the wakes are as written; `unknown` is not
@@ -3533,7 +3539,7 @@ def test_a_day_row_missing_a_field_the_agent_always_writes_is_dropped_and_the_da
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
     row = {"day": _day(now), "cost": 0.1, "unknown": 0, "wakes": [now - 10], **_WHOLE}
     del row[field]
     state.put("spend", row, run="-", seq=0)
@@ -3580,7 +3586,7 @@ def test_a_token_figure_the_backend_would_not_report_is_none_and_the_row_stays_w
 
     now = 1_000_000.0
     khive = FakeKhive(mail("agent-d", "go", mid="m0"))
-    state = store.notes("agent")
+    state = KhiveNoteStore(store.khive, "agent")
 
     class Counted(Scripted):
         async def __call__(self, messages):

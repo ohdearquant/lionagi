@@ -13,13 +13,13 @@ time.
 The program form (ADR-0008): the message as one fenced block of statements, read whole and checked
 before anything runs, its expressions evaluated by the runtime over data.
 
-    note["book1"] = {title: "…", author: "…"}
-    similar = search(input=*note["book1"].title, candidates=*catalog)
-    chosen = *similar if *similar != [] else DO search(input=*note["book1"].author, candidates=*catalog)
+    book = lookup(title="…")
+    similar = search(input=*book.title, candidates=*catalog)
+    chosen = *similar if *similar != [] else DO search(input=*book.author, candidates=*catalog)
     OUT{books: (b for b in *chosen if b.score > 0.8)}
 
 Python's parser reads the block once `*name`, `DO name(` and `OUT{` are marked; the tree is held to the
-closed set below and lowered to nodes: a command, a value, a note write, a branch, the output. Nothing
+closed set below and lowered to nodes: a command, a value, a branch, the output. Nothing
 in it is ever handed to `eval`.
 """
 
@@ -67,14 +67,12 @@ __all__ = (
     "UnknownCommand",
     "Command",
     "Value",
-    "Write",
     "Branch",
     "Output",
     "Node",
     "Script",
     "read",
     "pointers",
-    "note_keys",
     "check",
     "Env",
     "evaluate",
@@ -88,7 +86,7 @@ class LNDLError(ValueError):
 
 @dataclass(frozen=True)
 class Pointer:
-    """`*name`: a reference to a value on the record or in the note store."""
+    """`*name`: a reference to a value on the record."""
 
     name: str
 
@@ -172,7 +170,7 @@ _ATTR = re.compile(r"""^(?:alias|name|id)\s*=\s*["']?([^"'\s]+)["']?$""")
 def _header(raw: str, tag: str) -> tuple[str, str | None, str | None]:
     """`alias` or `spec.field alias` -> (alias, spec, field). `alias="x"` is read as `x`."""
     tokens = [(_ATTR.match(t) or [t, t])[1] for t in raw.split()]
-    if len(tokens) == 1 and ("." not in tokens[0] or tokens[0].startswith("note.")):
+    if len(tokens) == 1 and "." not in tokens[0]:
         alias = tokens[0]
         spec = fld = None
     elif len(tokens) == 1:  # `<lvar report.summary>`: the field name doubles as the alias
@@ -680,7 +678,7 @@ def _closer(
     opening line to closing line, from one walk left to right. Same-kind tags nest, so a value
     holding a complete tag keeps it whole; when the tags do not balance (a bare opener quoted inside
     the value) the first closer ends it, as it always did; the other kind is text. Markdown code
-    keeps the tags in it quoted (`<lvar q>` or `</lvar>` in backticks inside a note), except code
+    keeps the tags in it quoted (`<lvar q>` or `</lvar>` in backticks inside a value), except code
     that runs from one construct into the next, a closer then an opener of the kind: its backticks
     are two constructs' text, and its closer ends this one.
 
@@ -864,7 +862,7 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
         if tag == "lvar":
             lvars.append(Lvar(alias=alias, value=body.strip(), spec=spec, field=fld))
         elif not _CALLISH.match(body.strip()):
-            # a shell line, a script, a note's prose, written in <lact>: it is a value, not a request,
+            # a shell line, a script, a paragraph of prose, written in <lact>: it is a value, not a request,
             # kept under the alias rather than lost to a wasted turn, so a later turn can point at the
             # alias it used (ADR-0004/A1)
             lvars.append(Lvar(alias=alias, value=body.strip(), spec=spec, field=fld))
@@ -902,18 +900,10 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
 
 def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = None) -> str:
     """The LNDL section of the system prompt; `outputs` names what OUT{} may fill, for the example.
-    `commands` is the profile's subset: the note and context commands are described only when it has
-    them (a profile is told nothing about a command it cannot run, ADR-0001/C5); None means all."""
+    `commands` is the profile's subset: the context commands are described only when it has them (a
+    profile is told nothing about a command it cannot run, ADR-0001/C5); None means all."""
     o = outputs[0] if outputs else "name"
     has = (lambda name: True) if commands is None else set(commands).__contains__
-    finding = (
-        'note.list() and note.find(query="...") find them, '
-        + ('note.get(key="...") reads one whole, ' if has("note.get") else "")
-        + ('note.delete(key="...") removes one, ' if has("note.delete") else "")
-        + "and "
-        if has("note.list") and has("note.find")
-        else ""
-    )
     curating = (
         ' Hide in one batch when a phase ends (context.hide(refs=["_r41", "_r42"])), replace a finished '
         "span with a few lines (context.summarize), and bring an entry back when you need it again "
@@ -948,15 +938,7 @@ def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = Non
         "or goes in its own <lvar s1>...</lvar> and is passed as a pointer, "
         f"{'run(cmd' if has('run') else 'name(field'}=*s1).\n"
         "A pointer *alias refers to anything you named, to any entry by its record name (_r41, _m12; "
-        "names starting with _ are the record's), "
-        "or to a note (note.key). Values are never repeated for you; point at them.\n"
-        # with only the pointer sentence above, notes were rare (ADR-0004/S3): the model is told what
-        # a note is for, how to write one, and that it outlives the run
-        "Notes outlive this run: <lvar note.key>text</lvar> writes one under `key`, *note.key reads it, "
-        f"{finding}the next run of this profile starts with "
-        "them in reach. Write a note when you have established something a later turn or a later run "
-        "should not have to rediscover: a fact about the material, the plan, what is still unverified. "
-        "A few lines each; write the same key again as it changes.\n"
+        "names starting with _ are the record's). Values are never repeated for you; point at them.\n"
         "Your view is the record: everything stays in it where it landed, addressable by name, until "
         "you hide it or the view outgrows its budget, when the runtime folds the oldest results to "
         f"placeholders once.{curating}\n"
@@ -1007,8 +989,7 @@ class UnknownCommand(LNDLError):
 
 @dataclass(frozen=True)
 class Command:
-    """`x = name(...)`, a bare `name(...)`, or what a note assignment runs; `alias` None: the runtime
-    names it."""
+    """`x = name(...)` or a bare `name(...)`; `alias` None: the runtime names it."""
 
     line: int
     name: str
@@ -1023,16 +1004,6 @@ class Value:
     line: int
     alias: str
     expr: ast.expr
-
-
-@dataclass(frozen=True)
-class Write:
-    """`note["key"]["path"] = ...`: written when its block reaches it, once what it writes has settled."""
-
-    line: int
-    key: str
-    path: tuple[str, ...]
-    value: Command | ast.expr
 
 
 @dataclass(frozen=True)
@@ -1054,7 +1025,7 @@ class Output:
     named: frozenset[str]
 
 
-Node = Command | Value | Write | Branch | Output
+Node = Command | Value | Branch | Output
 
 
 @dataclass(frozen=True)
@@ -1073,9 +1044,8 @@ _ANY_FENCE = re.compile(r"```")
 _DO = "__do_"
 _TOO_DEEP = "the program is nested too deeply to read; the program was not run"
 _OUT = "__out__"
-_NOTE = ("note", _PTR + "note")
 _NAME = re.compile(r"[A-Za-z]\w*")
-_RESERVED = ("DO", "OUT", "false", "note", "null", "true")
+_RESERVED = ("DO", "OUT", "false", "null", "true")
 _PREFIX_OPS = {"=", "(", "[", "{", ",", ":", "+", "-", "*", "/", "==", "!=", "<", "<=", ">", ">="}
 _PREFIX_WORDS = {"and", "or", "not", "if", "elif", "else", "in", "return"}
 _ARITH = {
@@ -1200,8 +1170,6 @@ def _block(stmts: list[ast.stmt]) -> tuple[Node, ...]:
             case ast.Assign(targets=[ast.Name(id=name)], value=value):
                 _bindable(st, name)
                 nodes.append(_rhs(value, name))
-            case ast.Assign(targets=[target], value=value) if (path := _note_path(target)) is not None:
-                nodes.append(Write(st.lineno, path[0], path[1], _rhs(value, None)))
             case ast.Expr(value=ast.Call() as call):
                 nodes.append(_rhs(call, None))
             case ast.If(test=test, body=body, orelse=orelse):
@@ -1212,8 +1180,8 @@ def _block(stmts: list[ast.stmt]) -> tuple[Node, ...]:
             case _:
                 raise _refuse(
                     st,
-                    'a statement binds a name (x = ...), writes a note (note["key"] = ...), runs a '
-                    "command, or is if/elif/else, return {...} or OUT{...}",
+                    "a statement binds a name (x = ...), runs a command, or is if/elif/else, "
+                    "return {...} or OUT{...}",
                 )
     return tuple(nodes)
 
@@ -1251,18 +1219,13 @@ def _output(st: ast.stmt, value: ast.Dict) -> Output:
 
 
 def pointers(*exprs: ast.expr) -> frozenset[str]:
-    """The names the expressions point at, `*x` as `x`; a note read is not a name."""
+    """The names the expressions point at, `*x` as `x`."""
     return frozenset(
         n.id.removeprefix(_PTR)
         for e in exprs
         for n in ast.walk(e)
-        if isinstance(n, ast.Name) and n.id.startswith(_PTR) and n.id not in _NOTE
+        if isinstance(n, ast.Name) and n.id.startswith(_PTR)
     )
-
-
-def note_keys(*exprs: ast.expr) -> frozenset[str]:
-    """The notes the expressions read, `note["k"].a` as `k`: every key `evaluate` can ask for."""
-    return frozenset(p[0] for e in exprs for n in ast.walk(e) if (p := _note_path(n)) is not None)
 
 
 def _command(call: ast.Call) -> str:
@@ -1272,27 +1235,8 @@ def _command(call: ast.Call) -> str:
     return name
 
 
-def _note_path(node: ast.expr) -> tuple[str, tuple[str, ...]] | None:
-    """`note["k"]["a"]`, `note.k.a` or `*note["k"].a`: the note's key and the path inside it."""
-    steps: list[str] = []
-    while isinstance(node, ast.Attribute | ast.Subscript):
-        if isinstance(node, ast.Attribute):
-            steps.append(node.attr)
-        elif isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
-            steps.append(node.slice.value)
-        else:
-            return None
-        node = node.value
-    if isinstance(node, ast.Name) and node.id in _NOTE and steps:
-        steps.reverse()
-        return steps[0], tuple(steps[1:])
-    return None
-
-
 def _expr(node: ast.expr, bound: frozenset[str]) -> None:
     """The closed set of C3; anything else refuses the message, naming its line."""
-    if _note_path(node) is not None:
-        return
     match node:
         case ast.Constant(value=v):
             if not (v is None or isinstance(v, str | int | float)):
@@ -1300,8 +1244,6 @@ def _expr(node: ast.expr, bound: frozenset[str]) -> None:
             if isinstance(v, float) and not math.isfinite(v):  # 1e999 parses as infinity
                 raise _refuse(node, f"{v!r} is not a value: a number is finite")
         case ast.Name(id=name):
-            if name in _NOTE:
-                raise _refuse(node, 'a note is read as note["key"]')
             if name.startswith(_DO):
                 raise _refuse(node, "DO names a command call: DO name(field=value, ...)")
             if not (name.startswith(_PTR) or name in bound or name in _WORDS):
@@ -1364,7 +1306,7 @@ def check(script: Script, commands: Iterable[str], known: Callable[[str], bool])
         for n in ast.walk(node):
             if isinstance(n, ast.Call):
                 command(n.lineno, _command(n).removeprefix(_DO))
-            elif isinstance(n, ast.Name) and n.id.startswith(_PTR) and n.id not in _NOTE:
+            elif isinstance(n, ast.Name) and n.id.startswith(_PTR):
                 name = n.id.removeprefix(_PTR)
                 if name not in visible and not known(name):
                     # the first, kept: every unknown command is measured before it is said (D2)
@@ -1387,12 +1329,10 @@ def check(script: Script, commands: Iterable[str], known: Callable[[str], bool])
                 case Output(fields=fields):
                     for _, v in fields:
                         expr(v, visible)
-                case Write(value=Command() as value) | (Command() as value):
+                case Command() as value:
                     command(value.line, value.name)
                     for _, v in value.args:
                         expr(v, visible)
-                case Write(value=value):
-                    expr(value, visible)
                 case _:
                     expr(node.expr, visible)
             alias = getattr(node, "alias", None)
@@ -1416,10 +1356,9 @@ def check(script: Script, commands: Iterable[str], known: Callable[[str], bool])
 
 
 class Env(Protocol):
-    """What the evaluator asks of the run: a pointer's value, a note's value, a command's result."""
+    """What the evaluator asks of the run: a pointer's value, a command's result."""
 
     def point(self, name: str) -> Awaitable[Any]: ...
-    def note(self, key: str) -> Awaitable[Any]: ...
     def do(self, name: str, args: dict[str, Any], line: int) -> Awaitable[Any]: ...
 
 
@@ -1427,11 +1366,6 @@ async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None
     """ADR-0008/C3: the value of a checked expression. Access and indexing read and never call; the one
     call is `DO`, a command node. EvalError names what could not be computed."""
     bound = bound or {}
-    if (path := _note_path(node)) is not None:
-        value = await env.note(path[0])
-        for step in path[1]:
-            value = _index(node, value, step)
-        return value
     match node:
         case ast.Constant(value=v):
             return v
@@ -1630,7 +1564,6 @@ def program_guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | No
         "a comment:\n"
         "  r1 = name(field=value, ...)        run one of the commands listed below; its result is *r1\n"
         '  t1 = *r1[0].title + " "            a value computed from results; it costs nothing until read\n'
-        '  note["key"] = *t1                  write a note; note["key"] reads one, note["key"].field a part\n'
         '  if *t1 != "":                      a branch, with elif and else; a name bound in it stays there\n'
         f"      return {{{o}: *t1}}           finish from inside a branch\n"
         f"  OUT{{{o}: (x for x in *r1 if x.score > 0.8)}}   finish: each output an expression "
@@ -1640,6 +1573,6 @@ def program_guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | No
         "inside an expression is DO name(field=value), run only when that part is reached. A name is bound "
         "once and read by pointing at it; *_r41 reaches any entry by its record name.\n"
         "The whole block is read before any of it runs: a block that cannot be read runs nothing, and you "
-        f"are told the line. A result another line read, or a note took, is shown as a placeholder ({show} "
+        f"are told the line. A result another line read is shown as a placeholder ({show} "
         "brings it back); a result nothing read, and what OUT{} names, is shown whole."
     )

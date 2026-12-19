@@ -20,11 +20,10 @@ from .actor import (
 )
 from .bus import Bus, Event
 from .lndl import Lact, LNDLError, Lvar, Out, Pointer, Program, parse
-from .notes import Note, NoteStore
 from .record import Directive, Entry, Kind, Record, fold
 from .runstore import MemoryStore, RunStore, SqliteStore, StoreError
 from .spec import Operable, Spec, render_guidance, spec_name
-from .store import KhiveNoteStore, Store
+from .store import Store
 
 __all__ = (
     "Actor",
@@ -36,7 +35,6 @@ __all__ = (
     "Entry",
     "Event",
     "Exhausted",
-    "KhiveNoteStore",
     "MemoryStore",
     "RunStore",
     "SqliteStore",
@@ -50,8 +48,6 @@ __all__ = (
     "Lact",
     "Lvar",
     "Message",
-    "Note",
-    "NoteStore",
     "Out",
     "Pointer",
     "Profile",

@@ -153,13 +153,10 @@ def test_entry_of_reads_a_log_row_back_as_its_entry_and_skips_a_row_of_another_k
         {"seq": 4, "kind": "RESULT", "content": {"spec": "context", "ok": True}, "meta": {"directive": older}}
     )
     assert o.meta["directive"] == Directive("summarize", ("_m1",), text="s", at=0, seqs=None)
-    # the versions a result read its notes at come back as written; another shape under the key does not
+    # the note versions a row carries from when the runtime kept notes are not read back
     read = {"seq": 5, "kind": "RESULT", "content": {"spec": "look", "ok": True}}
-    assert entry_of({**read, "meta": {"notes": {"cursor": 3, "spend": 1}}}).meta == {
-        "notes": {"cursor": 3, "spend": 1}
-    }
-    for odd in ([3], {}, {"cursor": "3"}, {"cursor": True}, {4: 1}, "cursor"):
-        assert entry_of({**read, "meta": {"notes": odd}}).meta == {}, odd
+    for kept in ({"cursor": 3, "spend": 1}, [3], {}, {"cursor": "3"}, "cursor"):
+        assert entry_of({**read, "meta": {"notes": kept}}).meta == {}, kept
 
 
 def test_listed_refuses_a_why_or_a_kind_off_the_lists_and_names_the_value():

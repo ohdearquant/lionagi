@@ -30,16 +30,10 @@ def asks(*messages: str | None):
     return ask
 
 
-_NOTES: dict = {}  # one note store per directory: the store outlives the actor, as the graph's does
-
-
 def reader(directory) -> tuple[Actor, Profile]:
     actor = Actor("c", store=fresh_store())
     specs = files(actor, directory) | {h.name for h in DEFAULT_HANDLERS}
-    notes = _NOTES.setdefault(directory, fresh_store().notes("p"))
-    return actor, Profile(
-        name="c", specs=frozenset(specs), system="Reply in plain text. Never write OUT{}.", notes=notes
-    )
+    return actor, Profile(name="c", specs=frozenset(specs), system="Reply in plain text. Never write OUT{}.")
 
 
 def test_a_plain_turn_is_the_reply_and_the_next_message_is_in_the_same_record(tmp_path):
@@ -1396,13 +1390,19 @@ def test_the_status_line_reads_inbox_context_notes_and_cost_off_the_live_run(tmp
 
     from lion_cli.chat import status_line
 
+    from hub.notes import COMMANDS as NOTE_COMMANDS
+    from hub.notes import KhiveNoteStore, install
     from lion1 import Reply
     from lion1.actor import Handle, Inbound
 
     (tmp_path / "a.txt").write_text("alpha\n")
+    kept = fresh_store().khive  # the host keeps the notes, so they outlive each actor below
 
     def drive(backend) -> tuple:
         actor, profile = reader(tmp_path)
+        install(actor, lambda name: KhiveNoteStore(kept, name))  # the host's note commands
+        specs = profile.specs | frozenset(NOTE_COMMANDS)
+        profile = Profile(name=profile.name, specs=specs, system=profile.system)
         runs: list = []
         off = actor.bus.subscribe("run.started", lambda ev: runs.append(actor.runs[ev.payload["run"]]))
         before = status_line(actor, profile, runs, backend)
@@ -1425,12 +1425,15 @@ def test_the_status_line_reads_inbox_context_notes_and_cost_off_the_live_run(tmp
         assert run.context_figure == figure  # the number the turn notice told the model
         return actor, profile, runs, before, shown, figure
 
-    turns = ('<lvar note.plan>ship it</lvar><lact r1>read(path="a.txt")</lact>', "Done.")
+    turns = (
+        '<lact n1>note.put(key="plan", value="ship it")</lact><lact r1>read(path="a.txt")</lact>',
+        "Done.",
+    )
     backend = scripted(*turns)
     actor, profile, runs, before, shown, figure = drive(backend)
     assert before == "inbox 0 · notes 0 (0 chars) · $0.0000"
     assert 0 < figure < 1000 and runs[0].anchor is None  # a plain str reply reports no prompt
-    assert [e.alias for e in runs[0].record if e.kind is Kind.RESULT] == ["r1"]
+    assert sorted(e.alias for e in runs[0].record if e.kind is Kind.RESULT) == ["n1", "r1"]
     assert shown == [f"inbox 0 · ctx ~{figure}/200k · notes 1 (7 chars) · $0.0000"]
     # live, never a copy: a message queued now is counted on the next read
     actor.inbox.append(Inbound(Handle("h1"), "later", "someone", "-", None))

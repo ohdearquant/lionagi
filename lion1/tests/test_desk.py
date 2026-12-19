@@ -21,6 +21,7 @@ from hub.agent import desk as desk_module
 from hub.agent.chores import Bounded, Chores, Outcome
 from hub.agent.desk import READ_VERBS, Desk, Leave, Reader, after
 from hub.agent.verdicts import Verdicts
+from hub.notes import KhiveNoteStore
 from lion1 import Actor, Kind, RunRequest
 from lion1.khive import LOST, UNSTARTED, Khive, KhiveError
 from tests.lionfake import LionFake, routed_config
@@ -912,7 +913,7 @@ def over_state(tmp_path, inner: FakeKhive, *rows: dict, body: str = TASK_BODY) -
     desk, _, agent = build(tmp_path, khive, reader, [], disk=Probe("disk", full()))
     desk.routes = {"build": BUILD}
     agent.state = _STATES.setdefault(
-        tmp_path, fresh_store().notes("agent")
+        tmp_path, KhiveNoteStore(fresh_store().khive, "agent")
     )  # one store per directory, as the rows are
     if agent.state.get("desk_since") is None:
         agent.state.put("desk_since", LIVE, run="-", seq=0)

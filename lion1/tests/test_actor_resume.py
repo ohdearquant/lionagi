@@ -84,20 +84,6 @@ def test_resume_cannot_resurrect_refused_values():
     assert calls == ["genuine"]  # the handler ran once, live; a resume runs no command
 
 
-def test_resume_preserves_note_value_version_writer():
-    actor = _resume_actor("resume-note", [])
-    first = _resume_live(actor, "<lvar note.plan>old</lvar>", "<lvar note.done>written live</lvar>")
-    notes = first.notes
-    notes.put("plan", "newer", run="another-run", seq=19)  # a later writer, after the logged session
-    before = {k: notes.get(k).to_dict() for k in ("plan", "done")}
-    store = notes.version
-    assert before["plan"] == {"key": "plan", "value": "newer", "run": "another-run", "seq": 19, "version": 2}
-    assert before["done"]["version"] == 1 and before["done"]["run"] == first.id
-    resumed = _resume_from(actor, first, "ok")
-    assert {k: resumed.notes.get(k).to_dict() for k in ("plan", "done")} == before
-    assert resumed.notes.version == store
-
-
 def test_warned_but_admitted_value_survives_resume():
     actor = _resume_actor("resume-warned", [])
     first = _resume_live(actor, '<lvar missing.field w>warned value</lvar><lvar v>echo(text="x")</lvar>')
@@ -135,14 +121,10 @@ def _lnr01_asks(*messages):
     return ask
 
 
-_STORES: dict = {}  # one note store per directory, shared by the actors that read it, as the store's rows are
-
-
 def _lnr01_reader(directory, name):
     actor = Actor(name, store=fresh_store())
     specs = files(actor, directory) | {h.name for h in DEFAULT_HANDLERS}
-    notes = _STORES.setdefault(directory, fresh_store().notes("p"))
-    return actor, Profile(name="c", specs=frozenset(specs), system="Reply in plain text.", notes=notes)
+    return actor, Profile(name="c", specs=frozenset(specs), system="Reply in plain text.")
 
 
 def _lnr01_session(tmp_path, name, turns, msgs):
@@ -177,24 +159,6 @@ def test_a_refused_redeclaration_does_not_come_back_on_resume(tmp_path):
         )
     )
     assert run2.resolve("r1") == "alpha\n"
-
-
-def test_a_rewritten_note_resolves_to_its_latest_value_after_resume(tmp_path):
-    run1, history = _lnr01_session(
-        tmp_path,
-        "lnr01-a",
-        ["<lvar note.plan>v1</lvar>", "<lvar note.plan>v2</lvar>"],
-        ["first", "second", None],
-    )
-    assert run1.resolve("note.plan") == "v2"
-    actor2, profile2 = _lnr01_reader(tmp_path, "lnr01-b")
-    run2 = asyncio.run(
-        chat(
-            actor2, profile2, scripted("ok"), _lnr01_asks("again", None), history=history, say=lambda e: None
-        )
-    )
-    assert run2.notes.get("plan").value == "v2"
-    assert run2.resolve("note.plan") == "v2"
 
 
 def test_a_two_out_turn_an_older_reader_ran_keeps_its_values_on_resume_and_a_refused_one_does_not():

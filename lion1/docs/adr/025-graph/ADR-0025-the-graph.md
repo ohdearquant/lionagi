@@ -17,6 +17,10 @@ tags:
 
 # ADR-0025: The graph
 
+> **Superseded in part by lionagi ADR-0147 D3.** Notes are not the runtime's: C6 and D6 describe
+> the hub's note store (`hub.notes.KhiveNoteStore`), which a host installs with the note commands.
+> A run's rows and their replay are unchanged.
+
 ## Context
 
 The runtime's state goes into the store as a hard dependency. A run, its messages and its model

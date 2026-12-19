@@ -41,27 +41,6 @@ def store(request, tmp_path):
         yield s
 
 
-class NoNotes:
-    """A profile's notes that are always empty, so the run's notice is the same through every store."""
-
-    version = 0
-
-    def get(self, key):
-        return None
-
-    def list(self, prefix=""):
-        return []
-
-    def find(self, query):
-        return []
-
-    def delete(self, key):
-        return None
-
-    def put(self, key, value, *, run, seq):
-        raise AssertionError("these runs write no note")
-
-
 def a_run(store, **req):
     actor = Actor("clerk", store=store)
     turns = scripted(*TURNS)
@@ -70,7 +49,7 @@ def a_run(store, **req):
         return Reply(await turns(messages), prompt_tokens=11, cost=0.001)
 
     req = RunRequest(inputs=("read the file",), emits=(Done,), max_turns=3, **req)
-    return asyncio.run(actor.run(Profile("clerk", notes=NoNotes()), req, billed))
+    return asyncio.run(actor.run(Profile("clerk"), req, billed))
 
 
 def test_both_stores_are_run_stores(store):

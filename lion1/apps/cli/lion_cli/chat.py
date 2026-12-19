@@ -23,6 +23,9 @@ from hub.backend import ClaudeCodeError, ClaudeCodeSession, CodexError, CodexSes
 from hub.backend.claude_code import _prompt_tokens
 from hub.chat import chat, load_log
 from hub.hooks import install, load
+from hub.notes import COMMANDS as NOTE_COMMANDS
+from hub.notes import KhiveNoteStore, installed
+from hub.notes import install as install_notes
 from hub.tools import send
 from hub.tools.code import Tree
 from lion1 import Actor, Kind, Profile, Store, lndl
@@ -113,6 +116,7 @@ def console(
         raise ValueError("the send tool mails the submitter, and none is named")
     privileges = frozenset({"comm.send"}) if mailing else frozenset()
     actor = Actor(name, privileges=privileges, store=store)
+    install_notes(actor, lambda profile: KhiveNoteStore(store.khive, profile))  # the chat's notes, in khive
     if (hooks := directory / ".lion" / "hooks.toml").exists():
         install(actor, load(hooks), directory)
     specs: set[str] = set()
@@ -158,7 +162,7 @@ def console(
             system += f"\n\n{_shown(path, directory)} says:\n{text}"
     profile = Profile(
         name=name,
-        specs=frozenset(specs) | {h.name for h in DEFAULT_HANDLERS},
+        specs=frozenset(specs) | {h.name for h in DEFAULT_HANDLERS} | set(NOTE_COMMANDS),
         privileges=privileges,
         system=system,
         defaults=dict(defaults or {}),
@@ -394,9 +398,10 @@ def status_line(
         if run.anchor is not None:
             ctx += f" (last call {_k(run.anchor[0])})"
         parts.append(ctx)
-    notes = actor.notes_for(profile).list()
-    size = sum(len(_text(n.value)) for n in notes)  # the size note.list tells the model
-    parts.append(f"notes {len(notes)} ({_k(size)} chars)")
+    if (notes_of := installed(actor)) is not None:  # an actor without the note commands keeps none
+        notes = notes_of(profile.name).list()
+        size = sum(len(_text(n.value)) for n in notes)  # the size note.list tells the model
+        parts.append(f"notes {len(notes)} ({_k(size)} chars)")
     cost, unknown = spent(getattr(backend, "calls", None) or [])
     parts.append(f"${cost:.4f}" + partial(unknown))
     return " · ".join(parts)

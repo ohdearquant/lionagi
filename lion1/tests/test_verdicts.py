@@ -18,6 +18,7 @@ from hub.agent import Posture
 from hub.agent import desk as dm
 from hub.agent.chores import Bounded
 from hub.agent.instruments import GH, CiRed, VerdictFreshness
+from hub.notes import KhiveNoteStore
 from lion1 import RunRequest
 from lion1.khive import KhiveError
 from tests.lionfake import store as fresh_store
@@ -428,9 +429,12 @@ def test_an_instruments_destination_check_stays_exact_on_a_case_only_difference(
         }
     )
     out = asyncio.run(
-        CiRed([{"name": "O/R", "channel": "actions"}], fresh_store().notes("agent"), every=None, run=sh).run(
-            {}
-        )
+        CiRed(
+            [{"name": "O/R", "channel": "actions"}],
+            KhiveNoteStore(fresh_store().khive, "agent"),
+            every=None,
+            run=sh,
+        ).run({})
     )
     said = json.dumps({"full_name": "o/r", "id": 42, "admin": True})
     assert not out.control and out.findings == (f"O/R: gh does not resolve it as itself: {said}",)
@@ -822,7 +826,7 @@ _STATES: dict = {}  # the agent's state per directory: the process after a resta
 def persistent_desk(tmp_path):
     desk, inner, agent, _ = verdict_desk(tmp_path, gh())
     agent.state = _STATES.setdefault(
-        tmp_path, fresh_store().notes("agent")
+        tmp_path, KhiveNoteStore(fresh_store().khive, "agent")
     )  # one store per directory, as the rows are
     agent.state.put("desk_since", LIVE, run="-", seq=0)
     return desk, inner, agent

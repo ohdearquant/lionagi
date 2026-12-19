@@ -22,6 +22,8 @@ from hub.areas import agent_notes, day_spend, partial
 from hub.backend import ClaudeCodeSession, Codex, CodexSession, OpenRouter
 from hub.guidance import guidance
 from hub.hooks import install, load
+from hub.notes import COMMANDS as NOTE_COMMANDS
+from hub.notes import KhiveNoteStore
 from hub.tools import LocalTree, files, khive_ops
 from lion1 import Actor, Profile, Store
 from lion1.actor import DEFAULT_HANDLERS
@@ -137,7 +139,7 @@ def build(directory: Path, backend) -> tuple[Chores, Agent]:
         khive,
         backend,
         lambda mail: profiles["wake"],
-        state=store.notes("agent"),
+        state=KhiveNoteStore(store.khive, "agent"),
         # an actor as the chair takes every sender's mail (`[chair] admit = "all"`): the gate would silently
         # shelve a new peer; the guidance still says whose mail is work. Anything else keeps the trusted gate.
         admit=None
@@ -215,11 +217,11 @@ def chair(directory: Path, cfg: dict, actor: Actor, khive: Bounded) -> Profile:
     ):  # `chair = true` is not a section: name the shape, not an AttributeError
         raise ValueError("[chair] is a table: `[chair]` with an optional `system`")
     specs = files(actor, LocalTree(directory)) | khive_ops(actor, khive) | {"send"}
-    specs |= {h.name for h in DEFAULT_HANDLERS}
+    specs |= {h.name for h in DEFAULT_HANDLERS} | set(NOTE_COMMANDS)
     tools = (
         f"read(path), list_dir(path), khive_ops(ops) signing as {khive.actor} (these verbs and no other: "
         f"{', '.join(sorted(khive.allowed))}; memory.remember with an explicit salience <= "
-        f"{SPAWN_SALIENCE}), send(to, thread, text), note.get(key), note.list()"
+        f"{SPAWN_SALIENCE}), send(to, thread, text), note.put(key, value), note.get(key), note.list()"
     )
     senders = ", ".join(sorted(khive.recipients or ()))
     text = guidance("chair", actor=cfg["actor"], owner=cfg["owner"], senders=senders, tools=tools)

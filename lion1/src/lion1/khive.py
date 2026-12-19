@@ -168,8 +168,8 @@ class Khive:
         return self._answer(ops, proc.returncode, out, err)
 
     def exec_sync(self, ops: str) -> list[Any]:
-        """`exec` for a caller that is not awaiting: the note store's five methods (ADR-0025 D6), each
-        one call of the binary, blocking the loop for its length. An async store is a later change."""
+        """`exec` for a caller that is not awaiting: the hub's note store (`hub.notes.KhiveNoteStore`), each
+        method one call of the binary, blocking the loop for its length. An async store is a later change."""
         try:
             proc = subprocess.Popen(
                 self._argv(ops),

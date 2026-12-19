@@ -17,6 +17,7 @@ from lion_cli import submit
 from lion_cli.main import main
 from lion_cli.submit import SubmitError, cast, profile_from
 
+from hub.notes import COMMANDS as NOTE_COMMANDS
 from lion1.actor import DEFAULT_HANDLERS
 from lion1.khive import Khive, KhiveError
 
@@ -709,11 +710,14 @@ def test_a_profile_builds_through_the_chats_builder_with_exactly_its_tools(actor
 
     _, writer = asyncio.run(built("writer"))
     defaults = {h.name for h in DEFAULT_HANDLERS}
-    assert writer.specs - defaults == {"read", "list_dir"} and writer.privileges == frozenset()
+    assert (
+        writer.specs - defaults - set(NOTE_COMMANDS) == {"read", "list_dir"}
+        and writer.privileges == frozenset()
+    )
     assert writer.system.startswith("You write.\n\nYou are fake/writer, doing one job on lion1 for a:caller")
     assert "Tools: read(path), list_dir(path)." in writer.system
     actor, mailer = asyncio.run(built("mailer"))
-    assert mailer.specs - defaults == {"read", "list_dir", "khive_ops", "send"}
+    assert mailer.specs - defaults - set(NOTE_COMMANDS) == {"read", "list_dir", "khive_ops", "send"}
     assert mailer.privileges == frozenset({"comm.send"}) and actor.privileges >= {"comm.send"}
     assert mailer.system.startswith("You report.") and "send(text), to a:caller alone" in mailer.system
     assert mailer.defaults == {"max_turns": 3}

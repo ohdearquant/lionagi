@@ -54,6 +54,7 @@ from hub.areas import (
 )
 from hub.backend.codex import MEASURED
 from hub.backend.openrouter import OpenRouterError, api_key
+from hub.notes import SPECS as NOTE_SPECS
 from hub.tools import LocalTree, SearXNG, code, criteria, files, khive_ops, shell, web
 from lion1.actor import DEFAULT_HANDLERS, Actor, Handler
 from lion1.khive import Khive, KhiveError, lit
@@ -450,6 +451,7 @@ def _registered() -> tuple[tuple[str, dict[str, Handler]], ...]:
         ("agent", (Send,)),
         ("chores", (Check, Digest, Aged)),
         ("desk", (Sweep, Answer, Leave, Clarify, Route, Task)),
+        ("notes", NOTE_SPECS),
     ):
         groups.append((group, {spec_name(s): actor.handlers[spec_name(s)] for s in specs}))
     return tuple(groups)
@@ -459,7 +461,7 @@ def _groups_of(cfg: dict) -> tuple[str, ...]:
     """The groups a resident's profile holds: a chair's (`chair` in lion_cli.agent) or the chores'
     (`Chores.profiles`), with the front desk's when it has one."""
     if "chair" in cfg:
-        return ("files", "khive_ops", "agent", "runtime")
+        return ("files", "khive_ops", "agent", "runtime", "notes")
     return ("chores", "desk") if _front(cfg) else ("chores",)
 
 

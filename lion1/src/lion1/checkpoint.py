@@ -61,7 +61,7 @@ class Var:
     source: str  # where it was read: declared | notes | registry | khive | gh | what the harness names
     at: str  # ISO time, or the record seq for a resident
     size: int | None = None  # set when the value is over LAZY: the restore names it, never prints it
-    # where the value lives when not in the checkpoint (`note.get(key="posture")`); None: the store keeps it
+    # where the value lives when not in the checkpoint (a command that reads it); None: the store keeps it
     ref: str | None = None
 
 
@@ -116,7 +116,7 @@ def entry_row(e: Entry) -> dict:
 def entry_of(row: dict) -> Entry | None:
     """A log row (the chat log's `entry_row`, ADR-0018/D1) back as a record entry: a result as Result,
     the inbound marks, each result's execution fact and its two captures (the request the handler
-    entered, its return before the after hooks), the note versions it read, a refused turn's reason,
+    entered, its return before the after hooks), a refused turn's reason,
     the context directives and a program's computed values kept, the seq as it was; None for a row of
     another kind (a USAGE row, or another app's: the log, not the record)."""
     if row["kind"] not in Kind.__members__:
@@ -132,14 +132,6 @@ def entry_of(row: dict) -> Entry | None:
     # `execution`: whether a result's handler was called; an older log has none, which says nothing
     kept = row.get("meta") or {}
     meta = {k: v for k, v in kept.items() if k in _KEEP}
-    # `notes`: the version each note was read at, kept when it is that shape; anything else says nothing
-    notes = kept.get("notes")
-    if (
-        isinstance(notes, dict)
-        and notes
-        and all(isinstance(k, str) and type(v) is int for k, v in notes.items())
-    ):
-        meta["notes"] = dict(notes)
 
     def directive(d: dict) -> Directive:
         return Directive(
