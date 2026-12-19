@@ -19,13 +19,18 @@ decided as follows; where it narrows ADR-0125 D8, this amendment governs.
 
 **A1. The name.** The runtime becomes the subpackage `lionagi.runtime`. `import lionagi` does not
 import it, and `lionagi/__init__.py` exports none of its names until step 4 decides the public
-names of `Branch` and `Session` over it; until then it is imported by its own name.
+names of `Branch` and `Session` over it; until then it is imported by its own name. Two tests hold
+the direction of dependence from this step on: `import lionagi` leaves `lionagi.runtime` out of
+`sys.modules`, and no module under `lionagi/runtime/` imports from `lionagi` outside
+`lionagi.runtime`, since the runtime depends on pydantic and the standard library only.
 
 **A2. What moves.** The runtime's modules as step 1 leaves them (`actor`, `bus`, `checkpoint`,
 `lndl`, `record`, `runstore`, `spec` and the package `__init__`), and two modules of the hub that
 use nothing but the runtime and that 2.0 keeps (Appendix A, flows): the flow driver
 (`hub/flow/`, the one caller of the store's flow methods, retyped from the khive adapter to the
-store protocol) and the chat loop (`hub/chat.py`, which the runtime's resume tests drive).
+store protocol) and the chat loop (`hub/chat.py`, which the runtime's resume tests drive). Step 5
+still decides the public `flow` and `operate` API and may reshape the driver; until then it is
+internal, like the rest of `lionagi.runtime`.
 
 **A3. What leaves, and where later steps find it.** Everything else under `lion1/` leaves the
 repository in the same change: the rest of the hub (the agent, backends, tools, hooks, serving,
@@ -70,16 +75,22 @@ draws on cannot stay under `lion1/`:
   ADR-0009 (backends), ADR-0011 (the box and the coding tools), ADR-0023 (the web tools) and
   ADR-0028 (the Messages backend) for step 3, and ADR-0010 (delegation) for step 5. They sit
   outside `docs/adr/` because the record checks there read every file under it, and these cite
-  code that is gone.
+  code that is gone. `docs/lion1-adr/` is a holding folder, never a second set of records: it
+  holds exactly those five files and takes no new one, the four of step 3 leave when step 3
+  lands, and the folder is removed when step 5 lands. A test fails if it holds any other name.
 - Not migrated, removed with their code: lion1 ADR-0012 to ADR-0017, ADR-0020 to ADR-0022,
   ADR-0024, ADR-0027 and ADR-0029, and the parts of ADR-0018, ADR-0019, ADR-0025 and ADR-0026
   that the first bullet does not take (the box, the harness checkpoint, the khive tables, and the
   `lion` commands and MCP tools that submit a run).
 
-**A8. References.** Thirteen tracked files outside `lion1/` name a path inside it: records,
-tests, scripts, the two workflows, the README and `pyproject.toml`. The change updates each that
-points at a file it moves or removes; a record's account of what lion1 was stays as written. A
-test asserts that no code, test, script or workflow names a path under `lion1/`.
+**A8. References.** At step 1's head, sixteen tracked files outside `lion1/` name a path inside
+it: records, tests, scripts, the two workflows, the pre-commit configuration, the README, the
+changelog, `pyproject.toml`, the roadmap and one recorded benchmark answer file. The change updates
+each that points at a file it moves or removes. Three kinds of mention stay as written, because
+they are history: the changelog's entries, the recorded benchmark answers, and a record's account
+of what lion1 was. A test asserts that no code, test, script, workflow or configuration file
+(`pyproject.toml`, `.pre-commit-config.yaml`) names a path under `lion1/`, since a hook pointed
+at a removed path passes by matching nothing.
 
 **A9. Order.** The 1.x release branch (D7) is cut before the change merges. The workflow changes
 of A4 are reviewed as their own patch.
