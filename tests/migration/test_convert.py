@@ -462,7 +462,23 @@ def _appears_after_the_check(monkeypatch, name: str) -> None:
     monkeypatch.setattr(conv.tempfile, "mkstemp", mkstemp)
 
 
-@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
+def _without_hard_links(monkeypatch) -> None:
+    """Make every hard link fail the way it does on a file system that has none."""
+
+    def link(src, dst):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(conv.os, "link", link)
+
+
+@pytest.fixture(params=[True, False], ids=["hard-links", "no-hard-links"])
+def hard_links(request, monkeypatch) -> bool:
+    """Run a test once with hard links and once on a file system without them."""
+    if not request.param:
+        _without_hard_links(monkeypatch)
+    return request.param
+
+
 @pytest.mark.parametrize("name", ["settings.yaml", "settings.yaml" + conv.RECORD_SUFFIX])
 def test_a_file_created_after_the_check_is_never_replaced(
     tmp_path, mapping, monkeypatch, name, hard_links
@@ -470,12 +486,6 @@ def test_a_file_created_after_the_check_is_never_replaced(
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
     out = tmp_path / "out"
-    if not hard_links:
-
-        def link(src, dst):
-            raise OSError(errno.EPERM, "Operation not permitted")
-
-        monkeypatch.setattr(conv.os, "link", link)
     _appears_after_the_check(monkeypatch, name)
     report = conv.convert_file(source, out, mapping)
     assert report.status == "refused"
@@ -486,21 +496,12 @@ def test_a_file_created_after_the_check_is_never_replaced(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
-@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
-def test_the_copy_and_its_record_keep_the_original_permissions(
-    tmp_path, mapping, monkeypatch, hard_links
-):
+def test_the_copy_and_its_record_keep_the_original_permissions(tmp_path, mapping, hard_links):
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
     # A temporary file is 0600, and a file created with the default mode never has an execute
     # bit whatever the umask, so neither write path reaches this mode without copying it.
     source.chmod(0o750)
-    if not hard_links:
-
-        def link(src, dst):
-            raise OSError(errno.EPERM, "Operation not permitted")
-
-        monkeypatch.setattr(conv.os, "link", link)
     report = conv.convert_file(source, tmp_path / "out", mapping)
     assert report.status == "converted"
     for written in (report.output, report.record):
@@ -508,19 +509,12 @@ def test_the_copy_and_its_record_keep_the_original_permissions(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
-@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
 def test_a_private_original_is_never_readable_more_broadly_while_it_is_copied(
     tmp_path, mapping, monkeypatch, hard_links
 ):
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
     source.chmod(0o600)
-    if not hard_links:
-
-        def link(src, dst):
-            raise OSError(errno.EPERM, "Operation not permitted")
-
-        monkeypatch.setattr(conv.os, "link", link)
     # The mode of every file the converter opens for writing, read before any text goes in.
     created = []
     real_fdopen = os.fdopen
@@ -546,7 +540,6 @@ def test_a_private_original_is_never_readable_more_broadly_while_it_is_copied(
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
 @pytest.mark.parametrize("original", [0o400, 0o444], ids=["0400", "0444"])
-@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
 def test_a_read_only_original_is_never_writable_more_broadly_while_it_is_copied(
     tmp_path, mapping, monkeypatch, hard_links, original
 ):
@@ -555,12 +548,6 @@ def test_a_read_only_original_is_never_writable_more_broadly_while_it_is_copied(
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
     source.chmod(original)
-    if not hard_links:
-
-        def link(src, dst):
-            raise OSError(errno.EPERM, "Operation not permitted")
-
-        monkeypatch.setattr(conv.os, "link", link)
     # The mode of each file at the moment text is written into it.
     while_written = []
     real_fdopen = os.fdopen
@@ -599,18 +586,11 @@ def test_a_read_only_original_is_never_writable_more_broadly_while_it_is_copied(
 
 
 @pytest.mark.skipif(not hasattr(os, "fchmod"), reason="the path form is the only one there")
-@pytest.mark.parametrize("hard_links", [True, False], ids=["hard-links", "no-hard-links"])
 def test_the_bits_are_set_on_the_open_file_never_through_its_name(
     tmp_path, mapping, monkeypatch, hard_links
 ):
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
-    if not hard_links:
-
-        def link(src, dst):
-            raise OSError(errno.EPERM, "Operation not permitted")
-
-        monkeypatch.setattr(conv.os, "link", link)
 
     def chmod(*args, **kwargs):
         raise AssertionError("a name can be replaced by a link before chmod follows it")
@@ -650,11 +630,7 @@ def test_a_file_system_without_hard_links_still_gets_the_copy_and_record(
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
     linked = conv.convert_file(source, tmp_path / "linked", mapping)
-
-    def link(src, dst):
-        raise OSError(errno.EPERM, "Operation not permitted")
-
-    monkeypatch.setattr(conv.os, "link", link)
+    _without_hard_links(monkeypatch)
     report = conv.convert_file(source, tmp_path / "out", mapping)
     assert report.status == linked.status == "converted"
     assert sorted(os.listdir(tmp_path / "out")) == sorted(os.listdir(tmp_path / "linked"))
