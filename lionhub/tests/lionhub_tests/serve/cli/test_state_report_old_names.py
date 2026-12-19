@@ -26,6 +26,9 @@ from lionhub.state.db import StateDB
 OLD_FORM = "lionagi.work.form.WorkForm"
 NEW_FORM = "lionhub.orchestration.work.form.WorkForm"
 INSTRUCTION = "lionagi.protocols.messages.instruction.Instruction"
+# An old name with a message_types row that no message points at.
+UNUSED = "lionagi.work.form.Unused"
+NEW_UNUSED = "lionhub.orchestration.work.form.Unused"
 
 
 def _class(name) -> str:
@@ -51,7 +54,7 @@ async def _seed(path: Path) -> None:
     """The messages above, and an old class name no message uses."""
     async with StateDB(path) as db:
         async with db.transaction() as conn:
-            for type_id, name in ((9001, OLD_FORM), (9002, "lionagi.work.form.Unused")):
+            for type_id, name in ((9001, OLD_FORM), (9002, UNUSED)):
                 await conn.execute(
                     text("INSERT INTO message_types (type_id, lion_class) VALUES (:id, :name)"),
                     {"id": type_id, "name": name},
@@ -67,6 +70,7 @@ async def _seed(path: Path) -> None:
 
 
 _FOUND = [
+    OldName(column=TYPE_COLUMN, old=UNUSED, new=NEW_UNUSED, messages=0),
     OldName(column=TYPE_COLUMN, old=OLD_FORM, new=NEW_FORM, messages=2),
     OldName(column=METADATA_COLUMN, old=OLD_FORM, new=NEW_FORM, messages=3),
 ]
@@ -153,14 +157,15 @@ def test_the_command_prints_each_old_name_with_its_new_name_and_count(
     args = _parser().parse_args(["state", "report-old-names"])
     assert state_cli.run_state(args) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:3] == [
+    assert lines[:4] == [
         "column\told_name\tnew_name\tmessages",
+        f"{TYPE_COLUMN}\t{UNUSED}\t{NEW_UNUSED}\t0",
         f"{TYPE_COLUMN}\t{OLD_FORM}\t{NEW_FORM}\t2",
         f"{METADATA_COLUMN}\t{OLD_FORM}\t{NEW_FORM}\t3",
     ]
-    assert lines[3].startswith("1 stored class name(s) are rewritten by mapping ")
-    assert lines[3].endswith("The store was not changed.")
-    assert len(lines) == 4
+    assert lines[4].startswith("2 stored class name(s) are rewritten by mapping ")
+    assert lines[4].endswith("The store was not changed.")
+    assert len(lines) == 5
     _assert_nothing_written(before, _snapshot(tmp_path))
 
 

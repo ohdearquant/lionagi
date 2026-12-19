@@ -24,13 +24,16 @@ METADATA_COLUMN = "messages.node_metadata.lion_class"
 
 # A message names its class twice: the message_types row its lion_class column points at, and
 # the lion_class key of its node_metadata JSON, which the row is created from on insert. Each
-# place is counted on its own, so a store where the two disagree shows both.
+# place is counted on its own, so a store where the two disagree shows both. Every
+# message_types row is listed, one no message points at with a count of 0, since the column
+# still holds the name.
 _TYPE_QUERY = (
     "SELECT mt.lion_class, COUNT(m.id) FROM message_types mt "
-    "JOIN messages m ON m.lion_class = mt.type_id GROUP BY mt.lion_class"
+    "LEFT JOIN messages m ON m.lion_class = mt.type_id GROUP BY mt.lion_class"
 )
-# SQLite raises on JSON functions over malformed text, so the key is read only when the value
-# is valid JSON; a value that is not an object, or has no such key, yields NULL in both dialects.
+# SQLite stores node_metadata as text and raises on JSON functions over malformed text, so the
+# key is read only when the value is valid JSON. PostgreSQL's json column refuses malformed text
+# at insert. A value that is not an object, or has no such key, yields NULL in both dialects.
 _METADATA_QUERY = {
     "sqlite": (
         "SELECT name, COUNT(*) FROM (SELECT CASE WHEN json_valid(node_metadata) "
