@@ -507,9 +507,11 @@ class DependencyAwareExecutor:
         if not operations_needing_branches:
             return
 
+        # Clone the Branch the flow was given, the one its root operations run on.
+        base = self._default_branch or self.session.default_branch
         async with self.session.branches.async_lock:
             for operation in operations_needing_branches:
-                branch_clone = self.session.default_branch.clone(sender=self.session.id)
+                branch_clone = base.clone(sender=self.session.id)
                 self.operation_branches[operation.id] = branch_clone
                 try:
                     if hasattr(branch_clone, "id"):
