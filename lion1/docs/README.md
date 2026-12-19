@@ -30,6 +30,7 @@ records, indexed in [adr/INDEX.md](adr/INDEX.md); the code cites one claim of a 
 | [`record.py`](../src/lion1/record.py) | the record, its four kinds, the view directives and the fold | ADR-0007 |
 | [`notes.py`](../src/lion1/notes.py) | notes: named values per profile that outlive a run | ADR-0007 |
 | [`bus.py`](../src/lion1/bus.py) | the in-process bus a run's events go out on | ADR-0005 |
+| [`runstore.py`](../src/lion1/runstore.py) | the store protocol a host implements, and the stores that need no other program: in memory and in a SQLite file | lionagi ADR-0147 |
 | [`store.py`](../src/lion1/store.py) | a run's rows in khive, the replay a resumed run reads, notes as rows | ADR-0025, ADR-0026 |
 | [`khive.py`](../src/lion1/khive.py) | the khive client: one `kkernel exec` per call, always as one actor | ADR-0001, ADR-0025 |
 | [`checkpoint.py`](../src/lion1/checkpoint.py) | the named values and folded view of a harness session at a turn, read from the store | ADR-0019, ADR-0025 |
@@ -136,6 +137,7 @@ Message("robot", "hi")
 | `Entry.kind` | `record.Kind`, an enum | `Kind.INPUT`, `Kind.SYSTEM`, `Kind.TEXT`, `Kind.RESULT`; its value as a bare string is refused too |
 | `Directive.op` | `record.Op` | `hide`, `show`, `summarize` |
 | `status` of `Store.call_close` | `store.CallStatus` | `ok`, `refused`, `cut`, `failed`; another is refused before any row is written |
+| `StoreError.kind` | `runstore.ErrorKind` | `not_found`, `conflict`, `invalid`; another is refused when the error is made |
 | `_Served.phase` | `service.Phase` | `starting`, `working`, `waiting`, `ended`, `aborted`, `cut_short`; a served run's phase in its JSON, set only by the service, and a test reads every value the service writes |
 | `code` of `ServeError` | `service.Code` | `bad_request`, `forbidden`, `unknown_offer`, `unknown_run`, `not_found`, `method_not_allowed`, `timeout`, `ended`, `starting`, `not_conversation`, `no_resume`, `unreadable_log`, `conflict`, `gone`, `too_large`, `unsupported_type`, `refused`, `too_many`, `log_failed`, `busy`; each answers with its own HTTP status, per ADR-0021 D9 |
 
