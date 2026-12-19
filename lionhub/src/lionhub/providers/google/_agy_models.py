@@ -15,9 +15,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from lionhub.providers._model_data import provider_models
-from lionhub.providers.model_spec import _gemini_tier
+from lionhub.providers.model_spec import _GEMINI_EFFORT_TIERS, _gemini_tier
 
-__all__ = ("resolve_agy_model",)
+__all__ = ("agy_serves_effort", "resolve_agy_model")
 
 log = logging.getLogger("antigravity-cli")
 
@@ -185,6 +185,25 @@ def resolve_agy_model(
         return target
     # A display name with no tier (an Orchestrator model through agy) takes no effort.
     return _with_tier(target, effort) or target
+
+
+def agy_serves_effort(model: str | None, effort: str) -> bool:
+    """Whether agy runs ``model`` at the tier ``effort`` asks for first.
+
+    ``model`` is read as ``resolve_agy_model`` reads it: a display name, one under a
+    family's former name, or a short name, and no model means the default model. True
+    when the family it stands for has the first tier ``effort_tiers`` in models.yaml lists
+    for ``effort``. False when the request would carry another tier instead, and for a
+    model with no tier or one models.yaml does not list. An effort the table does not
+    name is read as ``medium``, as ``resolve_agy_model`` reads it.
+    """
+    target = _agy_alias_target(model or _DEFAULT_MODEL)
+    parsed = _family_and_tier(target) if target is not None else None
+    if parsed is None:
+        return False
+    key = effort.strip().lower() if isinstance(effort, str) else ""
+    preferred = _GEMINI_EFFORT_TIERS.get(key) or _GEMINI_EFFORT_TIERS["medium"]
+    return preferred[0] in _FAMILY_TIERS[parsed[0]]
 
 
 def _cli_model_report(
