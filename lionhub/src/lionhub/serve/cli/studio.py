@@ -19,9 +19,11 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._paths import ensure_lionagi_dir
 from lionhub.orchestration.console import _refused_inside_an_agent
 from lionhub.orchestration.schedule.parsing import _url_authority
@@ -232,6 +234,29 @@ def _studio_application_missing() -> bool:
             file=sys.stderr,
         )
     return missing
+
+
+_bundled_application_warned = False
+
+
+def _warn_bundled_application() -> None:
+    """Say, once per process, that the Studio application stops shipping inside lionagi.
+
+    Each launch that serves the application from this process calls this once the application
+    is found and before the server starts. ``--docker`` runs the application from its image,
+    which no lionagi release changes, so it does not call this.
+    """
+    global _bundled_application_warned
+    if _bundled_application_warned:
+        return
+    _bundled_application_warned = True
+    message = (
+        "This Studio application ships inside lionagi. lionagi "
+        f"{REMOVAL_RELEASE} no longer includes it; from that release Studio is installed "
+        "separately."
+    )
+    warnings.warn(message, DeprecationWarning, stacklevel=2)
+    warn(message)
 
 
 def _has_docker() -> bool:
@@ -532,6 +557,7 @@ def _start_hosted(host: str, port: int, no_open: bool) -> int:
         _ensure_apps_importable()
         if _studio_application_missing():
             return 1
+        _warn_bundled_application()
         code = mint_pairing_code(for_launch=True)
     url = _hosted_launch_url(port, code)
     print(f"Lion Studio: {_HOSTED_URL}")
@@ -561,6 +587,7 @@ def _start_backend_only(host: str, port: int) -> int:
     _ensure_apps_importable()
     if _studio_application_missing():
         return 1
+    _warn_bundled_application()
 
     print(f"Lion Studio API: http://{host}:{port}")
     # Set before uvicorn.run: the app is loaded via import string and reads this from env.
@@ -795,6 +822,7 @@ def _start_local(
         return 1
     if _studio_application_missing():
         return 1
+    _warn_bundled_application()
 
     frontend_proc: subprocess.Popen | None = None
 
