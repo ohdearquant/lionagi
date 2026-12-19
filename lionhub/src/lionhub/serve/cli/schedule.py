@@ -22,6 +22,8 @@ from lionhub.orchestration.schedule.parsing import (
     _is_schedule_request_timeout,
     _normalize_schedule_reason,
     _schedule_change_claims,
+    _schedule_list_path,
+    _schedule_list_result,
     _schedule_request_timeout_message,
     _validate_identifier,
     add_schedule_subparser,
@@ -77,19 +79,38 @@ def _api(path: str, method: str = "GET", body: dict | None = None) -> Any:
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
-    result = _api("/")
-    if result is None:
+    try:
+        result = _api(_schedule_list_path(args))
+        if result is None:
+            return 1
+        page = _schedule_list_result(args, result)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
         return 1
-    schedules = result.get("schedules", [])
-    if not schedules:
+    schedules = page["schedules"]
+    if not schedules and not page["total"]:
         print("(no schedules)")
-        return 0
     for s in schedules:
         status = "enabled" if s.get("enabled") else "disabled"
         line = f"  {s['id']}  {s['name']:<30} [{status}]  {s.get('trigger_type', '?')}"
         if s.get("max_runs"):
             line += f"  (runs left: {s.get('remaining_runs')}/{s['max_runs']})"
         print(line)
+    if page["truncated"]:
+        total, count = page["total"], page["count"]
+        print(f"Showing {count} of {total} schedules. Omitted {total - count}.")
+        command = f"li schedule list --limit {args.limit} --offset"
+        if args.offset:
+            previous = (
+                max(0, args.offset - args.limit)
+                if count
+                else (total - 1) // args.limit * args.limit
+            )
+            print(f"Previous page: {command} {previous}")
+        if args.offset + count < total:
+            print(f"Next page: {command} {args.offset + count}")
+    elif page["truncated"] is None:
+        print("The running daemon did not report a schedule total.", file=sys.stderr)
     return 0
 
 

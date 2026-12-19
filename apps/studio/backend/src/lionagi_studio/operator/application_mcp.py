@@ -207,10 +207,8 @@ class LaunchPlaybookInput(_StrictInput):
         default="",
         max_length=4000,
         description=(
-            "The task text handed to the playbook run. Parameterized "
-            "playbooks interpolate it into their prompt template ('{input}'); "
-            "leaving it empty launches such a template against an "
-            "unspecified target, so fill it whenever the playbook takes one."
+            "The task text supplied as {input}. Omit it to use a declared default. "
+            "An explicit empty string supplies an empty input."
         ),
     )
     args: dict[str, str | int | float | bool] = Field(
@@ -1139,46 +1137,56 @@ async def resolve_playbook_version(playbook: str) -> str:
 
 
 def _playbook_placeholder_problems(
-    playbook: str, provided_input: str, provided_args: dict[str, Any]
+    playbook: str, provided_input: str | None, provided_args: dict[str, Any]
 ) -> str | None:
-    """The reason this launch must be refused, or None when it is sound.
-
-    Two refusal classes: (a) a provided arg the playbook never declared —
-    it would be rejected as an unknown flag at spawn time, long after the
-    human approved; (b) a prompt-template placeholder covered by neither the
-    declared args (defaults apply) nor a provided input — the run would
-    execute with a literal '{name}' in its orchestrator prompt.
-    """
-    import re
-
+    """Check the proposed values against the same declarations the run will use."""
     from lionagi_studio.services.playbooks import get_playbook
+    from lionhub.orchestration.flow._templates import _placeholder_names
+    from lionhub.orchestration.flow.spec import (
+        derive_args_schema_from_spec,
+        forward_playbook_args,
+        normalize_flow_spec_keys,
+        playbook_values,
+        validate_flow_spec,
+    )
+    from lionhub.orchestration.schedule.action_validation import (
+        _reserved_flow_flags,
+        _validate_playbook_args,
+    )
 
     detail = get_playbook(playbook)
     if detail is None:
-        return None  # resolve_playbook_version already errors on a missing playbook
-    data = detail.get("data") or {}
-    declared = set((data.get("args") or {}).keys())
-    unknown = sorted(set(provided_args) - declared)
-    if unknown:
-        return (
-            f"args {unknown} are not declared by playbook '{playbook}'; "
-            f"declared args: {sorted(declared) or 'none'}"
-        )
-    template = data.get("prompt") or ""
-    placeholders = set(re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", template))
-    covered = declared | ({"input"} if provided_input else set())
-    unresolved = sorted(placeholders - covered)
-    if unresolved:
-        hint = (
-            "pass 'input'"
-            if unresolved == ["input"]
-            else f"the playbook declares no args covering {unresolved}"
-        )
-        return (
-            f"playbook '{playbook}' has unresolved prompt placeholders "
-            f"{unresolved}; launching would run with the literal braces in "
-            f"the orchestrator prompt — {hint}."
-        )
+        return f"Playbook {playbook!r} is unavailable."
+    if provided_input is not None and "input" in provided_args:
+        return "Supply input only once."
+    try:
+        spec = normalize_flow_spec_keys(detail["data"])
+        if validate_flow_spec(spec) is not None:
+            return f"Playbook {playbook!r} has an invalid definition."
+        schema = {
+            name: field
+            for name, field in derive_args_schema_from_spec(spec).items()
+            if "--" + name.replace("_", "-") not in _reserved_flow_flags()
+        }
+        unknown = sorted(provided_args.keys() - schema.keys())
+        if unknown:
+            return f"Playbook {playbook!r} does not accept arguments {unknown}."
+        _validate_playbook_args(provided_args)
+        forward_playbook_args(provided_args)
+        values = playbook_values(schema, provided_args, forwarded=True)
+    except (TypeError, ValueError):
+        return f"Check the arguments and types for playbook {playbook!r}."
+
+    if provided_input is not None:
+        values["input"] = provided_input
+    required = _placeholder_names(spec.get("prompt", ""))
+    if (target := spec.get("github_pr")) is not None:
+        required -= {"pr_meta", "pr_diff"}
+        for field in target.values():
+            required.update(_placeholder_names(field))
+    missing = sorted(required - values.keys())
+    if missing:
+        return f"Playbook {playbook!r} needs a value or default for {missing}."
     return None
 
 
@@ -1186,15 +1194,18 @@ async def launch_playbook(arguments: dict[str, Any]) -> dict[str, Any]:
     args = LaunchPlaybookInput.model_validate(arguments)
     store, conversation_id, request_id = _identity()
     target_version = await resolve_playbook_version(args.playbook)
-    problem = await run_sync(_playbook_placeholder_problems, args.playbook, args.input, args.args)
+    supplied_input = args.input if "input" in args.model_fields_set else None
+    problem = await run_sync(
+        _playbook_placeholder_problems, args.playbook, supplied_input, args.args
+    )
     if problem is not None:
         return {"status": "refused", "reason": problem}
     command = {
         "action_kind": "play",
         "action_playbook": args.playbook,
     }
-    if args.input:
-        command["action_prompt"] = args.input
+    if supplied_input is not None:
+        command["action_prompt"] = supplied_input
     if args.args:
         command["action_playbook_args"] = dict(args.args)
     stable = store.canonical_hash(
@@ -1208,14 +1219,15 @@ async def launch_playbook(arguments: dict[str, Any]) -> dict[str, Any]:
     summary = f"Launch playbook '{args.playbook}'"
     if args.args:
         # The human allows the EXACT command; the arg values are part of it.
-        shown_args = ", ".join(f"{k}={v}" for k, v in sorted(args.args.items()))
+        shown_args = ", ".join(
+            f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in sorted(args.args.items())
+        )
         if len(shown_args) > 160:
             shown_args = shown_args[:160] + "…"
         summary += f" [{shown_args}]"
-    if args.input:
-        # The human allows the EXACT command; the task text is part of it.
-        shown = args.input if len(args.input) <= 160 else args.input[:160] + "…"
-        summary += f" with input: {shown}"
+    if supplied_input is not None:
+        shown = json.dumps(supplied_input, ensure_ascii=False)
+        summary += " with input " + (shown if len(shown) <= 160 else shown[:160] + "…")
     if args.note:
         summary += f" — {args.note}"
     proposal = await store.create_proposal(

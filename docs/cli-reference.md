@@ -168,7 +168,7 @@ the command, and the provider still discovers its own configuration normally.
 **Model spec**: `provider/model[-effort]` — for example
 `claude/opus-4-7-high` or `codex/gpt-5.4-xhigh`. Current bare aliases include
 `claude` → `claude_code/sonnet`, `codex` → `codex/gpt-5.3-codex-spark`,
-`gemini-code` → `gemini_code/gemini-4-argon`, and
+`gemini-code` → `gemini_code/gemini-4-neon`, and
 `pi` → `pi/gemini-2.5-flash`. Use `gemini`, without `-code`, for the direct Google
 API provider rather than the Gemini CLI backend.
 
@@ -556,12 +556,38 @@ li o flow [model] prompt [flags]
 | `--pack PATH` | none | Per-role routing pack used when `--workers` is absent |
 | `--max-ops N` | `0` | Limit on planned and spawned operations in the run's graph. Children replaced by a retried parent stop counting on the next resume. `0` sets no shared cap and limits reactive spawns to 20. `--max-agents` is deprecated. |
 | `--reactive MODE` | `all` | Roles allowed to emit `SpawnRequest`: `all`, `off`, or a comma-separated role list |
-| `--resume ID` | none | Restart a checkpointed flow without re-planning; does not read other planning flags |
+| `--deadline-grace SECONDS` | none | With a positive `--timeout`, give work already started up to this many additional seconds to finish and save. Accepts finite, nonnegative numbers, including zero. |
+| `--resume ID` | none | Restart a checkpointed flow without re-planning. Reuses the saved timeout and grace. |
 | `--allow-degraded-context` | false | Permit resumed inherited-context operations to run with empty predecessor history |
 | `--retry-failed` | false | Re-run the ops a resumed checkpoint recorded as failed, instead of refusing; their reactive children from the superseded attempt are dropped |
 | `--notify CMD` | none | Run a terminal callback template with status/invocation payload values |
 
 `-f` and `-p` are mutually exclusive. `--team-mode` and `--team-attach` are mutually exclusive. Source: `cli/orchestrate/__init__.py`. `--background` re-invokes `python -m lionhub.serve.cli` without itself. Common flags apply.
+
+### A cutoff for active work
+
+```bash
+li o flow --timeout 600 --deadline-grace 30 "Summarize the reports"
+li play review --timeout 600 --deadline-grace 0
+```
+
+The first command stops starting assignments after 600 seconds and stops waiting
+for results after 630 seconds. The clock starts once live setup finishes.
+The same cutoff applies to the planner, retries, every worker, written graphs
+and final synthesis. Output can reset an idle timer. It cannot extend the cutoff.
+The second command gives active work no extra time. A result first observed
+at the cutoff is late. Omitting the flag keeps the existing timeout behavior.
+
+At the cutoff the run requests cancellation and records what it observed under
+`flow_deadline` in `run.json`. An unresolved call has an unknown outcome.
+A timeout exits 124. A known operation or storage failure exits 1.
+A blocked event loop can delay the decision. Cleanup and final recording can
+delay process exit. Provider limits can end a call earlier.
+
+Check the run and any external effects before explicitly resuming. A verified
+checkpoint can replay an unfinished call and repeat its effects. There is no
+automatic retry of an unknown result. A missing plan or an unconfirmed final
+write gives no assurance of a usable checkpoint.
 
 ### Team lifecycle summary
 
@@ -717,7 +743,7 @@ for types, bounds, and runtime effects. Quote `reactive: "off"`; bare YAML
 checked by `_validate_args_schema`, which fails the run on a malformed schema,
 and is turned into parser flags by `inject_playbook_schema_into_parser`. When
 `args` is absent, `argument-hint` is parsed into the same schema shape by
-`_parse_argument_hint`. The discovered playbook name comes from the filename.
+`parse_argument_hint`. The discovered playbook name comes from the filename.
 
 ### Template interpolation
 
@@ -727,6 +753,42 @@ Inside `prompt:`, three rules:
 2. `{arg_name}` → a declared arg (CLI override beats playbook default).
 3. If the template has no `{...}` placeholders, the positional text is
    appended after a blank line.
+
+### Prepare for strict argument checks on forwarded runs
+
+A future release will reject undeclared or unbound playbook placeholders
+before model work. These paths will enforce the checks even with
+`strict_args: false`.
+
+- MCP `play.submit` and `flow.submit` with a playbook or file
+- Daemon launches, Studio Operator `launch_playbook`, schedules, chains
+  and worker tasks, including forwarded `flow_yaml` files
+- Any run with a non-null `github_pr`, including a local run
+
+Other direct `li play`, `li o flow -p` and `li o flow -f` runs will keep
+honoring the playbook's `strict_args` setting and its default of `false`.
+
+1. Declare each custom placeholder under `args` with its type (`str`,
+   `int`, `float` or `bool`). Supply a value or a suitable default for each.
+   In the audit example, `{mode}` defaults to `dry`.
+2. Supply positional text for `{input}`. For a file that runs without
+   positional text, use a declared argument with a default instead.
+   Only a pull request run supplies `{pr_meta}` and `{pr_diff}`.
+3. Test with `strict_args: true` at the top level of the playbook. Try
+   each launch path with overrides and defaults. Omit a required value
+   and check that the run stops. Verify that `false`, `0` and `""` reach
+   the prompt as intended. Some launchers currently omit false flags
+   or empty inputs.
+
+If an existing schedule stored an explicit `false` for a boolean argument
+whose default is `true`, the playbook will run with `false`.
+
+If `li schedule apply --dry-run` reports an empty stored `action_prompt`,
+add `prompt: ""` under the playbook's `target` to preserve that input
+without rewriting the row.
+
+Binding checks names and values. Keep model and tool permissions limited
+because supplied text can still influence the model.
 
 ### Invocation
 

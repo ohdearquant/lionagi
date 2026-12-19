@@ -132,6 +132,36 @@ The kind tabs read **Agent**, **Workflow**, **Playbook**, **Skill**, **Plugin**,
 - **MCP Server**: server registrations and their configuration.
 - **Hooks**: hook assemblies and configuration.
 
+### Saving workflow numbers
+
+Use the server's `content_hash` to identify a saved spec. Keep the original JSON
+number tokens when you resubmit it. If your client cannot represent an edit exactly,
+refuse the edit. Quoting the number changes its type.
+
+For example, the integer `9007199254740993` keeps every digit. A client that reads
+it into a binary64 float can round it to `9007199254740992` before sending it.
+The server also parses decimal and exponent tokens as floats, so
+`9007199254740993.0` already has that rounded value when hashed. No hash can
+restore a lost digit. The values `1` and `1.0` have the same canonical bytes.
+
+### What a workflow run records
+
+> This run recorded the saved workflow revision. Models, profiles, tools and engine settings can change independently.
+
+When `workflow_provenance` is `pinned`, use the recorded definition ID and
+revision number to read the saved graph, even after an edit or deletion. To
+verify the graph, compare the SHA-256 digest of that revision's canonical UTF-8
+spec with `workflow_content_hash`. The pin by itself reports which revision ran.
+
+A graph can refer to an engine preset by ID. Editing that preset can change
+the next run without changing the workflow hash. For workflows that use
+profiles, look for the identities recorded in `workflow_profiles`. To guard a
+new launch, send the `profiles` from `check-run` as `expected_profiles` with
+the checked `expected_spec`. If a profile changes, check it again before running.
+
+Older runs without a recorded revision are `unpinned`. The current workflow
+cannot tell you which revision they ran.
+
 ### Engine blueprints and presets
 
 The Library has no engine tab: it does not list engine blueprints or presets. A workflow

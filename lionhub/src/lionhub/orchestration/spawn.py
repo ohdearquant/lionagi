@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi import iModel
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._errors import ConfigurationError, RequireHooksRefusedError
 from lionagi._paths import (
     AmbiguousProfileNameError,
@@ -835,8 +836,8 @@ def add_common_cli_args(
             "claude: low|medium|high|xhigh|max. "
             "codex: none|minimal|low|medium|high|xhigh|max|ultra "
             "(max/ultra clamp per model support). "
-            "gemini-code/gemini-cli: folded into --model as Low|Medium|High "
-            "(Gemini 3.1 Pro has no Medium)."
+            "gemini-code/gemini-cli: folded into --model as Low|Medium|High|XHigh "
+            "(not every model has XHigh)."
         ),
     )
     parser.add_argument(
@@ -924,7 +925,8 @@ def add_common_cli_args(
             help=(
                 "Deprecated and ignored on this command: it is accepted so existing "
                 "invocations keep working, but nothing here reads it and it will be "
-                "removed in a future release. Only `li agent` implements it."
+                f"removed from this command in lionagi {REMOVAL_RELEASE}. `li agent` "
+                "implements it and keeps it."
             ),
         )
     parser.add_argument(
@@ -1046,6 +1048,21 @@ class AgentProfile:
     """Ask a ``li agent`` run of this role to end its final message with ``Completion: done`` or
     ``Completion: incomplete``, and end one that reports ``incomplete`` as failed
     (``lionhub.orchestration.completion_status``, ADR-0064)."""
+
+    @property
+    def source_path(self) -> Path | None:
+        """Absolute file selected by the loader, or None for a profile built by hand."""
+        return getattr(self, "_source_path", None)
+
+    def __getstate__(self):
+        """Omit the local filename from copies and pickles, preserving subclass slots."""
+        state = super().__getstate__()
+        values = state[0] if isinstance(state, tuple) else state
+        if not isinstance(values, dict) or "_source_path" not in values:
+            return state
+        values = values.copy()
+        del values["_source_path"]
+        return (values, state[1]) if isinstance(state, tuple) else values
 
 
 def _refuse_orchestrated_scratch(profile: AgentProfile | None) -> None:
@@ -1370,12 +1387,14 @@ def _load_agent_profile(
                 if not is_user_lionagi_dir(d):
                     _refuse_profile_account(name, path, profile)
                     _refuse_shadowing_an_account(name, path)
+                profile._source_path = path.absolute()
                 return profile
 
     plugin_path = _resolve_plugin_profile_path(name)
     if plugin_path is not None:
         profile = _parse_profile(name, read_text(plugin_path))
         _refuse_profile_account(name, plugin_path, profile)
+        profile._source_path = plugin_path.absolute()
         return profile
 
     if not dirs and not plugin_token:

@@ -165,8 +165,8 @@ async def _wait_for_blocked(probe, writer, relation, mode, task):
 
 
 @asynccontextmanager
-async def _pruning(session_id):
-    task = asyncio.create_task(db_maintenance.prune_terminal_sessions_by_id([session_id]))
+async def _pruning(operation):
+    task = asyncio.create_task(operation)
     try:
         yield task
     finally:
@@ -483,7 +483,9 @@ async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(
                 CONSUMER,
                 time.time(),
             )
-            async with _pruning("late-ack") as prune:
+            async with _pruning(
+                db_maintenance.prune_terminal_sessions_by_id(["late-ack"])
+            ) as prune:
                 await _wait_for_blocked(
                     probe, writer, "terminal_deliveries", "ShareRowExclusiveLock", prune
                 )
@@ -497,16 +499,49 @@ async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(
 
 
 @pytest.mark.asyncio(loop_scope="function")
-@pytest.mark.parametrize("archive", [False, True])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param("explicit", id="False"),
+        pytest.param("explicit-archive", id="True"),
+        "cli",
+        "schedule-run",
+    ],
+)
 async def test_postgresql_prune_waits_for_an_uncommitted_registration(
-    pg_url, monkeypatch, tmp_path, archive
+    pg_url, monkeypatch, tmp_path, entry, caplog
 ):
     """The consumer lock makes the debt check see a consumer registered while prune waits."""
+    from lionhub.serve.cli.state import _prune
+
     async with _fresh_store(pg_url, monkeypatch) as (store_url, raw_url):
-        if archive:
+        if entry == "explicit-archive":
             monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
         async with state_db.StateDB(url=store_url) as db:
-            transition = await _terminal(db, "late-consumer")
+            if entry == "schedule-run":
+                await db.create_schedule_run(
+                    {
+                        "id": "late-consumer",
+                        "schedule_id": None,
+                        "trigger_context": {},
+                        "action_kind": "test",
+                        "action_args": {},
+                        "fired_at": 1,
+                    }
+                )
+                assert await db.update_status(
+                    "schedule_run",
+                    "late-consumer",
+                    new_status="failed",
+                    reason_code="run.failed.exception",
+                )
+                transition = (
+                    await db.fetch_one(
+                        "SELECT id FROM status_transitions WHERE entity_id='late-consumer' AND delivery_eligible IS TRUE"
+                    )
+                )["id"]
+            else:
+                transition = await _terminal(db, "late-consumer")
 
         async with _pg_connection(raw_url) as probe, _pg_connection(raw_url) as writer:
             tx = writer.transaction()
@@ -517,13 +552,38 @@ async def test_postgresql_prune_waits_for_an_uncommitted_registration(
                 CONSUMER,
                 time.time(),
             )
-            async with _pruning("late-consumer") as prune:
+            if entry == "cli":
+                work = _prune(keep_days=30, keep_n=0, dry_run=False)
+            elif entry == "schedule-run":
+                caplog.set_level(logging.INFO, logger=db_maintenance._log.name)
+                work = db_maintenance.prune_old_data(keep_days=30)
+            else:
+                work = db_maintenance.prune_terminal_sessions_by_id(["late-consumer"])
+            async with _pruning(work) as prune:
                 await _wait_for_blocked(probe, writer, "terminal_consumers", "ShareLock", prune)
                 await tx.commit()
-                assert await asyncio.wait_for(prune, 5) == 0
+                result = await asyncio.wait_for(prune, 5)
+                if entry == "cli":
+                    assert result["sessions_retained_for_delivery"] == 1 and result["sessions"] == 0
+                elif entry == "schedule-run":
+                    assert result["runs_pruned"] == 0
+                    consumer, delivery = [
+                        r.args
+                        for r in caplog.records
+                        if r.msg.startswith("PostgreSQL run prune lock:")
+                    ]
+                    assert consumer[:2] == ("terminal_consumers", 1)
+                    assert delivery[:2] == ("terminal_deliveries", 1)
+                    assert consumer[2] > 0 and delivery[2] >= 0
+                    assert consumer[3] >= delivery[3] > 0
+                else:
+                    assert result == 0
 
         async with state_db.StateDB(url=store_url) as db:
-            assert await db.get_session("late-consumer") is not None
+            if entry == "schedule-run":
+                assert await db.get_schedule_run("late-consumer")
+            else:
+                assert await db.get_session("late-consumer") is not None
             assert await get_owed_transition(db, CONSUMER, transition) is not None
 
 

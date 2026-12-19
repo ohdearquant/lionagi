@@ -98,7 +98,7 @@ Provider selection during `iModel` construction is the public failure boundary. 
 |---|---|
 | Complete 1.x wheel, supported provider and dependencies | Existing constructor call selects the same endpoint without caller registration or prior hub import. |
 | Hub physically absent from a 1.x installation | `MissingFeatureError(ImportError)` with `feature=providers`, requested provider, missing distribution `lionagi`, and guidance to repair the matching `lionagi` installation. This is an incomplete bundled installation, not an optional hub extra. |
-| Declared optional dependency absent | `MissingFeatureError` naming selected provider/endpoint, declared distribution and exact supported install hint. Other providers remain usable. |
+| Declared optional dependency absent | `MissingFeatureError` naming selected provider/endpoint, declared distribution and exact supported install hint. Quote package extras for the shell, as in `pip install "lionagi[ollama]"`. Other providers remain usable. |
 | Internal import failure, syntax error or factory defect | `ProviderActivationError(RuntimeError)` with provider, endpoint, source, reason `activation_failed`, and original exception chained. Do not advise installing an extra. |
 | Unsupported contract | `ProviderContractVersionError`, before activation. |
 | Unknown provider after permitted plugin discovery | Existing `ProviderNotFoundError`, with registered/declaration keys and composition guidance. |
@@ -110,6 +110,8 @@ Provider selection during `iModel` construction is the public failure boundary. 
 Introduce the common `MissingFeatureError(ImportError)` specified by ADR-0122 in `lionagi._feature_errors`; it is not implemented today. Preserve its specified fields and add provider, endpoint, reason and source for the shared diagnostic projection. The 1.x automatic source declares the top-level import requirement `lionhub`, supplied by distribution `lionagi`. At 2.0, after that source is deleted, the public diagnostic requirement names distribution `lionhub`. A missing `lionhub` root in 1.x therefore reports repair of the bundled `lionagi` installation. At the 2.0 public failure boundary only, inspect installed distribution metadata to distinguish an absent hub distribution from an omitted catalog; do not import the hub or select an adapter. This narrow diagnostic exception to ADR-0122 D5 does not permit runtime discovery or replace explicit composition. Absence translation is allowed only for a declared missing top-level dependency. Translate `ModuleNotFoundError` only when its `name` exactly matches a declared top-level import root. A missing internal hub module or symbol is a defect even if Python raises `ModuleNotFoundError`. In 1.x, absent hub detection applies only to the automatic source; in 2.0, distribution absence is classified only on the missing-catalog failure path. Supplied endpoints and explicit catalogs remain usable without the hub.
 
 An explicitly requested generic OpenAI-compatible endpoint remains supported. Preserve the existing deprecated `base_url` opt-in warning for genuinely unknown providers in 1.x. Neither route may hide a failed declared provider, missing bundled manifest, invalid contract, or rejected collision. Preserve existing successful known-provider endpoint fallback behavior; distinguish an endpoint not declared by a healthy provider from a declared endpoint whose activation failed. An explicitly supplied catalog is closed instead: a request for a provider it declares, with an endpoint it does not declare, raises `ProviderNotFoundError` naming the catalog, and neither route builds the generic endpoint for it; the generic routes stay available for providers that catalog does not declare. In 2.0 generic compatibility requires explicit caller selection.
+
+In 2.0, a selection that supplies no provider catalog and passes both `base_url` and `openai_compatible=True` is that explicit selection: it builds the generic OpenAI-compatible endpoint whatever provider name it carries, and neither the missing-distribution nor the missing-catalog row of the table above applies to it, while a selection with no supplied catalog that lacks either argument of the pair takes those rows, and a supplied catalog stays closed as the table's last row says. (Amendment 1)
 
 Diagnostics expose `declared`, `selected`, `available`, `reason`, source, contract version, requested/canonical key, and declared missing requirements. Before activation, availability may be `unknown`; listing must not activate providers to turn it into a Boolean. Optional explicit activation diagnostics use the same loader. Cache and report failures without repeated warning floods. Secret values, request bodies and environment values never enter these projections. Original exception objects remain available as chained causes; public diagnostics must not dump arbitrary exception text containing secrets.
 
@@ -171,3 +173,22 @@ Required verification uses fresh non-editable wheel environments outside the sou
 The automatic loader is a deliberate transitional inversion with a deletion release. The manifest adds one shared source of provider identity and metadata; it does not by itself eliminate the legacy global registry. The subsequent contract changes are larger than an import rewrite and require parity evidence. The move-first order costs a temporary rewrite of 46 strings and a larger interim inventory. Failure reporting becomes more precise and may expose defects previously hidden by import suppression. That change must be documented with the contract implementation before 1.0.
 
 The four relocated modules reduce upward imports but do not prove all their contents are provider-neutral. Full ADR-0122 compliance still requires removal of the listed runtime implementation imports, legacy global publication and residual provider policy in core. The 2.0 release may not claim those obligations complete from file motion alone.
+
+## Amendment 1 (2026-12-17): the generic pair at 2.0, and the public names of composition
+
+The record stays Accepted. This amendment states how D4 reads at 2.0 for a caller that asks for the generic OpenAI-compatible endpoint without a catalog, and proposes the public names a composition root imports. No other decision changes.
+
+**The generic pair.** D4 kept the generic endpoint for "explicit caller selection" at 2.0 but did not say whether a call with no supplied catalog can make that selection, and the table's two 2.0 rows read as if every such call fails. The sentence added under D4's paragraph on the generic endpoint settles it by the arguments, never by a provider name: `base_url` together with `openai_compatible=True` is the selection, and the table's 2.0 rows govern every other call that supplies no catalog. Reason: at 2.0 the core has no automatic source, so there is no declared provider for the generic route to hide, and the core has to stay usable without the hub. A supplied catalog is unchanged: it stays closed, and a provider it declares never reaches the generic endpoint.
+
+**The public names (proposed).** A composition root at 2.0 calls two functions that today have only module paths: `compose_provider_catalog` in `lionagi.service.connections.provider_catalog` and `get_provider_manifest` in `lionhub.providers.manifest`. This amendment proposes `compose_provider_catalog` exported from `lionagi.service.connections` and `get_provider_manifest` exported from `lionhub.providers`, each resolved lazily on first attribute access so that importing either package loads nothing new, and no new top-level `lionagi` name. The module paths stay importable. A 2.0 composition root then reads:
+
+```python
+from lionagi import iModel
+from lionagi.service.connections import compose_provider_catalog
+from lionhub.providers import get_provider_manifest
+
+catalog = compose_provider_catalog(get_provider_manifest())
+model = iModel(provider="openai", model="gpt-4.1-mini", provider_catalog=catalog)
+```
+
+A core-only caller supplies an `Endpoint` instance, or uses the generic pair above.

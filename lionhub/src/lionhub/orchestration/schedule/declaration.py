@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from lionagi._paths import _find_git_root
 from lionagi.ln import compute_hash, parse_duration, short_id
@@ -112,6 +112,15 @@ class PlaybookTarget(BaseModel):
     kind: Literal["playbook"]
     name: str
     args: dict[str, Any] = Field(default_factory=dict)
+    prompt: Literal[""] | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        # Keep the original target shape for old manifests and their digests.
+        data = handler(self)
+        if self.prompt is None:
+            data.pop("prompt", None)
+        return data
 
 
 class CommandTarget(BaseModel):
@@ -535,7 +544,9 @@ def _resolve_playbook_target(target: PlaybookTarget) -> dict[str, Any]:
     # The launch passes these args, so they are held to its rules here, where
     # validate and apply report them, rather than first failing when the row fires.
     _validate_playbook_args(target.args)
-    return {"kind": "playbook", "name": target.name, "args": target.args}
+    if target.prompt is not None and "input" in target.args:
+        raise ValueError("target.prompt conflicts with target.args.input")
+    return target.model_dump()
 
 
 def _resolve_command_target(target: CommandTarget) -> dict[str, Any]:
@@ -688,6 +699,7 @@ def _to_db_fields(
         fields["action_flow_yaml"] = resolved_target["content"]
     elif resolved_target["kind"] == "playbook":
         fields["action_playbook"] = resolved_target["name"]
+        fields["action_prompt"] = resolved_target.get("prompt")
     elif resolved_target["kind"] == "command":
         fields["action_command"] = resolved_target["executable"]
         fields["action_command_args"] = resolved_target["args"]
@@ -1263,22 +1275,21 @@ def _adopt_comparable(name: str, schedule: dict[str, Any], value: Any) -> Any:
             return value
         return value if _launch_reading(name).acts_on(_row_action_kind(schedule)) else None
     if name == "action_prompt":
-        # A launch reads the prompt only when it is set: an unset and an empty
-        # prompt are passed alike (an agent launch passes one empty positional,
-        # and a play launch appends nothing). A prompt the launch refuses, and a
-        # play launch's leading-dash positional, fail at every fire whatever the
-        # kind, so those count as written.
+        from lionhub.orchestration.schedule.action_validation import _sends_prompt, _validate_prompt
+
+        # A play can bind {input} to an empty positional. Other launches
+        # handle an empty prompt and an omitted prompt the same way.
+        kind = _row_action_kind(schedule)
         if not value:
-            return None
-        from lionhub.orchestration.schedule.action_validation import _validate_prompt
+            return "" if value == "" and kind == "play" and _sends_prompt(schedule, kind) else None
 
         try:
             _validate_prompt(value)
         except ValueError:
             return value
-        if _row_action_kind(schedule) == "play" and value.startswith("-"):
+        if kind == "play" and value.startswith("-"):
             return value
-        return value if _launch_reading(name).acts_on(_row_action_kind(schedule)) else None
+        return value if _launch_reading(name).acts_on(kind) else None
     if name == "interval_sec":
         trigger_type = schedule.get("trigger_type")
         if trigger_type == "github_poll":
@@ -1489,8 +1500,9 @@ async def _adopt_undeclarable(
         except ValueError:
             return True
         return False
+    if name == "action_prompt" and _row_action_kind(row) == "play":
+        return current not in (None, "")
     if name in ("action_prompt", "action_model") and row.get("action_kind") != "agent":
-        # Only an agent member declares a prompt or a model, and it declares the agent kind.
         return current is not None
     if name == "action_model" and current is None:
         # An agent member always resolves a model, its own or its profile's.
@@ -1869,7 +1881,29 @@ async def build_plan(
         # Digest alone is not enough: a member disabled by omission keeps its
         # old digest, so re-adding identical content must UPDATE to re-enable.
         enabled_matches = existing_row.get("enabled") == resolved.db_fields.get("enabled")
-        unchanged = existing_row.get("resolved_digest") == resolved.digest and enabled_matches
+        stored_digest = existing_row.get("resolved_digest")
+        same_spec = stored_digest == resolved.digest
+        prompt_change = False
+        if _row_action_kind(existing_row) == "play" and resolved.db_fields["action_kind"] == "play":
+            stored = existing_row.get("action_prompt")
+            declared = resolved.db_fields["action_prompt"]
+            if stored == "" and declared is None:
+                plan.append(
+                    PlanEntry(
+                        qualified,
+                        "ERROR",
+                        detail='action_prompt is empty. Add `prompt: ""` under target to keep it.',
+                    )
+                )
+                continue
+            prompt_change = stored is None and declared == ""
+            if stored == declared == "" and not same_spec:
+                # A row with an empty input can predate the field. Adding the
+                # line that describes it must not rewrite the row or its digest.
+                legacy = dict(resolved.resolved["target"])
+                del legacy["prompt"]
+                same_spec = stored_digest == _digest_of({**resolved.resolved, "target": legacy})
+        unchanged = same_spec and enabled_matches and not prompt_change
         # A row written before the declared-name columns existed holds NULL there;
         # the plan writes it once and says why, so the dry run shows the write.
         names_recorded = all(
@@ -1895,7 +1929,13 @@ async def build_plan(
                 PlanEntry(
                     qualified,
                     "UPDATE",
-                    detail="records its declared name" if unchanged else None,
+                    detail=(
+                        "records its declared name"
+                        if unchanged
+                        else "sets action_prompt to an empty input"
+                        if prompt_change
+                        else None
+                    ),
                     resolved=resolved,
                     existing_id=existing_row["id"],
                     claimed_owner_key=existing_row.get("owner_key"),

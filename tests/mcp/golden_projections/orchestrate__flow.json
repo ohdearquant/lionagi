@@ -48,6 +48,11 @@
         "type": "string",
         "x-flag": "--cwd"
       },
+      "deadline_grace": {
+        "description": "With `timeout`, wait this many extra seconds for active work. Zero cuts off at the deadline.",
+        "type": "number",
+        "x-flag": "--deadline-grace"
+      },
       "dry_run": {
         "default": false,
         "description": "Plan the DAG but don't execute. Shows agents, deps, and model resolution.",
@@ -55,7 +60,7 @@
         "x-flag": "--dry-run"
       },
       "effort": {
-        "description": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium).",
+        "description": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High|XHigh (not every model has XHigh).",
         "type": "string",
         "x-flag": "--effort"
       },
@@ -167,7 +172,7 @@
       },
       "resume_on_timeout": {
         "default": false,
-        "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it.",
+        "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it.",
         "type": "boolean",
         "x-flag": "--resume-on-timeout"
       },

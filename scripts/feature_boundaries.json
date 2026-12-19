@@ -9,6 +9,10 @@
       "layer": "foundation",
       "owner": "class_registry"
     },
+    "lionagi._deprecation": {
+      "layer": "foundation",
+      "owner": "compatibility"
+    },
     "lionagi._errors": {
       "layer": "contracts",
       "owner": "errors"
@@ -32,6 +36,30 @@
     "lionagi._provider_errors": {
       "layer": "contracts",
       "owner": "errors"
+    },
+    "lionagi._runs": {
+      "layer": "sdk",
+      "owner": "runs"
+    },
+    "lionagi._runs.chat": {
+      "layer": "sdk",
+      "owner": "runs"
+    },
+    "lionagi._runs.lifecycle": {
+      "layer": "sdk",
+      "owner": "runs"
+    },
+    "lionagi._runs.memory": {
+      "layer": "sdk",
+      "owner": "runs"
+    },
+    "lionagi._runs.records": {
+      "layer": "sdk",
+      "owner": "runs"
+    },
+    "lionagi._runs.repository": {
+      "layer": "sdk",
+      "owner": "runs"
     },
     "lionagi._settings": {
       "layer": "sdk",
@@ -386,6 +414,10 @@
       "owner": "operations"
     },
     "lionagi.operations._observe": {
+      "layer": "sdk",
+      "owner": "operations"
+    },
+    "lionagi.operations._overlap": {
       "layer": "sdk",
       "owner": "operations"
     },

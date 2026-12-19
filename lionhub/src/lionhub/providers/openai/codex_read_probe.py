@@ -25,8 +25,6 @@ Run ``python -m lionhub.providers.openai.codex_read_probe``.
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
 import shlex
 import shutil
@@ -39,6 +37,8 @@ from pathlib import Path
 from typing import Any
 
 from lionagi._errors import ConfigurationError
+from lionhub.providers._probe_record import _prepare_record, _record_dir, _replace_record
+from lionhub.providers._probe_run import _basic_args, _in_root
 from lionhub.providers.openai import codex_sandbox_probe as sandbox_probe
 from lionhub.providers.openai._codex_permissions import (
     _record_stem,
@@ -96,9 +96,7 @@ _PYTHON_CODE = "print('python=ok')"
 
 def read_record_dir() -> Path:
     """Where read records live: ``LIONAGI_HOME/codex-read-probes``."""
-    from lionagi._paths import checked_lionagi_home
-
-    return checked_lionagi_home("the codex read probe records") / "codex-read-probes"
+    return _record_dir("codex", "read")
 
 
 def read_record_path(resolved: str, version: str, sha256: str) -> Path:
@@ -290,11 +288,7 @@ def probe(
         / "state"
         / "codex-read-probe"
     )
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
-    try:
-        return _probe(binary, runner, root)
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    return _in_root(parent, lambda root: _probe(binary, runner, root))
 
 
 def write_record(
@@ -305,43 +299,28 @@ def write_record(
 ) -> Path:
     """Write the read record for ``binary``, replacing any earlier one; ``read_roots`` and
     ``table`` are what the arms ran under."""
-    resolved = os.path.realpath(binary)
-    version = codex_binary_version(binary)
-    if version is None:
-        raise RuntimeError(f"the version of {binary!r} cannot be read")
-    sha256 = binary_sha256(resolved)
-    if sha256 is None:
-        raise RuntimeError(f"the bytes of {binary!r} cannot be read")
-    path = read_record_path(resolved, version, sha256)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "format": _RECORD_FORMAT,
-        "binary": resolved,
-        "version": version,
-        "sha256": sha256,
-        "read_roots": list(read_roots),
-        "table": dict(table),
-        "probed_at": datetime.now(UTC).isoformat(),
-        "arms": {name: dict(arm) for name, arm in arms.items()},
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path, record = _prepare_record(
+        binary, codex_binary_version, binary_sha256, read_record_path, _RECORD_FORMAT
+    )
+    record.update(
+        read_roots=list(read_roots),
+        table=dict(table),
+        probed_at=datetime.now(UTC).isoformat(),
+        arms={name: dict(arm) for name, arm in arms.items()},
+    )
+    _replace_record(path, record)
     return path
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Probe the codex binary on PATH and write its read record; 0 only when every arm passed."""
-    parser = argparse.ArgumentParser(prog="python -m lionhub.providers.openai.codex_read_probe")
-    parser.add_argument("--binary", help="codex binary to probe (default: codex on PATH)")
-    parser.add_argument(
-        "--scratch",
-        help=(
-            "directory to make the probe's working directory in (default: "
-            "<lionagi home>/state/codex-read-probe); never inside /tmp or $TMPDIR"
-        ),
+    args = _basic_args(
+        argv,
+        "openai.codex_read_probe",
+        "codex",
+        "directory to make the probe's working directory in (default: "
+        "<lionagi home>/state/codex-read-probe); never inside /tmp or $TMPDIR",
     )
-    args = parser.parse_args(argv)
     binary = args.binary or shutil.which("codex")
     if not binary:
         print("codex is not on PATH", file=sys.stderr)

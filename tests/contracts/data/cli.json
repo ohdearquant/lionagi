@@ -419,7 +419,7 @@
             "nargs": null,
             "default": null,
             "choices": null,
-            "help": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium)."
+            "help": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High|XHigh (not every model has XHigh)."
           },
           {
             "option_strings": [
@@ -496,7 +496,7 @@
             "nargs": 0,
             "default": false,
             "choices": null,
-            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it."
+            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it."
           },
           {
             "option_strings": [
@@ -897,7 +897,7 @@
             "nargs": null,
             "default": null,
             "choices": null,
-            "help": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium)."
+            "help": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High|XHigh (not every model has XHigh)."
           },
           {
             "option_strings": [
@@ -974,7 +974,7 @@
             "nargs": 0,
             "default": false,
             "choices": null,
-            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it."
+            "help": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it."
           },
           {
             "option_strings": [
@@ -986,6 +986,17 @@
             "default": null,
             "choices": null,
             "help": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there."
+          },
+          {
+            "option_strings": [
+              "--deadline-grace"
+            ],
+            "dest": "deadline_grace",
+            "required": false,
+            "nargs": null,
+            "default": null,
+            "choices": null,
+            "help": "With --timeout, wait this many extra seconds for active work. Zero cuts off at the deadline."
           }
         ],
         "subparsers": {}
@@ -1470,7 +1481,7 @@
           "nargs": null,
           "default": null,
           "choices": null,
-          "help": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High (Gemini 3.1 Pro has no Medium)."
+          "help": "Override effort (overrides spec suffix). claude: low|medium|high|xhigh|max. codex: none|minimal|low|medium|high|xhigh|max|ultra (max/ultra clamp per model support). gemini-code/gemini-cli: folded into --model as Low|Medium|High|XHigh (not every model has XHigh)."
         },
         {
           "option_strings": [
@@ -2517,7 +2528,29 @@
         "list": {
           "prog": "li schedule list",
           "actions": [
-            "@fixture/help-option"
+            "@fixture/help-option",
+            {
+              "option_strings": [
+                "--limit"
+              ],
+              "dest": "limit",
+              "required": false,
+              "nargs": null,
+              "default": 100,
+              "choices": null,
+              "help": "Maximum schedules to return, 1-200 (default 100)."
+            },
+            {
+              "option_strings": [
+                "--offset"
+              ],
+              "dest": "offset",
+              "required": false,
+              "nargs": null,
+              "default": 0,
+              "choices": null,
+              "help": "Number of matching schedules to skip (default 0)."
+            }
           ],
           "subparsers": {}
         },

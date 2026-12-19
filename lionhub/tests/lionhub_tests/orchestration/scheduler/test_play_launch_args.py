@@ -18,17 +18,18 @@ from ..schedule._test_support_play_launch_args import _play_schedule
 
 class TestBuildArgvPlay:
     def test_bare_play(self):
-        argv, tmp = build_argv(_play_schedule(), {}, executable_prefix=["li"])
-        assert argv == ["li", "play", "audit"]
+        # Even an empty map tells the child this launch requires strict binding.
+        argv, tmp = build_argv(_play_schedule(action_prompt=None), {}, executable_prefix=["li"])
+        assert argv == ["li", "play", "audit", "--playbook.args={}"]
         assert tmp is None
 
     def test_prompt_becomes_positional(self):
         argv, _ = build_argv(
             _play_schedule(action_prompt="review the parser"), {}, executable_prefix=["li"]
         )
-        assert argv == ["li", "play", "audit", "review the parser"]
+        assert argv == ["li", "play", "audit", "--playbook.args={}", "review the parser"]
 
-    def test_args_become_schema_flags_before_prompt(self):
+    def test_typed_arguments_precede_the_prompt(self):
         argv, _ = build_argv(
             _play_schedule(
                 action_prompt="target text",
@@ -37,29 +38,29 @@ class TestBuildArgvPlay:
             {},
             executable_prefix=["li"],
         )
-        assert argv[:3] == ["li", "play", "audit"]
-        assert argv[-1] == "target text"
-        middle = argv[3:-1]
-        assert ["--mode", "deep"] == middle[middle.index("--mode") : middle.index("--mode") + 2]
-        # Underscores in arg names map to dashes, matching the play CLI's own
-        # schema-derived flags.
-        assert ["--max-workers", "4"] == (
-            middle[middle.index("--max-workers") : middle.index("--max-workers") + 2]
-        )
+        assert argv == [
+            "li",
+            "play",
+            "audit",
+            '--playbook.args={"mode":"deep","max_workers":4}',
+            "target text",
+        ]
 
-    def test_bool_arg_is_bare_flag_when_true_absent_when_false(self):
+    def test_both_boolean_values_reach_the_child(self):
         argv_true, _ = build_argv(
             _play_schedule(action_playbook_args={"strict": True}),
             {},
             executable_prefix=["li"],
         )
-        assert argv_true == ["li", "play", "audit", "--strict"]
+        # A missing flag used to let a true default win over an explicit false.
+        # The helper also supplies a real empty prompt, which occupies its own slot.
+        assert argv_true == ["li", "play", "audit", '--playbook.args={"strict":true}', ""]
         argv_false, _ = build_argv(
             _play_schedule(action_playbook_args={"strict": False}),
             {},
             executable_prefix=["li"],
         )
-        assert argv_false == ["li", "play", "audit"]
+        assert argv_false == ["li", "play", "audit", '--playbook.args={"strict":false}', ""]
 
     def test_leading_dash_prompt_rejected(self):
         with pytest.raises(ValueError, match="must not start with '-'"):
@@ -89,15 +90,17 @@ class TestBuildArgvPlay:
 
     def test_extra_args_after_a_playbook_or_a_playbook_word_still_launch(self):
         argv, _ = build_argv(
-            _play_schedule(action_extra_args=["list"]), {}, executable_prefix=["li"]
+            _play_schedule(action_prompt=None, action_extra_args=["list"]),
+            {},
+            executable_prefix=["li"],
         )
-        assert argv == ["li", "play", "audit", "list"]
+        assert argv == ["li", "play", "audit", "--playbook.args={}", "list"]
         argv, _ = build_argv(
             _play_schedule(action_playbook=None, action_extra_args=["triage", "status"]),
             {},
             executable_prefix=["li"],
         )
-        assert argv == ["li", "play", "triage", "status"]
+        assert argv == ["li", "play", "triage", "--playbook.args={}", "status"]
 
     def test_the_refused_names_are_the_subcommands_li_play_reads(self):
         import ast
@@ -170,7 +173,7 @@ class TestBuildArgvPlay:
             {},
             executable_prefix=["li"],
         )
-        assert argv == ["li", "play", "audit", "--depth", "2"]
+        assert argv == ["li", "play", "audit", '--playbook.args={"depth":2}', ""]
 
     @pytest.mark.parametrize("bad_args", [[], "", 0, False])
     def test_empty_values_of_the_wrong_shape_are_refused_too(self, bad_args):
@@ -200,7 +203,7 @@ class TestBuildArgvPlay:
             {},
             executable_prefix=["li"],
         )
-        assert argv == ["li", "play", "audit", "--depth", "2"]
+        assert argv == ["li", "play", "audit", '--playbook.args={"depth":2}', ""]
 
     def test_args_of_the_wrong_shape_are_refused_rather_than_dropped(self):
         """A stored args value that is not an object is refused at launch; it is
@@ -224,4 +227,4 @@ class TestBuildArgvPlay:
             {},
             executable_prefix=["li"],
         )
-        assert argv == ["li", "play", "audit"]
+        assert argv == ["li", "play", "audit", "--playbook.args={}", ""]

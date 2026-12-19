@@ -508,7 +508,10 @@ async def test_concurrent_turn_reports_are_task_scoped_and_prompts_are_isolated(
 
     first_task = asyncio.create_task(communicate_and_read_report("first"))
     await first_invoke_started.wait()
-    second_result, second_report = await communicate_and_read_report("second")
+    # The second turn overlaps the first on one Branch, which 1.x allows with a
+    # FutureWarning: 2.0.0 runs chats on one Branch one at a time.
+    with pytest.warns(FutureWarning, match="A chat started on a Branch"):
+        second_result, second_report = await communicate_and_read_report("second")
     release_first_invoke.set()
     first_result, first_report = await first_task
 

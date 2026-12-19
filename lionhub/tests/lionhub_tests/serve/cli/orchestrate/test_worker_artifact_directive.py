@@ -871,16 +871,14 @@ async def _spawned_branch_kwargs(
     )
     if servers is not None:
         env.mcp_servers = servers
-    dag_state = SimpleNamespace(
+    dag_state = flow_mod._DagState(
         reactive=True,
         spawn_roles=None,
-        node_ids={},
+        node_ids=[],
         known_nodes=set(),
         deps_by_node={},
-        worker_models={},
+        worker_models=[],
         role_base={} if role_branch is None else {assignee: role_branch},
-        role_artifact_defaults={},
-        op_segments=[],
         max_spawn=5,
     )
     plan = SimpleNamespace(

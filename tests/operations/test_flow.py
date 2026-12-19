@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import warnings
 from unittest.mock import AsyncMock
 
 import pytest
 
+from lionagi.operations._overlap import _OVERLAP_WARNING
 from lionagi.operations.flow import flow
 from lionagi.operations.node import Operation
 from lionagi.protocols.graph.edge import Edge, EdgeCondition
@@ -501,16 +503,20 @@ async def test_flow_max_concurrent_limit():
     branch.chat_model.invoke = tracking_invoke
 
     # Execute with max_concurrent=3
-    await flow(
-        session,
-        graph,
-        parallel=True,
-        max_concurrent=3,
-        verbose=False,
-    )
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        await flow(
+            session,
+            graph,
+            parallel=True,
+            max_concurrent=3,
+            verbose=False,
+        )
 
     # Verify concurrent limit was respected
     assert max_concurrent_seen <= 3
+    # The operations the flow runs at once on its Branch are part of the flow: no overlap.
+    assert [w for w in record if str(w.message) == _OVERLAP_WARNING] == []
 
 
 def test_cleanup_flow_results_filters_results_and_completed_operations():

@@ -190,9 +190,12 @@ def render_action_prompt(schedule: dict, trigger_context: dict) -> str | None:
     "no prompt" with "empty rendered prompt".
     """
     kind = schedule.get("action_kind")
-    prompt = schedule.get("action_prompt") or ""
-    if not prompt or not _sends_prompt(schedule, _ALIAS_ACTION_KINDS.get(kind, kind)):
+    kind = _ALIAS_ACTION_KINDS.get(kind, kind)
+    prompt = schedule.get("action_prompt")
+    if not _sends_prompt(schedule, kind):
         return None
+    if not prompt:
+        return "" if kind == "play" and prompt == "" else None
     rendered = _render_template(prompt, trigger_context)
     _validate_prompt(rendered)
     return rendered
@@ -285,27 +288,12 @@ def build_argv(
     """
     kind = validate_launch_fields(schedule)
     model = schedule.get("action_model") or ""
-    prompt = schedule.get("action_prompt") or ""
     agent = schedule.get("action_agent")
     playbook = schedule.get("action_playbook")
     project = schedule.get("action_project")
     extra = schedule.get("action_extra_args") or []
-    play_args: dict = {}
-    if kind == "play":
-        stored_args = _playbook_args(schedule)
-        play_args = stored_args if isinstance(stored_args, dict) else {}
-
-    # A kind that does not send its prompt neither renders nor checks it: a command launch sends
-    # its arguments only, whatever its stored prompt would render to.
-    if not _sends_prompt(schedule, kind):
-        prompt = ""
-    # Render template variables from trigger context FIRST, then validate the
-    # rendered prompt so that template-injected values (e.g. '{{payload}}' →
-    # '--') are caught before argv construction.
-    if prompt:
-        prompt = _render_template(prompt, trigger_context)
-    if prompt:
-        _validate_prompt(prompt)
+    rendered_prompt = render_action_prompt(schedule, trigger_context)
+    prompt = rendered_prompt or ""
     if kind == "play" and prompt.startswith("-"):
         # Checked AFTER template rendering: `li play` has no '--' separator,
         # so a leading-dash positional re-parses as a flag, and a template
@@ -341,25 +329,23 @@ def build_argv(
         argv += ["o", "fanout", *flags, "--", model, prompt]
 
     elif kind == "play":
-        # `li play NAME [--args...] [prompt]` — the playbook name is a
-        # validated identifier; typed playbook args (validated above) become
-        # the play CLI's own schema-derived flags; the prompt positional
-        # interpolates into the template's {input}. Bool args are store_true
-        # flags: present when truthy, absent otherwise.
-        argv += ["play"]
-        if playbook:
-            argv.append(playbook)
-            for key, value in play_args.items():
-                flag = "--" + key.replace("_", "-")
-                if isinstance(value, bool):
-                    if value:
-                        argv.append(flag)
-                else:
-                    argv += [flag, str(value)]
-            if prompt:
-                argv.append(prompt)
+        from lionhub.orchestration.flow.spec import forward_playbook_args
+
+        argv.append("play")
+        # A legacy launch can put the name first in the extra positionals.
+        # In either form, keep the name first so the CLI resolves its schema.
+        if playbook or (isinstance(extra, list) and extra):
+            if not playbook:
+                playbook, extra = str(extra[0]), extra[1:]
+            values = _playbook_args(schedule)
+            assert isinstance(values, dict)  # checked by validate_launch_fields
+            argv.extend((playbook, forward_playbook_args(values)))
+            if rendered_prompt is not None:
+                argv.append(rendered_prompt)
 
     elif kind == "flow_yaml":
+        from lionhub.orchestration.flow.spec import forward_playbook_args
+
         # validate_launch_fields refused extra args, which would soak into flow's optional slots.
         # Caller deletes tmp_path after the subprocess exits.
         yaml_text = schedule.get("action_flow_yaml") or ""
@@ -387,7 +373,7 @@ def build_argv(
         flags = ["-f", tmp_path]
         if project:
             flags += ["--project", project]
-        argv += ["o", "flow", *flags, "--"]
+        argv += ["o", "flow", *flags, forward_playbook_args({}), "--"]
 
     elif kind == "engine":
         # argv shape: uv run li engine run [named flags] -- <engine_kind> <spec>

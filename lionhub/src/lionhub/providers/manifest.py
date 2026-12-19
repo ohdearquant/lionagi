@@ -71,7 +71,7 @@ _OLLAMA = (
         distribution="ollama",
         import_roots=("ollama",),
         version_constraint=">=0.6.1",
-        install_hint="pip install lionagi[ollama]",
+        install_hint='pip install "lionagi[ollama]"',
     ),
 )
 _AG2 = (
@@ -79,7 +79,7 @@ _AG2 = (
         distribution="ag2",
         import_roots=("autogen",),
         version_constraint=">=0.13.0",
-        install_hint="pip install lionagi[ag2]",
+        install_hint='pip install "lionagi[ag2]"',
     ),
 )
 

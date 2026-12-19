@@ -102,7 +102,38 @@ def load_legacy_checkpoint_json(text: str) -> Any:
             if type(version) is not int or version not in _SUPPORTED_CHECKPOINT_VERSIONS:
                 raise UnsupportedCheckpointVersionError("Checkpoint version is not supported.")
         _refuse_graph_version_mismatch(checkpoint)
+        _check_recovery_fields(checkpoint)
     return checkpoint
+
+
+def _check_recovery_fields(checkpoint: dict[str, Any]) -> None:
+    """Enforce the v2 replay guard and v4 exclusions (ADR-0069 A3 items 5 and 9)."""
+    version = checkpoint.get("version")
+    plan = checkpoint.get("plan") or []
+    spawned = checkpoint.get("spawned") or []
+    if (
+        version == CHECKPOINT_VERSION
+        and isinstance(spawned, list)
+        and any(isinstance(row, dict) and "escalated_from" in row for row in spawned)
+    ):
+        if not (
+            (
+                isinstance(plan, list)
+                and plan
+                and all(isinstance(row, dict) and "node_id" in row for row in plan)
+            )
+            or any(isinstance(row, dict) and row.get("status") == "pending" for row in spawned)
+        ):
+            raise UnsupportedCheckpointVersionError("Checkpoint has an unguarded escalation retry.")
+    if version != GRAPH_CHECKPOINT_VERSION:
+        return
+    if any(isinstance(row, dict) and "node_id" in row for row in plan) or any(
+        isinstance(row, dict) and (row.get("status") == "pending" or "escalated_from" in row)
+        for row in spawned
+    ):
+        raise UnsupportedCheckpointVersionError(
+            "Checkpoint version 4 cannot carry planned node IDs, pending spawns or retries."
+        )
 
 
 def _refuse_graph_version_mismatch(checkpoint: dict[str, Any]) -> None:

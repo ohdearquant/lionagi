@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -229,3 +229,73 @@ async def test_postgresql_prune_binds_debt_and_ack_statements(monkeypatch):
     assert "tc.retired_at IS NULL" in sql[debt]
     assert "$1" in sql[debt] and executed[debt][1] == ("session-1",)
     assert executed[child_delete][1] == ("session-1", *db_maintenance._TERMINAL_SESSION_STATUSES)
+
+
+@pytest.mark.asyncio
+async def test_sqlite_run_prune_omits_postgresql_lock_timings(store, caplog):
+    async with state_db.StateDB(store) as db:
+        await db.execute(
+            "INSERT INTO schedule_runs (id, trigger_context, action_kind, action_args,"
+            " status, fired_at, created_at) VALUES ('old', '{}', 'test', '{}', 'failed', 1, 1)"
+        )
+    with caplog.at_level(logging.INFO, logger=db_maintenance._log.name):
+        result = await db_maintenance.prune_old_data(keep_days=30)
+    assert result["runs_pruned"] == 1
+    assert "PostgreSQL run prune lock:" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["commit", "rollback", "first", "second"])
+async def test_run_prune_logs_each_grant_through_transaction_exit(outcome, monkeypatch, caplog):
+    now = 10
+    monkeypatch.setattr(db_maintenance, "time", SimpleNamespace(monotonic=lambda: now))
+    caplog.set_level(logging.INFO, logger=db_maintenance._log.name)
+
+    async def execute(statement):
+        nonlocal now
+        if str(statement) == "LOCK TABLE terminal_consumers IN SHARE MODE":
+            now += 2
+            if outcome == "first":
+                raise TimeoutError("first")
+        else:
+            assert str(statement) == "LOCK TABLE terminal_deliveries IN SHARE ROW EXCLUSIVE MODE"
+            now += 3
+            if outcome == "second":
+                raise TimeoutError("second")
+
+    def timings():
+        return [
+            rec.args for rec in caplog.records if rec.msg.startswith("PostgreSQL run prune lock:")
+        ]
+
+    @asynccontextmanager
+    async def transaction():
+        nonlocal now
+        try:
+            yield SimpleNamespace(dialect=PGDialect_asyncpg(), execute=execute)
+        finally:
+            assert not timings()
+            now += 7  # Commit or rollback.
+
+    async def prune():
+        nonlocal now
+        async with AsyncExitStack() as after, transaction() as conn:
+            await db_maintenance._lock_delivery_tables(conn, 3, after, runs=True)
+            now += 5  # Work inside both locks.
+            if outcome == "rollback":
+                raise TimeoutError("rollback")
+
+    if outcome == "commit":
+        await prune()
+    else:
+        with pytest.raises(TimeoutError, match=outcome):
+            await prune()
+    if outcome == "first":
+        assert timings() == []
+    elif outcome == "second":
+        assert timings() == [("terminal_consumers", 3, 2000, 10000)]
+    else:
+        assert timings() == [
+            ("terminal_consumers", 3, 2000, 15000),
+            ("terminal_deliveries", 3, 3000, 12000),
+        ]

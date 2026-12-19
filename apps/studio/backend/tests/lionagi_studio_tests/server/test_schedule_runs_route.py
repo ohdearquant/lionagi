@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -610,6 +612,81 @@ def _seed_capped_schedule_with_run(monkeypatch, db_path: Path) -> str:
         return created["id"]
 
     return asyncio.run(seed())
+
+
+def test_schedule_list_route_uses_the_cli_page_size_bounds():
+    from lionhub.orchestration.schedule import parsing
+    from lionhub.serve.daemon.services.schedules import list_schedules_route
+
+    app = fastapi.FastAPI()
+    app.get("/schedules/")(list_schedules_route)
+    params = app.openapi()["paths"]["/schedules/"]["get"]["parameters"]
+    limit = next(p["schema"] for p in params if p["name"] == "limit")
+    assert limit["minimum"] == parsing._LIST_LIMIT_MIN
+    assert limit["maximum"] == parsing._LIST_LIMIT_MAX
+    assert limit["default"] == parsing._LIST_LIMIT_DEFAULT
+
+
+def test_schedule_pages_count_the_filtered_rows_and_break_update_ties(tmp_path, monkeypatch):
+    path = tmp_path / "state.db"
+    monkeypatch.setattr(state_db_mod, "settings", SimpleNamespace(LIONAGI_STATE_DB_URL=None))
+    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", path)
+    client = _make_client()
+
+    def page(**params):
+        response = client.get("/api/schedules/", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert page() == {"schedules": [], "total": 0, "truncated": False, "limit": 100, "offset": 0}
+    assert not path.exists()
+
+    async def initialize():
+        async with StateDB(path):
+            pass
+
+    asyncio.run(initialize())
+    with sqlite3.connect(path) as conn:
+        conn.executemany(
+            "INSERT INTO schedules (id, name, enabled, trigger_type, project, declared_project, "
+            "action_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'agent', 0, ?)",
+            [
+                (
+                    f"s{i:03}",
+                    f"task-{i}",
+                    int(i >= 101),
+                    "cron" if i < 100 else "interval",
+                    "work" if i < 70 else None,
+                    "work" if 50 <= i <= 100 else None,
+                    i % 3,
+                )
+                for i in reversed(range(201))
+            ],
+        )
+    first = page()
+    assert len(first["schedules"]) == first["limit"] == 100
+    assert first["total"] == 201 and first["truncated"] and first["offset"] == 0
+    ids = []
+    for offset in range(0, 201, 100):
+        batch = page(limit=100, offset=offset)
+        assert batch["offset"] == offset and batch["total"] == 201 and batch["truncated"]
+        ids.extend(row["id"] for row in batch["schedules"])
+    assert ids == [f"s{i:03}" for i in sorted(range(201), key=lambda i: (-(i % 3), i))]
+    disabled = page(enabled="false", project="work")
+    assert len(disabled["schedules"]) == 100 and disabled["total"] == 101 and disabled["truncated"]
+    assert all(not row["enabled"] for row in disabled["schedules"])
+    exactly = page(enabled="false", trigger_type="cron", project="work")
+    assert len(exactly["schedules"]) == exactly["total"] == 100 and not exactly["truncated"]
+    assert page(project="missing")["total"] == 0
+    end = page(limit=200, offset=201)
+    assert not end["schedules"] and end["total"] == 201 and end["truncated"]
+
+
+@pytest.mark.parametrize(
+    "query", ["limit=0", "limit=201", "offset=-1", "offset=9223372036854775808"]
+)
+def test_schedule_list_refuses_invalid_pages(query):
+    assert _make_client().get(f"/api/schedules/?{query}").status_code == 422
 
 
 def test_the_schedule_list_still_serves_what_the_cli_renders(tmp_path, monkeypatch):

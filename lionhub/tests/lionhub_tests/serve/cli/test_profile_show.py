@@ -31,7 +31,7 @@ def test_show_cli_and_machine_report_missing_program_as_unknown(profile, monkeyp
     assert main(["profile", "show", "reviewer", "--check-availability", "--machine"]) == 0
     result = json.loads(capfd.readouterr().out)
     assert result["ok"], result
-    assert result["data"]["cli_model"]["name"] == "Gemini 4 Hydrogen (High)"
+    assert result["data"]["cli_model"]["name"] == "Gemini Hydrogen (High)"
     assert result["data"]["cli_model"]["availability"] == "unknown"
     assert result["data"]["cli_model"]["reason"] == "the Antigravity CLI 'agy' was not found"
 
@@ -63,9 +63,11 @@ def agy(profile, monkeypatch):
         '  fail-noisy) echo "signed in as account-marker-7f3a" >&2; cat "$HOME/list"; exit 2 ;;\n'
         '  warning) echo "synthetic diagnostic" >&2 ;;\n'
         # A process of the CLI's group that outlives it and holds none of its pipes.
-        "  helper) sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper ;;\n"
-        "  helper-warning) sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper;"
-        ' echo "synthetic diagnostic" >&2 ;;\n'
+        "  helper|helper-warning)\n"
+        "    sleep 30 </dev/null >/dev/null 2>&1 & echo $! > helper\n"
+        "    n=0\n"
+        '    while test ! -f observed && test "$n" -lt 500; do n=$((n+1)); sleep 0.01; done\n'
+        '    if test "$(cat mode)" = helper-warning; then echo "synthetic diagnostic" >&2; fi ;;\n'
         "esac\n"
         'cat "$HOME/list"\n'
     )
@@ -89,8 +91,8 @@ def listing(*rows, name="models", status="SUCCESS", **extra):
     )
 
 
-_MATCH = {"id": "hydrogen-high", "label": "Gemini 4 Hydrogen (High)"}
-_OTHER = {"id": "hydrogen-low", "label": "Gemini 4 Hydrogen (Low)"}
+_MATCH = {"id": "hydrogen-high", "label": "Gemini Hydrogen (High)"}
+_OTHER = {"id": "hydrogen-low", "label": "Gemini Hydrogen (Low)"}
 
 
 _UNREAD = "what the CLI printed is not a complete, recognized model list"
@@ -101,7 +103,7 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
     [
         ("normal", listing(_MATCH), "available", "the account's model list names it"),
         ("normal", listing(_OTHER), "unavailable", "read now, does not name it"),
-        ("normal", listing({"id": "Gemini 4 Hydrogen (High)"}), "available", "names it"),
+        ("normal", listing({"id": "Gemini Hydrogen (High)"}), "available", "names it"),
         ("normal", listing(), "unknown", _UNREAD),
         ("normal", listing(_MATCH, {}), "unknown", _UNREAD),
         ("normal", listing(_OTHER, next_page_token="more"), "unknown", _UNREAD),
@@ -117,7 +119,10 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
             "unknown",
             "the model listing failed (the CLI exited with status 1)",
         ),
-        ("warning", listing(_OTHER), "unknown", "wrote to its standard error"),
+        # agy reports progress on its standard error: a complete listing is read anyway.
+        ("warning", listing(_OTHER), "unavailable", "read now, does not name it"),
+        ("warning", listing(_MATCH), "available", "the account's model list names it"),
+        ("warning", listing(_MATCH, status="ERROR"), "unknown", "wrote to its standard error"),
         ("normal", listing(_MATCH, {"id": "x" * 65537}), "unknown", "more than 64 KiB"),
     ],
     ids=(
@@ -135,6 +140,8 @@ _UNREAD = "what the CLI printed is not a complete, recognized model list"
         "unsupported",
         "failure",
         "diagnostic",
+        "diagnostic-names-it",
+        "diagnostic-unread",
         "oversize",
     ),
 )
@@ -162,41 +169,74 @@ def test_a_failed_listing_reports_its_status_and_none_of_what_the_cli_wrote(prof
     ("mode", "rows", "reason"),
     [
         ("helper", [_MATCH, {"id": "x" * 65537}], "more than 64 KiB"),
-        ("helper-warning", [_MATCH], "wrote to its standard error"),
+        ("helper-warning", [], "wrote to its standard error"),
     ],
     ids=["oversize", "diagnostic"],
 )
 def test_a_listing_refused_unread_leaves_no_process_of_its_group(
-    profile, agy, capfd, mode, rows, reason
+    profile, agy, capfd, mode, rows, reason, monkeypatch
 ):
+    import asyncio
     import time
 
     import psutil
 
-    (profile / "list").write_text(listing(*rows))
-    (agy / "mode").write_text(mode)
-    checked = checked_profile(capfd)
-    assert (checked["availability"], reason in checked["reason"]) == ("unknown", True)
-    helper = int((agy / "helper").read_text())
+    from lionagi.ln._proc import GroupLaunch
+
+    helper = None
+    exec_error = GroupLaunch.exec_error
+
+    async def report_after_reap(launch):
+        # Hold the exec report until the CLI is gone. Its real helper remains
+        # in the group, but a first observation at that point is too late.
+        nonlocal helper
+        error = await exec_error(launch)
+        if error is not None:
+            return error
+        async with asyncio.timeout(5):
+            path = agy / "helper"
+            while not path.exists() or not (pid := path.read_text().strip()):
+                await asyncio.sleep(0.01)
+            leader = psutil.Process(int((agy / "launched").read_text()))
+            child = psutil.Process(int(pid))
+            assert child.ppid() == leader.pid
+            helper = child
+            (agy / "observed").touch()
+            while leader.is_running():
+                await asyncio.sleep(0.01)
+        return None
 
     def ended() -> bool:
-        # The helper is no child of this process: once stopped it stays a zombie until its
-        # new parent reaps it, which a loaded machine can delay, so a zombie counts as ended.
+        # Track the process observed before the CLI exited, even if its pid
+        # has since been reused. A dead helper can remain an unreaped zombie.
         try:
-            return psutil.Process(helper).status() == psutil.STATUS_ZOMBIE
+            return not helper.is_running() or helper.status() == psutil.STATUS_ZOMBIE
         except psutil.NoSuchProcess:
             return True
 
-    deadline = time.monotonic() + 5
-    while not ended() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert ended()
+    monkeypatch.setattr(GroupLaunch, "exec_error", report_after_reap)
+    (profile / "list").write_text(listing(*rows))
+    (agy / "mode").write_text(mode)
+    try:
+        checked = checked_profile(capfd)
+        assert (checked["availability"], reason in checked["reason"]) == ("unknown", True)
+        assert helper is not None
+        deadline = time.monotonic() + 5
+        while not ended() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ended()
+    finally:
+        if helper is not None and not ended():
+            try:
+                helper.kill()
+            except psutil.NoSuchProcess:
+                pass
 
 
 def test_plain_profile_does_not_start_cli(profile, agy, capfd):
     assert main(["profile", "show", "reviewer"]) == 0
     shown = capfd.readouterr().out
-    assert "Gemini 4 Hydrogen (High)" in shown
+    assert "Gemini Hydrogen (High)" in shown
     assert "not_checked" in shown
     assert not (agy / "launched").exists()
 
@@ -277,7 +317,7 @@ async def test_cancelling_the_listing_reaps_the_child(profile, agy):
     from lionhub.providers.google.gemini_code import _probe_agy_model
 
     (agy / "mode").write_text("wait")
-    task = asyncio.create_task(_probe_agy_model("Gemini 4 Hydrogen (High)", {}))
+    task = asyncio.create_task(_probe_agy_model("Gemini Hydrogen (High)", {}))
     try:
         async with asyncio.timeout(5):
             while not (agy / "launched").exists():

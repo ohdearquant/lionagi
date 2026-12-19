@@ -1619,7 +1619,7 @@
           "project": "@fixture/run-project",
           "resume_on_timeout": {
             "type": "boolean",
-            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it.",
+            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it.",
             "default": false,
             "x-flag": "--resume-on-timeout"
           },
@@ -1864,7 +1864,7 @@
           "project": "@fixture/run-project",
           "resume_on_timeout": {
             "type": "boolean",
-            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed in a future release. Only `li agent` implements it.",
+            "description": "Deprecated and ignored on this command: it is accepted so existing invocations keep working, but nothing here reads it and it will be removed from this command in lionagi 2.0.0. `li agent` implements it and keeps it.",
             "default": false,
             "x-flag": "--resume-on-timeout"
           },
@@ -1872,6 +1872,11 @@
             "type": "string",
             "description": "Command run once this run reaches its terminal status, split into arguments with no shell. Overrides .lionagi/settings.yaml notify.on_terminal. The JSON payload arrives on stdin and in LIONAGI_NOTIFY_PAYLOAD. {status} is substituted into arguments; {payload} and {invocation_id} are refused there.",
             "x-flag": "--notify"
+          },
+          "deadline_grace": {
+            "type": "number",
+            "description": "With `timeout`, wait this many extra seconds for active work. Zero cuts off at the deadline.",
+            "x-flag": "--deadline-grace"
           }
         },
         "additionalProperties": false,
@@ -2364,7 +2369,20 @@
       "schema": {
         "type": "object",
         "title": "schedule list",
-        "properties": {},
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum schedules to return, 1-200 (default 100).",
+            "default": 100,
+            "x-flag": "--limit"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Number of matching schedules to skip (default 0).",
+            "default": 0,
+            "x-flag": "--offset"
+          }
+        },
         "additionalProperties": false
       }
     },

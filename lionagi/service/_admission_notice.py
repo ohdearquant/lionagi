@@ -17,6 +17,15 @@ from contextvars import ContextVar
 
 __all__ = ()
 
+# A flow can observe its own calls without installing a process-wide hook.
+# It owns the timer and the records. Core does not depend on the runner.
+_flow_observer: ContextVar = ContextVar("flow_wait_observer", default=None)
+
+
+def _flow_attempt(kind: str):
+    start = _flow_observer.get()
+    return start(kind) if start is not None else contextlib.nullcontext()
+
 
 # Told when an agent started in this context begins waiting for slots and when it is
 # admitted; see _on_subagent_admission.

@@ -415,6 +415,12 @@ def add_orchestrate_subparser(
     )
     _add_mcp_config_args(fl)
     add_common_cli_args(fl, resume_on_timeout_supported=False)
+    fl.add_argument(
+        "--deadline-grace",
+        type=float,
+        metavar="SECONDS",
+        help="With --timeout, wait this many extra seconds for active work. Zero cuts off at the deadline.",
+    )
 
     # `li o ctl status <id>` aliases the same status renderer as `li agent
     # status`; pause/resume/msg queue session_controls rows for the poller.

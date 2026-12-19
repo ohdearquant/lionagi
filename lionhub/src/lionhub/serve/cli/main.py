@@ -449,7 +449,11 @@ def _run(argv: list[str] | None = None) -> int:
     orch_parsers: dict[str, argparse.ArgumentParser] | None = None
     if selected is not None and selected.name == "orchestrate":
         orch_parsers = selected_parser
-        _load_orchestrate().inject_playbook_schema_into_parser(orch_parsers["flow"], _argv)
+        try:
+            _argv = _load_orchestrate()._prepare_playbook(orch_parsers["flow"], _argv)
+        except ValueError as exc:
+            log_error(str(exc))
+            return 1
 
     # `li agent` parses standalone so flags may appear anywhere relative to
     # [MODEL] PROMPT. parse_intermixed_args is unusable: it drops the `--`
@@ -471,7 +475,19 @@ def _run(argv: list[str] | None = None) -> int:
     ):
         sub_name = _argv[1]
         assert orch_parsers is not None
-        args = _parse_prompt_args(orch_parsers[sub_name], _argv[2:])
+        tail = _argv[2:]
+        forwarded = None
+        if sub_name == "flow":
+            from lionhub.orchestration.flow.spec import take_playbook_args
+
+            try:
+                forwarded = take_playbook_args(tail)
+            except ValueError as exc:
+                log_error(str(exc))
+                return 1
+        args = _parse_prompt_args(orch_parsers[sub_name], tail)
+        if forwarded is not None:
+            vars(args)["playbook.args"] = forwarded
         args.command = "orchestrate"
         args.orch_command = sub_name
         return build.registration.handler(args)

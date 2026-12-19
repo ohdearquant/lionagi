@@ -5713,7 +5713,7 @@ class StateDB:
             FROM sessions
             WHERE COALESCE(ended_at, started_at, created_at) >= :window_start
             GROUP BY {column}
-            ORDER BY reported_usd IS NULL, reported_usd DESC
+            ORDER BY reported_usd DESC NULLS LAST
             LIMIT :limit
         """  # noqa: S608
         async with self._read() as conn:
@@ -6206,6 +6206,29 @@ class StateDB:
             )
         return result.rowcount > 0
 
+    @staticmethod
+    async def _schedule_filter(
+        conn: AsyncConnection, enabled: bool | None, trigger_type: str | None, project: str | None
+    ) -> tuple[str, dict[str, Any]]:
+        conds: list[str] = []
+        params: dict[str, Any] = {}
+        if enabled is not None:
+            conds.append("enabled = :enabled")
+            params["enabled"] = 1 if enabled else 0
+        if trigger_type:
+            conds.append("trigger_type = :trigger_type")
+            params["trigger_type"] = trigger_type
+        if project:
+            # Read-only stores may predate declared_project.
+            columns = (await conn.execute(text("SELECT * FROM schedules LIMIT 0"))).keys()
+            conds.append(
+                "(project = :project OR declared_project = :project)"
+                if "declared_project" in columns
+                else "project = :project"
+            )
+            params["project"] = project
+        return (" WHERE " + " AND ".join(conds) if conds else ""), params
+
     async def list_schedules(
         self,
         *,
@@ -6215,35 +6238,48 @@ class StateDB:
         limit: int | None = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        query = "SELECT * FROM schedules"
-        conds: list[str] = []
-        params: dict[str, Any] = {}
-        if enabled is not None:
-            conds.append("enabled = :enabled")
-            params["enabled"] = 1 if enabled else 0
-        if trigger_type:
-            conds.append("trigger_type = :trigger_type")
-            params["trigger_type"] = trigger_type
         async with self._read() as conn:
-            if project:
-                # Only HTTP requests write project; a declared or quick-created row records
-                # its project in declared_project. A store opened read-only before any
-                # writable open of this release added that column matches on project alone.
-                columns = (await conn.execute(text("SELECT * FROM schedules LIMIT 0"))).keys()
-                if "declared_project" in columns:
-                    conds.append("(project = :project OR declared_project = :project)")
-                else:
-                    conds.append("project = :project")
-                params["project"] = project
-            if conds:
-                query += " WHERE " + " AND ".join(conds)
-            query += " ORDER BY updated_at DESC"
+            where, params = await self._schedule_filter(conn, enabled, trigger_type, project)
+            query = "SELECT * FROM schedules"
+            query += where
+            query += " ORDER BY updated_at DESC, id"
             if limit is not None:
                 query += " LIMIT :limit OFFSET :offset"
                 params["limit"] = limit
                 params["offset"] = offset
             rows = (await conn.execute(text(query), params)).mappings().all()
         return [self._row_to_dict(row) for row in rows]
+
+    async def list_schedule_page(
+        self,
+        *,
+        enabled: bool | None,
+        trigger_type: str | None,
+        project: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Read one ordered page and its filtered total in the same snapshot."""
+        async with self._read() as conn:
+            where, params = await self._schedule_filter(conn, enabled, trigger_type, project)
+            # Count narrow rows. Drive the join from the count so an offset
+            # past the end still yields a total, even on a changing store.
+            query = "WITH eligible AS (SELECT id, updated_at FROM schedules"
+            query += where
+            query += """),
+                page AS (SELECT id FROM eligible ORDER BY updated_at DESC, id
+                         LIMIT :limit OFFSET :offset)
+                SELECT totals.matched, s.* FROM (SELECT COUNT(*) AS matched FROM eligible) totals
+                LEFT JOIN page ON 1=1 LEFT JOIN schedules s ON s.id = page.id
+                ORDER BY s.updated_at DESC, s.id
+            """
+            params.update(limit=limit, offset=offset)
+            rows = (await conn.execute(text(query), params)).mappings().all()
+        total = rows[0]["matched"]
+        page = [self._row_to_dict(row) for row in rows if row["id"] is not None]
+        for row in page:
+            del row["matched"]
+        return page, total
 
     # Fields update_schedule(), and create_schedule_run_and_advance()'s folded-in schedule update,
     # may write. A single choke point so the two write paths cannot drift on what is allowed.
@@ -8843,6 +8879,7 @@ class StateDB:
             raise ValueError("workflow namespace is reserved")
         now = time.time()
         encoded = canonical_workflow_json(defn.get("spec_json"))
+        _check_workflow_spec_size(encoded)
         created_at = defn.get("created_at", now)
         revision = new_workflow_revision(
             defn["id"], 1, encoded, workflow_content_hash(encoded), created_at, defn
@@ -8988,6 +9025,7 @@ class StateDB:
                 encoded = canonical_workflow_json(fields["spec_json"])
                 digest = workflow_content_hash(encoded)
                 if digest != old_hash:
+                    _check_workflow_spec_size(encoded)
                     revision += 1
                     successor = new_workflow_revision(
                         def_id, revision, encoded, digest, now, fields
@@ -9790,6 +9828,16 @@ def _raise_refused_closes(refused: list[tuple[StateDB, Exception]]) -> None:
     raise RuntimeError(
         f"{len(refused)} shared StateDB handle(s) could not be closed: {named}"
     ) from (refused[0][1])
+
+
+_WORKFLOW_SPEC_MAX_BYTES = 1_048_576
+
+
+def _check_workflow_spec_size(encoded: str) -> None:
+    """Only new revisions have a size limit. Migration and replay preserve older specs."""
+    limit = _WORKFLOW_SPEC_MAX_BYTES
+    if len(encoded) > limit or (not encoded.isascii() and len(encoded.encode("utf-8")) > limit):
+        raise ValueError(f"Workflow spec exceeds {limit} UTF-8 bytes")
 
 
 _CATALOG_OPTIONS_MAX_BYTES = 65_536

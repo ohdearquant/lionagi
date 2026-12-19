@@ -10,6 +10,23 @@
   [ADR-0093](ADR-0093-external-memory-adapter-fidelity-contract.md) D5. Applies [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D7, [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) D1, D4, D5 and H3, [ADR-0138](ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md) F7,
   [ADR-0139](ADR-0139-cli-package-location-and-console-script-ownership.md) Amendment 7 and [ADR-0140](ADR-0140-provider-discovery-contract.md) D1, D2 and D7.
 
+## Amendment 1 (2026-12-17): hub spellings of `adapt_legacy_hook` and `log_tool_use`
+
+The D1 row for `adapt_legacy_hook` also covers `lionhub.agent.gate.adapt_legacy_hook`, which
+re-exports the same function; that spelling is removed with it in 2.0.0 and carries its own D3
+warning test. The D1 row for `log_tool_use` also covers `lionhub.agent.hooks.log_tool_use`, the
+hub's own deprecated function with the same replacement, `log_tool_call`; it is removed in 2.0.0
+and carries its own D3 warning test.
+
+## Amendment 2 (2026-12-17): two inert hub options leave in 2.0.0
+
+D1 gains two removals. `CodingToolkit(notify_threshold=..., notify_max_tokens=...)` is removed in
+2.0.0: both arguments are unread today and have no replacement on `CodingToolkit`.
+`--resume-on-timeout` is removed from `li orchestrate` in 2.0.0, which carries out the omission
+that [ADR-0062](ADR-0062-cli-command-surface-ownership.md) row 4 allows for flow and fanout: it has
+no replacement on that command, and `li agent` keeps it. Each removal carries its own D3 warning
+test.
+
 ## Context
 
 Source locations refer to [the examined tree](https://github.com/ohdearquant/lionagi/tree/a11bb2b264ec547d097e014cdd9271a74dcbbd5e).
@@ -180,13 +197,13 @@ each retention explicitly. A warning cannot on its own add an item to D1.
 
 ### D4. Chat admission, overlap and reader compatibility
 
-Amend ADR-0123 in four places for independently admitted chats. All other execution paths keep
-their existing contracts. Bind the repository below the public chat adapter and
-retain the repository and lifecycle boundaries in ADR-0123:417–432.
+Amend ADR-0123 in four places for independently admitted chats and a flow counted on its root
+Branch. All other execution paths keep their existing contracts. Bind the repository below the
+public chat adapter and retain the repository and lifecycle boundaries in ADR-0123:417–432.
 
 | Clause | Change for chat |
 |---|---|
-| Scope, ADR-0123:189–191 | Allow a Branch-scoped in-memory `RunRepository` for chat without a durability claim. An ordinary low-level turn does not itself start a Run. |
+| Scope, ADR-0123:189–191 | Allow a Branch-scoped in-memory `RunRepository` for chat without a durability claim. An ordinary low-level turn does not itself start a Run. A flow counted on its root Branch is one such Run, and the operations it dispatches there borrow it. |
 | D1, ADR-0123:223–234,250–253 | Create exactly one Run after invocation admission allows the request and before any compilation, provisioning or execution. Use the selected repository even for an ephemeral chat. |
 | D6, ADR-0123:514–540 | Nested model turns, parse repair, tools and delegated work within the admitted chat borrow its identity. Give each operation its own attempt identity. Only an independent admission starts another Run. Preserve the delegation edge for an independently governed child. |
 | D9, ADR-0123:596–617 | An explicit continuation of a named parent Run creates a new Run with an immutable `RunLineage(child_run_id, parent_run_id, "resume")` edge. Never reopen the terminal parent. Same-Session reuse cannot supply the child ID. |

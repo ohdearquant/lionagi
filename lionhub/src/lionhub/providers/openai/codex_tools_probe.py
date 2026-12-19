@@ -55,18 +55,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import shlex
 import shutil
 import sys
-import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lionhub.providers._probe_record import _prepare_record, _record_dir, _replace_record
+from lionhub.providers._probe_run import _in_root, _make_parent, _union
 from lionhub.providers._tools_probe_server import ANSWER, MCP_SERVER_SOURCE, TOOL, logged_methods
 from lionhub.providers.anthropic import claude_read_probe as read_probe
 from lionhub.providers.openai import codex_sandbox_probe as sandbox_probe
@@ -351,10 +351,6 @@ def _run(
     }
 
 
-def _union(run: Mapping[str, Any]) -> list[str]:
-    return sorted({label for labels in run["offered"] for label in labels})
-
-
 def _listed(labels: Sequence[str]) -> str:
     """Every label, whole: a list cut short hides the tool that fails the row."""
     return ", ".join(labels) or "nothing"
@@ -465,18 +461,7 @@ def _probe(
 def _scratch_parent(scratch: Path | str | None) -> Path:
     """The directory the probe makes its root in, created when absent: a caller-given path, else
     ``<lionagi home>/state/codex-tools-probe``."""
-    from lionagi import _paths
-
-    chosen = (
-        scratch
-        if scratch is not None
-        else _paths.checked_lionagi_home("the codex tools probe scratch directory")
-        / "state"
-        / "codex-tools-probe"
-    )
-    parent = Path(os.path.realpath(os.path.expanduser(chosen)))
-    parent.mkdir(parents=True, exist_ok=True)
-    return parent
+    return _make_parent(scratch, "codex tools", "codex-tools-probe")
 
 
 def probe(
@@ -498,18 +483,14 @@ def probe(
     for text in candidates:
         parse_candidate(text)
     parent = _scratch_parent(scratch)
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="p-", dir=parent)))
-    try:
-        return _probe(binary, candidates, runner or sandbox_probe.run_codex, root)
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    return _in_root(
+        parent, lambda root: _probe(binary, candidates, runner or sandbox_probe.run_codex, root)
+    )
 
 
 def tools_record_dir() -> Path:
     """Where codex tools records live: ``LIONAGI_HOME/codex-tools-probes``."""
-    from lionagi._paths import checked_lionagi_home
-
-    return checked_lionagi_home("the codex tools probe records") / "codex-tools-probes"
+    return _record_dir("codex", "tools")
 
 
 def tools_record_path(resolved: str, version: str, sha256: str) -> Path:
@@ -523,28 +504,16 @@ def write_record(binary: str, rows: Sequence[Mapping[str, Any]], runs: Mapping[s
     """Write the tools record for ``binary``, replacing any earlier one. ``mcp_flags`` holds the
     MCP flags measured, with ``{server}``, ``{command}`` and ``{args}`` where a launch puts its
     own."""
-    resolved = os.path.realpath(binary)
-    version = codex_binary_version(binary)
-    if version is None:
-        raise RuntimeError(f"the version of {binary!r} cannot be read")
-    sha256 = binary_sha256(resolved)
-    if sha256 is None:
-        raise RuntimeError(f"the bytes of {binary!r} cannot be read")
-    path = tools_record_path(resolved, version, sha256)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "format": _RECORD_FORMAT,
-        "binary": resolved,
-        "version": version,
-        "sha256": sha256,
-        "mcp_flags": mcp_flags("{server}", "{command}", ["{args}"]),
-        "rows": [dict(row) for row in rows],
-        "runs": {name: dict(run) for name, run in runs.items()},
-        "probed_at": datetime.now(UTC).isoformat(),
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path, record = _prepare_record(
+        binary, codex_binary_version, binary_sha256, tools_record_path, _RECORD_FORMAT
+    )
+    record.update(
+        mcp_flags=mcp_flags("{server}", "{command}", ["{args}"]),
+        rows=[dict(row) for row in rows],
+        runs={name: dict(run) for name, run in runs.items()},
+        probed_at=datetime.now(UTC).isoformat(),
+    )
+    _replace_record(path, record)
     return path
 
 

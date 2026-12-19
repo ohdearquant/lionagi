@@ -2950,18 +2950,58 @@ def _command_row(cwd: Path, **overrides) -> dict:
     return _legacy_adoption_row("nightly", cwd=cwd, **row)
 
 
+def test_play_prompt_keeps_the_old_target_and_digest_for_omission_and_null(agent_profile):
+    def resolve(extra):
+        text = _manifest_with_target(
+            "nightly", cwd=agent_profile, target=_PLAY_TARGET_BLOCK + extra
+        )
+        return resolve_schedule_set(parse_schedule_set(text), agent_profile)["nightly"]
+
+    omitted = resolve("")
+    old = {"kind": "playbook", "name": "health-audit", "args": {}}
+    assert omitted.resolved["target"] == omitted.authored["target"] == old
+    absent = resolve("      prompt: null\n")
+    assert absent.resolved == omitted.resolved
+    assert absent.digest == omitted.digest
+    assert absent.db_fields["action_prompt"] is None
+    empty = resolve('      prompt: ""\n')
+    assert empty.db_fields["action_prompt"] == ""
+    assert empty.authored["target"] == empty.resolved["target"] == {**old, "prompt": ""}
+    assert empty.digest != omitted.digest
+
+
+def test_play_target_refuses_nonempty_prompt_by_name(agent_profile):
+    text = _manifest_with_target(
+        "nightly", cwd=agent_profile, target=_PLAY_TARGET_BLOCK + "      prompt: task\n"
+    )
+    with pytest.raises(ValueError, match="prompt"):
+        parse_schedule_set(text)
+
+
+def test_play_target_refuses_two_sources_of_input(agent_profile):
+    text = _manifest_with_target(
+        "nightly",
+        cwd=agent_profile,
+        target=_PLAY_TARGET_BLOCK + '      prompt: ""\n      args: {input: task}\n',
+    )
+    with pytest.raises(ValueError, match="target.prompt conflicts with target.args.input"):
+        resolve_schedule_set(parse_schedule_set(text), agent_profile)
+
+
 @pytest.mark.asyncio
-async def test_adopt_reads_an_empty_prompt_on_a_play_row_as_no_prompt(
+async def test_adopt_reports_an_explicit_empty_play_prompt(
     temp_db_path, agent_profile, pinned_scheduler_tz
 ):
-    """A play launch appends a prompt only when it is set, so '' and none act alike."""
+    """Adopting would erase a positional the playbook receives as an empty string."""
     doc = parse_schedule_set(
         _manifest_with_target("nightly", cwd=agent_profile, target=_PLAY_TARGET_BLOCK)
     )
     async with StateDB() as db:
         await db.create_schedule(_play_row(agent_profile, action_prompt=""))
         plan, _ = await build_plan(db, doc, agent_profile, adopt=True)
-    assert [entry.action for entry in plan] == ["ADOPT"], plan[0].detail
+        assert [entry.action for entry in plan] == ["ERROR"]
+        assert "action_prompt" in plan[0].detail
+        assert (await db.get_schedule_by_name("nightly"))["action_prompt"] == ""
 
 
 @pytest.mark.asyncio

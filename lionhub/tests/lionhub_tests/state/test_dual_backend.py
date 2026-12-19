@@ -2210,6 +2210,44 @@ async def isolated_native_postgres(pg_url, monkeypatch):
                 await admin.dispose()
 
 
+async def _check_spend_rollup_order(db: StateDB):
+    for key, cost in (("missing", None), ("zero", 0.0), ("paid", 2.0)):
+        session_id = _uid()
+        await seed_progression_session(
+            db,
+            id=session_id,
+            progression_id=_uid(),
+            status="completed",
+            created_at=99.0,
+            started_at=99.0,
+            ended_at=100.0,
+            project=key,
+            agent_name=key,
+            playbook_name=key,
+        )
+        if cost is not None:
+            await db.update_session(session_id, total_cost_usd=cost)
+
+    for dimension in ("project", "agent", "playbook"):
+        rows = await db.spend_rollup(window_start=100.0, dimension=dimension)
+        assert [(r["key"], r["reported_usd"]) for r in rows] == [
+            ("paid", 2.0),
+            ("zero", 0.0),
+            ("missing", None),
+        ]
+        assert await db.spend_rollup(window_start=100.0, dimension=dimension, limit=2) == rows[:2]
+
+
+@pytest.mark.asyncio
+async def test_sqlite_spend_rollup_orders_unreported_last(sqlite_db):
+    await _check_spend_rollup_order(sqlite_db)
+
+
+@pytest.mark.asyncio
+async def test_postgres_spend_rollup_orders_unreported_last(isolated_native_postgres):
+    await _check_spend_rollup_order(isolated_native_postgres)
+
+
 async def _check_activity_buckets(db: StateDB, width: int):
     start = 1_728_000_000.0  # An exact hour and day boundary.
     for offset in (-0.25, 0, width / 4, 3 * width / 4, width - 0.25, width):

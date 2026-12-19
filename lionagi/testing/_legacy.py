@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from lionagi.protocols.generic.event import EventStatus
+from lionagi.service.connections._provider_compat import default_provider_catalog
 from lionagi.service.connections.api_calling import APICalling
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
@@ -56,7 +57,6 @@ class LionAGIMockFactory:
     ) -> Branch:
         """Build a Branch with a mocked iModel and optional system message/tools. Pass
         ``responses=[...]`` for multi-call tests that need a sequence."""
-        branch = Branch(user=user, name=name, system=system)
         mock_chat_model = LionAGIMockFactory.create_mocked_imodel(
             provider=provider,
             model=model,
@@ -65,8 +65,13 @@ class LionAGIMockFactory:
             status=status,
             api_key=api_key,
         )
-        branch.chat_model = mock_chat_model
-        branch.parse_model = mock_chat_model
+        branch = Branch(
+            user=user,
+            name=name,
+            system=system,
+            chat_model=mock_chat_model,
+            parse_model=mock_chat_model,
+        )
         if tools:
             branch.register_tools(tools)
         return branch
@@ -80,7 +85,14 @@ class LionAGIMockFactory:
         status: EventStatus = EventStatus.COMPLETED,
         api_key: str = "test_key",
     ) -> iModel:
-        mock_model = iModel(provider=provider, model=model, api_key=api_key)
+        # The bundled catalog is passed by name, so the helper selects the same endpoint the
+        # automatic selection did without warning its caller about that selection.
+        mock_model = iModel(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            provider_catalog=default_provider_catalog(),
+        )
 
         if responses:
             response_iter = iter(responses)

@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import io
 import os
+import re
 import stat
 import time
 from collections import Counter
@@ -65,7 +66,6 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _fresh_store_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(leg_files, "_pinned", Counter())
     monkeypatch.setattr(leg_files, "_in_flight", {})
     monkeypatch.setattr(leg_files, "_kept", {})
     monkeypatch.setattr(leg_files, "_last_sweep", None)
@@ -149,7 +149,27 @@ def test_a_reserved_name_is_refused_in_any_place_and_any_case(path: str) -> None
 
 
 def test_the_reserved_names_cover_the_configuration_a_leg_host_refuses_in_a_tree() -> None:
-    assert {".git", *leg_host._TREE_CONFIG_NAMES} <= leg_files._RESERVED_NAMES
+    assert {".git", *leg_host._TREE_CONFIG_NAMES} == leg_files._RESERVED_NAMES
+
+
+def test_the_upload_route_and_the_store_require_the_same_digest() -> None:
+    from lionhub.serve.daemon.app import _LEG_HOST_UPLOAD_PATH
+
+    assert _LEG_HOST_UPLOAD_PATH.pattern == "/api/leg-blobs/" + leg_files._DIGEST.pattern
+    assert _LEG_HOST_UPLOAD_PATH.flags == leg_files._DIGEST.flags
+
+
+def test_the_remote_legs_guide_matches_the_path_grammar() -> None:
+    guide = Path(__file__).resolve().parents[6] / "docs/guides/remote-legs.md"
+    text = " ".join(guide.read_text(encoding="utf-8").split())
+    part = re.search(r"Each part is (\d+) to (\d+) characters from `([^`]+)`", text)
+    assert part is not None
+    low, high, chars = part.groups()
+    assert leg_files._COMPONENT.pattern == f"[{chars.replace(' ', '')}]{{{low},{high}}}"
+    assert f"The whole path is at most {leg_files._MAX_PATH_CHARS} characters." in text
+    reserved = re.search(r"No part is (.+?), compared without regard to case\.", text)
+    assert reserved is not None
+    assert set(re.findall(r"`([^`]+)`", reserved[1])) == leg_files._RESERVED_NAMES
 
 
 # ── Naming inputs in a launch ───────────────────────────────────────────────
@@ -325,9 +345,29 @@ def test_pinning_marks_a_blob_used(store: Path) -> None:
     stale = time.time() - leg_files.BLOB_RETENTION_SECONDS - 60
     os.utime(path, (stale, stale))
     leg_files.pin_blobs([_digest(b"in use")]).release()
-    assert leg_files._pinned == Counter()
+    assert leg_files.BlobPins._snapshot() == Counter()
     assert leg_files.sweep_blobs() == []
     assert path.exists()
+
+
+def test_changing_a_pin_snapshot_cannot_unpin_a_running_leg(store: Path) -> None:
+    digest = _digest(b"live")
+    _store(b"live")
+    first = leg_files.pin_blobs([digest])
+    second = leg_files.pin_blobs([digest])
+    try:
+        snapshot = leg_files.BlobPins._snapshot()
+        assert snapshot == {digest: 2}
+        snapshot.clear()
+        first.release()
+        first.release()
+        assert leg_files.BlobPins._snapshot() == {digest: 1}
+        later = time.time() + leg_files.BLOB_RETENTION_SECONDS + 60
+        assert leg_files.sweep_blobs(now=later) == []
+    finally:
+        first.release()
+        second.release()
+    assert leg_files.sweep_blobs(now=later) == [digest]
 
 
 def test_pins_are_released_once_however_often_release_is_called(store: Path) -> None:
@@ -339,9 +379,9 @@ def test_pins_are_released_once_however_often_release_is_called(store: Path) -> 
     this_launch.release()
     this_launch.release()
 
-    assert leg_files._pinned == Counter({digest: 1})
+    assert leg_files.BlobPins._snapshot() == Counter({digest: 1})
     other_launch.release()
-    assert leg_files._pinned == Counter()
+    assert leg_files.BlobPins._snapshot() == Counter()
 
 
 def test_uploads_in_flight_count_at_their_declared_length(
@@ -642,6 +682,84 @@ def leg_client(host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         client.close()
 
 
+def _hold_chunk_write(monkeypatch: pytest.MonkeyPatch):
+    import threading
+
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    started = asyncio.Event()
+    release = threading.Event()
+    write = leg_files._PartWriter.write
+
+    def held_write(part, chunk):
+        loop.call_soon_threadsafe(started.set)
+        # Fail before waiting if the loop itself would have to release this write.
+        assert threading.get_ident() != loop_thread, "chunk write on the event loop"
+        assert release.wait(10), "chunk write never released"
+        write(part, chunk)
+
+    monkeypatch.setattr(leg_files._PartWriter, "write", held_write)
+    return started, release
+
+
+def test_a_stat_answers_while_an_upload_is_writing_a_chunk(
+    leg_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    data = b"upload"
+    url = f"/api/leg-blobs/{_digest(data)}"
+
+    async def _go() -> None:
+        started, release = _hold_chunk_write(monkeypatch)
+        transport = httpx.ASGITransport(app=leg_client.app)
+        async with httpx.AsyncClient(transport=transport, base_url=leg_client.base_url) as client:
+            upload = asyncio.create_task(client.put(url, content=data, headers=BLOB))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                response = await client.get(f"{url}/stat", headers=AUTH)
+                assert response.status_code == 200, response.text
+                assert response.json()["present"] is False
+                assert not upload.done()
+            finally:
+                release.set()
+                stored = await upload
+            assert stored.status_code == 200, stored.text
+            assert stored.json()["stored"] is True
+
+    asyncio.run(_go())
+
+
+def test_cancelled_upload_keeps_its_file_and_reservation_until_the_write_finishes(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"cancelled"
+
+    async def _go() -> None:
+        started, release = _hold_chunk_write(monkeypatch)
+        upload = asyncio.create_task(
+            leg_files.store_blob(_digest(data), _chunks(data), length=len(data))
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            if upload.done():
+                await upload
+            assert upload.cancel()
+            await asyncio.sleep(0)
+            assert not upload.done()
+            assert _usage(store) == len(data)
+            assert [p.name for p in store.iterdir()] == list(leg_files._in_flight)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await upload
+
+    asyncio.run(_go())
+    assert leg_files._in_flight == {}
+    assert _usage(store) == 0
+    assert list(store.iterdir()) == []
+
+
 def test_an_input_is_uploaded_once_and_reported_present(leg_client, host: Path) -> None:
     data = b"input bytes"
     digest = _digest(data)
@@ -739,9 +857,11 @@ def _recording_launch(monkeypatch: pytest.MonkeyPatch, *, fail: bool = False) ->
     recorded: dict = {}
 
     async def _record(argv, **kwargs):
-        recorded.update(kwargs, argv=argv, pinned=dict(leg_files._pinned))
+        recorded.update(kwargs, argv=argv, pinned=leg_files.BlobPins._snapshot())
         if fail:
             raise RuntimeError("the launch could not be recorded")
+        # A successful fake launch ends here, with no real task to release its pins.
+        kwargs["pins"].release()
         return INV
 
     async def _no_sweep(repo, *, live):
@@ -838,7 +958,6 @@ def test_a_launch_failing_after_its_task_holds_the_pins_releases_them_once(
     import lionhub.serve.daemon.services.launches as svc
     import lionhub.state.db as state_db_mod
 
-    monkeypatch.setattr(leg_files, "_pinned", Counter())
     monkeypatch.setattr(leg_files, "_in_flight", {})
     monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", tmp_path / "state.db")
     monkeypatch.setattr(svc, "_launch_semaphore", None)
@@ -868,9 +987,9 @@ def test_a_launch_failing_after_its_task_holds_the_pins_releases_them_once(
             await asyncio.sleep(0)
 
     asyncio.run(_go())
-    assert leg_files._pinned == Counter({digest: 1})
+    assert leg_files.BlobPins._snapshot() == Counter({digest: 1})
     other_launch.release()
-    assert leg_files._pinned == Counter()
+    assert leg_files.BlobPins._snapshot() == Counter()
 
 
 def test_a_launch_that_fails_to_start_releases_its_pins(
@@ -884,7 +1003,7 @@ def test_a_launch_that_fails_to_start_releases_its_pins(
     resp = leg_client.post("/api/launches/", json=_request(action_inputs=refs), headers=AUTH)
 
     assert resp.status_code == 500
-    assert leg_files._pinned == Counter()
+    assert leg_files.BlobPins._snapshot() == Counter()
 
 
 def test_a_launch_naming_a_missing_or_reserved_input_is_refused(
@@ -906,7 +1025,7 @@ def test_a_launch_naming_a_missing_or_reserved_input_is_refused(
     )
     assert reserved.status_code == 422 and "may not carry" in reserved.json()["detail"]
     assert recorded == {}
-    assert leg_files._pinned == Counter()
+    assert leg_files.BlobPins._snapshot() == Counter()
 
 
 def _leg_with_inputs(files: dict[str, bytes]) -> leg_host.LegLaunch:
@@ -971,7 +1090,6 @@ def _run_leg(
 def test_inputs_are_in_the_worktree_before_the_leg_starts(
     host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(leg_files, "_pinned", Counter())
     tree = tmp_path / "tree"
     tree.mkdir()
     leg = _leg_with_inputs({"in/spec.md": b"spec"})
@@ -985,7 +1103,6 @@ def test_inputs_are_in_the_worktree_before_the_leg_starts(
 def test_an_input_that_cannot_be_placed_fails_the_leg_before_it_starts(
     host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(leg_files, "_pinned", Counter())
     tree = tmp_path / "tree"
     tree.mkdir()
     outside = tmp_path / "outside"

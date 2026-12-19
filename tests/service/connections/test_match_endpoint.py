@@ -269,3 +269,48 @@ class TestMatchEndpoint:
         assert result.config.auth_type == "bearer"
         assert result.config.content_type == "application/json"
         assert result.config.openai_compatible is True
+
+
+_GENERIC_KEY = "unknown-host-key"
+_GENERIC_URL = "https://compatible.example/v1"
+
+
+def _unknown_host_through_imodel():
+    from lionagi.service.imodel import iModel
+
+    return iModel(
+        provider="unknown-host",
+        model="a-model",
+        base_url=_GENERIC_URL,
+        openai_compatible=True,
+        api_key=_GENERIC_KEY,
+    ).endpoint
+
+
+def _unknown_host_through_match_endpoint():
+    return match_endpoint(
+        provider="unknown-host",
+        endpoint="chat",
+        openai_compatible=True,
+        base_url=_GENERIC_URL,
+        api_key=_GENERIC_KEY,
+    )
+
+
+@pytest.mark.parametrize(
+    "build",
+    [_unknown_host_through_imodel, _unknown_host_through_match_endpoint],
+    ids=["imodel", "match"],
+)
+def test_an_unknown_provider_on_the_generic_endpoint_sends_its_key_to_chat_completions(
+    build, monkeypatch
+):
+    # No catalog is supplied: the generic endpoint is built for a provider nothing declares, and
+    # the key and the conventional endpoint key are applied to it after it is built.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    endpoint = build()
+
+    assert type(endpoint) is Endpoint
+    assert endpoint.config.full_url == f"{_GENERIC_URL}/chat/completions"
+    _, headers = endpoint.create_payload({"model": "a-model", "messages": []})
+    assert headers["Authorization"] == f"Bearer {_GENERIC_KEY}"

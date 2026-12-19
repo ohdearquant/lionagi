@@ -14,6 +14,7 @@ from pathlib import Path
 from types import FunctionType
 from weakref import WeakKeyDictionary
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.libs.path_safety import is_protected_name, resolve_workspace_path
 
 __all__ = (
@@ -287,7 +288,7 @@ async def log_tool_call(tool_name: str, action: str, args: dict, result: dict) -
 async def log_tool_use(tool_name: str, action: str, args: dict, result: dict) -> dict | None:
     """Deprecated: use log_tool_call instead."""
     warnings.warn(
-        "log_tool_use is deprecated and will be removed in a future minor release. "
+        f"log_tool_use is deprecated and will be removed in lionagi {REMOVAL_RELEASE}. "
         "Use log_tool_call instead.",
         DeprecationWarning,
         stacklevel=2,

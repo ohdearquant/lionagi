@@ -1087,6 +1087,22 @@ in that zone), and the next plan reports `UNCHANGED`.
   from `status_transitions` to `dispatch_outbox` (ADR-0057 D2), and the
   dispatch transition trail is the compact audit record this delta exists to
   keep, not the high-volume history the session branch cascades away.
+- **Owed terminal deliveries.** Session pruning through the CLI, age limit or
+  explicit IDs retains sessions needed by an active consumer's unacknowledged
+  eligible session, play, invocation or schedule-run transition. A play resolves
+  through its session. Invocations and schedule runs resolve through the linked
+  invocation's sessions. Age-based pruning also retains an owed schedule run.
+  The prune audit records `sessions_retained_for_delivery` and
+  `runs_retained_for_delivery`. The CLI reports its delivery retention count
+  alongside ordinary references. Its skipped-session total counts a session
+  protected by both reasons once. If the delivery query fails, the entire affected
+  selection rolls back. The age prune audit separates
+  `sessions_with_unverified_delivery` and `runs_with_unverified_delivery` from records
+  with known outstanding deliveries.
+  PostgreSQL locks the selected resolver rows before checking consumer and ACK
+  state. SQLite holds the writer reservation. The delivery locks cover schedule-run
+  archiving through deletion so no new debt can change the set of runs between
+  selecting the archive members and deleting them.
 - **PostgreSQL session archives.** Explicit and age-based pruning select the
   ZIP members in a repeatable read snapshot, close the snapshot and publish
   the verified archive. A new transaction checks row identities, preimages
@@ -1100,11 +1116,16 @@ in that zone), and the next plan reports `UNCHANGED`.
   the verifier discards the ZIP and reports the database error. An interrupted
   commit can leave a verified ZIP in place, so a ZIP alone cannot establish deletion.
   Age-based prune events list the archive IDs of committed deletions.
-- **PostgreSQL delivery lock timing.** Each grant logs a candidate count,
-  `wait_ms` until the consumer-table lock is acquired and `hold_ms` from
-  that grant through transaction completion. The hold includes the wait for
-  the delivery-table lock. Root count is capped by `PRUNE_CHUNK_ROWS`.
-  The number of dependent rows and concurrent writers also affect elapsed time.
+- **PostgreSQL delivery lock timing.** Session pruning logs the consumer
+  lock. Schedule-run pruning logs a separate entry for each granted lock on
+  `terminal_consumers` and `terminal_deliveries`. Each entry reports the
+  eligible candidate count before the debt check, `wait_ms` from request to
+  grant and `hold_ms` from that grant through transaction exit, including
+  rollback. The consumer hold includes the wait for the delivery lock.
+  Both holds include any run archive write. Use the delivery hold to estimate
+  how long unrelated ACK writes can be blocked. The intervals overlap.
+  `PRUNE_CHUNK_ROWS` caps roots. Dependent row counts and concurrent writers
+  also affect elapsed time.
 - **Orphan cleanup** — Scoped to pruned lineage only; never touches rows
   outside it, to avoid a newborn-orphan race where `_persist.py` commits a
   progression before the session row exists.
@@ -1894,13 +1915,14 @@ the provider request models themselves (`ClaudeEffort` for `claude_code`,
 the codex effort-ceiling tables in `lionhub.providers.model_spec` for `codex`, and
 `resolve_agy_model` — which folds effort into the model name rather than
 taking a separate parameter — for `gemini_code`). `model_effort_choices`
-derives the efforts it offers for a given model from the same clamp
-functions the request-build path applies (`_clamp_claude_effort`,
-`_clamp_codex_effort`, `_clamp_gemini_effort`), rather than restating a
-second copy of the ceilings: an effort is offered only when clamping it
-for that model is a no-op. This matters because the request path clamps
-silently — Claude turns `ultra` into `max`, most Codex models turn
-`max`/`ultra` into `xhigh`, Gemini Pro has no Medium tier — and
+derives the efforts it offers for a given model from the same functions
+the request-build path applies (`_clamp_claude_effort`,
+`_clamp_codex_effort`, and for `gemini_code` the tier `resolve_agy_model`
+puts in the display name), rather than restating a second copy of the
+ceilings: an effort is offered only when the request sends it unchanged.
+This matters because the request path clamps silently — Claude turns
+`ultra` into `max`, most Codex models turn `max`/`ultra` into `xhigh`,
+Gemini Carbon has no XHigh tier and is sent High — and
 offering a value the request would silently change is worse than not
 offering it: the operator picks one level and a different one runs with
 nothing said. `resolve_selection` validates a client's requested

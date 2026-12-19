@@ -39,6 +39,10 @@ _EXPECTED = frozenset(
         "lionagi.ln.types.registry.RegistryRecord",
         "lionagi.ln.types.registry.RegistryOverride",
         "lionagi.ln.types.registry.Registry",
+        "lionagi._runs.records.RunCreate",
+        "lionagi._runs.records.RunTransition",
+        "lionagi._runs.records.RunTerminalOutcome",
+        "lionagi._runs.records.RunRecord",
     }
 )
 

@@ -698,6 +698,78 @@ def test_schedule_list_dispatches_to_api(monkeypatch):
     assert result == 0
 
 
+def test_schedule_list_only_shows_page_hints_when_rows_are_omitted(monkeypatch, capsys):
+    import lionhub.serve.cli.schedule as sched_mod
+
+    calls = []
+    row = {"id": "s1", "name": "daily", "enabled": True, "trigger_type": "cron"}
+    body = {"schedules": [row], "total": 1, "truncated": False}
+
+    def api(path):
+        calls.append(path)
+        return body
+
+    monkeypatch.setattr(sched_mod, "_api", api)
+    assert _run_schedule_args(["list"]) == 0 and calls == ["/"]
+    assert capsys.readouterr().out == f"  s1  {'daily':<30} [enabled]  cron\n"
+    body.update(total=3, truncated=True)
+    assert _run_schedule_args(["list", "--limit", "1", "--offset", "1"]) == 0
+    assert calls[-1] == "/?limit=1&offset=1"
+    out = capsys.readouterr().out
+    assert "Omitted 2" in out and "--offset 0" in out and "--offset 2" in out
+    body["schedules"] = []
+    assert _run_schedule_args(["list", "--offset", "300"]) == 0
+    out = capsys.readouterr().out
+    assert "Omitted 3" in out and "--offset 0" in out and "(no schedules)" not in out
+    body.update(total=0, truncated=False)
+    assert _run_schedule_args(["list"]) == 0 and capsys.readouterr().out == "(no schedules)\n"
+
+
+@pytest.mark.parametrize(
+    "total,limit,offset,last",
+    [(200, 100, 200, 100), (201, 100, 300, 200), (13, 5, 2**63 - 1, 10)],
+)
+def test_schedule_list_empty_page_points_to_the_last_page(
+    monkeypatch, capsys, total, limit, offset, last
+):
+    import lionhub.serve.cli.schedule as sched_mod
+
+    body = {"schedules": [], "total": total, "truncated": True}
+    monkeypatch.setattr(sched_mod, "_api", lambda path: body)
+    assert _run_schedule_args(["list", "--limit", str(limit), "--offset", str(offset)]) == 0
+    out = capsys.readouterr().out
+    assert (
+        out.splitlines()[-1] == f"Previous page: li schedule list --limit {limit} --offset {last}"
+    )
+    assert "Next page:" not in out
+
+
+def test_schedule_list_uses_the_declared_limits_for_default_and_legacy_pages(monkeypatch):
+    from lionhub.orchestration.schedule import parsing
+
+    monkeypatch.setattr(parsing, "_LIST_LIMIT_MIN", 2)
+    monkeypatch.setattr(parsing, "_LIST_LIMIT_MAX", 9)
+    monkeypatch.setattr(parsing, "_LIST_LIMIT_DEFAULT", 5)
+    args = _parse_schedule_args(["list"])
+    assert args.limit == 5
+    assert parsing._schedule_list_path(args) == "/"
+    assert parsing._schedule_list_result(args, {"schedules": []})["total"] is None
+    for limit in (1, 10):
+        with pytest.raises(ValueError, match="between 2 and 9"):
+            parsing._schedule_list_path(_parse_schedule_args(["list", "--limit", str(limit)]))
+
+
+@pytest.mark.parametrize(
+    "flag,value", [("--limit", 0), ("--limit", 201), ("--offset", -1), ("--offset", 2**63)]
+)
+def test_schedule_list_validates_before_contacting_studio(monkeypatch, capsys, flag, value):
+    import lionhub.serve.cli.schedule as sched_mod
+
+    monkeypatch.setattr(sched_mod, "_api", lambda path: pytest.fail("invalid page sent"))
+    assert _run_schedule_args(["list", flag, str(value)]) == 1
+    assert flag in capsys.readouterr().err
+
+
 def test_schedule_list_api_error_returns_1(monkeypatch):
     """When _api returns None (network error), run_schedule returns 1."""
     import lionhub.serve.cli.schedule as sched_mod
@@ -1093,6 +1165,14 @@ def _run_create(monkeypatch, extra_args: list[str], api_response: dict | None = 
 
     result = _run_schedule_args(["create", "my-sched", "--cron", "0 * * * *", *extra_args])
     return {"result": result, "body": captured_body}
+
+
+def test_schedule_create_preserves_an_explicit_empty_play_prompt(monkeypatch):
+    play = ["--action-kind", "playbook", "--playbook", "audit"]
+    assert "action_prompt" not in _run_create(monkeypatch, play)["body"]
+    result = _run_create(monkeypatch, [*play, "--prompt", ""])
+    assert result["result"] == 0
+    assert result["body"]["action_prompt"] == ""
 
 
 def test_schedule_create_explicit_project_skips_auto_detect(monkeypatch):
@@ -2147,6 +2227,63 @@ def test_schedule_apply_dry_run_never_writes(agent_profile_cwd, temp_state_db, c
             return await db.list_schedules()
 
     assert asyncio.run(_rows()) == []
+
+
+@pytest.mark.parametrize("stored", [None, ""], ids=["null", "empty"])
+def test_dry_run_checks_a_play_prompt_even_with_an_unchanged_digest(
+    agent_profile_cwd, temp_state_db, capsys, stored
+):
+    import asyncio
+
+    import yaml
+
+    from lionhub.state.db import StateDB
+
+    manifest = _write_manifest(agent_profile_cwd)
+    doc = yaml.safe_load(manifest.read_text())
+    doc["schedules"]["nightly-review"]["target"] = {"kind": "playbook", "name": "audit"}
+    manifest.write_text(yaml.safe_dump(doc))
+    apply = ["apply", str(manifest)]
+    assert _run_schedule_args(apply) == 0
+    capsys.readouterr()
+
+    async def row(*, seed=False):
+        async with StateDB() as db:
+            if seed:
+                existing = await db.get_schedule_by_name("demo/nightly-review")
+                assert existing["action_prompt"] is None
+                assert await db.update_schedule(existing["id"], action_prompt="")
+            return await db.get_schedule_by_name("demo/nightly-review")
+
+    before = asyncio.run(row(seed=stored == ""))
+    assert before["action_prompt"] == stored
+    result = _run_schedule_args([*apply, "--dry-run", "--json"])
+    (entry,) = json.loads(capsys.readouterr().out)["plan"]
+    if stored is None:
+        assert result == 0
+        assert entry["action"] == "UNCHANGED"
+    else:
+        assert result == 1
+        assert entry["action"] == "ERROR"
+        assert "action_prompt" in entry["detail"]
+        assert 'prompt: ""' in entry["detail"]
+        assert asyncio.run(row()) == before
+
+        from lionhub.orchestration.schedule.export import build_managed_export_document
+
+        (exported,), (line,) = build_managed_export_document([before])
+        assert line.status == "READY"
+        assert exported.schedules["nightly-review"].target.prompt == ""
+
+        # Apply the one-line repair to a row whose digest predates the field.
+        doc["schedules"]["nightly-review"]["target"]["prompt"] = ""
+        manifest.write_text(yaml.safe_dump(doc))
+        assert _run_schedule_args(["validate", str(manifest)]) == 0
+        capsys.readouterr()
+        assert _run_schedule_args(apply) == 0
+        assert "0 created, 0 updated, 1 unchanged" in capsys.readouterr().out
+        assert asyncio.run(row())["resolved_digest"] == before["resolved_digest"]
+    assert asyncio.run(row()) == before
 
 
 def test_schedule_apply_then_idempotent_reapply(agent_profile_cwd, temp_state_db, capsys):

@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import NoReturn
 
 import pytest
+import pytest_asyncio
 
 # The CI setup action checks this capability in the test checkout before provisioning.
 RUNNER_POSTGRES_PER_WORKER = True
@@ -190,3 +191,58 @@ def pg_url():
         yield pg.get_connection_url()
     finally:
         pg.stop()
+
+
+@pytest_asyncio.fixture(params=["sqlite", "postgresql"])
+async def prune_store(request, tmp_path, monkeypatch):
+    import uuid
+
+    from sqlalchemy import event, text
+
+    from lionhub.state import db as db_mod
+
+    if request.param == "sqlite":
+        monkeypatch.setattr(db_mod, "DEFAULT_DB_PATH", tmp_path / "state.db")
+        monkeypatch.setattr(
+            db_mod, "settings", db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": None})
+        )
+        yield
+        return
+
+    # CLI prune selects from the whole store. Use a private schema even when
+    # the session's PostgreSQL URL is shared with other tests.
+    pg_url = request.getfixturevalue("pg_url")
+    schema = "cli_prune_" + uuid.uuid4().hex
+    make_engine = db_mod.make_engine
+    admin = make_engine(pg_url)
+
+    def scoped_engine(url, **kwargs):
+        engine = make_engine(url, **kwargs)
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def set_schema(connection, _record):
+            cursor = connection.cursor()
+            try:
+                cursor.execute(f'SET search_path TO "{schema}"')  # noqa: S608
+            finally:
+                cursor.close()
+            connection.commit()
+
+        return engine
+
+    try:
+        async with admin.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA "{schema}"'))  # noqa: S608
+        try:
+            monkeypatch.setattr(db_mod, "make_engine", scoped_engine)
+            monkeypatch.setattr(
+                db_mod,
+                "settings",
+                db_mod.settings.model_copy(update={"LIONAGI_STATE_DB_URL": pg_url}),
+            )
+            yield
+        finally:
+            async with admin.begin() as conn:
+                await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))  # noqa: S608
+    finally:
+        await admin.dispose()

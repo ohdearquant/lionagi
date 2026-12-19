@@ -28,6 +28,11 @@
     ]
   },
   "package_exports": {
+    "lionhub/src/lionhub/providers/__init__.py": [
+      "from typing import TYPE_CHECKING",
+      "__all__ = (\"get_provider_manifest\",)",
+      "def __getattr__(name: str):\n    if name == \"get_provider_manifest\":\n        from .manifest import get_provider_manifest\n\n        return get_provider_manifest\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
+    ],
     "lionhub/src/lionhub/providers/_agentic_handlers.py": [
       "__all__ = (\"RUNTIME_STATE_NAMES\", \"AgenticHandlersMixin\")"
     ],

@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
+from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.config import settings
 from lionagi.ln import AlcallParams
 from lionagi.ln.types import Unset
 from lionagi.models.field_model import FieldModel
 from lionagi.operations._api_hooks import _durable_identifier
+from lionagi.operations._overlap import _IndependentCall
 from lionagi.operations.fields import Instruct
 from lionagi.operations.manager import OperationManager
 from lionagi.protocols._concepts import Relational
@@ -156,6 +158,11 @@ class Branch(Element, Relational):
         default_factory=lambda: ContextVar("last_context_report", default=None)
     )
     _last_context_report_fallback: Any = PrivateAttr(None)
+    # Calls running on this Branch, a call part of another included; see _IndependentCall.
+    _running_calls: int = PrivateAttr(0)
+    # The Runs of this Branch's calls that are not part of another, made at the first one: a
+    # lionagi._runs.chat.ChatRuns, which only lionagi.operations._overlap imports.
+    _chat_runs: Any = PrivateAttr(None)
 
     def __init__(
         self,
@@ -194,8 +201,8 @@ class Branch(Element, Relational):
             warnings.warn(
                 "system_template is deprecated and has no effect. "
                 "Template rendering has been removed from the message "
-                "system. This parameter will be removed in a future "
-                "release.",
+                f"system. This parameter will be removed in lionagi "
+                f"{KEPT_USE_REMOVAL_RELEASE}.",
                 DeprecationWarning,
                 stacklevel=2,
             )
@@ -206,8 +213,8 @@ class Branch(Element, Relational):
             warnings.warn(
                 "system_template_context is deprecated and has no "
                 "effect. Template rendering has been removed from the "
-                "message system. This parameter will be removed in a "
-                "future release.",
+                f"message system. This parameter will be removed in "
+                f"lionagi {KEPT_USE_REMOVAL_RELEASE}.",
                 DeprecationWarning,
                 stacklevel=2,
             )
@@ -1037,27 +1044,28 @@ class Branch(Element, Relational):
         """Invoke the chat model. Does not auto-add messages to the branch."""
         from lionagi.operations.chat.chat import ChatParam, chat
 
-        return await chat(
-            self,
-            instruction=instruction,
-            chat_param=ChatParam(
-                guidance=guidance,
-                context=context,
-                sender=sender or self.user or "user",
-                recipient=recipient or self.id,
-                response_format=response_format or request_fields,
-                progression=progression,
-                tool_schemas=tool_schemas or [],
-                images=images or [],
-                image_detail=image_detail or "auto",
-                plain_content=plain_content or "",
-                include_token_usage_to_model=include_token_usage_to_model,
-                imodel=self.chat_model if ChatParam._is_sentinel(imodel) else imodel,
-                imodel_kw=kwargs,
-                turn_origin=_turn_origin,
-            ),
-            return_ins_res_message=return_ins_res_message,
-        )
+        async with _IndependentCall(self):
+            return await chat(
+                self,
+                instruction=instruction,
+                chat_param=ChatParam(
+                    guidance=guidance,
+                    context=context,
+                    sender=sender or self.user or "user",
+                    recipient=recipient or self.id,
+                    response_format=response_format or request_fields,
+                    progression=progression,
+                    tool_schemas=tool_schemas or [],
+                    images=images or [],
+                    image_detail=image_detail or "auto",
+                    plain_content=plain_content or "",
+                    include_token_usage_to_model=include_token_usage_to_model,
+                    imodel=self.chat_model if ChatParam._is_sentinel(imodel) else imodel,
+                    imodel_kw=kwargs,
+                    turn_origin=_turn_origin,
+                ),
+                return_ins_res_message=return_ins_res_message,
+            )
 
     async def chat_and_record(self, instruction: Instruction | JsonValue = None, **kwargs) -> str:
         """Like ``chat()``, but adds the turn via the hooked async add-path
@@ -1071,13 +1079,14 @@ class Branch(Element, Relational):
         from lionagi.operations._turn_origin import TurnOrigin
 
         kwargs.pop("return_ins_res_message", None)
-        turn_origin = TurnOrigin.unset().mint_if_unset()
-        ins, res = await self.chat(
-            instruction, return_ins_res_message=True, _turn_origin=turn_origin, **kwargs
-        )
-        await self.msgs.a_add_message(instruction=ins)
-        await self.msgs.a_add_message(assistant_response=res)
-        return res.response
+        async with _IndependentCall(self):
+            turn_origin = TurnOrigin.unset().mint_if_unset()
+            ins, res = await self.chat(
+                instruction, return_ins_res_message=True, _turn_origin=turn_origin, **kwargs
+            )
+            await self.msgs.a_add_message(instruction=ins)
+            await self.msgs.a_add_message(assistant_response=res)
+            return res.response
 
     async def parse(
         self,
@@ -1145,7 +1154,8 @@ class Branch(Element, Relational):
             _pms.update(kwargs)
         from lionagi.operations.operate.operate import operate, prepare_operate_kw
 
-        return await self._observed_run(operate(self, **prepare_operate_kw(self, **_pms)))
+        async with _IndependentCall(self):
+            return await self._observed_run(operate(self, **prepare_operate_kw(self, **_pms)))
 
     async def communicate(
         self,
@@ -1182,7 +1192,10 @@ class Branch(Element, Relational):
             prepare_communicate_kw,
         )
 
-        return await self._observed_run(communicate(self, **prepare_communicate_kw(self, **_pms)))
+        async with _IndependentCall(self):
+            return await self._observed_run(
+                communicate(self, **prepare_communicate_kw(self, **_pms))
+            )
 
     async def act(
         self,
@@ -1259,11 +1272,12 @@ class Branch(Element, Relational):
         }
 
         options = _react_options(locals(), verbose_analysis=verbose)
-        return await self._observe_call(
-            lambda: ReAct(
-                self, instruct, return_analysis=return_analysis, **options, **kwargs_filtered
+        async with _IndependentCall(self):
+            return await self._observe_call(
+                lambda: ReAct(
+                    self, instruct, return_analysis=return_analysis, **options, **kwargs_filtered
+                )
             )
-        )
 
     async def ReActStream(  # noqa: N802
         self,
@@ -1304,16 +1318,22 @@ class Branch(Element, Relational):
             imodel_kw=kwargs,
         )
 
-        async for result in ReActStream(self, **kw):
-            if verbose:
-                analysis, str_ = result
-                from lionagi.libs.schema.as_readable import as_readable
+        stream = ReActStream(self, **kw)
+        async with _IndependentCall(self, stream=True) as call:
+            while True:
+                try:
+                    result = await call.step(stream)
+                except StopAsyncIteration:
+                    break
+                if verbose:
+                    analysis, str_ = result
+                    from lionagi.libs.schema.as_readable import as_readable
 
-                str_ += "\n---------\n"
-                as_readable(str_, md=True, display_str=True)
-                yield analysis
-            else:
-                yield result
+                    str_ += "\n---------\n"
+                    as_readable(str_, md=True, display_str=True)
+                    yield analysis
+                else:
+                    yield result
 
     async def run(
         self,
@@ -1355,5 +1375,11 @@ class Branch(Element, Relational):
         if kwargs:
             param_kw["imodel_kw"] = kwargs
 
-        async for msg in _run(self, instruction, RunParam(**param_kw)):
-            yield msg
+        stream = _run(self, instruction, RunParam(**param_kw))
+        async with _IndependentCall(self, stream=True) as call:
+            while True:
+                try:
+                    msg = await call.step(stream)
+                except StopAsyncIteration:
+                    break
+                yield msg

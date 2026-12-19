@@ -94,7 +94,7 @@ async def test_a_declared_playbook_target_passes_its_args_to_the_launch(
         await apply_schedule_set(db, doc, agent_profile)
         row = await db.get_schedule_by_name("demo/nightly")
     argv, tmp = build_argv(row, {}, executable_prefix=["li"])
-    assert argv == ["li", "play", "health-audit", "--depth", "2"]
+    assert argv == ["li", "play", "health-audit", '--playbook.args={"depth":2}']
     assert tmp is None
 
 
@@ -185,7 +185,7 @@ schedules:
         await apply_schedule_set(db, doc, agent_profile, adopt=True)
         row = await db.get_schedule_by_name("demo/audit")
         argv, _ = build_argv(row, {}, executable_prefix=["li"])
-        assert argv == ["li", "play", "health-audit", "--depth", "2"]
+        assert argv == ["li", "play", "health-audit", '--playbook.args={"depth":2}']
 
         without_args = parse_schedule_set(manifest.replace("      args:\n        depth: 2\n", ""))
         plan, _ = await build_plan(db, without_args, agent_profile, adopt=True)

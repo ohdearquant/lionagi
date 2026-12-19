@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 from pydantic import Field, JsonValue, PrivateAttr, field_serializer, model_validator
 from typing_extensions import Self
 
+from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.protocols.memory import InMemoryStore, MemoryStore
 from lionagi.protocols.types import (
     ID,
@@ -32,6 +33,7 @@ from lionagi.protocols.types import (
 
 from .._errors import ItemNotFoundError
 from ..ln import lcall
+from ..operations._overlap import _IndependentCall
 from ..protocols.generic import Flow
 from ..protocols.messages import Message
 from .branch import Branch, OperationManager, Tool
@@ -400,29 +402,32 @@ class Session(Node, Relational):
         if isinstance(branch, str | UUID):
             branch = self.branches[branch]
 
-        return await flow(
-            session=self,
-            graph=graph,
-            branch=branch,
-            context=context,
-            parallel=parallel,
-            max_concurrent=max_concurrent,
-            verbose=verbose,
-            alcall_params=alcall_params,
-            on_progress=on_progress,
-            reactive=reactive,
-            spawn_type=spawn_type,
-            node_builder=node_builder,
-            max_spawn=max_spawn,
-            executor_ref=executor_ref,
-            on_branch_created=on_branch_created,
-            spawn_branch_setup=spawn_branch_setup,
-            on_op_complete=on_op_complete,
-            needs_all_success=needs_all_success,
-            merge_response_context=merge_response_context,
-            on_operation_starting=on_operation_starting,
-            on_operation_ended=on_operation_ended,
-        )
+        # Counted here as well as in flow(), so an overlap names the line that called this.
+        counted = isinstance(branch, Branch)
+        async with _IndependentCall(branch) if counted else contextlib.nullcontext():
+            return await flow(
+                session=self,
+                graph=graph,
+                branch=branch,
+                context=context,
+                parallel=parallel,
+                max_concurrent=max_concurrent,
+                verbose=verbose,
+                alcall_params=alcall_params,
+                on_progress=on_progress,
+                reactive=reactive,
+                spawn_type=spawn_type,
+                node_builder=node_builder,
+                max_spawn=max_spawn,
+                executor_ref=executor_ref,
+                on_branch_created=on_branch_created,
+                spawn_branch_setup=spawn_branch_setup,
+                on_op_complete=on_op_complete,
+                needs_all_success=needs_all_success,
+                merge_response_context=merge_response_context,
+                on_operation_starting=on_operation_starting,
+                on_operation_ended=on_operation_ended,
+            )
 
     async def flow_stream(
         self,
@@ -444,7 +449,7 @@ class Session(Node, Relational):
         if isinstance(branch, str | UUID):
             branch = self.branches[branch]
 
-        async for event in flow_stream(
+        events = flow_stream(
             session=self,
             graph=graph,
             branch=branch,
@@ -455,8 +460,21 @@ class Session(Node, Relational):
             spawn_type=spawn_type,
             node_builder=node_builder,
             max_spawn=max_spawn,
-        ):
-            yield event
+        )
+        if not isinstance(branch, Branch):
+            async for event in events:
+                yield event
+            return
+        # Counted here as well as in flow_stream(), so an overlap names the consumer's line;
+        # only the first step runs inside the call, as there.
+        async with _IndependentCall(branch, stream=True) as call:
+            try:
+                first = await call.step(events)
+            except StopAsyncIteration:
+                return
+            yield first
+            async for event in events:
+                yield event
 
 
 def _warn_inert_param(method: str, name: str) -> None:
@@ -464,7 +482,7 @@ def _warn_inert_param(method: str, name: str) -> None:
 
     warnings.warn(
         f"Session.{method}({name}=...) has no effect and is deprecated; "
-        "it will be removed in a future minor release.",
+        f"it will be removed in lionagi {REMOVAL_RELEASE}.",
         DeprecationWarning,
         stacklevel=3,
     )
