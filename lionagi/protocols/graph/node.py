@@ -248,8 +248,9 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
     Otherwise the adapter is built by ``lionhub.integrations.postgres_adapter`` and
     registered where ``owner`` will look it up: on ``Node``, or, when ``owner`` uses an async
     registry that a class below ``Node`` holds of its own, in that registry, which ``Node``
-    does not share. Either way a ``DeprecationWarning`` names the caller of
-    ``adapt_to_async`` or ``adapt_from_async``: lionagi 2.0.0 registers nothing on first use.
+    does not share. Either way a ``DeprecationWarning`` at the caller of ``adapt_to_async`` or
+    ``adapt_from_async`` names the class to register the adapter on: lionagi 2.0.0 registers
+    nothing on first use.
     When sqlalchemy or asyncpg is missing this raises the ``ImportError`` that names the
     ``postgres`` extra, and when lionhub is not installed it raises the same error, chained
     to the ``ModuleNotFoundError``. Any other failure to import or build the adapter
@@ -277,16 +278,15 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
         if exc.name != "lionhub":
             raise
         raise postgres_extra_error() from exc
-    adapter = create_lionagi_async_postgres_adapter()
+    target = Node if shared else holder
+    target.register_async_adapter(create_lionagi_async_postgres_adapter())
     if shared:
-        Node.register_async_adapter(adapter)
         Node._postgres_adapter_checked = True
-    else:
-        holder.register_async_adapter(adapter)
+    name = target.__name__
     warnings.warn(
-        f"Node registered the {_POSTGRES_ADAPTER_KEY} adapter automatically on its first "
+        f"{name} registered the {_POSTGRES_ADAPTER_KEY} adapter automatically on its first "
         f"use. lionagi {REMOVAL_RELEASE} no longer does: register it before using the key, "
-        "with Node.register_async_adapter(create_lionagi_async_postgres_adapter()) and "
+        f"with {name}.register_async_adapter(create_lionagi_async_postgres_adapter()) and "
         "create_lionagi_async_postgres_adapter imported from "
         "lionhub.integrations.postgres_adapter.",
         DeprecationWarning,

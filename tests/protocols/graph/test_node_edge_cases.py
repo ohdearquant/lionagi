@@ -634,7 +634,16 @@ class TestPostgresAdapterIntegration:
         with pytest.raises(AdapterNotFoundError):
             node_registry.get("lionagi_async_pg")
         assert Node._postgres_adapter_checked is node_checked
-        assert len(_first_use_warnings(record)) == 1
+        (warning,) = _first_use_warnings(record)
+        message = str(warning.message)
+        assert message.startswith("OtherAdaptersNode registered the lionagi_async_pg adapter")
+        assert (
+            "OtherAdaptersNode.register_async_adapter(create_lionagi_async_postgres_adapter())"
+            in message
+        )
+        assert "Node.register_async_adapter" not in message.replace(
+            "OtherAdaptersNode.register_async_adapter", ""
+        )
 
     @pytest.mark.asyncio
     async def test_a_subclass_holding_its_own_registry_adapts_with_the_key(
