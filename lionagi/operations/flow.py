@@ -13,7 +13,9 @@ import json
 import logging
 import math
 import os
+import sys
 import threading
+import warnings
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -50,6 +52,44 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 UNLIMITED_CONCURRENCY = int(os.environ.get("LIONAGI_MAX_CONCURRENCY", "10000"))
+
+# Where lionagi 2.0.0 places a flow's operations that can run at the same time on one Branch
+# (ADR-0145 Amendment 3). Until then a flow emits one FutureWarning, before any operation starts.
+_CLONED_ROOTS_WARNING = (
+    "This flow can run two or more of its root operations at the same time on one Branch. "
+    "lionagi 2.0.0 gives each of them its own clone of that Branch, so their messages no "
+    "longer land on it; the result's operation_branches names the Branch each operation ran on."
+)
+_SHARED_BRANCH_WARNING = (
+    "This flow can run two or more operations on one Branch at the same time: operations "
+    "given the same branch_id, or its root operation and one whose branch_id names the "
+    "flow's Branch. lionagi 2.0.0 runs them on that Branch one at a time."
+)
+_PLACEMENT_FIX = (
+    "Give each operation its own branch_id, or pass parallel=False; either runs the same way "
+    "before and after 2.0.0."
+)
+
+# The files a flow is started through, skipped so that the warning names the caller's line.
+_FLOW_ENTRY_FILES = frozenset(
+    {
+        __file__,
+        os.path.join(os.path.dirname(__file__), "_overlap.py"),
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), "session", "session.py"),
+    }
+)
+
+
+def _stacklevel_outside_flow_entry() -> int:
+    """The ``warnings.warn`` stacklevel, counted from the function that calls this, of the
+    first frame outside the files a flow is started through."""
+    frame = sys._getframe(1)
+    level = 1
+    while frame.f_back is not None and frame.f_code.co_filename in _FLOW_ENTRY_FILES:
+        frame = frame.f_back
+        level += 1
+    return level
+
 
 # Gate-reject contract: see docs/internals/core.md (operations/flow.py).
 GATE_VERDICT_KEY = "gate_verdict"
@@ -369,6 +409,7 @@ class DependencyAwareExecutor:
             "final_context": self.context.content,
             "skipped_operations": list(self.skipped_operations),
             "failed_operations": list(self.failed_operations),
+            "operation_branches": self._operation_branch_ids(),
             **self._gate_result_fields(),
         }
 
@@ -504,6 +545,71 @@ class DependencyAwareExecutor:
         use. Delegates to Graph's own memoized accessor, invalidated by
         Graph's own mutators, so this always reflects current topology."""
         return self.graph.get_predecessors_cached(operation)
+
+    def _placement_change_warning(self) -> str | None:
+        """The ``FutureWarning`` text for a graph that lionagi 2.0.0 places differently, or None.
+
+        ADR-0145 Amendment 3. Decided from the graph and ``max_concurrent`` alone, before any
+        operation starts, so the same graph and arguments give the same answer on every run.
+        A root operation has no predecessor, no ``branch_id`` and no ``inherit_context``; two
+        operations can run at the same time when neither precedes the other. Operations are
+        grouped by the Branch they run on: the one their ``branch_id`` names, and the flow's
+        Branch for a sole root operation, which 2.0.0 keeps there.
+        """
+        if self.max_concurrent == 1:
+            return None
+        operations = [n for n in self.graph.internal_nodes.values() if isinstance(n, Operation)]
+        roots = [
+            op
+            for op in operations
+            if not op.branch_id
+            and not op.metadata.get("inherit_context")
+            and not self._get_predecessors(op)
+        ]
+        named: dict[str, list[Operation]] = {}
+        for op in operations:
+            if op.branch_id:
+                named.setdefault(str(op.branch_id), []).append(op)
+        flow_branch = self._default_branch or self.session.default_branch
+        if len(roots) == 1 and flow_branch is not None:
+            named.setdefault(str(flow_branch.id), []).append(roots[0])
+        ancestors: dict[Any, set[Any]] = {}
+
+        def ancestors_of(op: Operation) -> set[Any]:
+            found = ancestors.get(op.id)
+            if found is None:
+                found = set()
+                pending = list(self._get_predecessors(op))
+                while pending:
+                    node = pending.pop()
+                    if node.id not in found:
+                        found.add(node.id)
+                        pending.extend(self._get_predecessors(node))
+                ancestors[op.id] = found
+            return found
+
+        shared = any(
+            first.id not in ancestors_of(second) and second.id not in ancestors_of(first)
+            for group in named.values()
+            for index, first in enumerate(group)
+            for second in group[index + 1 :]
+        )
+        parts = []
+        if len(roots) > 1:
+            parts.append(_CLONED_ROOTS_WARNING)
+        if shared:
+            parts.append(_SHARED_BRANCH_WARNING)
+        if not parts:
+            return None
+        return " ".join((*parts, _PLACEMENT_FIX))
+
+    def _operation_branch_ids(self) -> dict[Any, Any]:
+        """Each started operation's ID mapped to the ID of the Branch it ran on."""
+        return {
+            op_id: branch.id
+            for op_id, branch in self.operation_branches.items()
+            if op_id in self._started_ops
+        }
 
     def pause(self) -> None:
         """Install a pause gate at the next operation boundary; idempotent."""
@@ -1537,6 +1643,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
             "spawned_ids": list(self._spawned_ids),
             "escalated_operations": list(self._escalated_ids),
             "dropped_spawns": self._dropped_spawns,
+            "operation_branches": self._operation_branch_ids(),
             **self._gate_result_fields(),
         }
         self._validate_execution_results(result)
@@ -2082,6 +2189,10 @@ async def flow(
     if on_progress is not None:
         executor.on_progress = on_progress
 
+    placement = executor._placement_change_warning()
+    if placement is not None:
+        warnings.warn(placement, FutureWarning, stacklevel=_stacklevel_outside_flow_entry())
+
     root = branch or session.default_branch
     if not _counts_calls(root):
         return await executor.execute()
@@ -2117,6 +2228,9 @@ async def flow_stream(
         node_builder=node_builder,
         max_spawn=max_spawn,
     )
+    placement = executor._placement_change_warning()
+    if placement is not None:
+        warnings.warn(placement, FutureWarning, stacklevel=_stacklevel_outside_flow_entry())
     root = branch or session.default_branch
     if not _counts_calls(root):
         async for event in executor.execute_stream():
