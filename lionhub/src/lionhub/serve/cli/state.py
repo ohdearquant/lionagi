@@ -1008,11 +1008,12 @@ def _report_old_names() -> int:
     if not found:
         print("No stored message class name needs converting for lionagi 2.0.0.")
         return 0
-    print("old_name\tnew_name\tmessages")
+    print("column\told_name\tnew_name\tmessages")
     for row in found:
-        print(f"{row.old}\t{row.new}\t{row.messages}")
+        print(f"{row.column}\t{row.old}\t{row.new}\t{row.messages}")
+    names = len({row.old for row in found})
     print(
-        f"{len(found)} stored class name(s) are rewritten by mapping {mapping.name} "
+        f"{names} stored class name(s) are rewritten by mapping {mapping.name} "
         f"(sha256 {mapping.digest}). The store was not changed."
     )
     return 0

@@ -106,11 +106,11 @@ written with a record beside it naming the converter version, the mapping and it
 digests of the original and the copy, and every rewrite, and the command's report names the same
 converter version and digest.
 
-The converter writes no state database. For a database it reads the one the caller names,
-SQLite or PostgreSQL, and reports each table and column that holds an old name with its row
-count: `message_types.lion_class`, and the `lion_class` inside the `messages.node_metadata` JSON
-column. Rewriting those rows is the state store's own 2.0 schema step, driven by the same
-mapping.
+The converter neither reads nor writes a state database. For a SQLite or PostgreSQL state store
+the lionhub command `li state report-old-names` opens the configured store read-only and reports
+each column that holds an old name, with the number of messages carrying it there:
+`message_types.lion_class`, and the `lion_class` inside the `messages.node_metadata` JSON column.
+Rewriting those rows is the state store's own 2.0 schema step, driven by the same mapping.
 
 D2 item 4 asks for a load in a clean 2.0 environment, which cannot run at 1.5.0 because no 2.0
 package exists until the 2.0 candidate is built. In 1.5.0 the check loads converted output in a fresh process from which the

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,12 @@ from sqlalchemy import text
 
 from lionagi.migration.convert import Mapping
 from lionhub.serve.cli import state as state_cli
-from lionhub.serve.cli._state_old_names import OldName, find_old_names
+from lionhub.serve.cli._state_old_names import (
+    METADATA_COLUMN,
+    TYPE_COLUMN,
+    OldName,
+    find_old_names,
+)
 from lionhub.state import db as db_module
 from lionhub.state.db import StateDB
 
@@ -22,9 +28,27 @@ NEW_FORM = "lionhub.orchestration.work.form.WorkForm"
 INSTRUCTION = "lionagi.protocols.messages.instruction.Instruction"
 
 
+def _class(name) -> str:
+    return json.dumps({"lion_class": name})
+
+
+# (id, message_types row, node_metadata). Two messages name the old class in both places; one
+# names it only in its metadata, so the two places disagree; the rest hold a current name, no
+# name, or metadata that is malformed, not an object or not a string.
+_MESSAGES = (
+    ("a", 9001, _class(OLD_FORM)),
+    ("b", 9001, _class(OLD_FORM)),
+    ("c", 2, _class(INSTRUCTION)),
+    ("d", 2, _class(OLD_FORM)),
+    ("e", 2, "not json"),
+    ("f", 2, "[1]"),
+    ("g", 2, _class(5)),
+    ("h", 2, None),
+)
+
+
 async def _seed(path: Path) -> None:
-    """Two messages under an old class name, one under a current name, and an old name no
-    message uses."""
+    """The messages above, and an old class name no message uses."""
     async with StateDB(path) as db:
         async with db.transaction() as conn:
             for type_id, name in ((9001, OLD_FORM), (9002, "lionagi.work.form.Unused")):
@@ -32,14 +56,20 @@ async def _seed(path: Path) -> None:
                     text("INSERT INTO message_types (type_id, lion_class) VALUES (:id, :name)"),
                     {"id": type_id, "name": name},
                 )
-            for ident, type_id in (("a", 9001), ("b", 9001), ("c", 2)):
+            for ident, type_id, metadata in _MESSAGES:
                 await conn.execute(
                     text(
-                        "INSERT INTO messages (id, created_at, content, role, lion_class) "
-                        "VALUES (:id, 1.0, '{}', 'user', :type_id)"
+                        "INSERT INTO messages (id, created_at, node_metadata, content, role, "
+                        "lion_class) VALUES (:id, 1.0, :metadata, '{}', 'user', :type_id)"
                     ),
-                    {"id": ident, "type_id": type_id},
+                    {"id": ident, "type_id": type_id, "metadata": metadata},
                 )
+
+
+_FOUND = [
+    OldName(column=TYPE_COLUMN, old=OLD_FORM, new=NEW_FORM, messages=2),
+    OldName(column=METADATA_COLUMN, old=OLD_FORM, new=NEW_FORM, messages=3),
+]
 
 
 def _snapshot(directory: Path) -> dict[str, str]:
@@ -76,7 +106,7 @@ async def test_a_sqlite_store_is_reported_and_left_byte_for_byte_unchanged(tmp_p
     before = _snapshot(tmp_path)
     assert "state.db" in before
     found = await find_old_names(StateDB(path), Mapping.load())
-    assert found == [OldName(old=OLD_FORM, new=NEW_FORM, messages=2)]
+    assert found == _FOUND
     _assert_nothing_written(before, _snapshot(tmp_path))
 
 
@@ -123,10 +153,14 @@ def test_the_command_prints_each_old_name_with_its_new_name_and_count(
     args = _parser().parse_args(["state", "report-old-names"])
     assert state_cli.run_state(args) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:2] == ["old_name\tnew_name\tmessages", f"{OLD_FORM}\t{NEW_FORM}\t2"]
-    assert lines[2].startswith("1 stored class name(s) are rewritten by mapping ")
-    assert lines[2].endswith("The store was not changed.")
-    assert len(lines) == 3
+    assert lines[:3] == [
+        "column\told_name\tnew_name\tmessages",
+        f"{TYPE_COLUMN}\t{OLD_FORM}\t{NEW_FORM}\t2",
+        f"{METADATA_COLUMN}\t{OLD_FORM}\t{NEW_FORM}\t3",
+    ]
+    assert lines[3].startswith("1 stored class name(s) are rewritten by mapping ")
+    assert lines[3].endswith("The store was not changed.")
+    assert len(lines) == 4
     _assert_nothing_written(before, _snapshot(tmp_path))
 
 
