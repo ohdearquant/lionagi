@@ -1,0 +1,44 @@
+"""The runtime's tests (lionagi ADR-0147 Amendment 1 A4). They run on each of the runtime's own
+stores, and under the setting the runtime's suite has always kept: a warning fails the test."""
+
+import gc
+from pathlib import Path
+
+import pytest
+
+from tests.runtime import stores
+
+_HERE = Path(__file__).resolve().parent
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if _HERE in Path(item.path).resolve().parents:
+            item.add_marker(pytest.mark.filterwarnings("error"))
+
+
+@pytest.fixture
+def store():
+    """A fresh store, of the kind `stores.STORE_KIND` names, for a test that builds an `Actor`."""
+    return stores.store()
+
+
+@pytest.fixture(params=("memory", "sqlite"))
+def each_store(request, monkeypatch):
+    """The test once on each of the runtime's stores (lionagi ADR-0147 D2): in memory and in SQLite.
+    A module of the runtime's tests takes it for every test with `pytestmark`."""
+    monkeypatch.setattr(stores, "STORE_KIND", request.param)
+    return request.param
+
+
+@pytest.fixture
+def no_collection():
+    """For a test that takes the interpreter to its recursion limit on purpose. A garbage collection
+    that happened to run there would run some other object's finalizer with no stack left, and the
+    RecursionError it raises, unraisable, would fail the test by chance. Collection comes back as it
+    was, whether the test passed or failed."""
+    was = gc.isenabled()
+    gc.disable()
+    yield
+    if was:
+        gc.enable()

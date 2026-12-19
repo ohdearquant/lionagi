@@ -9,8 +9,7 @@ reads the results before it replies; the other side sees each turn as it lands.
 
 `entry_row` and `load_log` are the log's two directions: one JSON object per entry, and a log read
 back as a run's history (`RunRequest.history`), so a conversation continues from its own record.
-They live in `lionagi.runtime.checkpoint`, beside `entry_of`, so a served run's log is the same; this module
-re-exports them.
+They live in `lionagi.runtime.checkpoint`, beside `entry_of`, so a served run's log is the same.
 """
 
 from __future__ import annotations
@@ -20,10 +19,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from lionagi.runtime.actor import Actor, Handle, Inbound, Profile, Run, RunRequest
-from lionagi.runtime.checkpoint import entry_row, load_log
 from lionagi.runtime.record import Entry, Kind
 
-__all__ = ("END", "chat", "line", "entry_row", "load_log")
+__all__ = ("END", "chat", "line")
 
 END = ("/quit", "/exit", "/q")  # what the person types to end the conversation
 

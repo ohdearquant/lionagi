@@ -17,12 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lionagi.runtime.runstore import RunStore
 from lionagi.runtime import Actor, Profile, RunRequest
 from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.record import Kind
+from lionagi.runtime.runstore import RunStore
 
-__all__ = ("FlowError", "Step", "Flow", "Ended", "flow_from", "read", "render", "run_flow")
+__all__ = ("Cast", "FlowError", "Step", "Flow", "Ended", "flow_from", "read", "render", "run_flow")
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # whole: a step is named in other steps' templates
 _FLOW_KEYS = frozenset({"output", "parallel", "step"})

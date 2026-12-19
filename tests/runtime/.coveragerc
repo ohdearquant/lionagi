@@ -1,0 +1,13 @@
+# The runtime's coverage (lionagi ADR-0147 Amendment 1 A4): every line and branch of
+# lionagi.runtime, run with `--cov-config=tests/runtime/.coveragerc`. The body of a protocol's
+# method or an overload is `...`, which never runs.
+[run]
+branch = true
+source = lionagi.runtime
+
+[report]
+fail_under = 100
+show_missing = true
+skip_covered = true
+exclude_also =
+    ^\s*(async )?def [^#]*: \.\.\.$
