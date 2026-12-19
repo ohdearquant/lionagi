@@ -940,6 +940,11 @@ ABSENT: tuple[AbsentVerb, ...] = (
         ("doctor",),
         "Read-only inspection of the lifecycle store.",
     ),
+    *_absent(
+        "state",
+        ("report-old-names",),
+        "Stored message class names lionagi 2.0.0 no longer loads.",
+    ),
     # `plugin trust`/`hooks trust` are deliberately absent from this list too:
     # they're accounted for by FENCED_PATHS, and naming them here would
     # advertise the capability to the caller it's fenced from. So are

@@ -979,6 +979,46 @@ async def _migrate() -> str:
     return f"State store already at schema version {SCHEMA_VERSION}; nothing to migrate."
 
 
+def _report_old_names() -> int:
+    from lionagi._feature_errors import MissingFeatureError
+    from lionagi.ln.concurrency import run_async
+    from lionagi.migration.convert import Mapping, MappingError
+    from lionhub.orchestration.console import log_error
+    from lionhub.state.db import StateDB
+    from lionhub.state.engine import mask_credentials, mask_db_url
+
+    from ._state_old_names import find_old_names
+
+    try:
+        mapping = Mapping.load()
+    except MappingError as exc:
+        log_error(f"error reading the lionagi 2.0.0 mapping: {exc}")
+        return 1
+    db = StateDB()
+    try:
+        found = run_async(find_old_names(db, mapping))
+    except (ModuleNotFoundError, MissingFeatureError):
+        raise
+    except Exception as exc:  # noqa: BLE001 -- report store errors without their traceback
+        log_error(f"error reading state store: {mask_credentials(str(exc))}")
+        return 1
+    if found is None:
+        print(f"No state store at {mask_db_url(db.url)}, so no stored name needs converting.")
+        return 0
+    if not found:
+        print("No stored message class name needs converting for lionagi 2.0.0.")
+        return 0
+    print("column\told_name\tnew_name\tmessages")
+    for row in found:
+        print(f"{row.column}\t{row.old}\t{row.new}\t{row.messages}")
+    names = len({row.old for row in found})
+    print(
+        f"{names} stored class name(s) are rewritten by mapping {mapping.name} "
+        f"(sha256 {mapping.digest}). The store was not changed."
+    )
+    return 0
+
+
 def _state_version(argv: list[str]) -> dict[str, Any]:
     from lionagi._feature_errors import MissingFeatureError
     from lionagi.ln.concurrency import run_async
@@ -2060,6 +2100,17 @@ def add_state_subparser(subparsers: argparse._SubParsersAction) -> None:
         "--machine", action="store_true", help="Emit the versioned machine-readable result."
     )
 
+    state_sub.add_parser(
+        "report-old-names",
+        help="List stored message class names lionagi 2.0.0 no longer loads.",
+        description=(
+            "Read the configured SQLite or PostgreSQL state store without changing it, and list "
+            "each stored message class name the lionagi 2.0.0 mapping rewrites, the name it "
+            "becomes and how many messages carry it. Convert exported files with "
+            "'python -m lionagi.migration convert'."
+        ),
+    )
+
     consumers = state_sub.add_parser(
         "terminal-consumer",
         help="Inspect durable terminal notification consumers.",
@@ -2391,6 +2442,9 @@ def run_state(args: argparse.Namespace) -> int:
                 f"State store schema version {recorded} ({status}). This build uses version {target}."
             )
         return 0
+
+    if args.state_command == "report-old-names":
+        return _report_old_names()
 
     if args.state_command == "terminal-consumer":
         from lionhub.orchestration.console import log_error
