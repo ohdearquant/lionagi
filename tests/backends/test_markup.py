@@ -2,6 +2,8 @@
 (ADR-0151/D2), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
 parsed out into `tool_calls`, into the tags the parser reads."""
 
+import json
+
 from lionagi.backends.markup import normalize, tool_calls_text
 from lionagi.runtime.lndl import parse
 
@@ -132,5 +134,9 @@ def test_two_identical_native_calls_in_one_turn_are_two_calls():
 def test_arguments_nested_past_the_parsers_depth_are_kept_as_text():
     # only ValueError and TypeError were caught, so the RecursionError ended the call unread
     deep = "[" * 100_000 + "]" * 100_000
+    try:
+        value = json.loads(deep)  # an interpreter whose parser has no depth limit reads it whole
+    except RecursionError:
+        value = deep  # where the parser stops short of the depth, the call keeps the text
     (text,) = tool_calls_text([{"function": {"name": "run", "arguments": deep}}]).splitlines()
-    assert text.startswith("<lact ") and text.endswith(f">run(value={deep!r})</lact>")
+    assert text.startswith("<lact ") and text.endswith(f">run(value={value!r})</lact>")
