@@ -7,7 +7,7 @@ import urllib.parse
 
 import pytest
 
-from lionagi.backends import Anthropic, AnthropicError, credentials
+from lionagi.backends import Anthropic, AnthropicError, _transport, credentials
 from lionagi.backends import anthropic as mod
 from lionagi.backends.credentials import Key, Keychain
 from lionagi.runtime import Message
@@ -238,7 +238,7 @@ def test_a_429_waits_its_retry_after_and_a_5xx_backs_off_but_a_401_is_not_retrie
     )
     with pytest.raises(AnthropicError, match="HTTP 401"):
         asyncio.run(Anthropic(model="m", retries=3)([Message("user", "hi", name="j")]))
-    assert mod._wait(0, 10_000.0) == mod._RETRY_AFTER_MAX and mod._wait(2, None) == 8.0
+    assert mod._wait(0, 10_000.0) == _transport._RETRY_AFTER_MAX and mod._wait(2, None) == 8.0
 
 
 def test_a_refusal_before_any_billed_attempt_lands_an_envelope_with_a_complete_zero(monkeypatch):
@@ -881,7 +881,7 @@ def test_retry_after_as_an_http_date_is_read_against_now_and_every_wait_is_withi
     assert mod._retry_after({"retry-after": behind}) == 0.0
     assert mod._retry_after({"retry-after": "soon"}) is None and mod._retry_after({}) is None
     assert mod._wait(0, mod._retry_after({"retry-after": ahead})) <= 35.0
-    assert mod._wait(30, None) == mod._RETRY_AFTER_MAX and mod._wait(5, None) == 64.0
+    assert mod._wait(30, None) == _transport._RETRY_AFTER_MAX and mod._wait(5, None) == 64.0
 
 
 def test_a_transport_error_echoing_the_key_is_redacted_like_a_body(monkeypatch):

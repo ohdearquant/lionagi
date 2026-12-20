@@ -117,6 +117,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends._transport": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.anthropic": {
       "layer": "adapter",
       "owner": "backends"

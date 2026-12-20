@@ -15,13 +15,8 @@ dated below, per request at the request's tier; a served model the table lacks h
 from __future__ import annotations
 
 import asyncio
-import base64
-import datetime
-import email.utils
 import http.client
 import json
-import math
-import re
 import threading
 import time
 import urllib.error
@@ -33,6 +28,15 @@ from dataclasses import dataclass, field
 
 from lionagi.runtime.actor import Message, Reply
 
+from ._transport import (
+    _KEY,
+    _KEY_FORM,
+    _redact,
+    _retry_after,
+    _scrubbed,
+    _wait,
+    _windows,
+)
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
 from .markup import normalize, tool_calls_text
 
@@ -49,14 +53,6 @@ URL = "https://api.anthropic.com/v1/messages"
 VERSION = "2023-06-01"
 ENV = "ANTHROPIC_API_KEY"  # the variable the default credential provider reads
 TTLS = ("5m", "1h")
-# what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
-# at least the eight characters `_redact` matches by, so a shorter value cannot turn ordinary text into
-# a match and every encoding of the whole key holds a window
-_KEY = re.compile(r"[\x21-\x7e]{8,1024}")
-_KEY_FORM = "one line of printable ASCII, 8 to 1024 characters, which the request header takes"
-# the start every key of a provider's form shares, printed in its documentation: `sk-ant-api03-` here,
-# `sk-or-v1-` for the router. It names the form, never a key, so a window wholly inside it is no match
-_PUBLIC = re.compile(r"sk-(?:ant-[a-z]+[0-9]+|or-v[0-9]+)-")
 _EMPTY = "[empty]"  # a text block must hold text; an empty entry is sent as this
 _STOP = {
     "end_turn": "stop",
@@ -64,9 +60,6 @@ _STOP = {
     "max_tokens": "length",
     "tool_use": "tool_calls",
 }
-_RETRY_AFTER_MAX = (
-    120.0  # seconds; the longest one wait: a longer `Retry-After` or backoff waits this many
-)
 _COUNT_MAX = 10**9  # tokens; a count past this is no attempt's, and reads as unknown
 
 PRICES_DATED = "2026-10-09"
@@ -99,89 +92,6 @@ class AnthropicError(RuntimeError):
         self.headers = (
             headers or {}
         )  # the refusing response's, so its limits and request id are kept
-
-
-def _windows(key: str) -> dict[int, frozenset[str]]:
-    """Eight of the key's characters in a row, as each form a reader decodes prints them, keyed by the
-    width that takes: the key as sent and percent-escaped where an escaper must, eight characters; hex
-    in either case, sixteen; every byte percent-escaped, in either case, twenty-four, since a key of
-    unreserved characters is its own escaped form and only an escaper that escapes everything changes
-    it; base64, standard and URL-safe, from each of the three byte alignments a longer encoded text
-    can start it at, eight: two full groups, six of the key's bytes, which any eight of them in a row
-    hold whatever the alignment, and full groups only, so no neighbouring byte decides a character.
-    A window wholly inside the key's public start (`_PUBLIC`) is left out, so an answer that names the
-    form is not rewritten; every window holding a character past it stays, told apart by its place in
-    the form and never by its text, so a run of the secret part spelling the same characters matches."""
-    whole = _forms(key)
-    public = _PUBLIC.match(key)
-    # each form of the public start begins the same form of the key, every form here encoding byte by
-    # byte and base64 in full groups, so a window ending past that form's length holds a character past
-    # the start
-    head = _forms(public.group()) if public else {w: [""] * len(fs) for w, fs in whole.items()}
-    return {
-        w: frozenset(
-            f[j : j + w]
-            for f, h in zip(fs, head[w], strict=True)
-            for j in range(max(len(h) - w + 1, 0), len(f) - w + 1)
-        )
-        for w, fs in whole.items()
-    }
-
-
-def _forms(text: str) -> dict[int, list[str]]:
-    raw = text.encode()
-    forms: dict[int, list[str]] = {8: [text, urllib.parse.quote(text, safe="")], 16: [], 24: []}
-    forms[16] += [raw.hex(), raw.hex().upper()]
-    escaped = "".join(f"%{b:02X}" for b in raw)
-    forms[24] += [escaped, escaped.lower()]
-    for i in range(3):
-        part = raw[i:]
-        core = base64.b64encode(part[: len(part) // 3 * 3]).decode()
-        forms[8] += [core, core.replace("+", "-").replace("/", "_")]
-    return forms
-
-
-def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = None) -> str:
-    """The provider's text with the key, and eight of its characters in a row in any form `_windows`
-    names, replaced: an echo of the request's credential that a reader could decode reaches no error,
-    envelope or reply (lion1 ADR-0028/C3). An echo built to evade, split or re-encoded, is not recognised:
-    the provider holds the key already, and what this guards is an accidental copy into the records."""
-    text = text.replace(key, "[key]")
-    windows = _windows(key) if windows is None else windows
-    spans = sorted(
-        (j, j + w)
-        for w, ws in windows.items()
-        if ws
-        for j in range(len(text) - w + 1)
-        if text[j : j + w] in ws
-    )
-    if not spans:
-        return text
-    merged = [list(spans[0])]
-    for start, end in spans[1:]:
-        if start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    out, at = [], 0
-    for start, end in merged:
-        out += [text[at:start], "[key]"]
-        at = end
-    return "".join(out) + text[at:]
-
-
-def _scrubbed(value: object, key: str, windows: dict[int, frozenset[str]]) -> tuple[object, bool]:
-    """A parsed body with every string in it, names included, redacted of the key; and whether any was."""
-    if isinstance(value, str):
-        clean = _redact(value, key, windows)
-        return clean, clean != value
-    if isinstance(value, list):
-        items = [_scrubbed(v, key, windows) for v in value]
-        return [v for v, _ in items], any(c for _, c in items)
-    if isinstance(value, dict):
-        pairs = [(_scrubbed(k, key, windows), _scrubbed(v, key, windows)) for k, v in value.items()]
-        return {k: v for (k, _), (v, _) in pairs}, any(ck or cv for (_, ck), (_, cv) in pairs)
-    return value, False
 
 
 def priced(model: str) -> bool:
@@ -612,35 +522,6 @@ def _limits(headers: dict) -> dict:
 
 def _transient(message: str) -> bool:
     return message.startswith(("HTTP 429", "HTTP 5", "request failed"))
-
-
-def _wait(attempt: int, retry_after: float | None) -> float:
-    """The backoff, or the provider's `Retry-After` when it gave one, either within the one bound."""
-    if retry_after is not None:
-        return min(max(retry_after, 0.0), _RETRY_AFTER_MAX)
-    return min(2.0 * 2**attempt, _RETRY_AFTER_MAX)
-
-
-def _retry_after(headers: dict) -> float | None:
-    """`Retry-After` in seconds, or as an HTTP date read against now; None when absent or unreadable."""
-    v = headers.get("retry-after")
-    if v is None:
-        return None
-    try:
-        delay = float(v)
-    except ValueError:
-        pass
-    else:
-        return delay if math.isfinite(delay) else None  # `nan` would wait forever, `inf` is no wait
-    try:
-        at = email.utils.parsedate_to_datetime(v)
-    except (TypeError, ValueError, IndexError):
-        return None
-    if at is None:
-        return None
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=datetime.UTC)
-    return max((at - datetime.datetime.now(datetime.UTC)).total_seconds(), 0.0)
 
 
 def _post(

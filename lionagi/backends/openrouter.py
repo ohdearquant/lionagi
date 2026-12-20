@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 
 from lionagi.runtime.actor import Message, Reply
 
-from .anthropic import (
+from ._transport import (
     _KEY,
     _KEY_FORM,
     _redact,

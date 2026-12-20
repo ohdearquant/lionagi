@@ -8,8 +8,8 @@
     "lionagi/backends/__init__.py": [
       "from .anthropic import Anthropic, AnthropicError",
       "from .catalog import CATALOG, Catalog, CatalogError, Model, Provider, Resolved",
-      "from .openrouter import OpenRouter, OpenRouterError",
-      "__all__ = (\n    \"CATALOG\",\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"Model\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n    \"Provider\",\n    \"Resolved\",\n)"
+      "from .openrouter import ChatCompletions, ChatCompletionsError, OpenRouter, OpenRouterError",
+      "__all__ = (\n    \"CATALOG\",\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"Model\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n    \"Provider\",\n    \"Resolved\",\n)"
     ],
     "lionagi/backends/anthropic.py": [
       "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"priced\",\n    \"Anthropic\",\n)"
@@ -24,7 +24,7 @@
       "__all__ = (\"normalize\", \"tool_calls_text\")"
     ],
     "lionagi/backends/openrouter.py": [
-      "__all__ = (\n    \"URL\",\n    \"OpenRouterError\",\n    \"OpenRouter\",\n)"
+      "__all__ = (\n    \"URL\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
     ]
   },
   "public_definitions": {
@@ -53,8 +53,8 @@
       "tool_calls_text"
     ],
     "lionagi/backends/openrouter.py": [
-      "OpenRouter",
-      "OpenRouterError"
+      "ChatCompletions",
+      "ChatCompletionsError"
     ]
   }
 }
