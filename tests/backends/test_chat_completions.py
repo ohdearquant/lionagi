@@ -1,8 +1,11 @@
 """The OpenAI-compatible backend at a server other than OpenRouter (lionagi ADR-0157 D9)."""
 
 import asyncio
+import copy
+import dataclasses
 import io
 import json
+import os
 
 import pytest
 from pydantic import BaseModel
@@ -97,6 +100,85 @@ def test_a_default_key_whose_address_moved_after_construction_is_refused_unsent(
         asyncio.run(backend([Message("user", "hi")]))
     assert sent == []
     assert backend.calls[-1]["attempts"] == 0
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_openrouters_key_never_rides_another_address_however_the_backend_got_there(
+    monkeypatch, given
+):
+    # left out or named outright, OPENROUTER_API_KEY is read for OpenRouter alone: a copy moved to
+    # another url is refused when it is built, and one whose url is set afterwards when it is called
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made.up.router.key.0123456789")
+    sent = _recording(monkeypatch, _ok("sent"))
+    other = "https://api.example.com/v1/chat/completions"
+    kw = {"credentials": Environment("OPENROUTER_API_KEY")} if given else {}
+    backend = ChatCompletions(model="m", routing=False, **kw)
+    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+        dataclasses.replace(backend, url=other)
+    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+        ChatCompletions(model="m", url=other, routing=False, **kw)
+    moved = copy.deepcopy(backend)
+    moved.url = other
+    with pytest.raises(ChatCompletionsError, match="give the backend credentials for it"):
+        asyncio.run(moved([Message("user", "hi")]))
+    assert sent == []
+    # another variable at another url is the caller's own choice, and goes out
+    mine = dataclasses.replace(backend, url=other, credentials=Environment("EXAMPLE_API_KEY"))
+    monkeypatch.setenv("EXAMPLE_API_KEY", "sk-made.up.example.key.0123456789")
+    assert asyncio.run(mine([Message("user", "hi")])) == "sent"
+    (req,) = sent
+    assert req.full_url == other
+
+
+def test_openrouters_key_from_any_provider_is_refused_at_another_address(monkeypatch):
+    # the guard follows the key, not the provider: one written by hand that hands over the value of
+    # OPENROUTER_API_KEY, or wraps the default, is refused before anything is sent
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made.up.router.key.0123456789")
+    sent = _recording(monkeypatch, _ok("sent"), _ok("sent"))
+    other = "https://api.example.com/v1/chat/completions"
+    wrapped = Environment("OPENROUTER_API_KEY")
+
+    async def later():
+        return wrapped()
+
+    for provider in (lambda: os.environ["OPENROUTER_API_KEY"], later, lambda: wrapped()):
+        backend = ChatCompletions(model="m", url=other, routing=False, credentials=provider)
+        with pytest.raises(ChatCompletionsError, match="give the backend credentials for it"):
+            asyncio.run(backend([Message("user", "hi")]))
+        assert backend.calls[-1]["attempts"] == 0
+    assert sent == []
+    # another key at the other address goes out, and OpenRouter's key at OpenRouter's own address
+    mine = ChatCompletions(
+        model="m", url=other, routing=False, credentials=lambda: "sk-made.up.example.key.0123456789"
+    )
+    assert asyncio.run(mine([Message("user", "hi")])) == "sent"
+    home = ChatCompletions(
+        model="m", routing=False, credentials=lambda: os.environ["OPENROUTER_API_KEY"]
+    )
+    assert asyncio.run(home([Message("user", "hi")])) == "sent"
+    assert [r.full_url for r in sent] == [other, mod.URL]
+
+
+@pytest.mark.parametrize("later", ["unset", "changed"])
+def test_openrouters_key_kept_by_a_provider_is_refused_after_the_variable_moves(monkeypatch, later):
+    # a key in OpenRouter's own form is OpenRouter's wherever it came from: a provider that read it
+    # once and kept it cannot carry it elsewhere after the variable is unset or changed
+    kept = "sk-or-v1-made.up.router.key.0123456789"
+    monkeypatch.setenv("OPENROUTER_API_KEY", kept)
+    provider = (lambda key: lambda: key)(os.environ["OPENROUTER_API_KEY"])
+    if later == "unset":
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+    else:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made.up.other.key.0123456789")
+    sent = _recording(monkeypatch, _ok("sent"))
+    other = "https://api.example.com/v1/chat/completions"
+    backend = ChatCompletions(model="m", url=other, routing=False, credentials=provider)
+    with pytest.raises(ChatCompletionsError, match="is OpenRouter's key"):
+        asyncio.run(backend([Message("user", "hi")]))
+    assert sent == [] and backend.calls[-1]["attempts"] == 0
+    home = ChatCompletions(model="m", routing=False, credentials=provider)
+    assert asyncio.run(home([Message("user", "hi")])) == "sent"
+    assert [r.full_url for r in sent] == [mod.URL]
 
 
 def test_an_address_is_checked_again_at_the_request():

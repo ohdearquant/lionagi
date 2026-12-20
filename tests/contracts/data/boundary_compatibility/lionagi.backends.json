@@ -2,6 +2,9 @@
   "environment_lookups": {
     "lionagi/backends/credentials.py": [
       "os.environ.get:self.variable"
+    ],
+    "lionagi/backends/openrouter.py": [
+      "os.environ.get:ENV"
     ]
   },
   "package_exports": {
