@@ -7,6 +7,8 @@
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0005 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0150](ADR-0150-the-bounds.md), [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md), [ADR-0151](ADR-0151-the-language.md)
 
+> **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. Where this record names the note store a handler's `Context` carries, or a note that `Context.get` reads (S6), it describes lion1's.
+
 ## Context
 
 Each thing the model asks for goes through one order: checked, permitted, gated, run, reported. The

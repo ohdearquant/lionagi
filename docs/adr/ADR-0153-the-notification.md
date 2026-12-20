@@ -7,6 +7,8 @@
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0006 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0150](ADR-0150-the-bounds.md), [ADR-0149](ADR-0149-the-run.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)
 
+> **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. The `notes written:` line and turn one's `notes kept:` line are lion1's notification; the runtime writes neither.
+
 ## Context
 
 With nothing awaited inline, the model needs one place to learn what settled, what was refused and
