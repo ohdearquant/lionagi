@@ -7,6 +7,7 @@ door the loop does not watch."""
 import asyncio
 import dataclasses
 import gc
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -823,7 +824,7 @@ def test_a_history_that_does_not_replay_leaves_no_live_run(twice, store):
 
 
 def test_two_live_runs_of_one_actor_never_share_an_id(monkeypatch, store):
-    # the registry is keyed by the 8-hex id: a second live run with the first's id would take its place
+    # the registry is keyed by the run id: a second live run with the first's id would take its place
     # there, and the second's end would then remove the first
     import uuid
 
@@ -855,7 +856,8 @@ def test_two_live_runs_of_one_actor_never_share_an_id(monkeypatch, store):
         return await first, second, live
 
     first, second, live = asyncio.run(both())
-    assert first.id == "5eed5eed" and second.id != first.id and len(second.id) == 8
+    assert first.id == Drawn.hex and second.id != first.id
+    assert re.fullmatch(r"[0-9a-f]{32}", second.id)  # a whole UUID4, as the store keys rows by it
     assert live == {first.id: first}  # the second run's end left the first where it was
     assert (
         isinstance(first.outcome, Success)

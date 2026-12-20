@@ -421,9 +421,11 @@ class Inbound:
 
 class Run:
     def __init__(self, actor: Actor, profile: Profile, request: RunRequest):
-        self.id = uuid.uuid4().hex[:8]
+        # a whole UUID4: the store keys rows by this id across every run it has held, and an open that
+        # matches a held row is read as a retry, so a shorter id would let two runs share one record
+        self.id = uuid.uuid4().hex
         while self.id in actor.runs:  # an answer finds a live run by this id: no two share one
-            self.id = uuid.uuid4().hex[:8]
+            self.id = uuid.uuid4().hex
         self.actor = actor
         self.profile = profile
         self.request = request
