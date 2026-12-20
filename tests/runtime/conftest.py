@@ -40,6 +40,14 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(pytest.mark.filterwarnings(*_LEAKED))
 
 
+@pytest.fixture(autouse=True)
+def _close_stores():
+    """Close each SQLite store the test made through `stores.store()` once the test ends, so no
+    connection is left for a later garbage collection to report on another test."""
+    yield
+    stores.close_all()
+
+
 @pytest.fixture
 def store():
     """A fresh store, of the kind `stores.STORE_KIND` names, for a test that builds an `Actor`."""
