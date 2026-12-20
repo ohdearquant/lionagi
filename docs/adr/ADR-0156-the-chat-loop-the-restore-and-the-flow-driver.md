@@ -51,7 +51,8 @@ actor's inbox. A turn with no command is the reply: the run's `wait` asks for th
 with commands runs them, and the model reads their results before it replies.
 
 The other side ends the conversation with no message or with one of `/quit`, `/exit` and `/q`; ended
-before the first message, no run starts. The conversation's `accept` refuses every `OUT{}`, telling
+before the first message, no run starts and `chat` returns `None`, leaving the caller to decide
+whether the process exits. The conversation's `accept` refuses every `OUT{}`, telling
 the model the other side ends it, and the run's bounds apply to the refusals
 ([ADR-0150](ADR-0150-the-bounds.md)). A `notice` reaches the model as an inbound INPUT in the first
 turn: what the caller knows and the model must hear.
