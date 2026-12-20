@@ -43,12 +43,15 @@ async def chat(
     origin: str = "console",
     history: tuple[Entry, ...] = (),
     notice: str | None = None,
-) -> Run:
+) -> Run | None:
     """Run one conversation. `ask` returns the next message, or None to end; `say` gets each record
     entry once, in order, as the run grows, the replayed `history` included, and whatever the record
     holds when the run ends however it ends. The first message is asked for when `first` is None. A
     `notice` reaches the model as an inbound INPUT from `origin` in the first turn: what the console
-    knows and the model must hear (a previous session that ended with commands unsettled)."""
+    knows and the model must hear (a previous session that ended with commands unsettled).
+
+    A conversation ended before its first message starts no run and returns None; what that means
+    for the process (a console exits, a server keeps serving) is the caller's to decide."""
     printed = -1  # the last seq said; the record starts at 0
     runs: list[Run] = []
 
@@ -92,7 +95,7 @@ async def chat(
     try:
         opening = first if first is not None else await ask()
         if opening is None or opening.strip() in END:
-            raise SystemExit(0)
+            return None
         if notice:
             inbound(notice)
         request = RunRequest(

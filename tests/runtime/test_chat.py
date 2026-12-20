@@ -74,9 +74,8 @@ def test_the_person_ends_the_conversation_with_no_message_or_an_end_word(last):
 def test_a_conversation_ended_before_its_first_message_starts_no_run(opening):
     actor, profile = talker()
     said: list = []
-    with pytest.raises(SystemExit) as ended:
-        asyncio.run(chat(actor, profile, scripted(), asks(opening), say=said.append))
-    assert ended.value.code == 0 and actor.runs == {} and said == []
+    run = asyncio.run(chat(actor, profile, scripted(), asks(opening), say=said.append))
+    assert run is None and actor.runs == {} and said == []
 
 
 def test_a_given_first_message_is_not_asked_for():

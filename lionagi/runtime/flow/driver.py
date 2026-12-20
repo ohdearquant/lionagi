@@ -256,7 +256,8 @@ async def run_flow(
     `opened` told each id as its run opens, a fanout's items `flow.parallel` at once. The first step that
     ends other than in success stops the flow, and no later step opens."""
     reads = read(flow, variables)
-    flow_id = uuid.uuid4().hex[:8]
+    # a whole UUID4, as a run's id is: the store keys the flow's row by it
+    flow_id = uuid.uuid4().hex
     done: dict[str, tuple[Any, Any]] = {}
     outcome, output, failed = "stopped", None, None
     pending: BaseException | None = None

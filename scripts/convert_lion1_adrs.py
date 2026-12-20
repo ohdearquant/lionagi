@@ -8,7 +8,12 @@ The conversion below is everything that changes in a record's text:
   file; a reference to a record that is not migrated reads "lion1 ADR-NNNN" and links nowhere;
 - a source path under ``src/lion1/`` is repointed to ``lionagi/runtime/``, and a test path whose
   module moved to ``tests/runtime/`` is repointed there;
-- the sections of lion1 ADR-0007 that describe notes are marked removed by ADR-0147 D3;
+- the sections of lion1 ADR-0007 that describe notes are marked removed by ADR-0147 D3, and its
+  S2, whose point stands beside a note store, is marked amended;
+- lion1 ADR-0001, ADR-0005 and ADR-0006, which name notes in passing, open with a banner saying
+  which of their mentions describe lion1's notes;
+- a path naming lion1's notes module (``src/lion1/notes.py`` or ``hub/notes.py``) is marked as
+  lion1's, since no file of this repository holds it;
 - outside a code fence a run of blank lines becomes one, and a fence that opens without a
   language opens as ``text``, as the documentation's markdown lint asks.
 
@@ -126,6 +131,24 @@ NOTES_HEADINGS = (
     "### D7:",
 )
 NOTES_CONSEQUENCES = ("- **S4**: ", "- **S6**: ")
+# A consequence whose point stands but which also names the note store: marked, kept whole.
+NOTES_AMENDED = ("- **S2**: ",)
+
+# The records that name notes in passing: a banner under the header says which mentions are lion1's.
+NOTES_BANNERS = {
+    1: (
+        "Where this record names a profile's note store, the note commands among the default"
+        " handlers or the actor's note stores, it describes lion1's."
+    ),
+    5: (
+        "Where this record names the note store a handler's `Context` carries, or a note that"
+        " `Context.get` reads (S6), it describes lion1's."
+    ),
+    6: (
+        "The `notes written:` line and turn one's `notes kept:` line are lion1's notification;"
+        " the runtime writes neither."
+    ),
+}
 
 _FRONT_KEYS = frozenset({"adr", "status", "liveness", "date", "area", "kind", "depends_on", "tags"})
 _STATUS = {"draft": "Proposed"}
@@ -139,6 +162,7 @@ _BARE = re.compile(r"(?<![\w/-])ADR-(?P<n>\d{4})(?![\w])")
 _REFERENCE = re.compile(rf"{_WIKI.pattern}|{_BARE.pattern.replace('(?P<n>', '(?P<m>')}")
 _SOURCE_PATH = re.compile(r"`src/lion1/(?P<mod>[a-z_]+)\.py`")
 _TEST_PATH = re.compile(r"`tests/(?P<mod>test_[a-z_]+)\.py`")
+_NOTES_PATH = re.compile(r"(?<!lion1's )`(?:src/lion1|hub)/notes\.py`")
 
 
 class ConversionError(ValueError):
@@ -177,6 +201,8 @@ def _paths(text: str) -> str:
     def source(m: re.Match[str]) -> str:
         mod = m.group("mod")
         return f"`lionagi/runtime/{mod}.py`" if mod in RUNTIME_MODULES else m.group(0)
+
+    text = _NOTES_PATH.sub(lambda m: f"lion1's {m.group(0)}", text)
 
     def test(m: re.Match[str]) -> str:
         mod = m.group("mod")
@@ -246,6 +272,7 @@ def _mark_notes(body: str) -> str:
     for line in lines:
         heading = next((h for h in NOTES_HEADINGS if line.startswith(h)), None)
         bullet = next((c for c in NOTES_CONSEQUENCES if line.startswith(c)), None)
+        amended = next((c for c in NOTES_AMENDED if line.startswith(c)), None)
         if heading is not None:
             seen.add(heading)
             out += [
@@ -257,9 +284,16 @@ def _mark_notes(body: str) -> str:
         elif bullet is not None:
             seen.add(bullet)
             out.append(f"{bullet}_Removed by {REMOVED}._ {line[len(bullet) :]}")
+        elif amended is not None:
+            seen.add(amended)
+            out.append(
+                f"{amended}_Amended by {REMOVED}: no run keeps a note store, so where this"
+                " item says a run keeps only its note store, it keeps only its record._ "
+                f"{line[len(amended) :]}"
+            )
         else:
             out.append(line)
-    absent = set(NOTES_HEADINGS + NOTES_CONSEQUENCES) - seen
+    absent = set(NOTES_HEADINGS + NOTES_CONSEQUENCES + NOTES_AMENDED) - seen
     if absent:
         raise ConversionError(f"lion1 ADR-0007 lacks {', '.join(sorted(absent))}")
     return "\n".join(out)
@@ -298,7 +332,13 @@ def convert(n: int, source: str) -> str:
         line = next(x for x in converted.split("\n") if "[[" in x)
         raise ConversionError(f"lion1 ADR-{n:04d}: a link this conversion does not read: {line!r}")
     title, _, after = converted.partition("\n")
-    return _tidy(f"{title}\n\n{_header(m, n, fields)}\n{after}")
+    banner = ""
+    if n in NOTES_BANNERS:
+        banner = (
+            f"\n\n> **Superseded in part by {REMOVED}.** The runtime keeps no notes; a host offers"
+            f" them as a tool. {NOTES_BANNERS[n]}\n"
+        )
+    return _tidy(f"{title}\n\n{_header(m, n, fields)}{banner}\n{after}")
 
 
 def source_at_commit(m: Migrated) -> str:
