@@ -241,13 +241,23 @@ def test_a_source_the_conversion_does_not_read_is_refused(source: str) -> None:
         convert(2, source)
 
 
-@pytest.mark.parametrize("n", [1, 5, 6])
-def test_a_record_that_names_notes_in_passing_opens_with_a_banner_under_its_header(n: int) -> None:
+@pytest.mark.parametrize(
+    ("n", "names"),
+    [
+        (1, "the note commands among the default handlers or the actor's note stores"),
+        (5, "or a note that `Context.get` reads (S6), it describes lion1's."),
+        (6, "turn one's `notes kept:` line are lion1's notification; the runtime writes neither."),
+    ],
+)
+def test_a_record_that_names_notes_in_passing_opens_with_a_banner_under_its_header(
+    n: int, names: str
+) -> None:
     banner = "> **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.**"
     out = convert(n, _source("Body.", adr=f"ADR-{n:04d}"))
     assert out.count(banner) == 1
     head, _, body = out.partition(banner)
     assert "- **Relations**:" in head and "Body." in body
+    assert names in body.partition("Body.")[0]
     assert banner not in convert(2, _source("Body."))
 
 
@@ -285,7 +295,8 @@ def test_the_notes_sections_of_the_record_are_marked_removed() -> None:
     )
     assert (
         "- **S2**: _Amended by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3: no run"
-        " keeps a note store._ A checkpoint." in out
+        " keeps a note store, so where this item says a run keeps only its note store, it keeps"
+        " only its record._ A checkpoint." in out
     )
     with pytest.raises(ConversionError, match="lacks ### D7:"):
         convert(7, source.replace("### D7:", "### D9:"))

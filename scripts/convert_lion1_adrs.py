@@ -287,7 +287,8 @@ def _mark_notes(body: str) -> str:
         elif amended is not None:
             seen.add(amended)
             out.append(
-                f"{amended}_Amended by {REMOVED}: no run keeps a note store._ "
+                f"{amended}_Amended by {REMOVED}: no run keeps a note store, so where this"
+                " item says a run keeps only its note store, it keeps only its record._ "
                 f"{line[len(amended) :]}"
             )
         else:

@@ -331,7 +331,7 @@ it would clobber it.
 
 - **S1**: One render differs from the last by what was appended, so the provider's prefix holds
   until a directive moves it.
-- **S2**: _Amended by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3: no run keeps a note store._ A run checkpoint exists only for the long-running agent's continuous run, replayed as
+- **S2**: _Amended by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3: no run keeps a note store, so where this item says a run keeps only its note store, it keeps only its record._ A run checkpoint exists only for the long-running agent's continuous run, replayed as
   history (lion1 ADR-0013/C7); any other run keeps only its note store and does
   not resume; a chat does.
 - **S3**: The context layer is barely exercised on short tasks (109 `<lvar>`, 6 notes, 9 context
