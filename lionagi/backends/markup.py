@@ -187,13 +187,13 @@ _LITERALS = ("True", "False", "None")
 # the command-name form the parser reads, and an alias already given in the answer's own text
 _COMMAND = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 _GIVEN = re.compile(r"<lact\s+([A-Za-z_]\w*)")
-# the command a call is written under when it names a tool outside that form: no backend offers a tool
+# the command a call is written under when it names no tool that was offered: no backend offers a tool
 # of this name, so the runtime refuses it as unknown, the name the provider gave among its arguments
 _UNOFFERED = "unoffered_tool"
-# the field a call's arguments are handed on whole under when they do not read as its command's fields:
-# no tool offered through the provider's schemas has a field of this name, so that text can only fail
-# the command's spec, never stand in for a field of it
-_RAW = "arguments"
+# the command a call is written under when its arguments do not read as a command's fields, with the
+# command it named and the text it gave: no backend offers a tool of this name either, so the runtime
+# refuses it as unknown and the named command never sees arguments it did not ask for
+_UNREAD = "unread_arguments"
 
 
 def _keyword(key: object) -> bool:
@@ -207,24 +207,24 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
     same command, so the parse, the privilege check, the handler and the record are the ones an LNDL
     answer reaches.
 
-    `names` maps the name each tool was offered under to its command; a call naming a tool that was not
-    offered keeps the name it gave, and the runtime refuses it as unknown. A call's id is its alias when
+    `names` maps the name each tool was offered under to its command. A call naming anything else, a
+    command's own dotted name among them, goes as `unoffered_tool` with the name it gave, which the
+    runtime refuses as unknown: only an offered name reaches a command. A call's id is its alias when
     the parser reads it as one, so the record names it as the provider did; otherwise, or when the id
     is used twice, in the calls or in the text, the alias is derived from the call. Arguments are written
     as Python literals, which the parser reads back as the same values, tag-shaped text inside a string
-    included. Arguments that are not a JSON object of keys written bare, or hold a number with no
-    literal, are handed on whole as `arguments`, so the model is told the call did not read as its
-    command's fields rather than having it run with fields guessed. A name outside the command-name
-    form is no tool's: the call goes as `unoffered_tool`, which the runtime refuses, with the name
-    given. Nothing the model chose is written where the parser would read it as markup, so one call is
-    one command."""
+    included. A call whose arguments are not a JSON object of keys written bare, or hold a number with
+    no literal, goes as `unread_arguments` with the command it named and the text it gave, which the
+    runtime refuses as unknown: the command never runs on fields guessed, nor on its defaults with the
+    text dropped. Nothing the model chose is written where the parser would read it as markup, so one
+    call is one command."""
     parts = [content] if content else []
     seen: dict[str, int] = {}
     used: set[str] = set(_GIVEN.findall(content or ""))
     for call in calls:
         fn = call.get("function") or {}
         offered = str(fn.get("name") or "")
-        name = names.get(offered, offered)
+        name = names.get(offered)
         raw = fn.get("arguments")
         try:
             if not isinstance(raw, str):
@@ -235,12 +235,12 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
             args = json.loads(raw.strip() or "{}", parse_constant=_refused, parse_float=_finite)
         except (ValueError, TypeError, RecursionError):
             args = None
-        if not isinstance(args, dict) or not all(_keyword(k) for k in args):
-            written = f"{_RAW}={raw!r}"
+        if name is None:
+            name, written = _UNOFFERED, f"name={offered!r}, arguments={raw!r}"
+        elif not isinstance(args, dict) or not all(_keyword(k) for k in args):
+            name, written = _UNREAD, f"name={name!r}, arguments={raw!r}"
         else:
             written = ", ".join(f"{k}={v!r}" for k, v in args.items())
-        if not _COMMAND.fullmatch(name):
-            name, written = _UNOFFERED, f"name={offered!r}, {_RAW}={raw!r}"
         ident = call.get("id")
         if (
             isinstance(ident, str)

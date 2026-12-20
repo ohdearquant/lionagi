@@ -50,8 +50,8 @@ from ._transport import (
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
 from .markup import (
     _COMMAND,
-    _RAW,
     _UNOFFERED,
+    _UNREAD,
     _keyword,
     native_calls_text,
     normalize,
@@ -373,10 +373,8 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
     """Each spec as the provider's tool schema, derived from the spec alone, and the map from the name
     each is offered under back to its command. A command's dots, which the protocol does not take in
     a name, are offered as `__`; two specs offered under one name are refused, as is a name the
-    protocol would refuse, a command outside the form the parser reads, a field a call could not name
-    bare, and a field named `arguments`, the name a call whose arguments do not read is handed on
-    under, so every call the provider makes to an offered tool is written back as its command and a
-    call that does not read can only fail its command's spec."""
+    protocol would refuse, a command outside the form the parser reads, and a field a call could not
+    name bare, so every call the provider makes to an offered tool is written back as its command."""
     schemas: list[dict] = []
     names: dict[str, str] = {}
     for spec in specs:
@@ -386,7 +384,7 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
         offered = command.replace(".", "__")
         if not _TOOL_NAME.fullmatch(offered):
             raise ValueError(f"spec {command!r} has no name a tool schema takes: {offered!r}")
-        if not _COMMAND.fullmatch(command) or command == _UNOFFERED:
+        if not _COMMAND.fullmatch(command) or command in (_UNOFFERED, _UNREAD):
             raise ValueError(f"spec {command!r} has no name a call is written back under")
         if offered in names:
             raise ValueError(
@@ -399,11 +397,6 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
             raise ValueError(
                 f"spec {command!r} offers fields a call cannot name bare: {bare}; give each an "
                 "alias that is a Python name"
-            )
-        if _RAW in schema.get("properties", {}):
-            raise ValueError(
-                f"spec {command!r} offers a field named {_RAW!r}, the name a call whose arguments do "
-                "not read is handed on under; give the field another alias"
             )
         function = {"name": offered, "parameters": schema}
         if schema.get("description"):
