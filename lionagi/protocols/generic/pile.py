@@ -195,7 +195,6 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     item_type: set | None = Field(
         default=None,
         description="Set of allowed types for items in the pile.",
-        exclude=True,
     )
     progression: Progression = Field(
         default_factory=Progression,
