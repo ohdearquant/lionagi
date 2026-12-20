@@ -22,7 +22,6 @@ Source: `Actor._dispatch`, `Actor._perform`, `Actor._execute`, `Context` and `Ha
 
 ## Definitions
 
-
 - **dispatch**: the order a command goes through (C1).
 - **`Context`**: what a handler is given beside its request: the run, the alias being settled, the
   profile, `get(name)` to dereference any pointer, the note store, `emit` for further events, and
@@ -290,7 +289,6 @@ runs under `-I` with lion's own interpreter (C7).
 | A shell after hook that rewrites the result          | a shell verdict on a value is a second parser; a Python after hook does it          |
 | Effect domains named by resource (a path, a key) | on the bench three classes save 17% of the serial steps and no turn needed a name; names are a later record when a measured block asks for them (S7) |
 | One class, ordered or pure | reads are one command in three on the bench and overlap only under a `read` class (S7) |
-
 
 ## Consequences
 

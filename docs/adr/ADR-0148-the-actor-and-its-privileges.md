@@ -75,8 +75,6 @@ in the Operable does not exist in the model's world.
 - **Violated when**: a profile naming a Spec outside the Operable or a privilege the actor lacks is
   admitted to a run, or a profile carries an address, credentials or a model of its own.
 
-
-
 `Actor.check` refuses, with `ProfileError`, one whose Specs are not in the Operable or whose
 privileges are not a subset of the actor's; the check runs before any turn. A profile whose `specs`
 is None presents the actor's whole Operable, so only its privileges are checked.

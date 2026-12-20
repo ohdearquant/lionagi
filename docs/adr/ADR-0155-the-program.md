@@ -146,7 +146,7 @@ rule, not a record rule: the record holds every value whole
 
 A program is written in a fenced block, statements by line, blocks by indent:
 
-```
+```text
 note["book1"] = {title: "…", description: "…", author: "…"}
 similar = search_similar(input=*note["book1"].title + " " + *note["book1"].description, candidates=*catalog)
 chosen = *similar if *similar != [] else DO search_similar(input=*note["book1"].title, candidates=*catalog)

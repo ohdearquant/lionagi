@@ -350,6 +350,12 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "Subscript(value=Name(id='Generic', ctx=Load()), slice=Tuple(elts=[Name(id='K', ctx=Load()), Name(id='V', ctx=Load())], ctx=Load()), ctx=Load())",
     ): "``Generic[K, V]``, the typing generic base",
     (
+        "lionagi.runtime.lndl",
+        "Aliases",
+        "class-base-subscript",
+        "Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())",
+    ): "``list[str]``, a builtin list of alias names",
+    (
         "lionagi.ln.concurrency.primitives",
         "Queue",
         "class-base-subscript",

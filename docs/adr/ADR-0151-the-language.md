@@ -62,7 +62,7 @@ in `lionagi/runtime/actor.py`; a provider's own formats are read in the backend
 - **Violated when**: the parser acts on text outside the three forms, or a form is read in a way the
   guidance does not state.
 
-```
+```text
 <lvar alias>value</lvar>                        name a value
 <lvar spec.field alias>value</lvar>              name a value that fills one output field
 <lact alias>name(field=..., x=*other)</lact>     ask for something to happen

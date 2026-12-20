@@ -8,7 +8,9 @@ The conversion below is everything that changes in a record's text:
   file; a reference to a record that is not migrated reads "lion1 ADR-NNNN" and links nowhere;
 - a source path under ``src/lion1/`` is repointed to ``lionagi/runtime/``, and a test path whose
   module moved to ``tests/runtime/`` is repointed there;
-- the sections of lion1 ADR-0007 that describe notes are marked removed by ADR-0147 D3.
+- the sections of lion1 ADR-0007 that describe notes are marked removed by ADR-0147 D3;
+- outside a code fence a run of blank lines becomes one, and a fence that opens without a
+  language opens as ``text``, as the documentation's markdown lint asks.
 
 ``tests/docs/test_lion1_adr_migration.py`` reads each source at ``SOURCE_COMMIT`` and requires
 the record in docs/adr/ to equal its conversion.
@@ -263,6 +265,22 @@ def _mark_notes(body: str) -> str:
     return "\n".join(out)
 
 
+def _tidy(text: str) -> str:
+    """`text` with one blank line where it had several, outside code fences, and ``text`` on
+    every fence that opens without a language; a fence's contents are left as they are."""
+    out: list[str] = []
+    fenced = False
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            if not fenced and line.strip() == "```":
+                line = line.replace("```", "```text", 1)
+            fenced = not fenced
+        elif not fenced and not line.strip() and out and not out[-1].strip():
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def convert(n: int, source: str) -> str:
     """lion1 record ``n``'s text as this corpus holds it."""
     m = MIGRATED[n]
@@ -280,7 +298,7 @@ def convert(n: int, source: str) -> str:
         line = next(x for x in converted.split("\n") if "[[" in x)
         raise ConversionError(f"lion1 ADR-{n:04d}: a link this conversion does not read: {line!r}")
     title, _, after = converted.partition("\n")
-    return f"{title}\n\n{_header(m, n, fields)}\n{after}"
+    return _tidy(f"{title}\n\n{_header(m, n, fields)}\n{after}")
 
 
 def source_at_commit(m: Migrated) -> str:

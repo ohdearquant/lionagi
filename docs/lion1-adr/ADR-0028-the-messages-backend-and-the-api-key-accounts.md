@@ -213,11 +213,11 @@ totals them. The row's tokens carry the cache split.
 | One 1h TTL everywhere | a 1h write is 2x base against 1.25x: it wins only where a 5m entry would have lapsed and loses the premium where it would not; the bench's turns come within minutes |
 | Settling the ledger at a run's end | a running or crashed run's spend is invisible to every other account's admission; per-call settlement under the lock is measured before it is optimized |
 | Merging a turn's results into one message so a turn adds two blocks | changes the view every backend sees; the pin keeps the view and the hit |
-| Reading spend from the provider's usage endpoint | it takes an administrator's key per organization, six more secrets; the envelopes are already the spend row ([[ADR-0016-the-lion-command|ADR-0016]]) |
-| Spending the credit through the Claude Code CLI with the key set | the credit is for the Messages endpoint, not the CLI; and the CLI's fixed context is 34k tokens a call ([[ADR-0009-backends|ADR-0009]] A3) |
-| Picking an account per call, spreading faster | each change loses the organization's cache (A4), the reason [[ADR-0024-accounts-and-the-pick|ADR-0024]] picks once per wake |
-| Moving a refused call to another account | the lost call's effects are unknown ([[ADR-0024-accounts-and-the-pick#^c7|ADR-0024/C7]]) |
-| Keys in the environment or a dotfile | [[ADR-0024-accounts-and-the-pick#^c1|ADR-0024/C1]] |
+| Reading spend from the provider's usage endpoint | it takes an administrator's key per organization, six more secrets; the envelopes are already the spend row ([[ADR-0016-the-lion-command\|ADR-0016]]) |
+| Spending the credit through the Claude Code CLI with the key set | the credit is for the Messages endpoint, not the CLI; and the CLI's fixed context is 34k tokens a call ([[ADR-0009-backends\|ADR-0009]] A3) |
+| Picking an account per call, spreading faster | each change loses the organization's cache (A4), the reason [[ADR-0024-accounts-and-the-pick\|ADR-0024]] picks once per wake |
+| Moving a refused call to another account | the lost call's effects are unknown ([[ADR-0024-accounts-and-the-pick#^c7\|ADR-0024/C7]]) |
+| Keys in the environment or a dotfile | [[ADR-0024-accounts-and-the-pick#^c1\|ADR-0024/C1]] |
 
 ## Consequences
 
