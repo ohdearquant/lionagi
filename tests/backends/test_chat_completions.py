@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from lionagi.backends import CATALOG, ChatCompletions, ChatCompletionsError
 from lionagi.backends import openrouter as mod
+from lionagi.backends.credentials import Environment
 from lionagi.runtime import Message
 
 
@@ -38,7 +39,7 @@ def _recording(monkeypatch, *answers):
             raise answer
         return _Response(json.dumps(answer).encode())
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     return sent
 
 
@@ -52,7 +53,7 @@ def _recording(monkeypatch, *answers):
     ],
 )
 def test_an_https_address_or_http_to_this_machine_is_taken(url):
-    assert ChatCompletions(model="m", url=url, routing=False).url == url
+    assert ChatCompletions(model="m", url=url, routing=False, credentials=None).url == url
 
 
 @pytest.mark.parametrize(
@@ -69,6 +70,33 @@ def test_an_https_address_or_http_to_this_machine_is_taken(url):
 def test_any_other_address_is_refused_when_the_backend_is_built(url):
     with pytest.raises(ValueError, match="url is an https address"):
         ChatCompletions(model="m", url=url, routing=False)
+
+
+def test_the_default_key_rides_only_openrouters_own_address(monkeypatch):
+    # the default reads OpenRouter's variable, so it is refused for any other server unless that
+    # server is given its credentials, a provider or None
+    other = "https://api.example.com/v1/chat/completions"
+    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+        ChatCompletions(model="m", url=other, routing=False)
+    assert ChatCompletions(model="m").credentials == Environment("OPENROUTER_API_KEY")
+    assert (
+        ChatCompletions(model="m", url=other, routing=False, credentials=None).credentials is None
+    )
+    given = Environment("EXAMPLE_API_KEY")
+    assert (
+        ChatCompletions(model="m", url=other, routing=False, credentials=given).credentials == given
+    )
+
+
+def test_a_default_key_whose_address_moved_after_construction_is_refused_unsent(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made.up.router.key.0123456789")
+    sent = _recording(monkeypatch, _ok("sent"))  # an answer, so a call that went out returns
+    backend = ChatCompletions(model="m", routing=False)
+    backend.url = "https://api.example.com/v1/chat/completions"
+    with pytest.raises(ChatCompletionsError, match="give the backend credentials for it"):
+        asyncio.run(backend([Message("user", "hi")]))
+    assert sent == []
+    assert backend.calls[-1]["attempts"] == 0
 
 
 def test_an_address_is_checked_again_at_the_request():
@@ -212,3 +240,38 @@ def test_tools_are_specs_each_offered_under_one_name_the_protocol_takes():
         ChatCompletions(model="m", tools=(Read, Clash))
     with pytest.raises(ValueError, match="no name a tool schema takes"):
         ChatCompletions(model="m", tools=(Spaced,))
+
+
+def test_a_tool_is_offered_only_where_every_call_to_it_is_written_back_as_its_command():
+    from pydantic import Field
+
+    class Dashed(BaseModel):
+        __spec_name__ = "page-fetch"  # the protocol takes it; the parser reads no such command
+
+    class Reserved(BaseModel):
+        __spec_name__ = "unoffered_tool"
+
+    class Aliased(BaseModel):
+        url: str = Field(alias="page-url")
+
+    class Keyworded(BaseModel):
+        source: str = Field(alias="from")
+
+    for spec in (Dashed, Reserved):
+        with pytest.raises(ValueError, match="no name a call is written back under"):
+            ChatCompletions(model="m", tools=(spec,))
+    for spec, field in ((Aliased, "page-url"), (Keyworded, "from")):
+        with pytest.raises(ValueError, match=f"cannot name bare: \\['{field}'\\]"):
+            ChatCompletions(model="m", tools=(spec,))
+
+
+def test_a_refused_address_is_named_without_what_could_carry_a_key():
+    with pytest.raises(ValueError) as e:
+        ChatCompletions(
+            model="m",
+            url="https://user:hunter2@api.example.com/v1/chat?key=abc123#frag",
+            credentials=None,
+        )
+    said = str(e.value)
+    assert "api.example.com/v1/chat" in said
+    assert not any(part in said for part in ("hunter2", "user:", "abc123", "frag"))

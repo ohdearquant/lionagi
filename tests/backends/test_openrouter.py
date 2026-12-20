@@ -54,7 +54,7 @@ def test_a_response_cut_mid_body_is_a_transient_request_failure(monkeypatch):
     def cut(req, timeout):
         raise http.client.IncompleteRead(b"x" * 11)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", cut)
+    monkeypatch.setattr(mod._transport, "_open", cut)
     with pytest.raises(OpenRouterError, match="request failed: IncompleteRead") as e:
         mod._post(b"{}", "sk-or-made-up", 5.0)
     assert mod._transient(str(e.value))
@@ -62,7 +62,7 @@ def test_a_response_cut_mid_body_is_a_transient_request_failure(monkeypatch):
     def reset(req, timeout):
         raise ConnectionResetError(104, "Connection reset by peer")
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", reset)
+    monkeypatch.setattr(mod._transport, "_open", reset)
     with pytest.raises(OpenRouterError, match="request failed: ConnectionResetError"):
         mod._post(b"{}", "sk-or-made-up", 5.0)
 
@@ -362,9 +362,7 @@ def test_error_after_billed_response_retains_usage_and_error(monkeypatch, second
             def __exit__(self, *exc):
                 return False
 
-        monkeypatch.setattr(
-            mod.urllib.request, "urlopen", lambda req, timeout: Response(next(bodies))
-        )
+        monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: Response(next(bodies)))
         said, costs, complete = (
             "unreadable response body: <html>upstream proxy</html>",
             [0.25, None],
@@ -475,7 +473,7 @@ def test_a_garbled_status_line_or_an_early_tls_end_is_a_transient_request_failur
         def fail(req, timeout, raised=raised):
             raise raised
 
-        monkeypatch.setattr(mod.urllib.request, "urlopen", fail)
+        monkeypatch.setattr(mod._transport, "_open", fail)
         with pytest.raises(OpenRouterError, match=f"request failed: {name}") as e:
             mod._post(b"{}", "sk-or-made-up", 5.0)
         assert mod._transient(str(e.value))
@@ -488,7 +486,7 @@ def test_a_transport_failure_on_every_attempt_lands_one_envelope_with_its_bill_u
         raise ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
 
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(mod.urllib.request, "urlopen", eof)
+    monkeypatch.setattr(mod._transport, "_open", eof)
     backend = OpenRouter(model="m", retries=1)
     with pytest.raises(OpenRouterError, match="request failed: SSLEOFError"):
         asyncio.run(backend([Message("user", "hi")]))
@@ -553,7 +551,7 @@ def test_an_echo_of_the_key_in_a_refusal_reaches_neither_the_error_nor_the_envel
         body = io.BytesIO(b'{"error": "bad key sk-or-made-up"}')
         raise mod.urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, body)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(mod._transport, "_open", refuse)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-made-up")
     backend = OpenRouter(model="m", retries=0)
     with pytest.raises(OpenRouterError) as e:
@@ -601,7 +599,7 @@ def test_an_echo_of_the_key_on_any_route_reaches_neither_the_error_nor_the_envel
         return _Response(json.dumps(answer).encode())
 
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     monkeypatch.setenv("OPENROUTER_API_KEY", _KEY)
     backend = OpenRouter(model="m", retries=0)
     if route == "answer":
@@ -625,7 +623,7 @@ def test_an_echo_across_the_500th_character_is_redacted_before_the_cut(monkeypat
         body = io.BytesIO(("x" * 493 + echo).encode())
         raise mod.urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, body)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(mod._transport, "_open", refuse)
     with pytest.raises(OpenRouterError) as e:
         mod._post(b"{}", _KEY, 5.0)
     assert str(e.value) == "HTTP 401: " + "x" * 493 + "[key]"
@@ -638,7 +636,7 @@ def test_an_answer_naming_the_keys_public_start_is_not_rewritten_and_one_past_it
         return _Response(json.dumps(_ok(next(texts))).encode())
 
     texts = iter([said, f"it was {_KEY[3:20]}"])
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     monkeypatch.setenv("OPENROUTER_API_KEY", _KEY)
     backend = OpenRouter(model="m", retries=0)
     assert asyncio.run(backend([Message("user", "hi")])) == said
@@ -662,7 +660,7 @@ def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypat
         return _Response(json.dumps(_ok("fine")).encode())
 
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     backend = OpenRouter(model="m", retries=4)
     assert asyncio.run(backend([Message("user", "hi")])) == "fine"
     assert len(posts) == 3 and backend.calls[-1]["attempts"] == 3
@@ -670,7 +668,7 @@ def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypat
     def stalled(req, timeout):
         raise mod.urllib.error.HTTPError(req.full_url, 503, "Unavailable", {}, Stalled())
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", stalled)
+    monkeypatch.setattr(mod._transport, "_open", stalled)
     with pytest.raises(
         OpenRouterError, match=r"^HTTP 503: \(the body could not be read: TimeoutError\)$"
     ):
@@ -695,7 +693,7 @@ def test_an_answer_in_a_shape_the_call_cannot_read_is_a_failed_attempt_that_land
         answer["usage"]["cost"] = 10**400
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _Response(json.dumps(answer).encode())
+        mod._transport, "_open", lambda req, timeout: _Response(json.dumps(answer).encode())
     )
     backend = OpenRouter(model="m", retries=1)
     with pytest.raises(OpenRouterError, match="request failed: unreadable response body"):
@@ -729,8 +727,8 @@ def test_a_vast_cost_on_a_blank_answer_is_unread_and_the_retry_lands_one_envelop
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     answers = iter([blank, _ok("fine")])
     monkeypatch.setattr(
-        mod.urllib.request,
-        "urlopen",
+        mod._transport,
+        "_open",
         lambda req, timeout: _Response(json.dumps(next(answers)).encode()),
     )
     backend = OpenRouter(model="m", retries=1)
@@ -750,7 +748,7 @@ def test_a_call_refused_before_any_request_lands_a_known_zero_with_no_attempt(mo
     def urlopen(req, timeout):
         raise AssertionError("no request goes out")
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     if refused == "no key":
         monkeypatch.delenv("OPENROUTER_API_KEY")
         backend, said = OpenRouter(model="m"), "OPENROUTER_API_KEY: not in the environment"

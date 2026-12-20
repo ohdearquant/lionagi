@@ -1,5 +1,6 @@
 """What the HTTP backends share: the form a key takes, the redaction that keeps every readable copy
-of it out of what the provider sends back, and the wait before a retry (lionagi ADR-0157 D5).
+of it out of what the provider sends back, the opener every request goes out on, and the wait before a
+retry (lionagi ADR-0157 D5).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import email.utils
 import math
 import re
 import urllib.parse
+import urllib.request
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
 # at least the eight characters `_redact` matches by, so a shorter value cannot turn ordinary text into
@@ -22,6 +24,29 @@ _PUBLIC = re.compile(r"sk-(?:ant-[a-z]+[0-9]+|or-v[0-9]+)-")
 _RETRY_AFTER_MAX = (
     120.0  # seconds; the longest one wait: a longer `Retry-After` or backoff waits this many
 )
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows no redirect, so a 3xx surfaces as the `HTTPError` it is and ends the attempt. The standard
+    handler copies the request's headers, the key's among them, onto a new request to wherever the
+    `Location` names: another host, or plain http, an address never checked as the backend's own."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+    """The standard handlers, the environment's proxies among them as `urlopen` has them, with every
+    redirect refused; *handlers* are added after them."""
+    return urllib.request.build_opener(_NoRedirect, *handlers)
+
+
+_OPENER = _build_opener()  # read at each request, so a test can stand another in
+
+
+def _open(req: urllib.request.Request, timeout: float):
+    """One request, sent on `_OPENER`: the only way a backend's request leaves."""
+    return _OPENER.open(req, timeout=timeout)
 
 
 def _windows(key: str) -> dict[int, frozenset[str]]:

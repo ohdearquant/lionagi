@@ -2,7 +2,7 @@
 
 Each backend is one row of `BACKENDS`: how to build it, its key, and what an answer looks like in its
 provider's shape. Every case below runs against every row, through the backend's own transport: the
-recorded responses stand in for `urllib.request.urlopen`, so the request is built, sent, read and
+recorded responses stand in for the one send, `_transport._open`, so the request is built, sent, read and
 redacted by the code that talks to the provider. Nothing here reaches the network or an account.
 
 What the suite holds, for every backend (ADR-0157 D2): the same recorded run writes the same record;
@@ -30,7 +30,14 @@ from types import ModuleType
 import pytest
 from pydantic import BaseModel
 
-from lionagi.backends import CATALOG, Anthropic, AnthropicError, OpenRouter, OpenRouterError
+from lionagi.backends import (
+    CATALOG,
+    Anthropic,
+    AnthropicError,
+    OpenRouter,
+    OpenRouterError,
+    _transport,
+)
 from lionagi.backends import anthropic as anthropic_mod
 from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.credentials import Key
@@ -183,7 +190,7 @@ class Down:
 
 
 class Provider:
-    """Stands in for `urllib.request.urlopen`: answers each request with the next recorded outcome and
+    """Stands in for the one send, `_transport._open`: answers each request with the next recorded outcome and
     keeps what was sent."""
 
     def __init__(self, *outcomes) -> None:
@@ -223,7 +230,7 @@ class _Clock:
 def _serve(monkeypatch, b: Backend, *outcomes) -> tuple[Provider, _Clock]:
     provider = Provider(*outcomes)
     clock = _Clock()
-    monkeypatch.setattr(urllib.request, "urlopen", provider)
+    monkeypatch.setattr(_transport, "_open", provider)
     monkeypatch.setattr(b.module, "asyncio", clock)
     return provider, clock
 
@@ -449,7 +456,7 @@ def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend):
         release.wait(10)
         return _Response(backend.answer("late", 10), None)
 
-    monkeypatch.setattr(urllib.request, "urlopen", hold)
+    monkeypatch.setattr(_transport, "_open", hold)
     model = backend.make(retries=0)
 
     async def go():
@@ -543,7 +550,7 @@ def test_a_call_cancelled_while_its_key_is_asked_for_lands_an_envelope_with_noth
     monkeypatch, backend
 ):
     recorded = Provider()
-    monkeypatch.setattr(urllib.request, "urlopen", recorded)
+    monkeypatch.setattr(_transport, "_open", recorded)
 
     async def go():
         asked = asyncio.Event()

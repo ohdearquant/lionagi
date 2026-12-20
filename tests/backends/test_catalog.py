@@ -156,3 +156,12 @@ def test_the_shipped_catalog_is_the_chat_completions_servers_until_the_messages_
     ]
     with pytest.raises(CatalogError):
         CATALOG.resolve("anthropic/claude-opus-5-5")
+
+
+@pytest.mark.parametrize(
+    "option", [{"url": "https://elsewhere.example/v1/chat/completions"}, {"routing": True}]
+)
+def test_a_providers_server_is_the_catalogs_and_never_moved_by_an_option(option):
+    # the provider's key is read for its own server: an address given at resolution would carry it on
+    with pytest.raises(CatalogError, match="is the catalog's own"):
+        CATALOG.resolve("openai/gpt-6-luna", **option)

@@ -166,6 +166,14 @@ class Catalog:
         if not isinstance(model, str) or not model.strip():
             raise CatalogError(f"{name!r}: no model named; write it as 'provider/model'")
         provider = self.provider(name)
+        moved = sorted(k for k in ("url", "routing") if k in options)
+        if moved:
+            # the provider's credentials are read for its own server: an address given here would
+            # carry them to another one. A server the catalog does not name is built directly
+            raise CatalogError(
+                f"{provider.key}: {', '.join(moved)} is the catalog's own; for another server, "
+                "build ChatCompletions with its url and its credentials"
+            )
         facts = provider.model(model)
         asked = options.pop("max_tokens", None)
         if asked is not None and (type(asked) is not int or asked <= 0):

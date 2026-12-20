@@ -37,6 +37,7 @@ from pydantic import BaseModel
 from lionagi.runtime.actor import Message, Reply
 from lionagi.runtime.spec import Spec, spec_name
 
+from . import _transport
 from ._transport import (
     _KEY,
     _KEY_FORM,
@@ -47,7 +48,7 @@ from ._transport import (
     _windows,
 )
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
-from .markup import native_calls_text, normalize, tool_calls_text
+from .markup import _COMMAND, _UNOFFERED, _keyword, native_calls_text, normalize, tool_calls_text
 
 __all__ = (
     "URL",
@@ -59,6 +60,16 @@ __all__ = (
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
 ENV = "OPENROUTER_API_KEY"  # the variable the default credential provider reads
+
+
+class _Default:
+    """`ChatCompletions.credentials` when none was given."""
+
+    def __repr__(self) -> str:
+        return f"the default, {ENV} in the environment"
+
+
+_DEFAULT = _Default()
 
 
 class ChatCompletionsError(RuntimeError):
@@ -85,8 +96,11 @@ class ChatCompletions:
     )
     retries: int = 4  # on a transient failure (429, 5xx, an empty or errored choice), with backoff
     # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope.
-    # None sends no key, for a server on the user's own machine that takes none
-    credentials: CredentialProvider | None = field(default_factory=lambda: Environment(ENV))
+    # None sends no key, for a server on the user's own machine that takes none. Left out, it is
+    # `OPENROUTER_API_KEY` in the environment, and only for OpenRouter's own `URL`: a backend at any
+    # other address is refused unless it is given its credentials, so that key never rides a url it
+    # was not read for
+    credentials: CredentialProvider | None = _DEFAULT  # type: ignore[assignment]
     url: str = URL  # the chat-completions endpoint
     routing: bool = True  # OpenRouter's own request fields and headers; off for every other server
     # the body field the output limit rides: OpenAI's newer models take only max_completion_tokens
@@ -97,9 +111,18 @@ class ChatCompletions:
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
     _schemas: list[dict] = field(init=False, repr=False, compare=False, default_factory=list)
     _names: dict[str, str] = field(init=False, repr=False, compare=False, default_factory=dict)
+    # whether `credentials` was left out: the default, which a call refuses if `url` has moved since
+    _defaulted: bool = field(init=False, repr=False, compare=False, default=False)
 
     def __post_init__(self) -> None:
         _endpoint(self.url)
+        if self.credentials is _DEFAULT:
+            if self.url != URL:
+                raise ValueError(
+                    "credentials are given for any url but OpenRouter's own: a provider, or None "
+                    "for a server that takes no key"
+                )
+            self.credentials, self._defaulted = Environment(ENV), True
         self.tools = tuple(self.tools)
         self._schemas, self._names = _tool_schemas(self.tools)
         if self.limit_field not in ("max_tokens", "max_completion_tokens"):
@@ -144,6 +167,11 @@ class ChatCompletions:
         try:
             body = self.body(messages)
             key = None
+            if self._defaulted and self.url != URL:
+                raise OpenRouterError(
+                    f"the default credentials read {ENV} for OpenRouter's own address and url has "
+                    "moved since: give the backend credentials for it"
+                )
             if self.credentials is not None:
                 got = await ask(self.credentials)
                 if not _KEY.fullmatch(got.value):
@@ -337,7 +365,8 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
     """Each spec as the provider's tool schema, derived from the spec alone, and the map from the name
     each is offered under back to its command. A command's dots, which the protocol does not take in
     a name, are offered as `__`; two specs offered under one name are refused, as is a name the
-    protocol would refuse."""
+    protocol would refuse, a command outside the form the parser reads, and a field a call could not
+    name bare, so every call the provider makes to an offered tool is written back as its command."""
     schemas: list[dict] = []
     names: dict[str, str] = {}
     for spec in specs:
@@ -347,12 +376,20 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
         offered = command.replace(".", "__")
         if not _TOOL_NAME.fullmatch(offered):
             raise ValueError(f"spec {command!r} has no name a tool schema takes: {offered!r}")
+        if not _COMMAND.fullmatch(command) or command == _UNOFFERED:
+            raise ValueError(f"spec {command!r} has no name a call is written back under")
         if offered in names:
             raise ValueError(
                 f"specs {names[offered]!r} and {command!r} are both offered as {offered!r}"
             )
         names[offered] = command
         schema = spec.model_json_schema()
+        bare = [k for k in schema.get("properties", {}) if not _keyword(k)]
+        if bare:
+            raise ValueError(
+                f"spec {command!r} offers fields a call cannot name bare: {bare}; give each an "
+                "alias that is a Python name"
+            )
         function = {"name": offered, "parameters": schema}
         if schema.get("description"):
             function["description"] = schema["description"]
@@ -368,8 +405,14 @@ def _endpoint(url: object) -> None:
     if parts and host and not (parts.username or parts.password):
         if parts.scheme == "https" or (parts.scheme == "http" and _loopback(host)):
             return
+    # named without its user, password, query or fragment, where a refused address may carry a key
+    shown = (
+        urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
+        if parts
+        else type(url).__name__
+    )
     raise ValueError(
-        f"url is an https address, or http to a loopback address, with no user in it: not {url!r}"
+        f"url is an https address, or http to a loopback address, with no user in it: not {shown!r}"
     )
 
 
@@ -460,7 +503,7 @@ def _post(
 
     retry_after = None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - checked above
+        with _transport._open(req, timeout=timeout) as resp:
             raw = resp.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
         # the status first: a refusal whose body is cut mid-read is still that refusal, and retried as one

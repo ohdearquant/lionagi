@@ -36,17 +36,20 @@ __all__ = (
 
 SECURITY = "/usr/bin/security"  # the system's keychain tool, by its absolute path
 # an account's name rides the keychain tool's argv and every envelope, so one outside this form, or
-# holding a provider key's documented stem in any case, is refused by rule and never echoed
-_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+# holding a provider key's documented stem in any case, is refused by rule and never echoed; it opens
+# with neither '-' nor '.', so it never reads as one of the tool's options or a hidden name
+_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
 _STEMS = ("sk-ant", "sk-or")
 LABEL = (
-    "an account's name is letters, digits, '.', '_' and '-', at most 64 of them, never holding "
-    "'sk-ant' or 'sk-or' in any case"
+    "an account's name is letters, digits, '.', '_' and '-', at most 64 of them, opening with a "
+    "letter, a digit or '_', never holding 'sk-ant' or 'sk-or' in any case"
 )
 
 
 class CredentialError(RuntimeError):
-    """A provider could not hand over a key. The text names the source, never a value."""
+    """A provider could not hand over a key. The text names the source, never a value: a backend copies
+    a provider's own `CredentialError` into the call's envelope as written, with no key yet to redact
+    it of, so a provider of its own raises it the same way."""
 
 
 def named(name: object) -> bool:

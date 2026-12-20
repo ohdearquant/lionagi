@@ -371,7 +371,7 @@ def test_a_body_that_cannot_be_built_or_encoded_is_refused_before_any_request_wi
     # error landed an envelope, so a view it could not read raised with none
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
     sent = []
-    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout: sent.append(req))
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: sent.append(req))
     if refused == "a body that cannot be encoded":
         backend, view = (
             Anthropic(model="claude-haiku-5-5", temperature=object()),
@@ -516,7 +516,7 @@ def test_a_body_cut_mid_read_keeps_its_own_headers_on_the_failed_envelope(monkey
         def read():
             raise http.client.IncompleteRead(b"{")
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout: Cut())
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: Cut())
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key-01")
     with pytest.raises(AnthropicError, match="IncompleteRead"):
         mod._post(b'{"model": "m"}', 1.0, "made-up-key-01")
@@ -563,9 +563,7 @@ def test_a_refusal_whose_body_is_cut_mid_read_is_still_that_refusal_with_its_hea
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key-01")
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     # first attempt: the refusal keeps its status, so a 401 is not retried and its headers ride
-    monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _raise(cut(401, "req_401"))
-    )
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: _raise(cut(401, "req_401")))
     backend = Anthropic(model="claude-haiku-5-5", retries=2)
     with pytest.raises(
         AnthropicError, match="HTTP 401: \\(the body could not be read: IncompleteRead\\)"
@@ -583,7 +581,7 @@ def test_a_refusal_whose_body_is_cut_mid_read_is_still_that_refusal_with_its_hea
             raise nxt
         return nxt
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     backend = Anthropic(model="claude-haiku-5-5", retries=1)
     with pytest.raises(AnthropicError, match="HTTP 503"):
         asyncio.run(backend([Message("user", "hi", name="j")]))
@@ -672,7 +670,7 @@ def test_the_key_rides_only_the_request_header_and_is_in_no_envelope_or_error(mo
         seen["body"] = req.data.decode()
         return _Resp()
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
     backend = Anthropic(model="claude-haiku-5-5")
     asyncio.run(backend([Message("system", "h"), Message("user", "[j] go", name="j")]))
@@ -687,7 +685,7 @@ def test_the_key_rides_only_the_request_header_and_is_in_no_envelope_or_error(mo
 
         raise urllib.error.HTTPError(mod.URL, 401, "x", {"retry-after": "3"}, None)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(mod._transport, "_open", refuse)
     with pytest.raises(AnthropicError, match="HTTP 401") as e:
         mod._post(b'{"model": "m"}', 5.0, "sk-ant-made-up-key-0123456789")
     assert e.value.status == 401 and e.value.retry_after == 3.0
@@ -704,7 +702,7 @@ def _respond(monkeypatch, *responses):
             raise nxt
         return nxt
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
 
 
 def _http_error(code, body, headers=None):
@@ -791,7 +789,7 @@ def test_an_account_outside_the_label_form_is_refused_before_any_request_and_rec
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _raise(AssertionError("sent"))
+        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
     )
     with pytest.raises(credentials.CredentialError, match="never holding 'sk-ant'") as e:
         Key("sk-ant-made-up-key-0123456789", account="my-SK-ANT-account")
@@ -813,7 +811,7 @@ def test_a_key_that_is_not_one_line_of_printable_ascii_is_refused_before_any_req
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _raise(AssertionError("sent"))
+        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
     )
     for bad in ("sk-ant-two\nlines", "sk-ant-with space", "sk-ant-ключ", " sk-ant-padded"):
         monkeypatch.setenv("ANTHROPIC_API_KEY", bad)
@@ -907,7 +905,7 @@ def test_a_keychain_value_is_read_as_stored_and_refused_outside_the_header_form_
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _raise(AssertionError("sent"))
+        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
     )
     tool = tmp_path / "security"
     monkeypatch.setattr(credentials, "SECURITY", str(tool))
@@ -1265,7 +1263,7 @@ def test_a_key_under_eight_characters_is_refused_and_eight_in_a_row_are_redacted
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     sent = []
-    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout: sent.append(req))
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: sent.append(req))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "e" * 7)
     backend = Anthropic(model="claude-haiku-5-5")
     with pytest.raises(AnthropicError, match="8 to 1024 characters") as e:

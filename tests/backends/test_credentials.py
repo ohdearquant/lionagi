@@ -118,7 +118,8 @@ def test_the_keychain_tool_runs_off_the_event_loop(monkeypatch, tmp_path):
 
 def test_an_account_is_named_only_in_the_label_form():
     assert named("pool-a.1_b") and named("x" * 64)
-    for name in ("sk-ANT-pool", "pool-sk-or", "a b", "", "x" * 65, "é", 7, None):
+    assert named("_pool") and named("7-a")
+    for name in ("sk-ANT-pool", "pool-sk-or", "a b", "", "x" * 65, "é", 7, None, "-w", ".pool"):
         assert not named(name), name
 
 

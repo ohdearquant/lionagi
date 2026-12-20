@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 
 from lionagi.runtime.actor import Message, Reply
 
+from . import _transport
 from ._transport import (
     _KEY,
     _KEY_FORM,
@@ -553,7 +554,7 @@ def _post(
         }
 
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - the URL is the module constant, https
+        with _transport._open(req, timeout=timeout) as resp:
             # the headers first: a body cut mid-read still names its response on the failed envelope
             headers = read(resp.headers.items())
             if heard is not None:
