@@ -1708,6 +1708,82 @@ def test_idle_turns_in_a_row_end_the_run_and_any_other_turn_starts_the_count_ove
     assert run.outcome == Exhausted(9, "idle")
 
 
+def _stopped(*turns: tuple[str, bool]):
+    """A backend whose replies say whether the provider stopped them at the output limit."""
+    it = iter(turns)
+
+    async def backend(messages: list[Message]) -> actor_module.Reply:
+        text, limited = next(it)
+        return actor_module.Reply(text, limited=limited)
+
+    return backend
+
+
+def test_a_reply_stopped_at_the_output_limit_is_told_the_limit_once_and_not_no_lndl():
+    run = asyncio.run(
+        _echo_actor("b-limit").run(
+            Profile("p"),
+            RunRequest(inputs=("go",), max_turns=3),
+            _stopped(("", True), ("", False), ("", False)),
+        )
+    )
+    sys_entries = [e.content for e in run.record if e.name.startswith("_sys")]
+    assert "stopped at the output limit" in sys_entries[1]
+    assert "no LNDL" not in sys_entries[1]
+    assert "stopped at the output limit" not in sys_entries[2] and "no LNDL" in sys_entries[2]
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [
+        '<lact a1>echo(text="x"))</lact>',  # unreadable
+        "<lvar v>x</lvar>",  # a value and nothing else
+    ],
+)
+def test_cut_replies_that_ran_nothing_end_the_run_at_max_idle_whatever_they_held(turn):
+    def run(limited: bool):
+        return asyncio.run(
+            _echo_actor("b-limit-row").run(
+                Profile("p"),
+                RunRequest(inputs=("go",), max_turns=5),
+                _stopped(*[(turn, limited)] * 5),
+            )
+        )
+
+    assert run(True).outcome == Exhausted(3, "idle")
+    assert run(False).outcome == Exhausted(5)
+
+
+def test_a_cut_reply_whose_only_call_was_refused_before_it_started_is_idle():
+    # the first turn's call runs; each later turn reuses its alias, refused before anything starts
+    turn = '<lact a1>echo(text="x")</lact>'
+
+    def run(limited: bool):
+        return asyncio.run(
+            _echo_actor("b-limit-refused").run(
+                Profile("p"),
+                RunRequest(inputs=("go",), max_turns=5),
+                _stopped(*[(turn, limited)] * 5),
+            )
+        )
+
+    assert run(True).outcome == Exhausted(4, "idle")
+    assert run(False).outcome == Exhausted(5)
+
+
+def test_a_cut_reply_runs_what_it_launched_and_is_told_its_end_was_never_received():
+    run = asyncio.run(
+        _echo_actor("b-limit-acted").run(
+            Profile("p"),
+            RunRequest(inputs=("go",), max_turns=2),
+            _stopped(('<lact a1>echo(text="hi")</lact>', True), ("", False)),
+        )
+    )
+    assert run.resolve("a1") == "hi"
+    sys_entries = [e.content for e in run.record if e.name.startswith("_sys")]
+    assert "stopped at the output limit" in sys_entries[1]
+
+
 class Nap(BaseModel):
     seconds: float
 

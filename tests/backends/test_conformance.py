@@ -371,6 +371,29 @@ def test_the_prompt_count_is_the_answering_attempts_never_a_sum(monkeypatch, bac
     assert len(provider.requests) == 2 and model.calls[-1]["attempts"] == 2
 
 
+# the output limit
+
+
+def _stopped(b: Backend, text: str) -> dict:
+    body = b.answer(text, 30)
+    if "choices" in body:
+        body["choices"][0]["finish_reason"] = "length"
+    else:
+        body["stop_reason"] = "max_tokens"
+    return body
+
+
+@pytest.mark.parametrize("text", ["<lvar v>unfinish", ""])
+def test_a_reply_stopped_at_the_output_limit_says_so_and_a_finished_one_does_not(
+    monkeypatch, backend, text
+):
+    _serve(monkeypatch, backend, Ok(_stopped(backend, text)), Ok(backend.answer("done", 30)))
+    model = backend.make(retries=0)
+    cut, finished = _call(model), _call(model)
+    assert cut == text and cut.limited is True
+    assert finished == "done" and finished.limited is False
+
+
 def test_no_prompt_count_is_handed_back_when_the_provider_gave_none(monkeypatch, backend):
     _serve(monkeypatch, backend, Ok(backend.answer("fine", None)))
     model = backend.make(retries=0)
