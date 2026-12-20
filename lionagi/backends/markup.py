@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import math
 import re
 
 from lionagi.runtime.lndl import _constructs
@@ -45,6 +46,16 @@ def _alias(key: str, seen: dict[str, int]) -> str:
     )
 
 
+def _refused(text: str) -> float:
+    raise ValueError(f"{text} has no Python literal")
+
+
+def _finite(text: str) -> float:
+    if not math.isfinite(value := float(text)):
+        raise ValueError(f"{text} has no Python literal")
+    return value
+
+
 def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
     """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>."""
     name, body = m.group(1), m.group(2)
@@ -54,9 +65,19 @@ def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
         if kind != "false":
             args.append(f"{key}={raw!r}")
             continue
+        # string="false" marks the value as JSON, whose true, false and null Python's reader refuses:
+        # it is read as JSON first and written as the Python literal of what JSON read. A value JSON
+        # reads only as a number with no literal (NaN, Infinity, 1e999) keeps the reading below.
+        try:
+            value = json.loads(raw, parse_constant=_refused, parse_float=_finite)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            args.append(f"{key}={value!r}")
+            continue
         try:
             ast.literal_eval(raw.strip())
-        except (ValueError, SyntaxError):
+        except (ValueError, SyntaxError, RecursionError):
             args.append(f"{key}={raw!r}")
         else:
             args.append(f"{key}={raw.strip()}")

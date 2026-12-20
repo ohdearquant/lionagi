@@ -83,6 +83,46 @@ def test_a_whole_native_call_becomes_a_lact_under_a_generated_alias():
     )  # stable: the same call names the same alias
 
 
+def _one_json_parameter(raw: str) -> str:
+    return (
+        "<｜DSML｜ calls>\n"
+        '<｜DSML｜ invoke name="set">\n'
+        f'<｜DSML｜ parameter name="value" string="false">{raw}</｜DSML｜ parameter>\n'
+        "</｜DSML｜ invoke>\n"
+        "</｜DSML｜ calls>"
+    )
+
+
+# string="false" marks a parameter's value as JSON; Python's reader refuses JSON's three words, so
+# each reached the tool as the string of its spelling
+def test_a_json_false_in_a_non_string_parameter_reaches_the_tool_as_false():
+    (lact,) = parse(normalize(_one_json_parameter("false"))).lacts
+    assert lact.args == {"value": False} and lact.args["value"] is False
+
+
+def test_a_json_true_in_a_non_string_parameter_reaches_the_tool_as_true():
+    (lact,) = parse(normalize(_one_json_parameter("true"))).lacts
+    assert lact.args == {"value": True} and lact.args["value"] is True
+
+
+def test_a_json_null_in_a_non_string_parameter_reaches_the_tool_as_none():
+    (lact,) = parse(normalize(_one_json_parameter(" null "))).lacts
+    assert lact.args == {"value": None}
+
+
+def test_json_words_inside_a_structured_parameter_keep_their_values():
+    raw = '{"on": true, "off": [false, null], "n": 2.5, "s": "x"}'
+    (lact,) = parse(normalize(_one_json_parameter(raw))).lacts
+    assert lact.args == {"value": {"on": True, "off": [False, None], "n": 2.5, "s": "x"}}
+
+
+def test_a_value_json_reads_only_as_a_number_python_cannot_write_keeps_its_reading():
+    # NaN has no Python literal and stays the string it was; 1e999 is read by Python as infinity
+    for raw, value in (("NaN", "NaN"), ("1e999", float("inf")), ("True", True), ("'x'", "x")):
+        (lact,) = parse(normalize(_one_json_parameter(raw))).lacts
+        assert lact.args == {"value": value}, raw
+
+
 def test_text_without_the_markup_and_a_well_formed_literal_pass_through_untouched():
     plain = '<lact a>run(cmd="ls")</lact>\nOUT{answer: "<｜DSML｜ invoke name="lact z>x()">"}'
     assert normalize("hello") == "hello"
