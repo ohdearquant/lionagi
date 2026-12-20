@@ -106,6 +106,10 @@ its area block.
   placement for prefix-caching providers (sequential number; see Numbering)
 - [ADR-0130](ADR-0130-per-request-input-ceiling-and-context-management-past-it.md) — Per-request
   input ceiling and context management past it (sequential number; see Numbering)
+- [ADR-0153](ADR-0153-the-notification.md) — The notification (sequential number; migrated from
+  lion1, ADR-0147 Amendment 1 A7)
+- [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md) — The record, the view and the notes
+  (sequential number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### actions-tools (0011-0015)
 
@@ -120,6 +124,8 @@ its area block.
   naming and collision behavior (sequential number; see Numbering)
 - [ADR-0121](ADR-0121-authoritative-action-execution-and-native-agent-harness.md) — Authoritative
   action execution and native agent harness (sequential number; see Numbering)
+- [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md) — Command handling, the bus and
+  hooks (sequential number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### session-branch (0016-0020)
 
@@ -182,6 +188,10 @@ its area block.
   and execution projections (sequential number; see Numbering)
 - [ADR-0124](ADR-0124-invocation-terminal-callback-cutover.md) — Invocation terminal callback
   cutover (sequential number; see Numbering)
+- [ADR-0149](ADR-0149-the-run.md) — The run (sequential number; migrated from lion1, ADR-0147
+  Amendment 1 A7)
+- [ADR-0150](ADR-0150-the-bounds.md) — The bounds (sequential number; migrated from lion1,
+  ADR-0147 Amendment 1 A7)
 
 ### agent-roles (0041-0046)
 
@@ -193,6 +203,8 @@ its area block.
 - [ADR-0044](ADR-0044-agent-prompt-directives-and-executable-permissions.md) — Agent prompt
   directives and executable permissions
 - 0045-0046 — unused (intentional gaps)
+- [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) — The actor and its privileges (sequential
+  number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### hooks (0047-0049)
 
@@ -217,6 +229,10 @@ its area block.
 - 0053-0054 — unused (intentional gaps)
 - [ADR-0119](ADR-0119-deterministic-declaration-and-configuration-substrate.md) — Deterministic
   declaration and configuration substrate (sequential number; see Numbering)
+- [ADR-0151](ADR-0151-the-language.md) — The language (sequential number; migrated from lion1,
+  ADR-0147 Amendment 1 A7)
+- [ADR-0155](ADR-0155-the-program.md) — The program (sequential number; migrated from lion1,
+  ADR-0147 Amendment 1 A7)
 
 ### persistence-state (0055-0061)
 

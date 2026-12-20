@@ -1,0 +1,198 @@
+"""lion1's design records in this corpus (ADR-0147 Amendment 1 A7).
+
+lion1 ADR-0001 to ADR-0008 moved whole into docs/adr/ as ADR-0148 to ADR-0155, converted by
+``scripts/convert_lion1_adrs.py`` and by nothing else: each record here equals its source, read at
+the commit the script names, after that conversion. Five more lion1 records wait for later steps
+in ``docs/lion1-adr/``, a holding folder that takes no other file.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts.convert_lion1_adrs import (
+    MIGRATED,
+    SOURCE_COMMIT,
+    SOURCE_DIR,
+    ConversionError,
+    convert,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ADR_DIR = REPO_ROOT / "docs" / "adr"
+HOLDING_DIR = REPO_ROOT / "docs" / "lion1-adr"
+
+# Kept unchanged until their step lands: four for step 3 (backends, the box and the coding tools,
+# the web tools, the Messages backend) and delegation for step 5.
+HELD = frozenset(
+    {
+        "ADR-0009-backends.md",
+        "ADR-0010-delegation.md",
+        "ADR-0011-the-box.md",
+        "ADR-0023-the-web-tools.md",
+        "ADR-0028-the-messages-backend-and-the-api-key-accounts.md",
+    }
+)
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(REPO_ROOT), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+@pytest.fixture(scope="module")
+def sources() -> dict[int, str]:
+    """Each migrated record's lion1 source, read at SOURCE_COMMIT."""
+    try:
+        if _git("rev-parse", "--git-dir").returncode != 0:
+            pytest.skip("not a git checkout")
+    except OSError:
+        pytest.skip("git is not available")
+    if _git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        pytest.skip("a shallow checkout does not hold the commit the sources are read at")
+    found: dict[int, str] = {}
+    for n, m in MIGRATED.items():
+        done = _git("cat-file", "blob", f"{SOURCE_COMMIT}:{SOURCE_DIR}/{m.source}")
+        assert done.returncode == 0, f"{SOURCE_DIR}/{m.source} at {SOURCE_COMMIT}: {done.stderr}"
+        found[n] = done.stdout
+    return found
+
+
+@pytest.mark.parametrize("n", sorted(MIGRATED))
+def test_each_migrated_record_is_its_source_after_the_conversion(
+    n: int, sources: dict[int, str]
+) -> None:
+    held = (ADR_DIR / MIGRATED[n].name).read_text(encoding="utf-8")
+    assert held == convert(n, sources[n])
+
+
+def test_no_migrated_record_names_another_by_its_lion1_number() -> None:
+    texts = {m.name: (ADR_DIR / m.name).read_text(encoding="utf-8") for m in MIGRATED.values()}
+    found = [
+        f"{name}: {hit.group(0)}"
+        for name, text in texts.items()
+        for hit in re.finditer(r"lion1 ADR-000[1-8]\b|\[\[", text)
+    ]
+    assert not found, found
+
+
+def test_the_holding_folder_holds_exactly_the_records_later_steps_draw_on() -> None:
+    held = {p.name for p in HOLDING_DIR.iterdir()}
+    assert held == HELD
+
+
+# The conversion itself, on small sources that each carry one shape.
+
+
+def _source(body: str, *, adr: str = "ADR-0002", kind: str = "new", extra: str = "") -> str:
+    return (
+        f"---\nadr: {adr}\nstatus: draft\nliveness: operating (landed with ADR-0003)\n\n"
+        f'date: "2026-09-23"\narea: run\nkind: {kind}\ndepends_on:\n'
+        f'  - "[[ADR-0001-the-actor|ADR-0001]]"\n{extra}tags:\n  - adr\n---\n\n'
+        f"# {adr}: The run\n\n{body}\n"
+    )
+
+
+def test_the_front_matter_becomes_the_header_under_the_title() -> None:
+    out = convert(2, _source("Body."))
+    assert out.split("\n")[:9] == [
+        "# ADR-0149: The run",
+        "",
+        "- **Status**: Proposed",
+        "- **Kind**: Retrospective",
+        "- **Implementation-status**: partial; lion1 recorded it as operating (landed with "
+        "ADR-0150)",
+        "- **Area**: orchestration",
+        "- **Date**: 2026-09-23",
+        "- **Relations**: migrated whole from lion1's record 0002 by "
+        "[ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on "
+        "[ADR-0148](ADR-0148-the-actor-and-its-privileges.md)",
+        "",
+    ]
+    assert out.endswith("\nBody.\n")
+
+
+def test_an_extending_record_says_it_extends() -> None:
+    assert "; extends [ADR-0148]" in convert(2, _source("Body.", kind="extends"))
+
+
+@pytest.mark.parametrize(
+    ("written", "converted"),
+    [
+        ("[[ADR-0003-the-bounds|ADR-0003]]", "[ADR-0150](ADR-0150-the-bounds.md)"),
+        ("[[ADR-0008-the-program#^d3|ADR-0008/D3]]", "[ADR-0155/D3](ADR-0155-the-program.md)"),
+        (
+            "| [[ADR-0008-the-program#^d1\\|ADR-0008/D1]] |",
+            "| [ADR-0155/D1](ADR-0155-the-program.md) |",
+        ),
+        ("[[ADR-0009-backends#^c6|ADR-0009/C6]]", "lion1 ADR-0009/C6"),
+        ("(ADR-0003)", "(ADR-0150)"),
+        ("ADR-0025 D6", "lion1 ADR-0025 D6"),
+        ("lionagi ADR-0147 D3", "lionagi ADR-0147 D3"),
+        ("`src/lion1/actor.py`", "`lionagi/runtime/actor.py`"),
+        ("`src/lion1/notes.py`", "`src/lion1/notes.py`"),
+        ("`tests/test_actor.py`", "`tests/runtime/test_actor.py`"),
+        ("`tests/test_notes.py`", "`tests/test_notes.py`"),
+    ],
+)
+def test_a_reference_or_a_path_converts_as_the_amendment_says(written: str, converted: str) -> None:
+    assert convert(2, _source(written)).endswith(f"\n{converted}\n")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _source("Body.", extra="owner: someone\n"),
+        _source("Body.", adr="ADR-0003"),
+        _source("Body.").replace("# ADR-0002: The run", "Text first.\n\n# ADR-0002: The run"),
+        _source("[[ADR-0002-the-run]]"),
+        _source("Body.").replace("status: draft", "status: accepted"),
+        "# ADR-0002: The run\n",
+    ],
+    ids=[
+        "unknown-key",
+        "other-number",
+        "title-not-first",
+        "unread-link",
+        "unmapped-status",
+        "no-front-matter",
+    ],
+)
+def test_a_source_the_conversion_does_not_read_is_refused(source: str) -> None:
+    with pytest.raises(ConversionError):
+        convert(2, source)
+
+
+def test_the_notes_sections_of_the_record_are_marked_removed() -> None:
+    sections = "\n\n".join(
+        [
+            *(f"{h} heading\n\nText." for h in ("### C5:", "### C7:", "### C8:")),
+            *(
+                f"{h} heading\n\nText."
+                for h in ("### D3:", "### D4:", "### D5:", "### D6:", "### D7:")
+            ),
+            "- **S4**: A note.\n- **S6**: Another.",
+        ]
+    )
+    source = _source(sections, adr="ADR-0007").replace(
+        "# ADR-0007: The run", "# ADR-0007: The record"
+    )
+    out = convert(7, source)
+    assert (
+        out.count("> **Removed by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.**") == 8
+    )
+    assert (
+        "- **S4**: _Removed by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3._ A note."
+        in out
+    )
+    with pytest.raises(ConversionError, match="lacks ### D7:"):
+        convert(7, source.replace("### D7:", "### D9:"))
