@@ -13,11 +13,18 @@ from tests.runtime import stores
 _HERE = Path(__file__).resolve().parent
 
 # What a garbage collection during a runtime test finalizes for another module in a shared run: an
-# event loop or a socket left open there. pytest words each as `Exception ignored in: <object>`, and a
-# filter's message cannot hold a colon, so `.` stands for it. Any other unraisable error stays an error.
+# event loop, a socket or a SQLite connection left open there (`with sqlite3.connect(...)` commits
+# and does not close, and from Python 3.13 an unclosed connection reports when it is collected).
+# pytest words each as `Exception ignored in: <object>`, and a filter's message cannot hold a colon,
+# so `.` stands for it. Any other unraisable error stays an error. The runtime's own SQLite stores
+# are closed when each test ends (`_close_stores`).
 _LEAKED = tuple(
     f"ignore:Exception ignored in. {obj}:pytest.PytestUnraisableExceptionWarning"
-    for obj in (r"<function BaseEventLoop\.__del__ ", r"<socket\.socket ")
+    for obj in (
+        r"<function BaseEventLoop\.__del__ ",
+        r"<socket\.socket ",
+        r"<sqlite3\.Connection ",
+    )
 )
 
 # The runtime's own job names `runtime-ci` with `--hypothesis-profile`, and the hand-run deep check
