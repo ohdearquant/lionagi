@@ -20,9 +20,18 @@ settings.register_profile("runtime-deep", max_examples=20_000, deadline=None, pr
 
 
 def pytest_collection_modifyitems(config, items):
+    # Beside the rest of the suite, a garbage collection during a runtime test can finalize an event
+    # loop or a socket another module leaked, and the warning lands on that test. The repository
+    # ignores those (`pyproject.toml` filterwarnings), and so do the runtime's tests in such a run;
+    # run alone, as the runtime's own job runs them, they stay errors.
+    shared = any(_HERE not in Path(item.path).resolve().parents for item in items)
     for item in items:
         if _HERE in Path(item.path).resolve().parents:
             item.add_marker(pytest.mark.filterwarnings("error"))
+            if shared:
+                item.add_marker(
+                    pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+                )
 
 
 @pytest.fixture
