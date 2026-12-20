@@ -5,11 +5,18 @@ does everything else.
 """
 
 from .anthropic import Anthropic, AnthropicError
+from .catalog import CATALOG, Catalog, CatalogError, Model, Provider, Resolved
 from .openrouter import OpenRouter, OpenRouterError
 
 __all__ = (
+    "CATALOG",
     "Anthropic",
     "AnthropicError",
+    "Catalog",
+    "CatalogError",
+    "Model",
     "OpenRouter",
     "OpenRouterError",
+    "Provider",
+    "Resolved",
 )

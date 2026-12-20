@@ -7,11 +7,15 @@
   "package_exports": {
     "lionagi/backends/__init__.py": [
       "from .anthropic import Anthropic, AnthropicError",
+      "from .catalog import CATALOG, Catalog, CatalogError, Model, Provider, Resolved",
       "from .openrouter import OpenRouter, OpenRouterError",
-      "__all__ = (\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
+      "__all__ = (\n    \"CATALOG\",\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"Model\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n    \"Provider\",\n    \"Resolved\",\n)"
     ],
     "lionagi/backends/anthropic.py": [
       "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"priced\",\n    \"Anthropic\",\n)"
+    ],
+    "lionagi/backends/catalog.py": [
+      "__all__ = (\n    \"CATALOG\",\n    \"DEFAULT_MAX_TOKENS\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"Model\",\n    \"Provider\",\n    \"Resolved\",\n)"
     ],
     "lionagi/backends/credentials.py": [
       "__all__ = (\n    \"CredentialError\",\n    \"CredentialProvider\",\n    \"Environment\",\n    \"Key\",\n    \"Keychain\",\n    \"LABEL\",\n    \"ask\",\n    \"named\",\n)"
@@ -28,6 +32,13 @@
       "Anthropic",
       "AnthropicError",
       "priced"
+    ],
+    "lionagi/backends/catalog.py": [
+      "Catalog",
+      "CatalogError",
+      "Model",
+      "Provider",
+      "Resolved"
     ],
     "lionagi/backends/credentials.py": [
       "CredentialError",

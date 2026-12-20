@@ -1,0 +1,149 @@
+"""The backend catalog (lionagi ADR-0157 D9): validated whole when built, resolution failing closed
+on a provider it does not hold, a model's facts read by its longest entry, and the output limit a
+resolved backend sends."""
+
+import pytest
+
+from lionagi.backends import CATALOG, Catalog, CatalogError, Model, OpenRouter, Provider
+from lionagi.backends.catalog import DEFAULT_MAX_TOKENS
+
+
+def _made(**kw):
+    return kw
+
+
+def test_a_provider_and_model_resolve_to_that_providers_backend_for_the_model():
+    got = CATALOG.resolve("openrouter/deepseek/deepseek-v4")
+    assert isinstance(got.backend, OpenRouter) and got.backend.model == "deepseek/deepseek-v4"
+    assert (got.provider, got.model) == ("openrouter", "deepseek/deepseek-v4")
+    # given apart, the model keeps whatever it holds
+    assert CATALOG.resolve("OpenRouter", "deepseek/deepseek-v4").model == "deepseek/deepseek-v4"
+
+
+def test_a_provider_the_catalog_does_not_hold_is_refused_naming_the_ones_it_does():
+    for name in ("nope/some-model", "/some-model"):
+        with pytest.raises(CatalogError, match="in this catalog, which holds openrouter"):
+            CATALOG.resolve(name)
+    with pytest.raises(CatalogError, match="which holds none"):
+        Catalog(providers=()).resolve("openrouter/x")
+
+
+def test_a_name_with_no_model_is_refused_before_any_backend_is_made():
+    made = []
+    catalog = Catalog(providers=(Provider(key="p", factory=lambda **kw: made.append(kw)),))
+    for name, model in (("p", None), ("p/", None), ("p", " "), ("p", 3)):
+        with pytest.raises(CatalogError, match="no model named"):
+            catalog.resolve(name, model)
+    assert made == []
+
+
+def test_a_listed_model_carries_its_facts_and_an_unlisted_one_is_sent_with_none_known():
+    got = CATALOG.resolve("openrouter/anthropic/claude-opus-5.5")
+    assert got.facts == Model(context_window=1_000_000)
+    unlisted = CATALOG.resolve("openrouter/some-lab/a-model-nobody-lists")
+    assert unlisted.facts == Model() and unlisted.backend.model == "some-lab/a-model-nobody-lists"
+
+
+def test_a_model_name_reads_the_longest_entry_it_contains():
+    provider = Provider(
+        key="p",
+        factory=_made,
+        models={
+            "claude-opus": Model(context_window=200_000),
+            "claude-opus-5-5": Model(context_window=1_000_000),
+        },
+    )
+    assert provider.model("Claude-Opus-5-5-20261001").context_window == 1_000_000  # a dated release
+    assert provider.model("claude-opus-4").context_window == 200_000
+    assert provider.model("gpt-6") == Model()
+
+
+def test_two_entries_of_one_length_both_in_a_name_are_refused_not_guessed():
+    provider = Provider(
+        key="p",
+        factory=_made,
+        models={"ab": Model(context_window=1), "bc": Model(context_window=2)},
+    )
+    with pytest.raises(CatalogError, match=r"reads \['ab', 'bc'\] alike"):
+        provider.model("abc")
+
+
+def test_the_output_limit_is_the_models_ceiling_else_the_default_else_what_the_caller_asks():
+    catalog = Catalog(
+        providers=(Provider(key="p", factory=_made, models={"small": Model(max_output=8192)}),)
+    )
+    assert (
+        catalog.resolve("p/small").backend["max_tokens"] == 8192
+    )  # a ceiling lower than the default
+    assert catalog.resolve("p/other").backend["max_tokens"] == DEFAULT_MAX_TOKENS == 32768
+    assert catalog.resolve("p/small", max_tokens=1000).backend["max_tokens"] == 1000
+    assert catalog.resolve("p/other", max_tokens=100_000).backend["max_tokens"] == 100_000
+    with pytest.raises(CatalogError, match="over the model's ceiling of 8192"):
+        catalog.resolve("p/small", max_tokens=8193)
+    for bad in (0, -1, True, 2.0, "10"):
+        with pytest.raises(CatalogError, match="max_tokens is a positive int"):
+            catalog.resolve("p/other", max_tokens=bad)
+
+
+def test_the_callers_options_reach_the_factory_with_the_model_and_limit():
+    catalog = Catalog(providers=(Provider(key="p", factory=_made),))
+    assert catalog.resolve("p/m", temperature=0.2).backend == {
+        "model": "m",
+        "max_tokens": DEFAULT_MAX_TOKENS,
+        "temperature": 0.2,
+    }
+
+
+def test_aliases_resolve_to_their_provider_and_names_are_canonical():
+    catalog = Catalog(providers=(Provider(key="open-router", factory=_made, aliases=("or",)),))
+    assert catalog.resolve("OR/m").provider == "open-router"
+    assert Provider(key="p", factory=_made, aliases="q").aliases == ("q",)
+    for key in ("Open", "", "-p", "a b", "p/q", 3):
+        with pytest.raises(CatalogError, match="is not a key"):
+            Provider(key=key, factory=_made)
+    with pytest.raises(CatalogError, match="given twice"):
+        Provider(key="p", factory=_made, aliases=("q", "q"))
+
+
+def test_a_name_held_by_two_providers_leaves_no_catalog():
+    with pytest.raises(CatalogError, match="'q' names both 'p' and 'q'"):
+        Catalog(
+            providers=(
+                Provider(key="p", factory=_made, aliases=("q",)),
+                Provider(key="q", factory=_made),
+            )
+        )
+    with pytest.raises(CatalogError, match="holds Providers, not a dict"):
+        Catalog(providers=({"key": "p"},))
+
+
+def test_a_model_table_is_validated_when_its_provider_is_built_and_cannot_change_after():
+    for models, said in (
+        ({"Opus": Model()}, "is not lowercase text"),
+        ({" ": Model()}, "is not lowercase text"),
+        ({"m": {"context_window": 1}}, "is a dict, not a Model"),
+    ):
+        with pytest.raises(CatalogError, match=said):
+            Provider(key="p", factory=_made, models=models)
+    with pytest.raises(CatalogError, match="factory is not callable"):
+        Provider(key="p", factory="OpenRouter")
+    table = {"m": Model(context_window=1)}
+    provider = Provider(key="p", factory=_made, models=table)
+    table["m"] = Model(context_window=2)  # the caller's dict is copied
+    assert provider.model("m").context_window == 1
+    with pytest.raises(TypeError):
+        provider.models["n"] = Model()
+
+
+def test_a_fact_is_a_positive_token_count_or_unknown():
+    for bad in (0, -5, True, 1.5, "1000"):
+        with pytest.raises(CatalogError, match="is a positive int or None"):
+            Model(context_window=bad)
+        with pytest.raises(CatalogError, match="is a positive int or None"):
+            Model(max_output=bad)
+
+
+def test_the_shipped_catalog_is_the_router_alone_until_the_messages_backend_passes_conformance():
+    assert [p.key for p in CATALOG.providers] == ["openrouter"]
+    with pytest.raises(CatalogError):
+        CATALOG.resolve("anthropic/claude-opus-5-5")
