@@ -6,6 +6,7 @@ import dataclasses
 import io
 import json
 import os
+import types
 
 import pytest
 from pydantic import BaseModel
@@ -179,6 +180,23 @@ def test_openrouters_key_kept_by_a_provider_is_refused_after_the_variable_moves(
     home = ChatCompletions(model="m", routing=False, credentials=provider)
     assert asyncio.run(home([Message("user", "hi")])) == "sent"
     assert [r.full_url for r in sent] == [mod.URL]
+
+
+@pytest.mark.parametrize("platform", ["nt", "posix"])
+def test_on_windows_the_variable_is_named_in_any_case(monkeypatch, platform):
+    # Windows reads an environment variable's name in any case, so another spelling there is the same
+    # key; elsewhere it is another variable, the caller's to point where they choose
+    monkeypatch.setattr(mod, "os", types.SimpleNamespace(name=platform, environ=os.environ))
+    other = "https://api.example.com/v1/chat/completions"
+    spelled = Environment("openrouter_api_key")
+    if platform == "nt":
+        with pytest.raises(
+            ValueError, match="credentials are given for any url but OpenRouter's own"
+        ):
+            ChatCompletions(model="m", url=other, routing=False, credentials=spelled)
+    else:
+        backend = ChatCompletions(model="m", url=other, routing=False, credentials=spelled)
+        assert backend.credentials == spelled
 
 
 def test_an_address_is_checked_again_at_the_request():

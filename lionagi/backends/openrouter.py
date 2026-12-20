@@ -81,8 +81,12 @@ _ROUTER_STEM = "sk-or-"  # how every OpenRouter key opens
 def _router_key(credentials: object) -> bool:
     """Whether *credentials* read `ENV`, OpenRouter's own variable: that key rides OpenRouter's `URL`
     alone, whether the backend was built with it, copied with `dataclasses.replace` or had `url` set
-    afterwards."""
-    return isinstance(credentials, Environment) and credentials.variable == ENV
+    afterwards. On Windows a variable's name is read in any case, so it is compared that way there."""
+    if not isinstance(credentials, Environment):
+        return False
+    if os.name == "nt":
+        return credentials.variable.upper() == ENV
+    return credentials.variable == ENV
 
 
 def _router_value(value: str) -> bool:
