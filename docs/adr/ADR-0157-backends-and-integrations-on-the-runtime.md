@@ -6,7 +6,8 @@
 - **Area**: service-providers
 - **Date**: 2026-12-20
 - **Relations**: decides step 3 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
-  D5, D8 and D9 and Amendment 1 A3 and A7; restates lion1's records 0009 (backends), 0011 (the box
+  D5, D8 and D9 and Amendment 1 A3 and A7; amends [ADR-0151](ADR-0151-the-language.md) C4 for a
+  backend built for native tool calls (D3); restates lion1's records 0009 (backends), 0011 (the box
   and the coding tools), 0023 (the web tools) and 0028 (the Messages backend and the API-key
   accounts), held under `docs/lion1-adr/`; carries over the designs D5 names, each row of the table
   under D9 saying where; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md),
@@ -86,21 +87,45 @@ made by an amendment to the record that owns that module, in its own change. The
 backend and no provider, so a backend-specific branch in the runtime cannot exist without breaking
 A1's second test.
 
-### D3: native tool calls; the reversal of lion1 ADR-0009 C1's ban on tool schemas
+### D3: native tool calls; the reversal of the ban on tool schemas
 
-lion1 ADR-0009 C1 forbade a backend to forward a tool schema. ADR-0147 D8 lets a profile opt into its
-provider's native tool calling, and this decision reverses that ban for such a profile only. A
-backend built for a profile that opts in is handed the profile's specs and sends them as the
-provider's tool schemas, derived from the specs alone: a backend never adds a tool of its own. Each
-native call in the answer is rebuilt as the LNDL text of the same command before the runtime reads
-the turn, so the parse, the privilege check, the handler and the record are the ones an LNDL answer
-reaches. A native call beside text refuses the turn, as lion1's backends already do. A profile that
-does not opt in sends no tool schema, as before.
+lion1 ADR-0009 C1 and [ADR-0151](ADR-0151-the-language.md) C4 forbid a backend to forward a tool
+schema, and ADR-0151 C4 refuses a native call that arrives beside text. ADR-0147 D8 lets a run use
+its provider's native tool calling, and this decision reverses both rules for such a run only. It is
+stated here and marked on ADR-0151 C4 by the record converter, as the converter marks the parts that
+ADR-0147 D3 removed, in the change of step 3a that lands it.
 
-The test that holds it is `test_a_native_call_and_its_lndl_text_write_identical_records`, in the
-conformance suite (D4): for every backend with native calling, a recorded run answered with native
+A backend built for native calling is handed specs and sends them as the provider's tool schemas,
+derived from those specs alone: a backend never adds a tool of its own. It rebuilds the answer as one
+text before the runtime reads the turn: the answer's text and its calls in the order the provider
+gives them, each call written as the LNDL of the same command (a Messages answer's blocks in their
+order; a chat completion's content, then its calls in order). The parse, the privilege check, the
+handler and the record are then the ones an LNDL answer reaches, and the text is the model's turn
+like any other. A native call beside text is therefore not refused, so how often a provider's models
+answer with both changes nothing a run does. ADR-0151 C4's refusal of a message holding the loop's
+own frame is kept, for every backend. A backend not built for native calling sends no tool schema,
+and ADR-0151 C4 holds for it unchanged: an unsolicited call beside text refuses the turn, the
+refusal is kept on the turn's entry, nothing of the turn runs, the model is told why in the next
+notification, and the turn counts against the run's bounds like any turn.
+
+Where the choice is made. At commit 6f0b78a1 the runtime's `Profile` carries no choice of form, and
+this record adds none to the runtime: the runtime's backend takes the view and nothing else (D2), so
+the specs can reach a provider only through the backend's construction. A backend is built for
+native calling with the specs of the profile it will serve, by the code that pairs a profile with a
+backend. Until step 4 that code is the application's and the tests'; step 4's record decides where a
+`Branch` user sets it. The runtime still checks every rebuilt call against the profile's own specs
+and privileges, so a backend built with a spec the profile does not offer gets that call refused as
+unknown, never run.
+
+Native calling is offered on a backend only after the live arm (D4) has measured, on the models the
+backend lists, how often an answer carries both text and calls and that the rebuilt turn reads as
+the model meant it.
+
+The tests that hold it, in the conformance suite (D4), for every backend with native calling:
+`test_a_native_call_and_its_lndl_text_write_identical_records` (a recorded run answered with native
 calls and the same run answered with the equivalent LNDL text write the same record entries, bar the
-envelope's raw response.
+envelope's raw response), `test_a_native_call_beside_text_writes_the_record_of_the_text_then_the_call`,
+and `test_a_native_call_naming_a_spec_the_profile_does_not_offer_is_refused_as_unknown`.
 
 ### D4: the conformance suite lands first and every backend passes it
 
@@ -136,10 +161,28 @@ S30) but did not measure its MCP tools; step 3c measures them before Codex is of
 
 The MCP server that offers the runtime's handlers to such a program is new code with no tested
 ancestor in either tree, so it is its own change in step 3c, with its own tests, before any
-command-line backend uses it. Its failure modes are tested: a call to a name the profile does not
-offer, arguments that fail the handler's spec, a refusal by the privilege check, a handler that
-raises, a client that disconnects mid-call, calls arriving together, a call after the turn ended,
-each offered schema matching its spec, and each call landing on the record exactly once.
+command-line backend uses it.
+
+Who may call it. A handler turned on with the process's own authority, such as a file or shell tool,
+is reachable through this server, so the server answers only the child started for the current
+turn. For each turn the backend makes a directory only the process's user can open, listens on a
+local socket inside it, and mints a secret of 32 random bytes. The secret and the socket's path go
+into the MCP configuration the backend writes for that child, a file in the same directory readable
+by the user alone and never an argument on a command line. The program starts the bridge that
+configuration names, a small process from `lionagi.backends` that speaks MCP to the program on its
+standard streams and presents the secret when it connects. The server accepts one connection that
+presents this turn's secret and binds it to this run and turn; it refuses any other connection, a
+second one, and a call that names another run or turn; at the turn's end it closes the socket,
+removes the directory and forgets the secret. An inherited pipe is not used: the program starts its
+MCP servers itself, and whether it passes an inherited descriptor on to them is a behavior of the
+program that the runtime cannot rely on (ADR-0147 D9).
+
+Its failure modes are tested: a call to a name the profile does not offer, arguments that fail the
+handler's spec, a refusal by the privilege check, a handler that raises, a client that disconnects
+mid-call, calls arriving together, a call after the turn ended, each offered schema matching its
+spec, each call landing on the record exactly once, a caller that presents no secret or a wrong
+one, a call carrying another run's or another turn's binding, a second client attaching while the
+first is connected, and the turn's directory and configuration readable by the user alone.
 
 lion1's gate over a CLI's own tool calls (its ADR-0009 C6, through the program's pre-tool hook) is
 not ported: with the built-in tools off, every tool call arrives at the MCP server and is checked
@@ -194,7 +237,7 @@ Design records:
 | ADR-0048 and ADR-0134 external hooks | 3c | narrowed by ADR-0147 D8 to the tool calls that remain, and none does: every tool call of a command-line agent arrives over MCP and passes the runtime's own hooks (ADR-0152). The hook renderers for each program are not ported. This follows D8's narrowing and is named here so it is not read as an omission |
 | ADR-0127 prompt-cache placement | 3a, 3b | inside the backend only (ADR-0147 D9): the head sent as system so a prefix cache holds (3a), and the Messages backend's explicit marks, pin and single lifetime (3b) |
 | ADR-0130 per-request input ceiling | 3a | a body over the model's input ceiling is refused before any request, with none counted; the runtime's view budget and fold manage context below it (ADR-0150, ADR-0154) |
-| ADR-0137 failed rounds and the output limit | 3a | an output limit of 32,768 tokens on every API backend, and a turn cut at it reads `length` on its envelope; its rounds rule (D2) and empty-reply rule (D4) are checked against the runtime's handling of a malformed turn in 3a, and a difference is decided in that change with a test |
+| ADR-0137 failed rounds and the output limit | 3a | a model's own output ceiling, where the catalog names one, is the limit sent; 32,768 tokens is the default only where the catalog names none and the provider accepts it, as ADR-0137 D1 assumes for its models; one conformance case runs a model whose ceiling is lower; a turn cut at the limit reads `length` on its envelope; its rounds rule (D2) and empty-reply rule (D4) are checked against the runtime's handling of a malformed turn in 3a, and a difference is decided in that change with a test |
 | ADR-0132 batched LNDL rounds | runtime | already the runtime's: a turn is one program with any number of commands (ADR-0151, ADR-0155); its spend report (D3) is the envelope |
 | ADR-0011 function tool descriptor | 3d | a function or pydantic model becomes a runtime handler with a spec; the `Tool` descriptor and `ActionManager` are not carried |
 | ADR-0013 built-in tool provider | 3d | its tools as handlers, each off until the application turns it on by name (ADR-0147 D8), offered over MCP to command-line agents |
@@ -222,6 +265,9 @@ Integrations:
 | rate limiting | 3a | the backend's response to the provider's limits: `Retry-After`, backoff, the limits kept on the envelope, and an optional cap on a backend's calls in flight in one process; a limit across processes or agents is the host's, which is what ADR-0147 Appendix A's rate-limit row means |
 | retries and resilience | 3a | D2's rules |
 | telemetry | 3a | the envelope per call, written through the store and emitted on the bus; an exporter is a bus subscriber outside the core |
+| the tool and function-calling surface | 3d | the ADR-0011 and ADR-0013 rows above |
+| structured output | runtime, then 4 and 5 | the runtime already validates a run's output against the job's `emits` spec, on every backend (ADR-0150); a provider's own structured-output mode is not used, since it would make the output's validation depend on one provider (ADR-0147 D9); the `response_format` of `operate` and `parse` lands with them in steps 4 and 5 |
+| the message types users construct | 4 | `Instruction`, `System`, `AssistantResponse`, `ActionRequest` and `ActionResponse` map onto the runtime's record entries and view in the `Branch` layer, under ADR-0145 D2's mapping; no backend sees them |
 
 The lion1 records held for this step:
 
@@ -252,7 +298,19 @@ The lion1 records held for this step:
   already written on that contract would be thrown away.
 - **Write a new backend layer with both as reference.** It discards two tested layers.
 - **Keep lion1 ADR-0009 C1's ban on tool schemas for every profile.** ADR-0147 D8 lets a profile use
-  its provider's native tool calling; D3 keeps the ban for every profile that does not opt in.
+  its provider's native tool calling; D3 keeps the ban for every backend not built for it.
+- **Refuse a native call beside text under native calling too, as ADR-0151 C4 does.** Hosted models
+  commonly answer with text and a call together, some providers far more often than others, so the
+  refusal would be the common case on one provider and rare on another: a behavior that depends on
+  the provider (ADR-0147 D9). ADR-0151 C4 refused so that nothing would run on a message read by
+  halves; reading the text and the calls as one turn, in the provider's order, reads it whole.
+- **Put the choice of form on the runtime's `Profile`.** The runtime would then have to hand the
+  specs to the backend, a second backend signature beside the one every backend has (D2); building
+  the backend with them keeps the runtime unchanged and still checks every call against the
+  profile.
+- **Serve the handlers on a socket any local process can reach, or bind it by process id.** A file or
+  shell handler acts with the process's authority, so an unbound server is a path around the
+  profile; a process id can be reused and says nothing about which turn a call belongs to.
 - **Gate a command-line agent's own tools through its pre-tool hook, as lion1 ADR-0009 C6 did.** It
   depends on a feature of each program, measured to fail on one of them (lion1 ADR-0009 S30), and a
   built-in tool acts outside the record either way; D6 turns those tools off instead.
