@@ -265,6 +265,35 @@ def test_a_tool_is_offered_only_where_every_call_to_it_is_written_back_as_its_co
             ChatCompletions(model="m", tools=(spec,))
 
 
+def test_a_tool_with_a_field_named_arguments_is_not_offered_so_unread_arguments_cannot_fill_it():
+    from pydantic import Field
+
+    from lionagi.backends.markup import native_calls_text
+
+    class Run(BaseModel):
+        __spec_name__ = "run"
+        arguments: str
+
+    class Aliased(BaseModel):
+        __spec_name__ = "run"
+        argv: str = Field(alias="arguments")
+
+    class Renamed(BaseModel):
+        __spec_name__ = "run"
+        arguments: str = Field(alias="argv")
+
+    for spec in (Run, Aliased):
+        with pytest.raises(ValueError, match="offers a field named 'arguments'"):
+            ChatCompletions(model="m", tools=(spec,))
+    assert ChatCompletions(model="m", tools=(Renamed,))._names == {"run": "run"}
+    # the reason: a call whose arguments do not read is handed on whole under that name, and a string
+    # field of it would take the unread text as its value
+    text = native_calls_text(
+        "", [{"id": "c1", "function": {"name": "run", "arguments": "{oops"}}], {"run": "run"}
+    )
+    assert "arguments='{oops'" in text
+
+
 def test_a_refused_address_is_named_without_what_could_carry_a_key():
     with pytest.raises(ValueError) as e:
         ChatCompletions(

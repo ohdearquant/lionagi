@@ -190,6 +190,10 @@ _GIVEN = re.compile(r"<lact\s+([A-Za-z_]\w*)")
 # the command a call is written under when it names a tool outside that form: no backend offers a tool
 # of this name, so the runtime refuses it as unknown, the name the provider gave among its arguments
 _UNOFFERED = "unoffered_tool"
+# the field a call's arguments are handed on whole under when they do not read as its command's fields:
+# no tool offered through the provider's schemas has a field of this name, so that text can only fail
+# the command's spec, never stand in for a field of it
+_RAW = "arguments"
 
 
 def _keyword(key: object) -> bool:
@@ -232,11 +236,11 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
         except (ValueError, TypeError, RecursionError):
             args = None
         if not isinstance(args, dict) or not all(_keyword(k) for k in args):
-            written = f"arguments={raw!r}"
+            written = f"{_RAW}={raw!r}"
         else:
             written = ", ".join(f"{k}={v!r}" for k, v in args.items())
         if not _COMMAND.fullmatch(name):
-            name, written = _UNOFFERED, f"name={offered!r}, arguments={raw!r}"
+            name, written = _UNOFFERED, f"name={offered!r}, {_RAW}={raw!r}"
         ident = call.get("id")
         if (
             isinstance(ident, str)
