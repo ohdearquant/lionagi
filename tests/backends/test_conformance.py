@@ -41,7 +41,8 @@ from lionagi.backends import (
 )
 from lionagi.backends import anthropic as anthropic_mod
 from lionagi.backends import openrouter as openrouter_mod
-from lionagi.backends.credentials import Key
+from lionagi.backends.catalog import DEFAULT_MAX_TOKENS, Catalog, Model
+from lionagi.backends.credentials import Environment, Key
 from lionagi.runtime import Actor, Message, Profile, RunRequest
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
@@ -127,6 +128,68 @@ BACKENDS = (
         blank=_router_blank,
     ),
     Backend(
+        # its limit rides `max_completion_tokens`, the one field the request changes
+        name="openai",
+        module=openrouter_mod,
+        make=lambda **kw: CATALOG.resolve("openai", "m", **kw).backend,
+        error=OpenRouterError,
+        env="OPENAI_API_KEY",
+        key="sk-proj-made.up.openai.key.0123456789",
+        public="sk-proj-",
+        answer=_router_answer,
+        blank=_router_blank,
+    ),
+    Backend(
+        name="groq",
+        module=openrouter_mod,
+        make=lambda **kw: CATALOG.resolve("groq", "m", **kw).backend,
+        error=OpenRouterError,
+        env="GROQ_API_KEY",
+        key="gsk_made.up.groq.key.0123456789",
+        public="gsk_",
+        answer=_router_answer,
+        blank=_router_blank,
+    ),
+    Backend(
+        name="nvidia_nim",
+        module=openrouter_mod,
+        make=lambda **kw: CATALOG.resolve("nvidia_nim", "m", **kw).backend,
+        error=OpenRouterError,
+        env="NVIDIA_NIM_API_KEY",
+        key="nvapi-made.up.nim.key.0123456789",
+        public="nvapi-",
+        answer=_router_answer,
+        blank=_router_blank,
+    ),
+    Backend(
+        name="perplexity",
+        module=openrouter_mod,
+        make=lambda **kw: CATALOG.resolve("perplexity", "m", **kw).backend,
+        error=OpenRouterError,
+        env="PERPLEXITY_API_KEY",
+        key="pplx-made.up.perplexity.key.0123456789",
+        public="pplx-",
+        answer=_router_answer,
+        blank=_router_blank,
+    ),
+    Backend(
+        # the catalog sends a server on this machine no key (the case after these rows); one behind a
+        # proxy that takes a key is given its credentials by the caller, as this row gives them
+        name="ollama",
+        module=openrouter_mod,
+        make=lambda **kw: (
+            CATALOG.resolve(
+                "ollama", "m", **{"credentials": Environment("OLLAMA_API_KEY"), **kw}
+            ).backend
+        ),
+        error=OpenRouterError,
+        env="OLLAMA_API_KEY",
+        key="made.up.local.proxy.key.0123456789",
+        public="",
+        answer=_router_answer,
+        blank=_router_blank,
+    ),
+    Backend(
         name="anthropic",
         module=anthropic_mod,
         make=lambda **kw: Anthropic(model="claude-haiku-5-5", **kw),
@@ -145,6 +208,24 @@ def backend(request, monkeypatch) -> Backend:
     b: Backend = request.param
     monkeypatch.setenv(b.env, b.key)
     return b
+
+
+def test_every_provider_the_catalog_offers_has_a_row():
+    # a provider added to the catalog without a row here would be offered without passing the suite
+    assert {p.key for p in CATALOG.providers} <= {b.name for b in BACKENDS}
+
+
+def test_a_server_the_catalog_sends_no_key_reads_none_and_sends_none(monkeypatch):
+    provider = Provider(Ok(_router_answer("fine", 10)))
+    monkeypatch.setattr(_transport, "_open", provider)
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    model = CATALOG.resolve("ollama", "m", retries=0).backend
+    assert model.credentials is None
+    assert _call(model) == "fine"  # nothing in the environment, and nothing refused for it
+    (sent,) = provider.requests
+    assert sent.full_url == "http://localhost:11434/v1/chat/completions"
+    assert "authorization" not in {name.lower() for name, _ in sent.header_items()}
+    assert "account" not in model.calls[-1]
 
 
 # the recorded provider
@@ -903,3 +984,45 @@ def test_the_input_ceiling_comes_after_every_field_a_caller_could_pass_by_place(
 def test_a_ceiling_that_is_not_a_positive_int_is_refused_when_the_backend_is_built(make, bad):
     with pytest.raises(ValueError, match="max_input_tokens is a positive int or None"):
         make(model="m", max_input_tokens=bad)
+
+
+# the output limit (lionagi ADR-0137): the model's own ceiling is the limit sent, and a turn cut at it
+# reads `length` on its envelope
+
+
+def _cut(b: Backend, text: str) -> dict:
+    """An answer the provider cut at the output limit, in its own shape."""
+    body = b.answer(text, 40)
+    if b.module is openrouter_mod:
+        body["choices"][0]["finish_reason"] = "length"
+    else:
+        body["stop_reason"] = "max_tokens"
+    return body
+
+
+def test_a_turn_cut_at_the_output_limit_reads_length_and_is_not_sampled_again(monkeypatch, backend):
+    # the cut text is the model's turn as far as it got: the loop reads it, a retry would bill it twice
+    provider, _ = _serve(
+        monkeypatch, backend, Ok(_cut(backend, "<lvar v>half")), Ok(backend.answer("never", 40))
+    )
+    model = backend.make(retries=3)
+    assert _call(model) == "<lvar v>half"
+    (call,) = model.calls
+    assert call["finish_reason"] == "length" and call["attempts"] == 1
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.parametrize("offered", CATALOG.providers, ids=lambda p: p.key)
+def test_a_model_whose_ceiling_is_under_the_default_is_sent_its_own(monkeypatch, offered):
+    row = next(b for b in BACKENDS if b.name == offered.key)
+    monkeypatch.setenv(row.env, row.key)
+    small = Catalog(
+        providers=(dataclasses.replace(offered, models={"small": Model(max_output=4096)}),)
+    )
+    provider, _ = _serve(monkeypatch, row, Ok(row.answer("fine", 10)))
+    model = small.resolve(offered.key, "small-1", retries=0).backend
+    assert _call(model) == "fine"
+    (sent,) = provider.requests
+    assert json.loads(sent.data)[model.limit_field] == 4096
+    # and a model the table does not list is sent the default
+    assert small.resolve(offered.key, "other").backend.max_tokens == DEFAULT_MAX_TOKENS
