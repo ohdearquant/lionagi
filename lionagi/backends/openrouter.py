@@ -21,9 +21,11 @@ The key comes from the backend's credential provider, asked once per call, by de
 from __future__ import annotations
 
 import asyncio
+import hmac
 import http.client
 import ipaddress
 import json
+import os
 import re
 import time
 import urllib.error
@@ -67,6 +69,16 @@ def _router_key(credentials: object) -> bool:
     alone, whether the backend was built with it, copied with `dataclasses.replace` or had `url` set
     afterwards."""
     return isinstance(credentials, Environment) and credentials.variable == ENV
+
+
+def _router_value(value: str) -> bool:
+    """Whether *value* is the key `ENV` holds now. The guard follows the key, not the provider: one
+    written by hand that hands over OpenRouter's key, or wraps the default, is refused at another
+    address as the default is."""
+    held = os.environ.get(ENV)
+    return bool(held) and hmac.compare_digest(
+        value.encode("utf-8", "surrogateescape"), held.encode("utf-8", "surrogateescape")
+    )
 
 
 class ChatCompletionsError(RuntimeError):
@@ -171,6 +183,11 @@ class ChatCompletions:
                     # refused as the Messages backend refuses it: a trailing newline failed inside the
                     # request, which counted it as sent
                     raise CredentialError(f"{got.source} is not {_KEY_FORM}")
+                if self.url != URL and _router_value(got.value):
+                    raise OpenRouterError(
+                        f"{got.source} is the key in {ENV}, which is for OpenRouter's own address, "
+                        "and url is another: give the backend credentials for it"
+                    )
                 key, account = got.value, got.account
             payload = json.dumps(body).encode()
         except CancelledError:

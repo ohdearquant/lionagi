@@ -5,6 +5,7 @@ import copy
 import dataclasses
 import io
 import json
+import os
 
 import pytest
 from pydantic import BaseModel
@@ -127,6 +128,35 @@ def test_openrouters_key_never_rides_another_address_however_the_backend_got_the
     assert asyncio.run(mine([Message("user", "hi")])) == "sent"
     (req,) = sent
     assert req.full_url == other
+
+
+def test_openrouters_key_from_any_provider_is_refused_at_another_address(monkeypatch):
+    # the guard follows the key, not the provider: one written by hand that hands over the value of
+    # OPENROUTER_API_KEY, or wraps the default, is refused before anything is sent
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made.up.router.key.0123456789")
+    sent = _recording(monkeypatch, _ok("sent"), _ok("sent"))
+    other = "https://api.example.com/v1/chat/completions"
+    wrapped = Environment("OPENROUTER_API_KEY")
+
+    async def later():
+        return wrapped()
+
+    for provider in (lambda: os.environ["OPENROUTER_API_KEY"], later, lambda: wrapped()):
+        backend = ChatCompletions(model="m", url=other, routing=False, credentials=provider)
+        with pytest.raises(ChatCompletionsError, match="give the backend credentials for it"):
+            asyncio.run(backend([Message("user", "hi")]))
+        assert backend.calls[-1]["attempts"] == 0
+    assert sent == []
+    # another key at the other address goes out, and OpenRouter's key at OpenRouter's own address
+    mine = ChatCompletions(
+        model="m", url=other, routing=False, credentials=lambda: "sk-made.up.example.key.0123456789"
+    )
+    assert asyncio.run(mine([Message("user", "hi")])) == "sent"
+    home = ChatCompletions(
+        model="m", routing=False, credentials=lambda: os.environ["OPENROUTER_API_KEY"]
+    )
+    assert asyncio.run(home([Message("user", "hi")])) == "sent"
+    assert [r.full_url for r in sent] == [other, mod.URL]
 
 
 def test_an_address_is_checked_again_at_the_request():
