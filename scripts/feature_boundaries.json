@@ -113,6 +113,22 @@
       "layer": "adapter",
       "owner": "data_adapters"
     },
+    "lionagi.backends": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.anthropic": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.markup": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.openrouter": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.config": {
       "layer": "sdk",
       "owner": "configuration"

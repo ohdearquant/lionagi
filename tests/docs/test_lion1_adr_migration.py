@@ -99,7 +99,7 @@ def test_the_runtime_cites_no_record_by_a_number_two_series_share() -> None:
     assert _SERIES_NUMBER.search("(lion1 ADR-0009/C4)").group(1) == "lion1 "
     paths = [
         p
-        for root in ("lionagi/runtime", "tests/runtime")
+        for root in ("lionagi/runtime", "tests/runtime", "lionagi/backends", "tests/backends")
         for p in sorted((REPO_ROOT / root).rglob("*.py"))
     ]
     assert paths, "no runtime source found"

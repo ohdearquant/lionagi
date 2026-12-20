@@ -1,0 +1,44 @@
+{
+  "environment_lookups": {
+    "lionagi/backends/anthropic.py": [
+      "os.environ.get:\"ANTHROPIC_API_KEY\""
+    ],
+    "lionagi/backends/openrouter.py": [
+      "os.environ.get:\"OPENROUTER_API_KEY\"",
+      "os.environ.get:\"OPENROUTER_KEYCHAIN_ACCOUNT\""
+    ]
+  },
+  "package_exports": {
+    "lionagi/backends/__init__.py": [
+      "from .anthropic import Anthropic, AnthropicError",
+      "from .openrouter import OpenRouter, OpenRouterError",
+      "__all__ = (\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
+    ],
+    "lionagi/backends/anthropic.py": [
+      "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"api_key\",\n    \"priced\",\n    \"Anthropic\",\n)"
+    ],
+    "lionagi/backends/markup.py": [
+      "__all__ = (\"normalize\", \"tool_calls_text\")"
+    ],
+    "lionagi/backends/openrouter.py": [
+      "__all__ = (\n    \"URL\",\n    \"OpenRouterError\",\n    \"api_key\",\n    \"OpenRouter\",\n)"
+    ]
+  },
+  "public_definitions": {
+    "lionagi/backends/anthropic.py": [
+      "Anthropic",
+      "AnthropicError",
+      "api_key",
+      "priced"
+    ],
+    "lionagi/backends/markup.py": [
+      "normalize",
+      "tool_calls_text"
+    ],
+    "lionagi/backends/openrouter.py": [
+      "OpenRouter",
+      "OpenRouterError",
+      "api_key"
+    ]
+  }
+}
