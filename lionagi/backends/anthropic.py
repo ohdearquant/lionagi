@@ -23,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
+from asyncio import timeout as _bounded
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -34,13 +35,17 @@ from ._transport import (
     _KEY_FORM,
     _calibrated,
     _ceiling,
+    _deadline,
     _input_estimate,
     _InputUncountedError,
+    _left,
     _over_ceiling,
+    _past,
     _redact,
     _retry_after,
     _scrubbed,
     _wait,
+    _why,
     _windows,
 )
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
@@ -128,6 +133,10 @@ class Anthropic:
     # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
     credentials: CredentialProvider = field(default_factory=lambda: Environment(ENV))
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
+    # the whole call's bound, in seconds (lionagi ADR-0029): asking for the key, every attempt and every
+    # wait between them. A call past it ends with its envelope landed and an error naming the deadline.
+    # None bounds each request by `timeout` alone. Keyword-only, so no field moves from its place
+    deadline: float | None = field(default=None, kw_only=True)
     # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
     # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
     # its place
@@ -140,6 +149,7 @@ class Anthropic:
 
     def __post_init__(self) -> None:
         _ceiling(self.max_input_tokens)
+        _deadline(self.deadline)
         if self.ttl not in TTLS:
             raise ValueError(f"ttl is one of {', '.join(TTLS)}, not {self.ttl!r}")
 
@@ -181,6 +191,16 @@ class Anthropic:
         return body
 
     async def __call__(self, messages: list[Message]) -> str:
+        # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
+        try:
+            async with _bounded(self.deadline) as limit:
+                return await self._call(messages, limit)
+        except TimeoutError:
+            if self.deadline is None or not limit.expired():
+                raise
+        raise AnthropicError(_past(self.deadline))  # past the handler, with no context (S32)
+
+    async def _call(self, messages: list[Message], limit: asyncio.Timeout) -> str:
         t0 = time.monotonic()
         account = None  # the key's account, once the provider has answered
         counted = None  # the request's input as the estimate counted it, when it was counted
@@ -206,7 +226,7 @@ class Anthropic:
             payload = json.dumps(body).encode()
         except CancelledError:
             # cancelled while the provider was asked: nothing was sent, and the envelope says so
-            self._bill_failure([], "cancelled", 0, t0, {})
+            self._bill_failure([], _why(limit, self.deadline), 0, t0, {})
             raise
         except Exception as e:
             # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0028/C2), and the
@@ -235,6 +255,7 @@ class Anthropic:
         handled = 0  # the requests whose outcome the loop took in
 
         heard: dict = {}  # the headers of the request out, once the worker has read them
+        allowed = self.timeout  # the next request's transport timeout, within the call's deadline
 
         def hear(h: dict) -> None:
             nonlocal heard
@@ -250,7 +271,7 @@ class Anthropic:
                 heard = {}
                 sent += 1
             try:
-                answer = _post(payload, self.timeout, key, heard=hear)
+                answer = _post(payload, allowed, key, heard=hear)
             except AnthropicError as e:
                 with lock:
                     landed = e
@@ -284,6 +305,7 @@ class Anthropic:
         try:
             for attempt in range(self.retries + 1):
                 try:
+                    allowed = _left(limit, self.timeout)
                     data, headers = await asyncio.to_thread(dispatch)
                 except AnthropicError as e:
                     handled = sent
@@ -362,7 +384,7 @@ class Anthropic:
             self._input_scale = _calibrated(self._input_scale, counted, prompt)
             reply = Reply(normalize(text), prompt_tokens=prompt, refused=refused)
         except CancelledError:
-            self._bill_failure(spent, "cancelled", overtaken(), t0, headers, account)
+            self._bill_failure(spent, _why(limit, self.deadline), overtaken(), t0, headers, account)
             raise
         except AnthropicError:
             raise

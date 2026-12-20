@@ -5,6 +5,7 @@ retry (lionagi ADR-0157 D5).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import datetime
 import email.utils
@@ -216,6 +217,33 @@ def _wait(attempt: int, retry_after: float | None) -> float:
     if retry_after is not None:
         return min(max(retry_after, 0.0), _RETRY_AFTER_MAX)
     return min(2.0 * 2**attempt, _RETRY_AFTER_MAX)
+
+
+def _deadline(value: object) -> None:
+    """Refuses a call deadline that is not a positive, finite number of seconds or None."""
+    if value is not None and (
+        type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+    ):
+        raise ValueError(f"deadline is a positive number of seconds or None, not {value!r}")
+
+
+def _past(deadline: float) -> str:
+    """What a call cut at its deadline says, on its envelope and in its error."""
+    return f"no answer within the call's deadline of {deadline:g} s"
+
+
+def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
+    """What a cancelled call's envelope says: the deadline that cut it, or `cancelled`."""
+    return _past(deadline) if deadline is not None and limit.expired() else "cancelled"
+
+
+def _left(limit: asyncio.Timeout, timeout: float) -> float:
+    """The transport timeout for the next request: the backend's own, or what the call's deadline
+    leaves when that is less, so a request the deadline cut does not hold its worker much past it."""
+    when = limit.when()
+    if when is None:
+        return timeout
+    return max(min(timeout, when - asyncio.get_running_loop().time()), 0.001)
 
 
 def _retry_after(headers: dict) -> float | None:

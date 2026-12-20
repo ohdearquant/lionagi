@@ -477,6 +477,85 @@ def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend):
     assert call["cost_complete"] is False  # the request was out: its bill is unknown, not absent
 
 
+# the call's deadline (lionagi ADR-0029): one bound over the key's asking, every attempt and every wait
+
+_PAST = "no answer within the call's deadline of 0.2 s"
+
+
+def test_a_request_still_out_at_the_deadline_ends_the_call_with_its_envelope(monkeypatch, backend):
+    release = threading.Event()
+
+    def hold(req, timeout=None):
+        release.wait(10)
+        return _Response(backend.answer("late", 10), None)
+
+    monkeypatch.setattr(_transport, "_open", hold)
+    model = backend.make(retries=0, deadline=0.2)
+    try:
+        with pytest.raises(backend.error, match=f"^{_PAST}$") as e:
+            _call(model)
+    finally:
+        release.set()
+    assert e.value.__context__ is None
+    (call,) = model.calls
+    assert call["error"] == _PAST and call["attempts"] == 1
+    assert call["cost_complete"] is False  # the request was out: its bill is unknown, not absent
+
+
+def test_a_wait_between_attempts_is_cut_at_the_deadline_and_nothing_more_is_sent(
+    monkeypatch, backend
+):
+    recorded = Provider(Refused(429, headers={"Retry-After": "60"}), Ok(backend.answer("x", 10)))
+    monkeypatch.setattr(_transport, "_open", recorded)
+    model = backend.make(retries=1, deadline=0.2)
+    with pytest.raises(backend.error, match=f"^{_PAST}$"):
+        _call(model)
+    assert len(recorded.requests) == 1
+    (call,) = model.calls
+    assert call["error"] == _PAST and call["attempts"] == 1
+
+
+def test_a_key_still_being_asked_for_at_the_deadline_ends_the_call_with_nothing_sent(
+    monkeypatch, backend
+):
+    recorded = Provider()
+    monkeypatch.setattr(_transport, "_open", recorded)
+
+    async def slow():
+        await asyncio.sleep(10)
+        return backend.key
+
+    model = backend.make(retries=0, credentials=slow, deadline=0.2)
+    with pytest.raises(backend.error, match=f"^{_PAST}$"):
+        _call(model)
+    (call,) = model.calls
+    assert recorded.requests == [] and call["error"] == _PAST and call["attempts"] == 0
+    assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
+
+
+@pytest.mark.parametrize(("deadline", "most"), [(None, 300.0), (5, 5.0)], ids=["none", "five"])
+def test_each_request_waits_no_longer_than_the_deadline_leaves(
+    monkeypatch, backend, deadline, most
+):
+    given: list[float] = []
+
+    def answer(req, timeout=None):
+        given.append(timeout)
+        return _Response(backend.answer("fine", 10), None)
+
+    monkeypatch.setattr(_transport, "_open", answer)
+    assert _call(backend.make(retries=0, deadline=deadline)) == "fine"
+    (timeout,) = given
+    assert timeout == most if deadline is None else 0 < timeout <= most
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, float("nan"), float("inf"), "5"])
+@pytest.mark.parametrize("make", [OpenRouter, Anthropic], ids=["chat-completions", "messages"])
+def test_a_deadline_that_is_not_a_positive_number_is_refused_when_the_backend_is_built(make, bad):
+    with pytest.raises(ValueError, match="deadline is a positive number of seconds or None"):
+        make(model="m", deadline=bad)
+
+
 # credentials
 
 
