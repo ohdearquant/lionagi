@@ -653,6 +653,9 @@ mechanism, the reason and the alternatives lion1 rejected), so nothing is lost w
 goes. lion1's code and records stay in place until the last step that draws on them has landed, and
 then leave together in the one change that removes `lion1/` (D1).
 
+For lion1 ADR-0001 to ADR-0008, migration replaces restatement: they move whole into this corpus by
+the conversion that ADR-0147 Amendment 1 A7 names.
+
 Exact semantics:
 
 - Until a lion1 record is migrated, any reference to it is written "lion1 ADR-NNNN"; a bare
