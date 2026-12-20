@@ -243,11 +243,19 @@ def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
 
 def _left(limit: asyncio.Timeout, timeout: float) -> float:
     """The transport timeout for the next request: the backend's own, or what the call's deadline
-    leaves when that is less, so a request the deadline cut does not hold its worker much past it."""
+    leaves when that is less. It bounds each read of the response, not the whole of it, so a server
+    that keeps sending slowly can hold the request's worker past the deadline."""
     when = limit.when()
     if when is None:
         return timeout
     return max(min(timeout, when - asyncio.get_running_loop().time()), 0.001)
+
+
+def _passed(limit: asyncio.Timeout) -> bool:
+    """The call's deadline is at or before now, whether or not its timer has had a turn to fire: work
+    done on the loop thread, a key provider that answers synchronously, holds the timer back."""
+    when = limit.when()
+    return when is not None and when <= asyncio.get_running_loop().time()
 
 
 def _retry_after(headers: dict) -> float | None:

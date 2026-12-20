@@ -22,6 +22,7 @@ import email.message
 import io
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -449,7 +450,8 @@ def test_the_key_rides_the_request_and_nothing_else(monkeypatch, backend, store)
 # cancellation
 
 
-def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend):
+@pytest.mark.parametrize("deadline", [None, 5], ids=["no-deadline", "deadline-not-reached"])
+def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend, deadline):
     entered, release = threading.Event(), threading.Event()
 
     def hold(req, timeout=None):
@@ -458,7 +460,7 @@ def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend):
         return _Response(backend.answer("late", 10), None)
 
     monkeypatch.setattr(_transport, "_open", hold)
-    model = backend.make(retries=0)
+    model = backend.make(retries=0, deadline=deadline)
 
     async def go():
         task = asyncio.ensure_future(model([Message("user", "hi")]))
@@ -528,6 +530,23 @@ def test_a_key_still_being_asked_for_at_the_deadline_ends_the_call_with_nothing_
     model = backend.make(retries=0, credentials=slow, deadline=0.2)
     with pytest.raises(backend.error, match=f"^{_PAST}$"):
         _call(model)
+    (call,) = model.calls
+    assert recorded.requests == [] and call["error"] == _PAST and call["attempts"] == 0
+    assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
+
+
+def test_a_key_answered_on_the_loop_past_the_deadline_sends_nothing(monkeypatch, backend):
+    recorded = Provider()
+    monkeypatch.setattr(_transport, "_open", recorded)
+
+    def slow():  # answers on the loop thread, where the deadline's timer cannot cut it
+        time.sleep(0.5)
+        return backend.key
+
+    model = backend.make(retries=0, credentials=slow, deadline=0.2)
+    with pytest.raises(backend.error, match=f"^{_PAST}$") as e:
+        _call(model)
+    assert e.value.__context__ is None
     (call,) = model.calls
     assert recorded.requests == [] and call["error"] == _PAST and call["attempts"] == 0
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True

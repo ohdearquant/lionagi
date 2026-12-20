@@ -51,6 +51,7 @@ from ._transport import (
     _InputUncountedError,
     _left,
     _over_ceiling,
+    _passed,
     _past,
     _redact,
     _retry_after,
@@ -249,6 +250,10 @@ class ChatCompletions:
                         "and url is another: give the backend credentials for it"
                     )
                 key, account = got.value, got.account
+            if _passed(limit):
+                # the deadline passed while the key was asked on the loop thread, before its timer
+                # had a turn: no request goes out (lionagi ADR-0029 D2)
+                raise OpenRouterError(_past(self.deadline))
             payload = json.dumps(body).encode()
         except CancelledError:
             # cancelled while the provider was asked: nothing was sent, and the envelope says so
