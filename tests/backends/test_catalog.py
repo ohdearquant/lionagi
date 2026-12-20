@@ -165,3 +165,37 @@ def test_a_providers_server_is_the_catalogs_and_never_moved_by_an_option(option)
     # the provider's key is read for its own server: an address given at resolution would carry it on
     with pytest.raises(CatalogError, match="is the catalog's own"):
         CATALOG.resolve("openai/gpt-6-luna", **option)
+
+
+def test_the_input_ceiling_is_the_models_context_window_and_a_callers_is_held_under_it():
+    catalog = Catalog(
+        providers=(Provider(key="p", factory=_made, models={"big": Model(context_window=200_000)}),)
+    )
+    assert catalog.resolve("p/big").backend["max_input_tokens"] == 200_000
+    assert "max_input_tokens" not in catalog.resolve("p/other").backend  # unknown: unchecked
+    assert catalog.resolve("p/big", max_input_tokens=150_000).backend["max_input_tokens"] == 150_000
+    assert catalog.resolve("p/other", max_input_tokens=9).backend["max_input_tokens"] == 9
+    # None, asked for, checks nothing even where the window is known
+    assert "max_input_tokens" not in catalog.resolve("p/big", max_input_tokens=None).backend
+    with pytest.raises(CatalogError, match="over the model's context window of 200000"):
+        catalog.resolve("p/big", max_input_tokens=200_001)
+    for bad in (0, -1, 1.5, True, "100"):
+        with pytest.raises(CatalogError, match="max_input_tokens is a positive int"):
+            catalog.resolve("p/other", max_input_tokens=bad)
+
+
+def test_a_factory_taking_only_the_model_and_output_limit_resolves_where_no_ceiling_is_checked():
+    def strict(*, model, max_tokens):
+        return (model, max_tokens)
+
+    catalog = Catalog(
+        providers=(Provider(key="p", factory=strict, models={"big": Model(context_window=9)}),)
+    )
+    assert catalog.resolve("p/other").backend == ("other", DEFAULT_MAX_TOKENS)
+    assert catalog.resolve("p/big", max_input_tokens=None).backend == ("big", DEFAULT_MAX_TOKENS)
+
+
+def test_every_backend_of_the_catalog_takes_the_input_ceiling():
+    for provider in CATALOG.providers:
+        backend = CATALOG.resolve(provider.key, "m", max_input_tokens=1000).backend
+        assert backend.max_input_tokens == 1000

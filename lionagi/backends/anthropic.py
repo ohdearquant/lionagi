@@ -32,6 +32,11 @@ from . import _transport
 from ._transport import (
     _KEY,
     _KEY_FORM,
+    _calibrated,
+    _ceiling,
+    _input_estimate,
+    _InputUncountedError,
+    _over_ceiling,
     _redact,
     _retry_after,
     _scrubbed,
@@ -123,11 +128,18 @@ class Anthropic:
     # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
     credentials: CredentialProvider = field(default_factory=lambda: Environment(ENV))
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
+    # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
+    # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
+    # its place
+    max_input_tokens: int | None = None
     _tail: str | None = field(
         default=None, init=False, repr=False
     )  # the previous call's tail, by entry name
+    # the provider's count per token the input estimate counted, raised as calls report it
+    _input_scale: float = field(default=1.0, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        _ceiling(self.max_input_tokens)
         if self.ttl not in TTLS:
             raise ValueError(f"ttl is one of {', '.join(TTLS)}, not {self.ttl!r}")
 
@@ -171,8 +183,22 @@ class Anthropic:
     async def __call__(self, messages: list[Message]) -> str:
         t0 = time.monotonic()
         account = None  # the key's account, once the provider has answered
+        counted = None  # the request's input as the estimate counted it, when it was counted
         try:
             body = self.body(messages)
+            if self.max_input_tokens is not None:
+                try:
+                    # off the loop: a long body takes a while to count, and the encoding's first use
+                    # reads its file
+                    counted, estimate = await asyncio.to_thread(
+                        _input_estimate, body, self.max_input_tokens, self._input_scale
+                    )
+                except _InputUncountedError as e:
+                    raise AnthropicError(str(e)) from None
+                if estimate > self.max_input_tokens:
+                    raise AnthropicError(
+                        _over_ceiling(estimate, self.max_input_tokens, self._input_scale)
+                    )
             got = await ask(self.credentials)
             if not _KEY.fullmatch(got.value):
                 raise CredentialError(f"{got.source} is not {_KEY_FORM}")
@@ -332,7 +358,9 @@ class Anthropic:
                     "it was executed: write the whole turn as text, the tags included; this conversation "
                     "has no tool-call API"
                 )
-            reply = Reply(normalize(text), prompt_tokens=_prompt(spent[-1]), refused=refused)
+            prompt = _prompt(spent[-1])
+            self._input_scale = _calibrated(self._input_scale, counted, prompt)
+            reply = Reply(normalize(text), prompt_tokens=prompt, refused=refused)
         except CancelledError:
             self._bill_failure(spent, "cancelled", overtaken(), t0, headers, account)
             raise
