@@ -149,12 +149,14 @@ from the view and never continues a thread a failed call touched (lion1 ADR-0009
 
 ### D7: the order
 
-1. **3a.** The conformance suite (D4); the credential provider (D5); the backend catalog and its
-   resolution (ADR-0027, ADR-0028, ADR-0140); the OpenAI-compatible backend from lion1's router,
-   which serves OpenRouter, Ollama, models on the user's own machine, DeepSeek, Groq, NVIDIA NIM and
-   Perplexity's chat; native tool calls on it (D3).
-2. **3b.** The Anthropic Messages backend, restored with its cache placement (lion1 ADR-0028 C1, C2,
-   D1, D2).
+1. **3a.** lion1's router, markup and Messages modules restored together with their tests, since
+   the router takes its key redaction from the Messages module; the conformance suite (D4); the
+   credential provider (D5); the backend catalog and its resolution (ADR-0027, ADR-0028,
+   ADR-0140); the OpenAI-compatible backend from lion1's router, which serves OpenRouter, Ollama,
+   models on the user's own machine, DeepSeek, Groq, NVIDIA NIM and Perplexity's chat; native tool
+   calls on it (D3).
+2. **3b.** The Anthropic Messages backend through the conformance suite, with its cache placement
+   and pricing (lion1 ADR-0028 C1, C2, D1, D2). It is offered only from this sub-step on.
 3. **3c.** The MCP server over the runtime's handlers (D6), then the MCP client, then the Claude
    Code and Codex backends restored, then the Gemini and pi command-line backends.
 4. **3d.** The tools: the function tool descriptor and the built-in tool provider (ADR-0011,
