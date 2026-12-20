@@ -167,6 +167,8 @@ its area block.
   through the 1.x transition (sequential number; see Numbering)
 - [ADR-0142](ADR-0142-child-agent-credential-isolation.md) — Child-agent credential isolation
   from the OS keychain and credential helpers (sequential number; see Numbering)
+- [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) — Backends and integrations on
+  the runtime (sequential number; see Numbering)
 
 ### orchestration (0033-0040)
 

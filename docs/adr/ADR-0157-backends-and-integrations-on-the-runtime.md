@@ -1,0 +1,260 @@
+# ADR-0157: Backends and integrations on the runtime
+
+- **Status**: Proposed
+- **Kind**: Aspirational
+- **Implementation-status**: not-started
+- **Area**: service-providers
+- **Date**: 2026-12-20
+- **Relations**: decides step 3 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
+  D5, D8 and D9 and Amendment 1 A3 and A7; restates lion1's records 0009 (backends), 0011 (the box
+  and the coding tools), 0023 (the web tools) and 0028 (the Messages backend and the API-key
+  accounts), held under `docs/lion1-adr/`; carries over the designs D5 names, each row of the table
+  under D9 saying where; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md),
+  [ADR-0149](ADR-0149-the-run.md), [ADR-0151](ADR-0151-the-language.md) and
+  [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)
+
+## Context
+
+The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
+users depend on, that is code and not only interfaces, and a lot of work has already gone into
+making that code ready for production, so the designs from that work carry over. Every decision
+below is read against that requirement first: a design that made a provider production-ready is
+carried, and a row that does not carry one says why.
+
+Two code bases hold what this step needs. lion1's backends, at commit
+30d3aa88c50c42ada90bf296a725168ab43ac78d (the commit Amendment 1 A3 names), are written on the
+runtime's own contract: a backend takes the view as messages and hands back the model's text, a
+`Reply` carrying the prompt count, and an envelope per call. They hold a router backend for
+OpenAI-compatible endpoints (414 lines), the Anthropic Messages backend (740), two shapes of the
+Claude Code CLI (928), the Codex CLI with its session (810), the shared markup that reads a native
+tool call back as text (141), and three checkpoint modules (1,690) that read and write khive and the
+harness's own instruments. Their tests cover the key redaction cases, the retry rules, the failed
+envelopes and the CLI release guard.
+
+lionagi 1.x holds a much larger provider layer: 14,013 lines in `lionagi/service` and 34,773 under
+`lionhub/src/lionhub/providers`, covering more providers (Google, Ollama, DeepSeek, Groq, NVIDIA NIM,
+Perplexity, the lattice engine, the Gemini and pi command-line agents), non-chat endpoints
+(embeddings, audio, images, batch), the search providers, the AG2 bridge and the memory adapters. It
+is built on 1.x types (`iModel`, `Endpoint`, `APICalling` events, the hook registry), none of which
+the runtime has.
+
+ADR-0147 D5 ports these by concept, and A3 names lion1's last commit as the source of the backends.
+This record fixes the base, the contract, the order and, for every item D5 names, where it lands.
+
+## Decision
+
+### D1: lion1's backends are the code base; lionagi's provider layer is the source of designs
+
+The backend code of lionagi 2 starts from lion1's backends at 30d3aa88, restored into a new
+subpackage `lionagi.backends`, outside `lionagi.runtime`: the router, the Messages backend, the
+Claude Code and Codex backends and the markup, about 3,000 lines. The three checkpoint modules are
+not restored: they read and write khive and the harness, which leave the core under ADR-0147 D2 and
+D5, and a CLI session that cannot resume starts over from the view (lion1 ADR-0009 C4, C7, kept
+below).
+
+Each restored module lands with its tests in the same change, retyped from `lion1` to
+`lionagi.runtime` and from the khive stores to the runtime's stores, and nothing else changes in
+that change. The key redaction cases (lion1 ADR-0009 S32 to S34) and the retry rules (its C5 and
+D7) are among them by name.
+
+Where lion1 has no backend for a provider, lionagi's provider code is the reference and the backend
+is written onto the runtime's contract. No 1.x type enters `lionagi.backends`, and no module there
+imports a `lionagi` module outside `lionagi.runtime` and `lionagi.backends`; a test holds that
+direction beside Amendment 1 A1's two. `import lionagi` imports neither subpackage, so A1's first
+test still holds, and the runtime imports nothing from `lionagi.backends`, so its second does.
+
+### D2: the runtime's contract is the backend contract, and step 3 does not change the runtime
+
+A backend is what the runtime already takes (ADR-0148, ADR-0149): a callable from the view's messages to the
+model's text or a `Reply`, called once per turn. What lion1 ADR-0009 decided about it is restated
+here and holds for every backend of this step:
+
+- A backend hands back the prompt count of the attempt that answered, never a sum over attempts,
+  and no count when the provider gave none.
+- Every call that starts lands an envelope, failed ones too: usage summed over attempts, the cost
+  as a known subtotal or unknown, never a zero for a spend it cannot price, the attempts, timing,
+  the provider's finish reason, limits and request id.
+- Only a transient failure is retried: a 429, a 5xx, a transport failure, an errored or empty
+  answer. A `Retry-After` is honored up to two minutes. A 401 or 403 is never retried.
+- Cancelling a call cancels its request, and for a command-line backend kills and reaps the child,
+  before the cancellation goes on.
+- A key is read once per call before any request, sent only in the request header, and no run of
+  eight of its characters past its public start reaches an envelope, an error or the record.
+
+Nothing in step 3 changes a module under `lionagi.runtime`. A change found to be needed there is
+made by an amendment to the record that owns that module, in its own change. The runtime names no
+backend and no provider, so a backend-specific branch in the runtime cannot exist without breaking
+A1's second test.
+
+### D3: native tool calls; the reversal of lion1 ADR-0009 C1's ban on tool schemas
+
+lion1 ADR-0009 C1 forbade a backend to forward a tool schema. ADR-0147 D8 lets a profile opt into its
+provider's native tool calling, and this decision reverses that ban for such a profile only. A
+backend built for a profile that opts in is handed the profile's specs and sends them as the
+provider's tool schemas, derived from the specs alone: a backend never adds a tool of its own. Each
+native call in the answer is rebuilt as the LNDL text of the same command before the runtime reads
+the turn, so the parse, the privilege check, the handler and the record are the ones an LNDL answer
+reaches. A native call beside text refuses the turn, as lion1's backends already do. A profile that
+does not opt in sends no tool schema, as before.
+
+The test that holds it is `test_a_native_call_and_its_lndl_text_write_identical_records`, in the
+conformance suite (D4): for every backend with native calling, a recorded run answered with native
+calls and the same run answered with the equivalent LNDL text write the same record entries, bar the
+envelope's raw response.
+
+### D4: the conformance suite lands first and every backend passes it
+
+ADR-0147 D9's conformance suite lands in step 3a, before any backend beyond the first. It runs the
+same profiles and recorded runs against each backend and checks the same commands, record entries
+and outcomes, and D2's rules: the count of the answering attempt, an envelope on every started call,
+transient-only retries, no key in any envelope, error or record, and the child reaped on
+cancellation. API backends run it against recorded provider responses and command-line backends
+against a scripted program, so it needs no network and no account; a live arm against a real
+provider is run by hand and is not a merge check. A backend that does not pass it does not merge,
+and none is offered that does not.
+
+### D5: credentials come from a credential provider; budgets and admission are the host's
+
+A backend asks a credential provider for its key: an object the application or host supplies,
+asked once per call. The default reads the environment variable the provider documents. The
+keychain reads lion1's backends made become one credential provider among others, outside the
+backend. Account budgets, month ledgers and the choice of account for a run (ADR-0126 D4 and D5,
+lion1 ADR-0028 C3, C4 and D3 to D5) are the host's to enforce, as ADR-0147 D5 says, and are not
+ported. The admission of command-line agents (ADR-0133) is a seam the host fills, with no admission
+as the default.
+
+### D6: command-line agents run with their built-in tools off and their tools over MCP
+
+A command-line backend is started with its program's built-in tools off and with MCP as its only
+tool channel, and the tools it is offered there are the runtime's handlers (ADR-0147 D8). Each
+backend's test asserts the arguments it starts its program with. Each program release a backend
+supports is measured once by asking the model, through the backend as built, for its tools, as lion1
+ADR-0009 S23 did; a release not measured is refused before any prompt goes out, as lion1's Codex
+backend refuses one today. A program that cannot run with its built-in tools off and MCP on is not
+offered. lion1 measured the Codex CLI's hooks and found its gate could not hold (lion1 ADR-0009
+S30) but did not measure its MCP tools; step 3c measures them before Codex is offered.
+
+The MCP server that offers the runtime's handlers to such a program is new code with no tested
+ancestor in either tree, so it is its own change in step 3c, with its own tests, before any
+command-line backend uses it. Its failure modes are tested: a call to a name the profile does not
+offer, arguments that fail the handler's spec, a refusal by the privilege check, a handler that
+raises, a client that disconnects mid-call, calls arriving together, a call after the turn ended,
+each offered schema matching its spec, and each call landing on the record exactly once.
+
+lion1's gate over a CLI's own tool calls (its ADR-0009 C6, through the program's pre-tool hook) is
+not ported: with the built-in tools off, every tool call arrives at the MCP server and is checked
+where the handler runs. The child is started with an environment and a home that carry its own login
+and nothing else (ADR-0142). A session that cannot resume, or whose last call failed, starts over
+from the view and never continues a thread a failed call touched (lion1 ADR-0009 C4 and C7).
+
+### D7: the order
+
+1. **3a.** The conformance suite (D4); the credential provider (D5); the backend catalog and its
+   resolution (ADR-0027, ADR-0028, ADR-0140); the OpenAI-compatible backend from lion1's router,
+   which serves OpenRouter, Ollama, models on the user's own machine, DeepSeek, Groq, NVIDIA NIM and
+   Perplexity's chat; native tool calls on it (D3).
+2. **3b.** The Anthropic Messages backend, restored with its cache placement (lion1 ADR-0028 C1, C2,
+   D1, D2).
+3. **3c.** The MCP server over the runtime's handlers (D6), then the MCP client, then the Claude
+   Code and Codex backends restored, then the Gemini and pi command-line backends.
+4. **3d.** The tools: the function tool descriptor and the built-in tool provider (ADR-0011,
+   ADR-0013) with lion1's coding tools, and the web tools (lion1 ADR-0023) with the search providers.
+5. **3e.** Google's API, OpenAI's Responses API, the lattice engine where 3a's backend does not
+   serve it, the AG2 bridge and the memory adapters.
+
+Each is a series of changes. None merges before this record is signed, and each backend passes the
+conformance suite before it merges.
+
+### D8: the held lion1 records leave with their sub-step
+
+Each record held under `docs/lion1-adr/` for step 3 leaves the folder in the change that completes
+the sub-step restating it, and the folder's test is updated in that change: ADR-0028 with 3b,
+ADR-0009 with 3c, ADR-0011 and ADR-0023 with 3d. This record is the restatement; where it adopts a
+lion1 decision it says so by claim or decision number, and what it does not adopt is under
+Alternatives considered. lion1 ADR-0010 stays for step 5. A lion1 record is always cited as
+"lion1 ADR-NNNN", since its numbers name other records here.
+
+### D9: where each item ADR-0147 D5 names lands
+
+One row per design record and per integration that D5 names, and the lion1 records this step
+holds. A row that names no sub-step is a deferral, and a deferral is a departure from D5 that says
+so.
+
+Design records:
+
+| record | lands in | as |
+|---|---|---|
+| ADR-0027 endpoint resolution | 3a | one resolver from a provider and model name to a backend, failing closed on a name it does not hold; the `iModel` facade and the `APICalling` event are 1.x types and are not carried |
+| ADR-0028 validated adapter catalog | 3a | the catalog of backends is validated whole when it is built, its keys canonical; a fallback to a compatible endpoint for an unlisted model is explicit |
+| ADR-0029 request admission, deadline and resilience | 3a | a deadline per call and D2's retry rules; admission across calls is the host's |
+| ADR-0030 agentic adapter boundary | 3c | subprocess framing, results and errors in one shape, and teardown that kills and reaps the child; its conformance suite is D4 |
+| ADR-0140 provider discovery | 3a | explicit composition, which its D1 already decides for 2.0, and its context-window metadata as the default view budget's source |
+| ADR-0048 and ADR-0134 external hooks | 3c | narrowed by ADR-0147 D8 to the tool calls that remain, and none does: every tool call of a command-line agent arrives over MCP and passes the runtime's own hooks (ADR-0152). The hook renderers for each program are not ported. This follows D8's narrowing and is named here so it is not read as an omission |
+| ADR-0127 prompt-cache placement | 3a, 3b | inside the backend only (ADR-0147 D9): the head sent as system so a prefix cache holds (3a), and the Messages backend's explicit marks, pin and single lifetime (3b) |
+| ADR-0130 per-request input ceiling | 3a | a body over the model's input ceiling is refused before any request, with none counted; the runtime's view budget and fold manage context below it (ADR-0150, ADR-0154) |
+| ADR-0137 failed rounds and the output limit | 3a | an output limit of 32,768 tokens on every API backend, and a turn cut at it reads `length` on its envelope; its rounds rule (D2) and empty-reply rule (D4) are checked against the runtime's handling of a malformed turn in 3a, and a difference is decided in that change with a test |
+| ADR-0132 batched LNDL rounds | runtime | already the runtime's: a turn is one program with any number of commands (ADR-0151, ADR-0155); its spend report (D3) is the envelope |
+| ADR-0011 function tool descriptor | 3d | a function or pydantic model becomes a runtime handler with a spec; the `Tool` descriptor and `ActionManager` are not carried |
+| ADR-0013 built-in tool provider | 3d | its tools as handlers, each off until the application turns it on by name (ADR-0147 D8), offered over MCP to command-line agents |
+| ADR-0112 MCP tool naming | 3c | tools from an MCP server register as `mcp__{server}__{tool}`, and a registration is complete or fails |
+| ADR-0126 credentials and account budgets | 3a | the credential provider (D5); budgets and accounts are the host's, as D5 of ADR-0147 says |
+| ADR-0142 child credential isolation | 3c | a command-line child gets its own login and nothing else (D6) |
+| ADR-0133 admission of command-line agents | 3c | a seam the host fills; none by default (D5) |
+
+Integrations:
+
+| integration | lands in | as |
+|---|---|---|
+| OpenAI chat completions, OpenRouter, Ollama, local OpenAI-compatible servers, DeepSeek, Groq, NVIDIA NIM, Perplexity chat | 3a | the OpenAI-compatible backend, one per base URL, each passing the conformance suite |
+| OpenAI Responses API | 3e | its own backend |
+| Anthropic Messages | 3b | restored from lion1 |
+| Google Gemini API | 3e | its own backend, written onto the contract from lionagi's adapter |
+| the lattice engine (chat) | 3a or 3e | the OpenAI-compatible backend if it passes the suite there, else its own backend in 3e; adapter selection is a backend option |
+| Claude Code, Codex | 3c | restored from lion1, under D6 |
+| Gemini CLI, pi | 3c | written onto the contract from lionagi's adapters, under D6 |
+| embeddings, audio, images, batch endpoints | deferred | a departure from D5: the runtime's backend turns a view into text and no step of ADR-0147 D6 consumes these; each returns as a handler through its own record when a use for it is named |
+| search and web: SearXNG, Brave, Tavily, Jina, Exa, Firecrawl, Perplexity search | 3d | search providers of the web tools (lion1 ADR-0023), each refusing an argument it does not document |
+| the MCP client | 3c | tools from MCP servers as handlers (ADR-0112) |
+| the AG2 bridge | 3e | an AG2 agent or group chat offered as a handler |
+| memory adapters: Postgres, ruvector | 3e | outside the core package (ADR-0147 D2): Postgres as a store-protocol adapter, ruvector's memory as a handler (ADR-0147 D3) |
+| rate limiting | 3a | the backend's response to the provider's limits: `Retry-After`, backoff, the limits kept on the envelope, and an optional cap on a backend's calls in flight in one process; a limit across processes or agents is the host's, which is what ADR-0147 Appendix A's rate-limit row means |
+| retries and resilience | 3a | D2's rules |
+| telemetry | 3a | the envelope per call, written through the store and emitted on the bus; an exporter is a bus subscriber outside the core |
+
+The lion1 records held for this step:
+
+| record | lands in | as |
+|---|---|---|
+| lion1 ADR-0009 backends | 3a, 3b, 3c | its C1 to C5 and C7 as D2 and D6, except C1's ban on tool schemas (D3); its C6 hook gate not ported (D6) |
+| lion1 ADR-0028 Messages backend and accounts | 3b | its C1, C2, D1 and D2; its accounts and ledger (C3, C4, D3 to D5) are the host's (D5) |
+| lion1 ADR-0011 the box and the coding tools | 3d | the coding tools over a tree, an edit landing once, merged into the built-in tool provider; the box is the host's sandbox (ADR-0147 D8 and Appendix A) and is not ported; the finish gate is not ported (Alternatives) |
+| lion1 ADR-0023 the web tools | 3d | whole: two read-only commands bound only when asked for, fetched text marked as material to read, every failure readable and holding no key, an undocumented argument refused, a fetch refused unless every hop resolves to a public address and dialed at the address checked, one deadline and a bounded body per request |
+
+## Consequences
+
+- lionagi 2 reaches every provider 1.x reaches for chat, through fewer backends: most providers are
+  one OpenAI-compatible backend with a different base URL.
+- The provider code that ships is the code already written on the runtime's contract, and the 1.x
+  provider layer stays in 1.x.
+- Moving a profile between a hosted provider, a command-line agent and a local model is a change to
+  its backend, and the conformance suite is the evidence that the profile still behaves the same.
+- Users of embeddings, audio, images or batch calls through lionagi stay on 1.x until a record
+  brings them back.
+- A command-line agent can do only what the runtime's handlers offer it, so a program whose tools
+  cannot be turned off is not available as a backend.
+
+## Alternatives considered
+
+- **Port lionagi's provider layer as code.** It covers the most providers at once, but brings the 1.x
+  types into lionagi 2 or rewrites each adapter onto the runtime's contract anyway, and the backends
+  already written on that contract would be thrown away.
+- **Write a new backend layer with both as reference.** It discards two tested layers.
+- **Keep lion1 ADR-0009 C1's ban on tool schemas for every profile.** ADR-0147 D8 lets a profile use
+  its provider's native tool calling; D3 keeps the ban for every profile that does not opt in.
+- **Gate a command-line agent's own tools through its pre-tool hook, as lion1 ADR-0009 C6 did.** It
+  depends on a feature of each program, measured to fail on one of them (lion1 ADR-0009 S30), and a
+  built-in tool acts outside the record either way; D6 turns those tools off instead.
+- **Port lion1 ADR-0011's finish gate, which accepts a finish only after something ran against the
+  change.** It decides when a coding run may end, which is a rule for the operations of step 5, not
+  for a backend or a tool; step 5 may bring it back by its own record.
+- **Restore the checkpoint modules.** They read and write khive and the harness's instruments.
