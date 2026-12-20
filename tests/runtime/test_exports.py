@@ -32,7 +32,9 @@ def inventory(tree: ast.Module) -> tuple[list[str], set[str], int, list[ast.Assi
 
 
 def test_every_module_declares_its_exports_as_a_tuple_right_below_its_imports():
-    modules = [f for root in ROOTS for f in sorted(root.rglob("*.py")) if "__pycache__" not in f.parts]
+    modules = [
+        f for root in ROOTS for f in sorted(root.rglob("*.py")) if "__pycache__" not in f.parts
+    ]
     assert len(modules) >= 4  # the walk saw the package, not an empty directory
     checked = []
     for f in modules:
@@ -49,9 +51,15 @@ def test_every_module_declares_its_exports_as_a_tuple_right_below_its_imports():
         between = [type(n).__name__ for n in tree.body if end < n.lineno < node.lineno]
         assert between == [], f"{f}: __all__ sits right below the imports, not after {between}"
         if f.name == "__init__.py":
-            assert declared and set(declared) <= imported, f"{f}: a re-export names an imported binding"
+            assert declared and set(declared) <= imported, (
+                f"{f}: a re-export names an imported binding"
+            )
             assert len(set(declared)) == len(declared), f"{f}: no name twice"
         else:
-            assert declared == names, f"{f}: __all__ names every public top-level name in source order"
+            assert declared == names, (
+                f"{f}: __all__ names every public top-level name in source order"
+            )
         checked.append(f.name)
-    assert {"__init__.py", "record.py", "spec.py", "bus.py", "lndl.py"} <= set(checked)  # both shapes
+    assert {"__init__.py", "record.py", "spec.py", "bus.py", "lndl.py"} <= set(
+        checked
+    )  # both shapes

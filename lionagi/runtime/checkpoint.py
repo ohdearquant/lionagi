@@ -58,9 +58,13 @@ class Var:
     name: str
     kind: str  # one of the taker's kinds; a run's are fact | posture
     value: Any
-    source: str  # where it was read: declared | notes | registry | khive | gh | what the harness names
+    source: (
+        str  # where it was read: declared | notes | registry | khive | gh | what the harness names
+    )
     at: str  # ISO time, or the record seq for a resident
-    size: int | None = None  # set when the value is over LAZY: the restore names it, never prints it
+    size: int | None = (
+        None  # set when the value is over LAZY: the restore names it, never prints it
+    )
     # where the value lives when not in the checkpoint (a command that reads it); None: the store keeps it
     ref: str | None = None
 
@@ -98,7 +102,9 @@ def entry_row(e: Entry) -> dict:
         meta["directive"] = row(d)
     if isinstance(ds := meta.get("consumed"), tuple):
         meta["consumed"] = [row(d) for d in ds]
-    if isinstance(vs := meta.get("values"), tuple):  # a value that failed to compute: its error, fourth
+    if isinstance(
+        vs := meta.get("values"), tuple
+    ):  # a value that failed to compute: its error, fourth
         meta["values"] = [
             [a, seq, None, v.error] if isinstance(v, Result) else [a, seq, v] for a, seq, v in vs
         ]
@@ -149,7 +155,9 @@ def entry_of(row: dict) -> Entry | None:
 
     if isinstance(d := kept.get("directive"), dict) and known(d):
         meta["directive"] = directive(d)
-    if isinstance(ds := kept.get("consumed"), list):  # a program's consumed results ride a notification too
+    if isinstance(
+        ds := kept.get("consumed"), list
+    ):  # a program's consumed results ride a notification too
         meta["consumed"] = tuple(directive(d) for d in ds if known(d))
     if isinstance(bs := kept.get("bound"), list):  # the values a program bound and nothing read yet
         meta["bound"] = tuple((str(b[0]), int(b[1]), int(b[2]), str(b[3])) for b in bs)
@@ -172,7 +180,10 @@ def entry_of(row: dict) -> Entry | None:
 
 
 def load_log(
-    path: Path, torn: list[str] | None = None, ran: dict | None = None, usage: list[dict] | None = None
+    path: Path,
+    torn: list[str] | None = None,
+    ran: dict | None = None,
+    usage: list[dict] | None = None,
 ) -> tuple[Entry, ...]:
     """The entries a log holds, as a run's history: results back as Result, the inbound marks, each
     result's execution fact and the context directives kept, the seqs as they were (a log is written
@@ -183,16 +194,24 @@ def load_log(
     entries: list[Entry] = []
     # a row ends at a line feed: a row may carry U+2028 or NEL unescaped, where str.splitlines would
     # break it, and a write cut inside a multi-byte character is a torn last row, not an unreadable file
-    rows = [(i, raw) for i, raw in enumerate(Path(path).read_bytes().split(b"\n"), 1) if raw.strip()]
+    rows = [
+        (i, raw) for i, raw in enumerate(Path(path).read_bytes().split(b"\n"), 1) if raw.strip()
+    ]
     for n, (i, raw) in enumerate(rows):
         try:
             r = json.loads(raw.decode())
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             if n == len(rows) - 1 and torn is not None:
                 why = e.reason if isinstance(e, UnicodeDecodeError) else e.msg
-                torn.append(f"line {i} of {path} is not JSON ({why}), a write that was cut; dropped")
+                torn.append(
+                    f"line {i} of {path} is not JSON ({why}), a write that was cut; dropped"
+                )
                 break
-            where = "the last line" if n == len(rows) - 1 else f"line {i}, with {len(rows) - n - 1} after it"
+            where = (
+                "the last line"
+                if n == len(rows) - 1
+                else f"line {i}, with {len(rows) - n - 1} after it"
+            )
             why = e.reason if isinstance(e, UnicodeDecodeError) else e.msg
             raise ValueError(
                 f"{path}: {where} is not JSON ({why}): {raw.decode(errors='replace')[:80]!r}"
@@ -201,7 +220,9 @@ def load_log(
             ran.update(r)
         if usage is not None and r.get("kind") == "USAGE":
             usage.append(r)
-        entry = entry_of(r)  # the row back as its entry; the one reading a checkpoint's record uses too
+        entry = entry_of(
+            r
+        )  # the row back as its entry; the one reading a checkpoint's record uses too
         if entry is not None:
             entries.append(entry)
     return tuple(entries)
@@ -249,7 +270,7 @@ def _key(k: Any) -> bool:
 
 def take(
     source: dict,
-    vars: Iterable[Var],
+    vars: Iterable[Var],  # noqa: A002 -- the parameter name callers pass by keyword
     *,
     actor: str,
     why: str,
@@ -273,9 +294,13 @@ def take(
         raise CheckpointError("no actor: a checkpoint is the actor's, and nothing names it")
     named: dict[str, Var] = {}
     for v in vars:
-        v = replace(v, value=copy.deepcopy(v.value))  # the checkpoint's own copy: a later edit is not its
+        v = replace(
+            v, value=copy.deepcopy(v.value)
+        )  # the checkpoint's own copy: a later edit is not its
         if v.kind not in kinds:
-            raise CheckpointError(f"var {v.name!r}: kind {v.kind!r} is not one of {', '.join(kinds)}")
+            raise CheckpointError(
+                f"var {v.name!r}: kind {v.kind!r} is not one of {', '.join(kinds)}"
+            )
         if v.kind not in eager and v.size is None and (size := len(_one(v.value))) > LAZY:
             # lazy: a var with a ref leaves its value where the ref points; without one it is kept here
             v = replace(v, size=size, value=None if v.ref else v.value)
@@ -300,7 +325,9 @@ def take(
 
 
 def _one(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=jsonable)
+    return (
+        value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=jsonable)
+    )
 
 
 def listed(

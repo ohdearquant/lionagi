@@ -64,7 +64,12 @@ def test_a_run_writes_its_rows_and_a_second_run_replays_them(store):
     run = a_run(store, trigger=("mail-1",))
     assert isinstance(run.outcome, Success)
     row = asyncio.run(store.result(run.id))
-    assert (row["profile"], row["actor"], row["outcome"], row["turns"]) == ("clerk", "clerk", "success", 2)
+    assert (row["profile"], row["actor"], row["outcome"], row["turns"]) == (
+        "clerk",
+        "clerk",
+        "success",
+        2,
+    )
     assert row["cost"] == pytest.approx(0.002) and row["ended"] is not None
     assert json.loads(row["trigger"]) == ["mail-1"] and row["continues"] is None
     assert json.loads(row["output"]) == {"done": {"summary": "read", "files": []}}
@@ -215,7 +220,10 @@ def test_a_flush_retried_writes_nothing_twice_and_one_with_other_content_writes_
     with pytest.raises(StoreError, match="seq 1") as e:
         asyncio.run(store.flush(other))
     assert e.value.kind == "conflict"
-    assert [r["text"] for r in asyncio.run(store.messages("r2"))] == ["one", "two"]  # no seq 2 written
+    assert [r["text"] for r in asyncio.run(store.messages("r2"))] == [
+        "one",
+        "two",
+    ]  # no seq 2 written
     assert other.store_flushed == 0  # the refused flush moved nothing
 
 
@@ -246,7 +254,9 @@ def test_a_call_is_keyed_by_run_turn_and_attempt(store):
     with pytest.raises(StoreError) as e:
         asyncio.run(store.call_close(run, first, status="failed", error="late"))
     assert e.value.kind == "conflict"
-    second = asyncio.run(store.call_open(run, 1, "m", []))  # the turn's call again, after the first closed
+    second = asyncio.run(
+        store.call_open(run, 1, "m", [])
+    )  # the turn's call again, after the first closed
     assert second == "r4:1:2"
     calls = asyncio.run(store.calls("r4"))
     assert [(c["attempt"], c["status"]) for c in calls] == [(1, "cut"), (2, "open")]
@@ -306,7 +316,13 @@ def test_history_passes_over_a_row_that_is_not_an_entry(store):
     asyncio.run(store.open(run))
     asyncio.run(store.flush(run))
     row = message_row(run.record.entries[0])
-    other = {**row, "session_id": "h1", "seq": 1, "raw": json.dumps({"kind": "USAGE"}), "created": 0}
+    other = {
+        **row,
+        "session_id": "h1",
+        "seq": 1,
+        "raw": json.dumps({"kind": "USAGE"}),
+        "created": 0,
+    }
     asyncio.run(store._tx(lambda t: t.put_message(other), write=True))
     assert len(asyncio.run(store.messages("h1"))) == 2
     assert [e.content for e in asyncio.run(store.history("h1"))] == ["one"]
@@ -331,7 +347,8 @@ def test_a_flows_steps_are_rows_closed_with_their_runs(store):
     assert ended.outcome == "success"
     steps = asyncio.run(store.steps(ended.id))
     assert [
-        (s["idx"], s["name"], s["profile"], s["outcome"], json.loads(s["inputs_from"])) for s in steps
+        (s["idx"], s["name"], s["profile"], s["outcome"], json.loads(s["inputs_from"]))
+        for s in steps
     ] == [
         (0, "plan", "writer", "success", []),
         (1, "fan[0]", "writer", "success", ["plan"]),
@@ -340,10 +357,16 @@ def test_a_flows_steps_are_rows_closed_with_their_runs(store):
     for s in steps:
         row = asyncio.run(store.result(s["run_id"]))
         assert row["outcome"] == "success" and json.loads(row["trigger"]) == [ended.id]
-    texts = [m["text"] for m in asyncio.run(store.messages(steps[2]["run_id"])) if m["role"] == "user"]
+    texts = [
+        m["text"] for m in asyncio.run(store.messages(steps[2]["run_id"])) if m["role"] == "user"
+    ]
     assert texts == ['do b after OUT{result: "done"}']
     flow_row = asyncio.run(store.result(ended.id))
-    assert (flow_row["profile"], flow_row["outcome"], flow_row["turns"]) == ("flow:two", "success", 0)
+    assert (flow_row["profile"], flow_row["outcome"], flow_row["turns"]) == (
+        "flow:two",
+        "success",
+        0,
+    )
     assert json.loads(flow_row["output"]) == [{"result": "done"}, {"result": "done"}]
     with pytest.raises(StoreError) as e:
         asyncio.run(store.close_flow(ended.id, "finished", None))

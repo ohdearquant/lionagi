@@ -105,7 +105,9 @@ def _actor(name: str, calls: list) -> Actor:
 
 
 CATALOG = [{"title": "Dune Messiah"}, {"title": "Children of Dune"}, {"title": "Emma"}]
-HISTORY = (Entry(seq=0, kind=Kind.RESULT, content=Result("list_books", True, CATALOG), alias="catalog"),)
+HISTORY = (
+    Entry(seq=0, kind=Kind.RESULT, content=Result("list_books", True, CATALOG), alias="catalog"),
+)
 
 # the record's example (ADR-0008/C6), its text filled in; the book is a value the program binds, as the
 # runtime keeps no notes (lionagi ADR-0147 D3)
@@ -117,7 +119,9 @@ EXAMPLE = (
 )
 
 
-def _run(actor: Actor, *turns: str, profile: Profile = PROGRAM, seen: list | None = None, **request):
+def _run(
+    actor: Actor, *turns: str, profile: Profile = PROGRAM, seen: list | None = None, **request
+):
     request.setdefault("inputs", ("go",))
     request.setdefault("max_turns", len(turns))
     return asyncio.run(actor.run(profile, RunRequest(**request), scripted(*turns, seen=seen)))
@@ -147,7 +151,9 @@ def limits(monkeypatch) -> list:
             caller = sys._getframe(1)
             reached = super().cancel(msg)
             if reached:  # a task already done is not asked anything
-                self.asked.append((self.get_loop().time(), caller.f_code, caller.f_locals.get("limit")))
+                self.asked.append(
+                    (self.get_loop().time(), caller.f_code, caller.f_locals.get("limit"))
+                )
             return reached
 
     def asking(loop, coro, **kwargs):
@@ -200,7 +206,9 @@ def _cut_at_the_deadline(cuts: list) -> None:
     assert limit is not None and limit.fired is not None, (
         "the wait was cut before its run's latest limit fired"
     )
-    assert len(asked) == 1, f"the wait was asked to stop {len(asked)} times, so not by its deadline alone"
+    assert len(asked) == 1, (
+        f"the wait was asked to stop {len(asked)} times, so not by its deadline alone"
+    )
     ((when, by, under),) = asked
     assert by is _SETTLE, f"the wait was asked to stop by {by.co_name}, not by the settle"
     assert under is limit, "the settle that cut the wait held another limit than its run's latest"
@@ -273,7 +281,9 @@ def test_a_do_runs_only_when_its_part_of_the_expression_is_reached():
     calls: list = []
     actor = _actor("do", calls)
     empty = [{"title": "Emma"}]
-    history = (Entry(seq=0, kind=Kind.RESULT, content=Result("list_books", True, empty), alias="catalog"),)
+    history = (
+        Entry(seq=0, kind=Kind.RESULT, content=Result("list_books", True, empty), alias="catalog"),
+    )
     lines = list(EXAMPLE)
     lines[1] = 'similar = search_similar(input="nothing matches", candidates=[])'
     run = _run(actor, fenced(*lines), history=history)
@@ -286,7 +296,9 @@ def test_a_do_runs_only_when_its_part_of_the_expression_is_reached():
 def test_a_syntax_error_refuses_the_whole_message_and_nothing_runs():
     calls: list = []
     actor = _actor("syntax", calls)
-    turn = fenced('a = echo(text="first")', 'k = echo(text="v")', "b = echo(text=)", 'OUT{x: "done"}')
+    turn = fenced(
+        'a = echo(text="first")', 'k = echo(text="v")', "b = echo(text=)", 'OUT{x: "done"}'
+    )
     run = _run(actor, turn, "no program this time")
     assert calls == []
     assert not [e for e in run.record if e.kind is Kind.RESULT]
@@ -301,9 +313,15 @@ def test_a_syntax_error_refuses_the_whole_message_and_nothing_runs():
     ("lines", "said"),
     [
         (('a = echo(text="x")', 'b = serch(text="y")'), "line 2: unknown command 'serch'"),
-        (("a = echo(text=*b)", 'b = echo(text="x")'), "line 1: *b names nothing bound on an earlier line"),
+        (
+            ("a = echo(text=*b)", 'b = echo(text="x")'),
+            "line 1: *b names nothing bound on an earlier line",
+        ),
         (('a = echo(text="x")', 'a = echo(text="y")'), "line 2: a is bound already"),
-        (("if true:", '    a = echo(text="x")', "b = echo(text=*a)"), "line 3: *a names nothing bound"),
+        (
+            ("if true:", '    a = echo(text="x")', "b = echo(text=*a)"),
+            "line 3: *a names nothing bound",
+        ),
         (('a = [DO serch(text="x")]',), "line 1: unknown command 'serch'"),
         (("OUT{x: *nobody}",), "line 1: *nobody names nothing"),
     ],
@@ -320,7 +338,9 @@ def test_an_unknown_name_is_measured_against_the_nearest_known_name_in_both_form
     calls: list = []
     actor = _actor("misnamed", calls)
     run = _run(actor, fenced('a = serch_similar(input="x", candidates=[])'), "idle")
-    tag = _run(_actor("misnamed-tag", calls), '<lact a>ecko(text="x")</lact>', "idle", profile=Profile("p"))
+    tag = _run(
+        _actor("misnamed-tag", calls), '<lact a>ecko(text="x")</lact>', "idle", profile=Profile("p")
+    )
     assert run.misnamed == [("serch_similar", "search_similar", 1)]
     assert tag.misnamed == [("ecko", "echo", 1)]
     assert calls == []
@@ -328,7 +348,9 @@ def test_an_unknown_name_is_measured_against_the_nearest_known_name_in_both_form
 
 def test_every_unknown_command_in_a_message_is_named_and_measured_not_only_the_first():
     calls: list = []
-    run = _run(_actor("misnamed-two", calls), fenced('a = serch(text="x")', 'b = ecko(text="y")'), "idle")
+    run = _run(
+        _actor("misnamed-two", calls), fenced('a = serch(text="x")', 'b = ecko(text="y")'), "idle"
+    )
     assert run.misnamed == [("serch", "fetch", 2), ("ecko", "echo", 1)] and calls == []
     assert (
         "line 1: unknown command 'serch'; line 2: unknown command 'ecko'; the program was not run"
@@ -345,7 +367,9 @@ def test_every_unknown_command_in_a_message_is_named_and_measured_not_only_the_f
         assert run.misnamed == [("serch", "fetch", 2), ("ecko", "echo", 1)] and calls == []
         assert "line 1: unknown command 'serch'; line 3: unknown command 'ecko'" in _notices(run)
     # with every command known, the first pointer or binding refusal is the one said
-    run = _run(_actor("first-refusal", calls), fenced("b = *zz", 'a = "again"', 'a = "twice"'), "idle")
+    run = _run(
+        _actor("first-refusal", calls), fenced("b = *zz", 'a = "again"', 'a = "twice"'), "idle"
+    )
     assert "*zz names nothing bound" in _notices(run) and "bound already" not in _notices(run)
 
 
@@ -361,7 +385,9 @@ def test_a_build_past_the_size_limit_settles_the_node_invalid():
     calls: list = []
     actor = _actor("limit", calls)
     half = LIMIT // 2 + 1
-    run = _run(actor, fenced(f'big = echo(text="ab" * {half})', 'small = echo(text="ab" * 3)'), "idle")
+    run = _run(
+        actor, fenced(f'big = echo(text="ab" * {half})', 'small = echo(text="ab" * 3)'), "idle"
+    )
     big, small = run.record.get("big").content, run.record.get("small").content
     assert not big.ok and big.reason == "invalid" and "past the size limit" in big.error
     assert small.ok and calls == [("echo", "ababab")]
@@ -399,7 +425,11 @@ def test_an_else_branch_runs_and_the_suffix_after_a_branch_that_continues_runs()
     calls: list = []
     actor = _actor("else", calls)
     turn = fenced(
-        "if 1 > 2:", '    a = echo(text="no")', "else:", '    b = echo(text="yes")', 'c = echo(text="after")'
+        "if 1 > 2:",
+        '    a = echo(text="no")',
+        "else:",
+        '    b = echo(text="yes")',
+        'c = echo(text="after")',
     )
     run = _run(actor, turn, "idle")
     assert calls == [("echo", "yes"), ("echo", "after")] and run.record.get("a") is None
@@ -408,7 +438,9 @@ def test_an_else_branch_runs_and_the_suffix_after_a_branch_that_continues_runs()
 def test_a_condition_that_cannot_be_computed_stops_the_program_there():
     calls: list = []
     actor = _actor("failed", calls)
-    turn = fenced('a = echo(text="x")', "if *a > 3:", '    b = echo(text="no")', 'c = echo(text="no")')
+    turn = fenced(
+        'a = echo(text="x")', "if *a > 3:", '    b = echo(text="no")', 'c = echo(text="no")'
+    )
     run = _run(actor, turn, "idle")
     assert calls == [("echo", "x")]
     assert "line 2: if: line 2: cannot compare str > int; nothing after it ran" in _notices(run)
@@ -419,7 +451,9 @@ def test_an_output_that_cannot_be_computed_is_a_retry_after_its_commands_settle(
     actor = _actor("out-fails", calls)
     run = _run(actor, fenced('a = echo(text="x")', "OUT{x: *a.title}"), fenced('OUT{x: "fine"}'))
     assert isinstance(run.outcome, Success) and run.output == {"x": "fine"}
-    assert "your last turn could not be read: line 2: str cannot be read at 'title'" in _notices(run)
+    assert "your last turn could not be read: line 2: str cannot be read at 'title'" in _notices(
+        run
+    )
     assert run.record.get("a").content.ok
 
 
@@ -460,7 +494,9 @@ def test_a_value_nothing_read_stays_bound_into_later_turns_and_its_name_stays_ta
     assert run.record.get("consumer").content.value == "kept" and run.values["later"] == (2, "kept")
     assert run.record.get("first").content.value == "deferred"
     # the DO in the value ran once, when the second turn first read it
-    assert [e.turn for e in run.record if e.kind is Kind.RESULT and e.content.value == "deferred"] == [2, 2]
+    assert [
+        e.turn for e in run.record if e.kind is Kind.RESULT and e.content.value == "deferred"
+    ] == [2, 2]
     assert sorted(calls) == [("echo", "deferred"), ("echo", "deferred"), ("echo", "kept")]
     assert "later is bound already: a name is bound once for the whole run" in _notices(run)
 
@@ -478,7 +514,9 @@ class Drop(BaseModel):
     after: float
 
 
-def _waiting_actor(name: str, ends: list, limits: list | None = None, cuts: list | None = None) -> Actor:
+def _waiting_actor(
+    name: str, ends: list, limits: list | None = None, cuts: list | None = None
+) -> Actor:
     """An actor whose `wait` records how it ended in `ends`, and, given the `limits` the runtime made, the
     loop's time a cut wait was cut at, its run's latest limit then, its task and each cancel that reached
     that task, in `cuts`."""
@@ -493,7 +531,9 @@ def _waiting_actor(name: str, ends: list, limits: list | None = None, cuts: list
             if cuts is not None:
                 latest = [limit for limit in limits if limit.run is ctx.run][-1:]
                 task = asyncio.current_task()
-                cuts.append((asyncio.get_running_loop().time(), *(latest or [None]), task, list(task.asked)))
+                cuts.append(
+                    (asyncio.get_running_loop().time(), *(latest or [None]), task, list(task.asked))
+                )
             raise
         ends.append(("wait", req.seconds, "ran"))
         return "rested"
@@ -529,7 +569,9 @@ def test_a_command_a_value_launched_while_the_turn_settled_is_cut_at_the_deadlin
     # the walk is past its last line and settling when gate lands; only then does the last command's
     # argument read v, whose DO launches the long wait: a command the settle had not seen when it began
     # the budget is fifteen times the gate's wait, so a loop held up for a second still starts it in time
-    turn = fenced("gate = wait(seconds=0.1)", "v = [DO wait(seconds=8)][0]", "out = echo(text=*gate + *v)")
+    turn = fenced(
+        "gate = wait(seconds=0.1)", "v = [DO wait(seconds=8)][0]", "out = echo(text=*gate + *v)"
+    )
     run = _run(actor, turn, time_budget=1.5)
     assert ends == [("wait", 0.1, "ran"), ("wait", 8.0, "cut")] and run.elapsed < 5
     assert _results(run) == {
@@ -562,11 +604,15 @@ def test_a_late_launch_outliving_every_command_the_settle_began_with_is_cut_at_t
     assert run.pending == {} and run.tasks == set()
 
 
-def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_bounds_the_wait(limits):
+def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_bounds_the_wait(
+    limits,
+):
     # ADR-0002 C1 and S4: a program's walk settles every command it launched before its OUT{} assembles,
     # one the output does not name included; only the tag form's OUT{} waits for what it names alone
     ends: list = []
-    run = _run(_waiting_actor("unnamed", ends), fenced("side = wait(seconds=0.3)", 'OUT{done: "yes"}'))
+    run = _run(
+        _waiting_actor("unnamed", ends), fenced("side = wait(seconds=0.3)", 'OUT{done: "yes"}')
+    )
     assert isinstance(run.outcome, Success) and run.output == {"done": "yes"}
     assert ends == [("wait", 0.3, "ran")] and run.elapsed >= 0.3
     assert _results(run) == {"side": (True, None, "started")}
@@ -576,7 +622,11 @@ def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_b
     cuts: list = []
     turn = fenced("side = wait(seconds=60)", 'OUT{done: "yes"}')
     run = _run(_waiting_actor("unnamed-long", ends, limits, cuts), turn, time_budget=1)
-    assert run.outcome == Exhausted(turns=1, reason="time") and run.output is None and run.refusals == 1
+    assert (
+        run.outcome == Exhausted(turns=1, reason="time")
+        and run.output is None
+        and run.refusals == 1
+    )
     assert ends == [("wait", 60.0, "cut")] and run.elapsed >= 1
     _cut_at_the_deadline(cuts)
     assert _results(run) == {"side": (False, "cancelled before it finished", "completion unknown")}
@@ -601,8 +651,13 @@ def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_b
     assert ends == [("wait", 60.0, "cut")]
     # and in a later turn with none refused before it, its field read from what an earlier turn settled
     ends.clear()
-    settled, late = fenced("a = wait(seconds=0.3)"), fenced("side = wait(seconds=60)", "OUT{done: *a}")
-    run = _run(_waiting_actor("settled-earlier", ends), settled, late, time_budget=1, max_refusals=1)
+    settled, late = (
+        fenced("a = wait(seconds=0.3)"),
+        fenced("side = wait(seconds=60)", "OUT{done: *a}"),
+    )
+    run = _run(
+        _waiting_actor("settled-earlier", ends), settled, late, time_budget=1, max_refusals=1
+    )
     assert run.outcome == Refused("the time_budget of 1 is spent", 1) and run.output is None
     assert ends == [("wait", 0.3, "ran"), ("wait", 60.0, "cut")]
     # an OUT{} whose own field still computes at the deadline never assembles: it is cut with its turn and
@@ -610,8 +665,14 @@ def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_b
     ends.clear()
     cuts.clear()
     lazy, out = fenced("lazy = [DO wait(seconds=60)][0]"), fenced("OUT{done: *lazy}")
-    run = _run(_waiting_actor("unassembled", ends, limits, cuts), lazy, out, time_budget=1, max_refusals=1)
-    assert run.outcome == Exhausted(turns=2, reason="time") and run.output is None and run.refusals == 0
+    run = _run(
+        _waiting_actor("unassembled", ends, limits, cuts), lazy, out, time_budget=1, max_refusals=1
+    )
+    assert (
+        run.outcome == Exhausted(turns=2, reason="time")
+        and run.output is None
+        and run.refusals == 0
+    )
     assert ends == [("wait", 60.0, "cut")] and run.elapsed >= 1
     _cut_at_the_deadline(cuts)
     # the deadline is the run's, not each turn's, the retries of refused OUT{}s included: an earlier
@@ -660,7 +721,9 @@ def test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_tur
     turns = []
     if at == "later":
         refused = [f'OUT{{done: "refused-{n}"}}' for n in range(1, prior + 1)]
-        if field == "an earlier turn":  # the command the last turn's field reads settles in the first
+        if (
+            field == "an earlier turn"
+        ):  # the command the last turn's field reads settles in the first
             turns.append(fenced("a = wait(seconds=0.05)", *refused[:1]))
             refused = refused[1:]
         elif not refused:
@@ -669,7 +732,9 @@ def test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_tur
     turns.append(
         {
             "literal": fenced("side = wait(seconds=60)", 'OUT{done: "yes"}'),
-            "this turn": fenced("a = wait(seconds=0.05)", "side = wait(seconds=60)", "OUT{done: *a}"),
+            "this turn": fenced(
+                "a = wait(seconds=0.05)", "side = wait(seconds=60)", "OUT{done: *a}"
+            ),
             "an earlier turn": fenced("side = wait(seconds=60)", "OUT{done: *a}"),
             "computing": fenced("a = wait(seconds=60)", "OUT{done: *a}"),
         }[field]
@@ -686,7 +751,9 @@ def test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_tur
         accept=lambda r, o: "refused in time" if o["done"].startswith("refused-") else None,
         **bounds,
     )
-    if field == "computing":  # never assembled: cut with its turn, no refusal, and the row is broken
+    if (
+        field == "computing"
+    ):  # never assembled: cut with its turn, no refusal, and the row is broken
         assert run.outcome == Exhausted(turns=len(turns), reason="time") and run.refusals == 0
     else:  # assembled past the deadline: refused for the spent budget, and counted
         assert run.refusals == prior + 1
@@ -738,7 +805,9 @@ def test_a_settle_sees_through_a_task_that_joined_its_list_after_the_cut():
             try:
                 await asyncio.sleep(30)
             except asyncio.CancelledError:
-                tasks.append(asyncio.ensure_future(late()))  # as a walk's list grows while it settles
+                tasks.append(
+                    asyncio.ensure_future(late())
+                )  # as a walk's list grows while it settles
                 raise
 
         tasks.append(asyncio.ensure_future(first()))
@@ -813,7 +882,9 @@ def test_a_cancelled_program_returns_only_once_every_task_it_launched_is_through
 
     async def main():
         before = asyncio.all_tasks()
-        task = asyncio.create_task(actor.run(PROGRAM, RunRequest(inputs=("go",)), scripted(fenced(*lines))))
+        task = asyncio.create_task(
+            actor.run(PROGRAM, RunRequest(inputs=("go",)), scripted(fenced(*lines)))
+        )
         try:
             await asyncio.wait_for(entered.wait(), 2)
             (run,) = actor.runs.values()
@@ -874,7 +945,9 @@ def test_a_consumed_result_never_reaches_the_backend_yet_its_pointer_and_context
     assert "[_r6 shown echo] whole" in sent[1] and "[_r5 first echo] Children of Dune" in sent[1]
     # one hide, on the notification after the program, dated when `first` settled having read it;
     # `first` was read by nothing
-    hides = [(e.name, d) for e in run.record if e.kind is Kind.SYSTEM for d in e.meta.get("consumed", ())]
+    hides = [
+        (e.name, d) for e in run.record if e.kind is Kind.SYSTEM for d in e.meta.get("consumed", ())
+    ]
     assert [(name, d.refs, d.at, d.seqs) for name, d in hides] == [("_sys7", ("similar",), 5, (4,))]
 
 
@@ -886,7 +959,11 @@ def test_the_context_figure_counts_a_consumed_result_as_its_placeholder():
     # shown again by the same program: the show stands over the hide (D3) and the figure counts the
     # result whole, as the backend receives it
     seen: list = []
-    lines = ('a = echo(text="x" * 8000)', "b = echo(text=*a[0])", 'shown = context.show(refs=["a"])')
+    lines = (
+        'a = echo(text="x" * 8000)',
+        "b = echo(text=*a[0])",
+        'shown = context.show(refs=["a"])',
+    )
     run = _run(_actor("figure-shown", []), fenced(*lines), "idle", seen=seen)
     _, figure = map(int, re.findall(r"context: ~(\d+) /", _notices(run)))
     assert figure > 1500 and any("x" * 8000 in str(m.content) for m in seen[-1])
@@ -895,9 +972,18 @@ def test_the_context_figure_counts_a_consumed_result_as_its_placeholder():
 def test_a_result_the_output_names_is_never_consumed():
     actor = _actor("named", [])
     turn = fenced('a = echo(text="kept")', "b = echo(text=*a)", "OUT{x: *a}")
-    run = _run(actor, turn, fenced('OUT{x: "again"}'), accept=lambda r, o: "no" if o["x"] == "kept" else None)
+    run = _run(
+        actor,
+        turn,
+        fenced('OUT{x: "again"}'),
+        accept=lambda r, o: "no" if o["x"] == "kept" else None,
+    )
     # `b` read `a` and settled ok, but OUT{} points at `a`: the refused candidate's next turn sees it whole
-    notices = [e for e in run.record if e.kind is Kind.SYSTEM and not e.content.startswith("<system closure")]
+    notices = [
+        e
+        for e in run.record
+        if e.kind is Kind.SYSTEM and not e.content.startswith("<system closure")
+    ]
     assert [e.meta.get("consumed") for e in notices] == [None, None]
     assert run.turn == 2 and run.output == {"x": "again"}
 
@@ -915,14 +1001,23 @@ def test_a_show_later_in_the_same_program_stands_over_the_hide_of_what_it_consum
     seen: list = []
     actor = _actor("same-program-show", [])
     turn = fenced(
-        'a = echo(text="kept")', "b = echo(text=*a)", 'shown = context.show(refs=["a"] if *b else ["a"])'
+        'a = echo(text="kept")',
+        "b = echo(text=*a)",
+        'shown = context.show(refs=["a"] if *b else ["a"])',
     )
     run = _run(actor, turn, "idle", seen=seen)
     # `b` consumed `a` when it settled, before the show; `shown` consumed `b`
-    hides = [(d.refs, d.at) for e in run.record if e.kind is Kind.SYSTEM for d in e.meta.get("consumed", ())]
+    hides = [
+        (d.refs, d.at)
+        for e in run.record
+        if e.kind is Kind.SYSTEM
+        for d in e.meta.get("consumed", ())
+    ]
     assert hides == [(("a",), 4), (("b",), 5)]
     assert "[_r3 a echo] kept" in [m.content for m in seen[1]]
-    assert any(m.content.startswith("[hidden; *name or context.show reopens: _r4 b") for m in seen[1])
+    assert any(
+        m.content.startswith("[hidden; *name or context.show reopens: _r4 b") for m in seen[1]
+    )
 
 
 def test_a_show_dated_with_the_branch_that_consumed_its_target_stands_over_the_hide():
@@ -936,9 +1031,17 @@ def test_a_show_dated_with_the_branch_that_consumed_its_target_stands_over_the_h
         "idle",
         seen=seen,
     )
-    hides = [(d.refs, d.at) for e in run.record if e.kind is Kind.SYSTEM for d in e.meta.get("consumed", ())]
+    hides = [
+        (d.refs, d.at)
+        for e in run.record
+        if e.kind is Kind.SYSTEM
+        for d in e.meta.get("consumed", ())
+    ]
     assert hides == [(("a",), 4)]
-    assert [(e.alias, e.seq) for e in run.record if e.kind is Kind.RESULT] == [("a", 3), ("shown", 4)]
+    assert [(e.alias, e.seq) for e in run.record if e.kind is Kind.RESULT] == [
+        ("a", 3),
+        ("shown", 4),
+    ]
     assert "[_r3 a echo] kept" in [m.content for m in seen[1]]
     assert not any(m.content.startswith("[hidden") for m in seen[1])
 
@@ -947,7 +1050,9 @@ def test_a_value_computed_on_the_record_resolves_after_the_log_replays_it_and_no
     calls: list = []
     turn = fenced('a = echo(text="x")', "v = *a + *a", "b = echo(text=*v)")
     first = _run(_actor("first", calls), turn, "idle")
-    history = tuple(entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record)
+    history = tuple(
+        entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record
+    )
     calls.clear()
     run = _run(_actor("resumed", calls), fenced("d = echo(text=*v)"), "idle", history=history)
     assert run.record.get("d").content.value == "xx" and calls == [("echo", "xx")]
@@ -969,7 +1074,9 @@ def test_a_value_nothing_read_is_bound_again_after_the_log_replays_it_and_reads_
         ("n", 2, 4, "__ptr_a + __ptr_v"),
         ("bad", 2, 5, "__ptr_v / 0"),
     )
-    history = tuple(entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record)
+    history = tuple(
+        entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record
+    )
     calls.clear()
     run = _run(_actor("resumed", calls), fenced("OUT{x: *n}"), history=history)
     assert run.output == {"x": "akept"} and calls == [] and run.values["n"] == (2, "akept")
@@ -979,9 +1086,16 @@ def test_a_value_nothing_read_is_bound_again_after_the_log_replays_it_and_reads_
 
 @pytest.mark.parametrize(
     ("expr", "sign"),
-    [(f"{'9' * 401} / 1", "/"), ("1e308 * 10", "*"), ("1e308 + 1e308", "+"), ("-1e308 - 1e308", "-")],
+    [
+        (f"{'9' * 401} / 1", "/"),
+        ("1e308 * 10", "*"),
+        ("1e308 + 1e308", "+"),
+        ("-1e308 - 1e308", "-"),
+    ],
 )
-def test_an_arithmetic_result_too_large_for_a_number_is_a_language_error_not_a_crash_or_infinity(expr, sign):
+def test_an_arithmetic_result_too_large_for_a_number_is_a_language_error_not_a_crash_or_infinity(
+    expr, sign
+):
     run = _run(_actor("overflow", []), fenced(f"OUT{{x: {expr}}}"), "idle")
     assert run.outcome == Exhausted(2, "turns")
     assert f"line 1: the result of {sign} is too large for a number" in _notices(run)
@@ -1053,10 +1167,15 @@ def test_a_value_whose_computation_failed_stays_failed_and_what_it_ran_never_run
     assert sorted(calls) == [("echo", "fine"), ("echo", "fine!"), ("echo", "side")]
     assert not first.unread and first.values["v"][1].error == told
     # the failure rides the log like a value, so a resumed run finds it and runs nothing
-    history = tuple(entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record)
+    history = tuple(
+        entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record
+    )
     calls.clear()
     run = _run(
-        _actor("resumed", calls), fenced("e = echo(text=*v)", "f = echo(text=*w)"), "idle", history=history
+        _actor("resumed", calls),
+        fenced("e = echo(text=*v)", "f = echo(text=*w)"),
+        "idle",
+        history=history,
     )
     assert run.record.get("e").content.error == f"*v did not settle ok: {told}"
     assert run.record.get("f").content.value == "fine!"
@@ -1086,7 +1205,11 @@ def test_a_missing_field_of_a_dict_with_mixed_keys_is_a_language_error_not_a_cra
 @pytest.mark.parametrize(
     ("lines", "repair", "told"),
     [
-        (('a = echo(text="two', 'lines")'), "newline", "line 1: read as 'a = echo(text=\"two\\\\nlines\")'"),
+        (
+            ('a = echo(text="two', 'lines")'),
+            "newline",
+            "line 1: read as 'a = echo(text=\"two\\\\nlines\")'",
+        ),
         (('a = echo(text="x"',), "closers", "line 1: read as 'a = echo(text=\"x\")'"),
         (('a = echo(text="two', "lines"), ("closers", "newline"), "line 1: read as"),
         (
@@ -1107,8 +1230,12 @@ def test_each_catalogue_repair_is_named_and_counted(lines, repair, told):
     run = _run(actor, fenced(*lines), "idle")
     names = (repair,) if isinstance(repair, str) else repair
     assert run.repairs == dict.fromkeys(names, 1)
-    assert told in _notices(run) and "if that is not what you meant, write it again" in _notices(run)
-    written = {name for name in ("echo", "search_similar") if any(f"{name}(" in line for line in lines)}
+    assert told in _notices(run) and "if that is not what you meant, write it again" in _notices(
+        run
+    )
+    written = {
+        name for name in ("echo", "search_similar") if any(f"{name}(" in line for line in lines)
+    }
     assert {name for name, _ in calls} == written
 
 
@@ -1127,11 +1254,21 @@ def test_the_tag_forms_repairs_are_counted_by_name():
     )
     run = _run(actor, *turns, profile=Profile("p"))
     assert run.repairs == {"closers": 2}
-    run = _run(actor, '<lact d>search_similar(input="x" candidates=[])</lact>', "idle", profile=Profile("p"))
+    run = _run(
+        actor,
+        '<lact d>search_similar(input="x" candidates=[])</lact>',
+        "idle",
+        profile=Profile("p"),
+    )
     assert run.repairs == {"comma": 1}
     # a tag no reading reads refuses the turn; the repairs of the tags read before it still count
     actor = _actor("tag-repairs-refused", [])
-    run = _run(actor, '<lact a>echo(text="x"</lact><lact b>echo(text=)</lact>', "idle", profile=Profile("p"))
+    run = _run(
+        actor,
+        '<lact a>echo(text="x"</lact><lact b>echo(text=)</lact>',
+        "idle",
+        profile=Profile("p"),
+    )
     assert run.repairs == {"closers": 1} and "could not be read" in _notices(run)
     # a call a repair read and the check then refused: the repair was applied, and is counted
     run = _run(
@@ -1169,7 +1306,9 @@ def test_a_profile_sees_only_its_languages_guidance():
 
 def test_the_guidance_names_the_outputs_and_context_show_only_when_the_profile_has_it():
     text = program_guidance(("done",), commands=["echo", "context.show"])
-    assert "return {done: *t1}" in text and "outputs: done" in text and "*name or context.show" in text
+    assert (
+        "return {done: *t1}" in text and "outputs: done" in text and "*name or context.show" in text
+    )
     bare = program_guidance(commands=["echo"])
     assert "outputs: listed below" in bare and "context.show" not in bare
     assert "*name or context.show" in program_guidance()
@@ -1177,8 +1316,12 @@ def test_the_guidance_names_the_outputs_and_context_show_only_when_the_profile_h
 
 def test_a_core_profile_runs_nothing_from_a_fenced_program():
     calls: list = []
-    run = _run(_actor("core-fence", calls), fenced('a = echo(text="x")'), "idle", profile=Profile("p"))
-    assert calls == [] and "your last turn contained no LNDL, so nothing was executed" in _notices(run)
+    run = _run(
+        _actor("core-fence", calls), fenced('a = echo(text="x")'), "idle", profile=Profile("p")
+    )
+    assert calls == [] and "your last turn contained no LNDL, so nothing was executed" in _notices(
+        run
+    )
 
 
 def test_a_turn_without_a_block_is_idle_and_under_a_conversation_is_the_reply():
@@ -1236,7 +1379,9 @@ def test_a_program_that_runs_no_command_and_gives_no_out_is_a_reply_under_wait(l
         ('if false:\n    return {answer: "x"}', [], False),
     ],
 )
-def test_a_program_is_a_reply_under_wait_unless_its_walk_launches_a_command_or_reaches_out(lines, ran, acted):
+def test_a_program_is_a_reply_under_wait_unless_its_walk_launches_a_command_or_reaches_out(
+    lines, ran, acted
+):
     # the turn's class is what its walk did, never the program's text: a command launched, or OUT{}
     # reached though the gate refuses it or its fields fail, is a turn that acted and the next turn
     # follows; a command or an OUT{} control flow does not reach is neither, and the turn is the reply
@@ -1247,7 +1392,11 @@ def test_a_program_is_a_reply_under_wait_unless_its_walk_launches_a_command_or_r
         return "not yet" if "answer" in fields else None
 
     run = _run(
-        _actor("act", calls), fenced(*lines.split("\n")), fenced('OUT{ok: "yes"}'), wait=wait, accept=refuse
+        _actor("act", calls),
+        fenced(*lines.split("\n")),
+        fenced('OUT{ok: "yes"}'),
+        wait=wait,
+        accept=refuse,
     )
     assert calls == ran and asked == ([] if acted else [2])
     assert isinstance(run.outcome, Success) if acted else run.outcome == Stopped(2)
@@ -1267,11 +1416,15 @@ def test_reading_an_earlier_turns_value_that_runs_a_command_makes_the_turn_act_u
     seen: list = []
     run = _run(_actor("deferred", calls), bind, read, fenced("OUT{k: *x}"), wait=wait, seen=seen)
     assert calls == [("echo", "x")] and asked == [2] and run.output == {"k": "x"} and len(seen) == 3
-    told = seen[2][-1].content  # the third turn's notification: the command the branch's test ran settled
+    told = seen[2][
+        -1
+    ].content  # the third turn's notification: the command the branch's test ran settled
     assert "echo): str[1]" in told
     # a value nothing read rides the log, so a resumed run reading it runs the command and acts the same
     first = _run(_actor("first", []), bind, "idle")
-    history = tuple(entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record)
+    history = tuple(
+        entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record
+    )
     asked, wait = _asking()
     run = _run(_actor("resumed", calls), read, fenced("OUT{k: *x}"), history=history, wait=wait)
     assert asked == [] and run.output == {"k": "x"} and calls == [("echo", "x")] * 2
@@ -1312,7 +1465,9 @@ def test_a_fence_opens_wherever_it_stands_and_closes_at_a_line_start_or_else_whe
     assert command.name == "echo" and script.problems == ()
 
 
-@pytest.mark.parametrize("text", ['```python\nx = echo(text="hi")\n', 'Here: ```python\nx = echo(text="hi")'])
+@pytest.mark.parametrize(
+    "text", ['```python\nx = echo(text="hi")\n', 'Here: ```python\nx = echo(text="hi")']
+)
 def test_a_fence_that_nothing_after_it_closes_opens_no_block(text):
     assert read(text) == Script()
 
@@ -1323,7 +1478,9 @@ def test_a_program_nested_too_deeply_is_refused_at_reading(depth):
     # past the checker's recursion, or the parser's own stack: an LNDLError the loop retries. 1500
     # parses on every supported Python and overflows the checker; 3000 overflows 3.11's parser
 
-    with pytest.raises(LNDLError, match="the program is nested too deeply to read; the program was not run"):
+    with pytest.raises(
+        LNDLError, match="the program is nested too deeply to read; the program was not run"
+    ):
         read(fenced("x = " + "-" * depth + "1"))
 
 
@@ -1339,7 +1496,11 @@ def test_a_long_dotted_command_name_is_read_or_refused_never_a_crash():
 
 
 def test_a_resumed_program_turn_admits_nothing_from_its_prose():
-    history = (Entry(seq=0, kind=Kind.TEXT, content="<lvar scratch>kept?</lvar>\n" + fenced('OUT{x: "y"}')),)
+    history = (
+        Entry(
+            seq=0, kind=Kind.TEXT, content="<lvar scratch>kept?</lvar>\n" + fenced('OUT{x: "y"}')
+        ),
+    )
     run = _run(_actor("resume", []), "idle", history=history)
     assert "scratch" not in run.values
     core = _run(_actor("resume-core", []), "idle", history=history, profile=Profile("p"))
@@ -1460,12 +1621,16 @@ def test_a_container_already_past_the_size_limit_is_counted_and_not_walked():
     assert lndl._size(List([0] * (LIMIT + 1))) == LIMIT + 1
 
 
-def test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_is_never_built(monkeypatch):
+def test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_is_never_built(
+    monkeypatch,
+):
     # a number was one item whatever its length: twenty lines squaring one held the loop 2.7 s under
     # a 0.5 s time budget, each further line three times longer, and no deadline lands in arithmetic
     n = 10 ** (LIMIT * 2 // 3)
     assert value("*n + 1", n=n) == n + 1 and value("*n * 2", n=n) == 2 * n and value("7 * 6") == 42
-    edge = 2 ** (3 * LIMIT + 1)  # as many digits as the limit holds, by the count: its double is one past
+    edge = 2 ** (
+        3 * LIMIT + 1
+    )  # as many digits as the limit holds, by the count: its double is one past
     assert value("*edge - 1", edge=edge) == edge - 1
     for expr in ("*edge + *edge", "[*n, *n]"):
         with pytest.raises(EvalError, match="past the size limit"):
@@ -1488,7 +1653,10 @@ def test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_i
         ("x = [y for y in [1]]", "ListComp is not part of the program form"),
         ("x = (a for a, b in [1])", "GeneratorExp is not part of the program form"),
         ("x = echo(text=1) + 1", "inside an expression a command is written DO name"),
-        ('x = (DO echo(text=missing) for w in ["a"])', "missing: a name is read by pointing at it, *missing"),
+        (
+            'x = (DO echo(text=missing) for w in ["a"])',
+            "missing: a name is read by pointing at it, *missing",
+        ),
         ("x = [DO a[0](y=1)]", "the command must be a name"),
         ("x = f()(y=1)", "the command must be a name"),
         ("x = a[0].f(y=1)", "the command must be a name"),
@@ -1520,7 +1688,9 @@ def test_what_is_outside_the_program_form_is_refused_at_reading(line, said):
     if said == "":  # an index that is itself a pointer is read, not refused
         assert isinstance(read(fenced(line)).body[0], Value)
         return
-    with pytest.raises(LNDLError, match=said.replace("*", r"\*").replace("[", r"\[").replace("(", r"\(")):
+    with pytest.raises(
+        LNDLError, match=said.replace("*", r"\*").replace("[", r"\[").replace("(", r"\(")
+    ):
         read(fenced(line))
 
 
@@ -1567,7 +1737,9 @@ def test_a_command_can_be_called_by_a_dotted_name_and_returns_a_specs_fields():
         return []
 
     turn = fenced(
-        'n = catalog.list(prefix="")', 'b = fetch(title="Dune")', 'y = echo(text=*b.title + " " + *b.title)'
+        'n = catalog.list(prefix="")',
+        'b = fetch(title="Dune")',
+        'y = echo(text=*b.title + " " + *b.title)',
     )
     run = _run(actor, turn, "idle")
     assert run.record.get("n").content.ok and run.record.get("y").content.value == "Dune Dune"
@@ -1605,7 +1777,9 @@ def test_a_comprehension_counts_each_item_it_builds_toward_the_size_limit():
         and "line 2: the value built here is past the size limit" in a.error
     )
     assert b.ok and len(run.values["fits"][1]) == LIMIT
-    assert not run.values["big"][1].ok  # the name holds its failure, so the value is never built again
+    assert not run.values["big"][
+        1
+    ].ok  # the name holds its failure, so the value is never built again
 
 
 def test_a_dicts_keys_count_toward_the_size_limit():
@@ -1670,7 +1844,10 @@ def test_the_fields_of_out_are_held_together_to_the_size_limit_as_a_dict_literal
         assert isinstance(run.outcome, Success) and run.output == {"a": "x" * size, "b": "y" * size}
     else:
         assert run.output is None and not isinstance(run.outcome, Success)
-        assert run.retry_error == f"line 1: the OUT{{}} fields together are past the size limit of {LIMIT}"
+        assert (
+            run.retry_error
+            == f"line 1: the OUT{{}} fields together are past the size limit of {LIMIT}"
+        )
 
 
 class Rows(BaseModel):
@@ -1707,7 +1884,9 @@ def _growing_actor(name: str) -> Actor:
     async def grow(req: Grow, ctx) -> str:
         if req.after:
             await asyncio.sleep(req.after)
-        req.rows.append("x" * req.n)  # the list the earlier field holds, reached through the pointer
+        req.rows.append(
+            "x" * req.n
+        )  # the list the earlier field holds, reached through the pointer
         return "grown"
 
     @actor.handler(Shrink)
@@ -1739,7 +1918,9 @@ def test_a_part_a_command_shrank_after_it_was_counted_still_counts_at_the_size_i
         fenced(f"rows = rows(n={n})", 'OUT{a: *rows, b: DO shrink(rows=*rows), c: "y" * 100}'),
     )
     assert run.output is None and not isinstance(run.outcome, Success)
-    assert run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
+    assert (
+        run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
+    )
 
 
 def test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output():
@@ -1750,7 +1931,9 @@ def test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output():
         fenced('blob = blob(text="ab")', "late = poke(blob=*blob, after=0.05)", "OUT{a: *blob}"),
     )
     assert isinstance(run.outcome, Success)
-    assert run.output["a"] is run.record.get("blob").content.value and run.output["a"] == bytearray(b"ab!")
+    assert run.output["a"] is run.record.get("blob").content.value and run.output["a"] == bytearray(
+        b"ab!"
+    )
 
 
 def test_a_field_of_out_a_command_grew_after_it_was_counted_is_caught_as_the_output_is_emitted():
@@ -1761,7 +1944,9 @@ def test_a_field_of_out_a_command_grew_after_it_was_counted_is_caught_as_the_out
     # field a was counted at three items; the command b runs grew that list past the limit, so the running
     # size reads fit while the dict does not: the whole is measured once more as it is emitted
     assert run.output is None and not isinstance(run.outcome, Success)
-    assert run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
+    assert (
+        run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
+    )
 
 
 @pytest.mark.parametrize("site", ["literal", "out"])
@@ -1771,7 +1956,9 @@ def test_a_key_written_again_gives_back_what_it_landed_as_whatever_a_command_mad
     # of the emptied list it holds by then
     big, text = LIMIT // 4, "b" * (LIMIT - 20)  # the list counts two per one-character row
     inner = f'{{k: *rows, s: DO shrink(rows=*rows), k: "{text}"}}'
-    turn = fenced(f"rows = rows(n={big})", f"OUT{{c: {inner}}}" if site == "literal" else f"OUT{inner}")
+    turn = fenced(
+        f"rows = rows(n={big})", f"OUT{{c: {inner}}}" if site == "literal" else f"OUT{inner}"
+    )
     run = _run(_growing_actor(f"landed-{site}"), turn)
     assert isinstance(run.outcome, Success), run.retry_error
     out = run.output["c"] if site == "literal" else run.output
@@ -1810,7 +1997,9 @@ def test_an_output_that_cannot_be_copied_refuses_the_turn_and_the_run_goes_on(mo
     )
 
 
-def test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_nothing(monkeypatch):
+def test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_nothing(
+    monkeypatch,
+):
     real = actor_module._size
 
     def size(value):
@@ -1833,7 +2022,9 @@ def test_a_command_settling_after_the_output_was_emitted_grows_the_stored_value_
     # list, and the settling command grows the stored one
     run = _run(
         _growing_actor("out-settled"),
-        fenced("rows = rows(n=3)", f"late = grow(rows=*rows, n={LIMIT}, after=0.05)", "OUT{a: *rows}"),
+        fenced(
+            "rows = rows(n=3)", f"late = grow(rows=*rows, n={LIMIT}, after=0.05)", "OUT{a: *rows}"
+        ),
     )
     assert isinstance(run.outcome, Success) and run.output == {"a": ["r", "r", "r"]}
     assert len(run.record.get("rows").content.value) == 4  # the stored value did grow
@@ -1857,7 +2048,9 @@ def test_a_part_of_a_literal_a_command_grew_after_it_was_counted_is_caught_as_it
     assert run.retry_error == f"line 2: the value built here is past the size limit of {LIMIT}"
 
 
-def test_the_fields_of_out_are_each_sized_once_as_they_land_and_never_all_again_after_each(monkeypatch):
+def test_the_fields_of_out_are_each_sized_once_as_they_land_and_never_all_again_after_each(
+    monkeypatch,
+):
     sized: list[int] = []
     real = lndl._size
 
@@ -1868,7 +2061,9 @@ def test_the_fields_of_out_are_each_sized_once_as_they_land_and_never_all_again_
     monkeypatch.setattr(lndl, "_size", counted)
     monkeypatch.setattr(actor_module, "_size", counted)
     n = 2000
-    run = _run(_actor("out-many", []), fenced("OUT{" + ", ".join(f'k{i}: "a"' for i in range(n)) + "}"))
+    run = _run(
+        _actor("out-many", []), fenced("OUT{" + ", ".join(f'k{i}: "a"' for i in range(n)) + "}")
+    )
     # what the sizing visits, summed: a field once as it lands and the whole once more as it is emitted,
     # so a few per field twice over. Sizing the whole dict after every field visits every field before it
     # again, some 12,000,000 visits for these
@@ -1891,7 +2086,10 @@ def test_a_field_of_out_written_twice_counts_by_its_value_at_the_time_as_a_dict_
         assert isinstance(run.outcome, Success) and run.output == {"k": "y" * 60000}
     else:
         assert run.output is None and not isinstance(run.outcome, Success)
-        assert run.retry_error == f"line 1: the OUT{{}} fields together are past the size limit of {LIMIT}"
+        assert (
+            run.retry_error
+            == f"line 1: the OUT{{}} fields together are past the size limit of {LIMIT}"
+        )
 
 
 def test_a_field_of_out_past_the_size_limit_runs_no_field_after_the_one_that_took_it_there():
@@ -1903,7 +2101,9 @@ def test_a_field_of_out_past_the_size_limit_runs_no_field_after_the_one_that_too
     run = _run(_actor("out-prefix", calls), turn)
     # the second field took the fields past the limit and has run; the field after it never runs
     assert [len(text) for _, text in calls] == [LIMIT // 2 + 1] * 2
-    assert run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
+    assert (
+        run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
+    )
 
 
 class Reads(Env):
@@ -1923,7 +2123,10 @@ class Reads(Env):
     [
         ("(x for x in *xs if *keep)", {"xs": [0] * (2 * LIMIT + 1)}),
         # neither comprehension reaches LIMIT items alone; together they examine three times that
-        ("(x for x in *xs if (y for y in *ys if *keep))", {"xs": [0] * 300, "ys": [0] * (LIMIT // 100)}),
+        (
+            "(x for x in *xs if (y for y in *ys if *keep))",
+            {"xs": [0] * 300, "ys": [0] * (LIMIT // 100)},
+        ),
     ],
 )
 def test_a_long_comprehension_lets_other_tasks_run_every_limit_items_it_examines_rejected_ones_too(
@@ -1992,15 +2195,23 @@ def test_the_runs_deadline_cancels_a_command_whose_argument_is_still_a_long_comp
 
 @pytest.mark.parametrize(
     "turn",
-    [(f"if not {LONG}:", '    a = echo(text="after")'), (f'OUT{{n: {LONG}, a: DO echo(text="after")}}',)],
+    [
+        (f"if not {LONG}:", '    a = echo(text="after")'),
+        (f'OUT{{n: {LONG}, a: DO echo(text="after")}}',),
+    ],
 )
-def test_the_runs_deadline_stops_a_branch_test_or_an_output_field_still_in_a_long_comprehension(turn):
+def test_the_runs_deadline_stops_a_branch_test_or_an_output_field_still_in_a_long_comprehension(
+    turn,
+):
     calls: list = []
     run = asyncio.run(_actor("walk-deadline", calls).run(PROGRAM, *_spent(fenced(*turn))))
     # the program computes these itself, in no command: the comprehension ran to its end past the
     # deadline and the command after it was launched; the deadline stops it there now
     assert ("turn", "the time_budget of 0.2 is spent; nothing after it ran") in run.refused
-    assert [e.alias for e in run.record if e.kind is Kind.RESULT] == ["outer", "inner"] and calls == []
+    assert [e.alias for e in run.record if e.kind is Kind.RESULT] == [
+        "outer",
+        "inner",
+    ] and calls == []
     # the refusal is on the run's list only: the spent budget ends the run before a notification tells it,
     # and the closure names the outcome and the cancelled commands, never a refusal
     assert "nothing after it ran" not in _notices(run)
@@ -2052,7 +2263,9 @@ def test_a_walk_whose_settle_raises_stops_a_value_waiting_on_something_no_budget
 
 
 @pytest.mark.parametrize("budget", [60.0, None])
-def test_a_timeout_error_from_inside_the_walk_is_that_error_not_the_budget_spent(budget, monkeypatch):
+def test_a_timeout_error_from_inside_the_walk_is_that_error_not_the_budget_spent(
+    budget, monkeypatch
+):
     async def foreign(self, nodes):
         raise TimeoutError("something the walk read did not answer")
 
@@ -2087,7 +2300,9 @@ def test_a_time_extension_granted_inside_the_walk_moves_the_deadline_the_walk_ru
 def test_the_same_walk_without_the_grant_is_cut_at_the_deadline_it_began_with():
     request = RunRequest(inputs=("go",), time_budget=0.4, max_turns=1)
     run = asyncio.run(
-        _nap_actor("unextended").run(PROGRAM, request, scripted(fenced("OUT{after: DO nap(seconds=0.8)}")))
+        _nap_actor("unextended").run(
+            PROGRAM, request, scripted(fenced("OUT{after: DO nap(seconds=0.8)}"))
+        )
     )
     # the walk waits on the same nap and nothing moved its deadline: it is cut at 0.4 s with the budget
     # refusal, and no output is built, where a walk with no deadline would have built it at 0.8 s
@@ -2130,7 +2345,9 @@ def test_a_command_queued_behind_a_held_grant_is_refused_alone_and_the_output_co
         return req.seconds
 
     turn = fenced(
-        'g = run.more(bound="time_budget", amount=5, reason="held")', "n = nap(seconds=0)", 'OUT{k: "v"}'
+        'g = run.more(bound="time_budget", amount=5, reason="held")',
+        "n = nap(seconds=0)",
+        'OUT{k: "v"}',
     )
     request = RunRequest(inputs=("go",), time_budget=0.5, max_turns=1, extend=extend)
     run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
@@ -2192,7 +2409,9 @@ def test_a_refused_grant_during_settlement_leaves_the_deadline_and_the_late_comm
 
 
 @pytest.mark.parametrize(
-    "first", [('a = echo(text="x")',), ("if 1 / 0:", '    a = echo(text="x")')], ids=["settled", "refused"]
+    "first",
+    [('a = echo(text="x")',), ("if 1 / 0:", '    a = echo(text="x")')],
+    ids=["settled", "refused"],
 )
 def test_a_walk_leaves_no_time_limit_behind_however_it_ends_so_a_later_grant_of_time_lands(first):
     grant = 'DO run.more(bound="time_budget", amount=5, reason="one more step")'
@@ -2240,7 +2459,11 @@ def test_a_dict_whose_keys_are_not_strings_counts_each_key_as_one_item(lines):
 
 def test_a_repair_is_counted_when_the_check_then_refuses_the_program():
     actor = _actor("repaired-then-refused", [])
-    run = _run(actor, fenced('a = search_similar(input="Dune" candidates=[])', 'b = serch(text="y")'), "idle")
+    run = _run(
+        actor,
+        fenced('a = search_similar(input="Dune" candidates=[])', 'b = serch(text="y")'),
+        "idle",
+    )
     assert run.repairs == {"comma": 1} and "line 2: unknown command 'serch'" in _notices(run)
     assert not [e for e in run.record if e.kind is Kind.RESULT]
 
@@ -2256,8 +2479,12 @@ def test_a_result_read_through_a_value_is_consumed_only_when_the_values_reader_s
         "d = echo(text=*w)",
     )
     run = _run(actor, turn, "idle")
-    assert run.record.get("b").content.reason == "invalid" and run.record.get("d").content.value == "y"
-    hides = [d.refs for e in run.record if e.kind is Kind.SYSTEM for d in e.meta.get("consumed", ())]
+    assert (
+        run.record.get("b").content.reason == "invalid" and run.record.get("d").content.value == "y"
+    )
+    hides = [
+        d.refs for e in run.record if e.kind is Kind.SYSTEM for d in e.meta.get("consumed", ())
+    ]
     assert hides == [("c",)]
 
 
@@ -2266,5 +2493,8 @@ def test_an_unnamed_command_skips_an_auto_name_the_record_already_holds():
     actor = _actor("taken", calls)
     held = (Entry(seq=0, kind=Kind.RESULT, content=Result("earlier", True, "kept"), alias="r3.0"),)
     run = _run(actor, fenced('DO echo(text="a")'), "idle", history=held)
-    assert run.record.get("r3.0").content.value == "kept" and run.record.get("r3.1").content.value == "a"
+    assert (
+        run.record.get("r3.0").content.value == "kept"
+        and run.record.get("r3.1").content.value == "a"
+    )
     assert calls == [("echo", "a")]

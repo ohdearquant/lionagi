@@ -68,7 +68,9 @@ class PathOrNameByValidate(BaseModel):
 
 
 class PathThenKey(BaseModel):
-    summary: str = Field(validation_alias=AliasChoices(AliasPath("report", "summary"), "alt_summary"))
+    summary: str = Field(
+        validation_alias=AliasChoices(AliasPath("report", "summary"), "alt_summary")
+    )
 
 
 class KeyTaken(BaseModel):
@@ -209,9 +211,13 @@ def test_a_spec_with_no_fields_is_its_head_line():
 
 def test_a_factory_default_is_shown_as_the_value_the_factory_makes():
     class Search(BaseModel):
-        roots: list[str] = Field(default_factory=lambda: ["src", "tests"], description="where to look")
+        roots: list[str] = Field(
+            default_factory=lambda: ["src", "tests"], description="where to look"
+        )
 
-    assert render_guidance(Search) == "search\n  roots: list[str] = ['src', 'tests']  # where to look"
+    assert (
+        render_guidance(Search) == "search\n  roots: list[str] = ['src', 'tests']  # where to look"
+    )
 
 
 def test_a_default_computed_from_the_other_fields_is_shown_as_computed():
@@ -219,7 +225,9 @@ def test_a_default_computed_from_the_other_fields_is_shown_as_computed():
         start: int = 0
         end: int = Field(default_factory=lambda data: data["start"] + 10, description="exclusive")
 
-    assert render_guidance(Window) == "window\n  start: int = 0\n  end: int = (computed)  # exclusive"
+    assert (
+        render_guidance(Window) == "window\n  start: int = 0\n  end: int = (computed)  # exclusive"
+    )
 
 
 @pytest.mark.parametrize(
@@ -260,7 +268,9 @@ def test_guidance_names_each_field_by_the_key_validation_accepts(spec):
         (PathThenKey, "alt_summary"),
     ],
 )
-def test_a_field_behind_an_alias_path_is_named_by_one_key_validation_accepts_when_there_is_one(spec, key):
+def test_a_field_behind_an_alias_path_is_named_by_one_key_validation_accepts_when_there_is_one(
+    spec, key
+):
     assert render_guidance(spec).splitlines()[1] == f"  {key}: str"
     assert spec.model_validate({key: "done"}).summary == "done"
 
@@ -280,7 +290,9 @@ COLLIDING_IDS = [
 
 
 @pytest.mark.parametrize("spec, keys, data", COLLIDING, ids=COLLIDING_IDS)
-def test_a_key_another_field_is_read_from_gives_way_to_a_path_no_other_field_reads(spec, keys, data):
+def test_a_key_another_field_is_read_from_gives_way_to_a_path_no_other_field_reads(
+    spec, keys, data
+):
     assert {name: field_key(spec, name) for name in spec.model_fields} == keys
 
 
@@ -324,7 +336,11 @@ def test_a_field_whose_first_path_lies_inside_another_field_keeps_its_one_key(b,
     "spec, keys, data",
     [
         (LaterPathInside, {"a": ["x"], "b": ["x", "a"]}, {"x": {"a": "B", "z": "Z"}}),
-        (TwoPathsInside, {"a": ["x"], "b": ["x", "a"], "c": ["x", "c"]}, {"x": {"a": 1, "c": 2, "z": 3}}),
+        (
+            TwoPathsInside,
+            {"a": ["x"], "b": ["x", "a"], "c": ["x", "c"]},
+            {"x": {"a": 1, "c": 2, "z": 3}},
+        ),
     ],
     ids=["one path inside", "two paths inside"],
 )
@@ -358,7 +374,9 @@ def test_fields_that_share_no_path_with_others_do_not_crowd_out_the_choices_of_t
     # that offers first safe
     spec = many_choices(10)
     assert field_key(spec, "first") == ["safe"]
-    original = spec.model_validate({"x": {"child": "C"}, "d": "D", **{f"p{i}": str(i) for i in range(10)}})
+    original = spec.model_validate(
+        {"x": {"child": "C"}, "d": "D", **{f"p{i}": str(i) for i in range(10)}}
+    )
     assert spec.model_validate(_fields(original)) == original
 
 
@@ -377,7 +395,9 @@ def test_guidance_and_a_rebuilt_record_each_choose_the_keys_once(monkeypatch):
     assert 0 < calls < 2 * len(spec.model_fields)
     calls = 0
     spec = many_choices(200)
-    record = spec.model_validate({"x": {"child": "C"}, "d": "D", **{f"p{i}": str(i) for i in range(200)}})
+    record = spec.model_validate(
+        {"x": {"child": "C"}, "d": "D", **{f"p{i}": str(i) for i in range(200)}}
+    )
     _fields(record)
     assert 0 < calls < 2 * len(spec.model_fields)
 
@@ -449,7 +469,9 @@ def test_a_spec_that_turns_reading_by_name_off_names_a_path_field_by_its_path():
 def test_a_field_is_named_by_a_key_the_installed_pydantic_reads_whatever_the_config_carries(config):
     # each way a config turns reading by name on or off: the key named is the one validation accepts
     spec = create_model(
-        "Settings", __config__=config, summary=(str, Field(validation_alias=AliasPath("report", "summary")))
+        "Settings",
+        __config__=config,
+        summary=(str, Field(validation_alias=AliasPath("report", "summary"))),
     )
     *outer, last = field_key(spec, "summary")
     data = {last: "done"}
@@ -465,7 +487,11 @@ def test_a_field_is_named_by_a_key_the_installed_pydantic_reads_whatever_the_con
         (AliasPath("wire-texts", "leaf"), '"wire-texts"["leaf"]', {"wire-texts": {"leaf": "done"}}),
         (AliasPath("résumé", "leaf"), 'résumé["leaf"]', {"résumé": {"leaf": "done"}}),
         (AliasPath("标题", "leaf"), '"标题"["leaf"]', {"标题": {"leaf": "done"}}),
-        (AliasPath("first\nsecond", "leaf"), '"first\\nsecond"["leaf"]', {"first\nsecond": {"leaf": "done"}}),
+        (
+            AliasPath("first\nsecond", "leaf"),
+            '"first\\nsecond"["leaf"]',
+            {"first\nsecond": {"leaf": "done"}},
+        ),
         (AliasPath('a"b', "leaf"), '"a\\"b"["leaf"]', {'a"b': {"leaf": "done"}}),
         (AliasPath("a[0]", "leaf"), '"a[0]"["leaf"]', {"a[0]": {"leaf": "done"}}),
         (
@@ -530,7 +556,9 @@ def _said_path(first: str | int, rest: str | int) -> str:
 def test_the_actor_fills_a_path_field_through_the_keys_its_guidance_says(key, form, store):
     """What the guidance says a path is, written back as the dict it names, fills the field: in an OUT{}
     tag and in a program, whichever of the key's positions it stands in."""
-    leaf = _said_path("leaf", "leaf").removesuffix('["leaf"]')  # however the guidance says `leaf` first
+    leaf = _said_path("leaf", "leaf").removesuffix(
+        '["leaf"]'
+    )  # however the guidance says `leaf` first
     first = _said_path(key, "leaf").removesuffix('["leaf"]')
     rest = _said_path("leaf", key).removeprefix(leaf + "[").removesuffix("]")
     spec = create_model("PathSpec", value=(str, Field(validation_alias=AliasPath(key, key))))
@@ -542,7 +570,9 @@ def test_the_actor_fills_a_path_field_through_the_keys_its_guidance_says(key, fo
         return turn
 
     run = asyncio.run(
-        Actor("t", store=store).run(profile, RunRequest(inputs=("go",), emits=(spec,), max_turns=1), backend)
+        Actor("t", store=store).run(
+            profile, RunRequest(inputs=("go",), emits=(spec,), max_turns=1), backend
+        )
     )
     assert isinstance(run.outcome, Success), run.refused
     assert run.output["path_spec"].value == "done"
@@ -628,4 +658,6 @@ def test_guidance_lists_every_spec_in_registration_order_separated_by_a_blank_li
     assert op.guidance() == "\n\n".join(
         [render_guidance(Echo), render_guidance(Grep), render_guidance(ReadFile)]
     )
-    assert op.guidance().startswith("say: Say it back.\n  text: str\n\ngrep\n  pattern: str\n\nread_file: ")
+    assert op.guidance().startswith(
+        "say: Say it back.\n  text: str\n\ngrep\n  pattern: str\n\nread_file: "
+    )

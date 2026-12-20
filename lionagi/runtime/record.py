@@ -46,8 +46,12 @@ class Entry:
     meta: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.kind, Kind):  # a bare "text" too: the kind is the member, never its value
-            raise ValueError(f"entry kind {self.kind!r} is not one of {', '.join(str(k) for k in Kind)}")
+        if not isinstance(
+            self.kind, Kind
+        ):  # a bare "text" too: the kind is the member, never its value
+            raise ValueError(
+                f"entry kind {self.kind!r} is not one of {', '.join(str(k) for k in Kind)}"
+            )
 
     @property
     def name(self) -> str:
@@ -66,8 +70,12 @@ class Directive:
     op: Op
     refs: tuple[str, ...]
     text: str = ""
-    at: int = 0  # the seq of the entry that carried it: a command's RESULT, or a fold event's SYSTEM
-    seqs: tuple[int, ...] | None = None  # the targets, resolved once when the directive was made; None,
+    at: int = (
+        0  # the seq of the entry that carried it: a command's RESULT, or a fold event's SYSTEM
+    )
+    seqs: tuple[int, ...] | None = (
+        None  # the targets, resolved once when the directive was made; None,
+    )
     # from a log row written before pins existed, makes the fold resolve `refs` by name
 
     def __post_init__(self) -> None:
@@ -98,14 +106,26 @@ class Record:
         """The sequence the next append will take; a checkpoint is this number."""
         return len(self._entries)
 
-    def append(self, kind: Kind, content: Any, *, alias: str | None = None, turn: int = 0, **meta) -> Entry:
-        if alias is not None and alias.startswith("_"):  # the record's namespace, present and future names
-            raise ValueError(f"alias {alias!r} starts with _, which the record keeps for its own names")
+    def append(
+        self, kind: Kind, content: Any, *, alias: str | None = None, turn: int = 0, **meta
+    ) -> Entry:
+        if alias is not None and alias.startswith(
+            "_"
+        ):  # the record's namespace, present and future names
+            raise ValueError(
+                f"alias {alias!r} starts with _, which the record keeps for its own names"
+            )
         if alias is not None and alias in self._aliases:
-            raise ValueError(f"alias {alias!r} already names {self.by_seq(self._aliases[alias]).name}")
-        if alias is not None and self.get(alias) is not None:  # not an alias, so a runtime name in use
+            raise ValueError(
+                f"alias {alias!r} already names {self.by_seq(self._aliases[alias]).name}"
+            )
+        if (
+            alias is not None and self.get(alias) is not None
+        ):  # not an alias, so a runtime name in use
             raise ValueError(f"alias {alias!r} is the name of an entry on the record")
-        entry = Entry(seq=len(self._entries), kind=kind, content=content, alias=alias, turn=turn, meta=meta)
+        entry = Entry(
+            seq=len(self._entries), kind=kind, content=content, alias=alias, turn=turn, meta=meta
+        )
         self._entries.append(entry)
         if alias is not None:
             self._aliases[alias] = entry.seq

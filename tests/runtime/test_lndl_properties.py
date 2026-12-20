@@ -49,7 +49,11 @@ PROSE = st.text(_chars("<`")).filter(lambda s: "OUT" not in s)
 
 def _literals(strings: st.SearchStrategy[str], dicts: bool = True) -> st.SearchStrategy:
     scalars = (
-        st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False) | strings
+        st.none()
+        | st.booleans()
+        | st.integers()
+        | st.floats(allow_nan=False, allow_infinity=False)
+        | strings
     )
 
     def containers(inner):
@@ -185,7 +189,10 @@ def test_a_well_formed_turn_reads_back_exactly_what_was_written(turn):
     assert (p.out is None) if out is None else (p.out is not None and _same_out(p.out.fields, out))
 
 
-@given(TAG.flatmap(lambda tag: st.tuples(st.just(tag), heredoc_bodies(tag))), st.sampled_from(["\n", "\r\n"]))
+@given(
+    TAG.flatmap(lambda tag: st.tuples(st.just(tag), heredoc_bodies(tag))),
+    st.sampled_from(["\n", "\r\n"]),
+)
 def test_a_heredoc_body_is_verbatim_and_crlf_reads_as_its_lf_lines(tagged, newline):
     # ADR-0004/C2
     tag, body = tagged
@@ -238,14 +245,18 @@ def test_a_string_literals_contents_are_never_read_for_tags_or_out(inside, prose
 @given(INSIDE.filter(lambda s: '"""' not in s and "\\" not in s and not s.endswith('"')))
 def test_a_triple_quoted_literal_holding_line_breaks_is_never_read_for_tags_or_out(inside):
     p = parse(f'<lact a>f(x="""{inside}""", y=1)</lact>')
-    assert [(a.alias, a.args) for a in p.lacts] == [("a", {"x": inside, "y": 1})] and p.problems == []
+    assert [(a.alias, a.args) for a in p.lacts] == [
+        ("a", {"x": inside, "y": 1})
+    ] and p.problems == []
 
 
 @given(turns())
 def test_plain_keeps_the_prose_lines_and_holds_no_construct(turn):
     text, _, _, _, prose = turn
     view = plain(text)
-    expected = [" ".join(line.split()) for piece in prose for line in piece.splitlines() if line.split()]
+    expected = [
+        " ".join(line.split()) for piece in prose for line in piece.splitlines() if line.split()
+    ]
     assert [line for line in view.splitlines() if line] == expected
     assert "\n\n\n" not in view and view == view.strip()
     again = parse(view)

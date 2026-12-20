@@ -42,7 +42,9 @@ def test_an_event_carries_its_kind_payload_and_the_time_it_was_made():
         ("*.started", "run.started", False),
     ],
 )
-def test_a_pattern_matches_exactly_by_a_prefix_ending_in_a_dot_or_everything(pattern, kind, expected):
+def test_a_pattern_matches_exactly_by_a_prefix_ending_in_a_dot_or_everything(
+    pattern, kind, expected
+):
     assert Bus.matches(pattern, kind) is expected
 
 
@@ -291,7 +293,9 @@ def test_cancelling_a_tracked_task_before_it_starts_closes_the_coroutine_the_han
     asyncio.run(main())
 
 
-@pytest.mark.skipif(not hasattr(asyncio, "eager_task_factory"), reason="eager tasks arrive in Python 3.12")
+@pytest.mark.skipif(
+    not hasattr(asyncio, "eager_task_factory"), reason="eager tasks arrive in Python 3.12"
+)
 def test_drain_returns_after_a_handler_that_ran_to_its_end_inside_emit():
     # An eager task runs until its first suspension inside create_task, so a handler with none is
     # finished before the bus tracks it, and the callback that drops it from `tasks` is still queued

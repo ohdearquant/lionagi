@@ -107,7 +107,9 @@ class Message:
     content: str
     name: str | None = None  # the record entry this message renders, when it renders one
     spec: str | None = None  # for a RESULT that landed: its command (a failed one changed nothing)
-    run: str | None = None  # the run whose record this renders: a backend keeping sessions keys on it
+    run: str | None = (
+        None  # the run whose record this renders: a backend keeping sessions keys on it
+    )
     # a stand-in for entries the view no longer shows whole: a placeholder or a summary. A session that
     # still holds the entry under this name holds more than the view, which it may keep (ADR-0009/C4)
     folded: bool = False
@@ -176,7 +178,9 @@ size (ADR-0009/C1, ADR-0009/C2)."""
 
 # --- agents and handlers -----------------------------------------------------------------------
 
-Language = Literal["core", "program"]  # core: the three constructs; program: one fenced program (ADR-0008/C6)
+Language = Literal[
+    "core", "program"
+]  # core: the three constructs; program: one fenced program (ADR-0008/C6)
 _LANGUAGES = get_args(Language)
 
 
@@ -199,15 +203,21 @@ class Profile:
     def __post_init__(self) -> None:
         # the name keys the profile's runs in the store and names it on the command line, so it is one word
         if not _PROFILE_NAME.fullmatch(self.name) or ".." in self.name:
-            raise ProfileError(f"profile name {self.name!r}: letters, digits, _ . - only, it names a file")
+            raise ProfileError(
+                f"profile name {self.name!r}: letters, digits, _ . - only, it names a file"
+            )
         if self.language not in _LANGUAGES:
-            raise ProfileError(f"profile language {self.language!r} is not one of {', '.join(_LANGUAGES)}")
+            raise ProfileError(
+                f"profile language {self.language!r} is not one of {', '.join(_LANGUAGES)}"
+            )
         unknown = sorted(set(self.defaults) - set(_BOUNDS))
         if unknown:
             raise ProfileError(f"profile {self.name!r} defaults name no bound: {unknown}")
 
 
-_PROFILE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # whole: `$` matches before a final newline
+_PROFILE_NAME = re.compile(
+    r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+)  # whole: `$` matches before a final newline
 
 
 HandlerFn = Callable[[BaseModel, "Context"], "Awaitable[Any] | Any"]
@@ -215,13 +225,16 @@ HandlerFn = Callable[[BaseModel, "Context"], "Awaitable[Any] | Any"]
 # that reason, a dict or an instance of the spec replaces its arguments, rebuilt from its fields, and a
 # model of another class refuses it; a hook that raises refuses it (a gate that fails admits nothing)
 BeforeFn = Callable[
-    ["Run", Lact, BaseModel], "Awaitable[str | BaseModel | dict | None] | str | BaseModel | dict | None"
+    ["Run", Lact, BaseModel],
+    "Awaitable[str | BaseModel | dict | None] | str | BaseModel | dict | None",
 ]
 # a hook after a command settled, ok or not, on its own copies: None keeps the result, a Result replaces
 # it; a hook that raises is told in the next notice and the result stands (the command already ran)
 AfterFn = Callable[["Run", Lact, BaseModel, "Result"], "Awaitable[Result | None] | Result | None"]
 
-Effect = Literal["write", "read", "pure"]  # what a handler does to live state, for the whole invocation
+Effect = Literal[
+    "write", "read", "pure"
+]  # what a handler does to live state, for the whole invocation
 _EFFECTS = get_args(Effect)
 
 
@@ -322,7 +335,9 @@ class Stopped:
 
 Outcome = Success | Continue | Exhausted | Refused | Stopped
 
-_CALL_SHAPED = re.compile(r"^\s*([A-Za-z_][\w.]*)\s*\(.*\)\s*$", re.DOTALL)  # `name(...)` as a whole value
+_CALL_SHAPED = re.compile(
+    r"^\s*([A-Za-z_][\w.]*)\s*\(.*\)\s*$", re.DOTALL
+)  # `name(...)` as a whole value
 # the notification's own opening tag, in any case or spacing after `system`, its `<` as itself or `&lt;`
 _SYSTEM_FRAME = re.compile(r"(?:<|&lt;)system\s+turn\s*=", re.IGNORECASE)
 _BREAK = re.compile(r"\r\n|\r|\n")
@@ -346,7 +361,9 @@ def _grant(run: Run, bound: str, amount: float, reason: str) -> bool:
 @dataclass(frozen=True, kw_only=True)  # every field by name: the bounds are many and read alike
 class RunRequest:
     inputs: tuple[str, ...] = ()
-    emits: tuple[Spec, ...] = ()  # what OUT{} fills; empty: OUT{} ends the run with its dereferenced fields
+    emits: tuple[
+        Spec, ...
+    ] = ()  # what OUT{} fills; empty: OUT{} ends the run with its dereferenced fields
     # the bounds; one left None takes the profile's `defaults`, then the runtime's (`_BOUNDS`)
     max_turns: int | None = None
     max_idle: int | None = None  # consecutive turns without LNDL
@@ -415,29 +432,42 @@ class Run:
         # runtime's; the checks read these, `run.more` raises them, nothing reads the profile's again
         self.bounds: dict[str, float | None] = {
             name: next(
-                (v for v in (getattr(request, name), profile.defaults.get(name)) if v is not None), value
+                (v for v in (getattr(request, name), profile.defaults.get(name)) if v is not None),
+                value,
             )
             for name, value in _BOUNDS.items()
         }
-        self.extending = asyncio.Lock()  # `run.more` asks, answered one at a time in the order they came
+        self.extending = (
+            asyncio.Lock()
+        )  # `run.more` asks, answered one at a time in the order they came
         self.cost = 0.0  # what the backend's replies reported, summed
         self.context_figure = 0  # the `context:` figure the last notification told
         self.started = time.monotonic()
         self.turn = 0
-        self.values: dict[str, tuple[int, Any]] = {}  # alias -> (seq of the TEXT that declared it, value)
-        self.fields: dict[str, str] = {}  # alias -> the output field it was declared for, for the whole run
+        self.values: dict[
+            str, tuple[int, Any]
+        ] = {}  # alias -> (seq of the TEXT that declared it, value)
+        self.fields: dict[
+            str, str
+        ] = {}  # alias -> the output field it was declared for, for the whole run
         self.pending: dict[str, asyncio.Task] = {}
         self.tasks: set[asyncio.Task] = set()  # every command task no settle saw through
         # the time limits of the walks and settles waiting now, which a grant of time by `run.more` moves
         self.timeouts: set[asyncio.Timeout] = set()
         self.entered: set[str] = set()  # pending aliases whose handler has been called
         self.pointing: dict[str, set[str]] = {}  # command alias -> the names its arguments point at
-        self.waits: dict[str, set[str]] = {}  # command alias -> the earlier commands its effect waits for
+        self.waits: dict[
+            str, set[str]
+        ] = {}  # command alias -> the earlier commands its effect waits for
         self.settled: list[str] = []  # aliases settled since the last notification
         self.refused: list[tuple[str, str]] = []  # (alias, why) since the last notification
-        self.failed: list[tuple[str, str]] = []  # (alias, why) whose handler started, not succeeding
+        self.failed: list[
+            tuple[str, str]
+        ] = []  # (alias, why) whose handler started, not succeeding
         self.unknown: list[tuple[str, str]] = []  # (alias, why) cancelled while their handler ran
-        self.hook_errors: list[tuple[str, str]] = []  # (alias, what) an after hook raised, this turn
+        self.hook_errors: list[
+            tuple[str, str]
+        ] = []  # (alias, what) an after hook raised, this turn
         self.consumed: list[Inbound] = []  # inbound items this run took as INPUT
         self.inbox: list[Inbound] = []  # answers addressed to this run, taken at its next turn
         self.asked: dict[str, tuple[str, asyncio.Future]] = {}  # handle id -> (alias, the answer)
@@ -449,18 +479,27 @@ class Run:
             # commands that all landed (the work was done on the model's own tools; the turn carried
             # what goes through the runtime: sends, context operations)
         )
-        self.pause = False  # hand the conversation back at the next turn boundary (a person's interrupt)
+        self.pause = (
+            False  # hand the conversation back at the next turn boundary (a person's interrupt)
+        )
         self.call: asyncio.Future | None = None  # the backend call in flight, what `interrupt` cuts
         self.store_flushed = 0  # entries of the record the store holds, by count (ADR-0025 C1)
         self.store_unsure = False  # a flush failed part way: rows it sent may stand (ADR-0025 D10)
         self.store_call_started = 0.0  # when the open call row's request went out
-        self.cut = False  # `interrupt` cancelled the call: the turn ends with no message, not the run
+        self.cut = (
+            False  # `interrupt` cancelled the call: the turn ends with no message, not the run
+        )
         self.same_turns = 0  # consecutive turns byte-identical to the one before
         self.same_errors = 0  # consecutive turns ending in the same retry error
         self.viewed: set[int] = set()  # RESULT seqs in view at the last render
         self.view_est = 0  # the view the last notification measured, post-fold (tokens, estimated)
-        self.anchor: tuple[int, int] | None = None  # (prompt tokens a backend reported, the view_est sent)
-        self.grown = (0, 0)  # (reported, estimated) growth summed over counted calls whose view grew
+        self.anchor: tuple[int, int] | None = (
+            None  # (prompt tokens a backend reported, the view_est sent)
+        )
+        self.grown = (
+            0,
+            0,
+        )  # (reported, estimated) growth summed over counted calls whose view grew
         # the least a reported count stood above the view sent: the backend's own context beyond the
         # view (system prompt, tools), which no fold takes off; what it later stands above that is
         # history the record never saw (a session-keeping CLI's tool turns), which a fold does
@@ -470,11 +509,15 @@ class Run:
         self.plan: Callable[..., SessionPlan] | None = None
         self.frees_told = 0
         self.refusals = 0  # consecutive refusals of OUT{}
-        self.repairs: Counter[str] = Counter()  # repairs the reading applied to this run's turns, by name
+        self.repairs: Counter[str] = (
+            Counter()
+        )  # repairs the reading applied to this run's turns, by name
         # each unknown command name, the nearest name the profile has and the edit distance between them:
         # what a name repair would have done, measured while it is off (ADR-0008/D2)
         self.misnamed: list[tuple[str, str | None, int | None]] = []
-        self.thunks: dict[str, Callable[[], Awaitable[dict[str, Any]]]] = {}  # a program command's arguments
+        self.thunks: dict[
+            str, Callable[[], Awaitable[dict[str, Any]]]
+        ] = {}  # a program command's arguments
         # asked as a command's handler is about to start, any one true refuses it whatever a later grant
         # raised: its walk's limits, or a grant that landed after the deadline while it was pending
         self.halts: dict[str, list[Callable[[], bool]]] = {}
@@ -483,8 +526,12 @@ class Run:
         # a program's values not computed yet, for the whole run: the seq of the TEXT that bound it and
         # its expression; a value nothing has read stays bound (ADR-0008/C6)
         self.unread: dict[str, tuple[int, ast.expr]] = {}
-        self.computed: list[str] = []  # program values computed since the last notification, which keeps them
-        self.bound: list[str] = []  # program values bound since the last notification, which carries them
+        self.computed: list[
+            str
+        ] = []  # program values computed since the last notification, which keeps them
+        self.bound: list[
+            str
+        ] = []  # program values bound since the last notification, which carries them
         self.outcome: Outcome | None = None
         self.output: Any = None
 
@@ -575,7 +622,9 @@ class RunMore(BaseModel):
     next check on; a refusal leaves it as it was, and the run ends when it is spent."""
 
     __spec_name__ = "run.more"
-    bound: Literal["max_turns", "max_idle", "time_budget", "cost_budget", "context_budget", "max_refusals"]
+    bound: Literal[
+        "max_turns", "max_idle", "time_budget", "cost_budget", "context_budget", "max_refusals"
+    ]
     amount: float = Field(gt=0)
     reason: str
 
@@ -602,12 +651,16 @@ async def _more(req: RunMore, ctx: Context) -> str:
         if now is None:
             raise ValueError(f"{req.bound} is not bounded in this run; there is nothing to raise")
         # a count rises by whole turns, refusals or tokens; seconds and cost keep their fraction
-        amount = req.amount if req.bound in ("time_budget", "cost_budget") else math.ceil(req.amount)
+        amount = (
+            req.amount if req.bound in ("time_budget", "cost_budget") else math.ceil(req.amount)
+        )
         granted = run.request.extend(run, req.bound, amount, req.reason)
         if inspect.isawaitable(granted):
             granted = await granted
         if not granted:
-            raise PermissionError(f"{req.bound} stays at {now}: the job did not grant {amount} more")
+            raise PermissionError(
+                f"{req.bound} stays at {now}: the job did not grant {amount} more"
+            )
         late = req.bound == "time_budget" and run.elapsed >= now
         run.bounds[req.bound] = now + amount
         if late:
@@ -655,7 +708,9 @@ def _held(run: Run, fields: dict[str, Any]) -> dict[str, Any]:
     through the same rule, so a rewrite cannot hand back what the model could not (ADR-0003/C4)."""
     emits = {spec_name(s): s for s in run.request.emits}
     if emits and set(fields) - set(emits):
-        raise ValueError(f"OUT{{}} holds {sorted(set(fields) - set(emits))}; the outputs are {sorted(emits)}")
+        raise ValueError(
+            f"OUT{{}} holds {sorted(set(fields) - set(emits))}; the outputs are {sorted(emits)}"
+        )
     missing = [
         n
         for n, s in emits.items()
@@ -691,7 +746,9 @@ class Actor:
         bus: Bus | None = None,
         store: RunStore | None = None,
     ):
-        if store is None:  # with none given, the runs' rows are kept in memory (lionagi ADR-0147 D2)
+        if (
+            store is None
+        ):  # with none given, the runs' rows are kept in memory (lionagi ADR-0147 D2)
             from .runstore import MemoryStore  # here: the store module imports this one
 
             store = MemoryStore()
@@ -701,7 +758,9 @@ class Actor:
         self.bus = bus or Bus()
         self.handlers: dict[str, Handler] = {}
         self.operable = Operable()
-        self.inbox: list[Inbound] = []  # unaddressed inbound, taken by the next run that starts a turn
+        self.inbox: list[
+            Inbound
+        ] = []  # unaddressed inbound, taken by the next run that starts a turn
         self.runs: dict[str, Run] = {}  # live runs by id, so an answer reaches the run that asked
         self.sections: list[Callable[[Run], Awaitable[str | None] | str | None]] = []
         self.befores: list[BeforeFn] = []
@@ -716,7 +775,9 @@ class Actor:
         """A `Handler`, or any object with a `spec` attribute that is callable as `(request, context)`."""
         if not isinstance(handler, Handler):
             spec = getattr(handler, "spec", None)
-            if not (isinstance(spec, type) and issubclass(spec, BaseModel)) or not callable(handler):
+            if not (isinstance(spec, type) and issubclass(spec, BaseModel)) or not callable(
+                handler
+            ):
                 raise TypeError(
                     "register() takes a Handler or an object with a .spec and a __call__(request, context)"
                 )
@@ -768,7 +829,9 @@ class Actor:
         if profile.specs is not None:
             unknown = sorted(profile.specs - self.operable.names())
             if unknown:
-                raise ProfileError(f"{profile.name} names specs this actor has no handler for: {unknown}")
+                raise ProfileError(
+                    f"{profile.name} names specs this actor has no handler for: {unknown}"
+                )
         if not profile.privileges <= self.privileges:
             raise ProfileError(
                 f"{profile.name} asks privileges beyond this actor: "
@@ -817,9 +880,13 @@ class Actor:
         subset = self.subset(profile)
         for e in request.history:
             replayed = run.record.append(e.kind, e.content, alias=e.alias, turn=e.turn, **e.meta)
-            if e.kind is Kind.TEXT and profile.language == "core":  # the values that turn declared, admitted
+            if (
+                e.kind is Kind.TEXT and profile.language == "core"
+            ):  # the values that turn declared, admitted
                 # against the record so far; a program's prose is scratch and its turn is folded, not rerun
-                if replayed.meta.get("unread"):  # the live loop refused it: nothing of it was admitted
+                if replayed.meta.get(
+                    "unread"
+                ):  # the live loop refused it: nothing of it was admitted
                     continue
                 try:
                     program = _read(str(e.content), refused=e.meta.get("refused"))
@@ -830,8 +897,12 @@ class Actor:
                     if program is None:
                         continue
                 _admit(run, program, replayed.seq)
-            if profile.language == "program":  # the values a program computed, bound again as they were
-                for alias, seq, line, source in e.meta.get("bound", ()):  # bound, and read by nothing yet
+            if (
+                profile.language == "program"
+            ):  # the values a program computed, bound again as they were
+                for alias, seq, line, source in e.meta.get(
+                    "bound", ()
+                ):  # bound, and read by nothing yet
                     expr = ast.parse(source, mode="eval").body
                     ast.increment_lineno(expr, line - 1)
                     run.unread[alias] = (seq, expr)
@@ -840,11 +911,16 @@ class Actor:
                     run.unread.pop(alias, None)
         for text in request.inputs:
             run.record.append(Kind.INPUT, text)
-        self.runs[run.id] = run  # live from here: a history that does not replay leaves no run behind
+        self.runs[run.id] = (
+            run  # live from here: a history that does not replay leaves no run behind
+        )
         self.bus.emit("run.started", run=run.id, actor=self.name, profile=profile.name)
         try:
             await self.store.open(
-                run, trigger=list(request.trigger) or None, continues=request.continues, step=request.step
+                run,
+                trigger=list(request.trigger) or None,
+                continues=request.continues,
+                step=request.step,
             )
         except BaseException:  # no rows: the run never started, and it is not left behind
             self.runs.pop(run.id, None)
@@ -864,7 +940,9 @@ class Actor:
                         run.turn = turn_no - 1
                         run.outcome = Stopped(turn_no)
                         break
-                    if (over := _over(run)) is not None:  # the wait may have outlasted the time left
+                    if (
+                        over := _over(run)
+                    ) is not None:  # the wait may have outlasted the time left
                         run.turn = turn_no - 1
                         run.outcome = Exhausted(run.turn, over)
                         break
@@ -881,13 +959,19 @@ class Actor:
                         f"the job's view is ~{run.context_figure} tokens before any call, over its "
                         f"context_budget of {run.bounds['context_budget']}"
                     )
-                if run.intermediates:  # the hide of what a program consumed, dated at each consumption
+                if (
+                    run.intermediates
+                ):  # the hide of what a program consumed, dated at each consumption
                     notice.meta["consumed"] = _consumed(run)
                     run.intermediates.clear()
-                if run.computed:  # the values a program computed, so a replayed record binds them again
+                if (
+                    run.computed
+                ):  # the values a program computed, so a replayed record binds them again
                     notice.meta["values"] = tuple((a, *run.values[a]) for a in run.computed)
                     run.computed.clear()
-                if run.bound:  # the values it bound and nothing read yet: their expressions, for a replay
+                if (
+                    run.bound
+                ):  # the values it bound and nothing read yet: their expressions, for a replay
                     notice.meta["bound"] = tuple(
                         (a, seq, expr.lineno, ast.unparse(expr))
                         for a in run.bound
@@ -907,7 +991,9 @@ class Actor:
                 view = self._fold(run)
                 messages = self._render(run, subset, view)
                 call = None
-                await self.store.flush(run)  # every entry so far is a row before this call goes (C1)
+                await self.store.flush(
+                    run
+                )  # every entry so far is a row before this call goes (C1)
                 call = await self.store.call_open(run, turn_no, _model(backend), view)
                 text = backend(messages)
                 if inspect.isawaitable(text):
@@ -937,10 +1023,14 @@ class Actor:
                 cost = getattr(text, "cost", None)
                 refused = getattr(text, "refused", None)
                 if isinstance(text, str):
-                    text = str(text)  # a Reply's count and cost are read; the record keeps a plain str
+                    text = str(
+                        text
+                    )  # a Reply's count and cost are read; the record keeps a plain str
                 figure = None if cost is None else reported_cost(cost)
                 if figure is not None:
-                    run.cost += figure  # a malformed figure is NaN: the run reads as spent from then on
+                    run.cost += (
+                        figure  # a malformed figure is NaN: the run reads as spent from then on
+                    )
                 if isinstance(reported, int) and not isinstance(reported, bool) and reported > 0:
                     if run.anchor is not None and run.view_est > run.anchor[1]:
                         run.grown = (
@@ -971,14 +1061,20 @@ class Actor:
                 call = None  # closed: a request that raises later is not this call
                 try:
                     program = _read(text, run.profile.language, refused)
-                    run.repairs.update(program.repairs)  # applied by the reading, whatever the check says
+                    run.repairs.update(
+                        program.repairs
+                    )  # applied by the reading, whatever the check says
                     if isinstance(program, Script):  # whole, before anything runs (ADR-0008/C1)
                         check_script(program, subset.names(), run.known)
                 except lndl.LNDLError as e:
                     m.meta["unread"] = True  # a resumed log reads the refusal, not the turn again
                     run.idle_turns = 0  # a turn refused whole held something: it was not idle
-                    run.repairs.update(getattr(e, "repairs", ()))  # the readings before the one that failed
-                    run.misnamed += [_nearest(name, subset.names()) for name in getattr(e, "names", ())]
+                    run.repairs.update(
+                        getattr(e, "repairs", ())
+                    )  # the readings before the one that failed
+                    run.misnamed += [
+                        _nearest(name, subset.names()) for name in getattr(e, "names", ())
+                    ]
                     self._retry(run, str(e))
                     self.bus.emit("turn.retry", run=run.id, turn=turn_no, error=str(e))
                     continue
@@ -1001,12 +1097,16 @@ class Actor:
                     walk = _Walk(self, run, subset, m.seq)
                     try:
                         found = await walk.execute(program)
-                    except lndl.LNDLError as e:  # the output could not be computed: a retry (ADR-0008/C7)
+                    except (
+                        lndl.LNDLError
+                    ) as e:  # the output could not be computed: a retry (ADR-0008/C7)
                         found, failed = None, str(e)
                     # the turn's class is what its walk did, never the program's text: a command launched,
                     # one computing an earlier turn's value ran included, or OUT{} reached (ADR-0002/C1)
                     acted, spoke = walk.acted, bool(program.body)
-                    program = Program(lacts=walk.lacts, out=None if found is None else lndl.Out(found))
+                    program = Program(
+                        lacts=walk.lacts, out=None if found is None else lndl.Out(found)
+                    )
                     referenced: set[str] = set()
                     tasks = walk.tasks
                 else:
@@ -1047,11 +1147,16 @@ class Actor:
                         # a turn whose commands all landed is the reply: the other side speaks next and
                         # the results arrive with its next word. A refused or failed command earns one
                         # more turn, so the model sees it now.
-                        landed = [e.content for e in run.record if e.seq > m.seq and e.kind is Kind.RESULT]
+                        landed = [
+                            e.content for e in run.record if e.seq > m.seq and e.kind is Kind.RESULT
+                        ]
                         if all(isinstance(r, Result) and r.ok for r in landed):
                             run.replied = True
                     run.refusals = 0  # a turn that did not declare done breaks the row
-                    run.retry_error, run.same_errors = None, 0  # a turn that read whole ends the error
+                    run.retry_error, run.same_errors = (
+                        None,
+                        0,
+                    )  # a turn that read whole ends the error
                     run.outcome = Continue()
                     continue
                 # OUT{} waits for what it points at still running, and for nothing else: an accepted
@@ -1081,7 +1186,11 @@ class Actor:
                         verdict = accept(run, fields)
                         if inspect.isawaitable(verdict):
                             verdict = await verdict
-                        return verdict if isinstance(verdict, str | BaseModel) else Output(fields=fields)
+                        return (
+                            verdict
+                            if isinstance(verdict, str | BaseModel)
+                            else Output(fields=fields)
+                        )
 
                     judge.__name__ = _hook_name(request.accept)
                     befores.append(judge)
@@ -1123,7 +1232,7 @@ class Actor:
                     why = f"{type(e).__name__}: {e}"
                     await self.store.call_close(run, call, status="failed", error=why)
                 await self.store.close(run)
-            except Exception:
+            except Exception:  # noqa: S110 -- the error that ended the run is the one raised below
                 pass
             if cancelled and not isinstance(e, asyncio.CancelledError):
                 raise asyncio.CancelledError from e
@@ -1136,7 +1245,9 @@ class Actor:
         await self.store.close(run)
         self.runs.pop(run.id, None)
         self._deliver(run)
-        self.bus.emit("run.completed", run=run.id, outcome=type(run.outcome).__name__, turns=run.turn)
+        self.bus.emit(
+            "run.completed", run=run.id, outcome=type(run.outcome).__name__, turns=run.turn
+        )
         return run
 
     # pieces of a turn
@@ -1192,13 +1303,19 @@ class Actor:
                     # a generated alias (native tool-call syntax, no name given) may recur verbatim in a
                     # later turn; the model never chose it, so it is not held to uniqueness
                     alias, n = la.alias, run.record.seq
-                    while run.record.has_alias(alias) or alias in run.pending or alias in run.values:
+                    while (
+                        run.record.has_alias(alias) or alias in run.pending or alias in run.values
+                    ):
                         alias, n = f"{la.alias}_{n}", n + 1
                     la = dataclasses.replace(la, alias=alias)
                 if la.alias.startswith("_"):
                     run.refused.append((la.alias, _OWN.format(alias=la.alias)))
                     continue
-                if run.record.has_alias(la.alias) or la.alias in run.pending or la.alias in run.values:
+                if (
+                    run.record.has_alias(la.alias)
+                    or la.alias in run.pending
+                    or la.alias in run.values
+                ):
                     prior = run.record.get(la.alias)
                     where = (
                         prior.name
@@ -1241,7 +1358,9 @@ class Actor:
         run.thunks.pop(la.alias, None)  # its arguments were never computed: nothing holds them now
         run.halts.pop(la.alias, None)
         result = Result(la.name, False, error="cancelled before it started", reason="cancelled")
-        run.record.append(Kind.RESULT, result, alias=la.alias, turn=run.turn, execution="not executed")
+        run.record.append(
+            Kind.RESULT, result, alias=la.alias, turn=run.turn, execution="not executed"
+        )
         run.refused.append((la.alias, result.error))
         self.bus.emit(
             "command.settled",
@@ -1253,19 +1372,27 @@ class Actor:
             execution="not executed",
         )
 
-    async def _perform(self, run: Run, la: Lact, subset: Operable, admitted: asyncio.Future[None]) -> None:
+    async def _perform(
+        self, run: Run, la: Lact, subset: Operable, admitted: asyncio.Future[None]
+    ) -> None:
         """One command, from request to RESULT. Every exit takes the alias out of `pending` and leaves
         a RESULT: a handler's error, a validator's own exception and a cancellation (recorded, then
         raised on) all settle the command; nothing is advertised as running after it stopped."""
-        await admitted  # set once the whole turn is in `pending`; already set under the default factory
+        await (
+            admitted
+        )  # set once the whole turn is in `pending`; already set under the default factory
         self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name)
         cancelled = False
-        provenance: dict[str, Any] = {}  # the request the handler entered and its return, once reached
+        provenance: dict[
+            str, Any
+        ] = {}  # the request the handler entered and its return, once reached
         try:
             try:
                 result, directive = await self._execute(run, la, subset, provenance)
             except asyncio.CancelledError:
-                result = Result(la.name, False, error="cancelled before it finished", reason="cancelled")
+                result = Result(
+                    la.name, False, error="cancelled before it finished", reason="cancelled"
+                )
                 directive, cancelled = None, True
             # whether the handler was called, never read off a reason a handler or a hook can write
             if la.alias not in run.entered:
@@ -1276,7 +1403,9 @@ class Actor:
                 execution, told = "started", run.failed
             if directive is not None:
                 missing = [ref for ref in directive.refs if run.record.get(ref) is None]
-                if missing:  # a result of this same turn not landed yet, or a name that is nobody's:
+                if (
+                    missing
+                ):  # a result of this same turn not landed yet, or a name that is nobody's:
                     # stored as sequences it would hide nothing forever and report success
                     result = Result(
                         la.name,
@@ -1295,7 +1424,9 @@ class Actor:
                     execution=execution,
                     **provenance,
                 )
-            except ValueError as e:  # the alias was taken meanwhile; the call ran, its result has no name
+            except (
+                ValueError
+            ) as e:  # the alias was taken meanwhile; the call ran, its result has no name
                 told.append((la.alias, str(e)))
                 return
             if directive is not None:
@@ -1331,7 +1462,9 @@ class Actor:
     ) -> tuple[Result, Directive | None]:
         if la.name not in subset:
             run.misnamed.append(_nearest(la.name, subset.names()))
-            return Result(la.name, False, error=f"unknown command {la.name!r}", reason="unknown"), None
+            return Result(
+                la.name, False, error=f"unknown command {la.name!r}", reason="unknown"
+            ), None
         handler = self.handlers[la.name]
         prior = [run.pending[a] for a in run.waits.get(la.alias, ()) if a in run.pending]
         if prior:  # the effect wait (C6); a command it waits for settles itself, however it ends
@@ -1340,7 +1473,9 @@ class Actor:
             args = await self._deref(run, la)
             request = handler.spec.model_validate(args)
         except KeyError as e:
-            return Result(la.name, False, error=f"pointer *{e.args[0]} names nothing", reason="invalid"), None
+            return Result(
+                la.name, False, error=f"pointer *{e.args[0]} names nothing", reason="invalid"
+            ), None
         except lndl.LNDLError as e:
             return Result(la.name, False, error=str(e), reason="invalid"), None
         except ValidationError as e:
@@ -1367,12 +1502,18 @@ class Actor:
             return admitted, None
         request = admitted
         try:
-            entered = _captured(request)  # the request as the handler entered, whatever it does to its own
+            entered = _captured(
+                request
+            )  # the request as the handler entered, whatever it does to its own
             provenance["request"] = entered.model_dump()
-        except Exception as e:  # a computed field or a serializer raised: nothing ran, the run goes on
+        except (
+            Exception
+        ) as e:  # a computed field or a serializer raised: nothing ran, the run goes on
             error = f"invalid arguments: the request cannot be captured, {type(e).__name__}: {e}"
             return Result(la.name, False, error=error, reason="invalid"), None
-        spent = _over(run)  # re-read after the pointer waits and the hooks, before the handler starts
+        spent = _over(
+            run
+        )  # re-read after the pointer waits and the hooks, before the handler starts
         if spent is not None:
             bound = f"{spent}_budget"
             why = f"refused: the {bound} of {run.bounds[bound]:g} is spent"
@@ -1406,7 +1547,9 @@ class Actor:
         # its names resolve to (ADR-0007/C1), not a copy of it
         try:
             result = result if handler is _OUT else _captured(result)
-        except Exception as e:  # a value too deep to copy, or a model holding itself: the command failed
+        except (
+            Exception
+        ) as e:  # a value too deep to copy, or a model holding itself: the command failed
             error = f"the result cannot be captured, {type(e).__name__}: {e}"
             result = Result(la.name, False, error=error, reason="failed")
         provenance["returned"] = dict(vars(result))
@@ -1420,8 +1563,12 @@ class Actor:
             except Exception as e:
                 run.hook_errors.append((la.alias, f"{_hook_name(hook)}: {type(e).__name__}: {e}"))
                 continue
-            if isinstance(seen, Result) and handler is _OUT:  # the caller receives what accept approved
-                run.hook_errors.append((la.alias, f"{_hook_name(hook)}: a replacement of out is refused"))
+            if (
+                isinstance(seen, Result) and handler is _OUT
+            ):  # the caller receives what accept approved
+                run.hook_errors.append(
+                    (la.alias, f"{_hook_name(hook)}: a replacement of out is refused")
+                )
             elif isinstance(seen, Result):
                 result = seen
         return result, (ctx.directive if result.ok else None)
@@ -1466,7 +1613,9 @@ class Actor:
     async def _deref(self, run: Run, la: Lact) -> dict[str, Any]:
         """Wait for any pointer still pending, then substitute values for pointers."""
         thunk = run.thunks.pop(la.alias, None)
-        if thunk is not None:  # a program's command: its expressions computed now, waiting on what they read
+        if (
+            thunk is not None
+        ):  # a program's command: its expressions computed now, waiting on what they read
             return await thunk()
         for p in la.pointers():
             task = run.pending.get(p.name)
@@ -1534,7 +1683,9 @@ class Actor:
                 continue
             fields: dict[str, Any] = {}
             whole: list[Any] = []
-            keys: dict[str, list[str | int]] | None = None  # taken when a field's alias first needs it
+            keys: dict[str, list[str | int]] | None = (
+                None  # taken when a field's alias first needs it
+            )
             for alias in value:
                 if alias not in run.values and run.record.get(alias) is None:
                     raise lndl.LNDLError(f"OUT{{{key}: ...}}: {alias!r} was never declared")
@@ -1558,7 +1709,10 @@ class Actor:
                 elif len(whole) == len(spec.model_fields):
                     names = list(spec.model_fields)
                     out[key] = spec.model_validate(
-                        _keyed(spec, {n: _coerce(spec, n, v) for n, v in zip(names, whole, strict=True)})
+                        _keyed(
+                            spec,
+                            {n: _coerce(spec, n, v) for n, v in zip(names, whole, strict=True)},
+                        )
                     )
                 else:
                     raise lndl.LNDLError(
@@ -1576,7 +1730,9 @@ class Actor:
         """An answered inbound goes back to its origin under the same handle (ADR-0010/C3)."""
         done = error is None and isinstance(run.outcome, Success)
         how = (
-            f"in error ({type(error).__name__}: {error})" if error is not None else type(run.outcome).__name__
+            f"in error ({type(error).__name__}: {error})"
+            if error is not None
+            else type(run.outcome).__name__
         )
         for item in run.consumed:
             if item.reply:
@@ -1586,14 +1742,18 @@ class Actor:
                 continue
             asker = origin.runs.get(item.origin_run)
             if asker is not None and item.handle.id in asker.asked:
-                _alias, answer = asker.asked[item.handle.id]  # the asking command pops it when it reads it
+                _alias, answer = asker.asked[
+                    item.handle.id
+                ]  # the asking command pops it when it reads it
                 if answer.done():
                     continue
                 if done:
                     answer.set_result(_plain(run.output))
                 else:
                     answer.set_exception(RuntimeError(f"{self.name} ended {how} without answering"))
-                self.bus.emit("inbox.answered", actor=origin.name, handle=item.handle.id, by=self.name)
+                self.bus.emit(
+                    "inbox.answered", actor=origin.name, handle=item.handle.id, by=self.name
+                )
                 continue
             if not done:
                 continue
@@ -1708,7 +1868,11 @@ class Actor:
             if plan.tokens is not None:
                 shown = plan.tokens
             if plan.restart:
-                gone = f"; ~{plan.frees} tokens it held beyond the view are gone" if plan.frees > 0 else ""
+                gone = (
+                    f"; ~{plan.frees} tokens it held beyond the view are gone"
+                    if plan.frees > 0
+                    else ""
+                )
                 lines.append(f"session: starts over from this view{gone}")
                 run.frees_told = 0
             elif plan.frees > 0 and plan.frees != run.frees_told:
@@ -1721,7 +1885,9 @@ class Actor:
         run.context_figure = shown  # what the next turn's start checks against the budget
         lines[context_line] = f"context: ~{shown} / {run.bounds['context_budget']} tokens"
         if run.retry_error:
-            again = f" (the same error {run.same_errors + 1} turns running)" if run.same_errors else ""
+            again = (
+                f" (the same error {run.same_errors + 1} turns running)" if run.same_errors else ""
+            )
             lines.append(f"your last turn could not be read{again}: {run.retry_error}")
         if run.idle_note:
             lines.append(run.idle_note)
@@ -1736,11 +1902,20 @@ class Actor:
                 e = r.get(alias)
                 assert e is not None
                 res: Result = e.content
-                if alias in run.intermediates:  # its value stays out of the context, preview included
-                    lines.append(f"  {alias} ({e.name}, {res.spec}): {_typename(res.value)}, consumed")
+                if (
+                    alias in run.intermediates
+                ):  # its value stays out of the context, preview included
+                    lines.append(
+                        f"  {alias} ({e.name}, {res.spec}): {_typename(res.value)}, consumed"
+                    )
                     continue
-                lines.append(f"  {alias} ({e.name}, {res.spec}): {_typename(res.value)} {res.preview()}")
-        for header, told in (("failed after starting:", run.failed), ("completion unknown:", run.unknown)):
+                lines.append(
+                    f"  {alias} ({e.name}, {res.spec}): {_typename(res.value)} {res.preview()}"
+                )
+        for header, told in (
+            ("failed after starting:", run.failed),
+            ("completion unknown:", run.unknown),
+        ):
             if told:  # the handler was called: what it did before it failed or was stopped stands
                 lines.append(header)
                 lines.extend(f"  {alias}: {why}" for alias, why in told)
@@ -1762,13 +1937,17 @@ class Actor:
             lines.append("inbound:")
             for e in inbound:
                 kind = "answer" if e.meta.get("reply") else "request"
-                lines.append(f"  {e.name}: {kind} from {e.meta['origin']} (handle {e.meta['inbound']})")
+                lines.append(
+                    f"  {e.name}: {kind} from {e.meta['origin']} (handle {e.meta['inbound']})"
+                )
         for section in self.sections:
             try:
                 text = section(run)
                 if inspect.isawaitable(text):
                     text = await text
-            except Exception as e:  # a section reads the world; its failure is a line, not the run's end
+            except (
+                Exception
+            ) as e:  # a section reads the world; its failure is a line, not the run's end
                 text = f"section failed: {_hook_name(section)}: {type(e).__name__}: {e}"
             if text:
                 lines.append(text)
@@ -1777,7 +1956,9 @@ class Actor:
             told.clear()
         return "\n".join(lines), folded
 
-    def _render(self, run: Run, subset: Operable, view: list[ViewEntry] | None = None) -> list[Message]:
+    def _render(
+        self, run: Run, subset: Operable, view: list[ViewEntry] | None = None
+    ) -> list[Message]:
         outputs = tuple(spec_name(s) for s in run.request.emits)
         language = lndl.guidance if run.profile.language == "core" else program_guidance
         parts = [
@@ -1858,9 +2039,13 @@ _TAKEN = "alias {alias!r} already names {where}; aliases are unique for the whol
 
 def _read(text: str, language: str = "core", refused: str | None = None) -> Program | Script:
     """A turn as the loop reads it, live or resumed; LNDLError is what the model is told."""
-    if refused:  # the backend refused the turn (a mixed response, ADR-0004/C4); the record keeps why
+    if (
+        refused
+    ):  # the backend refused the turn (a mixed response, ADR-0004/C4); the record keeps why
         raise lndl.LNDLError(refused)
-    seen = "".join(c for c in text if unicodedata.category(c) != "Cf")  # zero-width characters hide nothing
+    seen = "".join(
+        c for c in text if unicodedata.category(c) != "Cf"
+    )  # zero-width characters hide nothing
     if frame := _SYSTEM_FRAME.search(seen):
         # a model that writes the loop's own frame goes on as if the results in it were real, so none
         # of it runs (ADR-0004/C4). A mention is refused too: every rule that spared the tag in
@@ -1887,7 +2072,9 @@ def _admit(run: Run, program: Program, seq: int) -> list[tuple[Lvar, str | None]
             continue
         if run.record.has_alias(lv.alias) or lv.alias in run.pending:
             where = (
-                run.record.get(lv.alias).name if run.record.has_alias(lv.alias) else "a call still running"
+                run.record.get(lv.alias).name
+                if run.record.has_alias(lv.alias)
+                else "a call still running"
             )
             out.append((lv, _TAKEN.format(alias=lv.alias, where=where)))
             continue
@@ -1900,7 +2087,7 @@ def _admit(run: Run, program: Program, seq: int) -> list[tuple[Lvar, str | None]
     return out
 
 
-class _Failed(Exception):
+class _Failed(Exception):  # noqa: N818 -- control-flow signal, not an error
     """A block finished Failed: nothing after it runs, in it or around it (ADR-0008/C7)."""
 
 
@@ -1938,13 +2125,19 @@ class _Walk:
         # an earlier turn's values nothing read yet are in reach, computed when first read
         self.values: dict[str, tuple[int, ast.expr]] = dict(run.unread)
         self.computed: dict[str, asyncio.Future] = {}
-        self.value_reads: dict[str, set[str]] = {}  # a value's reads, charged to whoever reads the value
-        self.reads: dict[str, set[str]] = {}  # this program's command -> the results its arguments read
+        self.value_reads: dict[
+            str, set[str]
+        ] = {}  # a value's reads, charged to whoever reads the value
+        self.reads: dict[
+            str, set[str]
+        ] = {}  # this program's command -> the results its arguments read
         # results read by a reader that settled ok: the seq each was first consumed at
         self.used: dict[str, int] = {}
         self.named: set[str] = set()  # what OUT{} points at: never consumed
         self.told = False  # the turn's refusal for a spent time budget is on the run's list
-        self.settling: _Limit | None = None  # the settlement's limit, once the walk's commands are settled
+        self.settling: _Limit | None = (
+            None  # the settlement's limit, once the walk's commands are settled
+        )
         # the walk launched a command, from any node or value, or reached OUT{}: the turn acted
         self.acted = False
 
@@ -1971,7 +2164,9 @@ class _Walk:
         found: dict[str, Any] | None = None
         try:
             async with limit:
-                self.run.timeouts.add(limit)  # while the walk runs, a grant of time moves its deadline
+                self.run.timeouts.add(
+                    limit
+                )  # while the walk runs, a grant of time moves its deadline
                 try:
                     found = await self.block(script.body)
                 finally:
@@ -2009,7 +2204,9 @@ class _Walk:
                 entry = self.run.record.get(alias)
                 if entry.content.ok:
                     self.consume(reads, entry.seq)  # at the reader's settle
-            consumed = sorted(self.used.keys() - self.named, key=lambda a: self.run.record.get(a).seq)
+            consumed = sorted(
+                self.used.keys() - self.named, key=lambda a: self.run.record.get(a).seq
+            )
             self.run.intermediates.update((a, self.used[a]) for a in consumed)
         return found
 
@@ -2036,12 +2233,12 @@ class _Walk:
                 self.named |= node.named
                 fields: dict[str, Any] = {}
                 sizes: dict[str, int] = {}  # what each field landed as
-                size = (
-                    0  # what `_size(fields)` counts, kept as the fields land, scanned whole once at the end
-                )
+                size = 0  # what `_size(fields)` counts, kept as the fields land, scanned whole once at the end
                 past = f"line {node.line}: the OUT{{}} fields together are past the size limit of {LIMIT}"
                 for key, v in node.fields:
-                    if key in fields:  # a key written again holds only its last value: what that one landed
+                    if (
+                        key in fields
+                    ):  # a key written again holds only its last value: what that one landed
                         size -= sizes[key]  # as leaves, whatever a command made of it since
                     fields[key] = await evaluate(v, reader)
                     sizes[key] = 1 + len(key) + _size(fields[key])
@@ -2057,7 +2254,9 @@ class _Walk:
                 # holds the stored value, and grows that, not the output
                 try:
                     fields = _captured(fields)
-                except Exception as e:  # a model's copy raised, or a nesting past the interpreter's depth
+                except (
+                    Exception
+                ) as e:  # a model's copy raised, or a nesting past the interpreter's depth
                     raise EvalError(
                         f"line {node.line}: the OUT{{}} fields cannot be copied, {type(e).__name__}: {e}"
                     ) from e
@@ -2106,7 +2305,9 @@ class _Walk:
     async def value(self, name: str) -> Any:
         if name not in self.computed:
             seq, expr = self.values[name]
-            self.computed[name] = asyncio.ensure_future(self._compute(name, seq, expr, _Reader(self)))
+            self.computed[name] = asyncio.ensure_future(
+                self._compute(name, seq, expr, _Reader(self))
+            )
         return await _waited(self.computed[name])
 
     async def _compute(self, name: str, seq: int, expr: ast.expr, reader: _Reader) -> Any:
@@ -2199,7 +2400,9 @@ def _reaches(run: Run, start: str, target: str) -> bool:
         if a in seen:
             continue
         seen.add(a)
-        stack.extend(n for n in run.pointing.get(a, set()) | run.waits.get(a, set()) if n in run.pending)
+        stack.extend(
+            n for n in run.pointing.get(a, set()) | run.waits.get(a, set()) if n in run.pending
+        )
     return False
 
 
@@ -2211,7 +2414,11 @@ def _validate_whole(spec: Spec, value: Any) -> BaseModel:
     if isinstance(value, str):
         try:
             value = json.loads(value)
-        except (json.JSONDecodeError, RecursionError, MemoryError):  # the last two: nested past reading
+        except (
+            json.JSONDecodeError,
+            RecursionError,
+            MemoryError,
+        ):  # the last two: nested past reading
             pass
     if not isinstance(value, dict):
         fields = list(spec.model_fields)
@@ -2307,7 +2514,9 @@ async def _settle(
                     task.cancel()
                     cut.append(task)
         seen = 0
-        while seen < len(tasks):  # a task the cut let start is refused there, and is seen through too
+        while seen < len(
+            tasks
+        ):  # a task the cut let start is refused there, and is seen through too
             seen = len(tasks)
             results = await asyncio.gather(*tasks, return_exceptions=True)
         run.tasks.difference_update(tasks)
@@ -2371,7 +2580,9 @@ def _closure(run: Run) -> str:
     cancelled = [
         e.alias
         for e in run.record
-        if e.kind is Kind.RESULT and e.seq > since and getattr(e.content, "reason", None) == "cancelled"
+        if e.kind is Kind.RESULT
+        and e.seq > since
+        and getattr(e.content, "reason", None) == "cancelled"
     ]
     outcome = "Success" if isinstance(run.outcome, Success) else repr(run.outcome)
     lines = [f"<system closure seq={run.record.seq}>", f"outcome: {outcome}"]
@@ -2453,7 +2664,9 @@ def _fields(spec: BaseModel) -> dict[Any, Any]:
     # Each sits where validation reads it, at the key `field_key` names, and the extras a spec keeps
     # come along; an alias path reads an int key from a dict as from a list
     cls = type(spec)
-    return _keyed(cls, {name: getattr(spec, name) for name in cls.model_fields}, dict(spec.model_extra or {}))
+    return _keyed(
+        cls, {name: getattr(spec, name) for name in cls.model_fields}, dict(spec.model_extra or {})
+    )
 
 
 def _keyed(spec: Spec, values: dict[str, Any], out: dict[Any, Any] | None = None) -> dict[Any, Any]:
@@ -2493,7 +2706,11 @@ def _tokens(messages: list[Message]) -> int:
 
 def _shown(view: list[ViewEntry]) -> set[int]:
     """The results the model can read in this view: not hidden, not standing under a summary."""
-    return {v.entry.seq for v in view if v.entry.kind is Kind.RESULT and not v.hidden and v.summary is None}
+    return {
+        v.entry.seq
+        for v in view
+        if v.entry.kind is Kind.RESULT and not v.hidden and v.summary is None
+    }
 
 
 def _messages(view: list[ViewEntry]) -> list[Message]:

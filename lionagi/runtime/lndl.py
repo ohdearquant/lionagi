@@ -141,7 +141,9 @@ class Program:
     lacts: list[Lact] = field(default_factory=list)
     out: Out | None = None
     problems: list[str] = field(default_factory=list)  # constructs dropped from this turn, and why
-    repairs: list[str] = field(default_factory=list)  # each repair a call's reading applied, by name
+    repairs: list[str] = field(
+        default_factory=list
+    )  # each repair a call's reading applied, by name
 
     @property
     def aliases(self) -> set[str]:
@@ -155,7 +157,11 @@ _IDENT = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 # model wrote with the same `__` start is refused, so no string, and no name it writes, is taken for one
 _PTR = "__ptr_"
 _DOC = "__doc_"
-_WORDS = {"true": True, "false": False, "null": None}  # JSON's spellings, where Python's were expected
+_WORDS = {
+    "true": True,
+    "false": False,
+    "null": None,
+}  # JSON's spellings, where Python's were expected
 _DEEP = "it is nested too deeply to read"
 _CALLISH = re.compile(r"^[A-Za-z_][\w.]*\s*\(")
 # `key=<<TAG` then the lines verbatim then TAG alone on a line: a string argument with no escaping.
@@ -180,13 +186,17 @@ def _header(raw: str, tag: str) -> tuple[str, str | None, str | None]:
         spec, fld = tokens[0].split(".", 1)
         alias = tokens[1]
     else:
-        raise LNDLError(f"<{tag} {raw}>: the header is `alias` or `spec.field alias`, space separated")
+        raise LNDLError(
+            f"<{tag} {raw}>: the header is `alias` or `spec.field alias`, space separated"
+        )
     if not _IDENT.match(alias):
         raise LNDLError(f"<{tag} {raw}>: {alias!r} is not a valid alias")
     if alias in ("True", "False", "None"):
         # OUT{} reads these three spellings as Python literals, never as Aliases (`parse_out` below),
         # so a declared alias here would resolve to the wrong value with no notice.
-        raise LNDLError(f"<{tag} {raw}>: alias {alias!r} reads as a Python literal in OUT{{}}; pick another")
+        raise LNDLError(
+            f"<{tag} {raw}>: alias {alias!r} reads as a Python literal in OUT{{}}; pick another"
+        )
     return alias, spec, fld
 
 
@@ -210,7 +220,10 @@ def _marks(nodes: Iterable[ast.expr], pointers: list[str], docs: list[str] = ())
     values: dict[str, Any] = {f"{_PTR}{i}": Pointer(n) for i, n in enumerate(pointers)}
     values |= {f"{_DOC}{i}": d for i, d in enumerate(docs)}
     written = Counter(
-        n.id for node in nodes for n in ast.walk(node) if isinstance(n, ast.Name) and n.id.startswith("__")
+        n.id
+        for node in nodes
+        for n in ast.walk(node)
+        if isinstance(n, ast.Name) and n.id.startswith("__")
     )
     extra = next(iter(written - Counter(values.keys())), None)
     if extra is not None:
@@ -259,9 +272,13 @@ def _lift_heredocs(source: str) -> tuple[str, list[str]]:
             out.append(ch)
             i += 1
             continue
-        end = re.compile(_HEREDOC_END.format(tag=m.group(1), end=r"\Z"), re.MULTILINE).search(source, m.end())
+        end = re.compile(_HEREDOC_END.format(tag=m.group(1), end=r"\Z"), re.MULTILINE).search(
+            source, m.end()
+        )
         if end is None:
-            docs.append(source[m.end() :].replace("\r\n", "\n").rstrip())  # the lines, here too (C2)
+            docs.append(
+                source[m.end() :].replace("\r\n", "\n").rstrip()
+            )  # the lines, here too (C2)
             i = len(source)
         else:
             body = source[m.end() : end.start()]
@@ -299,7 +316,11 @@ def _mark_pointers(source: str) -> tuple[str, list[str]]:
     the resolver walks values."""
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-    except (tokenize.TokenError, SyntaxError, ValueError):  # ValueError: 3.12+'s tokenizer, a lone surrogate
+    except (
+        tokenize.TokenError,
+        SyntaxError,
+        ValueError,
+    ):  # ValueError: 3.12+'s tokenizer, a lone surrogate
         return source, []
     offsets = _line_offsets(source)
 
@@ -319,7 +340,10 @@ def _mark_pointers(source: str) -> tuple[str, list[str]]:
             if nxt.type != tokenize.NAME or at(nxt.start) != at(tok.end):
                 continue
             k = i - 1
-            while k >= 0 and tokens[k].type in (tokenize.NL, tokenize.COMMENT):  # a pointer starting a line
+            while k >= 0 and tokens[k].type in (
+                tokenize.NL,
+                tokenize.COMMENT,
+            ):  # a pointer starting a line
                 k -= 1
             prev = tokens[k] if k >= 0 else None
             if prev is not None and not (prev.type == tokenize.OP and prev.string in "=,([{:"):
@@ -332,7 +356,9 @@ def _mark_pointers(source: str) -> tuple[str, list[str]]:
             ):
                 end += 2
             name = "".join(t.string for t in tokens[i + 1 : end + 1])
-            if prev is not None and (prev.string == "{" or (prev.string == "," and opened[-1:] == ["{"])):
+            if prev is not None and (
+                prev.string == "{" or (prev.string == "," and opened[-1:] == ["{"])
+            ):
                 raise LNDLError(
                     f"*{name}: a pointer stands where a value stands, not as a key or a set member"
                 )
@@ -421,7 +447,11 @@ def _insert_commas(source: str) -> str | None:
     or the text does not tokenize. Only inside brackets: `a = f(x=1)` then `b = ...` is two statements."""
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-    except (tokenize.TokenError, SyntaxError, ValueError):  # ValueError: 3.12+'s tokenizer, a lone surrogate
+    except (
+        tokenize.TokenError,
+        SyntaxError,
+        ValueError,
+    ):  # ValueError: 3.12+'s tokenizer, a lone surrogate
         return None
     offsets = _line_offsets(source)
     spots = []
@@ -528,18 +558,24 @@ def parse_call_noting(body: str) -> tuple[str, dict[str, Any], tuple[str, ...]]:
         raise LNDLError(f"cannot read the call {body.strip()[:160]!r}: {msg}{hint}") from first
     try:
         return (*_call_of(node, body, docs, pointers), repairs)
-    except LNDLError as e:  # read by a repair and refused after: the repair was applied, and is counted
+    except (
+        LNDLError
+    ) as e:  # read by a repair and refused after: the repair was applied, and is counted
         e.repairs = repairs
         raise
     except (RecursionError, MemoryError):  # a literal nested past what the reading walks
         raise LNDLError(f"cannot read the call {body.strip()[:160]!r}: {_DEEP}") from None
 
 
-def _call_of(node: ast.expr, body: str, docs: list[str], pointers: list[str]) -> tuple[str, dict[str, Any]]:
+def _call_of(
+    node: ast.expr, body: str, docs: list[str], pointers: list[str]
+) -> tuple[str, dict[str, Any]]:
     if not isinstance(node, ast.Call):
         raise LNDLError(f"{body.strip()!r} is not a call: write name(field=value, ...)")
     name = _dotted(node.func)
-    if name is None or name.startswith((_PTR, _DOC)):  # `*f(x=1)`: a pointer is a value, not a callee
+    if name is None or name.startswith(
+        (_PTR, _DOC)
+    ):  # `*f(x=1)`: a pointer is a value, not a callee
         raise LNDLError(f"{body.strip()!r}: the callee must be a name")
     if node.args:
         raise LNDLError(f"{name}(...): arguments are keyword only, write field=value")
@@ -550,7 +586,11 @@ def _call_of(node: ast.expr, body: str, docs: list[str], pointers: list[str]) ->
             raise LNDLError(f"{name}(...): ** unpacking is not allowed")
         try:
             args[kw.arg] = ast.literal_eval(_Literal(values).visit(kw.value))
-        except (ValueError, TypeError, SyntaxError):  # `{[]: 1}` raises TypeError; the model retries
+        except (
+            ValueError,
+            TypeError,
+            SyntaxError,
+        ):  # `{[]: 1}` raises TypeError; the model retries
             raise LNDLError(
                 f"{name}(...): {kw.arg}= must be a literal (string, number, list, dict) or a *pointer"
             ) from None
@@ -692,7 +732,9 @@ def _closer(
     skip = dict(skip)
     depth, first, docs, i = 1, None, [], pos
     strings: list[tuple[int, int]] = []  # the string literals read so far
-    held: list[tuple[int, int]] = []  # those before a heredoc: finding it outside them vouches for them
+    held: list[
+        tuple[int, int]
+    ] = []  # those before a heredoc: finding it outside them vouches for them
     while (stop := _STOPS.search(text, i)) is not None:
         i = stop.start()
         ch = text[i]
@@ -710,11 +752,18 @@ def _closer(
         elif call and ch == "=" and (m := _HEREDOC_AT.match(text, i)):
             held += strings
             strings = []
-            end = re.compile(_HEREDOC_END.format(tag=m.group(1), end=rf"</{kind}\s*>"), re.MULTILINE)
+            end = re.compile(
+                _HEREDOC_END.format(tag=m.group(1), end=rf"</{kind}\s*>"), re.MULTILINE
+            )
             closing = end.search(text, m.end())
             if closing is None:
                 t = next(
-                    (t for t in _ANY_TAG.finditer(text, m.end()) if t.group(1) and t.group(2) == kind), None
+                    (
+                        t
+                        for t in _ANY_TAG.finditer(text, m.end())
+                        if t.group(1) and t.group(2) == kind
+                    ),
+                    None,
                 )
                 if t is not None:
                     docs.append((m.start(), t.start()))
@@ -722,7 +771,9 @@ def _closer(
             docs.append((m.start(), closing.end()))
             i = closing.end()
         elif (ch == "`" and (code := _CODE_SPAN.match(text, i))) and "<" not in "".join(
-            "/" if t.group(1) else "<" for t in _ANY_TAG.finditer(code.group()) if t.group(2) == kind
+            "/" if t.group(1) else "<"
+            for t in _ANY_TAG.finditer(code.group())
+            if t.group(2) == kind
         ).partition("/")[2]:
             i = code.end()
         elif ch == "<" and (t := _ANY_TAG.match(text, i)):
@@ -796,7 +847,11 @@ def _constructs(text: str):
                 )
                 i = m.end()
                 continue
-            yield "tag", (kind, header, text[opener.end() : closer.start()]), (m.start(), closer.end())
+            yield (
+                "tag",
+                (kind, header, text[opener.end() : closer.start()]),
+                (m.start(), closer.end()),
+            )
             i = closer.end()
             continue
         depth, end = 1, None
@@ -856,7 +911,9 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
         tag, header, body = m
         alias, spec, fld = _header(header, tag)
         if alias in seen:  # the first one stands; the rest of the turn is not lost over it
-            problems.append(f"alias {alias!r} is used twice in one turn; the second <{tag}> was dropped")
+            problems.append(
+                f"alias {alias!r} is used twice in one turn; the second <{tag}> was dropped"
+            )
             continue
         seen.add(alias)
         if tag == "lvar":
@@ -875,10 +932,14 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
             repairs += repaired
             told = "; ".join(_TOLD[r] for r in repaired if r in _TOLD)
             if told:
-                problems.append(f"<lact {alias}>: {told}; if that is not the call you meant, write it again")
+                problems.append(
+                    f"<lact {alias}>: {told}; if that is not the call you meant, write it again"
+                )
             lacts.append(Lact(alias=alias, name=name, args=args, spec=spec, field=fld))
 
-    if len(outs) > 1:  # a second finish refuses the message whole, as the loop's own frame does (ADR-0002/C1)
+    if (
+        len(outs) > 1
+    ):  # a second finish refuses the message whole, as the loop's own frame does (ADR-0002/C1)
         err = LNDLError(
             f"one OUT{{...}} per turn and this turn carries {len(outs)}, so nothing in it was executed: "
             "write it again with one OUT{...}"
@@ -918,7 +979,10 @@ def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = Non
         "  <lvar a1>value</lvar>                       name a value so you can point at it later\n"
         "  <lact a1>name(field=value, ...)</lact>      ask for something to happen; `name` is one of the "
         "commands listed below; arguments are literals or pointers like *a1\n"
-        f"  OUT{{{o}: [a1, ...]}}" + " " * max(1, 28 - len(o)) + "finish: the aliases fill the named output "
+        f"  OUT{{{o}: [a1, ...]}}"
+        + " "
+        * max(1, 28 - len(o))
+        + "finish: the aliases fill the named output "
         f"(this run's outputs: {', '.join(outputs) if outputs else 'listed below'}); a single-field output "
         f"also takes a literal, OUT{{{o}: 3}}, and any output takes a dict literal of its fields, "
         f"OUT{{{o}: {{field: value, ...}}}}\n"
@@ -968,7 +1032,9 @@ class Repair:
     rewrite: Callable[[str], str | None]
 
 
-REPAIRS: tuple[Repair, ...] = (  # the readings of ADR-0004/C3, in the order a combination applies them
+REPAIRS: tuple[
+    Repair, ...
+] = (  # the readings of ADR-0004/C3, in the order a combination applies them
     Repair("closers", _close_dangling),
     Repair("newline", _escape_newlines_in_strings),
     Repair("comma", _insert_commas),
@@ -979,7 +1045,7 @@ class EvalError(LNDLError):
     """An expression that cannot be computed: the node it belongs to settles `invalid`."""
 
 
-class UnknownCommand(LNDLError):
+class UnknownCommand(LNDLError):  # noqa: N818 -- the name the runtime's exports give it
     """A command outside the profile's subset; `names` carries it for the run's count."""
 
     def __init__(self, message: str, names: tuple[str, ...]):
@@ -1083,7 +1149,9 @@ def read(text: str) -> Script:
         return Script(_parse(source))
     except LNDLError as e:
         first = e
-    for applied in (c for k in range(1, len(REPAIRS) + 1) for c in combinations(REPAIRS, k)):  # fewest first
+    for applied in (
+        c for k in range(1, len(REPAIRS) + 1) for c in combinations(REPAIRS, k)
+    ):  # fewest first
         fixed = source
         for r in applied:
             fixed = r.rewrite(fixed) or fixed
@@ -1136,13 +1204,18 @@ def _mark(source: str) -> str:
     prev = None
     for tok, nxt in zip(tokens, tokens[1:], strict=False):
         if tok.type == tokenize.NAME and tok.string.startswith("__"):
-            raise LNDLError(f"line {tok.start[0]}: {tok.string}: names starting with __ are the runtime's")
+            raise LNDLError(
+                f"line {tok.start[0]}: {tok.string}: names starting with __ are the runtime's"
+            )
         if tok.type == tokenize.NAME and tok.string == "DO" and nxt.type == tokenize.NAME:
             spans.append((at(tok.start), at(nxt.start), _DO))
         elif tok.type == tokenize.NAME and tok.string == "OUT" and nxt.string == "{":
             spans.append((at(tok.start), at(tok.end), _OUT + " ="))
         elif (
-            tok.string == "*" and nxt.type == tokenize.NAME and at(nxt.start) == at(tok.end) and _prefix(prev)
+            tok.string == "*"
+            and nxt.type == tokenize.NAME
+            and at(nxt.start) == at(tok.end)
+            and _prefix(prev)
         ):
             spans.append((at(tok.start), at(tok.end), _PTR))
         if tok.type not in (tokenize.NL, tokenize.COMMENT):
@@ -1189,7 +1262,8 @@ def _block(stmts: list[ast.stmt]) -> tuple[Node, ...]:
 def _bindable(node: ast.AST, name: str) -> None:
     if not _NAME.fullmatch(name) or name in _RESERVED:
         raise _refuse(
-            node, f"{name!r} cannot be bound: a name starts with a letter and is none of {_RESERVED}"
+            node,
+            f"{name!r} cannot be bound: a name starts with a letter and is none of {_RESERVED}",
         )
 
 
@@ -1204,7 +1278,9 @@ def _rhs(value: ast.expr, alias: str | None, bound: frozenset[str] = frozenset()
             if kw.arg is None:
                 raise _refuse(value, f"{name}(...): ** unpacking is not allowed")
             _expr(kw.value, bound)
-        return Command(value.lineno, name, tuple((kw.arg, kw.value) for kw in value.keywords), alias)
+        return Command(
+            value.lineno, name, tuple((kw.arg, kw.value) for kw in value.keywords), alias
+        )
     _expr(value, frozenset())
     return value if alias is None else Value(value.lineno, alias, value)
 
@@ -1240,7 +1316,9 @@ def _expr(node: ast.expr, bound: frozenset[str]) -> None:
     match node:
         case ast.Constant(value=v):
             if not (v is None or isinstance(v, str | int | float)):
-                raise _refuse(node, f"{v!r} is not a value: strings, numbers, true, false and null are")
+                raise _refuse(
+                    node, f"{v!r} is not a value: strings, numbers, true, false and null are"
+                )
             if isinstance(v, float) and not math.isfinite(v):  # 1e999 parses as infinity
                 raise _refuse(node, f"{v!r} is not a value: a number is finite")
         case ast.Name(id=name):
@@ -1259,7 +1337,9 @@ def _expr(node: ast.expr, bound: frozenset[str]) -> None:
         case ast.BoolOp(values=values) | ast.List(elts=values):
             for v in values:
                 _expr(v, bound)
-        case ast.Compare(left=left, ops=ops, comparators=rights) if all(type(o) in _CMP for o in ops):
+        case ast.Compare(left=left, ops=ops, comparators=rights) if all(
+            type(o) in _CMP for o in ops
+        ):
             for v in (left, *rights):
                 _expr(v, bound)
         case ast.IfExp(test=test, body=body, orelse=orelse):
@@ -1270,7 +1350,8 @@ def _expr(node: ast.expr, bound: frozenset[str]) -> None:
                 _key(node, k)
                 _expr(v, bound)
         case ast.GeneratorExp(
-            elt=elt, generators=[ast.comprehension(target=ast.Name(id=var), iter=seq, ifs=ifs, is_async=0)]
+            elt=elt,
+            generators=[ast.comprehension(target=ast.Name(id=var), iter=seq, ifs=ifs, is_async=0)],
         ):
             _bindable(node, var)
             _expr(seq, bound)
@@ -1279,7 +1360,9 @@ def _expr(node: ast.expr, bound: frozenset[str]) -> None:
         case ast.Call() if _command(node).startswith(_DO):
             _rhs(node, None, bound)
         case ast.Call():
-            raise _refuse(node, "inside an expression a command is written DO name(field=value, ...)")
+            raise _refuse(
+                node, "inside an expression a command is written DO name(field=value, ...)"
+            )
         case _:
             raise _refuse(node, f"{type(node).__name__} is not part of the program form")
 
@@ -1300,7 +1383,9 @@ def check(script: Script, commands: Iterable[str], known: Callable[[str], bool])
     names = set(commands)
     taken: set[str] = set()
     unknown: list[tuple[int, str]] = []  # every unknown command, so the refusal names them all (D2)
-    first: list[LNDLError] = []  # the first pointer or alias refusal, said once the commands are measured
+    first: list[
+        LNDLError
+    ] = []  # the first pointer or alias refusal, said once the commands are measured
 
     def expr(node: ast.expr, visible: set[str]) -> None:
         for n in ast.walk(node):
@@ -1311,7 +1396,9 @@ def check(script: Script, commands: Iterable[str], known: Callable[[str], bool])
                 if name not in visible and not known(name):
                     # the first, kept: every unknown command is measured before it is said (D2)
                     first.append(
-                        _refuse(n, f"*{name} names nothing bound on an earlier line or on the record")
+                        _refuse(
+                            n, f"*{name} names nothing bound on an earlier line or on the record"
+                        )
                     )
 
     def command(line: int, name: str) -> None:
@@ -1350,7 +1437,9 @@ def check(script: Script, commands: Iterable[str], known: Callable[[str], bool])
     block(script.body, set())
     if unknown:  # the unknown commands come first, all of them; then the first of the rest
         lines = "; ".join(f"line {line}: unknown command {name!r}" for line, name in unknown)
-        raise UnknownCommand(f"{lines}; the program was not run", tuple(name for _, name in unknown))
+        raise UnknownCommand(
+            f"{lines}; the program was not run", tuple(name for _, name in unknown)
+        )
     if first:
         raise first[0]
 
@@ -1378,7 +1467,9 @@ async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None
         case ast.Attribute(value=value, attr=attr):
             return _index(node, await evaluate(value, env, bound), attr)
         case ast.Subscript(value=value, slice=index):
-            return _index(node, await evaluate(value, env, bound), await evaluate(index, env, bound))
+            return _index(
+                node, await evaluate(value, env, bound), await evaluate(index, env, bound)
+            )
         case ast.BinOp(left=left, op=op, right=right):
             a, b = await evaluate(left, env, bound), await evaluate(right, env, bound)
             return _arith(node, _ARITH[type(op)], a, b)
@@ -1427,7 +1518,9 @@ async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None
             fields, sizes, size = {}, {}, 0
             for k, v in zip(keys, values, strict=True):
                 key = _key(node, k)
-                if key in fields:  # a key written again holds only its last value: what that one landed as
+                if (
+                    key in fields
+                ):  # a key written again holds only its last value: what that one landed as
                     size -= sizes[key]  # leaves, whatever a command made of it since
                 fields[key] = await evaluate(v, env, bound)
                 sizes[key] = 1 + len(key) + _size(fields[key])
@@ -1442,7 +1535,9 @@ async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None
             (gen,) = node.generators
             seq = await evaluate(gen.iter, env, bound)
             if not isinstance(seq, list | tuple | dict | str):
-                raise EvalError(f"line {node.lineno}: a comprehension runs over a list, not {_kind(seq)}")
+                raise EvalError(
+                    f"line {node.lineno}: a comprehension runs over a list, not {_kind(seq)}"
+                )
             out, size = [], 0
             for item in seq:
                 work = _WORK.get() + 1
@@ -1474,7 +1569,9 @@ def _index(node: ast.expr, value: Any, key: Any) -> Any:
             raise EvalError(f"line {node.lineno}: {_kind(key)} cannot name a field") from None
         if missing:
             # the keys as the dict holds them: a mixed set has no order to sort by
-            raise EvalError(f"line {node.lineno}: no field {key!r} in the dict (it has {list(value)[:10]})")
+            raise EvalError(
+                f"line {node.lineno}: no field {key!r} in the dict (it has {list(value)[:10]})"
+            )
         return value[key]
     if isinstance(value, list | tuple | str) and isinstance(key, int) and not isinstance(key, bool):
         if not -len(value) <= key < len(value):
@@ -1505,11 +1602,15 @@ def _arith(node: ast.expr, op: tuple[str, Callable[[Any, Any], Any]], a: Any, b:
     try:
         value = fn(a, b)
     except TypeError:
-        raise EvalError(f"line {node.lineno}: cannot apply {sign} to {_kind(a)} and {_kind(b)}") from None
+        raise EvalError(
+            f"line {node.lineno}: cannot apply {sign} to {_kind(a)} and {_kind(b)}"
+        ) from None
     except ZeroDivisionError:
         raise EvalError(f"line {node.lineno}: division by zero") from None
     except OverflowError:
-        raise EvalError(f"line {node.lineno}: the result of {sign} is too large for a number") from None
+        raise EvalError(
+            f"line {node.lineno}: the result of {sign} is too large for a number"
+        ) from None
     if isinstance(value, float) and not math.isfinite(
         value
     ):  # a float past its range is infinity, not an error
@@ -1536,7 +1637,9 @@ def _size(value: Any) -> int:
         if isinstance(v, str):
             n += len(v)
         elif isinstance(v, dict):
-            n += len(v) + sum(len(k) if isinstance(k, str) else 1 for k in v)  # a key is characters too
+            n += len(v) + sum(
+                len(k) if isinstance(k, str) else 1 for k in v
+            )  # a key is characters too
             if n <= LIMIT:  # past the limit already: what it holds is not walked
                 stack.extend(v.values())
         elif isinstance(v, list | tuple):
@@ -1557,7 +1660,9 @@ def _kind(value: Any) -> str:
 def program_guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = None) -> str:
     """The program section of the system prompt, in place of the three constructs' (ADR-0008/C6)."""
     o = outputs[0] if outputs else "name"
-    show = "*name or context.show" if commands is None or "context.show" in set(commands) else "*name"
+    show = (
+        "*name or context.show" if commands is None or "context.show" in set(commands) else "*name"
+    )
     return (
         "You act by writing one program in your reply, in one fenced block (```). Prose outside the "
         "block is yours and runs nothing; inside it, one statement per line, blocks by indent, # starts "

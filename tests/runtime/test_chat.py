@@ -41,20 +41,29 @@ def test_a_plain_turn_is_the_reply_and_the_next_message_is_in_the_same_record():
 
     actor, profile = talker()
     said: list = []
-    run = asyncio.run(chat(actor, profile, backend, asks("hi", "how many?", "/quit"), say=said.append))
+    run = asyncio.run(
+        chat(actor, profile, backend, asks("hi", "how many?", "/quit"), say=said.append)
+    )
     assert isinstance(run.outcome, Stopped) and run.turn == 2
-    assert [e.content for e in run.record if e.kind is Kind.TEXT] == ["Hello. What would you like?", "Two, then."]
+    assert [e.content for e in run.record if e.kind is Kind.TEXT] == [
+        "Hello. What would you like?",
+        "Two, then.",
+    ]
     inputs = [(e.content, e.meta.get("origin")) for e in run.record if e.kind is Kind.INPUT]
     assert inputs == [("hi", None), ("how many?", "console")]
     rendered = "\n".join(m.content for m in seen[1])
-    assert "hi" in rendered and "Hello. What would you like?" in rendered and "how many?" in rendered
+    assert (
+        "hi" in rendered and "Hello. What would you like?" in rendered and "how many?" in rendered
+    )
     assert [e.seq for e in said] == [e.seq for e in run.record] == list(range(len(run.record)))
 
 
 @pytest.mark.parametrize("last", [None, *END, "  /q  "])
 def test_the_person_ends_the_conversation_with_no_message_or_an_end_word(last):
     actor, profile = talker()
-    run = asyncio.run(chat(actor, profile, scripted("Hello."), asks("hi", last), say=lambda e: None))
+    run = asyncio.run(
+        chat(actor, profile, scripted("Hello."), asks("hi", last), say=lambda e: None)
+    )
     assert isinstance(run.outcome, Stopped) and run.turn == 1
 
 
@@ -69,7 +78,9 @@ def test_a_conversation_ended_before_its_first_message_starts_no_run(opening):
 
 def test_a_given_first_message_is_not_asked_for():
     actor, profile = talker()
-    run = asyncio.run(chat(actor, profile, scripted("Hello."), asks(None), first="hi", say=lambda e: None))
+    run = asyncio.run(
+        chat(actor, profile, scripted("Hello."), asks(None), first="hi", say=lambda e: None)
+    )
     assert [e.content for e in run.record if e.kind is Kind.INPUT] == ["hi"]
 
 
@@ -104,7 +115,10 @@ def test_a_turn_with_out_is_refused_and_the_conversation_goes_on():
     run = asyncio.run(chat(actor, profile, backend, asks("hi", "/quit"), say=lambda e: None))
     assert isinstance(run.outcome, Stopped) and run.turn == 2
     notices = [e.content for e in run.record if e.kind is Kind.SYSTEM]
-    assert any("this conversation has no OUT{}: the person ends it, not you; reply in text" in c for c in notices)
+    assert any(
+        "this conversation has no OUT{}: the person ends it, not you; reply in text" in c
+        for c in notices
+    )
     assert [e.content for e in run.record if e.kind is Kind.TEXT][-1] == "Still here."
 
 
@@ -152,7 +166,8 @@ def test_an_interrupt_during_the_call_cuts_it_now_and_the_person_speaks_next_whi
         cutter = asyncio.ensure_future(cut_when_started())
         try:
             return await asyncio.wait_for(
-                chat(actor, profile, backend, asks("go", "still there?", None), say=lambda e: None), timeout=5
+                chat(actor, profile, backend, asks("go", "still there?", None), say=lambda e: None),
+                timeout=5,
             )
         finally:
             cutter.cancel()
@@ -160,7 +175,11 @@ def test_an_interrupt_during_the_call_cuts_it_now_and_the_person_speaks_next_whi
     run = asyncio.run(main())
     assert interrupted == [True] and cancelled == [True]
     assert isinstance(run.outcome, Stopped)
-    notices = [e.content for e in run.record if e.kind is Kind.SYSTEM and "cut this turn short" in e.content]
+    notices = [
+        e.content
+        for e in run.record
+        if e.kind is Kind.SYSTEM and "cut this turn short" in e.content
+    ]
     assert len(notices) == 1
     assert [e.content for e in run.record if e.kind is Kind.TEXT] == ["Back to you."]
     assert [e.content for e in run.record if e.kind is Kind.INPUT] == ["go", "still there?"]
@@ -174,7 +193,9 @@ def test_an_interrupt_during_the_call_cuts_it_now_and_the_person_speaks_next_whi
         await asyncio.sleep(30)
 
     async def cancel_run():
-        task = asyncio.ensure_future(chat(actor2, profile2, slow, asks("go", None), say=lambda e: None))
+        task = asyncio.ensure_future(
+            chat(actor2, profile2, slow, asks("go", None), say=lambda e: None)
+        )
         await asyncio.sleep(0.1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -204,7 +225,9 @@ def test_a_cancel_of_the_run_that_lands_with_an_interrupt_is_the_cancel(order):
         return False
 
     async def main():
-        task = asyncio.ensure_future(actor.run(profile, RunRequest(inputs=("go",), wait=wait), backend))
+        task = asyncio.ensure_future(
+            actor.run(profile, RunRequest(inputs=("go",), wait=wait), backend)
+        )
         await started.wait()
         run = next(iter(actor.runs.values()))
         if order == "interrupt then cancel":
@@ -215,7 +238,9 @@ def test_a_cancel_of_the_run_that_lands_with_an_interrupt_is_the_cancel(order):
             assert run.interrupt() is True  # the call is cancelled and has not ended yet
         done, _ = await asyncio.wait({task}, timeout=2)
         ended = bool(done)
-        while not task.done():  # a run that missed the cancel is still going: end it so the asserts report it
+        while (
+            not task.done()
+        ):  # a run that missed the cancel is still going: end it so the asserts report it
             task.cancel()
             await asyncio.wait({task}, timeout=2)
         return run, task, ended

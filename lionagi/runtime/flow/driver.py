@@ -27,7 +27,9 @@ __all__ = ("Cast", "FlowError", "Step", "Flow", "Ended", "flow_from", "read", "r
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # whole: a step is named in other steps' templates
 _FLOW_KEYS = frozenset({"output", "parallel", "step"})
 _STEP_KEYS = frozenset({"name", "profile", "say", "each"})
-_PART = re.compile(r"\{\{|\}\}|\{([^{}]*)\}|[{}]")  # an escaped brace, a name in braces, a lone brace
+_PART = re.compile(
+    r"\{\{|\}\}|\{([^{}]*)\}|[{}]"
+)  # an escaped brace, a name in braces, a lone brace
 _PARTS = ("text", "output")
 
 Cast = Callable[[str], AbstractAsyncContextManager[tuple[Actor, Profile, Any]]]
@@ -42,7 +44,9 @@ class Step:
     name: str
     profile: str
     say: str
-    each: str | None = None  # a variable, or an earlier step's `.output`, holding the list it fans out over
+    each: str | None = (
+        None  # a variable, or an earlier step's `.output`, holding the list it fans out over
+    )
 
 
 @dataclass(frozen=True)
@@ -102,7 +106,9 @@ def flow_from(directory: Path, name: str) -> Flow:
         if "each" in s and (not isinstance(s["each"], str) or not s["each"]):
             raise FlowError(f"{where}: `each` names a variable or an earlier step's .output")
         if not _NAME.fullmatch(s["name"]):
-            raise FlowError(f"{where}: name {s['name']!r}: a letter or _, then letters, digits and _")
+            raise FlowError(
+                f"{where}: name {s['name']!r}: a letter or _, then letters, digits and _"
+            )
         if s["name"] in (t.name for t in steps):
             raise FlowError(f"{where}: name {s['name']!r} is an earlier step's too")
         steps.append(Step(s["name"], s["profile"], s["say"], s.get("each")))
@@ -164,7 +170,9 @@ def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
                 except json.JSONDecodeError:
                     items = None
                 if not isinstance(items, list):
-                    raise FlowError(f"step {step.name}: each {step.each}: the variable holds no JSON list")
+                    raise FlowError(
+                        f"step {step.name}: each {step.each}: the variable holds no JSON list"
+                    )
             else:
                 raise FlowError(
                     f"step {step.name}: each {step.each} names nothing: no variable given, no earlier "
@@ -179,7 +187,9 @@ def _shown(value: Any) -> str:
     return value if isinstance(value, str) else row_json(value)
 
 
-def render(text: str, variables: dict[str, str], done: dict[str, tuple[Any, Any]], item: Any = None) -> str:
+def render(
+    text: str, variables: dict[str, str], done: dict[str, tuple[Any, Any]], item: Any = None
+) -> str:
     """`text` with each name in braces replaced: a variable as given, a step's `.text` as written, its
     `.output` as JSON, the item as written when it is text and as JSON otherwise; `{{` and `}}` are one
     brace. `read` has checked every name."""
@@ -261,11 +271,18 @@ async def run_flow(
         for step, read_from in zip(flow.steps, reads, strict=True):
 
             def row(name: str, k: int, read_from: tuple[str, ...] = read_from) -> dict[str, Any]:
-                return {"flow_run_id": flow_id, "idx": k, "name": name, "inputs_from": list(read_from)}
+                return {
+                    "flow_run_id": flow_id,
+                    "idx": k,
+                    "name": name,
+                    "inputs_from": list(read_from),
+                }
 
             if step.each is None:
                 items = [
-                    await _one(cast, step, render(step.say, variables, done), row(step.name, idx), opened)
+                    await _one(
+                        cast, step, render(step.say, variables, done), row(step.name, idx), opened
+                    )
                 ]
                 idx += 1
             else:
@@ -278,11 +295,17 @@ async def run_flow(
                 width = asyncio.Semaphore(flow.parallel)
 
                 async def item(
-                    k: int, value: Any, step: Step = step, base: int = idx, width: asyncio.Semaphore = width
+                    k: int,
+                    value: Any,
+                    step: Step = step,
+                    base: int = idx,
+                    width: asyncio.Semaphore = width,
                 ) -> _Item:
                     async with width:
                         text = render(step.say, variables, done, item=value)
-                        return await _one(cast, step, text, row(f"{step.name}[{k}]", base + k), opened)
+                        return await _one(
+                            cast, step, text, row(f"{step.name}[{k}]", base + k), opened
+                        )
 
                 items = list(await asyncio.gather(*(item(k, v) for k, v in enumerate(values))))
                 idx += len(values)
@@ -299,13 +322,19 @@ async def run_flow(
                 done[step.name] = ([i.text for i in items], [i.output for i in items])
         else:
             outcome, output = "success", done[flow.output][1]
-    except BaseException as e:  # a cancel or an interrupt: the flow closes stopped at the step it was on
-        if not _answered(opening):  # no row the store said it opened: the open's own end goes on as it is
+    except (
+        BaseException
+    ) as e:  # a cancel or an interrupt: the flow closes stopped at the step it was on
+        if not _answered(
+            opening
+        ):  # no row the store said it opened: the open's own end goes on as it is
             raise
         failed = failed or (step.name if step is not None else None)
         output = {"failed": failed, "error": type(e).__name__}
         pending = e
-        if not told:  # an interrupt the open carried: the row it opened is given, as it closes stopped
+        if (
+            not told
+        ):  # an interrupt the open carried: the row it opened is given, as it closes stopped
             told = True
             opened(f"flow {flow.name}", flow_id)
         raise
@@ -320,7 +349,9 @@ def _answered(op: asyncio.Future[None]) -> bool:
     return op.done() and not op.cancelled() and op.exception() is None
 
 
-async def _carried(op: asyncio.Future[None], flow_id: str, what: str, pending: BaseException | None) -> None:
+async def _carried(
+    op: asyncio.Future[None], flow_id: str, what: str, pending: BaseException | None
+) -> None:
     """The flow's open or close (ADR-0026 S21). An interrupt that lands in it, the command's first, lets
     it finish and goes on after it; a second cuts it, and says the row may stay open: a cancel that comes
     after a `KeyboardInterrupt`, which only a second SIGINT raises, is one. So does one whose own task the
@@ -331,13 +362,17 @@ async def _carried(op: asyncio.Future[None], flow_id: str, what: str, pending: B
             await asyncio.shield(op)
         except asyncio.CancelledError as e:
             task = asyncio.current_task()
-            if isinstance(pending, KeyboardInterrupt) or (task is not None and task.cancelling() > 1):
+            if isinstance(pending, KeyboardInterrupt) or (
+                task is not None and task.cancelling() > 1
+            ):
                 raise
             pending = e
             await asyncio.shield(op)
             raise
     except (asyncio.CancelledError, KeyboardInterrupt) as e:
-        cut = pending if isinstance(pending, KeyboardInterrupt) else e  # the second goes on, not the first
+        cut = (
+            pending if isinstance(pending, KeyboardInterrupt) else e
+        )  # the second goes on, not the first
         if not op.done() or op.cancelled():
             cut.add_note(f"flow {flow_id}: its {what} was cut, so its row may stay open")
         if cut is e:

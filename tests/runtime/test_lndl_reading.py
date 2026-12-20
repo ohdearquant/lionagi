@@ -91,7 +91,11 @@ def test_a_program_names_every_alias_it_declares():
 
 
 def test_pointers_are_found_in_every_container_in_order():
-    value = {"a": Pointer("x"), "b": [Pointer("y"), (1, Pointer("z"))], "c": {"d": {"e": Pointer("w")}}}
+    value = {
+        "a": Pointer("x"),
+        "b": [Pointer("y"), (1, Pointer("z"))],
+        "c": {"d": {"e": Pointer("w")}},
+    }
     assert pointers_in(value) == [Pointer("x"), Pointer("y"), Pointer("z"), Pointer("w")]
     p = parse("<lact s>send(body={'to': *who, 'cc': [*a, (*b, 2)]})</lact>")
     assert p.lacts[0].pointers() == [Pointer("who"), Pointer("a"), Pointer("b")]
@@ -103,14 +107,21 @@ def test_a_pointer_in_a_tuple_stays_in_a_tuple():
 
 
 def test_a_dotted_pointer_is_one_name():
-    assert parse_call("f(x=*note.a.b, y=[*r.c])") == ("f", {"x": Pointer("note.a.b"), "y": [Pointer("r.c")]})
+    assert parse_call("f(x=*note.a.b, y=[*r.c])") == (
+        "f",
+        {"x": Pointer("note.a.b"), "y": [Pointer("r.c")]},
+    )
 
 
 def test_a_call_that_reads_as_written_makes_no_repair(monkeypatch):
     # every repair was made before the text as written was tried, on every call a model wrote well
     for repair in ("_escape_newlines_in_strings", "_close_dangling", "_insert_commas"):
         monkeypatch.setattr(lndl, repair, lambda source: pytest.fail("a repair was made"))
-    assert parse_call_noting('run(cmd="ls",\n    timeout=1)') == ("run", {"cmd": "ls", "timeout": 1}, ())
+    assert parse_call_noting('run(cmd="ls",\n    timeout=1)') == (
+        "run",
+        {"cmd": "ls", "timeout": 1},
+        (),
+    )
 
 
 def test_a_pointer_on_a_later_line_of_a_call_is_read():
@@ -161,7 +172,11 @@ def test_a_literal_that_looks_like_the_heredoc_marker_is_a_string_nested_too():
 
 def test_parse_call_is_parse_call_noting_without_the_repairs():
     assert parse_call('run(cmd="ls" timeout=1)') == ("run", {"cmd": "ls", "timeout": 1})
-    assert parse_call_noting('run(cmd="ls" timeout=1)') == ("run", {"cmd": "ls", "timeout": 1}, ("comma",))
+    assert parse_call_noting('run(cmd="ls" timeout=1)') == (
+        "run",
+        {"cmd": "ls", "timeout": 1},
+        ("comma",),
+    )
     assert parse_call_noting('run(cmd="ls")') == ("run", {"cmd": "ls"}, ())
 
 
@@ -215,12 +230,17 @@ def test_text_that_is_not_a_call_gets_its_closers_and_is_then_refused(body):
         ("run(cmd=python -c\nimport x)", True),  # a line break in the call
     ],
 )
-def test_an_unreadable_call_names_its_syntax_error_and_the_heredoc_route_when_it_helps(body, hinted):
+def test_an_unreadable_call_names_its_syntax_error_and_the_heredoc_route_when_it_helps(
+    body, hinted
+):
     with pytest.raises(LNDLError) as e:
         parse_call(body)
     cause = e.value.__cause__
     assert isinstance(cause, SyntaxError)
-    assert str(e.value) == f"cannot read the call {body!r}: {cause.msg}{HEREDOC_HINT if hinted else ''}"
+    assert (
+        str(e.value)
+        == f"cannot read the call {body!r}: {cause.msg}{HEREDOC_HINT if hinted else ''}"
+    )
 
 
 def test_an_unreadable_call_quotes_at_most_its_first_160_characters():
@@ -266,7 +286,9 @@ def test_a_string_left_open_is_closed_with_its_own_quote():
         assert p.problems == [_repaired("e", CLOSERS)], text
         if value is not None:
             assert p.lacts[0].args == {"new": value}, text
-    assert _calls('<lact e>edit(old="C:\\\\", new="x</lact>') == [("e", {"old": "C:\\", "new": "x"})]
+    assert _calls('<lact e>edit(old="C:\\\\", new="x</lact>') == [
+        ("e", {"old": "C:\\", "new": "x"})
+    ]
     assert _calls('<lact e>edit(old="""a""", new="b</lact>') == [("e", {"old": "a", "new": "b"})]
     assert _calls('<lact e>edit(old="""""", new="b</lact>') == [("e", {"old": "", "new": "b"})]
     # an empty triple-quoted string is closed right where it opens, so the quote left open is the `'`
@@ -335,7 +357,10 @@ def test_a_hex_literal_in_out_is_a_number():
 
 
 def test_json_words_inside_containers_are_python_literals():
-    assert parse_call("f(x={'a': true, 'b': [null, false]})") == ("f", {"x": {"a": True, "b": [None, False]}})
+    assert parse_call("f(x={'a': true, 'b': [null, false]})") == (
+        "f",
+        {"x": {"a": True, "b": [None, False]}},
+    )
 
 
 def test_a_regex_escape_in_a_string_argument_is_kept_as_written():
@@ -427,13 +452,18 @@ def test_a_heredoc_shaped_opening_in_prose_after_a_call_does_not_hide_the_next_c
 
 
 def test_a_closing_tag_in_a_string_argument_is_text_with_quotes_after_the_call():
-    for turn in ('<lact a>f(x="</lact>")</lact> then "done"', '<lact a>f(x="</lact>")</lact> then "done".'):
+    for turn in (
+        '<lact a>f(x="</lact>")</lact> then "done"',
+        '<lact a>f(x="</lact>")</lact> then "done".',
+    ):
         assert _calls(turn) == [("a", {"x": "</lact>"})] and parse(turn).problems == [], turn
 
 
 def test_a_closing_tag_in_a_string_before_two_heredocs_is_text():
     turn = '<lact a>f(a="</lact>", b=<<X\nx\nX, c=<<Y\ny\nY)</lact>'
-    assert _calls(turn) == [("a", {"a": "</lact>", "b": "x", "c": "y"})] and parse(turn).problems == []
+    assert (
+        _calls(turn) == [("a", {"a": "</lact>", "b": "x", "c": "y"})] and parse(turn).problems == []
+    )
 
 
 def test_a_call_whose_argument_is_not_a_literal_keeps_its_string_aware_bounds():
@@ -533,7 +563,8 @@ def test_out_true_false_and_none_are_literals_other_spellings_are_aliases():
     assert not any(isinstance(v, Aliases) for v in out.fields.values())
     spellings = ["true", "TRUE", "false", "FALSE", "none", "NONE"]
     out = parse_out(
-        ", ".join(f"k{i}: {w}" for i, w in enumerate(spellings)) + f", all: [{', '.join(spellings)}]"
+        ", ".join(f"k{i}: {w}" for i, w in enumerate(spellings))
+        + f", all: [{', '.join(spellings)}]"
     )
     assert out.fields == {**{f"k{i}": [w] for i, w in enumerate(spellings)}, "all": spellings}
     assert all(isinstance(v, Aliases) for v in out.fields.values())
@@ -625,7 +656,10 @@ def test_backticks_in_sibling_values_do_not_pair(tick):
 def test_a_tag_quoted_in_markdown_code_inside_a_value_stays_text(tick):
     value = f"close one with {tick}</lvar>{tick}, open one with {tick}<lvar k>{tick}"
     p = parse(f"<lvar note.syntax>{value}</lvar> <lvar b>y</lvar>")
-    assert [(v.alias, v.value) for v in p.lvars] == [("note.syntax", value), ("b", "y")] and p.problems == []
+    assert [(v.alias, v.value) for v in p.lvars] == [
+        ("note.syntax", value),
+        ("b", "y"),
+    ] and p.problems == []
 
 
 @pytest.mark.parametrize("where", ["call", "out"])
@@ -647,7 +681,10 @@ def test_a_string_spelled_like_the_pointer_placeholder_is_a_string(where):
     ],
 )
 def test_a_string_spelled_like_the_heredoc_placeholder_beside_a_heredoc_is_a_string(literal, value):
-    assert parse_call(f"echo(text={literal}, body=<<EOF\nhi\nEOF)") == ("echo", {"text": value, "body": "hi"})
+    assert parse_call(f"echo(text={literal}, body=<<EOF\nhi\nEOF)") == (
+        "echo",
+        {"text": value, "body": "hi"},
+    )
 
 
 @pytest.mark.parametrize("literal", ["{*a: 1}", "{'k': 1, *a: 2}", "{*a}", "{1, *a}"])
@@ -688,7 +725,10 @@ def test_a_quoted_key_spelled_like_a_pointer_or_its_placeholder_is_a_string(key)
 
 
 def test_a_pointer_that_starts_a_continuation_line_is_read():
-    assert parse_call("send(cc=[*c,\n        *d])") == ("send", {"cc": [Pointer("c"), Pointer("d")]})
+    assert parse_call("send(cc=[*c,\n        *d])") == (
+        "send",
+        {"cc": [Pointer("c"), Pointer("d")]},
+    )
 
 
 def test_a_call_needing_a_comma_and_its_closers_names_both_repairs():
@@ -698,7 +738,9 @@ def test_a_call_needing_a_comma_and_its_closers_names_both_repairs():
 
 
 def test_a_string_left_open_at_the_closing_tag_keeps_its_trailing_space():
-    assert _calls('<lact j>join(items=*xs, sep=", </lact>') == [("j", {"items": Pointer("xs"), "sep": ", "})]
+    assert _calls('<lact j>join(items=*xs, sep=", </lact>') == [
+        ("j", {"items": Pointer("xs"), "sep": ", "})
+    ]
 
 
 @pytest.mark.parametrize("value", ["*a", "True", "None", "true", "null"])
@@ -713,7 +755,9 @@ def test_a_missing_comma_after_any_argument_is_supplied(value):
     [
         pytest.param("<lact a>f(x=" + "-" * 3000 + "1)</lact>", id="unary-argument"),
         # past the parser's own stack: MemoryError, not RecursionError
-        pytest.param("<lact a>f(x=" + "-" * 100000 + "1)</lact>", id="unary-argument-past-the-parser"),
+        pytest.param(
+            "<lact a>f(x=" + "-" * 100000 + "1)</lact>", id="unary-argument-past-the-parser"
+        ),
         pytest.param("<lact a>" + ".".join(["a"] * 3000) + "(x=1)</lact>", id="dotted-callee"),
         # from 3.12 the parser builds this without recursing, and the literal is then refused
         pytest.param("OUT{a: " + "-" * 3000 + "1}", id="unary-out"),

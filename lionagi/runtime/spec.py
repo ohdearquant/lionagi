@@ -137,7 +137,11 @@ def _reads_back(keys: dict[str, list[str | int]], paths: dict[str, list[list[str
         missing = False
         for path in paths[name][: paths[name].index(key)]:
             hit = around(path) - {name}
-            if _overlap(path, key) or any(len(path) <= len(keys[k]) for k in hit) or (hit and missing):
+            if (
+                _overlap(path, key)
+                or any(len(path) <= len(keys[k]) for k in hit)
+                or (hit and missing)
+            ):
                 return False
             missing = missing or not hit
     return True
@@ -203,7 +207,9 @@ def _quoted(key: str | int) -> str:
             out.append("\\" + c)
         elif c.isprintable():
             out.append(c)
-        elif ord(c) > 0xFFFF:  # JSON would write a surrogate pair, which Python reads as two characters
+        elif (
+            ord(c) > 0xFFFF
+        ):  # JSON would write a surrogate pair, which Python reads as two characters
             out.append(f"\\U{ord(c):08x}")
         else:
             out.append(json.dumps(c)[1:-1])
@@ -242,7 +248,9 @@ def render_guidance(spec: Spec) -> str:
         if not field.is_required():
             try:
                 default = field.get_default(call_default_factory=True)
-            except ValueError:  # a factory that reads the validated data: nothing to show before then
+            except (
+                ValueError
+            ):  # a factory that reads the validated data: nothing to show before then
                 line += " = (computed)"
             else:
                 line += f" = {default!r}"

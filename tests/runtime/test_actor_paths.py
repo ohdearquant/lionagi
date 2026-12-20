@@ -52,12 +52,16 @@ def test_a_close_that_fails_after_the_backend_raised_does_not_hide_the_backends_
 
 
 def test_a_reply_the_backend_refused_runs_nothing_and_the_model_is_told_why():
-    replies = iter([Reply('OUT{result: "early"}', refused="a mixed response: text beside a tool call"), DONE])
+    replies = iter(
+        [Reply('OUT{result: "early"}', refused="a mixed response: text beside a tool call"), DONE]
+    )
 
     async def backend(messages):
         return next(replies)
 
-    run = asyncio.run(Actor("a").run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), backend))
+    run = asyncio.run(
+        Actor("a").run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), backend)
+    )
     assert isinstance(run.outcome, Success) and run.output == {"result": "done"} and run.turn == 2
     told = "\n".join(str(e.content) for e in run.record if e.kind is Kind.SYSTEM)
     assert "a mixed response: text beside a tool call" in told
@@ -80,31 +84,50 @@ class Session:
 
 
 def notices(run) -> list[str]:
-    return [str(e.content) for e in run.record if e.kind is Kind.SYSTEM and str(e.content).startswith("<system ")]
+    return [
+        str(e.content)
+        for e in run.record
+        if e.kind is Kind.SYSTEM and str(e.content).startswith("<system ")
+    ]
 
 
 def test_the_notification_says_what_a_session_keeping_backend_will_do_with_the_view():
     session = Session(
         [
             SessionPlan(restart=False, frees=120, tokens=999),
-            SessionPlan(restart=False, frees=120, tokens=None),  # told once: not again while it holds
+            SessionPlan(
+                restart=False, frees=120, tokens=None
+            ),  # told once: not again while it holds
             SessionPlan(restart=True, frees=50, tokens=None),
         ],
         ["thinking", "still thinking", DONE],
     )
-    run = asyncio.run(Actor("a").run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), session))
+    run = asyncio.run(
+        Actor("a").run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), session)
+    )
     assert isinstance(run.outcome, Success) and session.forced == [False] * 3
-    first, second, third = (next(n for n in notices(run) if n.startswith(f"<system turn={k}/")) for k in (1, 2, 3))
+    first, second, third = (
+        next(n for n in notices(run) if n.startswith(f"<system turn={k}/")) for k in (1, 2, 3)
+    )
     assert "session: still holds ~120 tokens of what you hid or summarized" in first
     assert "context: ~999 / " in first
     assert "session:" not in second
-    assert "session: starts over from this view; ~50 tokens it held beyond the view are gone" in third
+    assert (
+        "session: starts over from this view; ~50 tokens it held beyond the view are gone" in third
+    )
 
 
 def test_a_fold_forced_by_the_views_budget_is_handed_to_the_session_as_forced():
     session = Session([SessionPlan(restart=True, frees=0, tokens=None)], [DONE, DONE, DONE])
-    run = asyncio.run(Actor("a").run(Profile("p"), RunRequest(inputs=("go",), view_budget=1, max_turns=3), session))
+    run = asyncio.run(
+        Actor("a").run(
+            Profile("p"), RunRequest(inputs=("go",), view_budget=1, max_turns=3), session
+        )
+    )
     assert session.forced and session.forced[0] is True
     first = notices(run)[0]
-    assert "folded: the view was ~" in first and "session: starts over from this view\n" in first + "\n"
+    assert (
+        "folded: the view was ~" in first
+        and "session: starts over from this view\n" in first + "\n"
+    )
     assert "are gone" not in first

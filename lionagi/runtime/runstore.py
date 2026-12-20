@@ -168,7 +168,9 @@ def _open_run(t: _Rows, row: dict, step: dict | None, now: int) -> None:
     held = t.run(row["id"])
     if held is not None:
         if differs := _differs(held, row):
-            raise StoreError(f"run {row['id']} is open already with another {', '.join(differs)}", "conflict")
+            raise StoreError(
+                f"run {row['id']} is open already with another {', '.join(differs)}", "conflict"
+            )
     if step is not None:
         had = t.step(step["flow_run_id"], step["idx"])
         if had is not None and (differs := _differs(had, step)):
@@ -194,13 +196,17 @@ def _open_run(t: _Rows, row: dict, step: dict | None, now: int) -> None:
 
 def _close_run(t: _Rows, run_id: str, closing: dict, now: int) -> None:
     if closing["outcome"] not in _OUTCOMES:
-        raise StoreError(f"outcome {closing['outcome']!r} is not one of {', '.join(_OUTCOMES)}", "invalid")
+        raise StoreError(
+            f"outcome {closing['outcome']!r} is not one of {', '.join(_OUTCOMES)}", "invalid"
+        )
     held = t.run(run_id)
     if held is None:
         raise StoreError(f"run {run_id} is not in this store", "not_found")
     if held["outcome"] is not None:
         if differs := _differs(held, closing):
-            raise StoreError(f"run {run_id} is closed already with another {', '.join(differs)}", "conflict")
+            raise StoreError(
+                f"run {run_id} is closed already with another {', '.join(differs)}", "conflict"
+            )
         return
     t.set_run(run_id, {**closing, "ended": now})
     t.set_step_outcome(run_id, closing["outcome"])
@@ -362,7 +368,8 @@ class _TableStore:
             if held["status"] != "open":
                 if differs := _differs(held, closing):
                     raise StoreError(
-                        f"call {call} is closed already with another {', '.join(differs)}", "conflict"
+                        f"call {call} is closed already with another {', '.join(differs)}",
+                        "conflict",
                     )
                 return
             t.set_call(call, {**closing, "duration_ms": ms, "closed": now})
@@ -393,7 +400,9 @@ class _TableStore:
             at: str | None = run_id
             while at is not None:
                 if at in named:
-                    raise StoreError(f"run {at} continues itself through {' <- '.join(named)}", "invalid")
+                    raise StoreError(
+                        f"run {at} continues itself through {' <- '.join(named)}", "invalid"
+                    )
                 named.append(at)
                 held = _held_run(t, at)
                 runs.append(t.messages(at))
@@ -562,11 +571,14 @@ class _SqliteRows:
     def _insert(self, table: str, row: dict) -> None:
         cols = ", ".join(row)
         marks = ", ".join("?" for _ in row)
-        self.c.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", tuple(row.values()))
+        # table and column names are literals of this module's row builders; values are bound
+        sql = f"INSERT INTO {table} ({cols}) VALUES ({marks})"  # noqa: S608
+        self.c.execute(sql, tuple(row.values()))
 
     def _update(self, table: str, where: str, key: tuple, cols: dict) -> None:
         sets = ", ".join(f"{k} = ?" for k in cols)
-        self.c.execute(f"UPDATE {table} SET {sets} WHERE {where}", (*cols.values(), *key))
+        sql = f"UPDATE {table} SET {sets} WHERE {where}"  # noqa: S608 -- literals, as in _insert
+        self.c.execute(sql, (*cols.values(), *key))
 
     def run(self, run_id: str) -> dict | None:
         return self._one("SELECT * FROM runs WHERE id = ?", run_id)
@@ -590,7 +602,9 @@ class _SqliteRows:
         return self._one("SELECT * FROM calls WHERE id = ?", call_id)
 
     def calls(self, session_id: str) -> list[dict]:
-        return self._all("SELECT * FROM calls WHERE session_id = ? ORDER BY turn, attempt", session_id)
+        return self._all(
+            "SELECT * FROM calls WHERE session_id = ? ORDER BY turn, attempt", session_id
+        )
 
     def put_call(self, row: dict) -> None:
         self._insert("calls", row)

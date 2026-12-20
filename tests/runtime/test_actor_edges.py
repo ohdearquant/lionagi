@@ -143,7 +143,9 @@ def test_register_takes_a_callable_carrying_its_spec_and_requires_and_refuses_an
         "stamp", False, error="stamp requires ['write']", reason="privilege"
     )
     for bad in (object(), Inert(), Loud()):
-        with pytest.raises(TypeError, match=r"register\(\) takes a Handler or an object with a \.spec"):
+        with pytest.raises(
+            TypeError, match=r"register\(\) takes a Handler or an object with a \.spec"
+        ):
             actor.register(bad)
 
 
@@ -155,8 +157,12 @@ def test_a_profile_asking_beyond_its_actor_is_refused_before_the_run_starts():
         called.append(1)
         return "never"
 
-    with pytest.raises(ProfileError, match=r"^p names specs this actor has no handler for: \['nope'\]$"):
-        asyncio.run(actor.run(Profile("p", specs=frozenset({"echo", "nope"})), RunRequest(), backend))
+    with pytest.raises(
+        ProfileError, match=r"^p names specs this actor has no handler for: \['nope'\]$"
+    ):
+        asyncio.run(
+            actor.run(Profile("p", specs=frozenset({"echo", "nope"})), RunRequest(), backend)
+        )
     with pytest.raises(ProfileError, match=r"^p asks privileges beyond this actor: \['root'\]$"):
         asyncio.run(actor.run(Profile("p", privileges=frozenset({"root"})), RunRequest(), backend))
     assert called == [] and actor.bus.log == []
@@ -167,7 +173,9 @@ def test_a_backend_that_returns_its_text_directly_is_not_awaited(store):
         return 'OUT{answer: "sync"}'
 
     run = asyncio.run(
-        Actor("edge-sync", store=store).run(Profile("p"), RunRequest(inputs=("go",), max_turns=1), backend)
+        Actor("edge-sync", store=store).run(
+            Profile("p"), RunRequest(inputs=("go",), max_turns=1), backend
+        )
     )
     assert run.outcome == Success({"answer": "sync"})
 
@@ -281,9 +289,16 @@ def test_the_same_refusal_on_consecutive_turns_is_told_with_its_count(reasons, t
 def test_an_alias_the_runtime_would_generate_may_recur_in_a_later_turn():
     actor = _echo_actor("edge-auto-alias")
     run = once(
-        actor, Profile("p"), '<lact auto_1>echo(text="a")</lact>', '<lact auto_1>echo(text="b")</lact>', "x"
+        actor,
+        Profile("p"),
+        '<lact auto_1>echo(text="a")</lact>',
+        '<lact auto_1>echo(text="b")</lact>',
+        "x",
     )
-    assert [(alias, r.value) for alias, r in results(run).items()] == [("auto_1", "a"), ("auto_1_6", "b")]
+    assert [(alias, r.value) for alias, r in results(run).items()] == [
+        ("auto_1", "a"),
+        ("auto_1_6", "b"),
+    ]
     assert "not executed" not in notices(run)[2]
     chosen = ('<lact a1>echo(text="a")</lact>', '<lact a1>echo(text="b")</lact>', "x")
     user = once(_echo_actor("edge-own-alias"), Profile("p"), *chosen)
@@ -318,7 +333,9 @@ def test_an_unknown_command_and_a_pointer_to_nothing_settle_without_their_handle
     r = results(run)
     assert r["a1"] == Result("nope", False, error="unknown command 'nope'", reason="unknown")
     # the actor has note.list; the profile's subset does not, so the model has no such command
-    assert r["a2"] == Result("note.list", False, error="unknown command 'note.list'", reason="unknown")
+    assert r["a2"] == Result(
+        "note.list", False, error="unknown command 'note.list'", reason="unknown"
+    )
     assert r["a3"] == Result("echo", False, error="pointer *ghost names nothing", reason="invalid")
 
 
@@ -335,7 +352,10 @@ def test_a_pointer_inside_a_tuple_argument_is_resolved(store):
 
 def test_an_out_that_does_not_assemble_is_a_retry_that_names_what_is_wrong(store):
     turns_and_errors = [
-        ('OUT{done: "just text"}', "OUT{done: ...}: done has several fields; give a dict literal or aliases"),
+        (
+            'OUT{done: "just text"}',
+            "OUT{done: ...}: done has several fields; give a dict literal or aliases",
+        ),
         ('OUT{done: {summary: "s"}}', "OUT{done: ...}: files: Field required"),
         ("OUT{done: [ghost]}", "OUT{done: ...}: 'ghost' was never declared"),
         (
@@ -386,8 +406,12 @@ def test_a_result_that_already_is_the_output_fills_it_as_it_is(store):
         made.append(Tally(value=req.n))
         return made[-1]
 
-    run = once(actor, Profile("p"), "<lact a>make_tally()</lact>", "OUT{tally: [a]}", emits=(Tally,))
-    assert run.output["tally"] is run.resolve("a") == made[0]  # the RESULT holds a capture (ADR-0007/C1)
+    run = once(
+        actor, Profile("p"), "<lact a>make_tally()</lact>", "OUT{tally: [a]}", emits=(Tally,)
+    )
+    assert (
+        run.output["tally"] is run.resolve("a") == made[0]
+    )  # the RESULT holds a capture (ADR-0007/C1)
 
 
 @pytest.mark.parametrize(
@@ -417,7 +441,9 @@ def test_a_spec_rebuilt_with_a_text_field_keeps_the_text_it_read_as_a_list_befor
 def test_a_command_pointing_into_a_circle_it_is_not_part_of_waits_and_is_not_blamed_for_it():
     actor = _echo_actor("edge-circle-bystander")
     turn = "<lact z>echo(text=*x)</lact><lact x>echo(text=*y)</lact><lact y>echo(text=*x)</lact>"
-    run = asyncio.run(asyncio.wait_for(actor.run(Profile("p"), RunRequest(max_turns=1), scripted(turn)), 5))
+    run = asyncio.run(
+        asyncio.wait_for(actor.run(Profile("p"), RunRequest(max_turns=1), scripted(turn)), 5)
+    )
     r = results(run)
     assert list(r) == ["x", "y", "z"]  # z waited for x, although it was dispatched first
     assert r["x"].error == (
@@ -485,7 +511,11 @@ def test_a_command_task_ending_in_neither_a_result_nor_a_cancel_aborts_the_run(s
 
 
 def test_an_answer_carrying_models_in_a_list_reaches_the_asker_as_plain_data(store):
-    peer, asker, tasks = Actor("edge-plain-peer", store=store), Actor("edge-plain-asker", store=store), []
+    peer, asker, tasks = (
+        Actor("edge-plain-peer", store=store),
+        Actor("edge-plain-asker", store=store),
+        [],
+    )
 
     @peer.handler(Find)
     def find(req: Find, ctx) -> Answer:
@@ -532,18 +562,24 @@ def test_an_answer_whose_asking_run_has_ended_comes_back_as_a_reply_and_only_a_s
     @asker.handler(Ask)
     async def ask(req: Ask, ctx) -> str:
         handles.append(peer.queue(req, ctx))
-        return "queued"  # not the handle: the command settles now and the run ends with the ask open
+        return (
+            "queued"  # not the handle: the command settles now and the run ends with the ask open
+        )
 
     def ask_once(question: str):
         return once(asker, Profile("p"), f'<lact q>ask(question="{question}")</lact>')
 
     def answer(turn: str):
-        return asyncio.run(peer.run(Profile("p"), RunRequest(emits=(Answer,), max_turns=1), scripted(turn)))
+        return asyncio.run(
+            peer.run(Profile("p"), RunRequest(emits=(Answer,), max_turns=1), scripted(turn))
+        )
 
     first = ask_once("first")
     assert first.asked[handles[0].id][1].cancelled()  # the ask closed with the run
     assert answer("no answer").outcome == Exhausted(1)
-    assert asker.inbox == []  # a failed peer sends nothing to an origin that is not waiting (ADR-0010/C3)
+    assert (
+        asker.inbox == []
+    )  # a failed peer sends nothing to an origin that is not waiting (ADR-0010/C3)
 
     ask_once("second")
     answered = answer('OUT{answer: "42"}')
@@ -555,7 +591,9 @@ def test_an_answer_whose_asking_run_has_ended_comes_back_as_a_reply_and_only_a_s
         answered.id,
         True,
     )
-    assert [e.payload["handle"] for e in peer.bus.log if e.kind == "inbox.answered"] == [handles[1].id]
+    assert [e.payload["handle"] for e in peer.bus.log if e.kind == "inbox.answered"] == [
+        handles[1].id
+    ]
 
     thanks = scripted('OUT{answer: "thanks"}')
     third = asyncio.run(asker.run(Profile("p"), RunRequest(max_turns=1), thanks))
@@ -565,7 +603,9 @@ def test_an_answer_whose_asking_run_has_ended_comes_back_as_a_reply_and_only_a_s
     assert not any(e.kind == "inbox.answered" for e in asker.bus.log)
 
 
-def test_an_inbound_from_an_actor_no_longer_in_the_registry_is_consumed_and_answered_to_nobody(store):
+def test_an_inbound_from_an_actor_no_longer_in_the_registry_is_consumed_and_answered_to_nobody(
+    store,
+):
     actor = Actor("edge-orphan", store=store)
     actor.inbox.append(
         Inbound(
@@ -603,11 +643,16 @@ def test_a_late_answer_to_an_ask_whose_command_was_cancelled_leaves_the_peers_ru
             await asyncio.sleep(0)
         ctx.run.pending[req.target].cancel()  # the asking command stops while its answer is out
         late = scripted('OUT{answer: "late"}')
-        answered.append(await peer.run(Profile("p"), RunRequest(emits=(Answer,), max_turns=1), late))
+        answered.append(
+            await peer.run(Profile("p"), RunRequest(emits=(Answer,), max_turns=1), late)
+        )
         return type(answered[-1].outcome).__name__
 
     run = once(
-        asker, Profile("p"), '<lact q1>ask(question="x")</lact><lact c1>cut(target="q1")</lact>', "done"
+        asker,
+        Profile("p"),
+        '<lact q1>ask(question="x")</lact><lact c1>cut(target="q1")</lact>',
+        "done",
     )
     assert run.resolve("c1") == "Success"
     assert answered[0].output == {"answer": Answer(text="late")}
@@ -619,7 +664,9 @@ class Hold(BaseModel):
     pass
 
 
-def test_a_command_cancelled_before_it_started_settles_as_cancelled_and_nothing_stays_pending(store):
+def test_a_command_cancelled_before_it_started_settles_as_cancelled_and_nothing_stays_pending(
+    store,
+):
     actor = Actor("edge-never-started", store=store)
     held: list[str] = []
 
@@ -641,9 +688,18 @@ def test_a_command_cancelled_before_it_started_settles_as_cancelled_and_nothing_
     assert r["h"] == Result("hold", False, error="cancelled before it started", reason="cancelled")
     assert run.record.get("h").meta["execution"] == "not executed" and run.pending == {}
     assert run.pointing == {} and run.waits == {}  # a settled command leaves no row behind it
-    assert "h: cancelled before it started" in notices(run)[1] and "still running" not in notices(run)[1]
-    settled = [e.payload for e in actor.bus.log if e.kind == "command.settled" and e.payload["alias"] == "h"]
-    assert [(s["ok"], s["reason"], s["execution"]) for s in settled] == [(False, "cancelled", "not executed")]
+    assert (
+        "h: cancelled before it started" in notices(run)[1]
+        and "still running" not in notices(run)[1]
+    )
+    settled = [
+        e.payload
+        for e in actor.bus.log
+        if e.kind == "command.settled" and e.payload["alias"] == "h"
+    ]
+    assert [(s["ok"], s["reason"], s["execution"]) for s in settled] == [
+        (False, "cancelled", "not executed")
+    ]
 
 
 def test_an_out_literal_with_an_unhashable_key_is_a_retry_that_names_the_field(store):
@@ -670,7 +726,9 @@ def test_an_out_literal_with_an_unhashable_key_is_a_retry_that_names_the_field(s
 def test_a_value_nested_past_what_the_reader_walks_is_a_retry(turn, emits, store):
     # json.loads and ast.literal_eval raise RecursionError, or MemoryError, on text this deep: it is
     # a value the output refuses, told to the model, never an end of the run (ADR-0002/S1)
-    finish = 'OUT{done: {summary: "ok", files: ["a"]}}' if emits is Done else "OUT{tally: {value: 3}}"
+    finish = (
+        'OUT{done: {summary: "ok", files: ["a"]}}' if emits is Done else "OUT{tally: {value: 3}}"
+    )
     run = once(Actor("edge-too-deep", store=store), Profile("p"), turn, finish, emits=(emits,))
     assert "your last turn could not be read: OUT{" in notices(run)[1]
     assert isinstance(run.outcome, Success) and run.turn == 2
@@ -705,7 +763,9 @@ def test_every_command_of_a_turn_is_admitted_before_any_of_them_runs(eager, forw
         run = await actor.run(Profile("p"), RunRequest(max_turns=1), scripted(turn))
         await asyncio.sleep(0)  # any callback on a task that was already complete lands here
         await asyncio.sleep(0)
-        rows = [(e.alias, e.content.ok, e.content.value) for e in run.record if e.kind is Kind.RESULT]
+        rows = [
+            (e.alias, e.content.ok, e.content.value) for e in run.record if e.kind is Kind.RESULT
+        ]
         return sorted(rows), sorted(run.pending), errors
 
     rows, pending, errors = asyncio.run(scenario())
@@ -770,7 +830,9 @@ def test_two_live_runs_of_one_actor_never_share_an_id(monkeypatch, store):
 
     real, forced = uuid.uuid4, iter([Drawn, Drawn])  # the first two draws are the same id
     # the actor's own `uuid` only: the store's double draws its row ids from the module itself
-    monkeypatch.setattr("lionagi.runtime.actor.uuid", SimpleNamespace(uuid4=lambda: next(forced, None) or real()))
+    monkeypatch.setattr(
+        "lionagi.runtime.actor.uuid", SimpleNamespace(uuid4=lambda: next(forced, None) or real())
+    )
     actor = Actor("ids", store=store)
 
     async def both():
@@ -783,7 +845,9 @@ def test_two_live_runs_of_one_actor_never_share_an_id(monkeypatch, store):
 
         first = asyncio.ensure_future(actor.run(Profile("p"), RunRequest(inputs=("a",)), held))
         await first_in.wait()
-        second = await actor.run(Profile("p"), RunRequest(inputs=("b",)), scripted('OUT{answer: "b"}'))
+        second = await actor.run(
+            Profile("p"), RunRequest(inputs=("b",)), scripted('OUT{answer: "b"}')
+        )
         live = dict(actor.runs)
         release.set()
         return await first, second, live
@@ -791,7 +855,11 @@ def test_two_live_runs_of_one_actor_never_share_an_id(monkeypatch, store):
     first, second, live = asyncio.run(both())
     assert first.id == "5eed5eed" and second.id != first.id and len(second.id) == 8
     assert live == {first.id: first}  # the second run's end left the first where it was
-    assert isinstance(first.outcome, Success) and isinstance(second.outcome, Success) and actor.runs == {}
+    assert (
+        isinstance(first.outcome, Success)
+        and isinstance(second.outcome, Success)
+        and actor.runs == {}
+    )
 
 
 # --- a wait on a task the waiter does not own --------------------------------------------------------
@@ -865,7 +933,9 @@ def test_a_wait_cut_before_its_task_fails_leaves_the_task_running_and_tells_the_
         (cut,) = await asyncio.gather(waiter, return_exceptions=True)
         running = not target.done()
         release.set()
-        (owner,) = await asyncio.gather(target, return_exceptions=True)  # the owner reads the failure
+        (owner,) = await asyncio.gather(
+            target, return_exceptions=True
+        )  # the owner reads the failure
         del target, waiter
         gc.collect()
         await asyncio.sleep(0)
@@ -908,7 +978,9 @@ class Reads(BaseModel):
     value: str
 
 
-def test_a_run_cancelled_while_a_pointer_waits_on_a_command_that_then_fails_tells_the_loop_nothing(store):
+def test_a_run_cancelled_while_a_pointer_waits_on_a_command_that_then_fails_tells_the_loop_nothing(
+    store,
+):
     """A whole run, `asyncio.shield` left as it is. One command waits on another's result through a
     pointer, the run is cancelled there, and the awaited command then fails in its cleanup. The run
     raises that failure, which the reap read, and the loop's exception handler hears nothing. With a
@@ -1004,8 +1076,12 @@ def test_an_aborts_reap_that_fails_after_a_second_cancel_reaches_the_caller_and_
         asyncio.get_running_loop().set_exception_handler(
             lambda _loop, context: told.append(context["message"])
         )
-        running = asyncio.ensure_future(actor.run(Profile("p"), RunRequest(inputs=("go",)), backend))
-        await cleaning.wait()  # the abort's reap cancelled the slow command, whose cleanup now holds it
+        running = asyncio.ensure_future(
+            actor.run(Profile("p"), RunRequest(inputs=("go",)), backend)
+        )
+        await (
+            cleaning.wait()
+        )  # the abort's reap cancelled the slow command, whose cleanup now holds it
         running.cancel()
         await asyncio.sleep(0)  # the cancel lands on the wait for the reap, which waits again
         still = not running.done()

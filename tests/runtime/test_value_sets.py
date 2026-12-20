@@ -49,7 +49,12 @@ SETS = [
         ("unknown", "invalid", "privilege", "refused", "failed", "cancelled"),
         lambda v: Result("echo", False, error="no", reason=v),
     ),
-    (Spent, "exhausted reason", ("turns", "idle", "time", "cost", "context"), lambda v: Exhausted(3, v)),
+    (
+        Spent,
+        "exhausted reason",
+        ("turns", "idle", "time", "cost", "context"),
+        lambda v: Exhausted(3, v),
+    ),
     (Op, "directive op", ("hide", "show", "summarize"), lambda v: Directive(v, ("_m1",))),
 ]
 
@@ -62,7 +67,14 @@ def test_a_closed_value_set_is_the_fields_type_and_any_other_value_is_refused_na
     for value in values:
         make(value)
     # None is a value too, but where the field may be unset (a result's reason) it is not a wrong one
-    wrongs = ("", "nope", values[0].upper(), f" {values[0]}", 0, *(() if alias is Reason else (None,)))
+    wrongs = (
+        "",
+        "nope",
+        values[0].upper(),
+        f" {values[0]}",
+        0,
+        *(() if alias is Reason else (None,)),
+    )
     for wrong in wrongs:
         with pytest.raises((ValueError, ProfileError)) as refused:
             make(wrong)
@@ -91,15 +103,23 @@ def test_a_call_closes_with_a_status_of_its_set():
 
 def test_a_stored_result_whose_reason_the_set_lacks_reads_back_with_none_and_its_error(tmp_path):
     # a hook could give a result any reason before the set was closed, and such a row is in the store
-    row = entry_row(Entry(4, Kind.RESULT, Result("echo", False, error="took too long", reason="failed")))
+    row = entry_row(
+        Entry(4, Kind.RESULT, Result("echo", False, error="took too long", reason="failed"))
+    )
     row["content"]["reason"] = "timeout"
     back = entry_of(json.loads(json.dumps(row)))
-    assert (back.content.reason, back.content.error, back.content.ok) == (None, "took too long", False)
+    assert (back.content.reason, back.content.error, back.content.ok) == (
+        None,
+        "took too long",
+        False,
+    )
     log = tmp_path / "old.jsonl"
     log.write_text(json.dumps(row) + "\n")
     assert [e.content.reason for e in load_log(log)] == [None]
     kept = entry_row(Entry(4, Kind.RESULT, Result("echo", False, error="no", reason="refused")))
-    assert entry_of(json.loads(json.dumps(kept))).content.reason == "refused"  # one of the set stands
+    assert (
+        entry_of(json.loads(json.dumps(kept))).content.reason == "refused"
+    )  # one of the set stands
 
 
 def test_a_result_with_no_reason_is_one_that_succeeded_or_was_never_given_one():
@@ -121,8 +141,12 @@ def test_a_call_status_outside_its_set_is_refused_before_anything_is_written(mon
     s = store()
     assert typing.get_args(CallStatus) == ("ok", "refused", "cut", "failed")
     writes: list = []
-    monkeypatch.setattr(s, "_tx", lambda fn, *, write: writes.append(fn))  # each write, one transaction
-    with pytest.raises(ValueError, match="call status 'done' is not one of ok, refused, cut, failed"):
+    monkeypatch.setattr(
+        s, "_tx", lambda fn, *, write: writes.append(fn)
+    )  # each write, one transaction
+    with pytest.raises(
+        ValueError, match="call status 'done' is not one of ok, refused, cut, failed"
+    ):
         asyncio.run(s.call_close(None, "c1", status="done"))
     assert writes == []
 

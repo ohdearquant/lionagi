@@ -92,7 +92,9 @@ CURATING = (
 def _with_outputs(text: str, outputs: tuple[str, ...]) -> str:
     o = outputs[0]
     text = _swap(text, "OUT{name: [a1, ...]}", f"OUT{{{o}: [a1, ...]}}")
-    text = _swap(text, "(this run's outputs: listed below)", f"(this run's outputs: {', '.join(outputs)})")
+    text = _swap(
+        text, "(this run's outputs: listed below)", f"(this run's outputs: {', '.join(outputs)})"
+    )
     text = _swap(text, "OUT{name: 3}", f"OUT{{{o}: 3}}")
     return _swap(text, "OUT{name: {field: value, ...}}", f"OUT{{{o}: {{field: value, ...}}}}")
 
@@ -135,7 +137,9 @@ def test_a_subset_without_the_context_commands_gets_the_concrete_examples_and_no
         (("context.hide", "context.summarize", "context.show"), True),
     ],
 )
-def test_curating_the_view_is_described_only_when_the_profile_has_all_three_commands(commands, curating):
+def test_curating_the_view_is_described_only_when_the_profile_has_all_three_commands(
+    commands, curating
+):
     text = guidance(commands=commands)
     once = "placeholders once."
     assert _squeezed(text) == (_swap(NONE, once, once + CURATING) if curating else NONE)
@@ -156,7 +160,9 @@ def test_the_examples_name_real_commands_only_when_the_profile_has_them(
     text = guidance(commands=commands)
     assert ('<lact f1>read_file(path="src/x.py")</lact>' in text) is concrete_example
     assert ('<lact f1>first(field="value")</lact>' in text) is not concrete_example
-    assert ("<lact r1>run(cmd=<<EOF\n" in text and "pointer, run(cmd=*s1).\n" in text) is concrete_run
+    assert (
+        "<lact r1>run(cmd=<<EOF\n" in text and "pointer, run(cmd=*s1).\n" in text
+    ) is concrete_run
     assert (
         "<lact r1>name(field=<<EOF\n" in text and "pointer, name(field=*s1).\n" in text
     ) is not concrete_run
@@ -168,7 +174,9 @@ def _presented(name: str, text: str) -> bool:
     return re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", text) is not None
 
 
-@given(st.sets(st.sampled_from(DEFAULTS)), st.lists(st.from_regex(r"[a-z][a-z_]{0,8}", fullmatch=True)))
+@given(
+    st.sets(st.sampled_from(DEFAULTS)), st.lists(st.from_regex(r"[a-z][a-z_]{0,8}", fullmatch=True))
+)
 def test_a_command_outside_the_subset_is_never_presented(subset, others):
     # ADR-0001/C5: the prompt is generated from the profile's subset alone
     commands = set(subset) | (set(others) - set(DEFAULTS))
@@ -209,7 +217,10 @@ def test_the_examples_in_the_guidance_read_as_they_are_shown():
     assert [(v.alias, v.value) for v in p.lvars] == [("s1", "...")]
     assert p.out.fields == {"report": 3} and p.problems == []
     assert parse_call("run(cmd=*s1)") == ("run", {"cmd": Pointer("s1")})
-    assert parse_call('context.hide(refs=["_r41", "_r42"])') == ("context.hide", {"refs": ["_r41", "_r42"]})
+    assert parse_call('context.hide(refs=["_r41", "_r42"])') == (
+        "context.hide",
+        {"refs": ["_r41", "_r42"]},
+    )
 
 
 def _column(line: str) -> int:

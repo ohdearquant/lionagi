@@ -24,7 +24,9 @@ def test_the_box_and_usage_rows_go_to_who_asked_and_are_not_entries(tmp_path):
     box = {"kind": "BOX", "id": "b1"}
     usage = {"kind": "USAGE", "cost": 0.25}
     log = tmp_path / "log.jsonl"
-    log.write_bytes(b"\n".join([*rows(), json.dumps(box).encode(), json.dumps(usage).encode(), b""]))
+    log.write_bytes(
+        b"\n".join([*rows(), json.dumps(box).encode(), json.dumps(usage).encode(), b""])
+    )
     ran: dict = {}
     used: list = []
     entries = load_log(log, ran=ran, usage=used)
@@ -35,15 +37,24 @@ def test_the_box_and_usage_rows_go_to_who_asked_and_are_not_entries(tmp_path):
 
 @pytest.mark.parametrize(
     ("last", "why"),
-    [(b'{"seq": 2, "ki', "Unterminated string"), ('{"t": "caf\u00e9"}'.encode()[:-3], "unexpected end of data")],
+    [
+        (b'{"seq": 2, "ki', "Unterminated string"),
+        ('{"t": "caf\u00e9"}'.encode()[:-3], "unexpected end of data"),
+    ],
 )
-def test_a_last_line_cut_mid_write_is_dropped_and_described_when_asked_and_refused_when_not(tmp_path, last, why):
+def test_a_last_line_cut_mid_write_is_dropped_and_described_when_asked_and_refused_when_not(
+    tmp_path, last, why
+):
     log = tmp_path / "log.jsonl"
     log.write_bytes(b"\n".join([*rows(), last]))
     torn: list[str] = []
     assert [e.content for e in load_log(log, torn=torn)] == ["hi", "hello"]
     (said,) = torn
-    assert said.startswith(f"line 3 of {log} is not JSON (") and why in said and said.endswith("; dropped")
+    assert (
+        said.startswith(f"line 3 of {log} is not JSON (")
+        and why in said
+        and said.endswith("; dropped")
+    )
     with pytest.raises(ValueError, match=r": the last line is not JSON \("):
         load_log(log)
 
@@ -52,5 +63,7 @@ def test_a_bad_line_with_lines_after_it_is_refused_even_when_a_cut_is_allowed(tm
     first, second = rows()
     log = tmp_path / "log.jsonl"
     log.write_bytes(b"\n".join([first, b"not json", second]))
-    with pytest.raises(ValueError, match=r": line 2, with 1 after it is not JSON \(.*\): 'not json'$"):
+    with pytest.raises(
+        ValueError, match=r": line 2, with 1 after it is not JSON \(.*\): 'not json'$"
+    ):
         load_log(log, torn=[])

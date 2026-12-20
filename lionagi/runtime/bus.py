@@ -42,7 +42,11 @@ class Bus:
 
     @staticmethod
     def matches(pattern: str, kind: str) -> bool:
-        return pattern == "*" or pattern == kind or (pattern.endswith(".") and kind.startswith(pattern))
+        return (
+            pattern == "*"
+            or pattern == kind
+            or (pattern.endswith(".") and kind.startswith(pattern))
+        )
 
     def subscribe(self, pattern: str, handler: Handler) -> Callable[[], None]:
         pair = (pattern, handler)
@@ -96,7 +100,9 @@ class Bus:
         # closed, where a wrapper cancelled that early would never have awaited it.
         try:
             task = asyncio.ensure_future(awaitable, loop=asyncio.get_running_loop())
-        except ValueError as e:  # a future bound to another loop: recorded, as a handler that raised
+        except (
+            ValueError
+        ) as e:  # a future bound to another loop: recorded, as a handler that raised
             self._failed(event, handler, e)
             return
 

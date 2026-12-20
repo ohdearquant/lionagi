@@ -20,7 +20,9 @@ def make(*kinds: Kind) -> Record:
     return r
 
 
-def direct(r: Record, op: str, *refs: str, text: str = "", seqs=None, kind: Kind = Kind.RESULT) -> Entry:
+def direct(
+    r: Record, op: str, *refs: str, text: str = "", seqs=None, kind: Kind = Kind.RESULT
+) -> Entry:
     """Append the entry that carries a directive, dated at its own sequence."""
     d = Directive(op, refs, text=text, at=r.seq, seqs=seqs)
     return r.append(kind, f"{op} ok", directive=d)
@@ -313,7 +315,12 @@ def test_input_is_never_hidden_or_summarized_while_protected():
     direct(r, "summarize", "_in0", text="the job")
     assert shape(fold(r)) == ["_in0", "_m1 hidden", "_r2", "_r3"]
     assert shape(fold(r, protect_input=True)) == shape(fold(r))
-    assert shape(fold(r, protect_input=False)) == ["_in0 summary=the job", "_m1 hidden", "_r2", "_r3"]
+    assert shape(fold(r, protect_input=False)) == [
+        "_in0 summary=the job",
+        "_m1 hidden",
+        "_r2",
+        "_r3",
+    ]
 
 
 def test_pinned_seqs_are_what_the_fold_reads_never_the_names():
@@ -337,7 +344,9 @@ def test_a_name_that_resolves_to_nothing_is_skipped():
 
 
 def test_an_unknown_op_is_refused_when_made_and_a_row_carrying_one_reads_back_without_it():
-    with pytest.raises(ValueError, match="directive op 'delete' is not one of hide, show, summarize"):
+    with pytest.raises(
+        ValueError, match="directive op 'delete' is not one of hide, show, summarize"
+    ):
         Directive("delete", ("_m0",))
     r = make(Kind.TEXT, Kind.RESULT)
     row = entry_row(direct(r, "hide", "_m0", "_r1"))
@@ -347,9 +356,13 @@ def test_an_unknown_op_is_refused_when_made_and_a_row_carrying_one_reads_back_wi
     back = entry_of(json.loads(json.dumps(row)))
     assert "directive" not in back.meta and [d.op for d in back.meta["consumed"]] == ["hide"]
     replayed = make(Kind.TEXT, Kind.RESULT)  # the carrier read back, its consumed hides left aside
-    replayed.append(back.kind, back.content, **{k: v for k, v in back.meta.items() if k != "consumed"})
+    replayed.append(
+        back.kind, back.content, **{k: v for k, v in back.meta.items() if k != "consumed"}
+    )
     assert shape(fold(replayed)) == ["_m0", "_r1", "_r2"]
-    malformed = {k: v for k, v in known.items() if k != "op"}  # no op at all is no directive, never skipped
+    malformed = {
+        k: v for k, v in known.items() if k != "op"
+    }  # no op at all is no directive, never skipped
     for meta in ({"directive": malformed}, {"consumed": [known, malformed]}):
         with pytest.raises(KeyError, match="op"):
             entry_of({**row, "meta": meta})
@@ -417,7 +430,9 @@ def test_a_summary_pinned_beside_a_seq_that_names_no_entry_still_stands_in_front
     r = make(Kind.RESULT)
     direct(r, "summarize", text="kept", seqs=(-1, 0))
     view = fold(r)
-    assert [v for v in view if v.summary is not None] == [ViewEntry(entry=r.by_seq(0), summary="kept")]
+    assert [v for v in view if v.summary is not None] == [
+        ViewEntry(entry=r.by_seq(0), summary="kept")
+    ]
 
 
 # the view, as properties over generated records and directives
@@ -439,7 +454,9 @@ def plans(draw):
         names[f"{PREFIX[k]}{i}"] = i
         if aliased[i]:
             names[f"a{i}"] = i
-    wrong_kind = [f"{PREFIX[Kind.RESULT if k is Kind.TEXT else Kind.TEXT]}{i}" for i, k in enumerate(kinds)]
+    wrong_kind = [
+        f"{PREFIX[Kind.RESULT if k is Kind.TEXT else Kind.TEXT]}{i}" for i, k in enumerate(kinds)
+    ]
     pool = sorted(names) + wrong_kind + ["ghost", f"_r{len(kinds)}"]
     plan = []
     for i, k in enumerate(kinds):
@@ -496,7 +513,9 @@ def standing_summaries(plan, names, protect_input):
     for i, (d, t) in enumerate(fx):
         if d.op != "summarize":
             continue
-        kept = [s for s in t if not any(later.op == "show" and s in lt for later, lt in fx[i + 1 :])]
+        kept = [
+            s for s in t if not any(later.op == "show" and s in lt for later, lt in fx[i + 1 :])
+        ]
         if kept:
             out.setdefault(min(kept), []).append(d.text)
     return out
@@ -537,7 +556,9 @@ def test_the_view_keeps_record_order(generated, protect_input):
     for s in set(seqs):
         own = rendered(view, s)
         summaries = [x for x in own if x[0] is not None]
-        assert own[: len(summaries)] == summaries  # a summary stands in front of the entry it replaced
+        assert (
+            own[: len(summaries)] == summaries
+        )  # a summary stands in front of the entry it replaced
         assert len(own) - len(summaries) <= 1
 
 

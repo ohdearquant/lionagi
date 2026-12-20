@@ -95,7 +95,9 @@ def _exec_facts(entries) -> dict[str, str | None]:
 
 def test_started_failure_is_not_reported_as_unexecuted():
     entered: list[str] = []
-    run, notice = _exec_run(_exec_actor("exec-started", entered, []), '<lact t1>touch(path="a")</lact>')
+    run, notice = _exec_run(
+        _exec_actor("exec-started", entered, []), '<lact t1>touch(path="a")</lact>'
+    )
     assert entered == ["t1"]
     assert "t1" not in _exec_block(notice, "not executed:")
     assert _exec_block(notice, "failed after starting:") == ["t1"]
@@ -109,10 +111,14 @@ def test_after_hook_refused_reason_does_not_erase_started():
 
     @actor.after
     def veto(run, la, req, result):
-        return Result(result.spec, False, error="refused: the audit hook vetoed it", reason="refused")
+        return Result(
+            result.spec, False, error="refused: the audit hook vetoed it", reason="refused"
+        )
 
     run, notice = _exec_run(actor, '<lact m1>mark(path="a")</lact>')
-    assert entered == ["m1"] and run.record.get("m1").content.reason == "refused"  # the hook's result stands
+    assert (
+        entered == ["m1"] and run.record.get("m1").content.reason == "refused"
+    )  # the hook's result stands
     assert "m1" not in _exec_block(notice, "not executed:")
     assert _exec_block(notice, "failed after starting:") == ["m1"]
     assert _exec_facts(run.record) == {"m1": "started"}
@@ -134,11 +140,15 @@ def test_a_started_command_whose_result_cannot_land_is_not_told_unexecuted(store
 
     @actor.handler(Mark)
     async def squat(req: Mark, ctx):
-        ctx.run.record.append(Kind.INPUT, "taken", alias=ctx.alias)  # its own alias, gone before it lands
+        ctx.run.record.append(
+            Kind.INPUT, "taken", alias=ctx.alias
+        )  # its own alias, gone before it lands
         return "ran"
 
     run, notice = _exec_run(actor, '<lact s1>mark(path="a")</lact>')
-    assert run.record.get("s1").kind is Kind.INPUT  # no RESULT: the alias was taken while the call ran
+    assert (
+        run.record.get("s1").kind is Kind.INPUT
+    )  # no RESULT: the alias was taken while the call ran
     assert "s1" not in _exec_block(notice, "not executed:")
     assert _exec_block(notice, "failed after starting:") == ["s1"]
 
@@ -148,7 +158,9 @@ def test_a_started_command_whose_result_cannot_land_is_not_told_unexecuted(store
 
 def test_privilege_refusal_is_not_executed():
     entered: list[str] = []
-    run, notice = _exec_run(_exec_actor("exec-privilege", entered, []), '<lact g1>guarded(text="x")</lact>')
+    run, notice = _exec_run(
+        _exec_actor("exec-privilege", entered, []), '<lact g1>guarded(text="x")</lact>'
+    )
     assert entered == [] and run.record.get("g1").content.reason == "privilege"
     assert _exec_block(notice, "not executed:") == ["g1"]
 
@@ -221,6 +233,12 @@ def test_execution_fact_survives_log_round_trip(tmp_path):
     assert _exec_facts(load_log(log)) == facts
     # a log written before the fact existed still loads, and its absence claims nothing either way
     old = {"seq": 0, "kind": "RESULT", "name": "_r0", "turn": 1, "alias": "x", "meta": {}}
-    old["content"] = {"spec": "touch", "ok": False, "value": None, "error": "boom", "reason": "failed"}
+    old["content"] = {
+        "spec": "touch",
+        "ok": False,
+        "value": None,
+        "error": "boom",
+        "reason": "failed",
+    }
     (tmp_path / "old.jsonl").write_text(json.dumps(old) + "\n")
     assert _exec_facts(load_log(tmp_path / "old.jsonl")) == {"x": None}

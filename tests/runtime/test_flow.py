@@ -61,7 +61,10 @@ def test_a_flows_output_is_its_last_step_and_its_width_four_unless_it_says(tmp_p
         ("x = 1\n", r"no \[flow\.f\]; there is none$"),
         ("flow = 3\n", r"no \[flow\.f\]; there is none$"),
         ("[flow.b]\n[flow.a]\n", r"no \[flow\.f\]; there is a, b$"),
-        ("[flow.f]\nrun = 1\n" + STEP, r"\[flow\.f\] \['run'\]: a flow holds output, parallel and step$"),
+        (
+            "[flow.f]\nrun = 1\n" + STEP,
+            r"\[flow\.f\] \['run'\]: a flow holds output, parallel and step$",
+        ),
         ('[flow.f]\noutput = "a"\n', r"\[flow\.f\] holds no \[\[flow\.f\.step\]\] table$"),
         ("[flow.f]\nstep = []\n", r"holds no \[\[flow\.f\.step\]\] table$"),
         ("[flow.f]\nstep = [1]\n", r"holds no \[\[flow\.f\.step\]\] table$"),
@@ -70,7 +73,10 @@ def test_a_flows_output_is_its_last_step_and_its_width_four_unless_it_says(tmp_p
         (STEP.replace('"p"', '""'), r"step 1: `profile` is text, and required$"),
         (STEP + "each = 3\n", r"step 1: `each` names a variable or an earlier step's \.output$"),
         (STEP + 'each = ""\n', r"step 1: `each` names a variable"),
-        (STEP.replace('"a"', '"1a"'), r"step 1: name '1a': a letter or _, then letters, digits and _$"),
+        (
+            STEP.replace('"a"', '"1a"'),
+            r"step 1: name '1a': a letter or _, then letters, digits and _$",
+        ),
         (STEP + STEP, r"step 2: name 'a' is an earlier step's too$"),
         ('[flow.f]\noutput = "z"\n' + STEP, r"\[flow\.f\] output 'z' names no step$"),
         ("[flow.f]\nparallel = true\n" + STEP, r"parallel True: a whole number, 1 or more$"),
@@ -108,7 +114,11 @@ def test_each_step_reads_the_earlier_steps_its_text_and_its_each_name_in_flow_or
 @pytest.mark.parametrize(
     ("steps", "variables", "said"),
     [
-        ((Step("a", "p", "one { two"),), {}, r"step a: a lone '\{' in its text; write \{\{ or \}\} for one$"),
+        (
+            (Step("a", "p", "one { two"),),
+            {},
+            r"step a: a lone '\{' in its text; write \{\{ or \}\} for one$",
+        ),
         ((Step("a", "p", "one } two"),), {}, r"step a: a lone '\}' in its text"),
         ((Step("a", "p", "x"),), {"item": "v"}, r"the variable `item` is a fanout step's own item"),
         (
@@ -122,13 +132,33 @@ def test_each_step_reads_the_earlier_steps_its_text_and_its_each_name_in_flow_or
             {"xs": "[]"},
             r"step a: \{nope\} names nothing: no variable given, no earlier step's \.text or \.output$",
         ),
-        ((Step("a", "p", "{b.text}"), Step("b", "p", "x")), {}, r"step a: \{b\.text\} names nothing"),
+        (
+            (Step("a", "p", "{b.text}"), Step("b", "p", "x")),
+            {},
+            r"step a: \{b\.text\} names nothing",
+        ),
         ((Step("a", "p", "x"), Step("b", "p", "{a.raw}")), {}, r"step b: \{a\.raw\} names nothing"),
-        ((Step("a", "p", "{topic.text}"),), {"topic": "t"}, r"step a: \{topic\.text\} names nothing"),
-        ((Step("a", "p", "x", "xs"),), {"xs": "not json"}, r"each xs: the variable holds no JSON list$"),
-        ((Step("a", "p", "x", "xs"),), {"xs": '{"k": 1}'}, r"each xs: the variable holds no JSON list$"),
+        (
+            (Step("a", "p", "{topic.text}"),),
+            {"topic": "t"},
+            r"step a: \{topic\.text\} names nothing",
+        ),
+        (
+            (Step("a", "p", "x", "xs"),),
+            {"xs": "not json"},
+            r"each xs: the variable holds no JSON list$",
+        ),
+        (
+            (Step("a", "p", "x", "xs"),),
+            {"xs": '{"k": 1}'},
+            r"each xs: the variable holds no JSON list$",
+        ),
         ((Step("a", "p", "x", "zz"),), {}, r"step a: each zz names nothing: no variable given"),
-        ((Step("a", "p", "x"), Step("b", "p", "x", "a.text")), {}, r"step b: each a\.text names nothing"),
+        (
+            (Step("a", "p", "x"), Step("b", "p", "x", "a.text")),
+            {},
+            r"step b: each a\.text names nothing",
+        ),
     ],
 )
 def test_a_name_that_resolves_to_nothing_refuses_the_flow_naming_the_step(steps, variables, said):
@@ -167,7 +197,9 @@ def test_a_flow_names_each_run_as_it_opens_and_closes_with_its_output_steps_outp
     store, told = MemoryStore(), []
     flow = Flow("f", (Step("a", "w", "go"), Step("b", "w", "{item}", "xs")), "a", 1)
     ended = asyncio.run(
-        run_flow(store, flow, {"xs": '["x", "y"]'}, caster(store, DONE), opened=lambda *t: told.append(t))
+        run_flow(
+            store, flow, {"xs": '["x", "y"]'}, caster(store, DONE), opened=lambda *t: told.append(t)
+        )
     )
     assert (ended.outcome, ended.output, ended.failed) == ("success", {"result": "done"}, None)
     assert [w for w, _ in told] == ["flow f", "step a", "step b[0]", "step b[1]"]
@@ -190,9 +222,15 @@ def test_a_fanout_over_an_output_that_is_not_a_list_stops_the_flow_at_that_step(
 def test_a_step_whose_box_fails_stops_the_flow_and_no_later_step_opens():
     store = MemoryStore()
     flow = Flow("f", (Step("a", "w", "go"), Step("b", "w", "{a.text}")), "b")
-    ended = asyncio.run(run_flow(store, flow, {}, caster(store, fails=RuntimeError("no such profile"))))
+    ended = asyncio.run(
+        run_flow(store, flow, {}, caster(store, fails=RuntimeError("no such profile")))
+    )
     assert (ended.outcome, ended.failed) == ("stopped", "a")
-    assert ended.output == {"failed": "a", "outcome": "stopped", "error": "RuntimeError: no such profile"}
+    assert ended.output == {
+        "failed": "a",
+        "outcome": "stopped",
+        "error": "RuntimeError: no such profile",
+    }
     assert asyncio.run(store.steps(ended.id)) == []
 
 
@@ -246,7 +284,13 @@ def drive(store: Paced, cast=None) -> tuple[object, list]:
 
     async def main():
         store.task = asyncio.ensure_future(
-            run_flow(store, TWO_STEPS, {}, cast or caster(store, DONE, DONE), opened=lambda *t: told.append(t))
+            run_flow(
+                store,
+                TWO_STEPS,
+                {},
+                cast or caster(store, DONE, DONE),
+                opened=lambda *t: told.append(t),
+            )
         )
         try:
             return await store.task
@@ -274,7 +318,10 @@ def test_the_first_interrupt_in_the_open_lets_it_finish_gives_its_id_and_closes_
     ((what, fid),) = told
     assert what == "flow f" and asyncio.run(store.steps(fid)) == []
     row = asyncio.run(store.result(fid))
-    assert row["outcome"] == "stopped" and json.loads(row["output"]) == {"failed": None, "error": "CancelledError"}
+    assert row["outcome"] == "stopped" and json.loads(row["output"]) == {
+        "failed": None,
+        "error": "CancelledError",
+    }
 
 
 def test_a_second_interrupt_in_the_open_cuts_it_and_says_its_row_may_stay_open():
@@ -343,13 +390,20 @@ def test_an_interrupt_in_a_step_closes_the_flow_stopped_at_that_step():
     assert isinstance(raised, asyncio.CancelledError) and notes(raised) == []
     fid = told[0][1]
     row = asyncio.run(store.result(fid))
-    assert row["outcome"] == "stopped" and json.loads(row["output"]) == {"failed": "a", "error": "CancelledError"}
+    assert row["outcome"] == "stopped" and json.loads(row["output"]) == {
+        "failed": "a",
+        "error": "CancelledError",
+    }
 
 
 def test_a_close_the_store_refuses_goes_on_as_itself():
     store = Paced("close", fails=True)
     raised, _ = drive(store)
-    assert isinstance(raised, RuntimeError) and str(raised) == "close: made-up refusal" and notes(raised) == []
+    assert (
+        isinstance(raised, RuntimeError)
+        and str(raised) == "close: made-up refusal"
+        and notes(raised) == []
+    )
 
 
 def test_a_close_refused_after_an_interrupt_in_a_step_is_named_and_the_interrupt_goes_on():

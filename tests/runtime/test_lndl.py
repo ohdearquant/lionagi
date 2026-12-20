@@ -25,13 +25,17 @@ OUT{report: [plan, g], score: 0.9}
 
 
 def test_namespaced_headers_fill_output_fields():
-    p = parse("<lvar report.title t>Hello</lvar><lact report.body b>fetch(url='x')</lact>OUT{report: [t, b]}")
+    p = parse(
+        "<lvar report.title t>Hello</lvar><lact report.body b>fetch(url='x')</lact>OUT{report: [t, b]}"
+    )
     assert (p.lvars[0].spec, p.lvars[0].field) == ("report", "title")
     assert (p.lacts[0].spec, p.lacts[0].field) == ("report", "body")
 
 
 def test_note_prefixed_alias_and_dotted_command_names():
-    p = parse("<lvar note.wake17>tests green, see *r41</lvar><lact h>context.hide(refs=['r41'])</lact>")
+    p = parse(
+        "<lvar note.wake17>tests green, see *r41</lvar><lact h>context.hide(refs=['r41'])</lact>"
+    )
     assert p.lvars[0].alias == "note.wake17"
     assert p.lacts[0].name == "context.hide"
     assert p.out is None
@@ -101,7 +105,9 @@ def test_real_newlines_inside_a_string_argument_are_kept():
 
 def test_a_call_that_is_still_unreadable_names_the_heredoc_route():
     with pytest.raises(LNDLError, match="written as a heredoc argument"):
-        parse("<lact r>run(cmd=python -c\nimport x)</lact>")  # bare words across lines: no repair reads it
+        parse(
+            "<lact r>run(cmd=python -c\nimport x)</lact>"
+        )  # bare words across lines: no repair reads it
 
 
 def test_a_models_slips_are_repaired_and_named():
@@ -127,7 +133,9 @@ def test_a_models_slips_are_repaired_and_named():
 
 
 def test_a_heredoc_argument_is_taken_verbatim_with_nothing_inside_it_read():
-    body = "cat > /tmp/t.py <<'PY'\nprint(\"a\", 'b', *args)  # OUT{x: 1} and )\nPY\npython /tmp/t.py"
+    body = (
+        "cat > /tmp/t.py <<'PY'\nprint(\"a\", 'b', *args)  # OUT{x: 1} and )\nPY\npython /tmp/t.py"
+    )
     p = parse(f"<lact r1>run(cmd=<<EOF\n{body}\nEOF, timeout=60)</lact>")
     assert p.lacts[0].args == {"cmd": body, "timeout": 60} and p.out is None
     # the closing line followed by the next argument with no comma, or by nothing at all
@@ -137,21 +145,34 @@ def test_a_heredoc_argument_is_taken_verbatim_with_nothing_inside_it_read():
     assert p.lacts[0].args == {"cmd": "ls -la"} and "closers" in p.problems[0]
     # opened and never closed: the value runs to the end of the call
     p = parse('<lact r4>run(cmd=<<EOF\npython -c "\nimport x\nprint(x)\n"</lact>')
-    assert p.lacts[0].args == {"cmd": 'python -c "\nimport x\nprint(x)\n"'} and "closers" in p.problems[0]
+    assert (
+        p.lacts[0].args == {"cmd": 'python -c "\nimport x\nprint(x)\n"'}
+        and "closers" in p.problems[0]
+    )
     # two heredocs in one call, quoted tag, and a pointer beside them
-    p = parse('<lact e1>edit(path=*f, old=<<"A"\n    x = "1"\nA, new=<<B\n    x = "2"\n    y = 3\nB)</lact>')
-    assert p.lacts[0].args == {"path": Pointer("f"), "old": '    x = "1"', "new": '    x = "2"\n    y = 3'}
+    p = parse(
+        '<lact e1>edit(path=*f, old=<<"A"\n    x = "1"\nA, new=<<B\n    x = "2"\n    y = 3\nB)</lact>'
+    )
+    assert p.lacts[0].args == {
+        "path": Pointer("f"),
+        "old": '    x = "1"',
+        "new": '    x = "2"\n    y = 3',
+    }
 
 
 def test_a_heredoc_body_holding_an_unmatched_closer_is_taken_whole():
     # a span copied from a file that shows a `</lact>` line was cut at that line and the edit
     # handler wrote the truncated text as a success
     body = "echo two\nEOF)</lact>"
-    p = parse(f'<lact e1>edit(path="g.md", old=<<OLD\necho one\nOLD, new=<<NEW\n{body}\nNEW)</lact>')
+    p = parse(
+        f'<lact e1>edit(path="g.md", old=<<OLD\necho one\nOLD, new=<<NEW\n{body}\nNEW)</lact>'
+    )
     assert p.lacts[0].args == {"path": "g.md", "old": "echo one", "new": body} and p.problems == []
     # a whole tag inside a body is data too: one call, its body verbatim
     p = parse("<lact a>run(cmd=<<EOF\n<lact b>x()</lact>\nEOF)</lact>")
-    assert [la.alias for la in p.lacts] == ["a"] and p.lacts[0].args == {"cmd": "<lact b>x()</lact>"}
+    assert [la.alias for la in p.lacts] == ["a"] and p.lacts[0].args == {
+        "cmd": "<lact b>x()</lact>"
+    }
     # a body left open still runs to the end of the call, closers supplied
     p = parse("<lact r4>run(cmd=<<EOF\necho </lact>")
     assert p.lacts[0].args == {"cmd": "echo"} and "closers" in p.problems[0]
@@ -186,7 +207,11 @@ def test_heredoc_repair_preserves_following_call():
         ("w1", {"path": "notes.txt", "content": "hello"}),
         ("r1", {"cmd": "ls"}),
     ]
-    assert len(p.problems) == 1 and p.problems[0].startswith("<lact w1>") and "closers" in p.problems[0]
+    assert (
+        len(p.problems) == 1
+        and p.problems[0].startswith("<lact w1>")
+        and "closers" in p.problems[0]
+    )
     assert _cut(turn) == [turn[: turn.index("\n<lact r1>")], turn[turn.index("<lact r1>") :]]
     # a legal closing line anywhere after the opening ends the body, whatever the body holds before it
     turn = "<lact a>run(cmd=<<EOF\necho hi</lact>\n<lact b>run(cmd=<<EOF\nls\nEOF)</lact>"
@@ -196,15 +221,24 @@ def test_heredoc_repair_preserves_following_call():
     ]
     assert p.problems == [] and _cut(turn) == [turn]
     # prose after the call that ends on the tag does not take the call's closing tag
-    p = parse('<lact w1>write(path="n.txt", content=<<EOF\nhello\nEOF\n</lact>\nI ended it with\nEOF')
-    assert [(la.alias, la.args) for la in p.lacts] == [("w1", {"path": "n.txt", "content": "hello"})]
+    p = parse(
+        '<lact w1>write(path="n.txt", content=<<EOF\nhello\nEOF\n</lact>\nI ended it with\nEOF'
+    )
+    assert [(la.alias, la.args) for la in p.lacts] == [
+        ("w1", {"path": "n.txt", "content": "hello"})
+    ]
 
 
 def test_a_heredoc_with_no_closing_line_anywhere_ends_at_its_calls_closing_tag():
     turn = '<lact a>run(cmd=<<EOF\necho hi</lact>\n<lact b>run(cmd="ls")</lact>'
     p = parse(turn)
-    assert [(la.alias, la.args) for la in p.lacts] == [("a", {"cmd": "echo hi"}), ("b", {"cmd": "ls"})]
-    assert len(p.problems) == 1 and p.problems[0].startswith("<lact a>") and "closers" in p.problems[0]
+    assert [(la.alias, la.args) for la in p.lacts] == [
+        ("a", {"cmd": "echo hi"}),
+        ("b", {"cmd": "ls"}),
+    ]
+    assert (
+        len(p.problems) == 1 and p.problems[0].startswith("<lact a>") and "closers" in p.problems[0]
+    )
     assert _cut(turn) == [turn[: turn.index("\n<lact b>")], turn[turn.index("<lact b>") :]]
 
 
@@ -253,7 +287,10 @@ def test_fenced_fake_heredoc_cannot_hide_real_call():
 
 def test_a_closing_tag_inside_a_string_argument_is_text():
     for turn, args in (
-        ('<lact e>echo(text="""before\n</lact>\nafter""")</lact>', {"text": "before\n</lact>\nafter"}),
+        (
+            '<lact e>echo(text="""before\n</lact>\nafter""")</lact>',
+            {"text": "before\n</lact>\nafter"},
+        ),
         ('<lact e>echo(text="a </lact> b")</lact>', {"text": "a </lact> b"}),
         ('<lact e>edit(old="</lact>", new=<<EOF\nx\nEOF)</lact>', {"old": "</lact>", "new": "x"}),
     ):
@@ -270,10 +307,14 @@ def test_a_string_left_open_at_the_closing_tag_ends_its_call_before_the_next():
         ("e", {"path": "a.py", "old": "x", "new": "y"}),
         ("r", {"cmd": "pytest"}),
     ]
-    assert len(p.problems) == 1 and p.problems[0].startswith("<lact e>") and "closers" in p.problems[0]
+    assert (
+        len(p.problems) == 1 and p.problems[0].startswith("<lact e>") and "closers" in p.problems[0]
+    )
     assert _cut(turn) == [turn[: turn.index("\n<lact r>")], turn[turn.index("<lact r>") :]]
     p = parse('<lact e>edit(new="y</lact>\nThen I say "done".')
-    assert [(la.alias, la.args) for la in p.lacts] == [("e", {"new": "y"})] and "closers" in p.problems[0]
+    assert [(la.alias, la.args) for la in p.lacts] == [
+        ("e", {"new": "y"})
+    ] and "closers" in p.problems[0]
 
 
 # the closing-line forms and repairs the heredoc reader keeps
@@ -299,7 +340,9 @@ def test_a_heredoc_never_closed_ends_at_its_call_with_the_closers_notice():
         ("a", {"cmd": "echo one\necho two"}),
         ("b", {"path": "x"}),
     ]
-    assert len(p.problems) == 1 and p.problems[0].startswith("<lact a>") and "closers" in p.problems[0]
+    assert (
+        len(p.problems) == 1 and p.problems[0].startswith("<lact a>") and "closers" in p.problems[0]
+    )
 
 
 def test_crlf_and_lf_turns_read_as_the_same_calls():
@@ -308,7 +351,11 @@ def test_crlf_and_lf_turns_read_as_the_same_calls():
         "<lact b>run(cmd=<<SH\nls\nSH)</lact>"
     )
     read = [[(la.alias, la.args) for la in parse(t).lacts] for t in (lf, lf.replace("\n", "\r\n"))]
-    assert read[0] == read[1] == [("a", {"cmd": 'set -e\n\n  echo "hi"', "timeout": 5}), ("b", {"cmd": "ls"})]
+    assert (
+        read[0]
+        == read[1]
+        == [("a", {"cmd": 'set -e\n\n  echo "hi"', "timeout": 5}), ("b", {"cmd": "ls"})]
+    )
 
 
 def test_a_closed_body_is_verbatim_whatever_it_holds():
@@ -329,12 +376,17 @@ def test_the_console_cuts_heredoc_calls_where_the_parser_reads_them():
     )
     p = parse(turn)
     assert [(la.alias, la.args) for la in p.lacts] == [("a", {"cmd": "cat <<X\n</lact>\nX"})]
-    assert _cut(turn) == [turn[turn.index("<lact a>") : turn.index("\nThen")], "<lvar n>kept</lvar>"]
+    assert _cut(turn) == [
+        turn[turn.index("<lact a>") : turn.index("\nThen")],
+        "<lvar n>kept</lvar>",
+    ]
 
 
 def test_a_single_call_with_its_closers_left_off_reads():
     p = lndl.parse('<lact w1>write(path="notes.txt", content=<<EOF\nhello\nEOF\n</lact>')
-    assert [(a.alias, a.args) for a in p.lacts] == [("w1", {"path": "notes.txt", "content": "hello"})]
+    assert [(a.alias, a.args) for a in p.lacts] == [
+        ("w1", {"path": "notes.txt", "content": "hello"})
+    ]
 
 
 def test_two_heredoc_calls_the_first_with_closers_left_off_stay_two_calls():
@@ -370,7 +422,9 @@ def test_each_heredoc_call_reads_on_its_own_whatever_its_body_holds():
 
 
 def test_a_lact_holding_a_value_instead_of_a_call_is_kept_as_an_lvar_and_named():
-    p = parse("<lact s3>git log --oneline -5; echo ----; git status</lact>\n<lact a1>run(cmd=*s3)</lact>")
+    p = parse(
+        "<lact s3>git log --oneline -5; echo ----; git status</lact>\n<lact a1>run(cmd=*s3)</lact>"
+    )
     assert [v.alias for v in p.lvars] == ["s3"] and p.lvars[0].value.startswith("git log")
     assert [la.alias for la in p.lacts] == ["a1"] and p.lacts[0].args == {"cmd": Pointer("s3")}
     assert len(p.problems) == 1 and "<lact s3> held a value" in p.problems[0]
@@ -412,7 +466,10 @@ def test_guidance_names_the_runs_outputs_in_the_out_example():
     "text, fragment",
     [
         ('<lact w1>write(path="a", text="x")</lact> OUT{no colon}', "key: value"),
-        ('<lact w1>write(path="a", text="x")</lact> OUT{report: {port: 9090, changed: [*a, 1}}', "neither"),
+        (
+            '<lact w1>write(path="a", text="x")</lact> OUT{report: {port: 9090, changed: [*a, 1}}',
+            "neither",
+        ),
     ],
 )
 def test_an_unreadable_out_keeps_the_turns_commands_and_names_the_problem(text, fragment):
@@ -424,7 +481,11 @@ def test_an_unreadable_out_keeps_the_turns_commands_and_names_the_problem(text, 
 
 def test_pointers_inside_out_literals():
     p = parse("OUT{summary: {port: 9090, changed: *ch, extra: [*a1, 2]}}")
-    assert p.out.fields["summary"] == {"port": 9090, "changed": Pointer("ch"), "extra": [Pointer("a1"), 2]}
+    assert p.out.fields["summary"] == {
+        "port": 9090,
+        "changed": Pointer("ch"),
+        "extra": [Pointer("a1"), 2],
+    }
     assert parse("OUT{answer: *a1}").out.fields["answer"] == Pointer("a1")
 
 
@@ -433,7 +494,10 @@ def test_pointers_inside_out_literals():
     [
         ('OUT{answer: "hello, world"}', {"answer": "hello, world"}),
         ('OUT{answer: "open {"}', {"answer": "open {"}),
-        ('OUT{done: {summary: "fixed }", files: []}}', {"done": {"summary": "fixed }", "files": []}}),
+        (
+            'OUT{done: {summary: "fixed }", files: []}}',
+            {"done": {"summary": "fixed }", "files": []}},
+        ),
         (
             "OUT{done: {summary: 'first, foo: bar', files: []}}",
             {"done": {"summary": "first, foo: bar", "files": []}},
@@ -453,7 +517,9 @@ def test_guidance_describes_only_the_default_commands_the_profile_has():
 
 
 def test_a_literal_that_looks_like_the_heredoc_marker_is_a_string():
-    program = parse('<lact a>echo(text="\\x00doc:0")</lact>')  # the model writes the escape, not the byte
+    program = parse(
+        '<lact a>echo(text="\\x00doc:0")</lact>'
+    )  # the model writes the escape, not the byte
     assert program.lacts[0].args == {"text": "\x00doc:0"} and program.problems == []
     assert parse('OUT{answer: "\\x00doc:0"}').out.fields == {"answer": "\x00doc:0"}
 
@@ -467,7 +533,11 @@ def test_a_literal_that_looks_like_the_heredoc_marker_is_a_string():
             [],
         ),
         ('OUT{answer: "Explain OUT{x: 1}"}', {"answer": "Explain OUT{x: 1}"}, []),
-        ('OUT{answer: """He said "hello, world" and }"""}', {"answer": 'He said "hello, world" and }'}, []),
+        (
+            'OUT{answer: """He said "hello, world" and }"""}',
+            {"answer": 'He said "hello, world" and }'},
+            [],
+        ),
         (
             '<lact a>echo(text="""x=<<EOF\nexample\nEOF\n""")</lact>',
             None,
@@ -479,7 +549,11 @@ def test_a_literal_that_looks_like_the_heredoc_marker_is_a_string():
             None,
             [("a", {"text": "OUT{x: 1} is how you finish"})],
         ),
-        ('OUT{done: [a]} <lact a>echo(text="after")</lact>', {"done": ["a"]}, [("a", {"text": "after"})]),
+        (
+            'OUT{done: [a]} <lact a>echo(text="after")</lact>',
+            {"done": ["a"]},
+            [("a", {"text": "after"})],
+        ),
     ],
 )
 def test_literal_spans_are_opaque_to_construct_discovery(text, out, lacts):
@@ -498,10 +572,16 @@ def test_tag_shaped_prose_costs_a_notice_and_never_the_turn():
     p = lndl.parse('The form is <lact …>name(...)</lact>. <lact a1>echo(text="ran")</lact>')
     assert [(la.alias, la.args) for la in p.lacts] == [("a1", {"text": "ran"})]
     assert p.problems == ["<lact …>: '…' is not a valid alias; it was read as prose"]
-    p = lndl.parse("I quoted `<lvar note.probe2>inner` earlier. <lvar note.findings>v7 clean</lvar>")
-    assert [(v.alias, v.value) for v in p.lvars] == [("note.findings", "v7 clean")] and p.problems == []
+    p = lndl.parse(
+        "I quoted `<lvar note.probe2>inner` earlier. <lvar note.findings>v7 clean</lvar>"
+    )
+    assert [(v.alias, v.value) for v in p.lvars] == [
+        ("note.findings", "v7 clean")
+    ] and p.problems == []
     p = lndl.parse("Write <lvar note.key>value and close it. Nothing else this turn.")
-    assert p.lvars == [] and p.problems == ["<lvar note.key> has no closing tag, so it was read as prose"]
+    assert p.lvars == [] and p.problems == [
+        "<lvar note.key> has no closing tag, so it was read as prose"
+    ]
     assert lndl.parse("<lvar note..>x</lvar>").problems == [
         "<lvar note..>: 'note..' is not a valid alias; it was read as prose"
     ]

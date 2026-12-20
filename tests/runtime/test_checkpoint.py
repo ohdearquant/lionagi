@@ -74,9 +74,15 @@ def test_a_take_names_itself_keeps_var_order_and_lets_a_later_var_of_a_name_stan
     ]
     assert c.view == {"budget": 100, "kept": [], "hidden": [], "summaries": []}
     # the id: the session and the turn count the source names, else the turns the view holds
-    assert take({"session_id": "s2", "turns": 7}, [], actor=ACTOR, why="end", budget=1, now=AT).id == "s2@7"
+    assert (
+        take({"session_id": "s2", "turns": 7}, [], actor=ACTOR, why="end", budget=1, now=AT).id
+        == "s2@7"
+    )
     view = {"budget": 1, "kept": [turn(3)], "hidden": ["u1@t", "u2@t"], "summaries": []}
-    assert take({"session_id": "s3"}, [], actor=ACTOR, why="end", budget=1, view=view, now=AT).id == "s3@3"
+    assert (
+        take({"session_id": "s3"}, [], actor=ACTOR, why="end", budget=1, view=view, now=AT).id
+        == "s3@3"
+    )
     # no clock given: now, with a zone
     fresh = take(SOURCE, [], actor=ACTOR, why="manual", budget=1)
     assert fresh.id == ID and datetime.fromisoformat(fresh.taken_at).tzinfo is not None
@@ -93,7 +99,10 @@ def test_a_take_refuses_a_why_or_a_kind_outside_its_lists_and_a_nameless_actor()
     # is never made lazy; a hook's frame is the harness's to refuse, never the run's
     own = take(
         SOURCE,
-        [var("w", "watch", "x" * (LAZY + 1)), var("d", "directive", "<system-reminder>r</system-reminder>")],
+        [
+            var("w", "watch", "x" * (LAZY + 1)),
+            var("d", "directive", "<system-reminder>r</system-reminder>"),
+        ],
         actor=ACTOR,
         why="rotate",
         budget=1,
@@ -136,7 +145,9 @@ def test_a_long_var_is_its_name_size_and_where_it_loads_from():
     by = {v.name: v for v in c.vars}
     # a ref names the store that keeps the value; without one the checkpoint carries it
     assert (by["posture"].value, by["posture"].size) == (None, LAZY + 1)
-    assert by["lanes"].value == lanes and by["lanes"].size == len(json.dumps(lanes, ensure_ascii=False))
+    assert by["lanes"].value == lanes and by["lanes"].size == len(
+        json.dumps(lanes, ensure_ascii=False)
+    )
     assert by["short"].size is None
     assert by["harvested"] == given[3]  # a size already set is a harvester's word: not recomputed
 
@@ -154,7 +165,9 @@ def test_entry_of_reads_a_log_row_back_as_its_entry_and_skips_a_row_of_another_k
     }
     e = entry_of(row)
     kept = {"execution": True, "inbound": "actor:two", "origin": "o", "reply": "r"}
-    assert e == Entry(2, Kind.RESULT, FAILED, alias="g1", turn=1, meta=kept) and isinstance(e.content, Result)
+    assert e == Entry(2, Kind.RESULT, FAILED, alias="g1", turn=1, meta=kept) and isinstance(
+        e.content, Result
+    )
     # a result's content that has no spec is not a Result, and the defaults stand for what a row lacks
     assert entry_of({"seq": 0, "kind": "RESULT", "content": "plain"}).content == "plain"
     assert entry_of({"seq": 0, "kind": "RESULT", "content": {"value": 1}}).content == {"value": 1}
@@ -166,7 +179,12 @@ def test_entry_of_reads_a_log_row_back_as_its_entry_and_skips_a_row_of_another_k
     assert d.meta == {"directive": Directive("hide", ("_m1", "g1"), text="", at=4, seqs=(1, 2))}
     older = {"op": "summarize", "refs": ["_m1"], "text": "s"}
     o = entry_of(
-        {"seq": 4, "kind": "RESULT", "content": {"spec": "context", "ok": True}, "meta": {"directive": older}}
+        {
+            "seq": 4,
+            "kind": "RESULT",
+            "content": {"spec": "context", "ok": True},
+            "meta": {"directive": older},
+        }
     )
     assert o.meta["directive"] == Directive("summarize", ("_m1",), text="s", at=0, seqs=None)
     # the note versions a row carries from when the runtime kept notes are not read back
@@ -189,7 +207,9 @@ def test_listed_refuses_a_why_or_a_kind_off_the_lists_and_names_the_value():
     assert listed(c, "then") is c
     with pytest.raises(CheckpointError, match=f"{ID}: why 'later' is not one of {whys}; then"):
         listed(dataclasses.replace(c, why="later"), "then")
-    with pytest.raises(CheckpointError, match=f"{ID}: var 'v' has kind 'blob', not one of {kinds}; then"):
+    with pytest.raises(
+        CheckpointError, match=f"{ID}: var 'v' has kind 'blob', not one of {kinds}; then"
+    ):
         listed(dataclasses.replace(c, vars=(*c.vars, blob)), "then")
     # the taker's own lists: a checkpoint of another vocabulary stands under it, and only under it
     other = dataclasses.replace(c, why="later", vars=(*c.vars, blob))
@@ -205,7 +225,9 @@ def test_a_take_keeps_its_own_copy_of_what_it_was_handed():
     watch = {"command": "gh pr view 1", "description": "the pull request", "timeout_ms": 1000}
     source = {"session_id": "s1", "context": {"used": 10, "window": 100}}
     view = {"budget": 100, "kept": [turn(1, "one")], "hidden": [], "summaries": []}
-    c = take(source, [var("w", "fact", watch)], actor=ACTOR, why="manual", budget=100, view=view, now=AT)
+    c = take(
+        source, [var("w", "fact", watch)], actor=ACTOR, why="manual", budget=100, view=view, now=AT
+    )
     watch["command"] = "echo changed"
     source["context"]["used"] = 99
     view["kept"][0]["input"] = "<system-reminder>injected</system-reminder>"
@@ -230,7 +252,10 @@ def test_a_model_value_is_written_as_its_fields_and_one_json_cannot_hold_as_its_
     assert jsonable(book) == {"title": "Dune", "year": 1965}
     assert jsonable(odd) == str(odd) == "v=namespace(x=1)" and jsonable(AT) == str(AT)
     c = take(SOURCE, [var("value.b", "fact", book)], actor=ACTOR, why="manual", budget=100, now=AT)
-    assert json.loads(json.dumps(c.vars[0].value, default=jsonable)) == {"title": "Dune", "year": 1965}
+    assert json.loads(json.dumps(c.vars[0].value, default=jsonable)) == {
+        "title": "Dune",
+        "year": 1965,
+    }
 
 
 class Shut(BaseModel):

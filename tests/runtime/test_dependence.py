@@ -36,7 +36,9 @@ print(sorted(n for n in new if "khive" in n or n == "hub" or n.startswith("hub."
 
 def _probe(source: str) -> list[str]:
     env = {**os.environ, "PYTHONPATH": str(REPO)}
-    done = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True, cwd=REPO, env=env)
+    done = subprocess.run(
+        [sys.executable, "-c", source], capture_output=True, text=True, cwd=REPO, env=env
+    )
     assert done.returncode == 0, done.stderr
     return done.stdout.splitlines()
 
@@ -88,7 +90,11 @@ def test_no_import_statement_of_the_runtime_reaches_outside_it_however_deep():
         "        import khive\n"
     )
     # the reading finds each at any depth, and an import inside the runtime is none of them
-    assert sorted(_outside(planted, "lionagi.runtime")) == ["khive", "lionagi.models", "lionagi.session"]
+    assert sorted(_outside(planted, "lionagi.runtime")) == [
+        "khive",
+        "lionagi.models",
+        "lionagi.session",
+    ]
     files = sorted(RUNTIME.rglob("*.py"))
     assert {"actor.py", "runstore.py", "driver.py", "chat.py"} <= {f.name for f in files}
     found = {}

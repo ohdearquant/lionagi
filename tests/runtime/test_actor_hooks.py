@@ -138,7 +138,10 @@ def test_a_before_hook_refuses_replaces_or_lets_a_command_run():
 
     r = results(
         run(
-            actor, profile, '<lact a1>echo(text="secret x")</lact>', '<lact a2>echo(text="rewrite me")</lact>'
+            actor,
+            profile,
+            '<lact a1>echo(text="secret x")</lact>',
+            '<lact a2>echo(text="rewrite me")</lact>',
         )
     )
     assert (
@@ -193,7 +196,9 @@ def test_an_after_hook_sees_every_result_and_may_replace_it_and_its_own_failure_
     )
 
 
-def test_a_before_hooks_replacement_is_a_dict_or_the_specs_instance_rebuilt_through_its_validator(store):
+def test_a_before_hooks_replacement_is_a_dict_or_the_specs_instance_rebuilt_through_its_validator(
+    store,
+):
     actor = Actor("hooked-rebuild", store=store)
 
     @actor.handler(Padded)
@@ -206,7 +211,9 @@ def test_a_before_hooks_replacement_is_a_dict_or_the_specs_instance_rebuilt_thro
             return {"text": "  from a dict  "}
         return Padded.model_construct(text="  never validated  ")  # a class is no receipt
 
-    r = results(run(actor, Profile("p"), '<lact a1>padded(text="x")</lact><lact a2>padded(text="y")</lact>'))
+    r = results(
+        run(actor, Profile("p"), '<lact a1>padded(text="x")</lact><lact a2>padded(text="y")</lact>')
+    )
     assert r["a1"].ok and r["a1"].value == "from a dict"
     assert r["a2"].ok and r["a2"].value == "never validated"
 
@@ -236,7 +243,12 @@ def test_a_replacement_instance_is_rebuilt_from_its_declared_fields_not_its_comp
         (AliasedByName, 'text="asked"', {"text": "changed"}, {"text": "changed"}),
         (AliasedEither, 'text="asked"', {"text": "changed"}, {"text": "changed"}),
         (AliasedEither, 'wire_text="asked"', {"text": "changed"}, {"text": "changed"}),
-        (Loose, 'text="asked", note="asked"', {"note": "changed"}, {"text": "asked", "note": "changed"}),
+        (
+            Loose,
+            'text="asked", note="asked"',
+            {"note": "changed"},
+            {"text": "asked", "note": "changed"},
+        ),
     ],
     ids=[
         "alias",
@@ -249,7 +261,9 @@ def test_a_replacement_instance_is_rebuilt_from_its_declared_fields_not_its_comp
         "extras",
     ],
 )
-def test_a_replacement_instance_keeps_its_aliased_fields_and_its_extras(spec, args, update, expected, store):
+def test_a_replacement_instance_keeps_its_aliased_fields_and_its_extras(
+    spec, args, update, expected, store
+):
     actor = Actor("hooked-aliases", store=store)
 
     @actor.handler(spec)
@@ -266,7 +280,9 @@ def test_a_replacement_instance_keeps_its_aliased_fields_and_its_extras(spec, ar
 
 
 @pytest.mark.parametrize(
-    "spec,args", [(Loose, 'text="x", tags=["asked"]'), (Tagged, 'tags=["asked"]')], ids=["extra", "set"]
+    "spec,args",
+    [(Loose, 'text="x", tags=["asked"]'), (Tagged, 'tags=["asked"]')],
+    ids=["extra", "set"],
 )
 def test_a_hooks_change_in_place_to_an_extra_or_a_set_changes_nothing(spec, args, store):
     actor = Actor("hooked-in-place", store=store)
@@ -325,7 +341,9 @@ def test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_ref
         and r["a1"].error == "refused: swap returned Boom, neither a dict nor Echo"
     )
     assert r["a2"].reason == "refused"
-    assert r["a2"].error.startswith("refused: swap failed, ValidationError: 1 validation error for Echo")
+    assert r["a2"].error.startswith(
+        "refused: swap failed, ValidationError: 1 validation error for Echo"
+    )
     assert [out.record.get(a).meta["execution"] for a in ("a1", "a2")] == ["not executed"] * 2
     assert r["a3"].ok and r["a3"].value == "three"
     assert r["a4"].ok and r["a4"].value == "four"
@@ -448,7 +466,11 @@ def test_a_result_too_deep_to_capture_settles_the_command_failed_and_the_run_goe
         return v
 
     got = results(
-        run(actor, Profile("p"), '<lact d>gather(items=["600"])</lact><lact s>gather(items=["3"])</lact>')
+        run(
+            actor,
+            Profile("p"),
+            '<lact d>gather(items=["600"])</lact><lact s>gather(items=["3"])</lact>',
+        )
     )
     assert (
         not got["d"].ok
