@@ -9,7 +9,7 @@
 
 > **Superseded in part by lionagi ADR-0147 D3.** The runtime keeps no notes, so a program has no
 > note assignment and no `note["key"]` read: C4 and the note writes of D3 are withdrawn. A program
-> writes a host's notes only through that host's commands, such as `note.put` from `hub/notes.py`.
+> writes a host's notes only through that host's commands, such as `note.put` from lion1's `hub/notes.py`.
 > The rest of the program form stands.
 
 ## Context
