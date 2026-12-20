@@ -93,7 +93,9 @@ def _router_value(value: str) -> bool:
     """Whether *value* is OpenRouter's key: of the form OpenRouter's keys take, wherever it was read
     from and however long it was kept, or the key `ENV` holds now. The guard follows the key, not the
     provider: one written by hand that hands over OpenRouter's key, wraps the default or kept the key
-    after the variable changed is refused at another address as the default is."""
+    after the variable changed is refused at another address as the default is. A key a provider kept
+    that is not of that form and is no longer what `ENV` holds carries nothing that marks it as
+    OpenRouter's, so it is not recognised: such a provider has chosen it for the other address."""
     if value.lower().startswith(_ROUTER_STEM):
         return True
     held = os.environ.get(ENV)
