@@ -1,6 +1,8 @@
 """The OpenAI-compatible backend at a server other than OpenRouter (lionagi ADR-0157 D9)."""
 
 import asyncio
+import copy
+import dataclasses
 import io
 import json
 
@@ -97,6 +99,34 @@ def test_a_default_key_whose_address_moved_after_construction_is_refused_unsent(
         asyncio.run(backend([Message("user", "hi")]))
     assert sent == []
     assert backend.calls[-1]["attempts"] == 0
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_openrouters_key_never_rides_another_address_however_the_backend_got_there(
+    monkeypatch, given
+):
+    # left out or named outright, OPENROUTER_API_KEY is read for OpenRouter alone: a copy moved to
+    # another url is refused when it is built, and one whose url is set afterwards when it is called
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made.up.router.key.0123456789")
+    sent = _recording(monkeypatch, _ok("sent"))
+    other = "https://api.example.com/v1/chat/completions"
+    kw = {"credentials": Environment("OPENROUTER_API_KEY")} if given else {}
+    backend = ChatCompletions(model="m", routing=False, **kw)
+    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+        dataclasses.replace(backend, url=other)
+    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+        ChatCompletions(model="m", url=other, routing=False, **kw)
+    moved = copy.deepcopy(backend)
+    moved.url = other
+    with pytest.raises(ChatCompletionsError, match="give the backend credentials for it"):
+        asyncio.run(moved([Message("user", "hi")]))
+    assert sent == []
+    # another variable at another url is the caller's own choice, and goes out
+    mine = dataclasses.replace(backend, url=other, credentials=Environment("EXAMPLE_API_KEY"))
+    monkeypatch.setenv("EXAMPLE_API_KEY", "sk-made.up.example.key.0123456789")
+    assert asyncio.run(mine([Message("user", "hi")])) == "sent"
+    (req,) = sent
+    assert req.full_url == other
 
 
 def test_an_address_is_checked_again_at_the_request():

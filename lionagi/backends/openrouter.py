@@ -62,14 +62,11 @@ URL = "https://openrouter.ai/api/v1/chat/completions"
 ENV = "OPENROUTER_API_KEY"  # the variable the default credential provider reads
 
 
-class _Default:
-    """`ChatCompletions.credentials` when none was given."""
-
-    def __repr__(self) -> str:
-        return f"the default, {ENV} in the environment"
-
-
-_DEFAULT = _Default()
+def _router_key(credentials: object) -> bool:
+    """Whether *credentials* read `ENV`, OpenRouter's own variable: that key rides OpenRouter's `URL`
+    alone, whether the backend was built with it, copied with `dataclasses.replace` or had `url` set
+    afterwards."""
+    return isinstance(credentials, Environment) and credentials.variable == ENV
 
 
 class ChatCompletionsError(RuntimeError):
@@ -97,10 +94,10 @@ class ChatCompletions:
     retries: int = 4  # on a transient failure (429, 5xx, an empty or errored choice), with backoff
     # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope.
     # None sends no key, for a server on the user's own machine that takes none. Left out, it is
-    # `OPENROUTER_API_KEY` in the environment, and only for OpenRouter's own `URL`: a backend at any
-    # other address is refused unless it is given its credentials, so that key never rides a url it
-    # was not read for
-    credentials: CredentialProvider | None = _DEFAULT  # type: ignore[assignment]
+    # `OPENROUTER_API_KEY` in the environment, which rides OpenRouter's own `URL` alone: a backend at
+    # any other address that would read it is refused, built or called, so that key never rides a url
+    # it was not read for
+    credentials: CredentialProvider | None = Environment(ENV)
     url: str = URL  # the chat-completions endpoint
     routing: bool = True  # OpenRouter's own request fields and headers; off for every other server
     # the body field the output limit rides: OpenAI's newer models take only max_completion_tokens
@@ -111,18 +108,14 @@ class ChatCompletions:
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
     _schemas: list[dict] = field(init=False, repr=False, compare=False, default_factory=list)
     _names: dict[str, str] = field(init=False, repr=False, compare=False, default_factory=dict)
-    # whether `credentials` was left out: the default, which a call refuses if `url` has moved since
-    _defaulted: bool = field(init=False, repr=False, compare=False, default=False)
 
     def __post_init__(self) -> None:
         _endpoint(self.url)
-        if self.credentials is _DEFAULT:
-            if self.url != URL:
-                raise ValueError(
-                    "credentials are given for any url but OpenRouter's own: a provider, or None "
-                    "for a server that takes no key"
-                )
-            self.credentials, self._defaulted = Environment(ENV), True
+        if _router_key(self.credentials) and self.url != URL:
+            raise ValueError(
+                "credentials are given for any url but OpenRouter's own: a provider, or None "
+                f"for a server that takes no key; {ENV} is read for OpenRouter's address alone"
+            )
         self.tools = tuple(self.tools)
         self._schemas, self._names = _tool_schemas(self.tools)
         if self.limit_field not in ("max_tokens", "max_completion_tokens"):
@@ -167,10 +160,10 @@ class ChatCompletions:
         try:
             body = self.body(messages)
             key = None
-            if self._defaulted and self.url != URL:
+            if _router_key(self.credentials) and self.url != URL:
                 raise OpenRouterError(
-                    f"the default credentials read {ENV} for OpenRouter's own address and url has "
-                    "moved since: give the backend credentials for it"
+                    f"the credentials read {ENV}, which is for OpenRouter's own address, and url "
+                    "is another: give the backend credentials for it"
                 )
             if self.credentials is not None:
                 got = await ask(self.credentials)
