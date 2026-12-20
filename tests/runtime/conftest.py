@@ -1,14 +1,22 @@
 """The runtime's tests (lionagi ADR-0147 Amendment 1 A4). They run on each of the runtime's own
-stores, and under the setting the runtime's suite has always kept: a warning fails the test."""
+stores, and under the settings the runtime's suite has always kept: a warning fails the test, and
+its property tests search as widely as the run asks."""
 
 import gc
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 from tests.runtime import stores
 
 _HERE = Path(__file__).resolve().parent
+
+# The runtime's own job names `runtime-ci` with `--hypothesis-profile`, and the hand-run deep check
+# names `runtime-deep`; both drop the per-example deadline, which a loaded shared runner can miss.
+# A run that names neither keeps the profile the rest of the suite uses.
+settings.register_profile("runtime-ci", max_examples=1_000, deadline=None, print_blob=True)
+settings.register_profile("runtime-deep", max_examples=20_000, deadline=None, print_blob=True)
 
 
 def pytest_collection_modifyitems(config, items):

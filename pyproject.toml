@@ -284,6 +284,13 @@ filterwarnings = [
     "ignore::pytest.PytestUnraisableExceptionWarning",
 ]
 
+# The hand-run mutation check of the runtime. The exports test reads module source, which
+# mutmut rewrites, so it is left out.
+[tool.mutmut]
+source_paths = ["lionagi/runtime/"]
+pytest_add_cli_args_test_selection = ["tests/runtime/"]
+pytest_add_cli_args = ["-n", "0", "--ignore=tests/runtime/test_exports.py"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
