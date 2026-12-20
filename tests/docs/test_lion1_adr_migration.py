@@ -208,7 +208,7 @@ def test_an_extending_record_says_it_extends() -> None:
         ("ADR-0025 D6", "lion1 ADR-0025 D6"),
         ("lionagi ADR-0147 D3", "lionagi ADR-0147 D3"),
         ("`src/lion1/actor.py`", "`lionagi/runtime/actor.py`"),
-        ("`src/lion1/notes.py`", "`src/lion1/notes.py`"),
+        ("`src/lion1/notes.py`", "lion1's `src/lion1/notes.py`"),
         ("`tests/test_actor.py`", "`tests/runtime/test_actor.py`"),
         ("`tests/test_notes.py`", "`tests/test_notes.py`"),
     ],
@@ -241,6 +241,26 @@ def test_a_source_the_conversion_does_not_read_is_refused(source: str) -> None:
         convert(2, source)
 
 
+@pytest.mark.parametrize("n", [1, 5, 6])
+def test_a_record_that_names_notes_in_passing_opens_with_a_banner_under_its_header(n: int) -> None:
+    banner = "> **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.**"
+    out = convert(n, _source("Body.", adr=f"ADR-{n:04d}"))
+    assert out.count(banner) == 1
+    head, _, body = out.partition(banner)
+    assert "- **Relations**:" in head and "Body." in body
+    assert banner not in convert(2, _source("Body."))
+
+
+def test_a_path_naming_lion1s_notes_module_is_marked_as_lion1s() -> None:
+    out = convert(
+        2, _source("See `src/lion1/notes.py`, `hub/notes.py` and lion1's `hub/notes.py`.")
+    )
+    assert (
+        "See lion1's `src/lion1/notes.py`, lion1's `hub/notes.py` and lion1's `hub/notes.py`."
+        in out
+    )
+
+
 def test_the_notes_sections_of_the_record_are_marked_removed() -> None:
     sections = "\n\n".join(
         [
@@ -249,7 +269,7 @@ def test_the_notes_sections_of_the_record_are_marked_removed() -> None:
                 f"{h} heading\n\nText."
                 for h in ("### D3:", "### D4:", "### D5:", "### D6:", "### D7:")
             ),
-            "- **S4**: A note.\n- **S6**: Another.",
+            "- **S2**: A checkpoint.\n- **S4**: A note.\n- **S6**: Another.",
         ]
     )
     source = _source(sections, adr="ADR-0007").replace(
@@ -263,5 +283,11 @@ def test_the_notes_sections_of_the_record_are_marked_removed() -> None:
         "- **S4**: _Removed by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3._ A note."
         in out
     )
+    assert (
+        "- **S2**: _Amended by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3: no run"
+        " keeps a note store._ A checkpoint." in out
+    )
     with pytest.raises(ConversionError, match="lacks ### D7:"):
         convert(7, source.replace("### D7:", "### D9:"))
+    with pytest.raises(ConversionError, match=r"lacks - \*\*S2\*\*"):
+        convert(7, source.replace("- **S2**: ", "- **S9**: "))

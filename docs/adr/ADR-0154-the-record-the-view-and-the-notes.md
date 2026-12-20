@@ -10,8 +10,8 @@
 > **Superseded in part by lionagi ADR-0147 D3.** The runtime keeps no notes. A `note.` alias is an
 > ordinary name on the record, so C5 and D7 (a declaration writes the store) no longer hold and S4
 > is moot. The note commands, their stores and the first-turn `notes kept:` line are a host's,
-> installed by `hub/notes.py`; C7, C8, D3, D6 and S6 describe those. `Actor.notes_for`,
-> `Profile.notes`, `MemoryNoteStore` and `src/lion1/notes.py` are gone. The record and the view
+> installed by lion1's `hub/notes.py`; C7, C8, D3, D6 and S6 describe those. `Actor.notes_for`,
+> `Profile.notes`, `MemoryNoteStore` and lion1's `src/lion1/notes.py` are gone. The record and the view
 > stand.
 
 ## Context
@@ -24,7 +24,7 @@ cache, and a model with no notes starts every run from nothing. This record fixe
 The record belongs to the run ([ADR-0149](ADR-0149-the-run.md)); the notification that reads it each
 turn is [ADR-0153](ADR-0153-the-notification.md); the context and note commands are dispatched like
 any command ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)). Source: `lionagi/runtime/record.py`, `fold`,
-`Context.direct` and the default handlers in `lionagi/runtime/actor.py`, `src/lion1/notes.py`.
+`Context.direct` and the default handlers in `lionagi/runtime/actor.py`, lion1's `src/lion1/notes.py`.
 
 ## Definitions
 
@@ -331,7 +331,7 @@ it would clobber it.
 
 - **S1**: One render differs from the last by what was appended, so the provider's prefix holds
   until a directive moves it.
-- **S2**: A run checkpoint exists only for the long-running agent's continuous run, replayed as
+- **S2**: _Amended by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3: no run keeps a note store._ A run checkpoint exists only for the long-running agent's continuous run, replayed as
   history (lion1 ADR-0013/C7); any other run keeps only its note store and does
   not resume; a chat does.
 - **S3**: The context layer is barely exercised on short tasks (109 `<lvar>`, 6 notes, 9 context
