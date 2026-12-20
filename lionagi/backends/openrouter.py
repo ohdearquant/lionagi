@@ -6,8 +6,9 @@ cost come back on the response (`usage.cost` when `usage: {include: true}` is as
 bench reads them off the envelope like the CLI's.
 
 The key is `OPENROUTER_API_KEY` in the environment, else the macOS keychain item of that service
-name under account `OPENROUTER_KEYCHAIN_ACCOUNT` (default `khive`; the keychain holds several and the
-unqualified lookup returned an expired one). It is never logged.
+name under the account `OPENROUTER_KEYCHAIN_ACCOUNT` names. There is no default account: a keychain can
+hold several items of that service, and the unqualified lookup returned an expired one. It is never
+logged.
 """
 
 from __future__ import annotations
@@ -25,7 +26,18 @@ from dataclasses import dataclass, field
 
 from lionagi.runtime.actor import Message, Reply
 
-from .anthropic import _KEY, _KEY_FORM, _redact, _scrubbed, _windows
+from .anthropic import (
+    _KEY,
+    _KEY_FORM,
+    _LABEL,
+    _SECURITY,
+    _named,
+    _redact,
+    _retry_after,
+    _scrubbed,
+    _wait,
+    _windows,
+)
 from .markup import normalize, tool_calls_text
 
 __all__ = (
@@ -39,20 +51,33 @@ URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
 class OpenRouterError(RuntimeError):
-    pass
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after  # the refusing response's `Retry-After`, in seconds
 
 
 def api_key() -> str:
+    """The key: `OPENROUTER_API_KEY` from the environment, else the keychain item under the account
+    `OPENROUTER_KEYCHAIN_ACCOUNT` names. The account is checked against the label form before it rides
+    the tool's arguments; a refusal names the source, never a value."""
     key = os.environ.get("OPENROUTER_API_KEY")
     if key:
         return key
+    account = os.environ.get("OPENROUTER_KEYCHAIN_ACCOUNT")
+    if account is None:
+        raise OpenRouterError(
+            "OPENROUTER_API_KEY: not in the environment, and OPENROUTER_KEYCHAIN_ACCOUNT names no "
+            "keychain account to read it from"
+        )
+    if not _named(account):
+        raise OpenRouterError(f"OPENROUTER_KEYCHAIN_ACCOUNT: {_LABEL}")
     try:
-        out = subprocess.run(  # noqa: S603 - a fixed argv; the account is checked first
-            [  # noqa: S607 - the keychain tool, found on PATH
-                "security",
+        out = subprocess.run(  # noqa: S603 - a fixed argv; the account is checked above
+            [
+                _SECURITY,
                 "find-generic-password",
                 "-a",
-                os.environ.get("OPENROUTER_KEYCHAIN_ACCOUNT", "khive"),
+                account,
                 "-s",
                 "OPENROUTER_API_KEY",
                 "-w",
@@ -147,7 +172,7 @@ class OpenRouter:
                             {}
                         )  # it went out and no readable answer came back: billed or not is unknown
                     if attempt < self.retries and _transient(str(e)):
-                        await asyncio.sleep(2.0 * 2**attempt)
+                        await asyncio.sleep(_wait(attempt, e.retry_after))
                         continue
                     self._bill_failure(spent, str(e), attempt + 1, t0)
                     raise
@@ -328,11 +353,13 @@ def _post(payload: bytes, key: str, timeout: float) -> dict:
         },
         method="POST",
     )
+    retry_after = None
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - the URL is the module constant, https
             raw = resp.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
         # the status first: a refusal whose body is cut mid-read is still that refusal, and retried as one
+        retry_after = _retry_after({k.lower(): v for k, v in (e.headers or {}).items()})
         try:
             # redacted whole, then cut: cut first, an echo across the 500th character kept its start
             detail = _redact(e.read().decode(errors="replace"), key, windows)[:500]
@@ -353,7 +380,7 @@ def _post(payload: bytes, key: str, timeout: float) -> dict:
     if error is not None:
         # raised past the handler, so the error keeps no context: the exception it replaces, whose text
         # or body the provider wrote, is unredacted (lion1 ADR-0009 S32)
-        raise OpenRouterError(error)
+        raise OpenRouterError(error, retry_after=retry_after)
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):

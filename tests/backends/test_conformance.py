@@ -1,0 +1,449 @@
+"""The conformance suite every backend passes before it merges (ADR-0157 D4, ADR-0147 D9).
+
+Each backend is one row of `BACKENDS`: how to build it, its key, and what an answer looks like in its
+provider's shape. Every case below runs against every row, through the backend's own transport: the
+recorded responses stand in for `urllib.request.urlopen`, so the request is built, sent, read and
+redacted by the code that talks to the provider. Nothing here reaches the network or an account.
+
+What the suite holds, for every backend (ADR-0157 D2): the same recorded run writes the same record;
+the prompt count handed back is the answering attempt's, and none when the provider gave none; every
+started call lands an envelope, failed ones too; only a transient failure is retried, and a
+`Retry-After` is honored up to two minutes; no run of eight of the key's characters past its public
+start reaches an envelope, an error, the answer or the record; and a cancelled call ends with its
+envelope landed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import email.message
+import io
+import json
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from types import ModuleType
+
+import pytest
+
+from lionagi.backends import Anthropic, AnthropicError, OpenRouter, OpenRouterError
+from lionagi.backends import anthropic as anthropic_mod
+from lionagi.backends import openrouter as openrouter_mod
+from lionagi.runtime import Actor, Message, Profile, RunRequest
+from lionagi.runtime.actor import Reply
+from lionagi.runtime.checkpoint import entry_row
+from lionagi.runtime.runstore import MemoryStore
+
+
+@dataclass(frozen=True)
+class Backend:
+    """One backend under the suite."""
+
+    name: str
+    module: ModuleType
+    make: Callable[..., object]
+    error: type[Exception]
+    env: str  # the variable the default credential is read from
+    key: str  # a made-up key in the provider's form
+    public: str  # the start every key of the form shares, printed in the provider's documentation
+    answer: Callable[
+        [str, int | None], dict
+    ]  # the model's text, the prompt count the provider reports
+    blank: Callable[
+        [int], dict
+    ]  # a finished answer with nothing in it, billed at this prompt count
+
+
+def _router_answer(text: str, prompt: int | None) -> dict:
+    body: dict = {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+    if prompt is not None:
+        body["usage"] = {"prompt_tokens": prompt, "completion_tokens": 3, "cost": 0.001}
+    return body
+
+
+def _router_blank(prompt: int) -> dict:
+    return {
+        "choices": [{"message": {"content": None}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": 80, "cost": 0.002},
+    }
+
+
+def _messages_answer(text: str, prompt: int | None) -> dict:
+    body: dict = {
+        "id": "msg_1",
+        "model": "claude-haiku-5-5",
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": "end_turn",
+    }
+    if prompt is not None:
+        body["usage"] = {
+            "input_tokens": prompt,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "output_tokens": 3,
+        }
+    return body
+
+
+def _messages_blank(prompt: int) -> dict:
+    return _messages_answer("", prompt)
+
+
+BACKENDS = (
+    Backend(
+        name="openrouter",
+        module=openrouter_mod,
+        make=lambda **kw: OpenRouter(model="m", **kw),
+        error=OpenRouterError,
+        env="OPENROUTER_API_KEY",
+        key="sk-or-v1-made.up.router.key.0123456789",
+        public="sk-or-v1-",
+        answer=_router_answer,
+        blank=_router_blank,
+    ),
+    Backend(
+        name="anthropic",
+        module=anthropic_mod,
+        make=lambda **kw: Anthropic(model="claude-haiku-5-5", **kw),
+        error=AnthropicError,
+        env="ANTHROPIC_API_KEY",
+        key="sk-ant-api03-made.up.messages.key.0123456789",
+        public="sk-ant-api03-",
+        answer=_messages_answer,
+        blank=_messages_blank,
+    ),
+)
+
+
+@pytest.fixture(params=BACKENDS, ids=lambda b: b.name)
+def backend(request, monkeypatch) -> Backend:
+    b: Backend = request.param
+    monkeypatch.setenv(b.env, b.key)
+    return b
+
+
+# the recorded provider
+
+
+def _headers(values: dict | None) -> email.message.Message:
+    out = email.message.Message()
+    for k, v in (values or {}).items():
+        out[k] = v
+    return out
+
+
+class _Response:
+    def __init__(self, body: dict, headers: dict | None) -> None:
+        self._raw = json.dumps(body).encode()
+        self.headers = _headers(headers)
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self) -> _Response:
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        return False
+
+
+@dataclass(frozen=True)
+class Ok:
+    body: dict
+    headers: dict | None = None
+
+
+@dataclass(frozen=True)
+class Refused:
+    code: int
+    body: str = "refused"
+    headers: dict | None = None
+
+
+@dataclass(frozen=True)
+class Down:
+    reason: str = "connection refused"
+
+
+class Provider:
+    """Stands in for `urllib.request.urlopen`: answers each request with the next recorded outcome and
+    keeps what was sent."""
+
+    def __init__(self, *outcomes) -> None:
+        self._outcomes = list(outcomes)
+        self.requests: list[urllib.request.Request] = []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append(req)
+        outcome = self._outcomes.pop(0)
+        if isinstance(outcome, Ok):
+            return _Response(outcome.body, outcome.headers)
+        if isinstance(outcome, Refused):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                outcome.code,
+                "refused",
+                _headers(outcome.headers),
+                io.BytesIO(outcome.body.encode()),
+            )
+        raise urllib.error.URLError(outcome.reason)
+
+
+class _Clock:
+    """The module's `asyncio` with the waits recorded instead of slept, and the request run in line."""
+
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+
+    async def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+
+    @staticmethod
+    async def to_thread(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+
+def _serve(monkeypatch, b: Backend, *outcomes) -> tuple[Provider, _Clock]:
+    provider = Provider(*outcomes)
+    clock = _Clock()
+    monkeypatch.setattr(urllib.request, "urlopen", provider)
+    monkeypatch.setattr(b.module, "asyncio", clock)
+    return provider, clock
+
+
+def _call(model, text: str = "hi"):
+    return asyncio.run(model([Message("user", text)]))
+
+
+# the same run on every backend
+
+
+def _rows(run) -> list[dict]:
+    return [entry_row(e) for e in run.record.entries]
+
+
+def test_a_recorded_run_writes_the_same_record_as_the_bare_callable(monkeypatch, backend, store):
+    turns = ["<lvar v1>first</lvar>", "<lvar v2>second</lvar>"]
+    prompts = [40, 52]
+    _serve(monkeypatch, backend, *(Ok(backend.answer(t, p)) for t, p in zip(turns, prompts)))
+    model = backend.make(retries=0)
+    run = asyncio.run(
+        Actor("conformance", store=store).run(
+            Profile("p"), RunRequest(inputs=("go",), max_turns=2), model
+        )
+    )
+
+    scripted = iter(zip(turns, prompts))
+
+    def bare(messages):
+        text, prompt = next(scripted)
+        return Reply(text, prompt_tokens=prompt)
+
+    reference = asyncio.run(
+        Actor("conformance", store=MemoryStore()).run(
+            Profile("p"), RunRequest(inputs=("go",), max_turns=2), bare
+        )
+    )
+    assert _rows(run) == _rows(reference)
+    assert run.values == reference.values
+    assert {name: value for name, (_, value) in run.values.items()} == {
+        "v1": "first",
+        "v2": "second",
+    }
+
+
+# the prompt count
+
+
+def test_the_prompt_count_is_the_answering_attempts_never_a_sum(monkeypatch, backend):
+    provider, _ = _serve(
+        monkeypatch, backend, Ok(backend.blank(900)), Ok(backend.answer("fine", 120))
+    )
+    model = backend.make(retries=2)
+    reply = _call(model)
+    assert reply == "fine" and reply.prompt_tokens == 120
+    assert len(provider.requests) == 2 and model.calls[-1]["attempts"] == 2
+
+
+def test_no_prompt_count_is_handed_back_when_the_provider_gave_none(monkeypatch, backend):
+    _serve(monkeypatch, backend, Ok(backend.answer("fine", None)))
+    assert _call(backend.make(retries=0)).prompt_tokens is None
+
+
+# envelopes
+
+_FAILED = {"error", "attempts", "usage", "total_cost_usd", "cost_complete"}
+
+
+def test_every_started_call_lands_an_envelope_failed_ones_too(monkeypatch, backend):
+    provider, _ = _serve(
+        monkeypatch,
+        backend,
+        Ok(backend.answer("fine", 10)),
+        Refused(400),
+        Down(),
+        Down(),
+    )
+    model = backend.make(retries=1)
+    assert _call(model) == "fine"
+    assert len(model.calls) == 1 and "error" not in model.calls[0]
+
+    with pytest.raises(backend.error, match="HTTP 400"):
+        _call(model)
+    assert len(model.calls) == 2 and _FAILED <= model.calls[1].keys()
+    assert model.calls[1]["attempts"] == 1
+
+    with pytest.raises(backend.error, match="request failed"):
+        _call(model)
+    lost = model.calls[2]
+    assert len(model.calls) == 3 and _FAILED <= lost.keys()
+    # two requests went out and nothing readable came back: whether they were billed is unknown
+    assert lost["attempts"] == 2 and lost["cost_complete"] is False
+
+    # refused before any request: an envelope still lands, its cost a known zero
+    monkeypatch.setenv(backend.env, "short")
+    with pytest.raises(backend.error):
+        _call(model)
+    unsent = model.calls[3]
+    assert len(model.calls) == 4 and _FAILED <= unsent.keys()
+    assert unsent["attempts"] == 0 and unsent["total_cost_usd"] == 0.0
+    assert unsent["cost_complete"] is True
+    assert len(provider.requests) == 4  # the refused call sent nothing
+
+
+# retries
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [Refused(429), Refused(500), Refused(503), Down()],
+    ids=["429", "500", "503", "transport"],
+)
+def test_a_transient_failure_is_retried(monkeypatch, backend, failure):
+    provider, _ = _serve(monkeypatch, backend, failure, Ok(backend.answer("fine", 10)))
+    model = backend.make(retries=1)
+    assert _call(model) == "fine"
+    assert len(provider.requests) == 2 and model.calls[-1]["attempts"] == 2
+
+
+def test_an_empty_answer_is_sampled_again(monkeypatch, backend):
+    provider, _ = _serve(
+        monkeypatch, backend, Ok(backend.blank(10)), Ok(backend.answer("fine", 10))
+    )
+    assert _call(backend.make(retries=1)) == "fine"
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404])
+def test_a_client_refusal_is_never_retried(monkeypatch, backend, code):
+    provider, clock = _serve(monkeypatch, backend, Refused(code), Ok(backend.answer("never", 10)))
+    model = backend.make(retries=3)
+    with pytest.raises(backend.error, match=f"HTTP {code}"):
+        _call(model)
+    assert len(provider.requests) == 1 and clock.waits == []
+    assert model.calls[-1]["attempts"] == 1
+
+
+@pytest.mark.parametrize(
+    ("given", "waited"),
+    [("7", 7.0), ("900", 120.0)],
+    ids=["honored", "capped-at-two-minutes"],
+)
+def test_a_retry_after_is_honored_up_to_two_minutes(monkeypatch, backend, given, waited):
+    _, clock = _serve(
+        monkeypatch,
+        backend,
+        Refused(429, headers={"Retry-After": given}),
+        Ok(backend.answer("fine", 10)),
+    )
+    assert _call(backend.make(retries=1)) == "fine"
+    assert clock.waits == [waited]
+
+
+# the key
+
+
+def _windows(b: Backend) -> list[str]:
+    """Every run of eight of the key's characters not wholly inside its public start."""
+    return [b.key[i : i + 8] for i in range(len(b.key) - 7) if i + 8 > len(b.public)]
+
+
+def _leaks(b: Backend, *texts: str) -> list[str]:
+    seen = "\n".join(texts)
+    return [w for w in _windows(b) if w in seen]
+
+
+def test_the_key_rides_the_request_and_nothing_else(monkeypatch, backend, store):
+    key = backend.key
+    echoes = (
+        Refused(500, body=f"upstream said {key}"),
+        Down(reason=f"proxy refused {key}"),
+        Ok(backend.answer(f"the key is {key}", 10), headers={"request-id": key}),
+    )
+    provider, _ = _serve(monkeypatch, backend, *echoes)
+    model = backend.make(retries=2)
+    reply = _call(model)
+    sent = provider.requests[0]
+    assert key in json.dumps(dict(sent.header_items()))  # it went out in the header
+    assert key not in sent.data.decode()  # and not in the body
+
+    _serve(monkeypatch, backend, Refused(500, body=f"still {key}"))
+    failing = backend.make(retries=0)
+    with pytest.raises(backend.error) as refused:
+        _call(failing)
+
+    _serve(monkeypatch, backend, Ok(backend.answer(f"<lvar v1>{key}</lvar>", 10)))
+    run = asyncio.run(
+        Actor("conformance", store=store).run(
+            Profile("p"), RunRequest(inputs=("go",), max_turns=1), backend.make(retries=0)
+        )
+    )
+    record = json.dumps(_rows(run), default=str) + json.dumps(run.values, default=str)
+
+    assert _windows(backend)  # the check has something to look for
+    assert _leaks(backend, f"x{key}x")  # and finds it where it is
+    assert (
+        _leaks(
+            backend,
+            str(reply),
+            json.dumps(model.calls, default=str),
+            json.dumps(failing.calls, default=str),
+            str(refused.value),
+            repr(refused.value.__context__),
+            record,
+        )
+        == []
+    )
+
+
+# cancellation
+
+
+def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend):
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(req, timeout=None):
+        entered.set()
+        release.wait(10)
+        return _Response(backend.answer("late", 10), None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", hold)
+    model = backend.make(retries=0)
+
+    async def go():
+        task = asyncio.ensure_future(model([Message("user", "hi")]))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        asyncio.run(go())
+    finally:
+        release.set()
+    call = model.calls[-1]
+    assert call["error"] == "cancelled" and call["attempts"] == 1
+    assert call["cost_complete"] is False  # the request was out: its bill is unknown, not absent

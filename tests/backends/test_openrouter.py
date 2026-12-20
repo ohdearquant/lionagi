@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import subprocess
 
 import pytest
 
@@ -760,3 +761,36 @@ def test_a_call_refused_before_any_request_lands_a_known_zero_with_no_attempt(mo
     assert str(e.value) == said and e.value.__context__ is None
     (call,) = backend.calls
     assert call["attempts"] == 0 and call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
+
+
+@pytest.mark.parametrize(
+    "account", [None, "two words", "sk-ant-lookalike"], ids=["unset", "spaced", "key-stem"]
+)
+def test_the_keychain_is_read_only_under_a_named_account_in_the_label_form(monkeypatch, account):
+    # the account defaulted to a name of our own keychain, and rode the tool's arguments unchecked
+    ran = []
+    monkeypatch.setattr(mod.subprocess, "run", lambda argv, **kw: ran.append(argv))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    if account is None:
+        monkeypatch.delenv("OPENROUTER_KEYCHAIN_ACCOUNT", raising=False)
+    else:
+        monkeypatch.setenv("OPENROUTER_KEYCHAIN_ACCOUNT", account)
+    with pytest.raises(OpenRouterError) as e:
+        _API_KEY()
+    assert "OPENROUTER_KEYCHAIN_ACCOUNT" in str(e.value) and ran == []
+    assert account is None or account not in str(e.value)
+
+
+def test_a_named_account_reads_its_item_with_the_tool_at_its_absolute_path(monkeypatch):
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="sk-or-v1-made.up.item.0123456789\n")
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_KEYCHAIN_ACCOUNT", "router-pool")
+    assert _API_KEY() == "sk-or-v1-made.up.item.0123456789"
+    (argv,) = seen
+    assert argv[0] == "/usr/bin/security" and argv[argv.index("-a") + 1] == "router-pool"
