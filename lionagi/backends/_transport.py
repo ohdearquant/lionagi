@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import datetime
 import email.utils
+import json
 import math
 import re
 import urllib.parse
@@ -130,6 +131,53 @@ def _scrubbed(value: object, key: str, windows: dict[int, frozenset[str]]) -> tu
         pairs = [(_scrubbed(k, key, windows), _scrubbed(v, key, windows)) for k, v in value.items()]
         return {k: v for (k, _), (v, _) in pairs}, any(ck or cv for (_, ck), (_, cv) in pairs)
     return value, False
+
+
+# the request fields the input estimate counts, and the smallest count the provider's own count of the
+# same request calibrates the estimate from: a fixed per-request overhead weighs most on a small one
+_COUNTED = ("system", "messages", "tools")
+_CALIBRATION_FLOOR = 4_000
+
+
+def _input_estimate(body: dict, ceiling: int, scale: float) -> tuple[int | None, int]:
+    """The body's input as counted, and the estimate checked against `ceiling` (lionagi ADR-0130,
+    ADR-0157): `o200k_base` tokens over the body's system, messages and tools as JSON text, times
+    `scale`. Every token spans at least one byte, so a body whose bytes times the scale are within the
+    ceiling fits without a count, and its count is None."""
+    text = json.dumps([body[k] for k in _COUNTED if body.get(k) is not None], ensure_ascii=False)
+    bound = math.ceil(len(text.encode()) * scale)
+    if bound <= ceiling:
+        return None, bound
+    import tiktoken
+
+    counted = len(tiktoken.get_encoding("o200k_base").encode(text, disallowed_special=()))
+    return counted, math.ceil(counted * scale)
+
+
+def _over_ceiling(estimate: int, ceiling: int, scale: float) -> str:
+    """The refusal of a request whose estimated input is over the model's input ceiling."""
+    scaled = (
+        f", times {scale:.3f}, the provider's own count per counted token" if scale > 1.0 else ""
+    )
+    return (
+        f"the request was refused before sending: its input is estimated at {estimate:,} tokens, over"
+        f" the model's input ceiling of {ceiling:,} (o200k_base tokens over the system, messages and"
+        f" tools{scaled})"
+    )
+
+
+def _calibrated(scale: float, counted: int | None, reported: int | None) -> float:
+    """The estimate's scale after a request the provider counted: raised to the provider's count per
+    token counted here, never lowered, and only from a counted request of `_CALIBRATION_FLOOR` up."""
+    if counted is None or counted < _CALIBRATION_FLOOR or not reported:
+        return scale
+    return max(scale, reported / counted)
+
+
+def _ceiling(value: object) -> None:
+    """Refuses an input ceiling that is not a positive int or None."""
+    if value is not None and (type(value) is not int or value <= 0):
+        raise ValueError(f"max_input_tokens is a positive int or None, not {value!r}")
 
 
 def _wait(attempt: int, retry_after: float | None) -> float:

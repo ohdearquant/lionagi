@@ -694,3 +694,61 @@ def test_a_backend_not_built_for_native_calling_offers_no_tools(monkeypatch, nat
     provider, _ = _serve(monkeypatch, native, Ok(_router_answer("<lvar v>x</lvar>", 40)))
     _call(native.make(retries=0))
     assert "tools" not in json.loads(provider.requests[0].data)
+
+
+# the input ceiling (ADR-0157, lionagi ADR-0130): refused before any request, with none counted
+
+
+def _counted(b: Backend, text: str) -> int:
+    counted, _ = _transport._input_estimate(b.make(retries=0).body([Message("user", text)]), 1, 1.0)
+    return counted
+
+
+def test_a_request_over_the_input_ceiling_is_refused_before_any_request_with_none_counted(
+    monkeypatch, backend
+):
+    recorded = Provider()
+    monkeypatch.setattr(_transport, "_open", recorded)
+    asked: list[str] = []
+
+    def provider():
+        asked.append("asked")
+        return backend.key
+
+    model = backend.make(retries=0, credentials=provider, max_input_tokens=50)
+    with pytest.raises(backend.error, match="refused before sending"):
+        _call(model, "word " * 400)
+    (call,) = model.calls
+    assert recorded.requests == [] and asked == []
+    assert call["attempts"] == 0 and "over the model's input ceiling of 50" in call["error"]
+    assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
+
+
+def test_the_input_ceiling_admits_a_request_at_it_and_refuses_one_token_over(monkeypatch, backend):
+    text = "word " * 400
+    counted = _counted(backend, text)
+    provider, _ = _serve(monkeypatch, backend, Ok(backend.answer("<lvar v>x</lvar>", 40)))
+    assert _call(backend.make(retries=0, max_input_tokens=counted), text)
+    with pytest.raises(backend.error, match=f"estimated at {counted:,} tokens"):
+        _call(backend.make(retries=0, max_input_tokens=counted - 1), text)
+    assert len(provider.requests) == 1
+
+
+def test_the_providers_own_count_raises_the_estimate_and_never_lowers_it(monkeypatch, backend):
+    text = "word " * 5000
+    counted = _counted(backend, text)
+    assert counted >= 4000  # a count the calibration reads
+    _serve(
+        monkeypatch,
+        backend,
+        Ok(backend.answer("<lvar v>x</lvar>", 2 * counted)),
+        Ok(backend.answer("<lvar v>y</lvar>", counted // 2)),
+    )
+    model = backend.make(retries=0, max_input_tokens=counted + 10)
+    assert _call(model, text)  # within the ceiling as counted; the provider counts twice as many
+    with pytest.raises(backend.error, match=r"times 2\.000, the provider's own count"):
+        _call(model, text)
+    roomy = backend.make(retries=0, max_input_tokens=4 * counted)
+    roomy._input_scale = 2.0
+    assert _call(roomy, text)  # a provider count below the estimate leaves the scale where it was
+    assert roomy._input_scale == 2.0

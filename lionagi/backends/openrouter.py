@@ -41,6 +41,10 @@ from . import _transport
 from ._transport import (
     _KEY,
     _KEY_FORM,
+    _calibrated,
+    _ceiling,
+    _input_estimate,
+    _over_ceiling,
     _redact,
     _retry_after,
     _scrubbed,
@@ -105,17 +109,23 @@ class ChatCompletions:
     routing: bool = True  # OpenRouter's own request fields and headers; off for every other server
     # the body field the output limit rides: OpenAI's newer models take only max_completion_tokens
     limit_field: str = "max_tokens"
+    # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
+    # before it is sent, with nothing counted. None checks nothing
+    max_input_tokens: int | None = None
     # the specs offered as the provider's tool schemas, for a run that uses native tool calling
     # (lionagi ADR-0157 D3): built with the specs of the profile the backend serves; empty sends none
     tools: tuple[Spec, ...] = ()
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
     _schemas: list[dict] = field(init=False, repr=False, compare=False, default_factory=list)
     _names: dict[str, str] = field(init=False, repr=False, compare=False, default_factory=dict)
+    # the provider's count per token the input estimate counted, raised as calls report it
+    _input_scale: float = field(default=1.0, init=False, repr=False, compare=False)
     # whether `credentials` was left out: the default, which a call refuses if `url` has moved since
     _defaulted: bool = field(init=False, repr=False, compare=False, default=False)
 
     def __post_init__(self) -> None:
         _endpoint(self.url)
+        _ceiling(self.max_input_tokens)
         if self.credentials is _DEFAULT:
             if self.url != URL:
                 raise ValueError(
@@ -164,8 +174,15 @@ class ChatCompletions:
     async def __call__(self, messages: list[Message]) -> str:
         t0 = time.monotonic()
         account = None  # the key's account, once the provider has answered
+        counted = None  # the request's input as the estimate counted it, when it was counted
         try:
             body = self.body(messages)
+            if self.max_input_tokens is not None:
+                counted, estimate = _input_estimate(body, self.max_input_tokens, self._input_scale)
+                if estimate > self.max_input_tokens:
+                    raise OpenRouterError(
+                        _over_ceiling(estimate, self.max_input_tokens, self._input_scale)
+                    )
             key = None
             if self._defaulted and self.url != URL:
                 raise OpenRouterError(
@@ -301,11 +318,9 @@ class ChatCompletions:
                 )
             # the prompt the answering attempt sent; the envelope's usage sums every attempt for the bill
             # the provider's own markup around a tag is rewritten to the tag before the runtime reads it
-            reply = Reply(
-                normalize(text),
-                prompt_tokens=(data.get("usage") or {}).get("prompt_tokens"),
-                refused=refused,
-            )
+            prompt = (data.get("usage") or {}).get("prompt_tokens")
+            self._input_scale = _calibrated(self._input_scale, counted, prompt)
+            reply = Reply(normalize(text), prompt_tokens=prompt, refused=refused)
         except CancelledError:
             if posting:
                 spent.append({})

@@ -90,6 +90,7 @@ def test_the_callers_options_reach_the_factory_with_the_model_and_limit():
     assert catalog.resolve("p/m", temperature=0.2).backend == {
         "model": "m",
         "max_tokens": DEFAULT_MAX_TOKENS,
+        "max_input_tokens": None,  # no window known, so none checked
         "temperature": 0.2,
     }
 
@@ -165,3 +166,24 @@ def test_a_providers_server_is_the_catalogs_and_never_moved_by_an_option(option)
     # the provider's key is read for its own server: an address given at resolution would carry it on
     with pytest.raises(CatalogError, match="is the catalog's own"):
         CATALOG.resolve("openai/gpt-6-luna", **option)
+
+
+def test_the_input_ceiling_is_the_models_context_window_and_a_callers_is_held_under_it():
+    catalog = Catalog(
+        providers=(Provider(key="p", factory=_made, models={"big": Model(context_window=200_000)}),)
+    )
+    assert catalog.resolve("p/big").backend["max_input_tokens"] == 200_000
+    assert catalog.resolve("p/other").backend["max_input_tokens"] is None  # unknown: unchecked
+    assert catalog.resolve("p/big", max_input_tokens=150_000).backend["max_input_tokens"] == 150_000
+    assert catalog.resolve("p/other", max_input_tokens=9).backend["max_input_tokens"] == 9
+    with pytest.raises(CatalogError, match="over the model's context window of 200000"):
+        catalog.resolve("p/big", max_input_tokens=200_001)
+    for bad in (0, -1, 1.5, True, "100"):
+        with pytest.raises(CatalogError, match="max_input_tokens is a positive int"):
+            catalog.resolve("p/other", max_input_tokens=bad)
+
+
+def test_every_backend_of_the_catalog_takes_the_input_ceiling():
+    for provider in CATALOG.providers:
+        backend = CATALOG.resolve(provider.key, "m", max_input_tokens=1000).backend
+        assert backend.max_input_tokens == 1000

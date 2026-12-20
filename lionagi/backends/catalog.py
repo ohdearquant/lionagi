@@ -64,7 +64,8 @@ class Model:
 @dataclass(frozen=True)
 class Provider:
     """One provider: the names it answers to, the factory that makes its backend for a model, and its
-    table of models. The factory is called with `model=` and `max_tokens=` and the caller's options.
+    table of models. The factory is called with `model=`, `max_tokens=` and `max_input_tokens=`, and
+    the caller's options.
 
     A model name reads the entry it contains that is longest (ADR-0140 D5), so a dated release reads
     its family's row; two entries of that length both contained in it is refused, not guessed."""
@@ -160,7 +161,10 @@ class Catalog:
         The name splits at its first '/', so a model that carries its own slash, as OpenRouter's
         `deepseek/deepseek-v4` does, is kept whole. The output limit sent is the model's ceiling where
         the catalog names one and DEFAULT_MAX_TOKENS where it does not; a `max_tokens` the caller
-        passes is sent as asked, and refused when it is over the ceiling."""
+        passes is sent as asked, and refused when it is over the ceiling. The input ceiling the
+        backend refuses a request over is the model's context window, None where the catalog names
+        none; a `max_input_tokens` the caller passes is used as asked, and refused when it is over
+        the window (lionagi ADR-0130)."""
         if model is None:
             name, _, model = name.partition("/") if isinstance(name, str) else (name, "", "")
         if not isinstance(model, str) or not model.strip():
@@ -183,7 +187,21 @@ class Catalog:
                 f"{provider.key}/{model}: max_tokens {asked} is over the model's ceiling of {facts.max_output}"
             )
         limit = asked if asked is not None else facts.max_output or DEFAULT_MAX_TOKENS
-        backend = provider.factory(model=model, max_tokens=limit, **options)
+        ceiling = options.pop("max_input_tokens", None)
+        if ceiling is not None and (type(ceiling) is not int or ceiling <= 0):
+            raise CatalogError(f"max_input_tokens is a positive int, not {ceiling!r}")
+        window = facts.context_window
+        if ceiling is not None and window is not None and ceiling > window:
+            raise CatalogError(
+                f"{provider.key}/{model}: max_input_tokens {ceiling} is over the model's context"
+                f" window of {window}"
+            )
+        backend = provider.factory(
+            model=model,
+            max_tokens=limit,
+            max_input_tokens=ceiling if ceiling is not None else window,
+            **options,
+        )
         return Resolved(provider=provider.key, model=model, facts=facts, backend=backend)
 
 
