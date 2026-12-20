@@ -90,6 +90,10 @@ comes back to a run refuses it as `invalid`. A run opened with `continues` count
 already written, so it writes only its own entries, and the chain is the whole of what a later
 restore needs.
 
+A history replays whole and in order: entries whose seqs are not 0, 1, 2 and on are refused before
+anything runs, since a value, a result pointer and a directive each name their entry by seq and a
+missing or reordered row would point them at another one.
+
 The replay admits each turn's values in order and the fold lands where it did
 ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)). No command of a replayed turn runs
 again: a command that had no result is the caller's to name to the model, as a `notice` (D1), never a

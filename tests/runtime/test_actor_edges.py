@@ -5,6 +5,7 @@ has ended or was cancelled, the fold stopping at half its budget, and a command 
 door the loop does not watch."""
 
 import asyncio
+import dataclasses
 import gc
 from types import SimpleNamespace
 from typing import Any
@@ -809,7 +810,8 @@ def test_a_history_that_does_not_replay_leaves_no_live_run(twice, store):
         calls.append(1)
         return 'OUT{answer: "ok"}'
 
-    request = RunRequest(max_turns=1, history=(entry, entry) if twice else (entry,))
+    again = dataclasses.replace(entry, seq=1)  # in order, so only the alias twice refuses it
+    request = RunRequest(max_turns=1, history=(entry, again) if twice else (entry,))
     if twice:
         with pytest.raises(ValueError):
             asyncio.run(actor.run(Profile("p"), request, backend))

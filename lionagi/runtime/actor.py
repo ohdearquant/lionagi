@@ -875,6 +875,14 @@ class Actor:
         stop: Callable[[], bool] | None = None,
     ) -> Run:
         self.check(profile)
+        for i, e in enumerate(request.history):
+            # the replay numbers entries as it appends them, and a value, a result pointer or a
+            # directive names its entry by seq: a gap or a reordered row would point them elsewhere
+            if e.seq != i:
+                raise ValueError(
+                    f"history entry {i} holds seq {e.seq}: a history replays whole and in order"
+                    " from seq 0, so a missing or reordered entry is refused"
+                )
         run = Run(self, profile, request)
         run.plan = getattr(backend, "plan", None)
         subset = self.subset(profile)
