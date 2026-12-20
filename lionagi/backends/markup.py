@@ -13,7 +13,7 @@ import re
 
 from lionagi.runtime.lndl import _constructs
 
-__all__ = ("normalize", "tool_calls_text")
+__all__ = ("native_calls_text", "normalize", "tool_calls_text")
 
 
 # DeepSeek wraps tag-shaped text in its native tool-call markup: `<lact a1>` arrives as
@@ -177,4 +177,58 @@ def tool_calls_text(calls: list[dict]) -> str:
         parts.append(
             f"<lact {alias}>{name}({', '.join(f'{k}={v!r}' for k, v in args.items())})</lact>"
         )
+    return "\n".join(parts)
+
+
+# an alias as the parser reads one, never one OUT{} would take for a Python literal
+_ALIAS = re.compile(r"[A-Za-z_]\w*")
+_LITERALS = ("True", "False", "None")
+
+
+def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) -> str:
+    """A turn answered through tool schemas the backend offered (lionagi ADR-0157 D3), as one text: the
+    answer's text, then each call in the order the provider gave them, written as the <lact> of the
+    same command, so the parse, the privilege check, the handler and the record are the ones an LNDL
+    answer reaches.
+
+    `names` maps the name each tool was offered under to its command; a call naming a tool that was not
+    offered keeps the name it gave, and the runtime refuses it as unknown. A call's id is its alias when
+    the parser reads it as one, so the record names it as the provider did; otherwise, or when the id
+    is used twice, the alias is derived from the call. Arguments are written as Python literals, which
+    the parser reads back as the same values, tag-shaped text inside a string included. Arguments that
+    are not a JSON object are handed on whole as `arguments`, so the model is told the call did not
+    read as its command's fields rather than having it run with fields guessed."""
+    parts = [content] if content else []
+    seen: dict[str, int] = {}
+    used: set[str] = set()
+    for call in calls:
+        fn = call.get("function") or {}
+        offered = str(fn.get("name") or "")
+        name = names.get(offered, offered)
+        raw = fn.get("arguments")
+        try:
+            args = (
+                # a call to a command with no fields often comes with no arguments at all
+                json.loads(raw.strip() or "{}", parse_constant=_refused)
+                if isinstance(raw, str)
+                else dict(raw or {})
+            )
+        except (ValueError, TypeError, RecursionError):
+            args = None
+        if not isinstance(args, dict):
+            written = f"arguments={raw!r}"
+        else:
+            written = ", ".join(f"{k}={v!r}" for k, v in args.items())
+        ident = call.get("id")
+        if (
+            isinstance(ident, str)
+            and _ALIAS.fullmatch(ident)
+            and ident not in _LITERALS
+            and ident not in used
+        ):
+            alias = ident
+        else:
+            alias = _alias(json.dumps(call, sort_keys=True), seen)
+        used.add(alias)
+        parts.append(f"<lact {alias}>{name}({written})</lact>")
     return "\n".join(parts)

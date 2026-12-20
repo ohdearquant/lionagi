@@ -10,6 +10,8 @@ The conversion below is everything that changes in a record's text:
   module moved to ``tests/runtime/`` is repointed there;
 - the sections of lion1 ADR-0007 that describe notes are marked removed by ADR-0147 D3, and its
   S2, whose point stands beside a note store, is marked amended;
+- the constraint of lion1 ADR-0004 that native tool calling reverses for the backends built for
+  it (its C4) is marked amended by ADR-0157 D3;
 - lion1 ADR-0001, ADR-0005 and ADR-0006, which name notes in passing, open with a banner saying
   which of their mentions describe lion1's notes;
 - a path naming lion1's notes module (``src/lion1/notes.py`` or ``hub/notes.py``) is marked as
@@ -44,6 +46,11 @@ SOURCE_COMMIT = "30d3aa88c50c42ada90bf296a725168ab43ac78d"
 
 AMENDMENT = "[ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7"
 REMOVED = "[ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3"
+NATIVE = "[ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D3"
+
+# The constraint of lion1 ADR-0004 that native tool calling reverses for the backends built for it
+# (ADR-0157 D3), as its heading opens in the source.
+NATIVE_HEADING = "### C4:"
 
 
 @dataclass(frozen=True)
@@ -299,6 +306,20 @@ def _mark_notes(body: str) -> str:
     return "\n".join(out)
 
 
+def _mark_native(body: str) -> str:
+    lines = body.split("\n")
+    at = [i for i, line in enumerate(lines) if line.startswith(NATIVE_HEADING)]
+    if len(at) != 1:
+        raise ConversionError(f"lion1 ADR-0004 holds {len(at)} headings opening {NATIVE_HEADING}")
+    mark = [
+        "",
+        f"> **Amended by {NATIVE}.** A backend built for native calling sends the specs of the",
+        "> profile it serves as the provider's tool schemas, and rebuilds a native call beside text",
+        "> as the text followed by the call. For every other backend this constraint holds unchanged.",
+    ]
+    return "\n".join(lines[: at[0] + 1] + mark + lines[at[0] + 1 :])
+
+
 def _tidy(text: str) -> str:
     """`text` with one blank line where it had several, outside code fences, and ``text`` on
     every fence that opens without a language; a fence's contents are left as they are."""
@@ -327,6 +348,8 @@ def convert(n: int, source: str) -> str:
         )
     if n == 7:
         after = _mark_notes(after)
+    if n == 4:
+        after = _mark_native(after)
     converted = _paths(_references(f"{title}\n{after}"))
     if "[[" in converted:
         line = next(x for x in converted.split("\n") if "[[" in x)

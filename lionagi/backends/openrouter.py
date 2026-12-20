@@ -24,6 +24,7 @@ import asyncio
 import http.client
 import ipaddress
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -31,7 +32,10 @@ import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from dataclasses import dataclass, field
 
+from pydantic import BaseModel
+
 from lionagi.runtime.actor import Message, Reply
+from lionagi.runtime.spec import Spec, spec_name
 
 from ._transport import (
     _KEY,
@@ -43,7 +47,7 @@ from ._transport import (
     _windows,
 )
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
-from .markup import normalize, tool_calls_text
+from .markup import native_calls_text, normalize, tool_calls_text
 
 __all__ = (
     "URL",
@@ -87,10 +91,17 @@ class ChatCompletions:
     routing: bool = True  # OpenRouter's own request fields and headers; off for every other server
     # the body field the output limit rides: OpenAI's newer models take only max_completion_tokens
     limit_field: str = "max_tokens"
+    # the specs offered as the provider's tool schemas, for a run that uses native tool calling
+    # (lionagi ADR-0157 D3): built with the specs of the profile the backend serves; empty sends none
+    tools: tuple[Spec, ...] = ()
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
+    _schemas: list[dict] = field(init=False, repr=False, compare=False, default_factory=list)
+    _names: dict[str, str] = field(init=False, repr=False, compare=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         _endpoint(self.url)
+        self.tools = tuple(self.tools)
+        self._schemas, self._names = _tool_schemas(self.tools)
         if self.limit_field not in ("max_tokens", "max_completion_tokens"):
             raise ValueError(
                 f"limit_field is max_tokens or max_completion_tokens, not {self.limit_field!r}"
@@ -123,6 +134,8 @@ class ChatCompletions:
             body["reasoning"] = self.reasoning
         if self.stop:
             body["stop"] = self.stop
+        if self._schemas:
+            body["tools"] = self._schemas
         return body
 
     async def __call__(self, messages: list[Message]) -> str:
@@ -199,7 +212,11 @@ class ChatCompletions:
                 message = choice.get("message") or {}
                 text = message.get("content") or ""
                 finish = choice.get("finish_reason")
-                if not text and message.get("tool_calls"):
+                if self._schemas and message.get("tool_calls"):
+                    # tools were offered, and the answer is its text then its calls in order, each
+                    # written as the LNDL of the same command (lionagi ADR-0157 D3)
+                    text = native_calls_text(text, message["tool_calls"], self._names)
+                elif not text and message.get("tool_calls"):
                     # No tools were offered, so the model wrote its turn in its native tool-call format
                     # and the provider parsed it out of the content. That is the model's turn: the tag
                     # text sits in the call's name, and it is handed back as the text the model wrote
@@ -246,7 +263,7 @@ class ChatCompletions:
             if len(spent) > 1:
                 envelope["attempt_usage"] = spent
             refused = None
-            if message.get("content") and message.get("tool_calls"):
+            if not self._schemas and message.get("content") and message.get("tool_calls"):
                 # the model's turn in both channels: read by halves, either could run without the other,
                 # so none of it runs and the model is told (ADR-0151/C4); the envelope keeps the calls
                 refused = (
@@ -311,6 +328,36 @@ class ChatCompletions:
 
 
 OpenRouter = ChatCompletions  # the backend at its defaults: OpenRouter's endpoint, routing on
+
+# the names the chat-completions protocol takes for a tool
+_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
+    """Each spec as the provider's tool schema, derived from the spec alone, and the map from the name
+    each is offered under back to its command. A command's dots, which the protocol does not take in
+    a name, are offered as `__`; two specs offered under one name are refused, as is a name the
+    protocol would refuse."""
+    schemas: list[dict] = []
+    names: dict[str, str] = {}
+    for spec in specs:
+        if not (isinstance(spec, type) and issubclass(spec, BaseModel)):
+            raise TypeError(f"tools are specs, Pydantic model classes, not {spec!r}")
+        command = spec_name(spec)
+        offered = command.replace(".", "__")
+        if not _TOOL_NAME.fullmatch(offered):
+            raise ValueError(f"spec {command!r} has no name a tool schema takes: {offered!r}")
+        if offered in names:
+            raise ValueError(
+                f"specs {names[offered]!r} and {command!r} are both offered as {offered!r}"
+            )
+        names[offered] = command
+        schema = spec.model_json_schema()
+        function = {"name": offered, "parameters": schema}
+        if schema.get("description"):
+            function["description"] = schema["description"]
+        schemas.append({"type": "function", "function": function})
+    return schemas, names
 
 
 def _endpoint(url: object) -> None:

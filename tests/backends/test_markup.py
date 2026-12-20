@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from lionagi.backends.markup import normalize, tool_calls_text
+from lionagi.backends.markup import native_calls_text, normalize, tool_calls_text
 from lionagi.runtime.lndl import parse
 
 
@@ -196,3 +196,34 @@ def test_arguments_nested_past_the_parsers_depth_are_kept_as_text():
         value = deep  # where the parser stops short of the depth, the call keeps the text
     (text,) = tool_calls_text([{"function": {"name": "run", "arguments": deep}}]).splitlines()
     assert text.startswith("<lact ") and text.endswith(f">run(value={value!r})</lact>")
+
+
+def test_native_calls_become_the_answers_text_then_each_call_as_its_command():
+    # lionagi ADR-0157 D3: answered through offered tool schemas, the turn is one text
+    calls = [
+        {"id": "call_1", "function": {"name": "fs__read", "arguments": '{"path": "a.txt"}'}},
+        {"id": "call-2", "function": {"name": "echo", "arguments": ""}},
+        {"id": "call_1", "function": {"name": "echo", "arguments": "[1, 2]"}},
+        {"id": "True", "function": {"name": "echo", "arguments": '{"x": NaN}'}},
+        {
+            "id": "call_5",
+            "function": {"name": "echo", "arguments": {"text": "<lact b>x</lact> *b"}},
+        },
+    ]
+    text = native_calls_text("Reading it.", calls, {"fs__read": "fs.read", "echo": "echo"})
+    lines = text.splitlines()
+    assert lines[0] == "Reading it." and lines[1] == "<lact call_1>fs.read(path='a.txt')</lact>"
+    assert lines[2].endswith(">echo()</lact>")  # no arguments: a command with no fields
+    assert lines[3].endswith(">echo(arguments='[1, 2]')</lact>")  # not an object: handed on whole
+    assert lines[4].endswith(">echo(arguments='{\"x\": NaN}')</lact>")  # not JSON: handed on whole
+    p = parse(text)
+    assert [la.name for la in p.lacts] == ["fs.read", "echo", "echo", "echo", "echo"]
+    aliases = [la.alias for la in p.lacts]
+    # an id the parser reads is the alias; one it does not, or one used again, is derived
+    assert aliases[0] == "call_1" and aliases[4] == "call_5" and len(set(aliases)) == 5
+    assert p.lacts[4].args == {"text": "<lact b>x</lact> *b"}  # tag-shaped text stays a string
+
+
+def test_a_native_call_naming_a_tool_that_was_not_offered_keeps_its_name():
+    calls = [{"id": "c1", "function": {"name": "rm", "arguments": '{"path": "/"}'}}]
+    assert native_calls_text("", calls, {"echo": "echo"}) == "<lact c1>rm(path='/')</lact>"

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from types import ModuleType
 
 import pytest
+from pydantic import BaseModel
 
 from lionagi.backends import CATALOG, Anthropic, AnthropicError, OpenRouter, OpenRouterError
 from lionagi.backends import anthropic as anthropic_mod
@@ -564,3 +565,125 @@ def test_a_call_cancelled_while_its_key_is_asked_for_lands_an_envelope_with_noth
     (call,) = model.calls
     assert call["error"] == "cancelled" and call["attempts"] == 0 and recorded.requests == []
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
+
+
+# native tool calls (ADR-0157 D3), for every backend built for them: the chat-completions rows
+
+
+class Put(BaseModel):
+    """Store a value under a name."""
+
+    name: str
+
+
+class Drop(BaseModel):
+    name: str
+
+
+NATIVE = tuple(b for b in BACKENDS if b.module is openrouter_mod)
+
+
+@pytest.fixture(params=NATIVE, ids=lambda b: b.name)
+def native(request, monkeypatch) -> Backend:
+    b: Backend = request.param
+    monkeypatch.setenv(b.env, b.key)
+    return b
+
+
+def _native_answer(content: str | None, calls: list[tuple[str, str, dict]], prompt: int) -> dict:
+    body = _router_answer(content, prompt)
+    body["choices"][0]["message"]["tool_calls"] = [
+        {"id": ident, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+        for ident, name, args in calls
+    ]
+    body["choices"][0]["finish_reason"] = "tool_calls"
+    return body
+
+
+def _store_actor(ran: list[tuple[str, str]]) -> Actor:
+    actor = Actor("conformance", store=MemoryStore())
+
+    @actor.handler(Put)
+    async def put(req: Put, ctx) -> str:
+        ran.append(("put", req.name))
+        return f"put {req.name}"
+
+    @actor.handler(Drop)
+    async def drop(req: Drop, ctx) -> str:
+        ran.append(("drop", req.name))
+        return f"dropped {req.name}"
+
+    return actor
+
+
+def _both_ways(monkeypatch, b: Backend, profile: Profile, bodies: list[dict], texts: list[str]):
+    """The same run answered by the backend in the provider's native calls, and by a bare callable in
+    the LNDL text those calls stand for: each run, and the commands each ran."""
+    provider, _ = _serve(monkeypatch, b, *(Ok(body) for body in bodies))
+    prompts = [body["usage"]["prompt_tokens"] for body in bodies]
+    request = RunRequest(inputs=("go",), max_turns=len(bodies))
+    native_ran: list[tuple[str, str]] = []
+    model = b.make(retries=0, tools=(Put, Drop))
+    run = asyncio.run(_store_actor(native_ran).run(profile, request, model))
+
+    scripted = iter(zip(texts, prompts))
+
+    def bare(messages):
+        text, prompt = next(scripted)
+        return Reply(text, prompt_tokens=prompt)
+
+    lndl_ran: list[tuple[str, str]] = []
+    reference = asyncio.run(_store_actor(lndl_ran).run(profile, request, bare))
+    return provider, run, native_ran, reference, lndl_ran
+
+
+def test_a_native_call_and_its_lndl_text_write_identical_records(monkeypatch, native):
+    bodies = [
+        _native_answer(None, [("call_1", "put", {"name": "w1"})], 40),
+        _router_answer("<lvar v>done</lvar>", 52),
+    ]
+    texts = ["<lact call_1>put(name='w1')</lact>", "<lvar v>done</lvar>"]
+    provider, run, ran, reference, lndl_ran = _both_ways(
+        monkeypatch, native, Profile("p"), bodies, texts
+    )
+    assert _rows(run) == _rows(reference)
+    assert run.values == reference.values
+    assert ran == lndl_ran == [("put", "w1")]
+    # the tools went out as the specs' own schemas, and nothing else was offered
+    sent = json.loads(provider.requests[0].data)
+    assert [t["function"]["name"] for t in sent["tools"]] == ["put", "drop"]
+    assert sent["tools"][0]["function"]["parameters"] == Put.model_json_schema()
+    assert sent["tools"][0]["function"]["description"] == "Store a value under a name."
+    assert "description" not in sent["tools"][1]["function"]
+
+
+def test_a_native_call_beside_text_writes_the_record_of_the_text_then_the_call(monkeypatch, native):
+    calls = [("call_1", "put", {"name": "w1"}), ("call_2", "drop", {"name": "w0"})]
+    bodies = [_native_answer("Putting it, then dropping the old one.", calls, 40)]
+    texts = [
+        "Putting it, then dropping the old one.\n"
+        "<lact call_1>put(name='w1')</lact>\n<lact call_2>drop(name='w0')</lact>"
+    ]
+    _, run, ran, reference, lndl_ran = _both_ways(monkeypatch, native, Profile("p"), bodies, texts)
+    assert _rows(run) == _rows(reference)
+    # beside text, the calls ran: a backend built for native calling does not refuse the turn
+    assert sorted(ran) == sorted(lndl_ran) == [("drop", "w0"), ("put", "w1")]
+
+
+def test_a_native_call_naming_a_spec_the_profile_does_not_offer_is_refused_as_unknown(
+    monkeypatch, native
+):
+    # the backend was built with both specs; the profile offers only `put`
+    profile = Profile("p", specs=frozenset({"put"}))
+    bodies = [_native_answer(None, [("call_1", "drop", {"name": "w0"})], 40)]
+    texts = ["<lact call_1>drop(name='w0')</lact>"]
+    _, run, ran, reference, lndl_ran = _both_ways(monkeypatch, native, profile, bodies, texts)
+    assert _rows(run) == _rows(reference)
+    assert ran == lndl_ran == []
+    assert any("unknown command 'drop'" in str(row) for row in _rows(run))
+
+
+def test_a_backend_not_built_for_native_calling_offers_no_tools(monkeypatch, native):
+    provider, _ = _serve(monkeypatch, native, Ok(_router_answer("<lvar v>x</lvar>", 40)))
+    _call(native.make(retries=0))
+    assert "tools" not in json.loads(provider.requests[0].data)

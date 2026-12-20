@@ -115,6 +115,10 @@ run.
 
 ### C4: A provider's native tool call is read back as the text the model wrote, then dispatched _(enforced: mechanical)_ ^c4
 
+> **Amended by [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D3.** A backend built for native calling sends the specs of the
+> profile it serves as the provider's tool schemas, and rebuilds a native call beside text
+> as the text followed by the call. For every other backend this constraint holds unchanged.
+
 - **Subject**: every backend response.
 - **Violated when**: a tool schema is forwarded to a provider, a native tool call carrying LNDL is
   refused, or a message carrying the loop's own frame is executed.

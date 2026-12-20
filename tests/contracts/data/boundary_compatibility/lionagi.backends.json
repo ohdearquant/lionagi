@@ -21,7 +21,7 @@
       "__all__ = (\n    \"CredentialError\",\n    \"CredentialProvider\",\n    \"Environment\",\n    \"Key\",\n    \"Keychain\",\n    \"LABEL\",\n    \"ask\",\n    \"named\",\n)"
     ],
     "lionagi/backends/markup.py": [
-      "__all__ = (\"normalize\", \"tool_calls_text\")"
+      "__all__ = (\"native_calls_text\", \"normalize\", \"tool_calls_text\")"
     ],
     "lionagi/backends/openrouter.py": [
       "__all__ = (\n    \"URL\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
@@ -49,6 +49,7 @@
       "named"
     ],
     "lionagi/backends/markup.py": [
+      "native_calls_text",
       "normalize",
       "tool_calls_text"
     ],

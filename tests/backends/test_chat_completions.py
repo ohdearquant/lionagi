@@ -5,6 +5,7 @@ import io
 import json
 
 import pytest
+from pydantic import BaseModel
 
 from lionagi.backends import CATALOG, ChatCompletions, ChatCompletionsError
 from lionagi.backends import openrouter as mod
@@ -182,3 +183,32 @@ def test_a_caller_can_still_hand_a_provider_its_own_credentials():
 
     mine = Environment("MY_GROQ_KEY")
     assert CATALOG.resolve("groq/m", credentials=mine).backend.credentials is mine
+
+
+def test_tools_are_specs_each_offered_under_one_name_the_protocol_takes():
+    # lionagi ADR-0157 D3: the schemas come from the specs alone, a dotted command offered with `__`
+    class Read(BaseModel):
+        __spec_name__ = "fs.read"
+        path: str
+
+    class Clash(BaseModel):
+        __spec_name__ = "fs__read"
+        path: str
+
+    class Spaced(BaseModel):
+        __spec_name__ = "has space"
+
+    model = ChatCompletions(model="m", tools=[Read])
+    assert model.tools == (Read,) and model._names == {"fs__read": "fs.read"}
+    assert model._schemas == [
+        {
+            "type": "function",
+            "function": {"name": "fs__read", "parameters": Read.model_json_schema()},
+        }
+    ]
+    with pytest.raises(TypeError, match="tools are specs"):
+        ChatCompletions(model="m", tools=(dict,))
+    with pytest.raises(ValueError, match="both offered as 'fs__read'"):
+        ChatCompletions(model="m", tools=(Read, Clash))
+    with pytest.raises(ValueError, match="no name a tool schema takes"):
+        ChatCompletions(model="m", tools=(Spaced,))
