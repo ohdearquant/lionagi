@@ -123,11 +123,14 @@ class Reply(str):
     """A backend's text with the provider's prompt count for the call (fresh input, cache read and cache
     write), None when the provider did not say; the actor anchors its `context:` figure on it. `cost` is
     what the call cost when the provider says, summed by the run against its `cost_budget`. With
-    `refused`, the backend would not hand the text on as a turn: none of it runs and the model is told why."""
+    `refused`, the backend would not hand the text on as a turn: none of it runs and the model is told why.
+    With `limited`, the provider stopped the reply at its output limit: the text is what came before the
+    cut, and the model is told its end was never received."""
 
     prompt_tokens: int | None
     cost: float | None
     refused: str | None
+    limited: bool
 
     def __new__(
         cls,
@@ -135,11 +138,13 @@ class Reply(str):
         prompt_tokens: int | None = None,
         cost: float | None = None,
         refused: str | None = None,
+        limited: bool = False,
     ) -> Reply:
         reply = super().__new__(cls, text)
         reply.prompt_tokens = prompt_tokens
         reply.cost = cost
         reply.refused = refused
+        reply.limited = limited
         return reply
 
 
@@ -476,6 +481,7 @@ class Run:
         self.retry_error: str | None = None
         self.idle_note: str | None = None  # the last turn carried no LNDL; told once
         self.idle_turns = 0  # consecutive turns without LNDL
+        self.limited = False  # the last reply was stopped at the output limit; told once
         self.replied = (
             False  # under a conversation (request.wait), the last turn was the reply: plain text, or
             # commands that all landed (the work was done on the model's own tools; the turn carried
@@ -1032,6 +1038,7 @@ class Actor:
                 reported = getattr(text, "prompt_tokens", None)
                 cost = getattr(text, "cost", None)
                 refused = getattr(text, "refused", None)
+                limited = run.limited = getattr(text, "limited", False) is True
                 if isinstance(text, str):
                     text = str(
                         text
@@ -1078,7 +1085,10 @@ class Actor:
                         check_script(program, subset.names(), run.known)
                 except lndl.LNDLError as e:
                     m.meta["unread"] = True  # a resumed log reads the refusal, not the turn again
-                    run.idle_turns = 0  # a turn refused whole held something: it was not idle
+                    # a turn refused whole held something: it was not idle, unless the reply was
+                    # stopped at the output limit, which ran nothing and is counted like an idle turn
+                    # so a row of them ends at max_idle (ADR-0137 D2)
+                    run.idle_turns = run.idle_turns + 1 if limited else 0
                     run.repairs.update(
                         getattr(e, "repairs", ())
                     )  # the readings before the one that failed
@@ -1125,17 +1135,28 @@ class Actor:
                     self._declare(run, program, m.seq)
                     referenced = _referenced(program)
                     tasks = self._dispatch(run, program, subset)
-                if request.wait is not None and not acted:
+                # what the turn set going: a command started or OUT{} reached, a refused call aside
+                ran = bool(tasks) or program.out is not None
+                if request.wait is not None and not acted and not limited:
                     run.replied = True  # the reply; the other side speaks next
-                elif not spoke:
+                elif not spoke or (limited and not ran):
+                    # a reply stopped at the output limit is no finished answer: one that set nothing
+                    # going is idle whatever it held, and the limit note names why (ADR-0137 D2)
                     run.idle_turns += 1
                     stray = lndl.stray_tags(text, subset.names())
-                    run.idle_note = "your last turn contained no LNDL, so nothing was executed" + (
-                        f"; <{stray[0]}> is not a command call, write <lact a1>{stray[0]}(...)</lact>"
-                        if stray
-                        else ""
+                    run.idle_note = (
+                        None
+                        if limited
+                        else (
+                            "your last turn contained no LNDL, so nothing was executed"
+                            + (
+                                f"; <{stray[0]}> is not a command call, write <lact a1>{stray[0]}(...)</lact>"
+                                if stray
+                                else ""
+                            )
+                        )
                     )
-                    if run.idle_turns >= 2:
+                    if run.idle_turns >= 2 and not limited:
                         run.idle_note += (
                             "; there is no tool-call API in this conversation, the tags are literal text "
                             'in your reply, for example <lact a1>list_dir(path=".")</lact>'
@@ -1901,6 +1922,12 @@ class Actor:
             lines.append(f"your last turn could not be read{again}: {run.retry_error}")
         if run.idle_note:
             lines.append(run.idle_note)
+        if run.limited:
+            lines.append(
+                "your last reply was stopped at the output limit, so its end was never received and "
+                "nothing after the cut ran: do less in one turn"
+            )
+            run.limited = False
         if run.same_turns:
             lines.append(
                 f"your last turn was identical to the one before it ({run.same_turns + 1} times now); "

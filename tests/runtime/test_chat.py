@@ -8,7 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi.runtime import Actor, Context, Kind, Profile, RunRequest
-from lionagi.runtime.actor import DEFAULT_HANDLERS, Stopped
+from lionagi.runtime.actor import DEFAULT_HANDLERS, Reply, Stopped
 from lionagi.runtime.chat import END, chat, line
 from lionagi.runtime.record import Record
 from tests.runtime.stores import store as fresh_store
@@ -59,6 +59,57 @@ def test_a_plain_turn_is_the_reply_and_the_next_message_is_in_the_same_record():
     )
     assert "no LNDL" not in rendered and "nothing was executed" not in rendered
     assert [e.seq for e in said] == [e.seq for e in run.record] == list(range(len(run.record)))
+
+
+def test_a_reply_stopped_at_the_output_limit_is_not_the_reply_and_the_model_goes_on():
+    turns = iter([Reply("Here is the first half of", limited=True), Reply("Here is all of it.")])
+
+    async def backend(messages):
+        return next(turns)
+
+    actor, profile = talker()
+    run = asyncio.run(chat(actor, profile, backend, asks("hi", "/quit"), say=lambda e: None))
+    assert isinstance(run.outcome, Stopped) and run.turn == 2
+    assert [e.content for e in run.record if e.kind is Kind.TEXT] == [
+        "Here is the first half of",
+        "Here is all of it.",
+    ]
+
+
+def test_the_output_limit_is_told_once_even_when_the_next_call_is_cut_short():
+    # the turn after a cut reply is interrupted: no reply came of it, and the next view does not
+    # tell the limit a second time
+    actor, profile = talker()
+    started = asyncio.Event()
+    calls: list[str] = []
+    note = "stopped at the output limit"
+
+    async def backend(messages):
+        calls.append("\n".join(m.content for m in messages))
+        if len(calls) == 1:
+            return Reply("Here is the first half of", limited=True)
+        if len(calls) == 2:
+            started.set()
+            await asyncio.sleep(30)
+        return "Back to you."
+
+    async def cut_when_started():
+        await started.wait()
+        next(iter(actor.runs.values())).interrupt()
+
+    async def main():
+        cutter = asyncio.ensure_future(cut_when_started())
+        try:
+            return await asyncio.wait_for(
+                chat(actor, profile, backend, asks("go", "still there?", None), say=lambda e: None),
+                timeout=5,
+            )
+        finally:
+            cutter.cancel()
+
+    asyncio.run(main())
+    assert len(calls) == 3
+    assert calls[1].count(note) == 1 and calls[2].count(note) == 1
 
 
 @pytest.mark.parametrize("last", [None, *END, "  /q  "])
