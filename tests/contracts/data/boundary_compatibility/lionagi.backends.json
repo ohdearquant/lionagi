@@ -1,11 +1,7 @@
 {
   "environment_lookups": {
-    "lionagi/backends/anthropic.py": [
-      "os.environ.get:\"ANTHROPIC_API_KEY\""
-    ],
-    "lionagi/backends/openrouter.py": [
-      "os.environ.get:\"OPENROUTER_API_KEY\"",
-      "os.environ.get:\"OPENROUTER_KEYCHAIN_ACCOUNT\""
+    "lionagi/backends/credentials.py": [
+      "os.environ.get:self.variable"
     ]
   },
   "package_exports": {
@@ -15,21 +11,31 @@
       "__all__ = (\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
     ],
     "lionagi/backends/anthropic.py": [
-      "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"api_key\",\n    \"priced\",\n    \"Anthropic\",\n)"
+      "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"priced\",\n    \"Anthropic\",\n)"
+    ],
+    "lionagi/backends/credentials.py": [
+      "__all__ = (\n    \"CredentialError\",\n    \"CredentialProvider\",\n    \"Environment\",\n    \"Key\",\n    \"Keychain\",\n    \"LABEL\",\n    \"ask\",\n    \"named\",\n)"
     ],
     "lionagi/backends/markup.py": [
       "__all__ = (\"normalize\", \"tool_calls_text\")"
     ],
     "lionagi/backends/openrouter.py": [
-      "__all__ = (\n    \"URL\",\n    \"OpenRouterError\",\n    \"api_key\",\n    \"OpenRouter\",\n)"
+      "__all__ = (\n    \"URL\",\n    \"OpenRouterError\",\n    \"OpenRouter\",\n)"
     ]
   },
   "public_definitions": {
     "lionagi/backends/anthropic.py": [
       "Anthropic",
       "AnthropicError",
-      "api_key",
       "priced"
+    ],
+    "lionagi/backends/credentials.py": [
+      "CredentialError",
+      "Environment",
+      "Key",
+      "Keychain",
+      "ask",
+      "named"
     ],
     "lionagi/backends/markup.py": [
       "normalize",
@@ -37,8 +43,7 @@
     ],
     "lionagi/backends/openrouter.py": [
       "OpenRouter",
-      "OpenRouterError",
-      "api_key"
+      "OpenRouterError"
     ]
   }
 }

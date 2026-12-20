@@ -5,10 +5,8 @@ provider's prefix cache can hit on everything that did not change since the last
 cost come back on the response (`usage.cost` when `usage: {include: true}` is asked for), so the
 bench reads them off the envelope like the CLI's.
 
-The key is `OPENROUTER_API_KEY` in the environment, else the macOS keychain item of that service
-name under the account `OPENROUTER_KEYCHAIN_ACCOUNT` names. There is no default account: a keychain can
-hold several items of that service, and the unqualified lookup returned an expired one. It is never
-logged.
+The key comes from the backend's credential provider, asked once per call, by default
+`OPENROUTER_API_KEY` in the environment (ADR-0157 D5). It is never logged.
 """
 
 from __future__ import annotations
@@ -16,8 +14,6 @@ from __future__ import annotations
 import asyncio
 import http.client
 import json
-import os
-import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -29,68 +25,29 @@ from lionagi.runtime.actor import Message, Reply
 from .anthropic import (
     _KEY,
     _KEY_FORM,
-    _LABEL,
-    _SECURITY,
-    _named,
     _redact,
     _retry_after,
     _scrubbed,
     _wait,
     _windows,
 )
+from .credentials import CredentialError, CredentialProvider, Environment, ask, named
 from .markup import normalize, tool_calls_text
 
 __all__ = (
     "URL",
     "OpenRouterError",
-    "api_key",
     "OpenRouter",
 )
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
+ENV = "OPENROUTER_API_KEY"  # the variable the default credential provider reads
 
 
 class OpenRouterError(RuntimeError):
     def __init__(self, message: str, retry_after: float | None = None) -> None:
         super().__init__(message)
         self.retry_after = retry_after  # the refusing response's `Retry-After`, in seconds
-
-
-def api_key() -> str:
-    """The key: `OPENROUTER_API_KEY` from the environment, else the keychain item under the account
-    `OPENROUTER_KEYCHAIN_ACCOUNT` names. The account is checked against the label form before it rides
-    the tool's arguments; a refusal names the source, never a value."""
-    key = os.environ.get("OPENROUTER_API_KEY")
-    if key:
-        return key
-    account = os.environ.get("OPENROUTER_KEYCHAIN_ACCOUNT")
-    if account is None:
-        raise OpenRouterError(
-            "OPENROUTER_API_KEY: not in the environment, and OPENROUTER_KEYCHAIN_ACCOUNT names no "
-            "keychain account to read it from"
-        )
-    if not _named(account):
-        raise OpenRouterError(f"OPENROUTER_KEYCHAIN_ACCOUNT: {_LABEL}")
-    try:
-        out = subprocess.run(  # noqa: S603 - a fixed argv; the account is checked above
-            [
-                _SECURITY,
-                "find-generic-password",
-                "-a",
-                account,
-                "-s",
-                "OPENROUTER_API_KEY",
-                "-w",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        out = None
-    if out is None or out.returncode or not out.stdout.strip():
-        raise OpenRouterError("OPENROUTER_API_KEY: not in the environment and not in the keychain")
-    return out.stdout.strip()
 
 
 @dataclass
@@ -107,6 +64,8 @@ class OpenRouter:
         None  # sequences that end the completion; the text before them is the answer
     )
     retries: int = 4  # on a transient failure (429, 5xx, an empty or errored choice), with backoff
+    # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
+    credentials: CredentialProvider = field(default_factory=lambda: Environment(ENV))
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
 
     def body(self, messages: list[Message]) -> dict:
@@ -136,22 +95,28 @@ class OpenRouter:
 
     async def __call__(self, messages: list[Message]) -> str:
         t0 = time.monotonic()
+        account = None  # the key's account, once the provider has answered
         try:
             body = self.body(messages)
-            key = api_key()
-            if not _KEY.fullmatch(key):
+            got = await ask(self.credentials)
+            if not _KEY.fullmatch(got.value):
                 # refused as the Messages backend refuses it: a trailing newline failed inside the
                 # request, which counted it as sent
-                raise OpenRouterError(f"the OpenRouter key is not {_KEY_FORM}")
+                raise CredentialError(f"{got.source} is not {_KEY_FORM}")
+            key, account = got.value, got.account
             payload = json.dumps(body).encode()
+        except CancelledError:
+            # cancelled while the provider was asked: nothing was sent, and the envelope says so
+            self._bill_failure([], "cancelled", 0, t0)
+            raise
         except Exception as e:
             # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0009/C5)
             unsent = (
                 str(e)
-                if isinstance(e, OpenRouterError)
+                if isinstance(e, (OpenRouterError, CredentialError))
                 else f"the request could not be built: {type(e).__name__}"
             )
-            self._bill_failure([], unsent, 0, t0)
+            self._bill_failure([], unsent, 0, t0, account)
         else:
             unsent = None
         if unsent is not None:
@@ -174,7 +139,7 @@ class OpenRouter:
                     if attempt < self.retries and _transient(str(e)):
                         await asyncio.sleep(_wait(attempt, e.retry_after))
                         continue
-                    self._bill_failure(spent, str(e), attempt + 1, t0)
+                    self._bill_failure(spent, str(e), attempt + 1, t0, account)
                     raise
                 posting = False
                 spent.append(data.get("usage") or {})
@@ -192,7 +157,7 @@ class OpenRouter:
                     if attempt < self.retries and _transient(f"HTTP {err.get('code')}"):
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
-                    self._bill_failure(spent, error, attempt + 1, t0)
+                    self._bill_failure(spent, error, attempt + 1, t0, account)
                     raise OpenRouterError(error)
                 choice = (data.get("choices") or [{}])[0]
                 message = choice.get("message") or {}
@@ -220,7 +185,7 @@ class OpenRouter:
                     await asyncio.sleep(2.0 * 2**attempt)
                     continue
                 error = f"empty answer after {attempt + 1} attempts, finish_reason={finish}"
-                self._bill_failure(spent, error, attempt + 1, t0)
+                self._bill_failure(spent, error, attempt + 1, t0, account)
                 raise OpenRouterError(error)
             envelope = {k: v for k, v in data.items() if k != "choices"}
             envelope["finish_reason"] = choice.get("finish_reason")
@@ -239,6 +204,8 @@ class OpenRouter:
             envelope["usage"] = _usage(spent, data.get("usage") or {})
             envelope["total_cost_usd"] = _cost(spent)
             envelope["cost_complete"] = _complete(spent)
+            if account is not None:
+                envelope["account"] = account
             if len(spent) > 1:
                 envelope["attempt_usage"] = spent
             refused = None
@@ -260,7 +227,7 @@ class OpenRouter:
         except CancelledError:
             if posting:
                 spent.append({})
-            self._bill_failure(spent, "cancelled", sent, t0)
+            self._bill_failure(spent, "cancelled", sent, t0, account)
             raise
         except OpenRouterError:
             raise
@@ -271,13 +238,20 @@ class OpenRouter:
             if posting:
                 spent.append({})
             unread = f"the response could not be read: {type(e).__name__}"
-            self._bill_failure(spent, unread, sent, t0)
+            self._bill_failure(spent, unread, sent, t0, account)
         else:
             self.calls.append(envelope)
             return reply
         raise OpenRouterError(unread)  # past the handler, with no context (lion1 ADR-0009 S32)
 
-    def _bill_failure(self, spent: list[dict], error: str, attempts: int, t0: float) -> None:
+    def _bill_failure(
+        self,
+        spent: list[dict],
+        error: str,
+        attempts: int,
+        t0: float,
+        account: str | None = None,
+    ) -> None:
         """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
         observed (lion1 ADR-0009/C5): the attempts the provider billed, or may have billed (a blank answer,
         then the transport failing); none when it was refused before any, whose cost is a complete
@@ -291,6 +265,9 @@ class OpenRouter:
                 "total_cost_usd": _cost(spent) if spent else 0.0,
                 "cost_complete": _complete(spent),
                 "attempt_usage": spent,
+                # the account as the provider named it, checked again: a name outside the label form
+                # is recorded nowhere
+                **({"account": account} if named(account) else {}),
             }
         )
 

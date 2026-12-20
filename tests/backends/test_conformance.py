@@ -9,8 +9,9 @@ What the suite holds, for every backend (ADR-0157 D2): the same recorded run wri
 the prompt count handed back is the answering attempt's, and none when the provider gave none; every
 started call lands an envelope, failed ones too; only a transient failure is retried, and a
 `Retry-After` is honored up to two minutes; no run of eight of the key's characters past its public
-start reaches an envelope, an error, the answer or the record; and a cancelled call ends with its
-envelope landed.
+start reaches an envelope, an error, the answer or the record; a cancelled call ends with its
+envelope landed; and the key comes from the backend's credential provider, asked once per call, whose
+account names the call's envelope (ADR-0157 D5).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ import pytest
 from lionagi.backends import Anthropic, AnthropicError, OpenRouter, OpenRouterError
 from lionagi.backends import anthropic as anthropic_mod
 from lionagi.backends import openrouter as openrouter_mod
+from lionagi.backends.credentials import Key
 from lionagi.runtime import Actor, Message, Profile, RunRequest
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
@@ -447,3 +449,101 @@ def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend):
     call = model.calls[-1]
     assert call["error"] == "cancelled" and call["attempts"] == 1
     assert call["cost_complete"] is False  # the request was out: its bill is unknown, not absent
+
+
+# credentials
+
+
+def test_the_provider_is_asked_once_per_call_and_its_account_names_each_envelope(
+    monkeypatch, backend
+):
+    asked = []
+
+    def provider():
+        asked.append(1)
+        return Key(backend.key, account="pool-a")
+
+    recorded, _ = _serve(
+        monkeypatch, backend, Refused(500), Ok(backend.answer("fine", 10)), Refused(400)
+    )
+    monkeypatch.delenv(
+        backend.env
+    )  # a given provider is the only source; the environment is not read
+    model = backend.make(retries=1, credentials=provider)
+    assert _call(model) == "fine"
+    assert len(asked) == 1 and len(recorded.requests) == 2  # retried on the key it was handed
+    with pytest.raises(backend.error, match="HTTP 400"):
+        _call(model)
+    assert len(asked) == 2
+    assert [c["account"] for c in model.calls] == ["pool-a", "pool-a"]
+    assert all(backend.key in json.dumps(dict(r.header_items())) for r in recorded.requests)
+
+
+def test_an_awaitable_provider_is_awaited_and_a_bare_string_names_no_account(monkeypatch, backend):
+    async def later():
+        return backend.key
+
+    _serve(monkeypatch, backend, Ok(backend.answer("fine", 10)))
+    model = backend.make(retries=0, credentials=later)
+    assert _call(model) == "fine" and "account" not in model.calls[-1]
+
+
+@pytest.mark.parametrize("refusal", ["unset", "not a key", "raises", "bent account"])
+def test_a_provider_that_hands_over_no_usable_key_refuses_the_call_before_any_request(
+    monkeypatch, backend, refusal
+):
+    recorded, _ = _serve(monkeypatch, backend)
+    if refusal == "unset":
+        monkeypatch.delenv(backend.env)
+        model, said = backend.make(), f"^{backend.env}: not in the environment$"
+    elif refusal == "not a key":
+        model, said = backend.make(credentials=lambda: 7), "returns a Key or a string, not int"
+    elif refusal == "raises":
+
+        def vault():
+            raise RuntimeError(f"the vault said {backend.key}")
+
+        # a foreign error's text may hold anything, the key included: only its class is named
+        model, said = (
+            backend.make(credentials=vault),
+            "^the request could not be built: RuntimeError$",
+        )
+    else:
+        bent = Key(backend.key, account="a")
+        object.__setattr__(bent, "account", "sk-ant-api03-lookalike")
+        model, said = backend.make(credentials=lambda: bent), "never holding"
+    with pytest.raises(backend.error, match=said) as e:
+        _call(model)
+    assert recorded.requests == [] and e.value.__context__ is None
+    (failed,) = model.calls
+    assert failed["attempts"] == 0 and failed["total_cost_usd"] == 0.0 and "account" not in failed
+    assert failed["cost_complete"] is True
+    assert _leaks(backend, str(e.value), json.dumps(model.calls, default=str)) == []
+
+
+def test_a_call_cancelled_while_its_key_is_asked_for_lands_an_envelope_with_nothing_sent(
+    monkeypatch, backend
+):
+    recorded = Provider()
+    monkeypatch.setattr(urllib.request, "urlopen", recorded)
+
+    async def go():
+        asked = asyncio.Event()
+
+        async def slow():
+            asked.set()
+            await asyncio.sleep(10)
+            return backend.key
+
+        model = backend.make(retries=0, credentials=slow)
+        task = asyncio.ensure_future(model([Message("user", "hi")]))
+        await asked.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return model
+
+    model = asyncio.run(go())
+    (call,) = model.calls
+    assert call["error"] == "cancelled" and call["attempts"] == 0 and recorded.requests == []
+    assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True

@@ -1,7 +1,6 @@
 import asyncio
 import io
 import json
-import subprocess
 
 import pytest
 
@@ -11,13 +10,11 @@ from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
 from lionagi.runtime.checkpoint import entry_of, entry_row
 from lionagi.runtime.lndl import parse
 
-_API_KEY = mod.api_key  # the real lookup, before the fixture stands in for it
-
 
 @pytest.fixture(autouse=True)
 def _key(monkeypatch):
-    # resolved once per call, before any request; a test that reads the real key sets its own
-    monkeypatch.setattr(mod, "api_key", lambda: "sk-or-made-up")
+    # read by the default credential provider once per call, before any request
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-made-up")
 
 
 def _answers(*replies):
@@ -536,7 +533,7 @@ def test_an_echo_of_the_key_in_a_refusal_reaches_neither_the_error_nor_the_envel
         raise mod.urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, body)
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
-    monkeypatch.setattr(mod, "api_key", lambda: "sk-or-made-up")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-made-up")
     backend = OpenRouter(model="m", retries=0)
     with pytest.raises(OpenRouterError) as e:
         asyncio.run(backend([Message("user", "hi")]))
@@ -584,7 +581,7 @@ def test_an_echo_of_the_key_on_any_route_reaches_neither_the_error_nor_the_envel
 
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(mod, "api_key", lambda: _KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", _KEY)
     backend = OpenRouter(model="m", retries=0)
     if route == "answer":
         assert asyncio.run(backend([Message("user", "hi")])) == "fine"
@@ -621,7 +618,7 @@ def test_an_answer_naming_the_keys_public_start_is_not_rewritten_and_one_past_it
 
     texts = iter([said, f"it was {_KEY[3:20]}"])
     monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(mod, "api_key", lambda: _KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", _KEY)
     backend = OpenRouter(model="m", retries=0)
     assert asyncio.run(backend([Message("user", "hi")])) == said
     assert "key_redacted" not in backend.calls[-1]
@@ -732,21 +729,17 @@ def test_a_call_refused_before_any_request_lands_a_known_zero_with_no_attempt(mo
     def urlopen(req, timeout):
         raise AssertionError("no request goes out")
 
-    def missing():
-        raise OpenRouterError("OPENROUTER_API_KEY: not in the environment and not in the keychain")
-
     monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
     if refused == "no key":
-        monkeypatch.setattr(mod, "api_key", missing)
-        backend, said = (
-            OpenRouter(model="m"),
-            "OPENROUTER_API_KEY: not in the environment and not in the keychain",
-        )
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+        backend, said = OpenRouter(model="m"), "OPENROUTER_API_KEY: not in the environment"
     elif refused == "a key the header cannot take":
         # a trailing newline failed inside the request, which counted it as sent
-        monkeypatch.setattr(mod, "api_key", _API_KEY)
         monkeypatch.setenv("OPENROUTER_API_KEY", _KEY + "\n")
-        backend, said = OpenRouter(model="m"), f"the OpenRouter key is not {mod._KEY_FORM}"
+        backend, said = (
+            OpenRouter(model="m"),
+            f"OPENROUTER_API_KEY in the environment is not {mod._KEY_FORM}",
+        )
     elif refused == "a body that cannot be sent":
         backend, said = (
             OpenRouter(model="m", provider={"order": object()}),
@@ -761,36 +754,3 @@ def test_a_call_refused_before_any_request_lands_a_known_zero_with_no_attempt(mo
     assert str(e.value) == said and e.value.__context__ is None
     (call,) = backend.calls
     assert call["attempts"] == 0 and call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
-
-
-@pytest.mark.parametrize(
-    "account", [None, "two words", "sk-ant-lookalike"], ids=["unset", "spaced", "key-stem"]
-)
-def test_the_keychain_is_read_only_under_a_named_account_in_the_label_form(monkeypatch, account):
-    # the account defaulted to a name of our own keychain, and rode the tool's arguments unchecked
-    ran = []
-    monkeypatch.setattr(mod.subprocess, "run", lambda argv, **kw: ran.append(argv))
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    if account is None:
-        monkeypatch.delenv("OPENROUTER_KEYCHAIN_ACCOUNT", raising=False)
-    else:
-        monkeypatch.setenv("OPENROUTER_KEYCHAIN_ACCOUNT", account)
-    with pytest.raises(OpenRouterError) as e:
-        _API_KEY()
-    assert "OPENROUTER_KEYCHAIN_ACCOUNT" in str(e.value) and ran == []
-    assert account is None or account not in str(e.value)
-
-
-def test_a_named_account_reads_its_item_with_the_tool_at_its_absolute_path(monkeypatch):
-    seen = []
-
-    def run(argv, **kw):
-        seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, stdout="sk-or-v1-made.up.item.0123456789\n")
-
-    monkeypatch.setattr(mod.subprocess, "run", run)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setenv("OPENROUTER_KEYCHAIN_ACCOUNT", "router-pool")
-    assert _API_KEY() == "sk-or-v1-made.up.item.0123456789"
-    (argv,) = seen
-    assert argv[0] == "/usr/bin/security" and argv[argv.index("-a") + 1] == "router-pool"

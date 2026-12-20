@@ -121,6 +121,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.credentials": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.markup": {
       "layer": "adapter",
       "owner": "backends"

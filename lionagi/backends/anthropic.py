@@ -6,8 +6,8 @@ under `user` or `assistant`, a notification as `user`. Two more breakpoints: the
 while the view still holds it (the provider looks back twenty blocks for an entry, and a turn with many
 results adds more than that), and the current tail. One TTL per backend, on every breakpoint.
 
-The key is the account's keychain item (service `ANTHROPIC_API_KEY`, account the pool's name), or with
-no account `ANTHROPIC_API_KEY` in the environment. It rides the request header only: never an envelope,
+The key comes from the backend's credential provider, asked once per call, by default
+`ANTHROPIC_API_KEY` in the environment (ADR-0157 D5). It rides the request header only: never an envelope,
 an error or a log, and everything the provider sends back is scrubbed of it. Cost is computed from `PRICES`,
 dated below, per request at the request's tier; a served model the table lacks has no cost.
 """
@@ -21,9 +21,7 @@ import email.utils
 import http.client
 import json
 import math
-import os
 import re
-import subprocess
 import threading
 import time
 import urllib.error
@@ -35,6 +33,7 @@ from dataclasses import dataclass, field
 
 from lionagi.runtime.actor import Message, Reply
 
+from .credentials import CredentialError, CredentialProvider, Environment, ask, named
 from .markup import normalize, tool_calls_text
 
 __all__ = (
@@ -42,20 +41,14 @@ __all__ = (
     "PRICES",
     "PRICES_DATED",
     "AnthropicError",
-    "api_key",
     "priced",
     "Anthropic",
 )
 
 URL = "https://api.anthropic.com/v1/messages"
 VERSION = "2023-06-01"
-SERVICE = "ANTHROPIC_API_KEY"  # the keychain item's service; its account is the pool's name
+ENV = "ANTHROPIC_API_KEY"  # the variable the default credential provider reads
 TTLS = ("5m", "1h")
-_SECURITY = "/usr/bin/security"
-# the pool's label form (lion1 ADR-0024/C1): the name rides the tool's argv and every envelope, so one outside
-# the form, or holding a credential's stem in any case, is refused by rule and never echoed
-_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
-_LABEL = "the account's name is letters, digits, '.', '_' and '-', at most 64 of them, never holding 'sk-ant'"
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
 # at least the eight characters `_redact` matches by, so a shorter value cannot turn ordinary text into
 # a match and every encoding of the whole key holds a window
@@ -106,50 +99,6 @@ class AnthropicError(RuntimeError):
         self.headers = (
             headers or {}
         )  # the refusing response's, so its limits and request id are kept
-
-
-def _named(name: object) -> bool:
-    """Whether the name is in the pool's label form and holds no credential stem."""
-    return isinstance(name, str) and bool(_NAME.fullmatch(name)) and "sk-ant" not in name.lower()
-
-
-def _account(name: object) -> None:
-    if not _named(name):
-        raise AnthropicError(_LABEL)
-
-
-def api_key(account: str | None) -> str:
-    """The key: with no account, `ANTHROPIC_API_KEY` from the environment; with one, its keychain item.
-    The name is checked against the pool's label form before it rides the tool's arguments, and the key
-    against the header's form before it rides a request: a refusal names the source, never the value."""
-    if account is None:
-        key = os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
-            raise AnthropicError(
-                "ANTHROPIC_API_KEY: not in the environment, and no account was named"
-            )
-        source = "ANTHROPIC_API_KEY in the environment"
-    else:
-        _account(account)
-        try:
-            out = subprocess.run(  # noqa: S603 - a fixed argv; the account is checked first
-                [_SECURITY, "find-generic-password", "-a", account, "-s", SERVICE, "-w"],
-                capture_output=True,
-                timeout=10,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            out = None
-        if out is None or out.returncode or not out.stdout.strip():
-            raise AnthropicError(
-                f"account {account!r} has no keychain item under {SERVICE}; `lion account keys` writes it"
-            )
-        # the tool prints the value and one newline; what came before it is the value as stored, and a
-        # byte outside ASCII becomes a character the form below refuses, so no byte of it is ever named
-        key = out.stdout.removesuffix(b"\n").decode("ascii", errors="replace")
-        source = f"the keychain item of account {account!r}"
-    if not _KEY.fullmatch(key):
-        raise AnthropicError(f"{source} is not {_KEY_FORM}")
-    return key
 
 
 def _windows(key: str) -> dict[int, frozenset[str]]:
@@ -260,8 +209,8 @@ class Anthropic:
     retries: int = (
         4  # on a transient failure (429, 5xx, a transport failure, an empty answer), with backoff
     )
-    # the pool's account whose keychain item holds the key; None reads the environment
-    account: str | None = None
+    # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
+    credentials: CredentialProvider = field(default_factory=lambda: Environment(ENV))
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
     _tail: str | None = field(
         default=None, init=False, repr=False
@@ -270,15 +219,6 @@ class Anthropic:
     def __post_init__(self) -> None:
         if self.ttl not in TTLS:
             raise ValueError(f"ttl is one of {', '.join(TTLS)}, not {self.ttl!r}")
-        if self.account is not None:
-            try:
-                _account(self.account)  # before any envelope could carry the name
-            except AnthropicError as e:
-                refused = str(e)
-            else:
-                refused = None
-            if refused is not None:
-                raise ValueError(refused)  # past the handler, with no context (lion1 ADR-0009 S32)
 
     def body(self, messages: list[Message]) -> dict:
         """The request for the view: the head as `system` with a breakpoint, the rest as text blocks, the
@@ -319,19 +259,27 @@ class Anthropic:
 
     async def __call__(self, messages: list[Message]) -> str:
         t0 = time.monotonic()
+        account = None  # the key's account, once the provider has answered
         try:
             body = self.body(messages)
-            key = api_key(self.account)
+            got = await ask(self.credentials)
+            if not _KEY.fullmatch(got.value):
+                raise CredentialError(f"{got.source} is not {_KEY_FORM}")
+            key, account = got.value, got.account
             payload = json.dumps(body).encode()
+        except CancelledError:
+            # cancelled while the provider was asked: nothing was sent, and the envelope says so
+            self._bill_failure([], "cancelled", 0, t0, {})
+            raise
         except Exception as e:
             # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0028/C2), and the
             # tail stays where the last request left it
             unsent = (
                 str(e)
-                if isinstance(e, AnthropicError)
+                if isinstance(e, (AnthropicError, CredentialError))
                 else f"the request could not be built: {type(e).__name__}"
             )
-            self._bill_failure([], unsent, 0, t0, {})
+            self._bill_failure([], unsent, 0, t0, {}, account)
         else:
             unsent = None
         if unsent is not None:
@@ -410,7 +358,7 @@ class Anthropic:
                     if attempt < self.retries and _transient(str(e)):
                         await asyncio.sleep(_wait(attempt, e.retry_after))
                         continue
-                    self._bill_failure(spent, str(e), attempt + 1, t0, headers)
+                    self._bill_failure(spent, str(e), attempt + 1, t0, headers, account)
                     raise
                 handled = sent
                 self._tail = tail
@@ -460,8 +408,8 @@ class Anthropic:
             envelope["cost_complete"] = _complete(spent)
             envelope["tier"] = _tier(spent[-1])
             envelope["limits"] = _limits(headers)
-            if self.account is not None:
-                envelope["account"] = self.account
+            if account is not None:
+                envelope["account"] = account
             if len(spent) > 1:
                 envelope["attempt_usage"] = spent
             refused = None
@@ -475,7 +423,7 @@ class Anthropic:
                 )
             reply = Reply(normalize(text), prompt_tokens=_prompt(spent[-1]), refused=refused)
         except CancelledError:
-            self._bill_failure(spent, "cancelled", overtaken(), t0, headers)
+            self._bill_failure(spent, "cancelled", overtaken(), t0, headers, account)
             raise
         except AnthropicError:
             raise
@@ -483,7 +431,7 @@ class Anthropic:
             # anything else past the preflight still lands a failed envelope (lion1 ADR-0009/C5); the error names
             # the class only, since its text may carry what the provider sent
             error = f"the response could not be read: {type(e).__name__}"
-            self._bill_failure(spent, error, overtaken(), t0, headers)
+            self._bill_failure(spent, error, overtaken(), t0, headers, account)
         else:
             self.calls.append(envelope)
             return reply
@@ -495,7 +443,13 @@ class Anthropic:
         return {**(data.get("usage") or {}), "model": data.get("model"), "ttl": self.ttl}
 
     def _bill_failure(
-        self, spent: list[dict], error: str, attempts: int, t0: float, headers: dict
+        self,
+        spent: list[dict],
+        error: str,
+        attempts: int,
+        t0: float,
+        headers: dict,
+        account: str | None = None,
     ) -> None:
         """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
         observed (lion1 ADR-0009/C5): the attempts the provider billed, or may have billed; none when it was
@@ -512,9 +466,9 @@ class Anthropic:
                 "cost_complete": _complete(spent),
                 "limits": _limits(headers),
                 "attempt_usage": spent,
-                # the name as validated: one changed after construction to a credential's shape was
-                # refused before any request and is recorded nowhere
-                **({"account": self.account} if _named(self.account) else {}),
+                # the account as the provider named it, checked again: a name outside the label form
+                # is recorded nowhere
+                **({"account": account} if named(account) else {}),
             }
         )
 
