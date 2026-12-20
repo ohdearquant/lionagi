@@ -224,9 +224,18 @@ def test_native_calls_become_the_answers_text_then_each_call_as_its_command():
     assert p.lacts[4].args == {"text": "<lact b>x</lact> *b"}  # tag-shaped text stays a string
 
 
-def test_a_native_call_naming_a_tool_that_was_not_offered_keeps_its_name():
-    calls = [{"id": "c1", "function": {"name": "rm", "arguments": '{"path": "/"}'}}]
-    assert native_calls_text("", calls, {"echo": "echo"}) == "<lact c1>rm(path='/')</lact>"
+@pytest.mark.parametrize(
+    "name",
+    [
+        "rm",  # no tool of the profile
+        "fs.read",  # an offered command by its own name, where it was offered as fs__read
+    ],
+)
+def test_a_native_call_naming_no_offered_tool_is_one_the_runtime_refuses_with_the_name_given(name):
+    calls = [{"id": "c1", "function": {"name": name, "arguments": '{"path": "/"}'}}]
+    p = parse(native_calls_text("", calls, {"fs__read": "fs.read", "echo": "echo"}))
+    (la,) = p.lacts
+    assert la.name == "unoffered_tool" and la.args == {"name": name, "arguments": '{"path": "/"}'}
 
 
 @pytest.mark.parametrize(
