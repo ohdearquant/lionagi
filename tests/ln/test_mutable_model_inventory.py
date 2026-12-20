@@ -473,6 +473,12 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-base-unresolved",
         "Attribute(value=Attribute(value=Name(id='importlib', ctx=Load()), attr='abc', ctx=Load()), attr='MetaPathFinder', ctx=Load())",
     ): "``importlib.abc.MetaPathFinder``, the import system's finder base",
+    (
+        "lionagi.backends._transport",
+        "_NoRedirect",
+        "class-base-unresolved",
+        "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPRedirectHandler', ctx=Load())",
+    ): "``urllib.request.HTTPRedirectHandler``, the standard library's redirect handler",
     # A metaclass the scan does not inventory; the class declares no hash authority
     # and is outside the mutable family:
     (
