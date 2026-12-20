@@ -223,3 +223,29 @@ def test_a_two_out_turn_an_older_reader_ran_keeps_its_values_on_resume_and_a_ref
         for e in logged
     )
     assert _resume_from(actor, older, "nothing more").resolve("x") == "old"
+
+
+@pytest.mark.parametrize("shape", ["gap", "reordered", "from-one"])
+def test_a_history_out_of_seq_order_is_refused_before_anything_runs(shape):
+    # the replay numbers entries as it appends them, and a value or a result pointer names its entry
+    # by seq: a log with a missing or a reordered row would point them at other entries
+    calls: list[str] = []
+    actor = _resume_actor("resume-out-of-order", calls)
+    first = _resume_live(actor, '<lact r1>echo(text="a")</lact>', "<lvar v>kept</lvar>", "done")
+    entries = first.record.entries
+    assert [e.seq for e in entries] == list(range(len(entries))) and len(entries) > 3
+    history = {
+        "gap": entries[:1] + entries[2:],
+        "reordered": (entries[1], entries[0], *entries[2:]),
+        "from-one": entries[1:],
+    }[shape]
+    calls.clear()
+    turns: list[int] = []
+
+    def backend(messages):
+        turns.append(1)
+        return "nothing"
+
+    with pytest.raises(ValueError, match="in order from seq 0"):
+        asyncio.run(actor.run(Profile("p"), RunRequest(history=history, max_turns=1), backend))
+    assert turns == [] and calls == [] and first.id not in actor.runs and len(actor.runs) == 0

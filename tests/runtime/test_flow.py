@@ -307,7 +307,7 @@ def notes(e: BaseException) -> list[str]:
 
 
 def flow_id(note: str) -> str:
-    return re.match(r"flow ([0-9a-f]{8}): ", note).group(1)
+    return re.match(r"flow ([0-9a-f]{32}): ", note).group(1)
 
 
 def test_the_first_interrupt_in_the_open_lets_it_finish_gives_its_id_and_closes_its_row_stopped():
@@ -330,7 +330,7 @@ def test_a_second_interrupt_in_the_open_cuts_it_and_says_its_row_may_stay_open()
     assert isinstance(raised, asyncio.CancelledError) and told == []
     assert store.seen == ["open", "cut"]  # no close after it
     (said,) = notes(raised)
-    assert re.fullmatch(r"flow [0-9a-f]{8}: its open was cut, so its row may stay open", said)
+    assert re.fullmatch(r"flow [0-9a-f]{32}: its open was cut, so its row may stay open", said)
     with pytest.raises(StoreError):
         asyncio.run(store.result(flow_id(said)))
 
@@ -360,7 +360,7 @@ def test_an_open_refused_under_an_interrupt_is_named_and_the_interrupt_goes_on_i
     assert isinstance(raised, asyncio.CancelledError) and isinstance(raised.__cause__, RuntimeError)
     (said,) = notes(raised)
     assert re.fullmatch(
-        r"flow [0-9a-f]{8}: its open failed \(RuntimeError: open: made-up refusal\); its row may stay open",
+        r"flow [0-9a-f]{32}: its open failed \(RuntimeError: open: made-up refusal\); its row may stay open",
         said,
     )
     assert told == [] and store.seen == ["open"]
@@ -424,6 +424,6 @@ def test_a_cancel_after_a_keyboard_interrupt_cuts_the_close_and_the_keyboard_int
     with pytest.raises(KeyboardInterrupt) as raised:
         drive(store, caster(store, fails=KeyboardInterrupt()))
     (said,) = notes(raised.value)
-    assert re.fullmatch(r"flow [0-9a-f]{8}: its close was cut, so its row may stay open", said)
+    assert re.fullmatch(r"flow [0-9a-f]{32}: its close was cut, so its row may stay open", said)
     assert raised.value.__cause__ is None and raised.value.__suppress_context__
     assert store.seen == ["open", "open written", "close", "cut"]
