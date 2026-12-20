@@ -1,4 +1,4 @@
-"""The Messages endpoint as a chat-completion backend (ADR-0028): the view in as the provider's own
+"""The Messages endpoint as a chat-completion backend (lion1 ADR-0028): the view in as the provider's own
 shape, text out, the prompt cache placed by the backend.
 
 The head rides as `system`, one text block with a breakpoint. Every other message is one text block
@@ -52,7 +52,7 @@ VERSION = "2023-06-01"
 SERVICE = "ANTHROPIC_API_KEY"  # the keychain item's service; its account is the pool's name
 TTLS = ("5m", "1h")
 _SECURITY = "/usr/bin/security"
-# the pool's label form (ADR-0024/C1): the name rides the tool's argv and every envelope, so one outside
+# the pool's label form (lion1 ADR-0024/C1): the name rides the tool's argv and every envelope, so one outside
 # the form, or holding a credential's stem in any case, is refused by rule and never echoed
 _NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LABEL = "the account's name is letters, digits, '.', '_' and '-', at most 64 of them, never holding 'sk-ant'"
@@ -65,15 +65,25 @@ _KEY_FORM = "one line of printable ASCII, 8 to 1024 characters, which the reques
 # `sk-or-v1-` for the router. It names the form, never a key, so a window wholly inside it is no match
 _PUBLIC = re.compile(r"sk-(?:ant-[a-z]+[0-9]+|or-v[0-9]+)-")
 _EMPTY = "[empty]"  # a text block must hold text; an empty entry is sent as this
-_STOP = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length", "tool_use": "tool_calls"}
-_RETRY_AFTER_MAX = 120.0  # seconds; the longest one wait: a longer `Retry-After` or backoff waits this many
+_STOP = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "max_tokens": "length",
+    "tool_use": "tool_calls",
+}
+_RETRY_AFTER_MAX = (
+    120.0  # seconds; the longest one wait: a longer `Retry-After` or backoff waits this many
+)
 _COUNT_MAX = 10**9  # tokens; a count past this is no attempt's, and reads as unknown
 
 PRICES_DATED = "2026-10-09"
 # dollars per million tokens: base input, 5m write, 1h write, cache read, output; keyed by the served
 # model, as the response names it. A tier is (prompt tokens the band ends at, prices); None ends nowhere
 PRICES: dict[str, tuple[tuple[int | None, tuple[float, float, float, float, float]], ...]] = {
-    "claude-haiku-5-5": ((100_000, (0.10, 0.125, 0.20, 0.01, 0.50)), (None, (0.50, 0.625, 1.00, 0.05, 2.50))),
+    "claude-haiku-5-5": (
+        (100_000, (0.10, 0.125, 0.20, 0.01, 0.50)),
+        (None, (0.50, 0.625, 1.00, 0.05, 2.50)),
+    ),
     "claude-haiku-4-5": ((None, (1.00, 1.25, 2.00, 0.10, 5.00)),),
     "claude-sonnet-5-5": ((None, (2.00, 2.50, 4.00, 0.10, 10.00)),),
     "claude-sonnet-5": ((None, (2.00, 2.50, 4.00, 0.20, 10.00)),),
@@ -93,7 +103,9 @@ class AnthropicError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
-        self.headers = headers or {}  # the refusing response's, so its limits and request id are kept
+        self.headers = (
+            headers or {}
+        )  # the refusing response's, so its limits and request id are kept
 
 
 def _named(name: object) -> bool:
@@ -113,12 +125,14 @@ def api_key(account: str | None) -> str:
     if account is None:
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
-            raise AnthropicError("ANTHROPIC_API_KEY: not in the environment, and no account was named")
+            raise AnthropicError(
+                "ANTHROPIC_API_KEY: not in the environment, and no account was named"
+            )
         source = "ANTHROPIC_API_KEY in the environment"
     else:
         _account(account)
         try:
-            out = subprocess.run(
+            out = subprocess.run(  # noqa: S603 - a fixed argv; the account is checked first
                 [_SECURITY, "find-generic-password", "-a", account, "-s", SERVICE, "-w"],
                 capture_output=True,
                 timeout=10,
@@ -181,7 +195,7 @@ def _forms(text: str) -> dict[int, list[str]]:
 def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = None) -> str:
     """The provider's text with the key, and eight of its characters in a row in any form `_windows`
     names, replaced: an echo of the request's credential that a reader could decode reaches no error,
-    envelope or reply (ADR-0028/C3). An echo built to evade, split or re-encoded, is not recognised:
+    envelope or reply (lion1 ADR-0028/C3). An echo built to evade, split or re-encoded, is not recognised:
     the provider holds the key already, and what this guards is an accidental copy into the records."""
     text = text.replace(key, "[key]")
     windows = _windows(key) if windows is None else windows
@@ -222,7 +236,7 @@ def _scrubbed(value: object, key: str, windows: dict[int, frozenset[str]]) -> tu
 
 
 def priced(model: str) -> bool:
-    """Whether `PRICES` prices the model, so a budgeted account can refuse one it cannot (ADR-0028/C4)."""
+    """Whether `PRICES` prices the model, so a budgeted account can refuse one it cannot (lion1 ADR-0028/C4)."""
     return model in PRICES
 
 
@@ -230,20 +244,28 @@ def priced(model: str) -> bool:
 class Anthropic:
     model: str
     timeout: float = 300.0
-    # a turn is a whole program, sized as the router's is (ADR-0009/D1)
+    # a turn is a whole program, sized as the router's is (lion1 ADR-0009/D1)
     max_tokens: int = 32768
     temperature: float | None = None
-    stop: list[str] | None = None  # sequences that end the completion; the text before them is the answer
+    stop: list[str] | None = (
+        None  # sequences that end the completion; the text before them is the answer
+    )
     # the model's thinking effort (low, medium, high), fixed for the run; None sends no thinking setting
     # and the model decides. The current models take adaptive thinking under an effort; a budget in
     # tokens is refused (measured 2026-10-09: `thinking.type.enabled` is a 400 on all three)
     effort: str | None = None
-    ttl: str = "5m"  # the cache life on every breakpoint: 5m, or 1h for calls spaced past five minutes
-    retries: int = 4  # on a transient failure (429, 5xx, a transport failure, an empty answer), with backoff
+    ttl: str = (
+        "5m"  # the cache life on every breakpoint: 5m, or 1h for calls spaced past five minutes
+    )
+    retries: int = (
+        4  # on a transient failure (429, 5xx, a transport failure, an empty answer), with backoff
+    )
     # the pool's account whose keychain item holds the key; None reads the environment
     account: str | None = None
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
-    _tail: str | None = field(default=None, init=False, repr=False)  # the previous call's tail, by entry name
+    _tail: str | None = field(
+        default=None, init=False, repr=False
+    )  # the previous call's tail, by entry name
 
     def __post_init__(self) -> None:
         if self.ttl not in TTLS:
@@ -256,27 +278,33 @@ class Anthropic:
             else:
                 refused = None
             if refused is not None:
-                raise ValueError(refused)  # past the handler, with no context (ADR-0009 S32)
+                raise ValueError(refused)  # past the handler, with no context (lion1 ADR-0009 S32)
 
     def body(self, messages: list[Message]) -> dict:
         """The request for the view: the head as `system` with a breakpoint, the rest as text blocks, the
         previous call's tail pinned when the view still holds it, the tail marked. Three breakpoints at
-        most, one TTL on all of them (ADR-0028/C1)."""
+        most, one TTL on all of them (lion1 ADR-0028/C1)."""
         head = messages[0] if messages and messages[0].role == "system" else None
         rest = messages[1:] if head is not None else list(messages)
         if not rest:
-            raise AnthropicError("the view has no message after the head; the endpoint takes at least one")
+            raise AnthropicError(
+                "the view has no message after the head; the endpoint takes at least one"
+            )
         mark = {"type": "ephemeral", "ttl": self.ttl}
         out: list[dict] = []
         pinned = False
         for i, m in enumerate(rest):
             block: dict = {"type": "text", "text": m.content if m.content.strip() else _EMPTY}
             last = i == len(rest) - 1
-            if last or (not pinned and not m.folded and m.name is not None and m.name == self._tail):
+            if last or (
+                not pinned and not m.folded and m.name is not None and m.name == self._tail
+            ):
                 block["cache_control"] = dict(mark)
                 pinned = pinned or not last
-            # only the head is system; a notification mid-conversation goes as user (ADR-0009/C1)
-            out.append({"role": "assistant" if m.role == "assistant" else "user", "content": [block]})
+            # only the head is system; a notification mid-conversation goes as user (lion1 ADR-0009/C1)
+            out.append(
+                {"role": "assistant" if m.role == "assistant" else "user", "content": [block]}
+            )
         body: dict = {"model": self.model, "max_tokens": self.max_tokens, "messages": out}
         if head is not None:
             body["system"] = [{"type": "text", "text": head.content, "cache_control": dict(mark)}]
@@ -296,7 +324,7 @@ class Anthropic:
             key = api_key(self.account)
             payload = json.dumps(body).encode()
         except Exception as e:
-            # refused here, nothing sent: the envelope says so, with a known zero (ADR-0028/C2), and the
+            # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0028/C2), and the
             # tail stays where the last request left it
             unsent = (
                 str(e)
@@ -307,7 +335,7 @@ class Anthropic:
         else:
             unsent = None
         if unsent is not None:
-            raise AnthropicError(unsent)  # past the handler, with no context (ADR-0009 S32)
+            raise AnthropicError(unsent)  # past the handler, with no context (lion1 ADR-0009 S32)
         tail = messages[-1].name
         # every response's usage with its served model, so a retried attempt's bill is not lost
         spent: list[dict] = []
@@ -359,7 +387,9 @@ class Anthropic:
             if isinstance(outcome, tuple):
                 spent.append(self._spend(outcome[0]))  # answered, then overtaken: its bill is known
                 headers = outcome[1]
-            elif isinstance(outcome, AnthropicError) and not str(outcome).startswith("request failed"):
+            elif isinstance(outcome, AnthropicError) and not str(outcome).startswith(
+                "request failed"
+            ):
                 headers = outcome.headers or headers  # refused by the provider: nothing billed
             else:
                 spent.append({})  # still out, or lost in transport: billed or not is unknown
@@ -392,7 +422,7 @@ class Anthropic:
                 stop = data.get("stop_reason")
                 if not text.strip() and uses:
                     # no tools were offered, so a tool_use block is the model's turn in its native shape:
-                    # handed back as the text it wrote, as the router does (ADR-0004/C4)
+                    # handed back as the text it wrote, as the router does (ADR-0151/C4)
                     text = tool_calls_text(
                         [
                             {
@@ -421,7 +451,9 @@ class Anthropic:
                     b for b in content if b.get("type") not in ("thinking", "redacted_thinking")
                 ]
             envelope["attempts"] = attempt + 1
-            envelope["duration_api_ms"] = int((time.monotonic() - t0) * 1000)  # retries and backoff included
+            envelope["duration_api_ms"] = int(
+                (time.monotonic() - t0) * 1000
+            )  # retries and backoff included
             envelope["usage"] = _usage(spent)
             envelope["usage_complete"] = _counted(spent)
             envelope["total_cost_usd"] = _cost(spent)
@@ -435,7 +467,7 @@ class Anthropic:
             refused = None
             if text.strip() and texts and any(t.strip() for t in texts) and uses:
                 # the model's turn in both channels: read by halves, either could run without the other,
-                # so none of it runs and the model is told (ADR-0004/C4); the envelope keeps the calls
+                # so none of it runs and the model is told (ADR-0151/C4); the envelope keeps the calls
                 refused = (
                     "the turn came back in two channels, as text and as a native tool call, and nothing in "
                     "it was executed: write the whole turn as text, the tags included; this conversation "
@@ -448,23 +480,25 @@ class Anthropic:
         except AnthropicError:
             raise
         except Exception as e:
-            # anything else past the preflight still lands a failed envelope (ADR-0009/C5); the error names
+            # anything else past the preflight still lands a failed envelope (lion1 ADR-0009/C5); the error names
             # the class only, since its text may carry what the provider sent
             error = f"the response could not be read: {type(e).__name__}"
             self._bill_failure(spent, error, overtaken(), t0, headers)
         else:
             self.calls.append(envelope)
             return reply
-        raise AnthropicError(error)  # past the handler, with no context (ADR-0009 S32)
+        raise AnthropicError(error)  # past the handler, with no context (lion1 ADR-0009 S32)
 
     def _spend(self, data: dict) -> dict:
         # the request's TTL beside the usage: every breakpoint carried it, so a write the response does not
-        # split is still priced at it (ADR-0028/C2)
+        # split is still priced at it (lion1 ADR-0028/C2)
         return {**(data.get("usage") or {}), "model": data.get("model"), "ttl": self.ttl}
 
-    def _bill_failure(self, spent: list[dict], error: str, attempts: int, t0: float, headers: dict) -> None:
+    def _bill_failure(
+        self, spent: list[dict], error: str, attempts: int, t0: float, headers: dict
+    ) -> None:
         """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
-        observed (ADR-0009/C5): the attempts the provider billed, or may have billed; none when it was
+        observed (lion1 ADR-0009/C5): the attempts the provider billed, or may have billed; none when it was
         refused before any, here or by the provider, whose cost is a complete zero. The last response's
         limits and request id ride it, a refusal's included."""
         self.calls.append(
@@ -512,10 +546,14 @@ def _add(*counts: int | None) -> int | None:
 
 
 def _prompt(u: dict) -> int | None:
-    """The prompt count: fresh input, cache read and cache write together (ADR-0009/C2); None when any
+    """The prompt count: fresh input, cache read and cache write together (lion1 ADR-0009/C2); None when any
     of the three is unknown or they sum to zero, since no request is sent with an empty prompt and a
     non-positive figure anchors nothing."""
-    p = _add(_n(u, "input_tokens"), _n(u, "cache_read_input_tokens"), _n(u, "cache_creation_input_tokens"))
+    p = _add(
+        _n(u, "input_tokens"),
+        _n(u, "cache_read_input_tokens"),
+        _n(u, "cache_creation_input_tokens"),
+    )
     return p or None
 
 
@@ -542,7 +580,9 @@ def _usage(spent: list[dict]) -> dict:
 def _counted(spent: list[dict]) -> bool:
     """Whether every attempt reported all four counts and a prompt (`_prompt`), so the usage above is the
     whole."""
-    return all(_n(s, k) is not None for s in spent for k in COUNTS) and all(_prompt(s) for s in spent)
+    return all(_n(s, k) is not None for s in spent for k in COUNTS) and all(
+        _prompt(s) for s in spent
+    )
 
 
 def _prices(u: dict) -> tuple[float, float, float, float, float] | None:
@@ -577,7 +617,7 @@ def _tier(u: dict) -> str | None:
 def _attempt_cost(u: dict) -> float | None:
     """What one attempt cost at the served model's prices and its tier; None when the table lacks the
     model or any of the four counts is unknown. A write the response did not split at all is priced at
-    the request's one TTL, which every breakpoint carried (ADR-0028/C1, C2)."""
+    the request's one TTL, which every breakpoint carried (lion1 ADR-0028/C1, C2)."""
     counts = [_n(u, k) for k in COUNTS]
     prices = _prices(u)
     if prices is None or any(c is None for c in counts):
@@ -609,7 +649,11 @@ def _complete(spent: list[dict]) -> bool:
 
 def _limits(headers: dict) -> dict:
     """The rate-limit headers of the answering response, and its request id."""
-    return {k: v for k, v in headers.items() if k.startswith("anthropic-ratelimit-") or k == "request-id"}
+    return {
+        k: v
+        for k, v in headers.items()
+        if k.startswith("anthropic-ratelimit-") or k == "request-id"
+    }
 
 
 def _transient(message: str) -> bool:
@@ -653,10 +697,14 @@ def _post(
     it leaves here; a body that needed it says so (`key_redacted`). `heard` takes the headers as soon as
     they are read, so a call that ends while the body is still coming names its response."""
     windows = _windows(key)
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310 - the URL is the module constant, https
         URL,
         data=payload,
-        headers={"x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json"},
+        headers={
+            "x-api-key": key,
+            "anthropic-version": VERSION,
+            "content-type": "application/json",
+        },
         method="POST",
     )
     headers: dict = {}
@@ -665,10 +713,12 @@ def _post(
     folded = {w: frozenset(f.lower() for f in fs) for w, fs in windows.items()}
 
     def read(items) -> dict:
-        return {_redact(k.lower(), key.lower(), folded): _redact(str(v), key, windows) for k, v in items}
+        return {
+            _redact(k.lower(), key.lower(), folded): _redact(str(v), key, windows) for k, v in items
+        }
 
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - the URL is the module constant, https
             # the headers first: a body cut mid-read still names its response on the failed envelope
             headers = read(resp.headers.items())
             if heard is not None:
@@ -685,7 +735,10 @@ def _post(
         except (http.client.HTTPException, OSError) as cut:
             detail = f"(the body could not be read: {type(cut).__name__})"
         failed = AnthropicError(
-            f"HTTP {e.code}: {detail}", status=e.code, retry_after=_retry_after(headers), headers=headers
+            f"HTTP {e.code}: {detail}",
+            status=e.code,
+            retry_after=_retry_after(headers),
+            headers=headers,
         )
     except urllib.error.URLError as e:
         # the transport's text can carry a proxy's or a server's line: redacted like a body
@@ -699,7 +752,7 @@ def _post(
         failed = None
     if failed is not None:
         # raised past the handler, so the error keeps no context: the exception it replaces, whose text
-        # or body the provider wrote, is unredacted (ADR-0009 S32)
+        # or body the provider wrote, is unredacted (lion1 ADR-0009 S32)
         raise failed
     try:
         data = json.loads(raw)
@@ -717,7 +770,8 @@ def _post(
     # an answer nothing can read: transient like a cut body, and the billed attempts before it stay; its
     # headers are kept, so the failed envelope names this response, not an earlier one
     raise AnthropicError(
-        f"request failed: unreadable response body: {_redact(raw, key, windows)[:500]}", headers=headers
+        f"request failed: unreadable response body: {_redact(raw, key, windows)[:500]}",
+        headers=headers,
     )
 
 

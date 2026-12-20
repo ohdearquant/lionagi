@@ -1,4 +1,4 @@
-"""A provider's own markup around LNDL, rewritten to the tags the parser reads (ADR-0004/D2: the
+"""A provider's own markup around LNDL, rewritten to the tags the parser reads (ADR-0151/D2: the
 parser knows no provider; the backend adapts a provider's output). Two shapes come from models
 trained on function calling: their native tool-call markup wrapped around a tag in the text, and a
 turn the provider parsed out of the content into `tool_calls`."""
@@ -17,7 +17,9 @@ __all__ = ("normalize", "tool_calls_text")
 
 # DeepSeek wraps tag-shaped text in its native tool-call markup: `<lact a1>` arrives as
 # `<｜DSML｜ invoke name="lact a1>` under a `<｜DSML｜ calls>` line. The intent is legible, so it is read.
-_DSML_TAG = re.compile(r"""<｜DSML｜\s*invoke\s+name\s*=\s*["']?(lvar|lact)\s+([^"'>]+?)["']?\s*>""")
+_DSML_TAG = re.compile(
+    r"""<｜DSML｜\s*invoke\s+name\s*=\s*["']?(lvar|lact)\s+([^"'>]+?)["']?\s*>"""
+)
 _DSML_NOISE = re.compile(r"</?｜DSML｜[^>]*>")
 
 
@@ -37,7 +39,10 @@ def _alias(key: str, seen: dict[str, int]) -> str:
     and the parser keeps only the first of two equal aliases."""
     n = seen.get(key, 0)
     seen[key] = n + 1
-    return "auto_" + hashlib.blake2b((key if n == 0 else f"{key}\0{n}").encode(), digest_size=3).hexdigest()
+    return (
+        "auto_"
+        + hashlib.blake2b((key if n == 0 else f"{key}\0{n}").encode(), digest_size=3).hexdigest()
+    )
 
 
 def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
@@ -104,7 +109,9 @@ def _normalize_gap(text: str, seen: dict[str, int]) -> str:
 
 # a tag opened in native markup whose `</lact>` the provider swallowed as its own parameter close:
 # the body runs to the next native tag, the next LNDL tag or the end
-_UNCLOSED = re.compile(r"(<(lact|lvar)\s+[^>]+>)(.*?)(?=</?｜DSML｜|<(?:lact|lvar)\s|\0|\Z)", re.DOTALL)
+_UNCLOSED = re.compile(
+    r"(<(lact|lvar)\s+[^>]+>)(.*?)(?=</?｜DSML｜|<(?:lact|lvar)\s|\0|\Z)", re.DOTALL
+)
 
 
 def _close_tag(m: re.Match) -> str:
@@ -132,10 +139,16 @@ def tool_calls_text(calls: list[dict]) -> str:
             continue
         try:
             args = json.loads(raw) if isinstance(raw, str) else dict(raw)
-        except (ValueError, TypeError, RecursionError):  # nested past the parser's depth: kept as text
+        except (
+            ValueError,
+            TypeError,
+            RecursionError,
+        ):  # nested past the parser's depth: kept as text
             args = {"value": raw}
         if not isinstance(args, dict):
             args = {"value": args}
         alias = _alias(json.dumps(call, sort_keys=True), seen)
-        parts.append(f"<lact {alias}>{name}({', '.join(f'{k}={v!r}' for k, v in args.items())})</lact>")
+        parts.append(
+            f"<lact {alias}>{name}({', '.join(f'{k}={v!r}' for k, v in args.items())})</lact>"
+        )
     return "\n".join(parts)

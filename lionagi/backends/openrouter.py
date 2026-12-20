@@ -1,4 +1,4 @@
-"""OpenRouter as a chat-completion backend (ADR-0009): the view in as a real message array, text out.
+"""OpenRouter as a chat-completion backend (lion1 ADR-0009): the view in as a real message array, text out.
 
 Unlike the CLI shapes, this one sends the view as separate messages with their roles, so the
 provider's prefix cache can hit on everything that did not change since the last turn. Usage and
@@ -47,8 +47,8 @@ def api_key() -> str:
     if key:
         return key
     try:
-        out = subprocess.run(
-            [
+        out = subprocess.run(  # noqa: S603 - a fixed argv; the account is checked first
+            [  # noqa: S607 - the keychain tool, found on PATH
                 "security",
                 "find-generic-password",
                 "-a",
@@ -78,7 +78,9 @@ class OpenRouter:
     temperature: float | None = None
     provider: dict | None = None  # OpenRouter provider routing, e.g. {"order": ["DeepSeek"]}
     reasoning: dict | None = None  # OpenRouter reasoning control, e.g. {"enabled": False}
-    stop: list[str] | None = None  # sequences that end the completion; the text before them is the answer
+    stop: list[str] | None = (
+        None  # sequences that end the completion; the text before them is the answer
+    )
     retries: int = 4  # on a transient failure (429, 5xx, an empty or errored choice), with backoff
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
 
@@ -118,7 +120,7 @@ class OpenRouter:
                 raise OpenRouterError(f"the OpenRouter key is not {_KEY_FORM}")
             payload = json.dumps(body).encode()
         except Exception as e:
-            # refused here, nothing sent: the envelope says so, with a known zero (ADR-0009/C5)
+            # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0009/C5)
             unsent = (
                 str(e)
                 if isinstance(e, OpenRouterError)
@@ -128,7 +130,7 @@ class OpenRouter:
         else:
             unsent = None
         if unsent is not None:
-            raise OpenRouterError(unsent)  # past the handler, with no context (ADR-0009 S32)
+            raise OpenRouterError(unsent)  # past the handler, with no context (lion1 ADR-0009 S32)
         spent: list[dict] = []  # every response's usage, so a retried attempt's bill is not lost
         posting = False  # a request is out: cancelled there, its bill is unknown, not absent
         sent = 0  # requests sent, the attempts a cancelled or unreadable call reports
@@ -154,7 +156,11 @@ class OpenRouter:
                 if data.get("error"):
                     # a 200 whose body is the provider's error, not a choice: named by its own code and
                     # retried only when that code is transient, never because its prose says timeout
-                    err = data["error"] if isinstance(data["error"], dict) else {"message": data["error"]}
+                    err = (
+                        data["error"]
+                        if isinstance(data["error"], dict)
+                        else {"message": data["error"]}
+                    )
                     error = f"error {err.get('code')}: {err.get('message')}"
                     if err.get("metadata"):
                         error += f" {json.dumps(err['metadata'])}"
@@ -202,7 +208,9 @@ class OpenRouter:
                 # with 37 to 140 output tokens and no finish reason, and nothing said what they were)
                 envelope["message"] = message
             envelope["attempts"] = attempt + 1
-            envelope["duration_api_ms"] = int((time.monotonic() - t0) * 1000)  # retries and backoff included
+            envelope["duration_api_ms"] = int(
+                (time.monotonic() - t0) * 1000
+            )  # retries and backoff included
             envelope["usage"] = _usage(spent, data.get("usage") or {})
             envelope["total_cost_usd"] = _cost(spent)
             envelope["cost_complete"] = _complete(spent)
@@ -211,7 +219,7 @@ class OpenRouter:
             refused = None
             if message.get("content") and message.get("tool_calls"):
                 # the model's turn in both channels: read by halves, either could run without the other,
-                # so none of it runs and the model is told (ADR-0004/C4); the envelope keeps the calls
+                # so none of it runs and the model is told (ADR-0151/C4); the envelope keeps the calls
                 refused = (
                     "the turn came back in two channels, as text and as a native tool call, and nothing "
                     "in it was executed: write the whole turn as text, the tags included; this "
@@ -220,7 +228,9 @@ class OpenRouter:
             # the prompt the answering attempt sent; the envelope's usage sums every attempt for the bill
             # the provider's own markup around a tag is rewritten to the tag before the runtime reads it
             reply = Reply(
-                normalize(text), prompt_tokens=(data.get("usage") or {}).get("prompt_tokens"), refused=refused
+                normalize(text),
+                prompt_tokens=(data.get("usage") or {}).get("prompt_tokens"),
+                refused=refused,
             )
         except CancelledError:
             if posting:
@@ -230,7 +240,7 @@ class OpenRouter:
         except OpenRouterError:
             raise
         except Exception as e:
-            # anything else still lands a failed envelope (ADR-0009/C5); the error names the class only,
+            # anything else still lands a failed envelope (lion1 ADR-0009/C5); the error names the class only,
             # since its text may carry what the provider sent, and a request out when it was raised
             # may have been billed
             if posting:
@@ -240,11 +250,11 @@ class OpenRouter:
         else:
             self.calls.append(envelope)
             return reply
-        raise OpenRouterError(unread)  # past the handler, with no context (ADR-0009 S32)
+        raise OpenRouterError(unread)  # past the handler, with no context (lion1 ADR-0009 S32)
 
     def _bill_failure(self, spent: list[dict], error: str, attempts: int, t0: float) -> None:
         """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
-        observed (ADR-0009/C5): the attempts the provider billed, or may have billed (a blank answer,
+        observed (lion1 ADR-0009/C5): the attempts the provider billed, or may have billed (a blank answer,
         then the transport failing); none when it was refused before any, whose cost is a complete
         zero."""
         self.calls.append(
@@ -264,7 +274,9 @@ def _usage(spent: list[dict], last: dict) -> dict:
     """Summed over every attempt: a sampled-again blank answer was billed too. The same shape the CLI
     reports, so the bench reads both alike."""
     prompt = sum(int(s.get("prompt_tokens") or 0) for s in spent)
-    cached = sum(int((s.get("prompt_tokens_details") or {}).get("cached_tokens") or 0) for s in spent)
+    cached = sum(
+        int((s.get("prompt_tokens_details") or {}).get("cached_tokens") or 0) for s in spent
+    )
     completion = sum(int(s.get("completion_tokens") or 0) for s in spent)
     reasoning = [(s.get("completion_tokens_details") or {}).get("reasoning_tokens") for s in spent]
     return {
@@ -276,7 +288,9 @@ def _usage(spent: list[dict], last: dict) -> dict:
         "cache_creation_input_tokens": 0,
         "output_tokens": completion,
         "reasoning_output_tokens": (
-            sum(r for r in reasoning if r is not None) if any(r is not None for r in reasoning) else None
+            sum(r for r in reasoning if r is not None)
+            if any(r is not None for r in reasoning)
+            else None
         ),
     }
 
@@ -301,21 +315,21 @@ def _role(m: Message) -> str:
 
 def _post(payload: bytes, key: str, timeout: float) -> dict:
     """One request. The provider's text in an error or an answer is redacted of the key, as the Messages
-    backend redacts it (ADR-0009 S32), and an answer in a shape `__call__` cannot read is a failed attempt."""
+    backend redacts it (lion1 ADR-0009 S32), and an answer in a shape `__call__` cannot read is a failed attempt."""
     windows = _windows(key)
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310 - the URL is the module constant, https
         URL,
         data=payload,
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "https://github.com/ohdearquant/lionagi",
-            "X-Title": "lion1 bench",
+            "X-Title": "lionagi",
         },
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - the URL is the module constant, https
             raw = resp.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
         # the status first: a refusal whose body is cut mid-read is still that refusal, and retried as one
@@ -338,7 +352,7 @@ def _post(payload: bytes, key: str, timeout: float) -> dict:
         error = None
     if error is not None:
         # raised past the handler, so the error keeps no context: the exception it replaces, whose text
-        # or body the provider wrote, is unredacted (ADR-0009 S32)
+        # or body the provider wrote, is unredacted (lion1 ADR-0009 S32)
         raise OpenRouterError(error)
     try:
         data = json.loads(raw)
@@ -354,7 +368,9 @@ def _post(payload: bytes, key: str, timeout: float) -> dict:
                 data["key_redacted"] = True
             return data
     # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
-    raise OpenRouterError(f"request failed: unreadable response body: {_redact(raw, key, windows)[:500]}")
+    raise OpenRouterError(
+        f"request failed: unreadable response body: {_redact(raw, key, windows)[:500]}"
+    )
 
 
 _COUNTS = ("prompt_tokens", "completion_tokens")
@@ -410,5 +426,6 @@ def _readable(data: object) -> bool:
         return True
     # each call a table whose function is a table, as `tool_calls_text` reads them
     return isinstance(calls, list) and all(
-        isinstance(c, dict) and (c.get("function") is None or isinstance(c["function"], dict)) for c in calls
+        isinstance(c, dict) and (c.get("function") is None or isinstance(c["function"], dict))
+        for c in calls
     )

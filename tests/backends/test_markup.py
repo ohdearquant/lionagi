@@ -1,5 +1,5 @@
 """A provider's own markup around LNDL is the backend's to rewrite: the parser knows no provider
-(ADR-0004/D2), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
+(ADR-0151/D2), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
 parsed out into `tool_calls`, into the tags the parser reads."""
 
 from lionagi.backends.markup import normalize, tool_calls_text
@@ -75,7 +75,9 @@ def test_a_whole_native_call_becomes_a_lact_under_a_generated_alias():
     assert [a.name for a in p.lacts] == ["read_file", "run"]
     assert p.lacts[0].args == {"path": "django/forms/models.py", "start": 1150}
     assert p.lacts[1].args == {"cmd": "ls; git log --oneline -3\ncat x"}
-    assert all(a.alias.startswith("auto_") for a in p.lacts) and p.lacts[0].alias != p.lacts[1].alias
+    assert (
+        all(a.alias.startswith("auto_") for a in p.lacts) and p.lacts[0].alias != p.lacts[1].alias
+    )
     assert (
         parse(normalize(text)).lacts[0].alias == p.lacts[0].alias
     )  # stable: the same call names the same alias
@@ -101,7 +103,9 @@ def test_a_tag_inside_a_native_calls_string_argument_is_that_arguments_text():
     # the well-formed <lact inner> inside the parameter was kept as a construct of its own and the
     # native markup around it stripped as noise: the argument became a call, the call was lost
     p = parse(normalize(INNER))
-    assert [(la.name, la.args) for la in p.lacts] == [("echo", {"text": '<lact inner>rm(path="x")</lact>'})]
+    assert [(la.name, la.args) for la in p.lacts] == [
+        ("echo", {"text": '<lact inner>rm(path="x")</lact>'})
+    ]
 
 
 def test_a_tag_whose_argument_holds_native_markup_is_left_as_written():
