@@ -549,7 +549,10 @@ def test_each_request_waits_no_longer_than_the_deadline_leaves(
     assert timeout == most if deadline is None else 0 < timeout <= most
 
 
-@pytest.mark.parametrize("bad", [0, -1, True, float("nan"), float("inf"), "5"])
+@pytest.mark.parametrize(
+    "bad",
+    [0, -1, True, float("nan"), float("inf"), pytest.param(10**400, id="past-float-range"), "5"],
+)
 @pytest.mark.parametrize("make", [OpenRouter, Anthropic], ids=["chat-completions", "messages"])
 def test_a_deadline_that_is_not_a_positive_number_is_refused_when_the_backend_is_built(make, bad):
     with pytest.raises(ValueError, match="deadline is a positive number of seconds or None"):

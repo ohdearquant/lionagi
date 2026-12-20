@@ -221,10 +221,14 @@ def _wait(attempt: int, retry_after: float | None) -> float:
 
 def _deadline(value: object) -> None:
     """Refuses a call deadline that is not a positive, finite number of seconds or None."""
-    if value is not None and (
-        type(value) not in (int, float) or not math.isfinite(value) or value <= 0
-    ):
-        raise ValueError(f"deadline is a positive number of seconds or None, not {value!r}")
+    if value is None:
+        return
+    try:
+        finite = type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:  # an int past a float's range, which no clock can add
+        finite = False
+    if not finite or value <= 0:
+        raise ValueError(f"deadline is a positive number of seconds or None, not {value!r:.40}")
 
 
 def _past(deadline: float) -> str:
