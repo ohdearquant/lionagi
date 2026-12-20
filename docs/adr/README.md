@@ -192,6 +192,8 @@ its area block.
   Amendment 1 A7)
 - [ADR-0150](ADR-0150-the-bounds.md) — The bounds (sequential number; migrated from lion1,
   ADR-0147 Amendment 1 A7)
+- [ADR-0156](ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) — The chat loop, the
+  restore and the flow driver (sequential number; restated from lion1, ADR-0147 Amendment 1 A7)
 
 ### agent-roles (0041-0046)
 

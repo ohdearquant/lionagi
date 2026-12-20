@@ -1,0 +1,173 @@
+# ADR-0156: The chat loop, the restore and the flow driver
+
+- **Status**: Proposed
+- **Kind**: Retrospective
+- **Implementation-status**: implemented
+- **Area**: orchestration
+- **Date**: 2026-12-19
+- **Relations**: restates, by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7,
+  the decisions of lion1's records 0018 (D1, the chat loop), 0019 and 0025 (the restore, and the
+  checkpoint's take) and 0026 (D3, the flow file and driver) whose code moved into
+  `lionagi.runtime`; depends on [ADR-0149](ADR-0149-the-run.md),
+  [ADR-0150](ADR-0150-the-bounds.md) and [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
+
+## Context
+
+Three parts of the runtime moved into lionagi without a record of their own: the loop that keeps one
+run open as a conversation, the restore that continues a run from what it wrote, and the driver that
+runs a named flow of steps. Their decisions were spread over four lion1 records that otherwise do not
+move, because most of what those records decide (a terminal console, a remote box, the submission
+commands, the result mail, an MCP server, readers of a coding assistant's transcript) is the host's
+or an application's, not the runtime's ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D5
+and Appendix A).
+
+This record states the decisions the moved code carries, in full, so that nothing in the runtime
+depends on a record that is not in this repository. What it does not carry is named under
+Consequences.
+
+## Definitions
+
+- **conversation**: one run whose request carries a `wait`, so that a turn with no command hands the
+  exchange back to the other side instead of ending the run.
+- **log row**: one record entry written as one JSON object, by `entry_row`, and read back by
+  `entry_of`.
+- **history**: entries handed to a new run in `RunRequest.history`, replayed onto its record before
+  its inputs.
+- **chain**: a run and the runs its `continues` field names, one after another.
+- **checkpoint**: named values and a folded view of a session at a turn, computed from what it is
+  handed, with no model call.
+- **flow**: a named table of the flow file: ordered steps, the step whose output is the flow's, and a
+  fanout width.
+- **step**: one run under a named profile, its text a template.
+- **fanout**: a step with `each`: one run per item of a list.
+
+## Decision
+
+### D1: A conversation is one run that waits, and every entry is said once, in order
+
+`lionagi/runtime/chat.py::chat` runs the actor once. The first message is the run's input; each later
+one reaches the same record as an inbound INPUT from `origin` (`console` by default) through the
+actor's inbox. A turn with no command is the reply: the run's `wait` asks for the next message. A turn
+with commands runs them, and the model reads their results before it replies.
+
+The other side ends the conversation with no message or with one of `/quit`, `/exit` and `/q`; ended
+before the first message, no run starts. The conversation's `accept` refuses every `OUT{}`, telling
+the model the other side ends it, and the run's bounds apply to the refusals
+([ADR-0150](ADR-0150-the-bounds.md)). A `notice` reaches the model as an inbound INPUT in the first
+turn: what the caller knows and the model must hear.
+
+`say` is handed each entry exactly once, in seq order, the replayed history included, as the run
+grows: at the run's start, at each turn's start, at each command's request and result, at each wait,
+and once more when the run ends, however it ends. The turn budget is 200 unless given.
+
+### D2: A log is one JSON object per entry, and reads back as the history it was
+
+`entry_row` writes an entry as its seq, kind, name, turn, alias, meta and content: a result as its
+five fields (spec, ok, value, error, reason), a directive and a program's consumed directives as data,
+a value that failed to compute as its error. `entry_of` reads a row back as its entry, the seq as it
+was; it keeps the inbound marks, each result's execution fact and its captures, a refused turn's
+reason, the directives and a program's values, and returns nothing for a row of another kind (a
+usage row, or another application's). A result reason this runtime does not name reads back as none
+given, its error text kept. A directive whose operation this runtime does not have is left out, as
+the fold would leave it.
+
+`load_log` reads a file of rows. A row ends at a line feed only, so a row holding U+2028 or NEL
+stays one row. A last line that is not JSON is a write that was cut: when the caller asks, it is
+dropped and described; otherwise, and for a bad line with lines after it, the read raises. A `BOX`
+row and the usage rows go to the caller when asked, and are never entries.
+
+Every JSON write of a row or a checkpoint goes through `jsonable` and `row_json`: a pydantic model
+as its `model_dump(mode="json")`, whatever that is; anything JSON cannot hold, a key JSON cannot
+hold, and a value that holds itself, as its str. The row is always written, and a replay reads that
+part back as the str.
+
+### D3: A run restores by replay of its chain, and nothing runs again
+
+The store's `history(run_id)` returns the entries of every run on the chain, oldest first, each read
+through `entry_of`. A run the store does not hold refuses the history as `not_found`; a chain that
+comes back to a run refuses it as `invalid`. A run opened with `continues` counts its history as
+already written, so it writes only its own entries, and the chain is the whole of what a later
+restore needs.
+
+The replay admits each turn's values in order and the fold lands where it did
+([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)). No command of a replayed turn runs
+again: a command that had no result is the caller's to name to the model, as a `notice` (D1), never a
+rerun. The record is the restore; there is no second, written copy of the run to disagree with it.
+
+### D4: A checkpoint is taken from what it is handed, with no model call
+
+`take` builds a checkpoint from a source, named values and a view, and calls nothing: no model, no
+store, no file. The checkpoint's id is `<session_id>@<turns>`. Kinds and reasons are lists the
+caller hands, a run's by default (`fact` and `posture`; `threshold`, `end` and `manual`); a value or a
+reason off its list is refused by name, as is a checkpoint with no actor. Values keep their order, and
+a later value of a name stands over an earlier one. A value longer than 400 characters, unless its
+kind is one the caller names eager, is carried by name, size and where it loads from. The take keeps
+its own copy of everything it is handed. `listed` refuses a checkpoint whose reason or any value's
+kind is off the lists it is given, naming the value.
+
+### D5: A flow is a file read at each call, and every step is a run of its own
+
+The flow file is `flows.toml` in the directory the caller names. `[flow.<name>]` holds `output` (the
+step whose output is the flow's, by default the last), `parallel` (a fanout's width, a whole number
+of 1 or more, by default 4) and its `step` array. Each step holds `name`, `profile` and `say`, and
+optionally `each`. A key the file format does not name, a missing or empty field, a step name that is
+not an identifier or repeats an earlier one, and an `output` naming no step each refuse the flow,
+naming what is wrong. The file is read at every call and never cached.
+
+Before anything is written, `read` resolves every template. A name in braces is a variable given
+with the call, an earlier step's `.text` (its run's last text) or `.output` (its declared output, as
+JSON), or, in a fanout step, `item`. `each` names a variable holding a JSON list or an earlier step's
+`.output`. A name that resolves to nothing refuses the flow, naming the step and the name. `{{` and
+`}}` are one brace; a lone brace refuses.
+
+`run_flow` then opens the flow's own row, and runs the steps in order. Each step is one run under
+what the caller's `cast` builds from the step's profile, its trigger the flow's id and its step row
+naming the flow, its index, its name and the steps its template read. A fanout step runs one such run
+per item, `parallel` at once, each named `<step>[k]`, their outputs collected in order. The first
+step that ends other than in success, raises, or fans out over an output that is not a list, stops
+the flow: no later step opens, and the flow's
+row closes `stopped`, naming that step, its outcome and any error. Otherwise it closes with the
+output step's output.
+
+Once the store has said it opened the flow's row, the row is closed at every end. An interrupt that
+lands in that open or close lets it finish and goes on after it; a second cuts it and says the row
+may stay open. A close that fails as the flow ends on an error or an interrupt is noted on that, which
+goes on in its place.
+
+## Alternatives considered
+
+- **A summary of the conversation as what resumes.** Rejected: the record is the memory; a summary
+  is a model's opinion of it and folds nothing.
+- **Rerunning the commands a cut session left without a result.** Rejected: one may have had its
+  effect before the session ended. The model is told and asks again (D3).
+- **A checkpoint written to a file as what a run restores from.** Rejected: a run replays its chain
+  in full, so a folded copy is a second source that can disagree with the first (D3).
+- **A model's summary as the checkpoint.** Rejected: unverifiable and unfoldable; a summary is at
+  most one declared value (D4).
+- **Copying tool calls and their results into the checkpoint.** Rejected: it grows with the session
+  and the fold gains nothing; the record keeps them.
+- **A flow as an LNDL program** ([ADR-0155](ADR-0155-the-program.md)). Rejected: a flow is a few
+  named steps written as a file and read back as rows, with no expressions; a program inside a step
+  is the profile's own matter.
+- **A step reading every earlier step**, the whole flow as one history. Rejected: a step reads what
+  its template names, so the steps it read are a fact of its row, and a fanout's items do not read
+  each other.
+
+## Consequences
+
+- The terminal console of lion1's chat, its flags, its editor, its remote box, the chat log's file
+  location and its resume commands are not part of the runtime. An application builds them over
+  `chat` and `load_log`.
+- The commands that submit a run or a flow by name, the result message, and the MCP server over them
+  are not carried: they are run infrastructure, which lionagi 2 does not port
+  ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D5 and Appendix A). An application, or a
+  host, calls `run_flow` with its own `cast`.
+- The readers that took a checkpoint from a coding assistant's transcript are not carried: `take`
+  folds what it is handed, and the host or an adapter hands it.
+- A fanout's width bounds one step. Nothing bounds runs across flows, or against a day's cost; that
+  is the host's admission control.
+- Nothing bounds a chain: a run that continues another replays the whole chain. A fold point, after
+  which a continuation starts fresh, is not decided here.
+- The moved modules' comments cite this repository's records: lion1's 0001 to 0008 by their numbers
+  here (ADR-0148 to ADR-0155), 0009 and 0010 as lion1's, the decisions above by this record, and the
+  run store by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D2.
