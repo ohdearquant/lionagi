@@ -164,7 +164,9 @@ class Catalog:
         passes is sent as asked, and refused when it is over the ceiling. The input ceiling the
         backend refuses a request over is the model's context window, None where the catalog names
         none; a `max_input_tokens` the caller passes is used as asked, and refused when it is over
-        the window, and `max_input_tokens=None` checks nothing (lionagi ADR-0130 D1). Where the window
+        the window, and `max_input_tokens=None` checks nothing (lionagi ADR-0130 D1). The ceiling bounds
+        an estimate, `o200k_base` tokens times the provider's own count per token as learned from the
+        requests it has answered, so a first request the provider counts higher can pass. Where the window
         holds the output as well as the input, a ceiling at the window leaves no room for the answer:
         a caller that wants that room passes a ceiling under the window by the output it expects."""
         if model is None:

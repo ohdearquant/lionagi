@@ -784,6 +784,28 @@ def test_a_count_the_calibration_does_not_read_leaves_the_estimate_as_it_was(
     assert _call(model, text)
 
 
+@pytest.mark.parametrize(
+    "reported",
+    [lambda c: 9 * c, lambda c: 10**12, lambda c: 10**400],
+    ids=["past-the-scale-bound", "past-every-attempt", "past-any-float"],
+)
+def test_a_count_no_request_could_have_leaves_the_estimate_as_it_was(
+    monkeypatch, backend, reported
+):
+    text = "word " * 5000
+    counted = _counted(backend, text)
+    _serve(
+        monkeypatch,
+        backend,
+        Ok(backend.answer("<lvar v>x</lvar>", reported(counted))),
+        Ok(backend.answer("<lvar v>y</lvar>", counted)),
+    )
+    model = backend.make(retries=0, max_input_tokens=10 * counted)
+    assert _call(model, text)
+    model.max_input_tokens = counted  # admitted only at the scale it started at
+    assert _call(model, text)
+
+
 def test_a_small_body_within_the_ceiling_is_admitted_without_a_count(monkeypatch, backend):
     def uncountable(text):
         raise AssertionError("counted")

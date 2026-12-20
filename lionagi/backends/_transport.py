@@ -137,6 +137,10 @@ def _scrubbed(value: object, key: str, windows: dict[int, frozenset[str]]) -> tu
 # same request calibrates the estimate from: a fixed per-request overhead weighs most on a small one
 _COUNTED = ("system", "messages", "tools")
 _CALIBRATION_FLOOR = 4_000
+# the most provider tokens per token counted here that a provider's report raises the estimate to:
+# `o200k_base` spends a few bytes of ordinary text on a token and no tokenizer counts more than a token
+# a byte, so a report past it counts something other than the request, and would refuse every later one
+_SCALE_MAX = 8.0
 
 
 class _InputUncountedError(RuntimeError):
@@ -164,7 +168,10 @@ def _input_estimate(body: dict, ceiling: int, scale: float) -> tuple[int | None,
     `scale`. Every token spans at least one byte, so a body under `_CALIBRATION_FLOOR` bytes, whose
     count no calibration would read, and whose bytes times the scale are within the ceiling, fits
     without a count, and its count is None. Every larger body is counted, so the provider's own count
-    of an ordinary turn calibrates the estimate before a turn near the ceiling needs it."""
+    of an ordinary turn calibrates the estimate before a turn near the ceiling needs it. Until the
+    provider has counted a request the scale is 1.0, so the first request is checked by the count here
+    alone, and one the provider counts higher can pass the ceiling (ADR-0130 D3, amended): the ceiling
+    bounds the estimate, which the provider's counts raise toward its own."""
     text = json.dumps([body[k] for k in _COUNTED if body.get(k) is not None], ensure_ascii=False)
     size = len(text.encode())
     bound = math.ceil(size * scale)
@@ -186,10 +193,14 @@ def _over_ceiling(estimate: int, ceiling: int, scale: float) -> str:
     )
 
 
-def _calibrated(scale: float, counted: int | None, reported: int | None) -> float:
+def _calibrated(scale: float, counted: int | None, reported: object) -> float:
     """The estimate's scale after a request the provider counted: raised to the provider's count per
-    token counted here, never lowered, and only from a counted request of `_CALIBRATION_FLOOR` up."""
-    if counted is None or counted < _CALIBRATION_FLOOR or not reported:
+    token counted here, never lowered, and only from a counted request of `_CALIBRATION_FLOOR` up. A
+    report that is not a positive int, or is over `_SCALE_MAX` times the count, is no count of this
+    request and leaves the scale as it was, so one bad report never refuses every later request."""
+    if counted is None or counted < _CALIBRATION_FLOOR:
+        return scale
+    if type(reported) is not int or not 0 < reported <= _SCALE_MAX * counted:
         return scale
     return max(scale, reported / counted)
 
