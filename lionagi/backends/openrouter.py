@@ -55,7 +55,15 @@ from ._transport import (
     _windows,
 )
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
-from .markup import _COMMAND, _UNOFFERED, _keyword, native_calls_text, normalize, tool_calls_text
+from .markup import (
+    _COMMAND,
+    _UNOFFERED,
+    _UNREAD,
+    _keyword,
+    native_calls_text,
+    normalize,
+    tool_calls_text,
+)
 
 __all__ = (
     "URL",
@@ -414,7 +422,7 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
         offered = command.replace(".", "__")
         if not _TOOL_NAME.fullmatch(offered):
             raise ValueError(f"spec {command!r} has no name a tool schema takes: {offered!r}")
-        if not _COMMAND.fullmatch(command) or command == _UNOFFERED:
+        if not _COMMAND.fullmatch(command) or command in (_UNOFFERED, _UNREAD):
             raise ValueError(f"spec {command!r} has no name a call is written back under")
         if offered in names:
             raise ValueError(

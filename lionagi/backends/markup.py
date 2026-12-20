@@ -190,6 +190,10 @@ _GIVEN = re.compile(r"<lact\s+([A-Za-z_]\w*)")
 # the command a call is written under when it names no tool that was offered: no backend offers a tool
 # of this name, so the runtime refuses it as unknown, the name the provider gave among its arguments
 _UNOFFERED = "unoffered_tool"
+# the command a call is written under when its arguments do not read as a command's fields, with the
+# command it named and the text it gave: no backend offers a tool of this name either, so the runtime
+# refuses it as unknown and the named command never sees arguments it did not ask for
+_UNREAD = "unread_arguments"
 
 
 def _keyword(key: object) -> bool:
@@ -209,10 +213,11 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
     the parser reads it as one, so the record names it as the provider did; otherwise, or when the id
     is used twice, in the calls or in the text, the alias is derived from the call. Arguments are written
     as Python literals, which the parser reads back as the same values, tag-shaped text inside a string
-    included. Arguments that are not a JSON object of keys written bare, or hold a number with no
-    literal, are handed on whole as `arguments`, so the model is told the call did not read as its
-    command's fields rather than having it run with fields guessed. Nothing the model chose is written where the parser would read it as markup, so one call is
-    one command."""
+    included. A call whose arguments are not a JSON object of keys written bare, or hold a number with
+    no literal, goes as `unread_arguments` with the command it named and the text it gave, which the
+    runtime refuses as unknown: the command never runs on fields guessed, nor on its defaults with the
+    text dropped. Nothing the model chose is written where the parser would read it as markup, so one
+    call is one command."""
     parts = [content] if content else []
     seen: dict[str, int] = {}
     used: set[str] = set(_GIVEN.findall(content or ""))
@@ -230,12 +235,12 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
             args = json.loads(raw.strip() or "{}", parse_constant=_refused, parse_float=_finite)
         except (ValueError, TypeError, RecursionError):
             args = None
-        if not isinstance(args, dict) or not all(_keyword(k) for k in args):
-            written = f"arguments={raw!r}"
-        else:
-            written = ", ".join(f"{k}={v!r}" for k, v in args.items())
         if name is None:
             name, written = _UNOFFERED, f"name={offered!r}, arguments={raw!r}"
+        elif not isinstance(args, dict) or not all(_keyword(k) for k in args):
+            name, written = _UNREAD, f"name={name!r}, arguments={raw!r}"
+        else:
+            written = ", ".join(f"{k}={v!r}" for k, v in args.items())
         ident = call.get("id")
         if (
             isinstance(ident, str)

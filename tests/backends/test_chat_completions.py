@@ -333,13 +333,16 @@ def test_a_tool_is_offered_only_where_every_call_to_it_is_written_back_as_its_co
     class Reserved(BaseModel):
         __spec_name__ = "unoffered_tool"
 
+    class Unread(BaseModel):
+        __spec_name__ = "unread_arguments"
+
     class Aliased(BaseModel):
         url: str = Field(alias="page-url")
 
     class Keyworded(BaseModel):
         source: str = Field(alias="from")
 
-    for spec in (Dashed, Reserved):
+    for spec in (Dashed, Reserved, Unread):
         with pytest.raises(ValueError, match="no name a call is written back under"):
             ChatCompletions(model="m", tools=(spec,))
     for spec, field in ((Aliased, "page-url"), (Keyworded, "from")):

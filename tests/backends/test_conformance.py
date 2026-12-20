@@ -691,6 +691,34 @@ def test_a_native_call_naming_a_spec_the_profile_does_not_offer_is_refused_as_un
     assert any("unknown command 'drop'" in str(row) for row in _rows(run))
 
 
+class Wipe(BaseModel):
+    """Remove every value, or the one named."""
+
+    name: str = "all"
+
+
+def test_a_native_call_whose_arguments_do_not_read_runs_no_command(monkeypatch, native):
+    # every field of `wipe` has a default, so text it was handed and dropped would run it on them
+    body = _router_answer(None, 40)
+    body["choices"][0]["message"]["tool_calls"] = [
+        {"id": "call_1", "type": "function", "function": {"name": "wipe", "arguments": "{name: w1"}}
+    ]
+    body["choices"][0]["finish_reason"] = "tool_calls"
+    _serve(monkeypatch, native, Ok(body))
+    ran: list[str] = []
+    actor = Actor("conformance", store=MemoryStore())
+
+    @actor.handler(Wipe)
+    async def wipe(req: Wipe, ctx) -> str:
+        ran.append(req.name)
+        return "wiped"
+
+    model = native.make(retries=0, tools=(Wipe,))
+    run = asyncio.run(actor.run(Profile("p"), RunRequest(inputs=("go",), max_turns=1), model))
+    assert ran == []
+    assert any("unknown command 'unread_arguments'" in str(row) for row in _rows(run))
+
+
 def test_a_backend_not_built_for_native_calling_offers_no_tools(monkeypatch, native):
     provider, _ = _serve(monkeypatch, native, Ok(_router_answer("<lvar v>x</lvar>", 40)))
     _call(native.make(retries=0))
