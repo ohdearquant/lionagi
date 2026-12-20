@@ -51,7 +51,8 @@ actor's inbox. A turn with no command is the reply: the run's `wait` asks for th
 with commands runs them, and the model reads their results before it replies.
 
 The other side ends the conversation with no message or with one of `/quit`, `/exit` and `/q`; ended
-before the first message, no run starts. The conversation's `accept` refuses every `OUT{}`, telling
+before the first message, no run starts and `chat` returns `None`, leaving the caller to decide
+whether the process exits. The conversation's `accept` refuses every `OUT{}`, telling
 the model the other side ends it, and the run's bounds apply to the refusals
 ([ADR-0150](ADR-0150-the-bounds.md)). A `notice` reaches the model as an inbound INPUT in the first
 turn: what the caller knows and the model must hear.
@@ -88,6 +89,10 @@ through `entry_of`. A run the store does not hold refuses the history as `not_fo
 comes back to a run refuses it as `invalid`. A run opened with `continues` counts its history as
 already written, so it writes only its own entries, and the chain is the whole of what a later
 restore needs.
+
+A history replays whole and in order: entries whose seqs are not 0, 1, 2 and on are refused before
+anything runs, since a value, a result pointer and a directive each name their entry by seq and a
+missing or reordered row would point them at another one.
 
 The replay admits each turn's values in order and the fold lands where it did
 ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)). No command of a replayed turn runs
@@ -166,6 +171,9 @@ goes on in its place.
   folds what it is handed, and the host or an adapter hands it.
 - A fanout's width bounds one step. Nothing bounds runs across flows, or against a day's cost; that
   is the host's admission control.
+- Nothing bounds a fanout's length either: `each` may name an earlier step's output, a list the
+  model wrote, and the step opens one run per item however many there are. A host that runs flows
+  over model-made lists bounds the count before it admits them.
 - Nothing bounds a chain: a run that continues another replays the whole chain. A fold point, after
   which a continuation starts fresh, is not decided here.
 - The moved modules' comments cite this repository's records: lion1's 0001 to 0008 by their numbers
