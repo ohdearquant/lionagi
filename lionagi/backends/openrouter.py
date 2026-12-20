@@ -62,6 +62,7 @@ __all__ = (
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
 ENV = "OPENROUTER_API_KEY"  # the variable the default credential provider reads
+_ROUTER_STEM = "sk-or-"  # how every OpenRouter key opens
 
 
 def _router_key(credentials: object) -> bool:
@@ -72,9 +73,12 @@ def _router_key(credentials: object) -> bool:
 
 
 def _router_value(value: str) -> bool:
-    """Whether *value* is the key `ENV` holds now. The guard follows the key, not the provider: one
-    written by hand that hands over OpenRouter's key, or wraps the default, is refused at another
-    address as the default is."""
+    """Whether *value* is OpenRouter's key: of the form OpenRouter's keys take, wherever it was read
+    from and however long it was kept, or the key `ENV` holds now. The guard follows the key, not the
+    provider: one written by hand that hands over OpenRouter's key, wraps the default or kept the key
+    after the variable changed is refused at another address as the default is."""
+    if value.lower().startswith(_ROUTER_STEM):
+        return True
     held = os.environ.get(ENV)
     return bool(held) and hmac.compare_digest(
         value.encode("utf-8", "surrogateescape"), held.encode("utf-8", "surrogateescape")
@@ -185,7 +189,7 @@ class ChatCompletions:
                     raise CredentialError(f"{got.source} is not {_KEY_FORM}")
                 if self.url != URL and _router_value(got.value):
                     raise OpenRouterError(
-                        f"{got.source} is the key in {ENV}, which is for OpenRouter's own address, "
+                        f"{got.source} is OpenRouter's key, which is for OpenRouter's own address, "
                         "and url is another: give the backend credentials for it"
                     )
                 key, account = got.value, got.account

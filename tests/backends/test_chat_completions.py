@@ -159,6 +159,28 @@ def test_openrouters_key_from_any_provider_is_refused_at_another_address(monkeyp
     assert [r.full_url for r in sent] == [other, mod.URL]
 
 
+@pytest.mark.parametrize("later", ["unset", "changed"])
+def test_openrouters_key_kept_by_a_provider_is_refused_after_the_variable_moves(monkeypatch, later):
+    # a key in OpenRouter's own form is OpenRouter's wherever it came from: a provider that read it
+    # once and kept it cannot carry it elsewhere after the variable is unset or changed
+    kept = "sk-or-v1-made.up.router.key.0123456789"
+    monkeypatch.setenv("OPENROUTER_API_KEY", kept)
+    provider = (lambda key: lambda: key)(os.environ["OPENROUTER_API_KEY"])
+    if later == "unset":
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+    else:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made.up.other.key.0123456789")
+    sent = _recording(monkeypatch, _ok("sent"))
+    other = "https://api.example.com/v1/chat/completions"
+    backend = ChatCompletions(model="m", url=other, routing=False, credentials=provider)
+    with pytest.raises(ChatCompletionsError, match="is OpenRouter's key"):
+        asyncio.run(backend([Message("user", "hi")]))
+    assert sent == [] and backend.calls[-1]["attempts"] == 0
+    home = ChatCompletions(model="m", routing=False, credentials=provider)
+    assert asyncio.run(home([Message("user", "hi")])) == "sent"
+    assert [r.full_url for r in sent] == [mod.URL]
+
+
 def test_an_address_is_checked_again_at_the_request():
     # the endpoint is a field anyone can set after construction
     with pytest.raises(ValueError, match="url is an https address"):
