@@ -81,15 +81,21 @@ _ROUTER_STEM = "sk-or-"  # how every OpenRouter key opens
 def _router_key(credentials: object) -> bool:
     """Whether *credentials* read `ENV`, OpenRouter's own variable: that key rides OpenRouter's `URL`
     alone, whether the backend was built with it, copied with `dataclasses.replace` or had `url` set
-    afterwards."""
-    return isinstance(credentials, Environment) and credentials.variable == ENV
+    afterwards. On Windows a variable's name is read in any case, so it is compared that way there."""
+    if not isinstance(credentials, Environment):
+        return False
+    if os.name == "nt":
+        return credentials.variable.upper() == ENV
+    return credentials.variable == ENV
 
 
 def _router_value(value: str) -> bool:
     """Whether *value* is OpenRouter's key: of the form OpenRouter's keys take, wherever it was read
     from and however long it was kept, or the key `ENV` holds now. The guard follows the key, not the
     provider: one written by hand that hands over OpenRouter's key, wraps the default or kept the key
-    after the variable changed is refused at another address as the default is."""
+    after the variable changed is refused at another address as the default is. A key a provider kept
+    that is not of that form and is no longer what `ENV` holds carries nothing that marks it as
+    OpenRouter's, so it is not recognised: such a provider has chosen it for the other address."""
     if value.lower().startswith(_ROUTER_STEM):
         return True
     held = os.environ.get(ENV)
