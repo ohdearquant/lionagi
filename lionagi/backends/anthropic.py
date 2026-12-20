@@ -360,7 +360,12 @@ class Anthropic:
                 )
             prompt = _prompt(spent[-1])
             self._input_scale = _calibrated(self._input_scale, counted, prompt)
-            reply = Reply(normalize(text), prompt_tokens=prompt, refused=refused)
+            reply = Reply(
+                normalize(text),
+                prompt_tokens=prompt,
+                refused=refused,
+                limited=envelope["finish_reason"] == "length",
+            )
         except CancelledError:
             self._bill_failure(spent, "cancelled", overtaken(), t0, headers, account)
             raise

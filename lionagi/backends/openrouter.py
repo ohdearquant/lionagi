@@ -357,7 +357,9 @@ class ChatCompletions:
             # the provider's own markup around a tag is rewritten to the tag before the runtime reads it
             prompt = (data.get("usage") or {}).get("prompt_tokens")
             self._input_scale = _calibrated(self._input_scale, counted, prompt)
-            reply = Reply(normalize(text), prompt_tokens=prompt, refused=refused)
+            reply = Reply(
+                normalize(text), prompt_tokens=prompt, refused=refused, limited=finish == "length"
+            )
         except CancelledError:
             if posting:
                 spent.append({})
