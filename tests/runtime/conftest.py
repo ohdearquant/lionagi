@@ -16,15 +16,20 @@ _HERE = Path(__file__).resolve().parent
 # event loop, a socket or a SQLite connection left open there (`with sqlite3.connect(...)` commits
 # and does not close, and from Python 3.13 an unclosed connection reports when it is collected).
 # pytest words each as `Exception ignored in: <object>`, and a filter's message cannot hold a colon,
-# so `.` stands for it. Any other unraisable error stays an error. The runtime's own SQLite stores
-# are closed when each test ends (`_close_stores`).
-_LEAKED = tuple(
-    f"ignore:Exception ignored in. {obj}:pytest.PytestUnraisableExceptionWarning"
-    for obj in (
-        r"<function BaseEventLoop\.__del__ ",
-        r"<socket\.socket ",
-        r"<sqlite3\.Connection ",
-    )
+# so `.` stands for it. Python 3.14 words the SQLite one `Exception ignored while finalizing database
+# connection <object>`, so that wording is listed too. Any other unraisable error stays an error. The
+# runtime's own SQLite stores are closed when each test ends (`_close_stores`).
+_LEAKED = (
+    *(
+        f"ignore:Exception ignored in. {obj}:pytest.PytestUnraisableExceptionWarning"
+        for obj in (
+            r"<function BaseEventLoop\.__del__ ",
+            r"<socket\.socket ",
+            r"<sqlite3\.Connection ",
+        )
+    ),
+    "ignore:Exception ignored while finalizing database connection <sqlite3\\.Connection "
+    ":pytest.PytestUnraisableExceptionWarning",
 )
 
 # The runtime's own job names `runtime-ci` with `--hypothesis-profile`, and the hand-run deep check
