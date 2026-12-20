@@ -612,7 +612,7 @@ jobs:
       imports: ${{ steps.filter.outputs.imports }}
       compat: ${{ steps.filter.outputs.compat }}
       lionrs: ${{ steps.filter.outputs.lionrs }}
-      lion1: ${{ steps.filter.outputs.lion1 }}
+      runtime: ${{ steps.filter.outputs.runtime }}
       code: ${{ steps.code.outputs.code }}
     steps:
     - *checkout
@@ -750,8 +750,13 @@ jobs:
           lionrs:
             - 'lionrs/**'
             - '.github/workflows/ci.yml'
-          lion1:
-            - 'lion1/**'
+          runtime:
+            - 'lionagi/runtime/**'
+            - 'tests/runtime/**'
+            - 'tests/conftest.py'
+            - 'tests/_shared_conftest.py'
+            - 'pyproject.toml'
+            - 'uv.lock'
             - '.github/workflows/ci.yml'
     # `code` is true when any changed file is outside the documentation paths.
     # A separate step because `every` applies to all filters of a step: a file
@@ -1003,19 +1008,16 @@ jobs:
     - name: Test
       run: cargo test --workspace --all-features --locked
 
-  # lion1/ is a project of its own, with its own pyproject, lock, pre-commit config and
-  # suite; this job is lion1's checks as they ran in its own repository. It runs when
-  # lion1/ or this workflow changes; ci-gate accepts its skip only then.
-  lion1:
+  # The runtime (lionagi.runtime) held to every line and branch, with its property tests
+  # searching wider than the rest of the suite. Its tests also run in the test shards; this
+  # job adds the coverage bound and the search depth. It runs when the runtime, its tests,
+  # their configuration or this workflow changes; ci-gate accepts its skip only then.
+  runtime:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.lion1 == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.runtime == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: lion1
     env:
-      HYPOTHESIS_PROFILE: ci
       FORCE_COLOR: "1"
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1025,13 +1027,15 @@ jobs:
       with:
         python-version: "3.11"
         enable-cache: true
-        cache-dependency-glob: lion1/uv.lock
-    - name: pre-commit (ruff, ruff format, the ADR register)
-      run: uvx pre-commit run --config .pre-commit-config.yaml --all-files --show-diff-on-failure
+        cache-dependency-glob: uv.lock
     - name: the interpreter is 3.11
       run: uv run --locked --python 3.11 python -c "import sys; assert sys.version.startswith('3.11.'), sys.version; print(sys.version)"
-    - name: pytest
-      run: uv run --locked --python 3.11 pytest --cov --cov-report=term-missing
+    - name: pytest, every line and branch of lionagi.runtime
+      run: >-
+        uv run --locked --python 3.11 pytest tests/runtime
+        --hypothesis-profile=runtime-ci
+        --cov=lionagi.runtime --cov-branch --cov-config=tests/runtime/.coveragerc
+        --cov-report=term-missing
 
   vscode:
     runs-on: ubuntu-latest
@@ -1110,13 +1114,13 @@ jobs:
   # strand PRs on a check that never reports. Fail-closed: every hard gate must
   # report success; a skipped, failed, or cancelled hard gate fails the aggregate.
   # The conditional jobs (studio-docker, minimal-import, compat-deps, lionrs,
-  # lion1, core-without-hub) may
+  # runtime, core-without-hub) may
   # skip only when the changes path-filter job itself succeeded and reported
   # their inputs unchanged; any other skip, failure, or cancellation fails the
   # aggregate.
   ci-gate:
     if: ${{ always() }}
-    needs: [lint, core-install, docs, test, frontend, studio-e2e, changes, studio-docker, minimal-import, compat-deps, lionrs, lion1, vscode, core-without-hub]
+    needs: [lint, core-install, docs, test, frontend, studio-e2e, changes, studio-docker, minimal-import, compat-deps, lionrs, runtime, vscode, core-without-hub]
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
@@ -1154,7 +1158,7 @@ jobs:
             "minimal-import": "imports",
             "compat-deps": "compat",
             "lionrs": "lionrs",
-            "lion1": "lion1",
+            "runtime": "runtime",
             "core-without-hub": "code",
         }
         for job, flag in conditional_gates.items():
