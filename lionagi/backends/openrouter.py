@@ -56,6 +56,7 @@ from ._transport import (
     _redact,
     _retry_after,
     _scrubbed,
+    _sends_by,
     _wait,
     _why,
     _windows,
@@ -282,7 +283,13 @@ class ChatCompletions:
                     posting = True
                     sent += 1
                     data = await asyncio.to_thread(
-                        _post, payload, key, _left(limit, self.timeout), self.url, self.routing
+                        _post_by,
+                        _sends_by(limit),
+                        payload,
+                        key,
+                        _left(limit, self.timeout),
+                        self.url,
+                        self.routing,
                     )
                 except OpenRouterError as e:
                     posting = False
@@ -296,6 +303,11 @@ class ChatCompletions:
                     self._bill_failure(spent, str(e), attempt + 1, t0, account)
                     raise
                 posting = False
+                if data is None:
+                    # the deadline passed while the request waited for a worker: it was not sent
+                    sent -= 1
+                    self._bill_failure(spent, _past(self.deadline), sent, t0, account)
+                    raise OpenRouterError(_past(self.deadline))
                 spent.append(data.get("usage") or {})
                 if data.get("error"):
                     # a 200 whose body is the provider's error, not a choice: named by its own code and
@@ -549,6 +561,21 @@ def _transient(message: str) -> bool:
 
 def _role(m: Message) -> str:
     return m.role if m.role in ("system", "user", "assistant") else "user"
+
+
+def _post_by(
+    by: float | None,
+    payload: bytes,
+    key: str | None,
+    timeout: float,
+    url: str = URL,
+    attribution: bool = True,
+) -> dict | None:
+    """`_post` on a worker thread, unless the call's deadline (`by`, on `time.monotonic`) passed while
+    the request waited for that worker: then nothing is sent and None comes back (lionagi ADR-0029 D2)."""
+    if by is not None and time.monotonic() >= by:
+        return None
+    return _post(payload, key, timeout, url, attribution)
 
 
 def _post(

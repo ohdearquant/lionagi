@@ -12,6 +12,7 @@ import email.utils
 import json
 import math
 import re
+import time
 import urllib.parse
 import urllib.request
 
@@ -251,6 +252,15 @@ def _left(limit: asyncio.Timeout, timeout: float) -> float:
     if when is None:
         return timeout
     return max(min(timeout, when - asyncio.get_running_loop().time()), 0.001)
+
+
+def _sends_by(limit: asyncio.Timeout) -> float | None:
+    """The call's deadline on `time.monotonic`, the clock a worker thread reads, or None when the call
+    has none: a request that waited for a worker until past it is not sent."""
+    when = limit.when()
+    if when is None:
+        return None
+    return time.monotonic() + (when - asyncio.get_running_loop().time())
 
 
 def _passed(limit: asyncio.Timeout) -> bool:

@@ -45,6 +45,7 @@ from ._transport import (
     _redact,
     _retry_after,
     _scrubbed,
+    _sends_by,
     _wait,
     _why,
     _windows,
@@ -257,6 +258,7 @@ class Anthropic:
 
         heard: dict = {}  # the headers of the request out, once the worker has read them
         allowed = self.timeout  # the next request's transport timeout, within the call's deadline
+        by = None  # the call's deadline on the worker's clock (`_sends_by`), or None
 
         def hear(h: dict) -> None:
             nonlocal heard
@@ -268,6 +270,10 @@ class Anthropic:
             with lock:
                 if closed:
                     return None  # the call ended while this waited for a worker: nothing goes out
+                if by is not None and time.monotonic() >= by:
+                    # its deadline passed while this waited for a worker: nothing goes out, and the
+                    # loop, which reads None as that, ends the call (lionagi ADR-0029 D2)
+                    return None
                 landed = None
                 heard = {}
                 sent += 1
@@ -313,7 +319,8 @@ class Anthropic:
                     raise AnthropicError(_past(self.deadline))
                 try:
                     allowed = _left(limit, self.timeout)
-                    data, headers = await asyncio.to_thread(dispatch)
+                    by = _sends_by(limit)
+                    answer = await asyncio.to_thread(dispatch)
                 except AnthropicError as e:
                     handled = sent
                     headers = e.headers or headers
@@ -326,6 +333,11 @@ class Anthropic:
                         continue
                     self._bill_failure(spent, str(e), attempt + 1, t0, headers, account)
                     raise
+                if answer is None:
+                    # the deadline passed while the request waited for a worker: it was not sent
+                    self._bill_failure(spent, _past(self.deadline), sent, t0, headers, account)
+                    raise AnthropicError(_past(self.deadline))
+                data, headers = answer
                 handled = sent
                 self._tail = tail
                 spent.append(self._spend(data))

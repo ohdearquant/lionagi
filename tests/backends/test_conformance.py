@@ -576,6 +576,32 @@ def test_a_request_serialized_on_the_loop_past_the_deadline_is_not_sent(monkeypa
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
 
 
+class _Late:
+    """`time` as a backend module reads it, with the monotonic clock a minute ahead: a worker that
+    takes the request up reads it as having waited that long for its thread."""
+
+    def monotonic(self) -> float:
+        return time.monotonic() + 60
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+
+def test_a_request_whose_worker_starts_past_the_deadline_is_not_sent(monkeypatch, backend):
+    recorded = Provider()
+    monkeypatch.setattr(_transport, "_open", recorded)
+    for module in (anthropic_mod, openrouter_mod):
+        monkeypatch.setattr(module, "time", _Late())
+    model = backend.make(retries=0, deadline=5)
+    past = "no answer within the call's deadline of 5 s"
+    with pytest.raises(backend.error, match=f"^{past}$") as e:
+        _call(model)
+    assert e.value.__context__ is None
+    (call,) = model.calls
+    assert recorded.requests == [] and call["error"] == past and call["attempts"] == 0
+    assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
+
+
 @pytest.mark.parametrize(("deadline", "most"), [(None, 300.0), (5, 5.0)], ids=["none", "five"])
 def test_each_request_waits_no_longer_than_the_deadline_leaves(
     monkeypatch, backend, deadline, most
