@@ -104,7 +104,10 @@ def test_relation_to_adr_0126_names_the_claude_code_reference() -> None:
     assert "the cache placement ADR-0126 R3 assigns to this record" in flat
     assert "Claude Code's placement (lion1 ADR-0028 S10 and A1" in flat
     assert "a claim external to this repository's ADR corpus" in flat
-    assert "held here at `lion1/docs/adr/028-anthropic/`" in flat
+    assert (
+        "held here at `docs/lion1-adr/ADR-0028-the-messages-backend-and-the-api-key-accounts.md`"
+        in flat
+    )
 
 
 def test_stable_segment_is_the_system_text_and_the_tool_definitions_only() -> None:
@@ -371,7 +374,7 @@ def test_accounting_names_the_usage_fields_the_extractor_reads() -> None:
     assert "session/signal.py" in d6
     assert "This record extends it to carry both" in d6
     assert "`ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`" in d6
-    assert "lion1/hub/backend/anthropic.py" in d6
+    assert "`_split` in lion1's Anthropic backend" in d6
 
 
 def test_d7_lists_six_tests_and_the_api_chat_path() -> None:

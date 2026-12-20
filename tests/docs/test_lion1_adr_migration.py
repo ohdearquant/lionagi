@@ -113,6 +113,47 @@ def test_the_runtime_cites_no_record_by_a_number_two_series_share() -> None:
     assert not found, found
 
 
+# Code and configuration name no path under lion1/: a hook or a filter pointed at a removed path
+# passes by matching nothing. Two files read lion1's records at the commit that held them, and name
+# that path by design.
+_CODE_AND_CONFIG = ("lionagi", "lionhub", "apps", "tests", "scripts", ".github/workflows")
+_CONFIG_FILES = ("pyproject.toml", ".pre-commit-config.yaml")
+_READ_AT_A_COMMIT = frozenset(
+    {"scripts/convert_lion1_adrs.py", "tests/docs/test_lion1_adr_migration.py"}
+)
+_NOT_SOURCE = frozenset(
+    {"node_modules", ".venv", "__pycache__", "dist", "build", "target", ".pytest_cache"}
+)
+_LION1_PATH = re.compile(r"(?<![\w.-])lion1/")
+
+
+def test_no_code_or_configuration_names_a_path_under_lion1() -> None:
+    assert _LION1_PATH.search("cache-dependency-glob: lion1/uv.lock")
+    assert _LION1_PATH.search("`src/lion1/actor.py`")
+    assert not _LION1_PATH.search("docs/lion1-adr/ADR-0009-backends.md")
+    paths = [
+        p
+        for root in _CODE_AND_CONFIG
+        for p in sorted((REPO_ROOT / root).rglob("*"))
+        if p.is_file() and not _NOT_SOURCE.intersection(p.relative_to(REPO_ROOT).parts)
+    ]
+    paths += [REPO_ROOT / name for name in _CONFIG_FILES]
+    assert len(paths) > 100, f"{len(paths)} files read: the scan is not reading the tree"
+    found = []
+    for p in paths:
+        rel = p.relative_to(REPO_ROOT).as_posix()
+        if rel in _READ_AT_A_COMMIT:
+            continue
+        try:
+            text = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue  # a binary file names no path
+        found += [
+            f"{rel}:{i}" for i, line in enumerate(text.splitlines(), 1) if _LION1_PATH.search(line)
+        ]
+    assert not found, "\n".join(found)
+
+
 def test_the_holding_folder_holds_exactly_the_records_later_steps_draw_on() -> None:
     held = {p.name for p in HOLDING_DIR.iterdir()}
     assert held == HELD

@@ -307,7 +307,6 @@ artifacts = [
 
 [tool.hatch.build]
 exclude = [
-    "lion1/*",
     "dev/*",
     "data/*",
     "notebooks/*",

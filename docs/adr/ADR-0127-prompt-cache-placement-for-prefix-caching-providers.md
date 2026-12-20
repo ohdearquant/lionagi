@@ -24,7 +24,7 @@
   promise's "today's behavior", is the one promise D4 changes, and only while the option is on, so
   with the option off the promise holds; carries the cache placement ADR-0126 R3 assigns to this
   record, whose reference is Claude Code's placement (lion1 ADR-0028 S10 and A1), a claim external
-  to this repository's ADR corpus and held here at `lion1/docs/adr/028-anthropic/`; read with
+  to this repository's ADR corpus and held here at `docs/lion1-adr/ADR-0028-the-messages-backend-and-the-api-key-accounts.md`; read with
   ADR-0125 step 2, whose request compiler inherits these rules; Amendment 1 qualifies ADR-0132
   Amendment 2's placement of the first round's guidance on endpoints that place the prompt cache;
   Amendment 4 reads the estimate of ADR-0130 Amendment 1's host fold and adds that fold's
@@ -687,7 +687,7 @@ lionagi's extractor reads them (`lionagi/session/signal.py::_extract_usage_dims`
 and `cache_creation_input_tokens`, the total cache-creation count, so the extractor drops the
 per-lifetime split. This record extends it to carry both, in the per-lifetime shape the provider
 reports and lion1's backend already reads: `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`
-under `cache_creation` (`lion1/hub/backend/anthropic.py::_split`). The run record sums each field per
+under `cache_creation` (`_split` in lion1's Anthropic backend). The run record sums each field per
 conversation and counts segment changes, including a history rewrite (D1). Billing consumers
 (ADR-0126) price from these fields. These fields land with the first merged change under this record,
 before any caching default changes.

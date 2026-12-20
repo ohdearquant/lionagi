@@ -15,12 +15,15 @@ the record in docs/adr/ to equal its conversion.
 
 Usage: ``uv run python scripts/convert_lion1_adrs.py [--check] [--source-dir DIR]``. Without
 ``--check`` it writes the eight records; with it, it reports each record that differs and exits 1.
+The sources are read with git at ``SOURCE_COMMIT``, since lion1/ is no longer in the tree, or from
+``--source-dir`` when one is given.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ADR_DIR = REPO_ROOT / "docs" / "adr"
 SOURCE_DIR = "lion1/docs/adr"
 
-# The last commit whose tree holds lion1/docs/adr/; the migration test reads the sources there.
+# A commit whose tree holds lion1/docs/adr/ as this conversion read it; the sources are read there.
 SOURCE_COMMIT = "30d3aa88c50c42ada90bf296a725168ab43ac78d"
 
 AMENDMENT = "[ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7"
@@ -280,14 +283,36 @@ def convert(n: int, source: str) -> str:
     return f"{title}\n\n{_header(m, n, fields)}\n{after}"
 
 
+def source_at_commit(m: Migrated) -> str:
+    """`m`'s lion1 source as ``SOURCE_COMMIT`` holds it, read with git."""
+    path = f"{SOURCE_COMMIT}:{SOURCE_DIR}/{m.source}"
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "cat-file", "blob", path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError as e:
+        raise ConversionError(f"{path}: git could not run ({e}); give --source-dir") from None
+    if done.returncode != 0:
+        raise ConversionError(f"{path}: {done.stderr.strip() or 'git could not read it'}")
+    return done.stdout
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--check", action="store_true", help="report differences, write nothing")
-    parser.add_argument("--source-dir", default=str(REPO_ROOT / SOURCE_DIR))
+    parser.add_argument("--source-dir", help="read the sources here instead of at SOURCE_COMMIT")
     args = parser.parse_args(argv)
     differ = 0
     for n, m in MIGRATED.items():
-        text = convert(n, (Path(args.source_dir) / m.source).read_text(encoding="utf-8"))
+        if args.source_dir is None:
+            source = source_at_commit(m)
+        else:
+            source = (Path(args.source_dir) / m.source).read_text(encoding="utf-8")
+        text = convert(n, source)
         target = ADR_DIR / m.name
         if args.check:
             held = target.read_text(encoding="utf-8") if target.exists() else None
