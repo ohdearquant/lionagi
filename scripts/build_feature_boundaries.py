@@ -35,6 +35,7 @@ MODULE_RULES = {
     "lionagi.session": ("sdk", "session"),
     "lionagi._runs": ("sdk", "runs"),
     "lionagi.operations": ("sdk", "operations"),
+    "lionagi.runtime": ("sdk", "runtime"),
     "lionagi.service": ("sdk", "model_invocation"),
     "lionagi.service.accounts": ("adapter", "accounts"),
     "lionagi.service.connections": ("adapter", "provider_connections"),

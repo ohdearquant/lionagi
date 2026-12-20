@@ -1,9 +1,7 @@
 # Roadmap
 
-lionagi's underlying architecture is migrating towards lion1, a runtime
-developed alongside lionagi in the
-[`lion1/`](https://github.com/ohdearquant/lionagi/tree/main/lion1) directory of
-this repository. lionagi stays the package you install and import. lion1 is not
+lionagi's underlying architecture is migrating towards lion1, a runtime that
+now lives in this package as the `lionagi.runtime` subpackage. lionagi stays the package you install and import. lion1 is not
 released as a package of its own, and there is no separate import path. The
 decision, its reasoning and the alternatives it rejected are recorded in
 [ADR-0125](adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md).
@@ -59,9 +57,9 @@ Each step lands as a series of changes in this order:
    characterization tests still pass unchanged.
 3. Code inside lionagi moves onto the new mechanism.
 
-Removing an adapter is not part of any step. The `lion1/` directory stays as
-the reference implementation until the last step that draws on it has landed,
-and is then removed in one change.
+Removing an adapter is not part of any step. The lion1 runtime moved into
+`lionagi.runtime`, and the rest of lion1 left the repository, in one change
+([ADR-0147](adr/ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1).
 
 ## The `li` command from 2.0
 

@@ -59,6 +59,7 @@ theme:
 # it is intentionally absent from the public site and search index.
 exclude_docs: |
   _archive/
+  lion1-adr/
   cookbook/reliable-artifact-production.md
   cookbook/reliable-multi-leg-runs.md
   cookbook/reliable-recurring-runs.md

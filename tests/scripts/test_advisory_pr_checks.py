@@ -1315,7 +1315,7 @@ CI_GATE_CONDITIONAL_GATES = {
     "minimal-import": "imports",
     "compat-deps": "compat",
     "lionrs": "lionrs",
-    "lion1": "lion1",
+    "runtime": "runtime",
     "core-without-hub": "code",
 }
 
@@ -1424,7 +1424,15 @@ CI_CHANGES_FILTERS = {
         ".github/workflows/ci.yml",
     ],
     "lionrs": ["lionrs/**", ".github/workflows/ci.yml"],
-    "lion1": ["lion1/**", ".github/workflows/ci.yml"],
+    "runtime": [
+        "lionagi/runtime/**",
+        "tests/runtime/**",
+        "tests/conftest.py",
+        "tests/_shared_conftest.py",
+        "pyproject.toml",
+        "uv.lock",
+        ".github/workflows/ci.yml",
+    ],
 }
 CI_CHANGES_OUTPUTS = {
     **{name: f"${{{{ steps.filter.outputs.{name} }}}}" for name in CI_CHANGES_FILTERS},
@@ -1511,25 +1519,25 @@ def test_the_changes_job_keeps_its_path_filters() -> None:
 
 def test_the_changes_job_keeps_its_outputs() -> None:
     # The aggregate reads each conditional job's flag from these outputs. An output
-    # written as a constant (`lion1: 'false'`) reports the inputs unchanged on every
+    # written as a constant (`runtime: 'false'`) reports the inputs unchanged on every
     # pull request, so the job skips and the skip is accepted.
     assert _parse(_ci_gate_text())["jobs"]["changes"]["outputs"] == CI_CHANGES_OUTPUTS
 
 
 def test_the_changes_job_outputs_pin_refuses_a_constant() -> None:
-    old = "      lion1: ${{ steps.filter.outputs.lion1 }}\n"
+    old = "      runtime: ${{ steps.filter.outputs.runtime }}\n"
     assert _ci_gate_text().count(old) == 1
-    text = _ci_gate_text().replace(old, "      lion1: 'false'\n", 1)
+    text = _ci_gate_text().replace(old, "      runtime: 'false'\n", 1)
     assert _parse(text)["jobs"]["changes"]["outputs"] != CI_CHANGES_OUTPUTS
 
 
 def test_a_repeated_filter_name_is_refused(tmp_path: Path) -> None:
     # The filters are a YAML document of their own inside the step; a second
-    # `lion1:` key would silently replace the first under a lenient parser.
-    old = "          lion1:\n"
+    # `runtime:` key would silently replace the first under a lenient parser.
+    old = "          runtime:\n"
     assert _ci_gate_text().count(old) == 1
     text = _ci_gate_text().replace(
-        old, "          lion1:\n            - 'docs/**'\n          lion1:\n", 1
+        old, "          runtime:\n            - 'docs/**'\n          runtime:\n", 1
     )
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
@@ -1541,14 +1549,14 @@ def test_a_repeated_filter_name_is_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "            - 'lion1/**'\n",
+        "            - 'lionagi/runtime/**'\n",
         "            - 'apps/studio/**'\n",
         "            - 'uv.lock'\n",
         "            - 'docs/adr/**'\n",
         "            - 'lionrs/**'\n",
         "            - 'lionhub/tests/lionhub_tests/state/conftest.py'\n",
     ],
-    ids=["lion1", "studio", "imports", "adr", "lionrs", "compat"],
+    ids=["runtime", "studio", "imports", "adr", "lionrs", "compat"],
 )
 def test_the_changes_job_pin_refuses_a_dropped_path(path: str, tmp_path: Path) -> None:
     # One arm per filter, so dropping a path from any of them is caught: a path
@@ -1707,11 +1715,15 @@ def test_no_hard_gate_may_fail_skip_or_cancel_the_aggregate(
     ("results", "outputs", "expected"),
     [
         pytest.param({}, {}, 0, id="all-success"),
-        pytest.param({"lion1": "skipped"}, {"lion1": "true"}, 1, id="conditional-changed-skip"),
-        pytest.param({"lion1": "cancelled"}, {"lion1": "true"}, 1, id="conditional-changed-cancel"),
-        pytest.param({"lion1": "failure"}, {"lion1": "true"}, 1, id="conditional-changed-failure"),
+        pytest.param({"runtime": "skipped"}, {"runtime": "true"}, 1, id="conditional-changed-skip"),
         pytest.param(
-            {"lion1": "failure"}, {"lion1": "false"}, 1, id="conditional-unchanged-failure"
+            {"runtime": "cancelled"}, {"runtime": "true"}, 1, id="conditional-changed-cancel"
+        ),
+        pytest.param(
+            {"runtime": "failure"}, {"runtime": "true"}, 1, id="conditional-changed-failure"
+        ),
+        pytest.param(
+            {"runtime": "failure"}, {"runtime": "false"}, 1, id="conditional-unchanged-failure"
         ),
         pytest.param({}, None, 1, id="changes-output-missing"),
     ],
