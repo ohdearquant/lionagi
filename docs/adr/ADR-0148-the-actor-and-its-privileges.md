@@ -7,6 +7,8 @@
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0001 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7
 
+> **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. Where this record names a profile's note store, the note commands among the default handlers or the actor's note stores, it describes lion1's.
+
 ## Context
 
 An agent is software that solves a problem on its own, and its harness is what lets it act on an
