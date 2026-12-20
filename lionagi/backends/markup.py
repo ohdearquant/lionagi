@@ -142,6 +142,11 @@ def _close_tag(m: re.Match) -> str:
     return f"{open_}{body.rstrip()}</{tag}>\n"
 
 
+# a tag cut after the model's `<`: the tag's name, then the end, a space or the tag's `>`, so a native
+# tool whose own name merely begins with those letters (lacture, lvariety) is a whole call
+_CUT = re.compile(r"l(?:act|var)(?=[\s>]|$)")
+
+
 def tool_calls_text(calls: list[dict]) -> str:
     """A turn the provider returned as native tool calls, as the text the model wrote.
 
@@ -155,7 +160,7 @@ def tool_calls_text(calls: list[dict]) -> str:
     for call in calls:
         fn = call.get("function") or {}
         name, raw = str(fn.get("name") or ""), fn.get("arguments") or ""
-        if ">" in name or name.startswith(("lact", "lvar")):
+        if ">" in name or _CUT.match(name):
             parts.append("<" + name + ("" if str(raw).strip() in ("", "{}") else str(raw)))
             continue
         try:

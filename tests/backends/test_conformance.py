@@ -271,12 +271,16 @@ def test_the_prompt_count_is_the_answering_attempts_never_a_sum(monkeypatch, bac
 
 def test_no_prompt_count_is_handed_back_when_the_provider_gave_none(monkeypatch, backend):
     _serve(monkeypatch, backend, Ok(backend.answer("fine", None)))
-    assert _call(backend.make(retries=0)).prompt_tokens is None
+    model = backend.make(retries=0)
+    assert _call(model).prompt_tokens is None
+    (call,) = model.calls
+    # a count the provider left out reads as unknown on the envelope, never as a zero
+    assert call["usage"]["prompt_tokens"] is None and call["usage_complete"] is False
 
 
 # envelopes
 
-_FAILED = {"error", "attempts", "usage", "total_cost_usd", "cost_complete"}
+_FAILED = {"error", "attempts", "usage", "usage_complete", "total_cost_usd", "cost_complete"}
 
 
 def test_every_started_call_lands_an_envelope_failed_ones_too(monkeypatch, backend):
@@ -303,6 +307,7 @@ def test_every_started_call_lands_an_envelope_failed_ones_too(monkeypatch, backe
     assert len(model.calls) == 3 and _FAILED <= lost.keys()
     # two requests went out and nothing readable came back: whether they were billed is unknown
     assert lost["attempts"] == 2 and lost["cost_complete"] is False
+    assert lost["usage_complete"] is False  # and so are its counts: unknown, never a zero
 
     # refused before any request: an envelope still lands, its cost a known zero
     monkeypatch.setenv(backend.env, "short")
@@ -311,7 +316,7 @@ def test_every_started_call_lands_an_envelope_failed_ones_too(monkeypatch, backe
     unsent = model.calls[3]
     assert len(model.calls) == 4 and _FAILED <= unsent.keys()
     assert unsent["attempts"] == 0 and unsent["total_cost_usd"] == 0.0
-    assert unsent["cost_complete"] is True
+    assert unsent["cost_complete"] is True and unsent["usage_complete"] is True
     assert len(provider.requests) == 4  # the refused call sent nothing
 
 

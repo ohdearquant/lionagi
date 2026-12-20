@@ -9,11 +9,13 @@ envelope, so the host can attribute the call's cost. Which account a run uses, a
 is the host's to decide (ADR-0147 D5): a backend holds no pool and no ledger.
 
 Two providers come with the package. `Environment` reads one environment variable and is each
-backend's default. `Keychain` reads one item from the macOS keychain with the system's own tool.
+backend's default. `Keychain` reads one item from the macOS keychain with the system's own tool, off the
+event loop.
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import os
 import re
@@ -122,7 +124,13 @@ class Keychain:
         if not (named(self.service) and named(self.account)):
             raise ValueError(LABEL)
 
-    def __call__(self) -> Key:
+    async def __call__(self) -> Key:
+        """The item, read in a worker thread so the tool's run, up to its 10 s timeout, never holds the
+        event loop. Read at each call, as `Environment` reads its variable: a rotated item, or one a
+        backend refused for its form and then corrected, is the next call's key, never a kept one."""
+        return await asyncio.to_thread(self._read)
+
+    def _read(self) -> Key:
         try:
             out = subprocess.run(  # noqa: S603 - a fixed argv; both names are checked when made
                 [SECURITY, "find-generic-password", "-a", self.account, "-s", self.service, "-w"],

@@ -2,6 +2,8 @@
 (ADR-0151/D2), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
 parsed out into `tool_calls`, into the tags the parser reads."""
 
+import pytest
+
 from lionagi.backends.markup import normalize, tool_calls_text
 from lionagi.runtime.lndl import parse
 
@@ -57,6 +59,20 @@ def test_native_markup_around_a_tag_is_read_as_the_tag():
     p = parse(normalize(text))
     assert [(a.alias, a.name) for a in p.lacts] == [("g1", "grep"), ("r1", "read_file")]
     assert p.lacts[1].args == {"path": "a.py", "start": 1, "end": 20}
+
+
+@pytest.mark.parametrize("name", ["lacture", "lvariety", "lact_x", "lvar2"])
+def test_a_native_tool_whose_name_begins_with_a_tags_letters_is_a_whole_call(name):
+    calls = [{"function": {"name": name, "arguments": '{"x": 1}'}}]
+    p = parse(normalize(tool_calls_text(calls)))
+    assert [(a.name, a.args) for a in p.lacts] == [(name, {"x": 1})] and not p.problems
+    assert p.lacts[0].alias.startswith("auto_")
+
+
+@pytest.mark.parametrize("name", ["lact", "lact g1", "lvar", "lvar\tv", "lact>"])
+def test_a_tag_cut_after_its_name_is_still_read_as_the_models_text(name):
+    (text,) = tool_calls_text([{"function": {"name": name, "arguments": "{}"}}]).splitlines()
+    assert text == "<" + name
 
 
 def test_a_whole_native_call_becomes_a_lact_under_a_generated_alias():

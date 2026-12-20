@@ -311,7 +311,28 @@ def test_a_refusal_before_any_billed_attempt_lands_an_envelope_with_a_complete_z
     (call,) = backend.calls
     assert call["error"] == "HTTP 401: no such key" and call["attempts"] == 1
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
-    assert call["attempt_usage"] == [] and call["usage"]["prompt_tokens"] == 0
+    # nothing was sent, so the usage is whole and empty: no figure, and no figure missing
+    assert call["attempt_usage"] == [] and call["usage"]["prompt_tokens"] is None
+    assert call["usage_complete"] is True
+
+
+def test_an_attempt_that_reported_no_counts_leaves_the_sum_marked_partial(monkeypatch):
+    # a blank answer that reported its counts, then one that reported none: the sum is the first
+    # attempt's alone and says so, where the old sum read the second as a billed zero
+    counted = {**_ok("", finish="error"), "usage": {"prompt_tokens": 30, "completion_tokens": 7}}
+    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(mod, "_post", _answers(counted, _ok("fine")))
+    backend = OpenRouter(model="m", retries=1)
+    assert asyncio.run(backend([Message("user", "hi")])) == "fine"
+    (call,) = backend.calls
+    assert call["usage"]["prompt_tokens"] == 30 and call["usage"]["output_tokens"] == 7
+    assert call["usage_complete"] is False
+    monkeypatch.setattr(mod, "_post", _answers(_ok("also fine")))
+    alone = OpenRouter(model="m", retries=0)
+    asyncio.run(alone([Message("user", "hi")]))
+    (call,) = alone.calls
+    assert call["usage"]["prompt_tokens"] is None and call["usage"]["input_tokens"] is None
+    assert call["usage_complete"] is False
 
 
 def _billed_blank():

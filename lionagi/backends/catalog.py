@@ -1,6 +1,6 @@
 """The backend catalog: which provider a model name resolves to, and what is known about its models
-(lionagi ADR-0157 D9: endpoint resolution ADR-0027, the validated catalog ADR-0028, provider
-discovery ADR-0140, and the output limit ADR-0137).
+(lionagi ADR-0157 D9: endpoint resolution lionagi ADR-0027, the validated catalog
+lionagi ADR-0028, provider discovery ADR-0140, and the output limit ADR-0137).
 
 A catalog is composed explicitly from its providers and validated whole when it is built: every
 provider key and alias is canonical and none names two providers, every model key is lowercase, and

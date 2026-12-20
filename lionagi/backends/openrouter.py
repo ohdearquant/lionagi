@@ -202,6 +202,7 @@ class OpenRouter:
                 (time.monotonic() - t0) * 1000
             )  # retries and backoff included
             envelope["usage"] = _usage(spent, data.get("usage") or {})
+            envelope["usage_complete"] = _counted(spent)
             envelope["total_cost_usd"] = _cost(spent)
             envelope["cost_complete"] = _complete(spent)
             if account is not None:
@@ -262,6 +263,7 @@ class OpenRouter:
                 "attempts": attempts,
                 "duration_api_ms": int((time.monotonic() - t0) * 1000),
                 "usage": _usage(spent, {}),
+                "usage_complete": _counted(spent),
                 "total_cost_usd": _cost(spent) if spent else 0.0,
                 "cost_complete": _complete(spent),
                 "attempt_usage": spent,
@@ -273,28 +275,36 @@ class OpenRouter:
 
 
 def _usage(spent: list[dict], last: dict) -> dict:
-    """Summed over every attempt: a sampled-again blank answer was billed too. The same shape the CLI
+    """Summed over every attempt: a sampled-again blank answer was billed too. A figure is summed over
+    the attempts that reported it and is None when none did, so an attempt that reported nothing never
+    reads as a zero; `_counted` says whether every attempt is in the sums. The same shape the CLI
     reports, so the bench reads both alike."""
-    prompt = sum(int(s.get("prompt_tokens") or 0) for s in spent)
-    cached = sum(
-        int((s.get("prompt_tokens_details") or {}).get("cached_tokens") or 0) for s in spent
+    prompt = _total(s.get("prompt_tokens") for s in spent)
+    cached = _total((s.get("prompt_tokens_details") or {}).get("cached_tokens") for s in spent)
+    completion = _total(s.get("completion_tokens") for s in spent)
+    reasoning = _total(
+        (s.get("completion_tokens_details") or {}).get("reasoning_tokens") for s in spent
     )
-    completion = sum(int(s.get("completion_tokens") or 0) for s in spent)
-    reasoning = [(s.get("completion_tokens_details") or {}).get("reasoning_tokens") for s in spent]
     return {
         **last,
         "prompt_tokens": prompt,
         "completion_tokens": completion,
-        "input_tokens": prompt - cached,
+        "input_tokens": None if prompt is None else prompt - (cached or 0),
         "cache_read_input_tokens": cached,
         "cache_creation_input_tokens": 0,
         "output_tokens": completion,
-        "reasoning_output_tokens": (
-            sum(r for r in reasoning if r is not None)
-            if any(r is not None for r in reasoning)
-            else None
-        ),
+        "reasoning_output_tokens": reasoning,
     }
+
+
+def _total(figures) -> int | None:
+    known = [n for n in figures if n is not None]
+    return sum(known) if known else None
+
+
+def _counted(spent: list[dict]) -> bool:
+    """Whether every attempt reported both token counts, so the usage above is the whole."""
+    return all(s.get(k) is not None for s in spent for k in _COUNTS)
 
 
 def _cost(spent: list[dict]) -> float | None:

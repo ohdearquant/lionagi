@@ -931,7 +931,7 @@ def test_a_keychain_value_is_read_as_stored_and_refused_outside_the_header_form_
             label
         )
     tool.write_bytes(b'#!/bin/sh\nprintf "sk-ant-item-0123456789\\n"\n')
-    assert provider().value == "sk-ant-item-0123456789"
+    assert asyncio.run(provider()).value == "sk-ant-item-0123456789"  # a corrected item, read again
     assert mod._KEY.fullmatch("k" * 1024) and not mod._KEY.fullmatch("k" * 1025)
 
 

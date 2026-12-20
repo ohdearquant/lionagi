@@ -34,7 +34,7 @@ def test_the_environment_provider_reads_its_variable_at_each_call(monkeypatch):
 
 def test_the_keychain_provider_reads_its_item_by_both_names(monkeypatch, tmp_path):
     argv = _tool(monkeypatch, tmp_path, b'printf "sk-ant-made.up.item.0123456789\\n"')
-    key = Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_a")()
+    key = asyncio.run(Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_a")())
     assert key.value == "sk-ant-made.up.item.0123456789" and key.account == "anthropic_api_key_a"
     assert key.source == "the keychain item of account 'anthropic_api_key_a'"
     assert (
@@ -52,7 +52,7 @@ def test_the_keychain_tool_runs_by_its_absolute_path_never_by_a_name_on_path(mon
         return subprocess.CompletedProcess(argv, 0, stdout=b"sk-or-v1-made.up.item.0123456789\n")
 
     monkeypatch.setattr(mod.subprocess, "run", run)
-    assert Keychain("OPENROUTER_API_KEY", "router-pool")().value == (
+    assert asyncio.run(Keychain("OPENROUTER_API_KEY", "router-pool")()).value == (
         "sk-or-v1-made.up.item.0123456789"
     )
     (argv,) = seen
@@ -82,14 +82,38 @@ def test_a_missing_item_names_the_account_and_never_a_value(monkeypatch, tmp_pat
         CredentialError,
         match="^account 'anthropic_api_key_b' has no keychain item under ANTHROPIC_API_KEY$",
     ):
-        Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_b")()
+        asyncio.run(Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_b")())
 
     def timed_out(argv, **kw):
         raise subprocess.TimeoutExpired(argv, 10)
 
     monkeypatch.setattr(mod.subprocess, "run", timed_out)
     with pytest.raises(CredentialError, match="has no keychain item"):
-        Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_b")()
+        asyncio.run(Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_b")())
+
+
+def test_the_keychain_tool_runs_off_the_event_loop(monkeypatch, tmp_path):
+    # the tool takes a while: other coroutines keep running beside the read, where a read on the
+    # loop held them all until the tool exited
+    _tool(monkeypatch, tmp_path, b'sleep 0.5; printf "sk-ant-made.up.item.0123456789\\n"')
+    ticks = []
+
+    async def main():
+        async def tick():
+            while True:
+                ticks.append(None)
+                await asyncio.sleep(0.01)
+
+        ticker = asyncio.create_task(tick())
+        await asyncio.sleep(0)  # the ticker's first tick
+        before = len(ticks)
+        key = await Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_a")()
+        during = len(ticks) - before
+        ticker.cancel()
+        return key, during
+
+    key, during = asyncio.run(main())
+    assert key.value == "sk-ant-made.up.item.0123456789" and during >= 10
 
 
 def test_an_account_is_named_only_in_the_label_form():
