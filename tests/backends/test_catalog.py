@@ -90,7 +90,6 @@ def test_the_callers_options_reach_the_factory_with_the_model_and_limit():
     assert catalog.resolve("p/m", temperature=0.2).backend == {
         "model": "m",
         "max_tokens": DEFAULT_MAX_TOKENS,
-        "max_input_tokens": None,  # no window known, so none checked
         "temperature": 0.2,
     }
 
@@ -173,16 +172,27 @@ def test_the_input_ceiling_is_the_models_context_window_and_a_callers_is_held_un
         providers=(Provider(key="p", factory=_made, models={"big": Model(context_window=200_000)}),)
     )
     assert catalog.resolve("p/big").backend["max_input_tokens"] == 200_000
-    assert catalog.resolve("p/other").backend["max_input_tokens"] is None  # unknown: unchecked
+    assert "max_input_tokens" not in catalog.resolve("p/other").backend  # unknown: unchecked
     assert catalog.resolve("p/big", max_input_tokens=150_000).backend["max_input_tokens"] == 150_000
     assert catalog.resolve("p/other", max_input_tokens=9).backend["max_input_tokens"] == 9
     # None, asked for, checks nothing even where the window is known
-    assert catalog.resolve("p/big", max_input_tokens=None).backend["max_input_tokens"] is None
+    assert "max_input_tokens" not in catalog.resolve("p/big", max_input_tokens=None).backend
     with pytest.raises(CatalogError, match="over the model's context window of 200000"):
         catalog.resolve("p/big", max_input_tokens=200_001)
     for bad in (0, -1, 1.5, True, "100"):
         with pytest.raises(CatalogError, match="max_input_tokens is a positive int"):
             catalog.resolve("p/other", max_input_tokens=bad)
+
+
+def test_a_factory_taking_only_the_model_and_output_limit_resolves_where_no_ceiling_is_checked():
+    def strict(*, model, max_tokens):
+        return (model, max_tokens)
+
+    catalog = Catalog(
+        providers=(Provider(key="p", factory=strict, models={"big": Model(context_window=9)}),)
+    )
+    assert catalog.resolve("p/other").backend == ("other", DEFAULT_MAX_TOKENS)
+    assert catalog.resolve("p/big", max_input_tokens=None).backend == ("big", DEFAULT_MAX_TOKENS)
 
 
 def test_every_backend_of_the_catalog_takes_the_input_ceiling():

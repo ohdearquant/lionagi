@@ -64,8 +64,8 @@ class Model:
 @dataclass(frozen=True)
 class Provider:
     """One provider: the names it answers to, the factory that makes its backend for a model, and its
-    table of models. The factory is called with `model=`, `max_tokens=` and `max_input_tokens=`, and
-    the caller's options.
+    table of models. The factory is called with `model=` and `max_tokens=`, with `max_input_tokens=`
+    where an input ceiling is checked, and with the caller's options.
 
     A model name reads the entry it contains that is longest (ADR-0140 D5), so a dated release reads
     its family's row; two entries of that length both contained in it is refused, not guessed."""
@@ -198,9 +198,11 @@ class Catalog:
                 f"{provider.key}/{model}: max_input_tokens {ceiling} is over the model's context"
                 f" window of {window}"
             )
-        backend = provider.factory(
-            model=model, max_tokens=limit, max_input_tokens=ceiling, **options
-        )
+        if ceiling is not None:
+            # a factory written before the input ceiling takes `model` and `max_tokens` alone: it is
+            # handed a ceiling only where one is checked, so it still resolves where none is
+            options["max_input_tokens"] = ceiling
+        backend = provider.factory(model=model, max_tokens=limit, **options)
         return Resolved(provider=provider.key, model=model, facts=facts, backend=backend)
 
 
