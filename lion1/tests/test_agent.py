@@ -135,6 +135,25 @@ def test_an_agent_on_a_store_of_the_runtime_takes_the_notes_it_is_given():
     assert agent.state is notes and agent.notes("agent") is notes
 
 
+@pytest.mark.parametrize("kind", ["memory", "sqlite"])
+def test_an_agent_on_a_store_of_the_runtime_given_no_notes_refuses_in_one_line(tmp_path, kind):
+    # only the khive adapter keeps notes; a store of the runtime keeps none, so the agent cannot
+    # pick its notes for itself and says what to pass
+    from lion1 import MemoryStore, SqliteStore
+
+    said = (
+        r"agent echo: no notes given, and its actor's store \({}\) keeps none; "
+        r"pass notes= \(and state=\)$"
+    )
+    if kind == "memory":
+        with pytest.raises(AgentError, match=said.format("MemoryStore")):
+            build(FakeKhive(), store=MemoryStore())
+        return
+    with SqliteStore(tmp_path / "runs.db") as store:
+        with pytest.raises(AgentError, match=said.format("SqliteStore")):
+            build(FakeKhive(), store=store)
+
+
 REPLY = f'<lact s1>send(to="agent-d", thread="{THREAD}", text="hi back")</lact>'
 # a later wake continues the last run, whose aliases it replays: its reply takes a name of its own
 REPLY2 = REPLY.replace("<lact s1>", "<lact s2>")

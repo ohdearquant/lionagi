@@ -436,7 +436,12 @@ class Agent:
 
     def __post_init__(self) -> None:
         if self.notes is None:  # with no notes given, the khive adapter the actor's store is keeps them
-            khive = self.actor.store.khive
+            khive = getattr(self.actor.store, "khive", None)
+            if khive is None:  # a store of the runtime keeps no notes (lionagi ADR-0147 D3)
+                raise AgentError(
+                    f"agent {self.actor.name}: no notes given, and its actor's store "
+                    f"({type(self.actor.store).__name__}) keeps none; pass notes= (and state=)"
+                )
             self.notes = install_notes(self.actor, lambda name: KhiveNoteStore(khive, name))
         else:
             self.notes = install_notes(self.actor, self.notes)
