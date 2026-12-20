@@ -42,6 +42,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from hub.khive import Khive, KhiveError, lit
 from lion1.actor import (
     Actor,
     Backend,
@@ -54,13 +55,13 @@ from lion1.actor import (
     Success,
     reported_cost,
 )
-from lion1.khive import Khive, KhiveError, lit
 from lion1.lndl import plain
-from lion1.notes import NoteStore
 from lion1.record import Kind
 
 from ..areas import COUNT_CAP, COUNTS, day_spend, is_count, is_time, partial, row_as_written
 from ..backend.claude_code import _prompt_tokens
+from ..notes import KhiveNoteStore, NoteStore
+from ..notes import install as install_notes
 
 __all__ = (
     "AgentError",
@@ -391,6 +392,9 @@ class Agent:
     budget: Budget = Budget()
     owner: str | None = None  # the actor told when a batch is lost or a wake fails; None tells nobody
     state: NoteStore | None = None  # the agent's own notes: the CLI hands the store's; None: the actor's own
+    # a profile's notes by profile name, offered to its runs as the note commands (hub.notes); None:
+    # each profile's notes in the khive the actor's store writes
+    notes: Callable[[str], NoteStore] | None = field(default=None, repr=False)
     max_turns: int = 6
     # the gate on OUT{} (RunRequest.accept): why the wake may not end yet, or None; a refusal is a retry
     accept: Callable[[Run, Any], Awaitable[str | None] | str | None] | None = None
@@ -431,8 +435,18 @@ class Agent:
     _waiting_said: int = field(default=-1, repr=False)  # the waiting count last said in the log
 
     def __post_init__(self) -> None:
+        if self.notes is None:  # with no notes given, the khive adapter the actor's store is keeps them
+            khive = getattr(self.actor.store, "khive", None)
+            if khive is None:  # a store of the runtime keeps no notes (lionagi ADR-0147 D3)
+                raise AgentError(
+                    f"agent {self.actor.name}: no notes given, and its actor's store "
+                    f"({type(self.actor.store).__name__}) keeps none; pass notes= (and state=)"
+                )
+            self.notes = install_notes(self.actor, lambda name: KhiveNoteStore(khive, name))
+        else:
+            self.notes = install_notes(self.actor, self.notes)
         if self.state is None:  # the CLI hands the store's rows (ADR-0025 D6); else the actor's own
-            self.state = self.actor.store.notes("agent")
+            self.state = self.notes("agent")
         if self.config is not None and self.config.exists():
             self._config_mtime = self.config.stat().st_mtime  # what this process was built with
         # a quiet chair counts from its start, or its last wake booked, whichever is later
@@ -913,7 +927,7 @@ class Agent:
         notices = list(notices)
         batch = mail + notices
         profile = self.profile_for(batch)
-        notes = self.actor.notes_for(profile)
+        notes = self.notes(profile.name)
         prior = _value(self.state, "cursor", {})
         self.wakes = int(prior.get("wake", 0)) + 1
         # the actor's last run, which this one continues from the store's rows (ADR-0026 C6): the cursor
@@ -1066,7 +1080,7 @@ class Agent:
         self._spend(mail=len(b["mail"]) + len(b["notices"]), **self._usage(b["before"]))
         facts = self._burst_facts(run, "Quiet", run.profile, done=done)
         self.state.put("cursor", facts, run=run.id, seq=run.record.seq)
-        notes = self.actor.notes_for(run.profile)
+        notes = self.notes(run.profile.name)
         last = run.record.latest(Kind.TEXT)
         # what the model said beside its commands, written even when it said nothing: an earlier burst's
         # posture never stands for this one

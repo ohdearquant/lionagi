@@ -9,6 +9,7 @@ import typing
 
 import pytest
 
+from hub.store import CallStatus, Store
 from lion1.actor import (
     Effect,
     Exhausted,
@@ -26,10 +27,11 @@ from lion1.actor import (
 from lion1.bus import Event
 from lion1.checkpoint import Var, entry_of, entry_row, load_log
 from lion1.record import Directive, Entry, Kind, Op
-from lion1.store import CallStatus, Store
 from tests.lionfake import store
 
 from .test_actor import Echo
+
+pytestmark = pytest.mark.usefixtures("each_store")
 
 
 async def _echo(req, ctx):
@@ -115,13 +117,17 @@ def test_an_entrys_kind_is_a_member_of_kind_and_its_bare_value_is_refused():
         assert str(refused.value) == f"entry kind {wrong!r} is not one of {members}"
 
 
-def test_a_call_status_outside_its_set_is_refused_before_anything_is_written():
+def test_a_call_status_outside_its_set_is_refused_before_anything_is_written(monkeypatch):
     s = store()
     assert typing.get_args(CallStatus) == ("ok", "refused", "cut", "failed")
-    before = len(s.khive.lion.ops)
+    writes: list = []
+    if isinstance(s, Store):  # the khive adapter: each write is ops sent to the pack
+        monkeypatch.setattr(s.khive, "exec", lambda ops: writes.append(ops))
+    else:  # the runtime's own stores: each write is one transaction
+        monkeypatch.setattr(s, "_tx", lambda fn, *, write: writes.append(fn))
     with pytest.raises(ValueError, match="call status 'done' is not one of ok, refused, cut, failed"):
         asyncio.run(s.call_close(None, "c1", status="done"))
-    assert len(s.khive.lion.ops) == before
+    assert writes == []
 
 
 def test_an_events_kind_and_a_checkpoint_vars_kind_stay_open_strings():

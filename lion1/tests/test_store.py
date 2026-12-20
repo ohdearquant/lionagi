@@ -18,9 +18,11 @@ import pytest
 from pydantic import BaseModel
 
 from hub.chat import chat
-from lion1 import Actor, Kind, Profile, Reply, RunRequest, Store, Success
+from hub.khive import Khive, KhiveError
+from hub.notes import KhiveNoteStore
+from hub.store import Store
+from lion1 import Actor, Kind, Profile, Reply, RunRequest, Success
 from lion1.checkpoint import row_json
-from lion1.khive import Khive, KhiveError
 from tests.lionfake import LionFake, LionKhive, parse, routed_config
 from tests.test_actor import Done, scripted
 from tests.test_chat import asks, reader
@@ -324,7 +326,7 @@ def test_a_cut_call_closes_its_row_cut_and_the_run_goes_on(tmp_path, kkernel_stu
 
 
 def test_the_note_store_reads_and_writes_rows_and_folds_ascii_case(tmp_path, kkernel_stub):
-    notes = Store(client(tmp_path)).notes("clerk")
+    notes = KhiveNoteStore(Store(client(tmp_path)).khive, "clerk")
     assert notes.version == 0 and notes.get("plan") is None and notes.delete("plan") is None
     first = notes.put("plan", {"port": 8080}, run="r1", seq=3)
     assert (first.key, first.value, first.run, first.seq, first.version) == (
@@ -348,7 +350,7 @@ def test_the_note_store_reads_and_writes_rows_and_folds_ascii_case(tmp_path, kke
         notes.find("  ")
     assert notes.version > 0
     assert notes.delete("plan").version == 2 and notes.get("plan") is None
-    other = Store(client(tmp_path)).notes("other")
+    other = KhiveNoteStore(Store(client(tmp_path)).khive, "other")
     assert other.list() == []  # another profile's rows
 
 
@@ -393,7 +395,7 @@ def test_replay_skips_a_message_row_that_is_not_an_entry_and_a_refusal_other_tha
     )
     history = asyncio.run(store.history(run.id))
     assert len(history) == len(run.record)  # the odd row is skipped, not raised
-    notes = store.notes("clerk")
+    notes = KhiveNoteStore(store.khive, "clerk")
 
     def refusing(ops):
         raise KhiveError("kkernel exited 1: permission denied", kind="permission")
@@ -456,13 +458,6 @@ def test_a_replay_reads_a_float_that_is_not_finite_as_that_float_and_a_key_json_
     run = asyncio.run(actor.run(Profile("p"), RunRequest(inputs=("go",), max_turns=1), backend))
     (got,) = [e.content.value for e in asyncio.run(store.history(run.id)) if e.alias == "pair"]
     assert got["(1, 2)"] == "x" and math.isnan(got["nan"]) and got["inf"] == [math.inf]
-
-
-def test_an_actor_without_a_store_is_refused_at_construction():
-    with pytest.raises(TypeError, match="built with a store"):
-        Actor("bare", store=None)
-    with pytest.raises(TypeError):
-        Actor("bare")  # the keyword is required, not defaulted
 
 
 def test_the_fake_parses_the_dsl_the_client_writes():
@@ -673,7 +668,9 @@ def test_the_same_run_against_the_built_binary(binary_dirs, monkeypatch):
     check_rows(k, run)
     _, again = a_run(Store(k), history=asyncio.run(Store(k).history(run.id)), continues=run.id)
     assert rows_of(k, again.id)["run"]["continues"] == run.id
-    notes = Store(k).notes("clerk")  # every kind the pack writes lands in that file: the notes too
+    notes = KhiveNoteStore(
+        Store(k).khive, "clerk"
+    )  # every kind the pack writes lands in that file: the notes too
     notes.put("plan", {"step": 1}, run=run.id, seq=1)
     assert notes.get("plan").value == {"step": 1} and db.stat().st_size > 0
     assert not (home / ".khive" / "khive.db").exists()

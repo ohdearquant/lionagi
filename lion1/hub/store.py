@@ -22,10 +22,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from .checkpoint import entry_of, entry_row, row_json
-from .khive import ARGUMENT_BYTES, Khive, KhiveError, lit
-from .notes import Note
-from .record import Entry, Kind, ViewEntry
+from hub.khive import ARGUMENT_BYTES, Khive, KhiveError, lit
+from lion1.checkpoint import entry_of, entry_row, row_json
+from lion1.record import Entry, Kind, ViewEntry
 
 __all__ = (
     "SOURCE",
@@ -38,11 +37,10 @@ __all__ = (
     "append_messages",
     "read_messages",
     "Store",
-    "KhiveNoteStore",
 )
 
 if TYPE_CHECKING:
-    from .actor import Run
+    from lion1.actor import Run
 
 SOURCE = "lion1"
 # how a model call closed: a reply taken, a reply the backend refused to hand on, a call an interrupt
@@ -435,10 +433,6 @@ class Store:
             f"turns={run.turn}, output={lit(output)}) | lion.session_close(id={lit(run.id)})"
         )
 
-    def notes(self, profile: str) -> KhiveNoteStore:
-        """The profile's notes, in the store (D6)."""
-        return KhiveNoteStore(self.khive, profile)
-
     async def history(self, run_id: str) -> tuple[Entry, ...]:
         """The entries a run that continues `run_id` replays, in seq order: the messages of that run's
         session after those of every run its `continues` chain names, oldest first (C3). A run of the
@@ -460,72 +454,3 @@ class Store:
                 if e is not None:
                     entries.append(e)
         return tuple(entries)
-
-
-def _note(row: dict) -> Note:
-    return Note(
-        key=row["key"], value=json.loads(row["value"]), run=row["run"], seq=row["seq"], version=row["version"]
-    )
-
-
-@dataclass
-class KhiveNoteStore:
-    """A profile's notes in the store (ADR-0025 D6): the five methods of `NoteStore`, each one call of
-    the binary. `find` folds ASCII case only, the store's `lower()`; `version` is the latest write's
-    time, which rises with every put."""
-
-    khive: Khive
-    profile: str
-
-    @property
-    def version(self) -> int:
-        return max((r["written"] for r in self._list("")), default=0)
-
-    def _list(self, prefix: str) -> list[dict]:
-        (got,) = self.khive.exec_sync(f"lion.note_list(profile={lit(self.profile)}, prefix={lit(prefix)})")
-        return list(got["rows"])
-
-    def get(self, key: str) -> Note | None:
-        try:
-            (got,) = self.khive.exec_sync(f"lion.note_get(profile={lit(self.profile)}, key={lit(key)})")
-        except KhiveError as e:
-            if e.kind == "not_found":
-                return None
-            raise
-        return _note(got)
-
-    def put(self, key: str, value: Any, *, run: str, seq: int) -> Note:
-        if isinstance(seq, bool) or not isinstance(seq, int):
-            raise TypeError(f"note {key!r}: seq is the record's integer sequence, not {seq!r}")
-        # the value JSON carries whole, or nothing is written (ADR-0007 C7): a tuple would come back a
-        # list, an int key a string, NaN not at all
-        try:
-            text = json.dumps(value, allow_nan=False)
-            copy = json.loads(text)
-        except (TypeError, ValueError, RecursionError) as e:
-            raise ValueError(f"note {key!r}: a value JSON cannot carry whole: {e}") from None
-        if copy != value:
-            raise ValueError(f"note {key!r}: a value JSON cannot carry whole (a tuple, or a non-string key)")
-        (got,) = self.khive.exec_sync(
-            f"lion.note_put(profile={lit(self.profile)}, key={lit(key)}, value={lit(text)}, "
-            f"run={lit(run)}, seq={seq})"
-        )
-        return _note(got)
-
-    def list(self, prefix: str = "") -> list[Note]:
-        return [_note(r) for r in self._list(prefix)]
-
-    def find(self, query: str) -> list[Note]:
-        if not query.strip():
-            raise ValueError("note.find: a blank query would match every note; use note.list(prefix=...)")
-        (got,) = self.khive.exec_sync(f"lion.note_find(profile={lit(self.profile)}, query={lit(query)})")
-        return [_note(r) for r in got["rows"]]
-
-    def delete(self, key: str) -> Note | None:
-        try:
-            (got,) = self.khive.exec_sync(f"lion.note_delete(profile={lit(self.profile)}, key={lit(key)})")
-        except KhiveError as e:
-            if e.kind == "not_found":
-                return None
-            raise
-        return _note(got)

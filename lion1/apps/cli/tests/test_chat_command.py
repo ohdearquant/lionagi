@@ -130,8 +130,8 @@ def test_khive_absent_kkernel_refuses_the_chat_naming_it(tmp_path, monkeypatch):
     (tmp_path / ".khive").mkdir()
     (tmp_path / ".khive" / "config.toml").write_text(routed_config("agent-a", tmp_path))
     # neither PATH nor the ~/.cargo/bin fallback resolves a kkernel, on any machine this runs on
-    monkeypatch.setattr("lion1.khive.shutil.which", lambda name: None)
-    monkeypatch.setattr("lion1.khive.Path.home", lambda: tmp_path / "no-kkernel-here")
+    monkeypatch.setattr("hub.khive.shutil.which", lambda name: None)
+    monkeypatch.setattr("hub.khive.Path.home", lambda: tmp_path / "no-kkernel-here")
     with pytest.raises(
         ValueError, match="kkernel not found on PATH or under ~/.cargo/bin; a chat's record is rows of khive"
     ):
@@ -270,7 +270,7 @@ def test_the_console_cuts_constructs_where_the_parser_does_and_shows_a_value_as_
 ):
     actor, profile = console(tmp_path, model="m")
     turn = (
-        "Writing the note.\n<lvar note.f>P4: <lvar x>inner</lvar> kept whole; `<lvar q>` quoted</lvar>\n"
+        "Writing the note.\n<lvar f>P4: <lvar x>inner</lvar> kept whole; `<lvar q>` quoted</lvar>\n"
         'Then the read.\n<lact r1>read(path="a.txt")</lact>\nDone for this turn.'
     )
     (tmp_path / "a.txt").write_text("alpha\n")
@@ -279,7 +279,7 @@ def test_the_console_cuts_constructs_where_the_parser_does_and_shows_a_value_as_
     asyncio.run(chat(actor, profile, backend, asks("go", None), say=say))
     out = capsys.readouterr().out
     assert (
-        "= note.f · 54 chars" in out and "inner" not in out and "kept whole" not in out
+        "= f · 54 chars" in out and "inner" not in out and "kept whole" not in out
     )  # the value is cut whole
     assert "Writing the note." in out and "Then the read." in out and "Done for this turn." in out
     assert "<lvar" not in out and "</lvar>" not in out
@@ -343,7 +343,8 @@ def test_the_console_installs_the_directorys_hooks(tmp_path, console_khive):
     (tmp_path / ".lion").mkdir()
     (tmp_path / ".lion" / "hooks.toml").write_text('[[before]]\nrun = "true"\n[[turn]]\nrun = "echo hi"\n')
     actor, _ = console(tmp_path)
-    assert len(actor.befores) == 1 and len(actor.sections) == 1
+    # the turn hook's section, and the first-turn section of the note commands (hub.notes)
+    assert len(actor.befores) == 1 and len(actor.sections) == 2
 
 
 def test_a_command_that_never_ran_and_a_broken_hook_show_without_verbose(tmp_path, capsys, console_khive):

@@ -24,8 +24,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from lion1 import Actor, Kind, Message, Profile, RunRequest, Store, render_guidance
-from lion1.khive import Khive
+from hub.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Kind, Message, Profile, RunRequest, render_guidance
 
 NOTE = (
     "58-year-old man with type 2 diabetes and hypertension, seen for follow-up. Takes metformin 500 mg "

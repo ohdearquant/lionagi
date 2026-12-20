@@ -18,7 +18,6 @@ from lion1 import (
     Actor,
     Entry,
     Exhausted,
-    KhiveNoteStore,
     Kind,
     Message,
     Profile,
@@ -28,7 +27,7 @@ from lion1 import (
     Success,
     lndl,
 )
-from lion1.actor import ProfileError, Result, _Reader
+from lion1.actor import ProfileError, Result
 from lion1.checkpoint import entry_of
 from lion1.lndl import (
     LIMIT,
@@ -37,13 +36,13 @@ from lion1.lndl import (
     LNDLError,
     Script,
     Value,
-    Write,
     evaluate,
     program_guidance,
     read,
 )
-from tests.lionfake import LionKhive
 from tests.lionfake import store as fresh_store
+
+pytestmark = pytest.mark.usefixtures("each_store")
 
 PROGRAM = Profile("p", language="program")
 
@@ -109,14 +108,12 @@ def _actor(name: str, calls: list) -> Actor:
 CATALOG = [{"title": "Dune Messiah"}, {"title": "Children of Dune"}, {"title": "Emma"}]
 HISTORY = (Entry(seq=0, kind=Kind.RESULT, content=Result("list_books", True, CATALOG), alias="catalog"),)
 
-# the record's example (ADR-0008/C6), its text filled in
+# the record's example (ADR-0008/C6), its text filled in; the book is a value the program binds, as the
+# runtime keeps no notes (lionagi ADR-0147 D3)
 EXAMPLE = (
-    'note["book1"] = {title: "Dune", description: "Messiah of the desert", author: "Herbert"}',
-    'similar = search_similar(input=*note["book1"].title + " " + *note["book1"].description, '
-    "candidates=*catalog)",
-    'chosen = *similar if *similar != [] else DO search_similar(input=*note["book1"].title, '
-    "candidates=*catalog)",
-    'note["book1"]["similar"] = *chosen',
+    'book1 = {title: "Dune", description: "Messiah of the desert", author: "Herbert"}',
+    'similar = search_similar(input=*book1.title + " " + *book1.description, candidates=*catalog)',
+    "chosen = *similar if *similar != [] else DO search_similar(input=*book1.title, candidates=*catalog)",
     "OUT{similar_books: (b for b in *chosen if b.similarity > 0.8)}",
 )
 
@@ -271,8 +268,6 @@ def test_the_records_example_resolves_in_one_turn():
     }
     # the non-empty search made the DO in the else branch dead: one command ran
     assert calls == [("search_similar", "Dune Messiah of the desert")]
-    note = actor.notes_for(PROGRAM).get("book1")
-    assert note.version == 2 and note.value["author"] == "Herbert" and len(note.value["similar"]) == 3
 
 
 def test_a_do_runs_only_when_its_part_of_the_expression_is_reached():
@@ -292,9 +287,9 @@ def test_a_do_runs_only_when_its_part_of_the_expression_is_reached():
 def test_a_syntax_error_refuses_the_whole_message_and_nothing_runs():
     calls: list = []
     actor = _actor("syntax", calls)
-    turn = fenced('a = echo(text="first")', 'note["k"] = "v"', "b = echo(text=)", 'OUT{x: "done"}')
+    turn = fenced('a = echo(text="first")', 'k = echo(text="v")', "b = echo(text=)", 'OUT{x: "done"}')
     run = _run(actor, turn, "no program this time")
-    assert calls == [] and actor.notes_for(PROGRAM).get("k") is None
+    assert calls == []
     assert not [e for e in run.record if e.kind is Kind.RESULT]
     # the parser's own words differ by interpreter version; the line and the refusal do not
     told = re.search(
@@ -311,9 +306,7 @@ def test_a_syntax_error_refuses_the_whole_message_and_nothing_runs():
         (('a = echo(text="x")', 'a = echo(text="y")'), "line 2: a is bound already"),
         (("if true:", '    a = echo(text="x")', "b = echo(text=*a)"), "line 3: *a names nothing bound"),
         (('a = [DO serch(text="x")]',), "line 1: unknown command 'serch'"),
-        (('note.k = serch(text="x")',), "line 1: unknown command 'serch'"),
         (("OUT{x: *nobody}",), "line 1: *nobody names nothing"),
-        (('note["k"] = *nobody',), "line 1: *nobody names nothing"),
     ],
 )
 def test_a_check_that_fails_refuses_the_whole_message_naming_the_line(lines, said):
@@ -795,8 +788,6 @@ def test_a_cancelled_run_cancels_the_commands_its_program_launched_and_returns()
         (("a = hang()",), 1),
         # the walk cancels the command it waits on; a second cancel lands while the walk settles it
         (("a = hang()", "OUT{x: *a}"), 2),
-        # each write is a task of its own, waiting on the one before: the last outlives the command
-        (("note.k = hang()", *(f'note.k = "w{i}"' for i in range(8))), 1),
     ],
 )
 def test_a_cancelled_program_returns_only_once_every_task_it_launched_is_through(lines, cancels):
@@ -843,7 +834,6 @@ def test_a_cancelled_program_returns_only_once_every_task_it_launched_is_through
     run = asyncio.run(main())
     (result,) = run.record.of_kind(Kind.RESULT)
     assert result.content.reason == "cancelled" and run.pending == {} and run.outcome is None
-    assert run.notes.get("k") is None
 
 
 def test_a_value_whose_input_failed_fails_every_reader():
@@ -853,101 +843,6 @@ def test_a_value_whose_input_failed_fails_every_reader():
     assert run.record.get("a").content.reason == "invalid"
     b = run.record.get("b").content
     assert b.reason == "invalid" and b.error.startswith("*v: *a did not settle ok") and calls == []
-
-
-class CountingStore(KhiveNoteStore):
-    def __init__(self) -> None:
-        super().__init__(LionKhive(), "p")
-        self.gets = 0
-
-    def get(self, key):
-        self.gets += 1
-        return super().get(key)
-
-
-def test_a_note_is_read_once_per_node_whatever_the_expression_repeats():
-    store = CountingStore()
-    store.put("k", {"a": "1", "b": "2"}, run="earlier", seq=0)
-    actor = _actor("note-once", [])
-    profile = Profile("p", language="program", notes=store)
-    run = _run(actor, fenced('x = echo(text=note["k"].a + note["k"].b + *note.k.a)'), "idle", profile=profile)
-    assert run.record.get("x").content.value == "121" and store.gets == 1
-
-
-def test_a_note_read_waits_for_the_assignment_before_it_and_a_missing_note_is_invalid():
-    calls: list = []
-    actor = _actor("note-order", calls)
-    turn = fenced(
-        'note["k"] = echo(text="first")',
-        'note["k"] = note["k"] + " then second"',
-        'a = echo(text=note["k"])',
-        'b = echo(text=note["missing"])',
-    )
-    run = _run(actor, turn, "idle")
-    assert run.record.get("a").content.value == "first then second"
-    assert actor.notes_for(PROGRAM).get("k").version == 2
-    assert "note['missing'] is not in the store" in run.record.get("b").content.error
-    assert "notes written: note.k, note.k" in _notices(run)
-
-
-def test_a_failed_producer_writes_nothing_and_the_assignment_is_told_not_written():
-    calls: list = []
-    actor = _actor("not-written", calls)
-    store = actor.notes_for(PROGRAM)
-    store.put("k", "kept", run="earlier", seq=0)
-    run = _run(actor, fenced("note.k = echo(text=3)", 'note.j = note["absent"]'), "idle")
-    assert store.get("k").value == "kept" and store.get("j") is None
-    said = _notices(run)
-    assert "note.k: not written: *r2.0 did not settle ok: invalid arguments" in said
-    assert "note.j: not written: note['absent'] is not in the store" in said
-
-
-def test_a_store_that_refuses_keeps_the_result_and_claims_no_write(tmp_path):
-    actor = _actor("store-refuses", [])
-    profile = Profile("p", language="program", notes=fresh_store().notes("p"))
-    profile.notes.put("k", "a string", run="earlier", seq=0)
-    run = _run(actor, fenced('note.k.part = echo(text="x")'), "idle", profile=profile)
-    assert profile.notes.get("k").value == "a string"
-    assert "note.k.part: not written: EvalError: the note holds str where 'part' is written" in _notices(run)
-    assert [e.content.ok for e in run.record if e.kind is Kind.RESULT] == [True]
-
-
-class StoreDefect(BaseException):
-    """A failure of the store no write turns into a notice."""
-
-
-class DefectStore(KhiveNoteStore):
-    def put(self, key, value, **meta):
-        raise StoreDefect(key)
-
-
-@pytest.mark.parametrize(
-    "lines",
-    [
-        ('note.k = "first"', 'OUT{answer: "done"}'),
-        ('note.k = "first"', 'note.k = "second"', "x = echo(text=note.k)", "OUT{answer: *x}"),
-    ],
-    ids=["a lone write", "a write with a write and a reader waiting on it"],
-)
-def test_a_write_that_fails_on_a_defect_is_raised_by_the_settle_and_no_one_else_is_told(lines, caplog):
-    """A note write's task is the run's own: the settle sees it through, so a defect in one reaches the
-    caller. The write queued behind it and the command that reads the note wait on that task; the loop
-    hears of the failure from neither."""
-    actor = _actor("write-defect", [])
-    profile = Profile("p", language="program", notes=DefectStore(LionKhive(), "p"))
-    with pytest.raises(StoreDefect):
-        _run(actor, fenced(*lines), profile=profile)
-    gc.collect()
-    assert [r.getMessage() for r in caplog.records if r.name == "asyncio"] == []
-
-
-def test_a_dotted_path_writes_into_a_json_note_and_creates_what_is_missing():
-    actor = _actor("path", [])
-    store = actor.notes_for(PROGRAM)
-    store.put("book", {"title": "Dune"}, run="earlier", seq=0)
-    _run(actor, fenced('note.book.found.first = echo(text="x")', 'note.fresh.a = "y"'), "idle")
-    assert store.get("book").value == {"title": "Dune", "found": {"first": "x"}}
-    assert store.get("fresh").value == {"a": "y"}
 
 
 def test_a_consumed_result_never_reaches_the_backend_yet_its_pointer_and_context_show_do():
@@ -1097,136 +992,6 @@ def test_a_number_too_large_to_write_is_refused_with_the_message():
     run = _run(_actor("inf-literal", []), fenced("OUT{x: 1e999}"), "idle")
     assert run.outcome == Exhausted(2, "turns")
     assert "line 1: inf is not a value: a number is finite" in _notices(run)
-
-
-def test_a_value_bound_by_an_earlier_turn_reads_after_the_reading_programs_own_note_writes():
-    actor = _actor("lazy-note", [])
-
-    @actor.handler(Take)
-    async def take(req: Take, ctx) -> str:
-        await asyncio.sleep(0.2)
-        return "new"
-
-    actor.notes_for(PROGRAM).put("k", "old", run="r0", seq=0)
-    turns = (
-        fenced('v = note["k"]'),
-        fenced("note.k = take(rows=[])", "b = echo(text=*v)", 'c = echo(text=note["k"])'),
-        "idle",
-    )
-    run = _run(actor, *turns)
-    assert run.record.get("b").content.value == run.record.get("c").content.value == "new"
-    # and not after a write made later than its reader: the reader's line decides
-    actor.notes_for(PROGRAM).put("k", "old", run="r0", seq=0)
-    later = (
-        fenced('v = note["k"]'),
-        fenced("b = echo(text=*v)", "note.k = take(rows=[])", 'c = echo(text=note["k"])'),
-        "idle",
-    )
-    run = _run(actor, *later)
-    assert (run.record.get("b").content.value, run.record.get("c").content.value) == ("old", "new")
-
-
-def test_a_value_bound_this_turn_reads_after_the_note_writes_before_its_first_reader_too():
-    actor = _actor("lazy-note-same-turn", [])
-
-    @actor.handler(Take)
-    async def take(req: Take, ctx) -> str:
-        await asyncio.sleep(0.2)
-        return "new"
-
-    actor.notes_for(PROGRAM).put("k", "old", run="r0", seq=0)
-    # the binding line reads nothing: the value reads when first read, after the slow write before that
-    run = _run(actor, fenced('v = note["k"]', "note.k = take(rows=[])", "OUT{x: *v}"))
-    assert run.output == {"x": "new"}
-    # the first reader in time decides: a branch reads as the walk reaches it, before the write after it
-    actor.notes_for(PROGRAM).put("k", "old", run="r0", seq=0)
-    lines = ('v = note["k"]', "if *v:", '    a = echo(text="taken")', "note.k = take(rows=[])", "OUT{x: *v}")
-    run = _run(actor, fenced(*lines))
-    assert run.output == {"x": "old"} and actor.notes_for(PROGRAM).get("k").value == "new"
-    # a command's arguments read when it starts, after the walk: the output read the value first
-    actor.notes_for(PROGRAM).put("k", "old", run="r0", seq=0)
-    run = _run(actor, fenced('v = note["k"]', "b = echo(text=*v)", "note.k = take(rows=[])", "OUT{x: *v}"))
-    assert run.output == {"x": "new"} and run.record.get("b").content.value == "new"
-
-
-@pytest.mark.parametrize(
-    ("turns", "written"),
-    [
-        ((fenced('v = note["k"]', 'note.k = *v + "!"', "if *v:", "    b = echo(text=*v)"),), "old!"),
-        ((fenced('v = note["k"]'), fenced('note.k = *v + "!"', "if *v:", "    b = echo(text=*v)")), "old!"),
-        ((fenced('v = note["k"]', "w = *v", "note.k = echo(text=*w)", "OUT{x: *v, y: *w}"),), "old"),
-        # naming the value is reading it, whether or not the evaluation reaches the pointer; computing
-        # the value reaches only what its own branches reach (the `else` and its command stay unrun)
-        (
-            (
-                fenced(
-                    'x = [DO echo(text="side")]',
-                    'v = note["k"] if true else *x',
-                    "note.k = false and *v",
-                    "if *v:",
-                    "    b = echo(text=*v)",
-                ),
-            ),
-            False,
-        ),
-        ((fenced('v = note["k"]', "note.k = false and *v", "if *v:", "    b = echo(text=*v)"),), False),
-        # a write queued behind one that reads the value waits for it: the value comes before both
-        (
-            (
-                fenced(
-                    'v = note["k"]', 'note.k = *v + "!"', 'note.k = "new"', "if *v:", "    b = echo(text=*v)"
-                ),
-            ),
-            "new",
-        ),
-    ],
-)
-def test_a_write_that_reads_a_value_comes_after_the_value_so_a_later_reader_never_waits_on_itself(
-    turns, written
-):
-    calls: list = []
-    actor = _actor("write-reads-value", calls)
-    actor.notes_for(PROGRAM).put("k", "old", run="r0", seq=0)
-    request = RunRequest(inputs=("go",), max_turns=len(turns) + 1)
-    # bounded: a wait cycle between the write and the value fails here, never hangs the suite
-    asyncio.run(asyncio.wait_for(actor.run(PROGRAM, request, scripted(*turns, "idle")), 5))
-    assert calls == [("echo", "old")] and actor.notes_for(PROGRAM).get("k").value == written
-
-
-def _held(monkeypatch) -> list[int]:
-    """How many note writes each reader holds, in the order the readers are made."""
-    sizes: list[int] = []
-    made = _Reader.__init__
-
-    def counted(self, *args):
-        made(self, *args)
-        sizes.append(len(self.writes))
-
-    monkeypatch.setattr(_Reader, "__init__", counted)
-    return sizes
-
-
-def test_a_reader_holds_only_the_writes_of_the_notes_it_reads_however_many_the_program_makes(monkeypatch):
-    sizes = _held(monkeypatch)
-    n = 400
-    writes = [f'note.k{i} = "v{i}"' for i in range(n)]
-    lines = (*writes, 'a = echo(text=note["k7"])', 'if note["k9"] == "v9":', "    OUT{x: *a}")
-    run = _run(_actor("many-writes", []), fenced(*lines))
-    assert run.output == {"x": "v7"}
-    # a literal write reads no note; the command and the branch each wait for the one write they read
-    assert sizes == [0] * n + [1, 1, 0]
-
-
-def test_a_value_holds_only_the_writes_of_the_notes_it_reads_whatever_its_first_reader_holds(monkeypatch):
-    sizes = _held(monkeypatch)
-    n = 300
-    writes = [f'note.k{i} = "v{i}"' for i in range(n)]
-    values = [f'v{i} = note["k{i}"]' for i in range(n)]
-    out = "OUT{x: [" + ", ".join(f"*v{i}" for i in range(n)) + "]}"
-    run = _run(_actor("many-values", []), fenced(*writes, *values, out))
-    assert run.output == {"x": [f"v{i}" for i in range(n)]}
-    # the output reads every note through the values; each value, computed for it, holds its own one
-    assert sizes == [0] * n + [n] + [1] * n
 
 
 @pytest.mark.parametrize(
@@ -1444,14 +1209,14 @@ def _asking():
     "lines",
     [
         ("a = 3",),
-        ('note["k"] = {x: 1}',),
+        ("a = {x: 1}",),
         ("a = 3 if true else 4",),
         ("if true:", "    a = 3", "else:", "    b = 4"),
     ],
 )
 def test_a_program_that_runs_no_command_and_gives_no_out_is_a_reply_under_wait(lines):
-    # a program's turn acts when its walk launches a command or reaches OUT{}, and a value or a note
-    # write of data does neither, so the turn is the reply and wait is asked at the next turn's start
+    # a program's turn acts when its walk launches a command or reaches OUT{}, and a value of data does
+    # neither, so the turn is the reply and wait is asked at the next turn's start
     asked, wait = _asking()
     run = _run(_actor("no-act", []), fenced(*lines), "unused", wait=wait)
     assert asked == [2] and run.outcome == Stopped(2)
@@ -1461,7 +1226,6 @@ def test_a_program_that_runs_no_command_and_gives_no_out_is_a_reply_under_wait(l
     ("lines", "ran", "acted"),
     [
         ('a = echo(text="x")', [("echo", "x")], True),
-        ('note["k"] = echo(text="x")', [("echo", "x")], True),
         ('if (DO echo(text="x")) == "x":\n    a = 1', [("echo", "x")], True),
         ('OUT{answer: "x"}', [], True),
         ('return {answer: "x"}', [], True),
@@ -1469,7 +1233,6 @@ def test_a_program_that_runs_no_command_and_gives_no_out_is_a_reply_under_wait(l
         ('if false:\n    DO echo(text="x")', [], False),
         ('if true:\n    a = 1\nelse:\n    DO echo(text="x")', [], False),
         ('v = false and DO echo(text="x")', [], False),
-        ('note["k"] = false and DO echo(text="x")', [], False),
         ('if false:\n    OUT{answer: "x"}', [], False),
         ('if false:\n    return {answer: "x"}', [], False),
     ],
@@ -1501,17 +1264,17 @@ def test_reading_an_earlier_turns_value_that_runs_a_command_makes_the_turn_act_u
         asked.append(run.turn)
         return run.turn == 2
 
-    bind, read = fenced('x = DO echo(text="x") if true else 0'), fenced('note["k"] = *x')
+    bind, read = fenced('x = DO echo(text="x") if true else 0'), fenced("if *x:", "    a = 1")
     seen: list = []
-    run = _run(_actor("deferred", calls), bind, read, fenced('OUT{k: *note["k"]}'), wait=wait, seen=seen)
+    run = _run(_actor("deferred", calls), bind, read, fenced("OUT{k: *x}"), wait=wait, seen=seen)
     assert calls == [("echo", "x")] and asked == [2] and run.output == {"k": "x"} and len(seen) == 3
-    told = seen[2][-1].content  # the third turn's notification: the command settled, the note written
-    assert "echo): str[1], consumed" in told and "notes written: note.k" in told
+    told = seen[2][-1].content  # the third turn's notification: the command the branch's test ran settled
+    assert "echo): str[1]" in told
     # a value nothing read rides the log, so a resumed run reading it runs the command and acts the same
     first = _run(_actor("first", []), bind, "idle")
     history = tuple(entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record)
     asked, wait = _asking()
-    run = _run(_actor("resumed", calls), read, fenced('OUT{k: *note["k"]}'), history=history, wait=wait)
+    run = _run(_actor("resumed", calls), read, fenced("OUT{k: *x}"), history=history, wait=wait)
     assert asked == [] and run.output == {"k": "x"} and calls == [("echo", "x")] * 2
 
 
@@ -1590,13 +1353,9 @@ def test_a_resumed_program_turn_admits_nothing_from_its_prose():
 class Env:
     def __init__(self, **values):
         self.values = values
-        self.notes = {"k": {"a": [1, 2]}}
 
     async def point(self, name):
         return self.values[name]
-
-    async def note(self, key):
-        return self.notes[key]
 
     async def do(self, name, args, line):
         return {"ran": name, **args}
@@ -1630,8 +1389,6 @@ def value(expr: str, **values):
         ("*r[0].title", "t"),
         ('*r[-1]["title"]', "t"),
         ("*s[1]", "b"),
-        ('note["k"].a[1]', 2),
-        ("*note.k.a", [1, 2]),
         ('(x.title for x in *r if x.title == "t" if true)', ["t"]),
         ('(c for c in "ab")', ["a", "b"]),
         ("(x for x in *r if false)", []),
@@ -1724,8 +1481,6 @@ def test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_i
     ("line", "said"),
     [
         ('x = b"bytes"', "b'bytes' is not a value"),
-        ("x = note", 'a note is read as note["key"]'),
-        ("x = *note", 'a note is read as note["key"]'),
         ("x = DO y", "DO names a command call"),
         ("x = y", "y: a name is read by pointing at it, *y"),
         ("x = 1 % 2", "BinOp is not part of the program form"),
@@ -1733,7 +1488,6 @@ def test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_i
         ("x = 1 in [1]", "Compare is not part of the program form"),
         ("x = [y for y in [1]]", "ListComp is not part of the program form"),
         ("x = (a for a, b in [1])", "GeneratorExp is not part of the program form"),
-        ("x = (note for note in [1])", "'note' cannot be bound"),
         ("x = echo(text=1) + 1", "inside an expression a command is written DO name"),
         ('x = (DO echo(text=missing) for w in ["a"])', "missing: a name is read by pointing at it, *missing"),
         ("x = [DO a[0](y=1)]", "the command must be a name"),
@@ -1746,7 +1500,6 @@ def test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_i
         ("x = {**y}", "a key is a bare word or a string"),
         ("x = *a[*b]", ""),
         ("_x = 1", "'_x' cannot be bound"),
-        ("note = 1", "'note' cannot be bound"),
         ("x, y = 1, 2", "a statement binds a name"),
         ("x += 1", "a statement binds a name"),
         ("return 3", "a statement binds a name"),
@@ -1755,6 +1508,9 @@ def test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_i
         ("*r[0] = 1", "a statement binds a name"),
         ("note[0] = 1", "a statement binds a name"),
         ("note[*k] = 1", "a statement binds a name"),
+        # the program form writes no notes (lionagi ADR-0147 D3): a note is a host's command
+        ("note.k = 1", "a statement binds a name"),
+        ('note["k"] = "v"', "a statement binds a name"),
         ("x = OUT{a: 1}", "a statement binds a name"),
         ("__y = 1", "__y: names starting with __ are the runtime's"),
         ('x = (1\ny = """a', "line 2: unterminated triple-quoted string literal"),
@@ -1789,22 +1545,30 @@ def test_the_reader_lowers_statements_to_nodes_and_leaves_products_alone():
         "a = 2 * *b",
         "# a comment",
         "c = echo(text=*a)",
-        'note.k.p = echo(text="x")',
         "DO echo(text=*a)",
     )
     script = read(fenced(*lines))
-    value_node, command, write, bare = script.body
+    value_node, command, bare = script.body
     assert isinstance(value_node, Value) and isinstance(command, Command) and command.alias == "c"
-    assert isinstance(write, Write) and (write.key, write.path, write.value.alias) == ("k", ("p",), None)
     assert isinstance(bare, Command) and bare.name == "echo" and bare.alias is None
     assert read("no block here").body == ()
+
+
+class CatalogList(BaseModel):
+    __spec_name__ = "catalog.list"
+    prefix: str = ""
 
 
 def test_a_command_can_be_called_by_a_dotted_name_and_returns_a_specs_fields():
     calls: list = []
     actor = _actor("dotted", calls)
+
+    @actor.handler(CatalogList)
+    async def catalog_list(req: CatalogList, ctx) -> list:
+        return []
+
     turn = fenced(
-        'n = note.list(prefix="")', 'b = fetch(title="Dune")', 'y = echo(text=*b.title + " " + *b.title)'
+        'n = catalog.list(prefix="")', 'b = fetch(title="Dune")', 'y = echo(text=*b.title + " " + *b.title)'
     )
     run = _run(actor, turn, "idle")
     assert run.record.get("n").content.ok and run.record.get("y").content.value == "Dune Dune"
@@ -2058,12 +1822,11 @@ def test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_
     monkeypatch.setattr(actor_module, "_size", size)
     request = RunRequest(inputs=("go",), time_budget=0.1, max_turns=1)
     actor = _actor("out-past-deadline-unyielded", [])
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(fenced('note.k = "w"', 'OUT{a: "slow"}'))))
+    run = asyncio.run(actor.run(PROGRAM, request, scripted(fenced('OUT{a: "slow"}'))))
     # the field's evaluation runs on to its end with no yield to cut it, and what it built commits nothing:
-    # the write queued before it finds the budget spent and the output is refused at its handler
+    # the output finds the budget spent and is refused at its handler
     assert run.elapsed >= 0.3 and run.output is None and not isinstance(run.outcome, Success)
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [("turn", "the time_budget of 0.1 is spent; nothing after it ran")]
+    assert run.retry_error == "OUT{} refused: the time_budget of 0.1 is spent" and run.refused == []
 
 
 def test_a_command_settling_after_the_output_was_emitted_grows_the_stored_value_not_the_output():
@@ -2260,169 +2023,47 @@ def test_a_value_whose_reader_the_deadline_cancelled_stops_computing_before_the_
 SPENT = ("turn", "the time_budget of 0.2 is spent; nothing after it ran")
 
 
-@pytest.mark.parametrize("keys", [("k",), ("a", "b")], ids=["one write", "two writes"])
-def test_a_write_reached_past_the_deadline_with_nothing_yielding_commits_nothing(keys):
-    actor = _actor("late-write", [])
-    turn = fenced(*(f'note.{key} = "v"' for key in keys))
-    run = asyncio.run(actor.run(PROGRAM, *_spent(turn)))
-    # the backend answered after the budget and nothing in the program yields: the deadline lands at
-    # the walk's next yield, which these writes never wait for, so they were committed past it
-    notes = actor.notes_for(PROGRAM)
-    assert [notes.get(key) for key in keys] == [None] * len(keys) and run.notes_written == []
-    assert run.refused == [SPENT]
-
-
-def test_a_write_on_a_spent_budget_and_the_walks_cut_in_a_comprehension_refuse_the_turn_once():
-    actor = _actor("cut-write", [])
-    run = asyncio.run(actor.run(PROGRAM, *_spent(fenced('note.k = "v"', f"OUT{{n: {LONG}}}"))))
-    # the budget is spent before the walk begins: the write is reached on it and refused as spent, and the
-    # walk, cut inside its comprehension, finds it spent again and says nothing more
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [SPENT]
-
-
-def test_a_write_refused_for_the_spent_budget_consumes_none_of_the_results_it_read():
-    actor = _actor("late-read", [])
-
-    @actor.handler(Nap)
-    async def nap(req: Nap, ctx) -> float:
-        time.sleep(req.seconds)  # holds the loop past the 0.2 s budget, then settles ok
-        return req.seconds
-
-    turn = fenced("n = nap(seconds=0.3)", "note.k = *n")
-    run = asyncio.run(
-        actor.run(PROGRAM, RunRequest(inputs=("go",), time_budget=0.2, max_turns=1), scripted(turn))
-    )
-    # the result is ok and the write that read it is reached after the budget: nothing is written, and the
-    # result stays in view for the next notification, which only a note that took it would have hidden
-    assert run.record.get("n").content.ok and actor.notes_for(PROGRAM).get("k") is None
-    assert run.notes_written == [] and run.intermediates == {} and run.refused == [SPENT]
-
-
-def test_a_write_reached_past_the_deadline_is_refused_as_spent_whatever_its_evaluation_would_raise():
-    actor = _actor("late-failing-write", [])
-    run = asyncio.run(actor.run(PROGRAM, *_spent(fenced('note.k = note["missing"]'))))
-    # reading a note the store does not hold would have refused the write as "not written", and the turn
-    # would have carried no word of the spent budget: the write is refused as spent before it reads
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [SPENT]
-
-
-@pytest.mark.parametrize(
-    "write",
-    ['note.k = echo(text=note["missing"])', 'note.k = echo(text="v")'],
-    ids=["an argument that would raise", "a valid command"],
-)
-def test_a_write_reached_past_the_deadline_launches_no_command_and_runs_no_hook(write):
-    calls: list = []
-    hooks: list = []
-    actor = _actor("late-command-write", calls)
-    actor.before(lambda run, la, req: hooks.append(la.alias))
-    run = asyncio.run(actor.run(PROGRAM, *_spent(fenced(write))))
-    # the command on the right side is the write's own: with the budget spent before the walk it is not
-    # launched, so no argument is evaluated, no hook is called and no result lands, and the turn carries
-    # the one refusal for the spent budget, where the command ran its gates before it was refused
-    assert hooks == [] and calls == []
-    assert [e.alias for e in run.record if e.kind is Kind.RESULT] == ["outer", "inner"]
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [SPENT]
-
-
-def test_a_write_queued_with_time_left_is_refused_as_spent_whatever_its_evaluation_raises():
-    actor = _actor("blocked-write", [])
-
-    @actor.handler(Nap)
-    async def nap(req: Nap, ctx) -> float:
-        time.sleep(req.seconds)  # holds the loop past the 0.2 s budget, after the write was queued
-        return req.seconds
-
-    turn = fenced("n = nap(seconds=0.3)", 'note.k = note["missing"]')
-    request = RunRequest(inputs=("go",), time_budget=0.2, max_turns=1)
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
-    # the budget was ahead when the write was reached and gone when its task began: reading the note the
-    # store does not hold would have refused it as "not written", and the turn would not have said so
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [SPENT]
-
-
-class Faulty(KhiveNoteStore):
-    """A store whose reads raise `error`."""
-
-    def __init__(self, error: Exception) -> None:
-        super().__init__(LionKhive(), "p")
-        self.error = error
-
-    def get(self, key):
-        raise self.error
-
-
 class Nap(BaseModel):
     seconds: float
 
 
-def test_a_walk_whose_settle_raises_still_stops_the_value_it_was_computing(monkeypatch):
-    profile = Profile("p", language="program", notes=Faulty(RuntimeError("the store is down")))
-    turn = fenced(f"v = {LONG}", "n = echo(text=*v)", 'note.k = note["j"]')
-    listings, _ = _spent(turn, inner=LIMIT)  # v takes some 20 s to compute here; the backend is prompt
-    # 2 s ahead: a loaded machine still starts the write before the deadline, and v still computes at it
-    request = RunRequest(inputs=("go",), history=listings.history, time_budget=2, max_turns=1)
-    computing: list[asyncio.Task] = []
-    compute = actor_module._Walk._compute
+def test_a_walk_whose_settle_raises_stops_a_value_waiting_on_something_no_budget_ends(monkeypatch):
+    async def defect(self, run, la, subset, admitted):
+        raise RuntimeError("a command task left by a defect")
 
-    async def recorded(self, *args):
-        computing.append(asyncio.current_task())
-        return await compute(self, *args)
-
-    monkeypatch.setattr(actor_module._Walk, "_compute", recorded)
-
-    async def main():
-        actor = _actor("settle-raises", [])
-        started = time.monotonic()
-        with pytest.raises(RuntimeError, match="the store is down"):
-            await actor.run(profile, request, scripted(turn))
-        return time.monotonic() - started, [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-
-    # the write reads the store, with the budget still ahead, and fails in its own task, which the settle
-    # raises after the deadline cancelled the command reading *v; the value, computed in a task of its own,
-    # was left computing for nobody once the walk raised. A comprehension is the one computation that
-    # yields on its own account, and so the one that outlives the readers a spent budget cancels: a value
-    # of commands ends at its next step, which the spent budget refuses
-    elapsed, left = asyncio.run(main())
-    # raised at the deadline or after, however loaded the machine, with v stopped in its computation: a
-    # value that finished first, or a walk that waited it out, leaves its task done, never cancelled
-    assert left == [] and elapsed >= 2
-    assert len(computing) == 1 and computing[0].cancelled()
-
-
-def test_a_walk_whose_settle_raises_stops_a_value_waiting_on_something_no_budget_ends():
-    profile = Profile("p", language="program", notes=Faulty(RuntimeError("the store is down")))
+    monkeypatch.setattr(actor_module.Actor, "_perform", defect)
 
     async def main():
         actor = _actor("settle-raises-waiting", [])
-        run = actor_module.Run(actor, profile, RunRequest(inputs=("go",), time_budget=100))
+        run = actor_module.Run(actor, PROGRAM, RunRequest(inputs=("go",), time_budget=100))
         walk = actor_module._Walk(actor, run, actor.operable, 1)
         waiting = walk.computed["v"] = asyncio.ensure_future(asyncio.Event().wait())
         try:
-            with pytest.raises(RuntimeError, match="the store is down"):
-                await walk.execute(read(fenced('note.k = note["j"]')))
+            with pytest.raises(RuntimeError, match="a command task left by a defect"):
+                await walk.execute(read(fenced('n = echo(text="hi")')))
             await asyncio.sleep(0)
             return waiting.cancelled()
         finally:
             waiting.cancel()
 
-    # the value was computing when the walk began, and awaits an event that never comes: what outlives
-    # its readers does not depend on what a comprehension yields, and the walk stops it as it raises
+    # a command task that leaves by any way but its own result is the runtime's defect, which the settle
+    # raises; the value was computing when the walk began and awaits an event that never comes: the walk
+    # stops it as it raises
     assert asyncio.run(main())
 
 
 @pytest.mark.parametrize("budget", [60.0, None])
-def test_a_timeout_error_from_a_store_read_is_that_error_not_the_time_budget_spent(budget):
-    profile = Profile("p", language="program", notes=Faulty(TimeoutError("the store did not answer")))
+def test_a_timeout_error_from_inside_the_walk_is_that_error_not_the_budget_spent(budget, monkeypatch):
+    async def foreign(self, nodes):
+        raise TimeoutError("something the walk read did not answer")
+
+    monkeypatch.setattr(actor_module._Walk, "block", foreign)
     request = RunRequest(inputs=("go",), time_budget=budget, max_turns=1)
     # the deadline is far off or there is none: nothing here expired, so the walk's error is the error
     # raised, never a refusal telling the budget is spent and never a format of a budget that is None
-    with pytest.raises(TimeoutError, match="the store did not answer"):
-        asyncio.run(_actor("store-timeout", []).run(profile, request, scripted(fenced('OUT{n: note["k"]}'))))
+    with pytest.raises(TimeoutError, match="something the walk read did not answer"):
+        turn = scripted(fenced('n = echo(text="hi")'))
+        asyncio.run(_actor("walk-timeout", []).run(PROGRAM, request, turn))
 
 
 def test_a_time_extension_granted_inside_the_walk_moves_the_deadline_the_walk_runs_under():
@@ -2455,54 +2096,6 @@ def test_the_same_walk_without_the_grant_is_cut_at_the_deadline_it_began_with():
     assert run.output is None and not isinstance(run.outcome, Success) and run.elapsed < 0.8
 
 
-def test_a_write_the_settlement_cut_while_it_waited_for_its_command_is_refused_as_spent_once():
-    request = RunRequest(inputs=("go",), time_budget=0.1, max_turns=1)
-    actor = _nap_actor("settle-cut-write")
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(fenced("note.k = nap(seconds=1)"))))
-    # the walk ends at once and the write, a task of its own, waits for the nap: the settlement's deadline
-    # cancels both, and the write is a write the budget cut, told as the walk's own cut is
-    (nap,) = [e.content for e in run.record if e.kind is Kind.RESULT]
-    assert nap.reason == "cancelled" and run.elapsed < 1
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [("turn", "the time_budget of 0.1 is spent; nothing after it ran")]
-    assert run.outcome == Exhausted(1, "time")
-
-
-def test_a_write_the_settlement_cut_after_a_grant_names_the_budget_the_settlement_ran_under():
-    turn = fenced(
-        'a = echo(text=DO run.more(bound="time_budget", amount=0.2, reason="a little more"))',
-        "note.k = nap(seconds=2)",
-    )
-    request = RunRequest(inputs=("go",), time_budget=0.3, max_turns=1)
-    actor = _nap_actor("settle-cut-granted")
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
-    # the grant landed while the settlement waited and moved its deadline: the cut is at 0.5 s, and the
-    # refusal names that budget, with no grant "after the deadline" beside it, for none came after
-    assert run.bounds["time_budget"] == 0.5 and 0.5 <= run.elapsed < 2
-    assert actor.notes_for(PROGRAM).get("k") is None
-    assert run.refused == [("turn", "the time_budget of 0.5 is spent; nothing after it ran")]
-
-
-def test_a_write_the_settlement_cut_names_the_budget_it_ran_under_when_a_grant_lands_after_the_cut():
-    async def extend(run, bound, amount, reason) -> bool:
-        try:
-            await asyncio.sleep(60)
-        except asyncio.CancelledError:
-            pass  # the settlement's deadline cancels the request, and it is granted anyway
-        return True
-
-    turn = fenced('g = run.more(bound="time_budget", amount=5, reason="too late")', "note.k = nap(seconds=2)")
-    request = RunRequest(inputs=("go",), time_budget=0.5, max_turns=1, extend=extend)
-    actor = _nap_actor("settle-cut-late-grant")
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
-    # the cut at 0.5 s cancels the write's command and the request; the request lands the grant after it, so
-    # the bound reads 5.5 when the cut is told, and the refusal names the 0.5 s the settlement ran under
-    late = "the time_budget of 0.5 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.5 and run.elapsed < 2
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [("turn", f"{late}; nothing after it ran")]
-
-
 def test_an_output_built_before_a_late_grant_commits_under_the_raised_bound_when_no_write_was_cut():
     async def extend(run, bound, amount, reason) -> bool:
         try:
@@ -2519,77 +2112,6 @@ def test_an_output_built_before_a_late_grant_commits_under_the_raised_bound_when
     # built is checked against the bound the late grant raised, and commits
     assert run.bounds["time_budget"] == 5.5 and run.elapsed < 2
     assert isinstance(run.outcome, Success) and run.output == {"k": "v"} and run.refused == []
-
-
-def test_an_output_built_before_a_late_grant_commits_nothing_when_the_settlement_cut_a_write():
-    async def extend(run, bound, amount, reason) -> bool:
-        try:
-            await asyncio.sleep(60)
-        except asyncio.CancelledError:
-            pass  # the settlement's deadline cancels the request, and it is granted anyway
-        return True
-
-    turn = fenced(
-        'g = run.more(bound="time_budget", amount=5, reason="too late")',
-        "note.k = nap(seconds=2)",
-        'OUT{k: "v"}',
-    )
-    request = RunRequest(inputs=("go",), time_budget=0.5, max_turns=1, extend=extend)
-    actor = _nap_actor("settle-cut-late-grant-output")
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
-    # the cut cancels the write's command and the request, and the grant lands after it and raises the
-    # bound: the output the walk built before the cut goes with the write, never checked against the
-    # raised bound, so nothing the walk held commits
-    late = "the time_budget of 0.5 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.5 and run.elapsed < 2
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.output is None and not isinstance(run.outcome, Success)
-    assert run.refused == [("turn", f"{late}; nothing after it ran")]
-
-
-def test_a_write_queued_behind_a_grant_that_held_the_settlement_past_its_deadline_commits_nothing():
-    def extend(run, bound, amount, reason) -> bool:
-        time.sleep(0.7)  # a synchronous grant: the settlement's deadline passes under it, unfired
-        return True
-
-    turn = fenced('g = run.more(bound="time_budget", amount=5, reason="held")', 'note.k = "v"', 'OUT{k: "v"}')
-    request = RunRequest(inputs=("go",), time_budget=0.5, max_turns=1, extend=extend)
-    actor = _nap_actor("settle-held-grant-write")
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
-    # the walk ends in time and the settlement runs the grant first: it holds the loop past the settlement's
-    # deadline, raises the bound and fires the limit, and the write queued behind it runs before the cut
-    # lands. The fired deadline spends the walk whatever the grant raised: the write commits nothing, the
-    # output goes with it, and the turn names the budget the settlement ran under and the late grant
-    late = "the time_budget of 0.5 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.5
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.output is None and not isinstance(run.outcome, Success)
-    assert run.refused == [("turn", f"{late}; nothing after it ran")]
-
-
-def test_a_command_a_write_queued_behind_a_held_grant_names_never_enters_its_handler():
-    def extend(run, bound, amount, reason) -> bool:
-        time.sleep(0.7)  # a synchronous grant: the settlement's deadline passes under it, unfired
-        return True
-
-    ran: list[float] = []
-    actor = _actor("settle-held-grant-command", [])
-
-    @actor.handler(Nap)
-    async def nap(req: Nap, ctx) -> float:
-        ran.append(req.seconds)  # the effect a command on a write's right side has on the world
-        return req.seconds
-
-    turn = fenced('g = run.more(bound="time_budget", amount=5, reason="held")', "note.k = nap(seconds=0)")
-    request = RunRequest(inputs=("go",), time_budget=0.5, max_turns=1, extend=extend)
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
-    # the write launched its command before the grant held the loop past the settlement's deadline: the
-    # command reaches its handler after the grant raised the bound, and the walk's fired deadline, not the
-    # raised bound, decides it, so the handler never runs and the note is never written
-    late = "the time_budget of 0.5 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.5
-    assert ran == [] and actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [("r2.1", HALTED), ("turn", f"{late}; nothing after it ran")]
 
 
 HALTED = "refused: the time budget its turn ran under is spent; a later grant does not reach it"
@@ -2618,26 +2140,6 @@ def test_a_command_queued_behind_a_held_grant_is_refused_alone_and_the_output_co
     assert ran == [] and run.record.get("n").content.reason == "refused"
     assert run.output == {"k": "v"} and isinstance(run.outcome, Success)
     assert run.refused == [("n", HALTED)]
-
-
-def test_a_grant_landing_as_the_settlements_deadline_fires_is_named_beside_the_budget_it_ran_under():
-    async def extend(run, bound, amount, reason) -> bool:
-        while not any(limit.expired() for limit in run.timeouts):
-            await asyncio.sleep(0)  # the settlement's deadline has not fired
-        return True  # it has, and the settlement has not yet left its limit: the grant lands here
-
-    turn = fenced(
-        'g = run.more(bound="time_budget", amount=5, reason="as it fires")', "note.k = nap(seconds=2)"
-    )
-    request = RunRequest(inputs=("go",), time_budget=0.5, max_turns=1, extend=extend)
-    actor = _nap_actor("settle-cut-fired-grant")
-    run = asyncio.run(actor.run(PROGRAM, request, scripted(turn)))
-    # the grant raised the bound to 5.5 between the deadline firing and the settlement noticing: the budget
-    # the settlement ran under is the one it began with, whatever the bound reads by then
-    late = "the time_budget of 0.5 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.5 and run.elapsed < 2
-    assert actor.notes_for(PROGRAM).get("k") is None and run.notes_written == []
-    assert run.refused == [("turn", f"{late}; nothing after it ran")]
 
 
 def test_a_command_the_settlement_cut_is_a_cancelled_result_and_not_a_refusal_of_the_turn():
@@ -2764,6 +2266,6 @@ def test_an_unnamed_command_skips_an_auto_name_the_record_already_holds():
     calls: list = []
     actor = _actor("taken", calls)
     held = (Entry(seq=0, kind=Kind.RESULT, content=Result("earlier", True, "kept"), alias="r3.0"),)
-    run = _run(actor, fenced('note.k = echo(text="a")'), "idle", history=held)
+    run = _run(actor, fenced('DO echo(text="a")'), "idle", history=held)
     assert run.record.get("r3.0").content.value == "kept" and run.record.get("r3.1").content.value == "a"
     assert calls == [("echo", "a")]

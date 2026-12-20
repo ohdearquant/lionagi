@@ -33,7 +33,7 @@ import fcntl, json, os, sys
 from pathlib import Path
 
 sys.path.insert(0, REPO)
-from lion1.khive import KhiveError  # noqa: E402
+from hub.khive import KhiveError  # noqa: E402
 from tests.lionfake import LionFake  # noqa: E402
 
 actor = sys.argv[sys.argv.index("--expect-actor") + 1]  # one store per actor, as the binary's namespaces
@@ -816,6 +816,17 @@ def store():
     from tests.lionfake import store as _store
 
     return _store()
+
+
+@pytest.fixture(params=("khive", "memory", "sqlite"))
+def each_store(request, monkeypatch):
+    """The test once on each store `tests.lionfake.store()` makes: the khive adapter over the in-memory
+    pack, and the runtime's own stores in memory and in SQLite (lionagi ADR-0147 D2). A module of the
+    runtime's tests takes it for every test with `pytestmark`."""
+    from tests import lionfake
+
+    monkeypatch.setattr(lionfake, "STORE_KIND", request.param)
+    return request.param
 
 
 @pytest.fixture

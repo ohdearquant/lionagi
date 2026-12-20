@@ -5,12 +5,15 @@ while it ran, `completion unknown`. The fact rides the RESULT entry (ADR-0005/C1
 import asyncio
 import json
 
+import pytest
 from pydantic import BaseModel
 
 from hub.chat import entry_row, load_log
 from lion1 import Actor, Kind, Profile, Result, RunRequest
 from tests.lionfake import store as fresh_store
 from tests.test_actor import scripted
+
+pytestmark = pytest.mark.usefixtures("each_store")
 
 
 class Touch(BaseModel):

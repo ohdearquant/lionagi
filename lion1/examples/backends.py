@@ -38,8 +38,9 @@ from hub.backend import (
     OpenRouter,
     OpenRouterError,
 )
-from lion1 import Actor, Context, Kind, Profile, RunRequest, Store, Success
-from lion1.khive import Khive
+from hub.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Context, Kind, Profile, RunRequest, Success
 
 TEXT = "the loop goes round and every turn is one message in and one message out"
 

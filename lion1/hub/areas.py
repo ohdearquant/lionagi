@@ -28,9 +28,11 @@ from typing import Any
 from urllib.parse import urlencode
 from xml.parsers.expat import ExpatError
 
+from hub.khive import Khive, KhiveError, actor_name, lit
+from hub.store import Store
 from lion1.actor import reported_cost
-from lion1.khive import Khive, KhiveError, actor_name, lit
-from lion1.store import KhiveNoteStore, Store
+
+from .notes import KhiveNoteStore
 
 __all__ = (
     "DEFAULT_REGISTRY",
@@ -453,7 +455,7 @@ def agent_store(directory: str | Path) -> KhiveNoteStore:
     actor = chores_toml(directory).get("actor")
     if not isinstance(actor, str) or not actor:
         raise ValueError("chores.toml names no actor")
-    return Store(Khive(Path(directory), actor)).notes("agent")
+    return KhiveNoteStore(Store(Khive(Path(directory), actor)).khive, "agent")
 
 
 def agent_notes(directory: str | Path) -> dict[str, Any]:

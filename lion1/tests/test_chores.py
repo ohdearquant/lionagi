@@ -31,8 +31,8 @@ from hub.agent.chores import (
     verbs,
 )
 from hub.agent.desk import Desk
+from hub.khive import LOST, KhiveError
 from lion1 import Actor, Kind, Message
-from lion1.khive import LOST, KhiveError
 from tests.lionfake import store as fresh_store
 from tests.test_agent import own
 

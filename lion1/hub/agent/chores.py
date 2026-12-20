@@ -51,8 +51,8 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 
 from hub import guidance
+from hub.khive import KhiveError, lit
 from lion1.actor import Context, Profile, Run
-from lion1.khive import KhiveError, lit
 
 from ..areas import day_spend, partial
 from .agent import Agent, AgentError, LoopLock

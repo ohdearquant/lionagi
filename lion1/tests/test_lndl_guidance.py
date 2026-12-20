@@ -37,12 +37,7 @@ written as a heredoc argument, nothing escaped:
   EOF)</lact>
 or goes in its own <lvar s1>...</lvar> and is passed as a pointer, run(cmd=*s1).
 A pointer *alias refers to anything you named, to any entry by its record name (_r41, _m12; names starting \
-with _ are the record's), or to a note (note.key). Values are never repeated for you; point at them.
-Notes outlive this run: <lvar note.key>text</lvar> writes one under `key`, *note.key reads it, note.list() \
-and note.find(query="...") find them, note.get(key="...") reads one whole, note.delete(key="...") removes \
-one, and the next run of this profile starts with them in reach. Write a note when you have established \
-something a later turn or a later run should not have to rediscover: a fact about the material, the \
-plan, what is still unverified. A few lines each; write the same key again as it changes.
+with _ are the record's). Values are never repeated for you; point at them.
 Your view is the record: everything stays in it where it landed, addressable by name, until you hide it \
 or the view outgrows its budget, when the runtime folds the oldest results to placeholders once. Hide in \
 one batch when a phase ends (context.hide(refs=["_r41", "_r42"])), replace a finished span with a few \
@@ -70,11 +65,7 @@ a code block, a shell line), is written as a heredoc argument, nothing escaped:
   EOF)</lact>
 or goes in its own <lvar s1>...</lvar> and is passed as a pointer, name(field=*s1).
 A pointer *alias refers to anything you named, to any entry by its record name (_r41, _m12; names starting \
-with _ are the record's), or to a note (note.key). Values are never repeated for you; point at them.
-Notes outlive this run: <lvar note.key>text</lvar> writes one under `key`, *note.key reads it, the next \
-run of this profile starts with them in reach. Write a note when you have established something a later \
-turn or a later run should not have to rediscover: a fact about the material, the plan, what is still \
-unverified. A few lines each; write the same key again as it changes.
+with _ are the record's). Values are never repeated for you; point at them.
 Your view is the record: everything stays in it where it landed, addressable by name, until you hide it \
 or the view outgrows its budget, when the runtime folds the oldest results to placeholders once.
 A turn without OUT{} runs every <lact> and continues; their results arrive in the next system \
@@ -87,18 +78,11 @@ DEFAULTS = (
     "read_file",
     "grep",
     "run",
-    "note.list",
-    "note.find",
-    "note.get",
-    "note.delete",
     "context.hide",
     "context.summarize",
     "context.show",
 )
 
-LOOKUP = 'note.list() and note.find(query="...") find them, '
-GET = 'note.get(key="...") reads one whole, '
-DELETE = 'note.delete(key="...") removes one, '
 CURATING = (
     ' Hide in one batch when a phase ends (context.hide(refs=["_r41", "_r42"])), replace a finished span '
     "with a few lines (context.summarize), and bring an entry back when you need it again (context.show)."
@@ -133,28 +117,10 @@ def test_the_guidance_names_the_runs_outputs():
     assert _squeezed(guidance(("report",), commands=())) == _with_outputs(NONE, ("report",))
 
 
-def test_a_subset_without_note_or_context_commands_gets_the_concrete_examples_and_nothing_else():
+def test_a_subset_without_the_context_commands_gets_the_concrete_examples_and_nothing_else():
     text = guidance(commands=("read_file", "grep", "run"))
-    expected = _swap(_swap(ALL, LOOKUP + GET + DELETE + "and ", ""), CURATING, "")
+    expected = _swap(ALL, CURATING, "")
     assert _squeezed(text) == expected
-
-
-@pytest.mark.parametrize(
-    "commands, lookup",
-    [
-        (("note.list",), ""),
-        (("note.find",), ""),
-        (("note.list", "note.find"), LOOKUP + "and "),
-        (("note.list", "note.find", "note.get"), LOOKUP + GET + "and "),
-        (("note.list", "note.find", "note.delete"), LOOKUP + DELETE + "and "),
-        (("note.get", "note.delete"), ""),
-    ],
-)
-def test_the_note_commands_are_described_only_as_far_as_the_profile_has_them(commands, lookup):
-    text = guidance(commands=commands)
-    assert _squeezed(text) == _swap(
-        NONE, "*note.key reads it, the next run", f"*note.key reads it, {lookup}the next run"
-    )
 
 
 @pytest.mark.parametrize(
@@ -232,19 +198,18 @@ def test_the_examples_in_the_guidance_read_as_they_are_shown():
     first = '<lact f1>read_file(path="src/x.py")</lact>'
     second = '<lact g1>grep(pattern="def ", text=*f1)</lact>'
     heredoc = "<lact r1>run(cmd=<<EOF\n  ...the lines, verbatim...\n  EOF)</lact>"
-    for snippet in (first, second, heredoc, "<lvar note.key>text</lvar>", "OUT{report: 3}"):
+    for snippet in (first, second, heredoc, "<lvar s1>...</lvar>", "OUT{report: 3}"):
         assert snippet in text, snippet
-    p = parse(f"{first}\n{second}\n{heredoc}\n<lvar note.key>text</lvar>\nOUT{{report: 3}}")
+    p = parse(f"{first}\n{second}\n{heredoc}\n<lvar s1>...</lvar>\nOUT{{report: 3}}")
     assert [(a.alias, a.name, a.args) for a in p.lacts] == [
         ("f1", "read_file", {"path": "src/x.py"}),
         ("g1", "grep", {"pattern": "def ", "text": Pointer("f1")}),
         ("r1", "run", {"cmd": "  ...the lines, verbatim..."}),
     ]
-    assert [(v.alias, v.value) for v in p.lvars] == [("note.key", "text")]
+    assert [(v.alias, v.value) for v in p.lvars] == [("s1", "...")]
     assert p.out.fields == {"report": 3} and p.problems == []
     assert parse_call("run(cmd=*s1)") == ("run", {"cmd": Pointer("s1")})
     assert parse_call('context.hide(refs=["_r41", "_r42"])') == ("context.hide", {"refs": ["_r41", "_r42"]})
-    assert parse_call('note.find(query="...")') == ("note.find", {"query": "..."})
 
 
 def _column(line: str) -> int:

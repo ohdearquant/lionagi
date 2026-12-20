@@ -1,20 +1,18 @@
-"""Notes as a console finds them: a key can be deleted and stays gone in the store; a blank find is
-refused instead of matching everything; find hits carry size and version and a note reads whole
-through note.get; list prefixes are exact while find is case-insensitive."""
+"""Notes as the hub offers them (`hub.notes`): the runtime keeps none (lionagi ADR-0147 D3), a host
+registers them as commands. A key can be deleted and stays gone in the store; a blank find is refused
+instead of matching everything; find hits carry size and version and a note reads whole through
+note.get; list prefixes are exact while find is case-insensitive."""
 
 import asyncio
 import sys
 from datetime import date
 
 import pytest
-from pydantic import BaseModel
 
-from hub.chat import entry_row
-from lion1 import Actor, KhiveNoteStore, Kind, Profile, RunRequest, Store
-from lion1.checkpoint import entry_of
-from lion1.khive import Khive
-from lion1.lndl import guidance
-from lion1.notes import Note
+from hub.khive import Khive
+from hub.notes import COMMANDS, KhiveNoteStore, Note, install, installed
+from hub.store import Store
+from lion1 import Actor, Kind, Profile, RunRequest
 from tests.lionfake import LionKhive, routed_config
 from tests.lionfake import store as fresh_store
 from tests.test_actor import scripted
@@ -24,8 +22,17 @@ def results(run) -> list:
     return [e.content for e in run.record if e.kind is Kind.RESULT]
 
 
+def noted(name: str, store: Store, **kw) -> tuple[Actor, list[str]]:
+    """An actor holding the note commands, each profile's notes in `store`'s khive; the list names
+    every profile a store was made for, in order."""
+    actor = Actor(name, store=store, **kw)
+    made: list[str] = []
+    install(actor, lambda profile: made.append(profile) or KhiveNoteStore(store.khive, profile))
+    return actor, made
+
+
 def test_a_blank_find_is_refused_and_a_letter_query_is_case_insensitive_while_list_prefix_is_exact(store):
-    notes = store.notes("p")
+    notes = KhiveNoteStore(store.khive, "p")
     notes.put("Foo", "capital key", run="r", seq=1)
     notes.put("case", "MixedCase Content (here)", run="r", seq=2)
     with pytest.raises(ValueError, match="a blank query would match every note"):
@@ -56,63 +63,63 @@ class Holding(KhiveNoteStore):
         return [n for n in self.held if n.key.startswith(prefix)]
 
 
-class Busy(KhiveNoteStore):
-    """A store another writer puts to right after every read."""
-
-    def get(self, key):
-        note = super().get(key)
-        self.put(key, f"moved {self.version}", run="other", seq=0)
-        return note
-
-
-class Pair(BaseModel):
-    a: str
-    b: str
+def test_the_commands_are_the_hubs_and_a_second_install_keeps_the_first(store):
+    bare = Actor("n-bare", store=store)
+    assert installed(bare) is None and not set(COMMANDS) & bare.operable.names()  # the runtime has none
+    actor, made = noted("n-twice", store)
+    first = installed(actor)
+    assert first is not None and set(COMMANDS) <= actor.operable.names()
+    assert install(actor, lambda profile: pytest.fail("a second install made a store")) is first
+    assert first("p") is first("p") and made == ["p"]  # each profile's store made once
 
 
-def test_a_command_reads_a_note_once_whatever_is_put_meanwhile_and_its_result_names_the_version():
-    store = Busy(LionKhive(), "p")
-    store.put("plan", "first", run="earlier", seq=0)
-    actor = Actor("n-once", store=fresh_store())
-
-    @actor.handler(Pair)
-    async def pair(req, ctx):
-        return [req.a, req.b, ctx.get("note.plan")]
-
-    backend = scripted(
-        "<lact p1>pair(a=*note.plan, b=*note.plan)</lact>",
-        '<lact g1>note.get(key="plan")</lact>',
+def test_note_put_writes_under_the_run_and_the_record_sequence_and_a_later_run_reads_it(store):
+    actor, _ = noted("n-put", store)
+    wrote = asyncio.run(
+        actor.run(
+            Profile("p"),
+            RunRequest(max_turns=1),
+            scripted('<lact w1>note.put(key="plan", value="ship it")</lact>'),
+        )
     )
-    run = asyncio.run(actor.run(Profile("p", notes=store), RunRequest(max_turns=2), backend))
-    seen = run.record.get("p1")
-    assert seen.content.value == ["first", "first", "first"] and seen.meta["notes"] == {"plan": 1}
-    assert entry_of(entry_row(seen)).meta["notes"] == {"plan": 1}  # the log keeps the versions read
-    now = run.record.get("g1").content.value
-    assert now["value"] != "first" and now["version"] > 1  # note.get always reads the store
-    assert "notes" not in run.record.get("g1").meta  # a command that points at no note names none
+    assert wrote.record.get("w1").content.value == "wrote note 'plan' (version 1)"
+    kept = installed(actor)("p").get("plan")
+    assert (kept.value, kept.run, kept.version) == ("ship it", wrote.id, 1)
+    assert isinstance(kept.seq, int) and 0 < kept.seq < wrote.record.seq
+    read = asyncio.run(
+        actor.run(Profile("p"), RunRequest(max_turns=1), scripted('<lact g1>note.get(key="plan")</lact>'))
+    )
+    assert read.record.get("g1").content.value == {
+        "key": "plan",
+        "value": "ship it",
+        "run": wrote.id,
+        "version": 1,
+    }
+    notice = read.record.of_kind(Kind.SYSTEM)[0].content
+    assert f"notes kept: plan (7 chars, run {wrote.id})" in notice  # the first turn names what is kept
 
 
-def test_note_read_reads_another_profiles_note_only_under_its_privilege(monkeypatch):
-    actor = Actor("n-other", privileges={"note.read"}, store=fresh_store())
+def test_note_read_reads_another_profiles_note_only_under_its_privilege(store, monkeypatch):
+    actor, made = noted("n-other", store, privileges={"note.read"})
     keeper = asyncio.run(
-        actor.run(Profile("keeper"), RunRequest(max_turns=1), scripted("<lvar note.plan>kept</lvar>"))
+        actor.run(
+            Profile("keeper"),
+            RunRequest(max_turns=1),
+            scripted('<lact w>note.put(key="plan", value="kept")</lact>'),
+        )
     )
-    brought = fresh_store().notes("p")
-    courier = Profile("courier", notes=brought)
-    asyncio.run(actor.run(courier, RunRequest(max_turns=1), scripted("<lvar note.plan>carried</lvar>")))
-    store = actor.notes_for(Profile("keeper"))
+    kept = installed(actor)("keeper")
     reads = []
-    monkeypatch.setattr(store, "get", lambda key: reads.append(key) or KhiveNoteStore.get(store, key))
+    monkeypatch.setattr(kept, "get", lambda key: reads.append(key) or KhiveNoteStore.get(kept, key))
     turn = (
         '<lact r1>note.read(profile="keeper", key="plan")</lact>'
         '<lact r2>note.read(profile="keeper", key="absent")</lact>'
         '<lact r3>note.read(profile="../keeper", key="plan")</lact>'
-        '<lact r4>note.read(profile="courier", key="plan")</lact>'
     )
     lacking = asyncio.run(actor.run(Profile("stranger"), RunRequest(max_turns=1), scripted(turn)))
-    refused = lacking.record.get("r1")
-    assert refused.content.reason == "privilege" and "note.read" in refused.content.error
-    assert refused.meta["execution"] == "not executed" and reads == []
+    refused = lacking.record.get("r1").content
+    assert refused.reason == "privilege" and "note.read" in refused.error
+    assert lacking.record.get("r1").meta["execution"] == "not executed" and reads == []
     reader = Profile("reader", privileges=frozenset({"note.read"}))
     allowed = asyncio.run(actor.run(reader, RunRequest(max_turns=1), scripted(turn)))
     assert allowed.record.get("r1").content.value == {
@@ -124,19 +131,11 @@ def test_note_read_reads_another_profiles_note_only_under_its_privilege(monkeypa
     }
     assert "no note 'absent' in the notes of keeper" in allowed.record.get("r2").content.error
     assert "letters, digits" in allowed.record.get("r3").content.error
-    # the actor's own store under that name, never the one a profile brought
-    assert brought.get("plan").value == "carried" and not allowed.record.get("r4").content.ok
-    assert reads == ["plan", "absent"]
-
-
-def test_the_guidance_names_get_and_delete_only_when_the_profile_has_them():
-    full = guidance(commands=["note.list", "note.find", "note.get", "note.delete"])
-    assert 'note.get(key="...") reads one whole, note.delete(key="...") removes one, and' in full
-    assert "note.get" not in guidance(commands=["note.list", "note.find"])
+    assert reads == ["plan", "absent"]  # the store kept under that name, the one its own runs wrote
 
 
 def test_a_note_store_counts_every_write_and_an_empty_overwrite_keeps_the_key(store):
-    notes = store.notes("p")
+    notes = KhiveNoteStore(store.khive, "p")
     assert notes.version == 0
     notes.put("plan", "draft", run="r1", seq=1)
     written = notes.version
@@ -150,7 +149,7 @@ def test_a_note_store_counts_every_write_and_an_empty_overwrite_keeps_the_key(st
 
 
 def test_find_reads_a_structured_value_as_its_json_text_and_a_date_is_refused(store):
-    notes = store.notes("p")
+    notes = KhiveNoteStore(store.khive, "p")
     notes.put("menu", {"dish": "Crème Brûlée", "served": "2026-09-26"}, run="r", seq=1)
     notes.put("count", 30, run="r", seq=2)
     assert [n.key for n in notes.find("DISH")] == ["menu"]  # a field name is in the value's JSON text
@@ -162,15 +161,11 @@ def test_find_reads_a_structured_value_as_its_json_text_and_a_date_is_refused(st
 
 
 def test_the_store_refuses_a_value_json_cannot_carry_whole_and_writes_nothing(store):
-    notes = store.notes("p")
+    notes = KhiveNoteStore(store.khive, "p")
     # JSON object keys are text only, so a map keyed by tuples has no JSON text at all
     with pytest.raises(ValueError, match="a value JSON cannot carry whole"):
         notes.put("grid", {(0, 1): "Wall"}, run="r", seq=1)
     assert notes.get("grid") is None and notes.list() == [] and notes.version == 0
-
-
-class Interrupted(BaseException):
-    pass
 
 
 @pytest.fixture
@@ -184,7 +179,7 @@ def int_digit_limit():
 
 
 def test_find_reads_every_note_when_one_value_cannot_be_rendered_as_json(store):
-    notes = store.notes("p")
+    notes = KhiveNoteStore(store.khive, "p")
     circular: list = ["loop"]
     circular.append(circular)
     with pytest.raises(ValueError, match="a value JSON cannot carry whole"):
@@ -206,12 +201,10 @@ def test_note_find_and_note_list_render_a_value_that_refers_to_itself(store):
 
     notes = Ringed(Note("ring", ring, "r1", 1), Note("plan", "ship it", "r1", 2))
     assert [n.key for n in notes.find("LOOP")] == ["ring"]
+    actor = Actor("notes-ring", store=store)
+    install(actor, lambda profile: notes)
     turn = '<lact f>note.find(query="loop")</lact><lact l>note.list()</lact>'
-    run = asyncio.run(
-        Actor("notes-ring", store=store).run(
-            Profile("p", notes=notes), RunRequest(max_turns=1), scripted(turn)
-        )
-    )
+    run = asyncio.run(actor.run(Profile("p"), RunRequest(max_turns=1), scripted(turn)))
     found, listed = (run.record.get(a).content for a in ("f", "l"))
     assert found.ok and [h["key"] for h in found.value] == ["ring"], found
     assert listed.ok and [h["key"] for h in listed.value] == ["ring", "plan"], listed
@@ -235,11 +228,9 @@ def test_the_notes_kept_line_sorts_quotes_what_a_store_supplies_and_survives_wha
             raise RuntimeError("no text")
 
     def kept(store):
-        run = asyncio.run(
-            Actor("t", store=fresh_store()).run(
-                Profile("p", notes=store), RunRequest(max_turns=1), scripted("hm")
-            )
-        )
+        actor = Actor("t", store=fresh_store())
+        install(actor, lambda profile: store)
+        run = asyncio.run(actor.run(Profile("p"), RunRequest(max_turns=1), scripted("hm")))
         assert run.record.of_kind(Kind.TEXT)  # the run went on
         notice = run.record.of_kind(Kind.SYSTEM)[0].content
         lines = [x for x in notice.splitlines() if x.startswith("notes kept:")]
@@ -280,22 +271,43 @@ def test_the_notes_kept_line_sorts_quotes_what_a_store_supplies_and_survives_wha
     assert kept(store) == "notes kept: plan (1 chars, run r0)"
 
 
-def test_reading_profiles_that_have_no_notes_leaves_the_actors_stores_as_they_were(store):
-    actor = Actor("n-absent", privileges={"note.read"}, store=store)
+def test_reading_profiles_that_have_no_notes_keeps_no_store_for_them(store):
+    actor, made = noted("n-absent", store, privileges={"note.read"})
     reader = Profile("reader", privileges=frozenset({"note.read"}))
     turn = "".join(f'<lact r{i}>note.read(profile="ghost{i}", key="plan")</lact>' for i in range(50))
-    run = asyncio.run(actor.run(reader, RunRequest(max_turns=1), scripted(turn)))
-    for i in range(50):
-        assert f"no note 'plan' in the notes of ghost{i}" in run.record.get(f"r{i}").content.error
-    assert sorted(actor._notes) == ["reader"]  # the reader's own; none made for a name only read
+    for _ in range(2):
+        run = asyncio.run(actor.run(reader, RunRequest(max_turns=1), scripted(turn)))
+        for i in range(50):
+            assert f"no note 'plan' in the notes of ghost{i}" in run.record.get(f"r{i}").content.error
+    # the reader's own store, made once; a store for a name only read is made for that read and not kept
+    assert made.count("reader") == 1 and all(made.count(f"ghost{i}") == 2 for i in range(50))
 
 
-def test_note_read_reads_another_profiles_rows_and_keeps_no_store_for_it(tmp_path, kkernel_stub):
+def test_note_read_takes_the_kept_store_even_when_that_store_reads_as_false(store):
+    class Falsy(KhiveNoteStore):  # a store may define its own truth, as an empty collection does
+        def __bool__(self) -> bool:
+            return False
+
+    actor = Actor("n-falsy", store=store, privileges={"note.read"})
+    made: list[str] = []
+    # each store the lookup makes is a fresh khive, so only the kept one holds what was written
+    install(actor, lambda profile: made.append(profile) or Falsy(LionKhive(), profile))
+    backend = scripted(
+        '<lact p1>note.put(key="plan", value="kept")</lact>',
+        '<lact r1>note.read(profile="p", key="plan")</lact>',
+    )
+    writer = Profile("p", privileges=frozenset({"note.read"}))
+    run = asyncio.run(actor.run(writer, RunRequest(max_turns=2), backend))
+    assert run.record.get("r1").content.value["value"] == "kept"
+    assert made == ["p"]
+
+
+def test_note_read_reads_another_profiles_rows_through_the_store_alone(tmp_path, kkernel_stub):
     (tmp_path / ".khive").mkdir()
     (tmp_path / ".khive" / "config.toml").write_text(routed_config("lion1:n-file", tmp_path))
     store = Store(Khive(tmp_path, "lion1:n-file"))
-    store.notes("keeper").put("plan", "kept", run="earlier", seq=3)
-    actor = Actor("n-file", privileges={"note.read"}, store=store)
+    KhiveNoteStore(store.khive, "keeper").put("plan", "kept", run="earlier", seq=3)
+    actor, made = noted("n-file", store, privileges={"note.read"})
     reader = Profile("reader", privileges=frozenset({"note.read"}))
     turn = (
         '<lact r1>note.read(profile="keeper", key="plan")</lact>'
@@ -310,18 +322,16 @@ def test_note_read_reads_another_profiles_rows_and_keeps_no_store_for_it(tmp_pat
         "version": 1,
     }
     assert "no note 'absent' in the notes of keeper" in run.record.get("r2").content.error
-    assert sorted(actor._notes) == ["reader"]
-    # and the second run of the same profile reads what the first wrote, through the store alone (ADR-0025 C6)
-    again = Actor("n-file", privileges={"note.read"}, store=Store(Khive(tmp_path, "lion1:n-file")))
+    # a second actor over the same directory reads what the first wrote, through the store (ADR-0025 C6)
+    again, _ = noted("n-file", Store(Khive(tmp_path, "lion1:n-file")), privileges={"note.read"})
     run = asyncio.run(again.run(reader, RunRequest(max_turns=1), scripted(turn)))
     assert run.record.get("r1").content.value["value"] == "kept"
 
 
-def test_the_default_commands_get_delete_and_find_with_size_and_version(store):
-    actor = Actor("n", store=store)
-    profile = Profile(name="p")
+def test_the_note_commands_get_delete_and_find_with_size_and_version(store):
+    actor, _ = noted("n", store)
     backend = scripted(
-        "<lvar note.plan>step one\nstep two</lvar>"
+        '<lact p1>note.put(key="plan", value="step one, step two")</lact>',
         '<lact g1>note.get(key="plan")</lact>'
         '<lact f1>note.find(query="STEP")</lact>'
         '<lact d1>note.delete(key="plan")</lact>',
@@ -330,12 +340,12 @@ def test_the_default_commands_get_delete_and_find_with_size_and_version(store):
         '<lact f2>note.find(query="")</lact>'
         "<lact l1>note.list()</lact>",
     )
-    run = asyncio.run(actor.run(profile, RunRequest(max_turns=2), backend))
+    run = asyncio.run(actor.run(Profile(name="p"), RunRequest(max_turns=3), backend))
     got = [r for r in results(run) if r.spec == "note.get" and r.ok]
-    assert got and got[0].value == {"key": "plan", "value": "step one\nstep two", "run": run.id, "version": 1}
+    assert got and got[0].value == {"key": "plan", "value": "step one, step two", "run": run.id, "version": 1}
     found = [r for r in results(run) if r.spec == "note.find" and r.ok]
     assert found[0].value == [
-        {"key": "plan", "preview": "step one\nstep two", "size": 17, "run": run.id, "version": 1}
+        {"key": "plan", "preview": "step one, step two", "size": 18, "run": run.id, "version": 1}
     ]
     deleted = [r for r in results(run) if r.spec == "note.delete"]
     assert deleted[0].ok and deleted[0].value == f"deleted note 'plan' (version 1, written by run {run.id})"

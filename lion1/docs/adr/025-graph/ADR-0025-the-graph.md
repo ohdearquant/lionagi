@@ -17,6 +17,12 @@ tags:
 
 # ADR-0025: The graph
 
+> **Superseded in part by lionagi ADR-0147 D3.** Notes are not the runtime's: C6 and D6 describe
+> the hub's note store (`hub.notes.KhiveNoteStore`), which a host installs with the note commands.
+> A run's rows and their replay are unchanged. The client and the store below (`lion1.khive`,
+> `lion1.store`) left the runtime too (D2): they are `hub.khive` and `hub.store`, the hub's khive
+> adapter, and the runtime's actor is built with any `RunStore`.
+
 ## Context
 
 The runtime's state goes into the store as a hard dependency. A run, its messages and its model
@@ -33,8 +39,8 @@ an actor, read a run's history from outside its process, or search what a model 
 This record fixes the vocabulary: which things are rows in tables of the runtime's own pack, their
 fields, and that none of them is an entity on the graph. It fixes who writes them and that a run
 restores by replaying its session. The pack that owns the tables is D4. Source:
-`src/lion1/record.py`, `src/lion1/actor.py` (`Run`), `src/lion1/checkpoint.py`,
-`src/lion1/khive.py`, `src/lion1/store.py`.
+`src/lion1/record.py`, `src/lion1/actor.py` (`Run`), `src/lion1/checkpoint.py`, `hub/khive.py`,
+`hub/store.py` (moved out of the runtime by lionagi ADR-0147 D2).
 
 ## Definitions
 

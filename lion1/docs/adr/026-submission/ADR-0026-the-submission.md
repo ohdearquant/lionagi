@@ -18,6 +18,9 @@ tags:
 
 # ADR-0026: The submission
 
+> Notes left the runtime with lionagi ADR-0147 D3; a resident's notes are the hub's note commands
+> (`hub/notes.py`).
+
 ## Context
 
 [[ADR-0025-the-graph|ADR-0025]] S4 names this record: how a caller submits a run of a profile, a
@@ -35,7 +38,7 @@ This record fixes the commands, the files they read, the step driver, the result
 server over the same functions, the end of the agent's checkpoint and of the store-less `Actor`.
 Source: `apps/cli/lion_cli/main.py`, `apps/cli/lion_cli/chat.py` (`profile`),
 `apps/cli/lion_cli/agent.py` (`build`), `hub/agent/agent.py` (`_run_batch`, `forget`),
-`src/lion1/store.py`, `khive/pack-lion/sql/08-steps.sql`.
+`hub/store.py`, `khive/pack-lion/sql/08-steps.sql`.
 
 ## Definitions
 

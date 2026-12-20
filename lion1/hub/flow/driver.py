@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lion1 import Actor, Profile, RunRequest, Store
+from hub.store import Store
+from lion1 import Actor, Profile, RunRequest
 from lion1.checkpoint import row_json
 from lion1.record import Kind
 

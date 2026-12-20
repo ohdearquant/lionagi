@@ -33,9 +33,9 @@ from hub.backend.claude_code.checkpoint import (
     transcript_turns,
     watches,
 )
+from hub.khive import UNSTARTED, KhiveError
 from lion1 import Actor
 from lion1.checkpoint import LAZY, CheckpointError, Var
-from lion1.khive import UNSTARTED, KhiveError
 from tests.lionfake import LionFake, routed_config
 from tests.test_areas import call, registry, serve_on, servers_end  # noqa: F401 (a fixture)
 

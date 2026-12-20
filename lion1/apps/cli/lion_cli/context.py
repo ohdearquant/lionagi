@@ -46,8 +46,8 @@ from hub.backend.claude_code.checkpoint import (
 )
 from hub.backend.codex import _THREAD
 from hub.backend.codex import checkpoint as codex_checkpoint
+from hub.khive import Khive, KhiveError
 from lion1.checkpoint import Checkpoint, CheckpointError, Var
-from lion1.khive import Khive, KhiveError
 
 __all__ = ("BUDGET", "set_var", "checkpoint", "taken", "restore", "status", "show", "context_main")
 

@@ -22,9 +22,9 @@ from hub.backend.checkpoint import (
     record_exchanges,
     session_of,
 )
+from hub.khive import KhiveError, lit
+from hub.store import append_messages
 from lion1.checkpoint import row_json
-from lion1.khive import KhiveError, lit
-from lion1.store import append_messages
 from tests.lionfake import LionFake, LionKhive, routed_config
 from tests.test_carried import BIG, NOWHERE, Recording, Sent, carried_append, count
 from tests.test_checkpoint import turn
@@ -46,7 +46,7 @@ import asyncio, json, sys, time
 from pathlib import Path
 
 from hub.backend.checkpoint import record_exchanges
-from lion1.khive import Khive
+from hub.khive import Khive
 
 d, actor, sid, scan, paused, go = sys.argv[1:]
 
@@ -120,7 +120,7 @@ def landed(k, sid: str, seq: int, exchange: dict, generation: int) -> None:
 
 def snapshot(k, sid: str) -> str:
     """The session's row and its message rows, as the store holds them."""
-    from lion1.store import read_messages
+    from hub.store import read_messages
 
     return json.dumps([asyncio.run(session_of(k, sid)), asyncio.run(read_messages(k, sid))], sort_keys=True)
 

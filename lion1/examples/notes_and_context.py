@@ -1,8 +1,9 @@
 """Notes that outlive a run, and a view the model curates without touching the record.
 
-A name with the `note.` prefix is written to the profile's note store as well as declared on the
-run; the store carries which run and sequence wrote each note (here the memory store; a served
-actor's is the graph's, ADR-0025). A second run of the same profile lists and points at them.
+The runtime keeps no notes; a host offers them as commands (lionagi ADR-0147 D3). Here the hub's
+note commands are installed on the actor, each profile's notes kept in the same khive store as its
+runs, and each note carries which run and sequence wrote it. A second run of the same profile is told
+on its first turn which notes it already keeps, and reads them back.
 `context.hide` and `context.summarize` change what the model sees, never what the record holds:
 hidden entries keep their names and resolve, and `context.show` brings them back. The model carries
 its big picture in notes and its details behind pointers. Scripted backend; runs offline.
@@ -20,8 +21,10 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from lion1 import Actor, Context, Kind, Profile, RunRequest, Store, fold
-from lion1.khive import Khive
+from hub.khive import Khive
+from hub.notes import KhiveNoteStore, install
+from hub.store import Store
+from lion1 import Actor, Context, Kind, Profile, RunRequest, fold
 
 root = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, root, ignore_errors=True)  # the scratch goes with the process
@@ -32,12 +35,6 @@ class ReadFile(BaseModel):
     """Read a file in the working directory."""
 
     path: str
-
-
-class Echo(BaseModel):
-    """Return the text you point at."""
-
-    text: str
 
 
 def scripted(*turns):
@@ -70,16 +67,14 @@ def a_store() -> Store:
 
 
 async def main() -> None:
-    actor = Actor("clerk", privileges={"fs"}, store=a_store())
+    store = a_store()
+    actor = Actor("clerk", privileges={"fs"}, store=store)
+    notes = install(actor, lambda name: KhiveNoteStore(store.khive, name))  # the host's note commands
     clerk = Profile("clerk", privileges=frozenset({"fs"}))
 
     @actor.handler(ReadFile, requires={"fs"})
     async def read_file(req: ReadFile, ctx: Context) -> str:
         return (root / req.path).read_text()
-
-    @actor.handler(Echo)
-    async def echo(req: Echo, ctx: Context) -> str:
-        return req.text
 
     print("=== run 1: read, take a note, hide the big result, summarize a span")
     first = await actor.run(
@@ -87,7 +82,7 @@ async def main() -> None:
         RunRequest(inputs=("what port does the spec name?",), max_turns=4),
         scripted(
             '<lact f1>read_file(path="spec.md")</lact>',
-            "<lvar note.port>the spec names port 8080; workers 4</lvar>\n"
+            '<lact p1>note.put(key="port", value="the spec names port 8080; workers 4")</lact>\n'
             '<lact h1>context.hide(refs=["f1"])</lact>',
             '<lact s1>context.summarize(refs=["_m2", "_r3", "_m5"], text="read spec.md; port noted")</lact>',
             "done",
@@ -95,29 +90,28 @@ async def main() -> None:
     )
     print("in view at the end:", names_in_view(first))
     print("f1 still resolves:", len(first.resolve("f1")), "characters")
-    print(
-        "notification 3 told the model:",
-        [ln for ln in first.record.by_seq(7).content.splitlines() if "notes" in ln][0],
-    )
+    print("p1 told the model:", first.resolve("p1"))
 
-    print("\n=== run 2, same profile: the note is there, listed and pointed at")
+    print("\n=== run 2, same profile: told the note is kept, then reads it")
     second = await actor.run(
         clerk,
         RunRequest(inputs=("what did you learn last time?",), max_turns=3),
         scripted(
             "<lact l1>note.list()</lact>",
-            "<lact e1>echo(text=*note.port)</lact>",
+            '<lact g1>note.get(key="port")</lact>',
             "done",
         ),
     )
+    told = [ln for e in second.record if e.kind is Kind.SYSTEM for ln in str(e.content).splitlines()]
+    print("the first turn was told:", [ln for ln in told if ln.startswith("notes kept:")][0])
     for e in second.record:
         if e.kind is Kind.RESULT:
             print(f"  [{e.name} {e.alias}] {e.content.preview(120)}")
-    note = actor.notes_for(clerk).get("port")
+    note = notes(clerk.name).get("port")
     print(
         f"\nstore: {note.key} = {note.value!r}, written by run {note.run} at seq {note.seq}, v{note.version}"
     )
-    print("store:", [n.key for n in actor.notes_for(clerk).list()])
+    print("store:", [n.key for n in notes(clerk.name).list()])
 
 
 if __name__ == "__main__":

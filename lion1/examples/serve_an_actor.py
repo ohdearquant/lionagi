@@ -25,9 +25,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from hub.khive import Khive
 from hub.serve import Lion
-from lion1 import Actor, Profile, RunRequest, Store
-from lion1.khive import Khive
+from hub.store import Store
+from lion1 import Actor, Profile, RunRequest
 
 NOTE = (
     "58-year-old man with type 2 diabetes, seen for follow-up. Takes metformin 500 mg by mouth twice "

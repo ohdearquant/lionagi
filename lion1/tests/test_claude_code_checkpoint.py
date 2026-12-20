@@ -616,8 +616,8 @@ def _written(k: _Sent) -> list[dict]:
 def test_a_takes_rows_go_in_calls_each_within_one_arguments_bound(monkeypatch):
     # an ops string is one argument of kkernel's launch, which Linux refuses past ARGUMENT_BYTES even
     # when every op in it is small: a long session's rows go in calls within the bound, each row once
-    from lion1 import store
-    from lion1.khive import ARGUMENT_BYTES
+    from hub import store
+    from hub.khive import ARGUMENT_BYTES
 
     assert ARGUMENT_BYTES == 131_071
     monkeypatch.setattr(store, "ARGUMENT_BYTES", 3000)
@@ -633,7 +633,7 @@ def test_a_takes_rows_go_in_calls_each_within_one_arguments_bound(monkeypatch):
 def test_a_batch_that_fills_the_bound_exactly_is_one_call_and_a_byte_less_splits_it(monkeypatch):
     # the size a batch is sent at counts its brackets and each ", " between its ops; three rows, since
     # a size that dropped the separators would still be right when the second row is weighed
-    from lion1 import store
+    from hub import store
 
     three = [turn(0), turn(1), turn(2)]
     k = _Sent()
@@ -650,8 +650,8 @@ def test_a_batch_that_fills_the_bound_exactly_is_one_call_and_a_byte_less_splits
 def test_a_row_past_the_bound_is_refused_after_the_rows_before_it_and_a_call_holds_at_most_fifty_rows(
     monkeypatch,
 ):
-    from lion1 import store
-    from lion1.khive import KhiveError
+    from hub import store
+    from hub.khive import KhiveError
 
     monkeypatch.setattr(store, "ARGUMENT_BYTES", 2000)
     k = _Sent()

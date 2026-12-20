@@ -14,7 +14,8 @@ from pathlib import Path
 from pydantic import BaseModel
 
 import hub.serve.service as service
-from lion1 import actor, record, store
+from hub import store
+from lion1 import actor, record, runstore
 from lion1.actor import Run
 from lion1.spec import spec_name
 
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "README.md"
 SRC = ROOT / "src" / "lion1"
 SERVE = ROOT / "hub" / "serve"
-MODULES = {"actor": actor, "record": record, "store": store, "service": service}
+MODULES = {"actor": actor, "record": record, "store": store, "runstore": runstore, "service": service}
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 

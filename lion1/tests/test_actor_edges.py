@@ -4,7 +4,6 @@ await, a conversation whose commands all landed, OUT{} forms that do not assembl
 has ended or was cancelled, the fold stopping at half its budget, and a command task that leaves by a
 door the loop does not watch."""
 
-import ast
 import asyncio
 import gc
 from types import SimpleNamespace
@@ -30,6 +29,8 @@ from lion1 import (
 from lion1 import actor as runtime
 from tests.lionfake import store as fresh_store
 from tests.test_actor import Answer, Ask, Done, Echo, Tally, _big_actor, _echo_actor, scripted
+
+pytestmark = pytest.mark.usefixtures("each_store")
 
 
 class Boom(BaseModel):
@@ -88,40 +89,6 @@ def once(actor: Actor, profile: Profile, *turns: str, **request):
     request.setdefault("inputs", ("go",))
     request.setdefault("max_turns", len(turns))
     return asyncio.run(actor.run(profile, RunRequest(**request), scripted(*turns)))
-
-
-def test_a_note_is_read_back_by_pointer_in_a_later_run_of_the_same_profile_and_no_other():
-    actor = _echo_actor("edge-notes-memory")  # no store: the actor keeps a memory store per profile name
-    once(actor, Profile("writer"), "<lvar note.plan>ship it</lvar>")
-    later = once(actor, Profile("writer"), "<lact a1>echo(text=*note.plan)</lact>")
-    assert later.resolve("a1") == "ship it"
-    assert later.known("note.plan") is True and later.known("note.other") is False
-    other = once(actor, Profile("reader"), "<lact a1>echo(text=*note.plan)</lact>")
-    assert results(other)["a1"] == Result(
-        "echo", False, error="pointer *note.plan names nothing", reason="invalid"
-    )
-
-
-def test_a_reply_under_wait_with_no_command_still_writes_the_note_it_declares():
-    actor = Actor("edge-wait-declares", store=fresh_store())
-    store = fresh_store().notes("p")
-    seen: list = []
-
-    async def wait(run) -> bool:
-        seen.append(store.get("plan"))  # the note is on the store before the wait is asked
-        return False
-
-    run = once(actor, Profile("own", notes=store), "<lvar note.plan>ship</lvar>", wait=wait, max_turns=3)
-    assert run.outcome == Stopped(2) and run.notes_written == ["note.plan"]
-    assert seen[0] is not None and seen[0].value == "ship" and store.get("plan").value == "ship"
-
-
-def test_a_profile_that_brings_its_own_note_store_writes_its_notes_there():
-    actor = Actor("edge-notes-own", store=fresh_store())
-    store = fresh_store().notes("p")
-    once(actor, Profile("own", notes=store), "<lvar note.plan>mine</lvar>")
-    assert store.get("plan").value == "mine"
-    assert actor.notes_for(Profile("own")).get("plan") is None  # the actor's own store for the name
 
 
 def test_a_handler_reads_a_value_and_emits_an_event_through_its_context(store):
@@ -837,27 +804,12 @@ async def _at_deref(target):
 
 async def _at_point(target):
     run = SimpleNamespace(pending={"source": target}, resolve=lambda _name: None)
-    return await runtime._Reader(SimpleNamespace(values={}, run=run, reads={}), {}).point("source")
-
-
-async def _at_note(target):
-    walk = SimpleNamespace(run=SimpleNamespace(notes=SimpleNamespace(get=lambda _key: None)))
-    return await runtime._Reader(walk, {"k": target}).note("k")
+    return await runtime._Reader(SimpleNamespace(values={}, run=run, reads={})).point("source")
 
 
 async def _at_do(target):
     walk = SimpleNamespace(auto=lambda: "child", launch=lambda *_args: target)
-    return await runtime._Reader(walk, {}).do("x", {}, 1)
-
-
-async def _at_write(target):
-    walk = object.__new__(runtime._Walk)
-    walk.spent = lambda: False
-    walk.writes, walk.write_reads, walk.values = {"k": target}, {target: (frozenset(), None)}, {}
-    walk.run, walk.tasks = SimpleNamespace(tasks=set()), []
-    walk._snapshot, walk._reads = lambda *_exprs: {}, lambda *_exprs: frozenset()
-    walk.write(SimpleNamespace(key="k", path=(), value=ast.parse("1", mode="eval").body))
-    return await walk.tasks[0]
+    return await runtime._Reader(walk).do("x", {}, 1)
 
 
 async def _at_value(target):
@@ -869,9 +821,7 @@ async def _at_value(target):
 WAITS = {
     "a pointer's command": _at_deref,
     "a pointer read by an expression": _at_point,
-    "a note's earlier write, read": _at_note,
     "a command an expression launched": _at_do,
-    "a note's earlier write, written after": _at_write,
     "a value": _at_value,
 }
 
@@ -936,9 +886,8 @@ def test_a_wait_on_a_task_that_already_failed_raises_its_failure_at_once(site, m
         return turns, raised
 
     turns, raised = asyncio.run(asyncio.wait_for(main(), 5))
-    # the waiter's own first step, and for a write the two more its task takes to start: the wait
-    # itself takes no turn of the loop
-    assert turns == (3 if site == "a note's earlier write, written after" else 1)
+    # the waiter's own first step: the wait itself takes no turn of the loop
+    assert turns == 1
     assert isinstance(raised, Defect)
 
 

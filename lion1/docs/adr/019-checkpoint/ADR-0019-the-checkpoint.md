@@ -163,7 +163,7 @@ an agent id and it started within 12 hours (A4). A timestamp with no zone is rea
 ### C6: A checkpoint lands only where git ignores it, and no take overwrites another _(enforced: mechanical)_ ^c6
 
 - **Subject**: `save` in `src/lion1/checkpoint.py`, `context_dir` and `assert_ignored` in
-  `src/lion1/khive.py`, `set_var` and `checkpoint` in `apps/cli/lion_cli/context.py`.
+  `hub/khive.py`, `set_var` and `checkpoint` in `apps/cli/lion_cli/context.py`.
 
 - **Violated when**: a file lands under a `.khive/context/` a git work tree does not ignore, a git
   that cannot answer reads as ignored, a take replaces another, `latest.json` names no file, or a
