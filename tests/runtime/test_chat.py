@@ -5,9 +5,10 @@ each entry is said once, in order, as the record grows."""
 import asyncio
 
 import pytest
+from pydantic import BaseModel
 
-from lionagi.runtime import Actor, Kind, Profile, RunRequest
-from lionagi.runtime.actor import Stopped
+from lionagi.runtime import Actor, Context, Kind, Profile, RunRequest
+from lionagi.runtime.actor import DEFAULT_HANDLERS, Stopped
 from lionagi.runtime.chat import END, chat, line
 from lionagi.runtime.record import Record
 from tests.runtime.stores import store as fresh_store
@@ -51,10 +52,12 @@ def test_a_plain_turn_is_the_reply_and_the_next_message_is_in_the_same_record():
     ]
     inputs = [(e.content, e.meta.get("origin")) for e in run.record if e.kind is Kind.INPUT]
     assert inputs == [("hi", None), ("how many?", "console")]
+    # the second call's view carries the whole conversation so far, and no idleness nag
     rendered = "\n".join(m.content for m in seen[1])
     assert (
         "hi" in rendered and "Hello. What would you like?" in rendered and "how many?" in rendered
     )
+    assert "no LNDL" not in rendered and "nothing was executed" not in rendered
     assert [e.seq for e in said] == [e.seq for e in run.record] == list(range(len(run.record)))
 
 
@@ -107,6 +110,91 @@ def test_a_notice_reaches_the_model_as_inbound_in_the_first_turn():
     assert "r9 unsettled" in rendered and "hi" in rendered
     inputs = [(e.content, e.meta.get("origin")) for e in run.record if e.kind is Kind.INPUT]
     assert inputs == [("hi", None), ("the previous session left r9 unsettled", "desk")]
+
+
+class Read(BaseModel):
+    """Read a file, whole."""
+
+    path: str
+
+
+def reader(directory) -> tuple[Actor, Profile]:
+    actor = Actor("c", store=fresh_store())
+
+    @actor.handler(Read)
+    async def read(req: Read, ctx: Context) -> str:  # a file of the test's directory, read whole
+        return (directory / req.path).read_text()
+
+    specs = {"read"} | {h.name for h in DEFAULT_HANDLERS}
+    return actor, Profile(name="c", specs=frozenset(specs), system="Reply in plain text.")
+
+
+def test_a_paused_run_hands_the_conversation_back_at_the_next_turn_even_though_it_had_not_replied(
+    tmp_path,
+):
+    """`run.pause` is the person's interrupt: the turn in flight finishes, its results land, and the
+    wait hook is called as if the model had replied; the person's next message continues the run, and
+    the record holds every entry when the run ends."""
+    (tmp_path / "a.txt").write_text("alpha\n")
+    (tmp_path / "b.txt").write_text("beta\n")
+    actor, profile = reader(tmp_path)
+    backend = scripted(
+        '<lact r1>read(path="a.txt")</lact>',
+        '<lact r2>read(path="b.txt")</lact>',
+        "You spoke, so I answer: alpha.",
+    )
+
+    def on_turn(ev):
+        if ev.payload.get("turn") == 2:
+            actor.runs[ev.payload["run"]].pause = True  # pressed during turn 2: it still runs whole
+
+    off = actor.bus.subscribe("turn.started", on_turn)
+    said: list = []
+    try:
+        run = asyncio.run(
+            chat(actor, profile, backend, asks("go", "still there?", None), say=said.append)
+        )
+    finally:
+        off()
+    assert isinstance(run.outcome, Stopped) and run.turn == 3
+    results = [e.alias for e in run.record if e.kind is Kind.RESULT]
+    assert results == ["r1", "r2"]  # turn 2's command ran and settled before the turn came back
+    inputs = [(e.content, e.turn) for e in run.record if e.kind is Kind.INPUT]
+    assert inputs == [("go", 0), ("still there?", 3)]
+    assert [e.seq for e in said] == list(range(len(run.record)))
+
+
+def test_each_entry_is_said_as_it_lands_not_at_the_next_turn_boundary():
+    # a slow tool beside an instant one: the turn and the instant result reach the log while the
+    # slow one still runs; a signal in that window used to lose them and the resume notice went
+    # silent about a command that had run
+    class Fast(BaseModel):
+        pass
+
+    class Slow(BaseModel):
+        pass
+
+    actor = Actor("c", store=fresh_store())
+    said: list = []
+    seen: list = []
+
+    @actor.handler(Fast)
+    async def fast(req: Fast, ctx: Context) -> str:
+        return "quick"
+
+    @actor.handler(Slow)
+    async def slow(req: Slow, ctx: Context) -> str:
+        await asyncio.sleep(0.2)
+        seen.append([(e.kind.name, e.alias) for e in said])
+        return "late"
+
+    specs = {"fast", "slow"} | {h.name for h in DEFAULT_HANDLERS}
+    profile = Profile(name="c", specs=frozenset(specs), system="x")
+    backend = scripted("<lact f1>fast()</lact><lact s1>slow()</lact>", "done")
+    run = asyncio.run(chat(actor, profile, backend, asks("go", None), say=said.append))
+    assert ("TEXT", None) in seen[0] and ("RESULT", "f1") in seen[0]
+    assert ("RESULT", "s1") not in seen[0]
+    assert [e.seq for e in said] == list(range(len(run.record)))  # and nothing said twice
 
 
 def test_a_turn_with_out_is_refused_and_the_conversation_goes_on():

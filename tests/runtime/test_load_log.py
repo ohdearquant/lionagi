@@ -59,6 +59,22 @@ def test_a_last_line_cut_mid_write_is_dropped_and_described_when_asked_and_refus
         load_log(log)
 
 
+def test_a_log_row_holding_a_unicode_line_separator_reads_back_whole(tmp_path):
+    # a row written with ensure_ascii=False carries U+2028, U+2029 or NEL as itself; a reader that
+    # split rows with str.splitlines broke such a row in two and refused a valid log
+    log = tmp_path / "log.jsonl"
+    written = [
+        {"seq": i, "kind": "TEXT", "content": f"left{sep}right", "turn": 1, "meta": {}}
+        for i, sep in enumerate(("\u2028", "\u2029", "\x85"))
+    ]
+    log.write_bytes("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in written).encode())
+    assert [e.content for e in load_log(log)] == [
+        "left\u2028right",
+        "left\u2029right",
+        "left\x85right",
+    ]
+
+
 def test_a_bad_line_with_lines_after_it_is_refused_even_when_a_cut_is_allowed(tmp_path):
     first, second = rows()
     log = tmp_path / "log.jsonl"
