@@ -243,8 +243,10 @@ def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
 
 def _left(limit: asyncio.Timeout, timeout: float) -> float:
     """The transport timeout for the next request: the backend's own, or what the call's deadline
-    leaves when that is less. It bounds each read of the response, not the whole of it, so a server
-    that keeps sending slowly can hold the request's worker past the deadline."""
+    leaves when that is less. A request is sent only while the deadline is ahead (`_passed`), so what
+    is left is above zero, which urllib would read as never blocking. It bounds each read of the
+    response, not the whole of it, so a server that keeps sending slowly can hold the request's
+    worker past the deadline."""
     when = limit.when()
     if when is None:
         return timeout

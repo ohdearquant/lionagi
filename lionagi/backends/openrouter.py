@@ -250,10 +250,6 @@ class ChatCompletions:
                         "and url is another: give the backend credentials for it"
                     )
                 key, account = got.value, got.account
-            if _passed(limit):
-                # the deadline passed while the key was asked on the loop thread, before its timer
-                # had a turn: no request goes out (lionagi ADR-0029 D2)
-                raise OpenRouterError(_past(self.deadline))
             payload = json.dumps(body).encode()
         except CancelledError:
             # cancelled while the provider was asked: nothing was sent, and the envelope says so
@@ -276,6 +272,12 @@ class ChatCompletions:
         sent = 0  # requests sent, the attempts a cancelled or unreadable call reports
         try:
             for attempt in range(self.retries + 1):
+                if _passed(limit):
+                    # the deadline is due and its timer has not had a turn, held back by work on the
+                    # loop thread (a key answered there, the body serialized): checked with nothing
+                    # between it and the dispatch, so no request goes out past it (lionagi ADR-0029 D2)
+                    self._bill_failure(spent, _past(self.deadline), sent, t0, account)
+                    raise OpenRouterError(_past(self.deadline))
                 try:
                     posting = True
                     sent += 1

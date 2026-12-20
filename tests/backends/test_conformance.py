@@ -552,6 +552,30 @@ def test_a_key_answered_on_the_loop_past_the_deadline_sends_nothing(monkeypatch,
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
 
 
+def test_a_request_serialized_on_the_loop_past_the_deadline_is_not_sent(monkeypatch, backend):
+    recorded = Provider()
+    monkeypatch.setattr(_transport, "_open", recorded)
+    dumps = json.dumps
+    first = [True]
+
+    def slow(
+        *args, **kwargs
+    ):  # the body serialized on the loop thread, where the timer cannot cut it
+        if first:
+            first.clear()
+            time.sleep(0.5)
+        return dumps(*args, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", slow)
+    model = backend.make(retries=0, deadline=0.2)
+    with pytest.raises(backend.error, match=f"^{_PAST}$") as e:
+        _call(model)
+    assert e.value.__context__ is None
+    (call,) = model.calls
+    assert recorded.requests == [] and call["error"] == _PAST and call["attempts"] == 0
+    assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
+
+
 @pytest.mark.parametrize(("deadline", "most"), [(None, 300.0), (5, 5.0)], ids=["none", "five"])
 def test_each_request_waits_no_longer_than_the_deadline_leaves(
     monkeypatch, backend, deadline, most
