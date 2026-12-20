@@ -1,6 +1,6 @@
 # ADR-0156: The chat loop, the restore and the flow driver
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-19, #5809)
 - **Kind**: Retrospective
 - **Implementation-status**: implemented
 - **Area**: orchestration
