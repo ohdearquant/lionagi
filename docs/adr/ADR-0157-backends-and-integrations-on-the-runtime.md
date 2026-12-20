@@ -164,8 +164,8 @@ ancestor in either tree, so it is its own change in step 3c, with its own tests,
 command-line backend uses it.
 
 Who may call it. A handler turned on with the process's own authority, such as a file or shell tool,
-is reachable through this server, so the server answers only the child started for the current
-turn. For each turn the backend makes a directory only the process's user can open, listens on a
+is reachable through this server, so the server answers only a caller holding the current turn's
+secret, which the backend hands to the child it starts for that turn and to nothing else. For each turn the backend makes a directory only the process's user can open, listens on a
 local socket inside it, and mints a secret of 32 random bytes. The secret and the socket's path go
 into the MCP configuration the backend writes for that child, a file in the same directory readable
 by the user alone and never an argument on a command line. The program starts the bridge that
@@ -177,12 +177,24 @@ removes the directory and forgets the secret. An inherited pipe is not used: the
 MCP servers itself, and whether it passes an inherited descriptor on to them is a behavior of the
 program that the runtime cannot rely on (ADR-0147 D9).
 
+What the binding keeps out: a process of another user, which cannot open the directory; a caller
+with no secret or a wrong one; a connection bound to another run or turn; and a second client once
+one is connected. What it does not keep out is a process running as the same user, which can read
+the configuration file and present the secret. Such a process already holds every authority the
+handlers act with, so the server hands it nothing it lacked; keeping one process of a user from
+another is the host's isolation (ADR-0142 for the child's login and home, the operating system's
+sandbox beyond it), and this record does not claim it. Because the server takes one connection, a
+same-user process that connects first leaves the child unable to connect: the turn fails as the
+backend's error, and every call that process makes lands on the record like any other.
+
 Its failure modes are tested: a call to a name the profile does not offer, arguments that fail the
 handler's spec, a refusal by the privilege check, a handler that raises, a client that disconnects
 mid-call, calls arriving together, a call after the turn ended, each offered schema matching its
 spec, each call landing on the record exactly once, a caller that presents no secret or a wrong
 one, a call carrying another run's or another turn's binding, a second client attaching while the
-first is connected, and the turn's directory and configuration readable by the user alone.
+first is connected, the child refused because another caller connected first (the turn fails and
+that caller's calls are on the record), and the turn's directory and configuration readable by the
+user alone.
 
 lion1's gate over a CLI's own tool calls (its ADR-0009 C6, through the program's pre-tool hook) is
 not ported: with the built-in tools off, every tool call arrives at the MCP server and is checked
@@ -311,6 +323,11 @@ The lion1 records held for this step:
 - **Serve the handlers on a socket any local process can reach, or bind it by process id.** A file or
   shell handler acts with the process's authority, so an unbound server is a path around the
   profile; a process id can be reused and says nothing about which turn a call belongs to.
+- **Tell the child apart from another process of the same user by the peer's credentials.** The
+  peer's user is the same, and its process id would have to be checked against a bridge the
+  program starts after the backend has handed over the configuration, which the backend cannot
+  know in advance; a check that races the program's own start proves nothing about which process
+  it saw. Same-user isolation is the host's (D6).
 - **Gate a command-line agent's own tools through its pre-tool hook, as lion1 ADR-0009 C6 did.** It
   depends on a feature of each program, measured to fail on one of them (lion1 ADR-0009 S30), and a
   built-in tool acts outside the record either way; D6 turns those tools off instead.
