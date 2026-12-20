@@ -10,19 +10,17 @@ from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
 from lionagi.runtime.checkpoint import entry_of, entry_row
 from lionagi.runtime.lndl import parse
 
-_API_KEY = mod.api_key  # the real lookup, before the fixture stands in for it
-
 
 @pytest.fixture(autouse=True)
 def _key(monkeypatch):
-    # resolved once per call, before any request; a test that reads the real key sets its own
-    monkeypatch.setattr(mod, "api_key", lambda: "sk-or-made-up")
+    # read by the default credential provider once per call, before any request
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-made-up")
 
 
 def _answers(*replies):
     it = iter(replies)
 
-    def post(payload, key, timeout):
+    def post(payload, key, timeout, *_):
         r = next(it)
         if isinstance(r, Exception):
             raise r
@@ -56,7 +54,7 @@ def test_a_response_cut_mid_body_is_a_transient_request_failure(monkeypatch):
     def cut(req, timeout):
         raise http.client.IncompleteRead(b"x" * 11)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", cut)
+    monkeypatch.setattr(mod._transport, "_open", cut)
     with pytest.raises(OpenRouterError, match="request failed: IncompleteRead") as e:
         mod._post(b"{}", "sk-or-made-up", 5.0)
     assert mod._transient(str(e.value))
@@ -64,7 +62,7 @@ def test_a_response_cut_mid_body_is_a_transient_request_failure(monkeypatch):
     def reset(req, timeout):
         raise ConnectionResetError(104, "Connection reset by peer")
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", reset)
+    monkeypatch.setattr(mod._transport, "_open", reset)
     with pytest.raises(OpenRouterError, match="request failed: ConnectionResetError"):
         mod._post(b"{}", "sk-or-made-up", 5.0)
 
@@ -232,7 +230,7 @@ class _NoSleep:
 def test_thinking_off_rides_in_the_body_and_reasoning_tokens_are_read_back(monkeypatch):
     seen = []
 
-    def post(payload, key, timeout):
+    def post(payload, key, timeout, *_):
         seen.append(json.loads(payload))
         return {
             "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
@@ -289,7 +287,7 @@ def test_http200_auth_error_is_not_empty_completion_or_retry(monkeypatch):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     posts = []
 
-    def post(payload, key, timeout):
+    def post(payload, key, timeout, *_):
         posts.append(json.loads(payload))
         return {"error": {"code": 401, "message": "Request timed out while checking the API key"}}
 
@@ -313,7 +311,28 @@ def test_a_refusal_before_any_billed_attempt_lands_an_envelope_with_a_complete_z
     (call,) = backend.calls
     assert call["error"] == "HTTP 401: no such key" and call["attempts"] == 1
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
-    assert call["attempt_usage"] == [] and call["usage"]["prompt_tokens"] == 0
+    # nothing was sent, so the usage is whole and empty: no figure, and no figure missing
+    assert call["attempt_usage"] == [] and call["usage"]["prompt_tokens"] is None
+    assert call["usage_complete"] is True
+
+
+def test_an_attempt_that_reported_no_counts_leaves_the_sum_marked_partial(monkeypatch):
+    # a blank answer that reported its counts, then one that reported none: the sum is the first
+    # attempt's alone and says so, where the old sum read the second as a billed zero
+    counted = {**_ok("", finish="error"), "usage": {"prompt_tokens": 30, "completion_tokens": 7}}
+    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(mod, "_post", _answers(counted, _ok("fine")))
+    backend = OpenRouter(model="m", retries=1)
+    assert asyncio.run(backend([Message("user", "hi")])) == "fine"
+    (call,) = backend.calls
+    assert call["usage"]["prompt_tokens"] == 30 and call["usage"]["output_tokens"] == 7
+    assert call["usage_complete"] is False
+    monkeypatch.setattr(mod, "_post", _answers(_ok("also fine")))
+    alone = OpenRouter(model="m", retries=0)
+    asyncio.run(alone([Message("user", "hi")]))
+    (call,) = alone.calls
+    assert call["usage"]["prompt_tokens"] is None and call["usage"]["input_tokens"] is None
+    assert call["usage_complete"] is False
 
 
 def _billed_blank():
@@ -343,9 +362,7 @@ def test_error_after_billed_response_retains_usage_and_error(monkeypatch, second
             def __exit__(self, *exc):
                 return False
 
-        monkeypatch.setattr(
-            mod.urllib.request, "urlopen", lambda req, timeout: Response(next(bodies))
-        )
+        monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: Response(next(bodies)))
         said, costs, complete = (
             "unreadable response body: <html>upstream proxy</html>",
             [0.25, None],
@@ -379,7 +396,7 @@ def test_the_providers_error_reaches_the_raised_error(monkeypatch):
     monkeypatch.setattr(
         mod,
         "_post",
-        lambda payload, key, timeout: {
+        lambda payload, key, timeout, *_: {
             "error": {"message": "No endpoints found for x/y", "code": 404}
         },
     )
@@ -456,7 +473,7 @@ def test_a_garbled_status_line_or_an_early_tls_end_is_a_transient_request_failur
         def fail(req, timeout, raised=raised):
             raise raised
 
-        monkeypatch.setattr(mod.urllib.request, "urlopen", fail)
+        monkeypatch.setattr(mod._transport, "_open", fail)
         with pytest.raises(OpenRouterError, match=f"request failed: {name}") as e:
             mod._post(b"{}", "sk-or-made-up", 5.0)
         assert mod._transient(str(e.value))
@@ -469,7 +486,7 @@ def test_a_transport_failure_on_every_attempt_lands_one_envelope_with_its_bill_u
         raise ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
 
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(mod.urllib.request, "urlopen", eof)
+    monkeypatch.setattr(mod._transport, "_open", eof)
     backend = OpenRouter(model="m", retries=1)
     with pytest.raises(OpenRouterError, match="request failed: SSLEOFError"):
         asyncio.run(backend([Message("user", "hi")]))
@@ -482,7 +499,7 @@ def test_a_transport_failure_on_every_attempt_lands_one_envelope_with_its_bill_u
 def test_an_unexpected_failure_lands_an_envelope_that_names_only_its_class(monkeypatch, where):
     if where == "in the request":
 
-        def post(payload, key, timeout):
+        def post(payload, key, timeout, *_):
             raise RecursionError("a body nested past the parser, from the provider")
 
         raised, bill, complete = "RecursionError", None, False
@@ -534,8 +551,8 @@ def test_an_echo_of_the_key_in_a_refusal_reaches_neither_the_error_nor_the_envel
         body = io.BytesIO(b'{"error": "bad key sk-or-made-up"}')
         raise mod.urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, body)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
-    monkeypatch.setattr(mod, "api_key", lambda: "sk-or-made-up")
+    monkeypatch.setattr(mod._transport, "_open", refuse)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-made-up")
     backend = OpenRouter(model="m", retries=0)
     with pytest.raises(OpenRouterError) as e:
         asyncio.run(backend([Message("user", "hi")]))
@@ -582,8 +599,8 @@ def test_an_echo_of_the_key_on_any_route_reaches_neither_the_error_nor_the_envel
         return _Response(json.dumps(answer).encode())
 
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(mod, "api_key", lambda: _KEY)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
+    monkeypatch.setenv("OPENROUTER_API_KEY", _KEY)
     backend = OpenRouter(model="m", retries=0)
     if route == "answer":
         assert asyncio.run(backend([Message("user", "hi")])) == "fine"
@@ -606,7 +623,7 @@ def test_an_echo_across_the_500th_character_is_redacted_before_the_cut(monkeypat
         body = io.BytesIO(("x" * 493 + echo).encode())
         raise mod.urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, body)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(mod._transport, "_open", refuse)
     with pytest.raises(OpenRouterError) as e:
         mod._post(b"{}", _KEY, 5.0)
     assert str(e.value) == "HTTP 401: " + "x" * 493 + "[key]"
@@ -619,8 +636,8 @@ def test_an_answer_naming_the_keys_public_start_is_not_rewritten_and_one_past_it
         return _Response(json.dumps(_ok(next(texts))).encode())
 
     texts = iter([said, f"it was {_KEY[3:20]}"])
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(mod, "api_key", lambda: _KEY)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
+    monkeypatch.setenv("OPENROUTER_API_KEY", _KEY)
     backend = OpenRouter(model="m", retries=0)
     assert asyncio.run(backend([Message("user", "hi")])) == said
     assert "key_redacted" not in backend.calls[-1]
@@ -643,7 +660,7 @@ def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypat
         return _Response(json.dumps(_ok("fine")).encode())
 
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     backend = OpenRouter(model="m", retries=4)
     assert asyncio.run(backend([Message("user", "hi")])) == "fine"
     assert len(posts) == 3 and backend.calls[-1]["attempts"] == 3
@@ -651,7 +668,7 @@ def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypat
     def stalled(req, timeout):
         raise mod.urllib.error.HTTPError(req.full_url, 503, "Unavailable", {}, Stalled())
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", stalled)
+    monkeypatch.setattr(mod._transport, "_open", stalled)
     with pytest.raises(
         OpenRouterError, match=r"^HTTP 503: \(the body could not be read: TimeoutError\)$"
     ):
@@ -676,7 +693,7 @@ def test_an_answer_in_a_shape_the_call_cannot_read_is_a_failed_attempt_that_land
         answer["usage"]["cost"] = 10**400
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _Response(json.dumps(answer).encode())
+        mod._transport, "_open", lambda req, timeout: _Response(json.dumps(answer).encode())
     )
     backend = OpenRouter(model="m", retries=1)
     with pytest.raises(OpenRouterError, match="request failed: unreadable response body"):
@@ -710,8 +727,8 @@ def test_a_vast_cost_on_a_blank_answer_is_unread_and_the_retry_lands_one_envelop
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     answers = iter([blank, _ok("fine")])
     monkeypatch.setattr(
-        mod.urllib.request,
-        "urlopen",
+        mod._transport,
+        "_open",
         lambda req, timeout: _Response(json.dumps(next(answers)).encode()),
     )
     backend = OpenRouter(model="m", retries=1)
@@ -731,21 +748,17 @@ def test_a_call_refused_before_any_request_lands_a_known_zero_with_no_attempt(mo
     def urlopen(req, timeout):
         raise AssertionError("no request goes out")
 
-    def missing():
-        raise OpenRouterError("OPENROUTER_API_KEY: not in the environment and not in the keychain")
-
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     if refused == "no key":
-        monkeypatch.setattr(mod, "api_key", missing)
-        backend, said = (
-            OpenRouter(model="m"),
-            "OPENROUTER_API_KEY: not in the environment and not in the keychain",
-        )
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+        backend, said = OpenRouter(model="m"), "OPENROUTER_API_KEY: not in the environment"
     elif refused == "a key the header cannot take":
         # a trailing newline failed inside the request, which counted it as sent
-        monkeypatch.setattr(mod, "api_key", _API_KEY)
         monkeypatch.setenv("OPENROUTER_API_KEY", _KEY + "\n")
-        backend, said = OpenRouter(model="m"), f"the OpenRouter key is not {mod._KEY_FORM}"
+        backend, said = (
+            OpenRouter(model="m"),
+            f"OPENROUTER_API_KEY in the environment is not {mod._KEY_FORM}",
+        )
     elif refused == "a body that cannot be sent":
         backend, said = (
             OpenRouter(model="m", provider={"order": object()}),

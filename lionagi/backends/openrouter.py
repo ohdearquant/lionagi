@@ -1,75 +1,88 @@
-"""OpenRouter as a chat-completion backend (lion1 ADR-0009): the view in as a real message array, text out.
+"""The OpenAI-compatible chat-completion backend (lion1 ADR-0009, lionagi ADR-0157 D9): the view in as
+a real message array, text out. One backend per base URL: OpenRouter by default, and any server that
+speaks the OpenAI chat-completions protocol (OpenAI, DeepSeek, Groq, NVIDIA NIM, Perplexity, Ollama,
+a model served on the user's own machine) by its `url`. OpenRouter's own request fields, usage
+accounting, provider routing, reasoning control and attribution headers, are sent only with
+`routing` on, since other servers refuse an argument they do not know.
+
+The endpoint is https, or plain http to a loopback address only, so a local model server runs
+without TLS and nothing else does. A server on the user's own machine may need no key: with no
+credential provider the request carries no Authorization header.
 
 Unlike the CLI shapes, this one sends the view as separate messages with their roles, so the
 provider's prefix cache can hit on everything that did not change since the last turn. Usage and
 cost come back on the response (`usage.cost` when `usage: {include: true}` is asked for), so the
 bench reads them off the envelope like the CLI's.
 
-The key is `OPENROUTER_API_KEY` in the environment, else the macOS keychain item of that service
-name under account `OPENROUTER_KEYCHAIN_ACCOUNT` (default `khive`; the keychain holds several and the
-unqualified lookup returned an expired one). It is never logged.
+The key comes from the backend's credential provider, asked once per call, by default
+`OPENROUTER_API_KEY` in the environment (lionagi ADR-0157 D5). It is never logged.
 """
 
 from __future__ import annotations
 
 import asyncio
 import http.client
+import ipaddress
 import json
-import os
-import subprocess
+import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from dataclasses import dataclass, field
 
-from lionagi.runtime.actor import Message, Reply
+from pydantic import BaseModel
 
-from .anthropic import _KEY, _KEY_FORM, _redact, _scrubbed, _windows
-from .markup import normalize, tool_calls_text
+from lionagi.runtime.actor import Message, Reply
+from lionagi.runtime.spec import Spec, spec_name
+
+from . import _transport
+from ._transport import (
+    _KEY,
+    _KEY_FORM,
+    _redact,
+    _retry_after,
+    _scrubbed,
+    _wait,
+    _windows,
+)
+from .credentials import CredentialError, CredentialProvider, Environment, ask, named
+from .markup import _COMMAND, _UNOFFERED, _keyword, native_calls_text, normalize, tool_calls_text
 
 __all__ = (
     "URL",
-    "OpenRouterError",
-    "api_key",
+    "ChatCompletions",
+    "ChatCompletionsError",
     "OpenRouter",
+    "OpenRouterError",
 )
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
+ENV = "OPENROUTER_API_KEY"  # the variable the default credential provider reads
 
 
-class OpenRouterError(RuntimeError):
-    pass
+class _Default:
+    """`ChatCompletions.credentials` when none was given."""
+
+    def __repr__(self) -> str:
+        return f"the default, {ENV} in the environment"
 
 
-def api_key() -> str:
-    key = os.environ.get("OPENROUTER_API_KEY")
-    if key:
-        return key
-    try:
-        out = subprocess.run(  # noqa: S603 - a fixed argv; the account is checked first
-            [  # noqa: S607 - the keychain tool, found on PATH
-                "security",
-                "find-generic-password",
-                "-a",
-                os.environ.get("OPENROUTER_KEYCHAIN_ACCOUNT", "khive"),
-                "-s",
-                "OPENROUTER_API_KEY",
-                "-w",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        out = None
-    if out is None or out.returncode or not out.stdout.strip():
-        raise OpenRouterError("OPENROUTER_API_KEY: not in the environment and not in the keychain")
-    return out.stdout.strip()
+_DEFAULT = _Default()
+
+
+class ChatCompletionsError(RuntimeError):
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after  # the refusing response's `Retry-After`, in seconds
+
+
+OpenRouterError = ChatCompletionsError
 
 
 @dataclass
-class OpenRouter:
+class ChatCompletions:
     model: str
     timeout: float = 300.0
     # a turn is a whole program, so the cap is sized for one: at 8192, 3 of 125 turns that wrote
@@ -82,7 +95,43 @@ class OpenRouter:
         None  # sequences that end the completion; the text before them is the answer
     )
     retries: int = 4  # on a transient failure (429, 5xx, an empty or errored choice), with backoff
+    # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope.
+    # None sends no key, for a server on the user's own machine that takes none. Left out, it is
+    # `OPENROUTER_API_KEY` in the environment, and only for OpenRouter's own `URL`: a backend at any
+    # other address is refused unless it is given its credentials, so that key never rides a url it
+    # was not read for
+    credentials: CredentialProvider | None = _DEFAULT  # type: ignore[assignment]
+    url: str = URL  # the chat-completions endpoint
+    routing: bool = True  # OpenRouter's own request fields and headers; off for every other server
+    # the body field the output limit rides: OpenAI's newer models take only max_completion_tokens
+    limit_field: str = "max_tokens"
+    # the specs offered as the provider's tool schemas, for a run that uses native tool calling
+    # (lionagi ADR-0157 D3): built with the specs of the profile the backend serves; empty sends none
+    tools: tuple[Spec, ...] = ()
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
+    _schemas: list[dict] = field(init=False, repr=False, compare=False, default_factory=list)
+    _names: dict[str, str] = field(init=False, repr=False, compare=False, default_factory=dict)
+    # whether `credentials` was left out: the default, which a call refuses if `url` has moved since
+    _defaulted: bool = field(init=False, repr=False, compare=False, default=False)
+
+    def __post_init__(self) -> None:
+        _endpoint(self.url)
+        if self.credentials is _DEFAULT:
+            if self.url != URL:
+                raise ValueError(
+                    "credentials are given for any url but OpenRouter's own: a provider, or None "
+                    "for a server that takes no key"
+                )
+            self.credentials, self._defaulted = Environment(ENV), True
+        self.tools = tuple(self.tools)
+        self._schemas, self._names = _tool_schemas(self.tools)
+        if self.limit_field not in ("max_tokens", "max_completion_tokens"):
+            raise ValueError(
+                f"limit_field is max_tokens or max_completion_tokens, not {self.limit_field!r}"
+            )
+        if not self.routing and (self.provider or self.reasoning is not None):
+            # OpenRouter's fields would be refused by the server, or worse, silently ignored
+            raise ValueError("provider and reasoning are OpenRouter's fields: set routing=True")
 
     def body(self, messages: list[Message]) -> dict:
         body: dict = {
@@ -96,9 +145,10 @@ class OpenRouter:
                 }
                 for i, m in enumerate(messages)
             ],
-            "max_tokens": self.max_tokens,
-            "usage": {"include": True},
+            self.limit_field: self.max_tokens,
         }
+        if self.routing:
+            body["usage"] = {"include": True}
         if self.temperature is not None:
             body["temperature"] = self.temperature
         if self.provider:
@@ -107,26 +157,41 @@ class OpenRouter:
             body["reasoning"] = self.reasoning
         if self.stop:
             body["stop"] = self.stop
+        if self._schemas:
+            body["tools"] = self._schemas
         return body
 
     async def __call__(self, messages: list[Message]) -> str:
         t0 = time.monotonic()
+        account = None  # the key's account, once the provider has answered
         try:
             body = self.body(messages)
-            key = api_key()
-            if not _KEY.fullmatch(key):
-                # refused as the Messages backend refuses it: a trailing newline failed inside the
-                # request, which counted it as sent
-                raise OpenRouterError(f"the OpenRouter key is not {_KEY_FORM}")
+            key = None
+            if self._defaulted and self.url != URL:
+                raise OpenRouterError(
+                    f"the default credentials read {ENV} for OpenRouter's own address and url has "
+                    "moved since: give the backend credentials for it"
+                )
+            if self.credentials is not None:
+                got = await ask(self.credentials)
+                if not _KEY.fullmatch(got.value):
+                    # refused as the Messages backend refuses it: a trailing newline failed inside the
+                    # request, which counted it as sent
+                    raise CredentialError(f"{got.source} is not {_KEY_FORM}")
+                key, account = got.value, got.account
             payload = json.dumps(body).encode()
+        except CancelledError:
+            # cancelled while the provider was asked: nothing was sent, and the envelope says so
+            self._bill_failure([], "cancelled", 0, t0)
+            raise
         except Exception as e:
             # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0009/C5)
             unsent = (
                 str(e)
-                if isinstance(e, OpenRouterError)
+                if isinstance(e, (OpenRouterError, CredentialError))
                 else f"the request could not be built: {type(e).__name__}"
             )
-            self._bill_failure([], unsent, 0, t0)
+            self._bill_failure([], unsent, 0, t0, account)
         else:
             unsent = None
         if unsent is not None:
@@ -139,7 +204,9 @@ class OpenRouter:
                 try:
                     posting = True
                     sent += 1
-                    data = await asyncio.to_thread(_post, payload, key, self.timeout)
+                    data = await asyncio.to_thread(
+                        _post, payload, key, self.timeout, self.url, self.routing
+                    )
                 except OpenRouterError as e:
                     posting = False
                     if str(e).startswith("request failed"):
@@ -147,9 +214,9 @@ class OpenRouter:
                             {}
                         )  # it went out and no readable answer came back: billed or not is unknown
                     if attempt < self.retries and _transient(str(e)):
-                        await asyncio.sleep(2.0 * 2**attempt)
+                        await asyncio.sleep(_wait(attempt, e.retry_after))
                         continue
-                    self._bill_failure(spent, str(e), attempt + 1, t0)
+                    self._bill_failure(spent, str(e), attempt + 1, t0, account)
                     raise
                 posting = False
                 spent.append(data.get("usage") or {})
@@ -167,13 +234,17 @@ class OpenRouter:
                     if attempt < self.retries and _transient(f"HTTP {err.get('code')}"):
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
-                    self._bill_failure(spent, error, attempt + 1, t0)
+                    self._bill_failure(spent, error, attempt + 1, t0, account)
                     raise OpenRouterError(error)
                 choice = (data.get("choices") or [{}])[0]
                 message = choice.get("message") or {}
                 text = message.get("content") or ""
                 finish = choice.get("finish_reason")
-                if not text and message.get("tool_calls"):
+                if self._schemas and message.get("tool_calls"):
+                    # tools were offered, and the answer is its text then its calls in order, each
+                    # written as the LNDL of the same command (lionagi ADR-0157 D3)
+                    text = native_calls_text(text, message["tool_calls"], self._names)
+                elif not text and message.get("tool_calls"):
                     # No tools were offered, so the model wrote its turn in its native tool-call format
                     # and the provider parsed it out of the content. That is the model's turn: the tag
                     # text sits in the call's name, and it is handed back as the text the model wrote
@@ -195,7 +266,7 @@ class OpenRouter:
                     await asyncio.sleep(2.0 * 2**attempt)
                     continue
                 error = f"empty answer after {attempt + 1} attempts, finish_reason={finish}"
-                self._bill_failure(spent, error, attempt + 1, t0)
+                self._bill_failure(spent, error, attempt + 1, t0, account)
                 raise OpenRouterError(error)
             envelope = {k: v for k, v in data.items() if k != "choices"}
             envelope["finish_reason"] = choice.get("finish_reason")
@@ -212,12 +283,15 @@ class OpenRouter:
                 (time.monotonic() - t0) * 1000
             )  # retries and backoff included
             envelope["usage"] = _usage(spent, data.get("usage") or {})
+            envelope["usage_complete"] = _counted(spent)
             envelope["total_cost_usd"] = _cost(spent)
             envelope["cost_complete"] = _complete(spent)
+            if account is not None:
+                envelope["account"] = account
             if len(spent) > 1:
                 envelope["attempt_usage"] = spent
             refused = None
-            if message.get("content") and message.get("tool_calls"):
+            if not self._schemas and message.get("content") and message.get("tool_calls"):
                 # the model's turn in both channels: read by halves, either could run without the other,
                 # so none of it runs and the model is told (ADR-0151/C4); the envelope keeps the calls
                 refused = (
@@ -235,7 +309,7 @@ class OpenRouter:
         except CancelledError:
             if posting:
                 spent.append({})
-            self._bill_failure(spent, "cancelled", sent, t0)
+            self._bill_failure(spent, "cancelled", sent, t0, account)
             raise
         except OpenRouterError:
             raise
@@ -246,13 +320,20 @@ class OpenRouter:
             if posting:
                 spent.append({})
             unread = f"the response could not be read: {type(e).__name__}"
-            self._bill_failure(spent, unread, sent, t0)
+            self._bill_failure(spent, unread, sent, t0, account)
         else:
             self.calls.append(envelope)
             return reply
         raise OpenRouterError(unread)  # past the handler, with no context (lion1 ADR-0009 S32)
 
-    def _bill_failure(self, spent: list[dict], error: str, attempts: int, t0: float) -> None:
+    def _bill_failure(
+        self,
+        spent: list[dict],
+        error: str,
+        attempts: int,
+        t0: float,
+        account: str | None = None,
+    ) -> None:
         """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
         observed (lion1 ADR-0009/C5): the attempts the provider billed, or may have billed (a blank answer,
         then the transport failing); none when it was refused before any, whose cost is a complete
@@ -263,36 +344,118 @@ class OpenRouter:
                 "attempts": attempts,
                 "duration_api_ms": int((time.monotonic() - t0) * 1000),
                 "usage": _usage(spent, {}),
+                "usage_complete": _counted(spent),
                 "total_cost_usd": _cost(spent) if spent else 0.0,
                 "cost_complete": _complete(spent),
                 "attempt_usage": spent,
+                # the account as the provider named it, checked again: a name outside the label form
+                # is recorded nowhere
+                **({"account": account} if named(account) else {}),
             }
         )
 
 
-def _usage(spent: list[dict], last: dict) -> dict:
-    """Summed over every attempt: a sampled-again blank answer was billed too. The same shape the CLI
-    reports, so the bench reads both alike."""
-    prompt = sum(int(s.get("prompt_tokens") or 0) for s in spent)
-    cached = sum(
-        int((s.get("prompt_tokens_details") or {}).get("cached_tokens") or 0) for s in spent
+OpenRouter = ChatCompletions  # the backend at its defaults: OpenRouter's endpoint, routing on
+
+# the names the chat-completions protocol takes for a tool
+_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
+    """Each spec as the provider's tool schema, derived from the spec alone, and the map from the name
+    each is offered under back to its command. A command's dots, which the protocol does not take in
+    a name, are offered as `__`; two specs offered under one name are refused, as is a name the
+    protocol would refuse, a command outside the form the parser reads, and a field a call could not
+    name bare, so every call the provider makes to an offered tool is written back as its command."""
+    schemas: list[dict] = []
+    names: dict[str, str] = {}
+    for spec in specs:
+        if not (isinstance(spec, type) and issubclass(spec, BaseModel)):
+            raise TypeError(f"tools are specs, Pydantic model classes, not {spec!r}")
+        command = spec_name(spec)
+        offered = command.replace(".", "__")
+        if not _TOOL_NAME.fullmatch(offered):
+            raise ValueError(f"spec {command!r} has no name a tool schema takes: {offered!r}")
+        if not _COMMAND.fullmatch(command) or command == _UNOFFERED:
+            raise ValueError(f"spec {command!r} has no name a call is written back under")
+        if offered in names:
+            raise ValueError(
+                f"specs {names[offered]!r} and {command!r} are both offered as {offered!r}"
+            )
+        names[offered] = command
+        schema = spec.model_json_schema()
+        bare = [k for k in schema.get("properties", {}) if not _keyword(k)]
+        if bare:
+            raise ValueError(
+                f"spec {command!r} offers fields a call cannot name bare: {bare}; give each an "
+                "alias that is a Python name"
+            )
+        function = {"name": offered, "parameters": schema}
+        if schema.get("description"):
+            function["description"] = schema["description"]
+        schemas.append({"type": "function", "function": function})
+    return schemas, names
+
+
+def _endpoint(url: object) -> None:
+    """Refuses an endpoint that is not https, or plain http to a loopback address. A URL carrying a
+    user or a password is refused too: the key rides the header, never the address."""
+    parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+    host = (parts.hostname or "") if parts else ""
+    if parts and host and not (parts.username or parts.password):
+        if parts.scheme == "https" or (parts.scheme == "http" and _loopback(host)):
+            return
+    # named without its user, password, query or fragment, where a refused address may carry a key
+    shown = (
+        urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
+        if parts
+        else type(url).__name__
     )
-    completion = sum(int(s.get("completion_tokens") or 0) for s in spent)
-    reasoning = [(s.get("completion_tokens_details") or {}).get("reasoning_tokens") for s in spent]
+    raise ValueError(
+        f"url is an https address, or http to a loopback address, with no user in it: not {shown!r}"
+    )
+
+
+def _loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _usage(spent: list[dict], last: dict) -> dict:
+    """Summed over every attempt: a sampled-again blank answer was billed too. A figure is summed over
+    the attempts that reported it and is None when none did, so an attempt that reported nothing never
+    reads as a zero; `_counted` says whether every attempt is in the sums. The same shape the CLI
+    reports, so the bench reads both alike."""
+    prompt = _total(s.get("prompt_tokens") for s in spent)
+    cached = _total((s.get("prompt_tokens_details") or {}).get("cached_tokens") for s in spent)
+    completion = _total(s.get("completion_tokens") for s in spent)
+    reasoning = _total(
+        (s.get("completion_tokens_details") or {}).get("reasoning_tokens") for s in spent
+    )
     return {
         **last,
         "prompt_tokens": prompt,
         "completion_tokens": completion,
-        "input_tokens": prompt - cached,
+        "input_tokens": None if prompt is None else prompt - (cached or 0),
         "cache_read_input_tokens": cached,
         "cache_creation_input_tokens": 0,
         "output_tokens": completion,
-        "reasoning_output_tokens": (
-            sum(r for r in reasoning if r is not None)
-            if any(r is not None for r in reasoning)
-            else None
-        ),
+        "reasoning_output_tokens": reasoning,
     }
+
+
+def _total(figures) -> int | None:
+    known = [n for n in figures if n is not None]
+    return sum(known) if known else None
+
+
+def _counted(spent: list[dict]) -> bool:
+    """Whether every attempt reported both token counts, so the usage above is the whole."""
+    return all(s.get(k) is not None for s in spent for k in _COUNTS)
 
 
 def _cost(spent: list[dict]) -> float | None:
@@ -313,54 +476,66 @@ def _role(m: Message) -> str:
     return m.role if m.role in ("system", "user", "assistant") else "user"
 
 
-def _post(payload: bytes, key: str, timeout: float) -> dict:
+def _post(
+    payload: bytes, key: str | None, timeout: float, url: str = URL, attribution: bool = True
+) -> dict:
     """One request. The provider's text in an error or an answer is redacted of the key, as the Messages
-    backend redacts it (lion1 ADR-0009 S32), and an answer in a shape `__call__` cannot read is a failed attempt."""
-    windows = _windows(key)
-    req = urllib.request.Request(  # noqa: S310 - the URL is the module constant, https
-        URL,
+    backend redacts it (lion1 ADR-0009 S32), and an answer in a shape `__call__` cannot read is a failed attempt.
+    With no key there is nothing to redact, and no Authorization header is sent."""
+    _endpoint(url)
+    windows = _windows(key) if key else {}
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    if attribution:
+        headers["HTTP-Referer"] = "https://github.com/ohdearquant/lionagi"
+        headers["X-Title"] = "lionagi"
+    req = urllib.request.Request(  # noqa: S310 - https, or http to loopback, checked above
+        url,
         data=payload,
-        headers={
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/ohdearquant/lionagi",
-            "X-Title": "lionagi",
-        },
+        headers=headers,
         method="POST",
     )
+
+    def red(text: str) -> str:
+        # with no key sent there is nothing of it to find; an empty key would match everywhere
+        return _redact(text, key, windows) if key else text
+
+    retry_after = None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - the URL is the module constant, https
+        with _transport._open(req, timeout=timeout) as resp:
             raw = resp.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
         # the status first: a refusal whose body is cut mid-read is still that refusal, and retried as one
+        retry_after = _retry_after({k.lower(): v for k, v in (e.headers or {}).items()})
         try:
             # redacted whole, then cut: cut first, an echo across the 500th character kept its start
-            detail = _redact(e.read().decode(errors="replace"), key, windows)[:500]
+            detail = red(e.read().decode(errors="replace"))[:500]
         except (http.client.HTTPException, OSError) as cut:
             detail = f"(the body could not be read: {type(cut).__name__})"
         error = f"HTTP {e.code}: {detail}"
     except urllib.error.URLError as e:
         # the transport's text can carry a proxy's or a server's line: redacted like a body
-        error = f"request failed: {_redact(str(e.reason), key, windows)}"
+        error = f"request failed: {red(str(e.reason))}"
     except (http.client.HTTPException, OSError) as e:
         # a response cut mid-body, a garbled status line, a socket that reset or a TLS stream ended
         # early: transient, retried like a 503 (run-2 of the hard45 unaided arm lost two instances at
         # their first call to an uncaught IncompleteRead; an SSLEOFError or a BadStatusLine escaped
         # the same way, with no envelope)
-        error = f"request failed: {type(e).__name__}: {_redact(str(e), key, windows)}"
+        error = f"request failed: {type(e).__name__}: {red(str(e))}"
     else:
         error = None
     if error is not None:
         # raised past the handler, so the error keeps no context: the exception it replaces, whose text
         # or body the provider wrote, is unredacted (lion1 ADR-0009 S32)
-        raise OpenRouterError(error)
+        raise OpenRouterError(error, retry_after=retry_after)
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
         data = None  # not JSON, an integer past the parser's digit limit, or nested past its depth
     if _readable(data):
         try:
-            data, redacted = _scrubbed(data, key, windows)
+            data, redacted = _scrubbed(data, key, windows) if key else (data, False)
         except RecursionError:
             data = None
         else:
@@ -368,9 +543,7 @@ def _post(payload: bytes, key: str, timeout: float) -> dict:
                 data["key_redacted"] = True
             return data
     # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
-    raise OpenRouterError(
-        f"request failed: unreadable response body: {_redact(raw, key, windows)[:500]}"
-    )
+    raise OpenRouterError(f"request failed: unreadable response body: {red(raw)[:500]}")
 
 
 _COUNTS = ("prompt_tokens", "completion_tokens")

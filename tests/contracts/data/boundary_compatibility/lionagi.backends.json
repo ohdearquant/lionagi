@@ -1,44 +1,61 @@
 {
   "environment_lookups": {
-    "lionagi/backends/anthropic.py": [
-      "os.environ.get:\"ANTHROPIC_API_KEY\""
-    ],
-    "lionagi/backends/openrouter.py": [
-      "os.environ.get:\"OPENROUTER_API_KEY\"",
-      "os.environ.get:\"OPENROUTER_KEYCHAIN_ACCOUNT\""
+    "lionagi/backends/credentials.py": [
+      "os.environ.get:self.variable"
     ]
   },
   "package_exports": {
     "lionagi/backends/__init__.py": [
       "from .anthropic import Anthropic, AnthropicError",
-      "from .openrouter import OpenRouter, OpenRouterError",
-      "__all__ = (\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
+      "from .catalog import CATALOG, Catalog, CatalogError, Model, Provider, Resolved",
+      "from .openrouter import ChatCompletions, ChatCompletionsError, OpenRouter, OpenRouterError",
+      "__all__ = (\n    \"CATALOG\",\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"Model\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n    \"Provider\",\n    \"Resolved\",\n)"
     ],
     "lionagi/backends/anthropic.py": [
-      "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"api_key\",\n    \"priced\",\n    \"Anthropic\",\n)"
+      "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"priced\",\n    \"Anthropic\",\n)"
+    ],
+    "lionagi/backends/catalog.py": [
+      "__all__ = (\n    \"CATALOG\",\n    \"DEFAULT_MAX_TOKENS\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"Model\",\n    \"Provider\",\n    \"Resolved\",\n)"
+    ],
+    "lionagi/backends/credentials.py": [
+      "__all__ = (\n    \"CredentialError\",\n    \"CredentialProvider\",\n    \"Environment\",\n    \"Key\",\n    \"Keychain\",\n    \"LABEL\",\n    \"ask\",\n    \"named\",\n)"
     ],
     "lionagi/backends/markup.py": [
-      "__all__ = (\"normalize\", \"tool_calls_text\")"
+      "__all__ = (\"native_calls_text\", \"normalize\", \"tool_calls_text\")"
     ],
     "lionagi/backends/openrouter.py": [
-      "__all__ = (\n    \"URL\",\n    \"OpenRouterError\",\n    \"api_key\",\n    \"OpenRouter\",\n)"
+      "__all__ = (\n    \"URL\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
     ]
   },
   "public_definitions": {
     "lionagi/backends/anthropic.py": [
       "Anthropic",
       "AnthropicError",
-      "api_key",
       "priced"
     ],
+    "lionagi/backends/catalog.py": [
+      "Catalog",
+      "CatalogError",
+      "Model",
+      "Provider",
+      "Resolved"
+    ],
+    "lionagi/backends/credentials.py": [
+      "CredentialError",
+      "Environment",
+      "Key",
+      "Keychain",
+      "ask",
+      "named"
+    ],
     "lionagi/backends/markup.py": [
+      "native_calls_text",
       "normalize",
       "tool_calls_text"
     ],
     "lionagi/backends/openrouter.py": [
-      "OpenRouter",
-      "OpenRouterError",
-      "api_key"
+      "ChatCompletions",
+      "ChatCompletionsError"
     ]
   }
 }

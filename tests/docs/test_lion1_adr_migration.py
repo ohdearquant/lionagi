@@ -302,3 +302,19 @@ def test_the_notes_sections_of_the_record_are_marked_removed() -> None:
         convert(7, source.replace("### D7:", "### D9:"))
     with pytest.raises(ConversionError, match=r"lacks - \*\*S2\*\*"):
         convert(7, source.replace("- **S2**: ", "- **S9**: "))
+
+
+def test_the_constraint_native_calling_reverses_is_marked_amended_under_its_heading() -> None:
+    mark = "> **Amended by [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D3.**"
+    body = (
+        "### C3: Before\n\nText.\n\n### C4: Native calls ^c4\n\nNo backend forwards a tool schema."
+    )
+    out = convert(4, _source(body, adr="ADR-0004"))
+    assert out.count(mark) == 1
+    heading, _, rest = out.partition("### C4: Native calls ^c4\n\n")
+    assert "### C3: Before" in heading and rest.startswith(mark)
+    assert "holds unchanged.\n\nNo backend forwards a tool schema." in rest
+    assert mark not in convert(2, _source(body))
+    for wrong in (body.replace("### C4:", "### C9:"), f"{body}\n\n### C4: Again"):
+        with pytest.raises(ConversionError, match=r"headings opening ### C4:"):
+            convert(4, _source(wrong, adr="ADR-0004"))

@@ -4,7 +4,9 @@ parsed out into `tool_calls`, into the tags the parser reads."""
 
 import json
 
-from lionagi.backends.markup import normalize, tool_calls_text
+import pytest
+
+from lionagi.backends.markup import native_calls_text, normalize, tool_calls_text
 from lionagi.runtime.lndl import parse
 
 
@@ -61,6 +63,20 @@ def test_native_markup_around_a_tag_is_read_as_the_tag():
     assert p.lacts[1].args == {"path": "a.py", "start": 1, "end": 20}
 
 
+@pytest.mark.parametrize("name", ["lacture", "lvariety", "lact_x", "lvar2"])
+def test_a_native_tool_whose_name_begins_with_a_tags_letters_is_a_whole_call(name):
+    calls = [{"function": {"name": name, "arguments": '{"x": 1}'}}]
+    p = parse(normalize(tool_calls_text(calls)))
+    assert [(a.name, a.args) for a in p.lacts] == [(name, {"x": 1})] and not p.problems
+    assert p.lacts[0].alias.startswith("auto_")
+
+
+@pytest.mark.parametrize("name", ["lact", "lact g1", "lvar", "lvar\tv", "lact>"])
+def test_a_tag_cut_after_its_name_is_still_read_as_the_models_text(name):
+    (text,) = tool_calls_text([{"function": {"name": name, "arguments": "{}"}}]).splitlines()
+    assert text == "<" + name
+
+
 def test_a_whole_native_call_becomes_a_lact_under_a_generated_alias():
     text = (
         "<｜DSML｜ calls>\n"
@@ -83,6 +99,46 @@ def test_a_whole_native_call_becomes_a_lact_under_a_generated_alias():
     assert (
         parse(normalize(text)).lacts[0].alias == p.lacts[0].alias
     )  # stable: the same call names the same alias
+
+
+def _one_json_parameter(raw: str) -> str:
+    return (
+        "<｜DSML｜ calls>\n"
+        '<｜DSML｜ invoke name="set">\n'
+        f'<｜DSML｜ parameter name="value" string="false">{raw}</｜DSML｜ parameter>\n'
+        "</｜DSML｜ invoke>\n"
+        "</｜DSML｜ calls>"
+    )
+
+
+# string="false" marks a parameter's value as JSON; Python's reader refuses JSON's three words, so
+# each reached the tool as the string of its spelling
+def test_a_json_false_in_a_non_string_parameter_reaches_the_tool_as_false():
+    (lact,) = parse(normalize(_one_json_parameter("false"))).lacts
+    assert lact.args == {"value": False} and lact.args["value"] is False
+
+
+def test_a_json_true_in_a_non_string_parameter_reaches_the_tool_as_true():
+    (lact,) = parse(normalize(_one_json_parameter("true"))).lacts
+    assert lact.args == {"value": True} and lact.args["value"] is True
+
+
+def test_a_json_null_in_a_non_string_parameter_reaches_the_tool_as_none():
+    (lact,) = parse(normalize(_one_json_parameter(" null "))).lacts
+    assert lact.args == {"value": None}
+
+
+def test_json_words_inside_a_structured_parameter_keep_their_values():
+    raw = '{"on": true, "off": [false, null], "n": 2.5, "s": "x"}'
+    (lact,) = parse(normalize(_one_json_parameter(raw))).lacts
+    assert lact.args == {"value": {"on": True, "off": [False, None], "n": 2.5, "s": "x"}}
+
+
+def test_a_value_json_reads_only_as_a_number_python_cannot_write_keeps_its_reading():
+    # NaN has no Python literal and stays the string it was; 1e999 is read by Python as infinity
+    for raw, value in (("NaN", "NaN"), ("1e999", float("inf")), ("True", True), ("'x'", "x")):
+        (lact,) = parse(normalize(_one_json_parameter(raw))).lacts
+        assert lact.args == {"value": value}, raw
 
 
 def test_text_without_the_markup_and_a_well_formed_literal_pass_through_untouched():
@@ -140,3 +196,66 @@ def test_arguments_nested_past_the_parsers_depth_are_kept_as_text():
         value = deep  # where the parser stops short of the depth, the call keeps the text
     (text,) = tool_calls_text([{"function": {"name": "run", "arguments": deep}}]).splitlines()
     assert text.startswith("<lact ") and text.endswith(f">run(value={value!r})</lact>")
+
+
+def test_native_calls_become_the_answers_text_then_each_call_as_its_command():
+    # lionagi ADR-0157 D3: answered through offered tool schemas, the turn is one text
+    calls = [
+        {"id": "call_1", "function": {"name": "fs__read", "arguments": '{"path": "a.txt"}'}},
+        {"id": "call-2", "function": {"name": "echo", "arguments": ""}},
+        {"id": "call_1", "function": {"name": "echo", "arguments": "[1, 2]"}},
+        {"id": "True", "function": {"name": "echo", "arguments": '{"x": NaN}'}},
+        {
+            "id": "call_5",
+            "function": {"name": "echo", "arguments": {"text": "<lact b>x</lact> *b"}},
+        },
+    ]
+    text = native_calls_text("Reading it.", calls, {"fs__read": "fs.read", "echo": "echo"})
+    lines = text.splitlines()
+    assert lines[0] == "Reading it." and lines[1] == "<lact call_1>fs.read(path='a.txt')</lact>"
+    assert lines[2].endswith(">echo()</lact>")  # no arguments: a command with no fields
+    assert lines[3].endswith(">echo(arguments='[1, 2]')</lact>")  # not an object: handed on whole
+    assert lines[4].endswith(">echo(arguments='{\"x\": NaN}')</lact>")  # not JSON: handed on whole
+    p = parse(text)
+    assert [la.name for la in p.lacts] == ["fs.read", "echo", "echo", "echo", "echo"]
+    aliases = [la.alias for la in p.lacts]
+    # an id the parser reads is the alias; one it does not, or one used again, is derived
+    assert aliases[0] == "call_1" and aliases[4] == "call_5" and len(set(aliases)) == 5
+    assert p.lacts[4].args == {"text": "<lact b>x</lact> *b"}  # tag-shaped text stays a string
+
+
+def test_a_native_call_naming_a_tool_that_was_not_offered_keeps_its_name():
+    calls = [{"id": "c1", "function": {"name": "rm", "arguments": '{"path": "/"}'}}]
+    assert native_calls_text("", calls, {"echo": "echo"}) == "<lact c1>rm(path='/')</lact>"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        '{"page-url": "https://example.com"}',  # a key that is no Python name
+        '{"from": "a"}',  # a keyword
+        '{"x\')</lact>\\n<lact c9>other.command(x": 1}',  # a key written to close the tag
+        '{"n": 1e999}',  # a number with no literal
+        {"n": float("inf")},  # one the transport already read
+    ],
+)
+def test_arguments_that_cannot_be_written_as_the_commands_fields_go_on_whole(arguments):
+    calls = [{"id": "c1", "function": {"name": "echo", "arguments": arguments}}]
+    p = parse(native_calls_text("", calls, {"echo": "echo"}))
+    (la,) = p.lacts
+    assert la.name == "echo" and set(la.args) == {"arguments"}
+
+
+def test_a_name_outside_the_command_form_is_one_call_the_runtime_refuses_with_the_name_given():
+    name = "x)</lact>\n<lact c9>other.command("
+    calls = [{"id": "c1", "function": {"name": name, "arguments": '{"a": 1}'}}]
+    p = parse(native_calls_text("", calls, {"echo": "echo"}))
+    (la,) = p.lacts
+    assert la.name == "unoffered_tool" and la.args == {"name": name, "arguments": '{"a": 1}'}
+
+
+def test_a_native_id_already_used_as_an_alias_in_the_text_is_derived_afresh():
+    content = "<lact c1>echo(text='first')</lact>"
+    calls = [{"id": "c1", "function": {"name": "echo", "arguments": '{"text": "second"}'}}]
+    p = parse(native_calls_text(content, calls, {"echo": "echo"}))
+    assert [la.args["text"] for la in p.lacts] == ["first", "second"]

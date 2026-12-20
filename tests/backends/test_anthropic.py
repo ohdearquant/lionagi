@@ -7,20 +7,22 @@ import urllib.parse
 
 import pytest
 
-from lionagi.backends import Anthropic, AnthropicError
+from lionagi.backends import Anthropic, AnthropicError, _transport, credentials
 from lionagi.backends import anthropic as mod
+from lionagi.backends.credentials import Key, Keychain
 from lionagi.runtime import Message
 
 
 @pytest.fixture(autouse=True)
-def _made_up_credentials(monkeypatch, tmp_path):
-    """Every test runs under a made-up environment key and a stand-in keychain tool answering any account
-    with a made-up item: the key is read before the first request, and no test reaches the real tool."""
+def _made_up_credentials(monkeypatch):
+    """Every test runs under a made-up environment key, which the default credential provider reads
+    before the first request; no test reaches a keychain."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
-    tool = tmp_path / "security-stand-in"
-    tool.write_text('#!/bin/sh\nprintf "sk-ant-made-up-item-0123456789\\n"\n')
-    tool.chmod(0o755)
-    monkeypatch.setattr(mod, "_SECURITY", str(tool))
+
+
+def _named_key(account):
+    """A credential provider handing the made-up key under *account*, as a host's pool would."""
+    return lambda: Key("sk-ant-made-up-key-0123456789", account=account)
 
 
 class _NoSleep:
@@ -236,7 +238,7 @@ def test_a_429_waits_its_retry_after_and_a_5xx_backs_off_but_a_401_is_not_retrie
     )
     with pytest.raises(AnthropicError, match="HTTP 401"):
         asyncio.run(Anthropic(model="m", retries=3)([Message("user", "hi", name="j")]))
-    assert mod._wait(0, 10_000.0) == mod._RETRY_AFTER_MAX and mod._wait(2, None) == 8.0
+    assert mod._wait(0, 10_000.0) == _transport._RETRY_AFTER_MAX and mod._wait(2, None) == 8.0
 
 
 def test_a_refusal_before_any_billed_attempt_lands_an_envelope_with_a_complete_zero(monkeypatch):
@@ -244,7 +246,7 @@ def test_a_refusal_before_any_billed_attempt_lands_an_envelope_with_a_complete_z
     monkeypatch.setattr(
         mod, "_post", _answers(AnthropicError("HTTP 401: invalid x-api-key", status=401))
     )
-    backend = Anthropic(model="claude-haiku-5-5", account="anthropic_api_key_b")
+    backend = Anthropic(model="claude-haiku-5-5", credentials=_named_key("anthropic_api_key_b"))
     with pytest.raises(AnthropicError, match="HTTP 401"):
         asyncio.run(backend([Message("user", "hi", name="j")]))
     (failed,) = backend.calls
@@ -351,13 +353,14 @@ def test_a_write_the_response_does_not_split_is_priced_at_the_requests_ttl(monke
 def test_a_view_refused_before_any_request_lands_an_envelope_with_zero_attempts(monkeypatch):
     sent = []
     monkeypatch.setattr(mod, "_post", _answers(_ok("x"), bodies=sent))
-    backend = Anthropic(model="claude-haiku-5-5", account="anthropic_api_key_c")
+    backend = Anthropic(model="claude-haiku-5-5", credentials=_named_key("anthropic_api_key_c"))
     with pytest.raises(AnthropicError, match="no message after the head"):
         asyncio.run(backend([Message("system", "h")]))
     (failed,) = backend.calls
     assert failed["attempts"] == 0 and sent == []
     assert failed["error"].startswith("the view has no message")
-    assert failed["account"] == "anthropic_api_key_c"
+    # the view is read before the provider is asked, so a refused view reads no key and names no account
+    assert "account" not in failed
 
 
 @pytest.mark.parametrize("refused", ["a body that cannot be encoded", "a malformed view"])
@@ -368,7 +371,7 @@ def test_a_body_that_cannot_be_built_or_encoded_is_refused_before_any_request_wi
     # error landed an envelope, so a view it could not read raised with none
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
     sent = []
-    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout: sent.append(req))
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: sent.append(req))
     if refused == "a body that cannot be encoded":
         backend, view = (
             Anthropic(model="claude-haiku-5-5", temperature=object()),
@@ -398,7 +401,9 @@ def test_a_call_that_fails_after_a_billed_attempt_keeps_the_bill_with_its_accoun
         "HTTP 400: bad", status=400, headers={"request-id": "req_400", "date": "x"}
     )
     monkeypatch.setattr(mod, "_post", _answers(blank, refusal))
-    backend = Anthropic(model="claude-haiku-5-5", retries=2, account="anthropic_api_key_a")
+    backend = Anthropic(
+        model="claude-haiku-5-5", retries=2, credentials=_named_key("anthropic_api_key_a")
+    )
     with pytest.raises(AnthropicError, match="HTTP 400"):
         asyncio.run(backend([Message("user", "hi", name="j")]))
     (failed,) = backend.calls
@@ -511,7 +516,7 @@ def test_a_body_cut_mid_read_keeps_its_own_headers_on_the_failed_envelope(monkey
         def read():
             raise http.client.IncompleteRead(b"{")
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout: Cut())
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: Cut())
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key-01")
     with pytest.raises(AnthropicError, match="IncompleteRead"):
         mod._post(b'{"model": "m"}', 1.0, "made-up-key-01")
@@ -558,9 +563,7 @@ def test_a_refusal_whose_body_is_cut_mid_read_is_still_that_refusal_with_its_hea
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key-01")
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     # first attempt: the refusal keeps its status, so a 401 is not retried and its headers ride
-    monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _raise(cut(401, "req_401"))
-    )
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: _raise(cut(401, "req_401")))
     backend = Anthropic(model="claude-haiku-5-5", retries=2)
     with pytest.raises(
         AnthropicError, match="HTTP 401: \\(the body could not be read: IncompleteRead\\)"
@@ -578,7 +581,7 @@ def test_a_refusal_whose_body_is_cut_mid_read_is_still_that_refusal_with_its_hea
             raise nxt
         return nxt
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     backend = Anthropic(model="claude-haiku-5-5", retries=1)
     with pytest.raises(AnthropicError, match="HTTP 503"):
         asyncio.run(backend([Message("user", "hi", name="j")]))
@@ -610,31 +613,41 @@ def test_the_limits_and_request_id_ride_the_envelope(monkeypatch):
     }
 
 
-def test_the_key_comes_from_the_environment_without_an_account_and_from_the_item_with_one(
-    monkeypatch, tmp_path
-):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    with pytest.raises(AnthropicError, match="not in the environment"):
-        mod.api_key(None)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-env-0123456789")
-    assert mod.api_key(None) == "sk-ant-env-0123456789"
-    # with an account the environment is not read: the item is, by the pool's name on the tool's argv
-    tool = tmp_path / "security"
-    tool.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$*" > "$0.argv"\nprintf "sk-ant-item-0123456789\\n"\n'
-    )
-    tool.chmod(0o755)
-    monkeypatch.setattr(mod, "_SECURITY", str(tool))
-    assert mod.api_key("anthropic_api_key_a") == "sk-ant-item-0123456789"
-    assert (
-        tmp_path / "security.argv"
-    ).read_text().strip() == "find-generic-password -a anthropic_api_key_a -s ANTHROPIC_API_KEY -w"
-    with pytest.raises(AnthropicError, match="letters, digits"):
-        mod.api_key("a b; rm")
-    assert not (tmp_path / "security.argv").read_text().count("rm")  # refused before the tool ran
-    tool.write_text("#!/bin/sh\nexit 44\n")
-    with pytest.raises(AnthropicError, match="no keychain item"):
-        mod.api_key("anthropic_api_key_b")
+def test_the_key_comes_from_the_credential_provider_asked_once_per_call(monkeypatch):
+    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    asked = []
+
+    def provider():
+        asked.append(1)
+        return Key(f"sk-ant-made-up-key-{len(asked):010d}", account="pool-a")
+
+    sent = []
+
+    def post(payload, timeout, key, heard=None):
+        sent.append(key)
+        if len(sent) == 1:
+            raise AnthropicError("HTTP 500: overloaded", status=500)
+        return _ok("x"), {}
+
+    monkeypatch.setattr(mod, "_post", post)
+    backend = Anthropic(model="claude-haiku-5-5", credentials=provider)
+    asyncio.run(backend([Message("user", "hi", name="j")]))
+    # the retry within the call goes out on the key the call was handed; the next call asks again
+    assert len(asked) == 1 and sent == ["sk-ant-made-up-key-0000000001"] * 2
+    asyncio.run(backend([Message("user", "hi", name="j")]))
+    assert len(asked) == 2 and sent[-1] == "sk-ant-made-up-key-0000000002"
+    assert [c["account"] for c in backend.calls] == ["pool-a", "pool-a"]
+
+    async def later():
+        return "sk-ant-made-up.from-a-coroutine"
+
+    backend = Anthropic(model="claude-haiku-5-5", credentials=later)
+    asyncio.run(backend([Message("user", "hi", name="j")]))
+    assert sent[-1] == "sk-ant-made-up.from-a-coroutine" and "account" not in backend.calls[-1]
+    # with no provider given, the environment variable is read, at each call
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    with pytest.raises(AnthropicError, match="^ANTHROPIC_API_KEY: not in the environment$"):
+        asyncio.run(Anthropic(model="claude-haiku-5-5")([Message("user", "hi", name="j")]))
 
 
 def test_the_key_rides_only_the_request_header_and_is_in_no_envelope_or_error(monkeypatch):
@@ -657,7 +670,7 @@ def test_the_key_rides_only_the_request_header_and_is_in_no_envelope_or_error(mo
         seen["body"] = req.data.decode()
         return _Resp()
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
     backend = Anthropic(model="claude-haiku-5-5")
     asyncio.run(backend([Message("system", "h"), Message("user", "[j] go", name="j")]))
@@ -672,7 +685,7 @@ def test_the_key_rides_only_the_request_header_and_is_in_no_envelope_or_error(mo
 
         raise urllib.error.HTTPError(mod.URL, 401, "x", {"retry-after": "3"}, None)
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(mod._transport, "_open", refuse)
     with pytest.raises(AnthropicError, match="HTTP 401") as e:
         mod._post(b'{"model": "m"}', 5.0, "sk-ant-made-up-key-0123456789")
     assert e.value.status == 401 and e.value.retry_after == 3.0
@@ -689,7 +702,7 @@ def _respond(monkeypatch, *responses):
             raise nxt
         return nxt
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod._transport, "_open", urlopen)
 
 
 def _http_error(code, body, headers=None):
@@ -771,22 +784,26 @@ def test_a_key_in_a_header_name_is_redacted_before_the_name_is_lowered_and_in_an
     assert "anthropic-ratelimit-escaped-[key]" in limits, limits
 
 
-def test_an_account_name_holding_a_credential_stem_is_refused_before_the_tool_and_any_envelope(
-    monkeypatch, tmp_path
+def test_an_account_outside_the_label_form_is_refused_before_any_request_and_recorded_nowhere(
+    monkeypatch,
 ):
-    with pytest.raises(ValueError, match="never holding 'sk-ant'") as e:
-        Anthropic(model="claude-haiku-5-5", account="my-SK-ANT-account")
-    assert "my-SK-ANT" not in str(e.value)
-    assert e.value.__context__ is None  # raised inside the handler, it kept the refusal it replaced
-    tool = tmp_path / "security"
-    tool.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$*" > "$0.argv"\nprintf "sk-ant-item-0123456789\\n"\n'
+    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(
+        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
     )
-    tool.chmod(0o755)
-    monkeypatch.setattr(mod, "_SECURITY", str(tool))
-    with pytest.raises(AnthropicError, match="never holding") as e:
-        mod.api_key("sk-ant-api03-0123456789")
-    assert not (tmp_path / "security.argv").exists() and "api03" not in str(e.value)
+    with pytest.raises(credentials.CredentialError, match="never holding 'sk-ant'") as e:
+        Key("sk-ant-made-up-key-0123456789", account="my-SK-ANT-account")
+    assert "my-SK-ANT" not in str(e.value)
+    # one handed over past the Key's own check is refused by the backend the same way
+    bent = Key("sk-ant-made-up-key-0123456789", account="a")
+    for account in ("sk-ant-api03-0123456789", 7):
+        object.__setattr__(bent, "account", account)
+        backend = Anthropic(model="claude-haiku-5-5", credentials=lambda: bent)
+        with pytest.raises(AnthropicError, match="never holding") as e:
+            asyncio.run(backend([Message("user", "hi", name="j")]))
+        (failed,) = backend.calls
+        assert failed["attempts"] == 0 and "account" not in failed
+        assert "api03" not in json.dumps(backend.calls) and "api03" not in str(e.value)
 
 
 def test_a_key_that_is_not_one_line_of_printable_ascii_is_refused_before_any_request(
@@ -794,7 +811,7 @@ def test_a_key_that_is_not_one_line_of_printable_ascii_is_refused_before_any_req
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _raise(AssertionError("sent"))
+        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
     )
     for bad in ("sk-ant-two\nlines", "sk-ant-with space", "sk-ant-ключ", " sk-ant-padded"):
         monkeypatch.setenv("ANTHROPIC_API_KEY", bad)
@@ -812,12 +829,16 @@ def test_a_key_that_is_not_one_line_of_printable_ascii_is_refused_before_any_req
     tool = tmp_path / "security"
     tool.write_text('#!/bin/sh\nprintf "sk-ant-item-0123456789\\nsecond-line\\n"\n')
     tool.chmod(0o755)
-    monkeypatch.setattr(mod, "_SECURITY", str(tool))
+    monkeypatch.setattr(credentials, "SECURITY", str(tool))
+    backend = Anthropic(
+        model="claude-haiku-5-5", credentials=Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_a")
+    )
     with pytest.raises(
         AnthropicError, match="item of account 'anthropic_api_key_a' is not one line"
     ) as e:
-        mod.api_key("anthropic_api_key_a")
+        asyncio.run(backend([Message("user", "hi", name="j")]))
     assert "sk-ant-item" not in str(e.value) and "second" not in str(e.value)
+    assert "sk-ant-item" not in json.dumps(backend.calls) and backend.calls[-1]["attempts"] == 0
 
 
 def test_a_refusal_before_dispatch_keeps_the_tail_and_a_cancellation_while_posting_moves_it(
@@ -858,7 +879,7 @@ def test_retry_after_as_an_http_date_is_read_against_now_and_every_wait_is_withi
     assert mod._retry_after({"retry-after": behind}) == 0.0
     assert mod._retry_after({"retry-after": "soon"}) is None and mod._retry_after({}) is None
     assert mod._wait(0, mod._retry_after({"retry-after": ahead})) <= 35.0
-    assert mod._wait(30, None) == mod._RETRY_AFTER_MAX and mod._wait(5, None) == 64.0
+    assert mod._wait(30, None) == _transport._RETRY_AFTER_MAX and mod._wait(5, None) == 64.0
 
 
 def test_a_transport_error_echoing_the_key_is_redacted_like_a_body(monkeypatch):
@@ -882,8 +903,13 @@ def test_a_transport_error_echoing_the_key_is_redacted_like_a_body(monkeypatch):
 def test_a_keychain_value_is_read_as_stored_and_refused_outside_the_header_form_naming_no_byte(
     monkeypatch, tmp_path
 ):
+    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(
+        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
+    )
     tool = tmp_path / "security"
-    monkeypatch.setattr(mod, "_SECURITY", str(tool))
+    monkeypatch.setattr(credentials, "SECURITY", str(tool))
+    provider = Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_a")
     cases = {
         "padded": b'printf " sk-ant-item-0123456789\\n"',
         "carriage": b'printf "sk-ant-item-0123456789\\r\\n"',
@@ -893,17 +919,17 @@ def test_a_keychain_value_is_read_as_stored_and_refused_outside_the_header_form_
     for label, line in cases.items():
         tool.write_bytes(b"#!/bin/sh\n" + line + b"\n")
         tool.chmod(0o755)
+        backend = Anthropic(model="claude-haiku-5-5", credentials=provider)
         with pytest.raises(
             AnthropicError, match="item of account 'anthropic_api_key_a' is not one line"
         ) as e:
-            mod.api_key("anthropic_api_key_a")
-        assert (
-            "0123456789" not in str(e.value)
-            and "\\x" not in str(e.value)
-            and "position" not in str(e.value)
-        ), label
+            asyncio.run(backend([Message("user", "hi", name="j")]))
+        written = str(e.value) + json.dumps(backend.calls)
+        assert "0123456789" not in written and "\\x" not in written and "position" not in written, (
+            label
+        )
     tool.write_bytes(b'#!/bin/sh\nprintf "sk-ant-item-0123456789\\n"\n')
-    assert mod.api_key("anthropic_api_key_a") == "sk-ant-item-0123456789"
+    assert asyncio.run(provider()).value == "sk-ant-item-0123456789"  # a corrected item, read again
     assert mod._KEY.fullmatch("k" * 1024) and not mod._KEY.fullmatch("k" * 1025)
 
 
@@ -970,25 +996,6 @@ def test_a_200_in_another_shape_is_a_failed_attempt_on_the_envelope_not_an_excep
         backend.calls[-1]["total_cost_usd"] is None
         and backend.calls[-1]["usage"]["reasoning_output_tokens"] is None
     )
-
-
-def test_an_account_changed_after_construction_to_a_credentials_shape_is_refused_and_recorded_nowhere(
-    monkeypatch,
-):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(
-        mod.urllib.request, "urlopen", lambda req, timeout: _raise(AssertionError("sent"))
-    )
-    backend = Anthropic(model="claude-haiku-5-5", account="a")
-    backend.account = "sk-ant-api03-0123456789"
-    with pytest.raises(AnthropicError, match="never holding"):
-        asyncio.run(backend([Message("user", "hi", name="j")]))
-    (failed,) = backend.calls
-    assert "account" not in failed and "api03" not in json.dumps(backend.calls)
-    backend.account = 7
-    with pytest.raises(AnthropicError, match="never holding"):
-        asyncio.run(backend([Message("user", "hi", name="j")]))
-    assert "account" not in backend.calls[-1]
 
 
 def test_a_retry_after_that_is_not_a_finite_number_is_read_as_absent():
@@ -1256,7 +1263,7 @@ def test_a_key_under_eight_characters_is_refused_and_eight_in_a_row_are_redacted
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     sent = []
-    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout: sent.append(req))
+    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: sent.append(req))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "e" * 7)
     backend = Anthropic(model="claude-haiku-5-5")
     with pytest.raises(AnthropicError, match="8 to 1024 characters") as e:
