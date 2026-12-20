@@ -6,7 +6,7 @@ does everything else.
 
 from .anthropic import Anthropic, AnthropicError
 from .catalog import CATALOG, Catalog, CatalogError, Model, Provider, Resolved
-from .openrouter import OpenRouter, OpenRouterError
+from .openrouter import ChatCompletions, ChatCompletionsError, OpenRouter, OpenRouterError
 
 __all__ = (
     "CATALOG",
@@ -14,6 +14,8 @@ __all__ = (
     "AnthropicError",
     "Catalog",
     "CatalogError",
+    "ChatCompletions",
+    "ChatCompletionsError",
     "Model",
     "OpenRouter",
     "OpenRouterError",

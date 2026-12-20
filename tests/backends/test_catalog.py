@@ -22,7 +22,7 @@ def test_a_provider_and_model_resolve_to_that_providers_backend_for_the_model():
 
 def test_a_provider_the_catalog_does_not_hold_is_refused_naming_the_ones_it_does():
     for name in ("nope/some-model", "/some-model"):
-        with pytest.raises(CatalogError, match="in this catalog, which holds openrouter"):
+        with pytest.raises(CatalogError, match="in this catalog, which holds deepseek, groq"):
             CATALOG.resolve(name)
     with pytest.raises(CatalogError, match="which holds none"):
         Catalog(providers=()).resolve("openrouter/x")
@@ -143,7 +143,16 @@ def test_a_fact_is_a_positive_token_count_or_unknown():
             Model(max_output=bad)
 
 
-def test_the_shipped_catalog_is_the_router_alone_until_the_messages_backend_passes_conformance():
-    assert [p.key for p in CATALOG.providers] == ["openrouter"]
+def test_the_shipped_catalog_is_the_chat_completions_servers_until_the_messages_backend_joins():
+    keys = [p.key for p in CATALOG.providers]
+    assert keys == [
+        "openrouter",
+        "openai",
+        "deepseek",
+        "groq",
+        "nvidia_nim",
+        "perplexity",
+        "ollama",
+    ]
     with pytest.raises(CatalogError):
         CATALOG.resolve("anthropic/claude-opus-5-5")

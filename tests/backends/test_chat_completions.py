@@ -1,0 +1,184 @@
+"""The OpenAI-compatible backend at a server other than OpenRouter (lionagi ADR-0157 D9)."""
+
+import asyncio
+import io
+import json
+
+import pytest
+
+from lionagi.backends import CATALOG, ChatCompletions, ChatCompletionsError
+from lionagi.backends import openrouter as mod
+from lionagi.runtime import Message
+
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _ok(text):
+    return {
+        "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+    }
+
+
+def _recording(monkeypatch, *answers):
+    sent = []
+    it = iter(answers)
+
+    def urlopen(req, timeout):
+        sent.append(req)
+        answer = next(it)
+        if isinstance(answer, Exception):
+            raise answer
+        return _Response(json.dumps(answer).encode())
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    return sent
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.example.com/v1/chat/completions",
+        "http://localhost:11434/v1/chat/completions",
+        "http://127.0.0.1:8000/v1/chat/completions",
+        "http://[::1]:8000/v1/chat/completions",
+    ],
+)
+def test_an_https_address_or_http_to_this_machine_is_taken(url):
+    assert ChatCompletions(model="m", url=url, routing=False).url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.example.com/v1/chat/completions",  # a key in the clear over the network
+        "http://10.0.0.5/v1/chat/completions",
+        "ftp://api.example.com/v1/chat/completions",
+        "https://user:secret@api.example.com/v1/chat/completions",
+        "https:///v1/chat/completions",
+        "api.example.com/v1/chat/completions",
+    ],
+)
+def test_any_other_address_is_refused_when_the_backend_is_built(url):
+    with pytest.raises(ValueError, match="url is an https address"):
+        ChatCompletions(model="m", url=url, routing=False)
+
+
+def test_an_address_is_checked_again_at_the_request():
+    # the endpoint is a field anyone can set after construction
+    with pytest.raises(ValueError, match="url is an https address"):
+        mod._post(b"{}", "sk-made.up", 5.0, "http://api.example.com/v1/chat/completions")
+
+
+def test_openrouters_own_fields_are_refused_without_routing():
+    with pytest.raises(ValueError, match="routing=True"):
+        ChatCompletions(model="m", routing=False, provider={"order": ["DeepSeek"]})
+    with pytest.raises(ValueError, match="routing=True"):
+        ChatCompletions(model="m", routing=False, reasoning={"enabled": False})
+
+
+def test_an_unknown_name_for_the_output_limit_is_refused():
+    with pytest.raises(ValueError, match="limit_field"):
+        ChatCompletions(model="m", limit_field="max_output_tokens")
+
+
+def test_without_routing_the_request_carries_no_openrouter_field_or_header(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-made.up.deepseek.key.0123456789")
+    sent = _recording(monkeypatch, _ok("fine"))
+    backend = CATALOG.resolve("deepseek/deepseek-chat").backend
+    assert asyncio.run(backend([Message("user", "hi")])) == "fine"
+    (req,) = sent
+    assert req.full_url == "https://api.deepseek.com/v1/chat/completions"
+    body = json.loads(req.data)
+    assert body["model"] == "deepseek-chat"
+    assert "usage" not in body and "provider" not in body and "reasoning" not in body
+    assert body["max_tokens"] == 32768
+    headers = {k.lower(): v for k, v in req.header_items()}
+    assert headers["authorization"] == "Bearer sk-made.up.deepseek.key.0123456789"
+    assert "http-referer" not in headers and "x-title" not in headers
+
+
+def test_openrouter_still_sends_its_usage_field_and_attribution(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-made.up.router.key.0123456789")
+    sent = _recording(monkeypatch, _ok("fine"))
+    asyncio.run(CATALOG.resolve("openrouter/x/y").backend([Message("user", "hi")]))
+    (req,) = sent
+    assert req.full_url == "https://openrouter.ai/api/v1/chat/completions"
+    assert json.loads(req.data)["usage"] == {"include": True}
+    headers = {k.lower(): v for k, v in req.header_items()}
+    assert headers["x-title"] == "lionagi" and "http-referer" in headers
+
+
+def test_openai_is_sent_the_output_limit_under_its_newer_name(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-made.up.openai.key.0123456789")
+    sent = _recording(monkeypatch, _ok("fine"))
+    asyncio.run(CATALOG.resolve("openai/gpt-6", max_tokens=1000).backend([Message("user", "hi")]))
+    body = json.loads(sent[0].data)
+    assert body["max_completion_tokens"] == 1000 and "max_tokens" not in body
+
+
+def test_a_local_server_is_sent_no_key_and_its_text_is_not_rewritten(monkeypatch):
+    # no credential provider is asked, and a variable that happens to be set is not read
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-made.up.openai.key.0123456789")
+    said = "x" * 40  # with an empty key every run of text would have matched
+    sent = _recording(monkeypatch, _ok(said))
+    backend = CATALOG.resolve("ollama/llama3.3").backend
+    assert backend.credentials is None
+    assert asyncio.run(backend([Message("user", "hi")])) == said
+    (req,) = sent
+    assert req.full_url == "http://localhost:11434/v1/chat/completions"
+    assert "authorization" not in {k.lower() for k, _ in req.header_items()}
+    assert "key_redacted" not in backend.calls[-1]
+
+
+def test_a_refusal_from_a_local_server_keeps_its_text_whole(monkeypatch):
+    body = io.BytesIO(b"model 'llama3.3' not found, try pulling it first")
+    refusal = mod.urllib.error.HTTPError(
+        "http://localhost:11434/v1/chat/completions", 404, "Not Found", {}, body
+    )
+    _recording(monkeypatch, refusal)
+    backend = CATALOG.resolve("ollama/llama3.3", retries=0).backend
+    with pytest.raises(ChatCompletionsError) as e:
+        asyncio.run(backend([Message("user", "hi")]))
+    assert str(e.value) == "HTTP 404: model 'llama3.3' not found, try pulling it first"
+
+
+@pytest.mark.parametrize(
+    ("name", "url", "variable"),
+    [
+        ("openai", "https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY"),
+        ("deepseek", "https://api.deepseek.com/v1/chat/completions", "DEEPSEEK_API_KEY"),
+        ("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
+        (
+            "nvidia_nim",
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            "NVIDIA_NIM_API_KEY",
+        ),
+        ("nvidia", "https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_NIM_API_KEY"),
+        ("perplexity", "https://api.perplexity.ai/chat/completions", "PERPLEXITY_API_KEY"),
+        ("ollama", "http://localhost:11434/v1/chat/completions", None),
+        ("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY"),
+    ],
+)
+def test_each_provider_resolves_to_its_own_server_and_key(name, url, variable):
+    backend = CATALOG.resolve(name, "some-model").backend
+    assert isinstance(backend, ChatCompletions)
+    assert backend.url == url and backend.model == "some-model"
+    assert backend.routing is (name == "openrouter")
+    if variable is None:
+        assert backend.credentials is None
+    else:
+        assert backend.credentials.variable == variable
+
+
+def test_a_caller_can_still_hand_a_provider_its_own_credentials():
+    from lionagi.backends.credentials import Environment
+
+    mine = Environment("MY_GROQ_KEY")
+    assert CATALOG.resolve("groq/m", credentials=mine).backend.credentials is mine

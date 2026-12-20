@@ -17,10 +17,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
-from .openrouter import OpenRouter
+from .credentials import Environment
+from .openrouter import ChatCompletions, OpenRouter
 
 __all__ = (
     "CATALOG",
@@ -198,7 +200,51 @@ _OPENROUTER_MODELS = {
     "meta-llama/llama-3.3-70b-instruct": Model(context_window=128000),
 }
 
-# the backends this step offers (ADR-0157 D7): the Messages backend joins in 3b
+
+def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[..., ChatCompletions]:
+    """The OpenAI-compatible backend for one server: its endpoint, the variable its key is read from
+    (None for a server that takes no key), and any setting it needs beyond the defaults."""
+    credentials = Environment(variable) if variable else None
+    return partial(ChatCompletions, url=url, routing=False, credentials=credentials, **settings)
+
+
+# the backends this step offers (ADR-0157 D7, D9): one chat-completions server per provider, each at
+# the endpoint and key variable lionagi 1.x used for it; the Messages backend joins in 3b
 CATALOG = Catalog(
-    providers=(Provider(key="openrouter", factory=OpenRouter, models=_OPENROUTER_MODELS),)
+    providers=(
+        Provider(key="openrouter", factory=OpenRouter, models=_OPENROUTER_MODELS),
+        Provider(
+            key="openai",
+            # its newer models take the output limit only under this name
+            factory=_compatible(
+                "https://api.openai.com/v1/chat/completions",
+                "OPENAI_API_KEY",
+                limit_field="max_completion_tokens",
+            ),
+        ),
+        Provider(
+            key="deepseek",
+            factory=_compatible("https://api.deepseek.com/v1/chat/completions", "DEEPSEEK_API_KEY"),
+        ),
+        Provider(
+            key="groq",
+            factory=_compatible("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
+        ),
+        Provider(
+            key="nvidia_nim",
+            aliases=("nvidia",),
+            factory=_compatible(
+                "https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_NIM_API_KEY"
+            ),
+        ),
+        Provider(
+            key="perplexity",
+            factory=_compatible("https://api.perplexity.ai/chat/completions", "PERPLEXITY_API_KEY"),
+        ),
+        Provider(
+            key="ollama",
+            # a server on this machine, which takes no key
+            factory=_compatible("http://localhost:11434/v1/chat/completions", None),
+        ),
+    )
 )

@@ -29,7 +29,7 @@ from types import ModuleType
 
 import pytest
 
-from lionagi.backends import Anthropic, AnthropicError, OpenRouter, OpenRouterError
+from lionagi.backends import CATALOG, Anthropic, AnthropicError, OpenRouter, OpenRouterError
 from lionagi.backends import anthropic as anthropic_mod
 from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.credentials import Key
@@ -102,6 +102,18 @@ BACKENDS = (
         env="OPENROUTER_API_KEY",
         key="sk-or-v1-made.up.router.key.0123456789",
         public="sk-or-v1-",
+        answer=_router_answer,
+        blank=_router_blank,
+    ),
+    Backend(
+        # the same backend at another server, as the catalog builds it: no routing, its own key
+        name="deepseek",
+        module=openrouter_mod,
+        make=lambda **kw: CATALOG.resolve("deepseek", "m", **kw).backend,
+        error=OpenRouterError,
+        env="DEEPSEEK_API_KEY",
+        key="sk-made.up.deepseek.key.0123456789",
+        public="sk-",
         answer=_router_answer,
         blank=_router_blank,
     ),
