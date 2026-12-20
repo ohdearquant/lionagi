@@ -139,18 +139,38 @@ _COUNTED = ("system", "messages", "tools")
 _CALIBRATION_FLOOR = 4_000
 
 
+class _InputUncountedError(RuntimeError):
+    """The request's input could not be counted, so it was not sent: a ceiling that cannot be checked
+    refuses rather than admits. The text names the tokenizer and the failure's class, never its text."""
+
+
+def _count(text: str) -> int:
+    """`o200k_base` tokens in *text*. The encoding's file is fetched on first use and cached after."""
+    try:
+        import tiktoken
+
+        encoding = tiktoken.get_encoding("o200k_base")
+    except Exception as e:
+        raise _InputUncountedError(
+            "the request was refused before sending: its input could not be counted, the o200k_base"
+            f" tokenizer is unavailable ({type(e).__name__})"
+        ) from None
+    return len(encoding.encode(text, disallowed_special=()))
+
+
 def _input_estimate(body: dict, ceiling: int, scale: float) -> tuple[int | None, int]:
     """The body's input as counted, and the estimate checked against `ceiling` (lionagi ADR-0130,
     ADR-0157): `o200k_base` tokens over the body's system, messages and tools as JSON text, times
-    `scale`. Every token spans at least one byte, so a body whose bytes times the scale are within the
-    ceiling fits without a count, and its count is None."""
+    `scale`. Every token spans at least one byte, so a body under `_CALIBRATION_FLOOR` bytes, whose
+    count no calibration would read, and whose bytes times the scale are within the ceiling, fits
+    without a count, and its count is None. Every larger body is counted, so the provider's own count
+    of an ordinary turn calibrates the estimate before a turn near the ceiling needs it."""
     text = json.dumps([body[k] for k in _COUNTED if body.get(k) is not None], ensure_ascii=False)
-    bound = math.ceil(len(text.encode()) * scale)
-    if bound <= ceiling:
+    size = len(text.encode())
+    bound = math.ceil(size * scale)
+    if size < _CALIBRATION_FLOOR and bound <= ceiling:
         return None, bound
-    import tiktoken
-
-    counted = len(tiktoken.get_encoding("o200k_base").encode(text, disallowed_special=()))
+    counted = _count(text)
     return counted, math.ceil(counted * scale)
 
 

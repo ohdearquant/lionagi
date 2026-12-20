@@ -44,6 +44,7 @@ from ._transport import (
     _calibrated,
     _ceiling,
     _input_estimate,
+    _InputUncountedError,
     _over_ceiling,
     _redact,
     _retry_after,
@@ -109,13 +110,14 @@ class ChatCompletions:
     routing: bool = True  # OpenRouter's own request fields and headers; off for every other server
     # the body field the output limit rides: OpenAI's newer models take only max_completion_tokens
     limit_field: str = "max_tokens"
-    # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
-    # before it is sent, with nothing counted. None checks nothing
-    max_input_tokens: int | None = None
     # the specs offered as the provider's tool schemas, for a run that uses native tool calling
     # (lionagi ADR-0157 D3): built with the specs of the profile the backend serves; empty sends none
     tools: tuple[Spec, ...] = ()
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
+    # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
+    # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
+    # its place
+    max_input_tokens: int | None = None
     _schemas: list[dict] = field(init=False, repr=False, compare=False, default_factory=list)
     _names: dict[str, str] = field(init=False, repr=False, compare=False, default_factory=dict)
     # the provider's count per token the input estimate counted, raised as calls report it
@@ -178,7 +180,14 @@ class ChatCompletions:
         try:
             body = self.body(messages)
             if self.max_input_tokens is not None:
-                counted, estimate = _input_estimate(body, self.max_input_tokens, self._input_scale)
+                try:
+                    # off the loop: a long body takes a while to count, and the encoding's first use
+                    # reads its file
+                    counted, estimate = await asyncio.to_thread(
+                        _input_estimate, body, self.max_input_tokens, self._input_scale
+                    )
+                except _InputUncountedError as e:
+                    raise OpenRouterError(str(e)) from None
                 if estimate > self.max_input_tokens:
                     raise OpenRouterError(
                         _over_ceiling(estimate, self.max_input_tokens, self._input_scale)

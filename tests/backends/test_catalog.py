@@ -176,6 +176,8 @@ def test_the_input_ceiling_is_the_models_context_window_and_a_callers_is_held_un
     assert catalog.resolve("p/other").backend["max_input_tokens"] is None  # unknown: unchecked
     assert catalog.resolve("p/big", max_input_tokens=150_000).backend["max_input_tokens"] == 150_000
     assert catalog.resolve("p/other", max_input_tokens=9).backend["max_input_tokens"] == 9
+    # None, asked for, checks nothing even where the window is known
+    assert catalog.resolve("p/big", max_input_tokens=None).backend["max_input_tokens"] is None
     with pytest.raises(CatalogError, match="over the model's context window of 200000"):
         catalog.resolve("p/big", max_input_tokens=200_001)
     for bad in (0, -1, 1.5, True, "100"):

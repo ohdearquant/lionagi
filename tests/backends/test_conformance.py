@@ -17,6 +17,7 @@ account names the call's envelope (ADR-0157 D5).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import email.message
 import io
 import json
@@ -734,21 +735,98 @@ def test_the_input_ceiling_admits_a_request_at_it_and_refuses_one_token_over(mon
     assert len(provider.requests) == 1
 
 
-def test_the_providers_own_count_raises_the_estimate_and_never_lowers_it(monkeypatch, backend):
+def test_the_providers_count_of_ordinary_turns_raises_the_estimate_and_never_lowers_it(
+    monkeypatch, backend
+):
     text = "word " * 5000
     counted = _counted(backend, text)
     assert counted >= 4000  # a count the calibration reads
-    _serve(
+    provider, _ = _serve(
         monkeypatch,
         backend,
         Ok(backend.answer("<lvar v>x</lvar>", 2 * counted)),
         Ok(backend.answer("<lvar v>y</lvar>", counted // 2)),
+        Ok(backend.answer("<lvar v>z</lvar>", counted)),  # what a missed refusal would reach
     )
-    model = backend.make(retries=0, max_input_tokens=counted + 10)
-    assert _call(model, text)  # within the ceiling as counted; the provider counts twice as many
+    # a ceiling far over the body, its bytes included: the turns are ordinary ones
+    model = backend.make(retries=0, max_input_tokens=10 * counted)
+    assert _call(model, text)  # the provider counts twice as many as were counted here
+    assert _call(model, text)  # then half as many, which lowers nothing
+    model.max_input_tokens = 2 * counted - 1
     with pytest.raises(backend.error, match=r"times 2\.000, the provider's own count"):
         _call(model, text)
-    roomy = backend.make(retries=0, max_input_tokens=4 * counted)
-    roomy._input_scale = 2.0
-    assert _call(roomy, text)  # a provider count below the estimate leaves the scale where it was
-    assert roomy._input_scale == 2.0
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("words", "reported"),
+    [
+        (1000, 10),  # counted, under the calibration floor of 4,000 tokens
+        (5000, None),  # over it, and the provider reported no count
+    ],
+    ids=["under-the-floor", "not-reported"],
+)
+def test_a_count_the_calibration_does_not_read_leaves_the_estimate_as_it_was(
+    monkeypatch, backend, words, reported
+):
+    text = "word " * words
+    counted = _counted(backend, text)
+    answered = None if reported is None else reported * counted
+    _serve(
+        monkeypatch,
+        backend,
+        Ok(backend.answer("<lvar v>x</lvar>", answered)),
+        Ok(backend.answer("<lvar v>y</lvar>", counted)),
+    )
+    model = backend.make(retries=0, max_input_tokens=10 * counted)
+    assert _call(model, text)
+    model.max_input_tokens = counted  # admitted only at the scale it started at
+    assert _call(model, text)
+
+
+def test_a_small_body_within_the_ceiling_is_admitted_without_a_count(monkeypatch, backend):
+    def uncountable(text):
+        raise AssertionError("counted")
+
+    monkeypatch.setattr(_transport, "_count", uncountable)
+    provider, _ = _serve(monkeypatch, backend, Ok(backend.answer("<lvar v>x</lvar>", 40)))
+    assert _call(backend.make(retries=0, max_input_tokens=100_000), "word " * 100)
+    assert len(provider.requests) == 1
+
+
+def test_a_tokenizer_that_cannot_load_refuses_the_request_unsent(monkeypatch, backend):
+    import tiktoken
+
+    def unavailable(name):
+        raise OSError("the encoding file could not be fetched")
+
+    monkeypatch.setattr(tiktoken, "get_encoding", unavailable)
+    provider, _ = _serve(monkeypatch, backend, Ok(backend.answer("<lvar v>x</lvar>", 40)))
+    model = backend.make(retries=0, max_input_tokens=100_000)
+    with pytest.raises(backend.error, match=r"could not be counted.*o200k_base.*\(OSError\)"):
+        _call(model, "word " * 5000)
+    (call,) = model.calls
+    assert provider.requests == [] and call["attempts"] == 0
+    assert "could not be fetched" not in call["error"]  # the failure's class, never its text
+
+
+@pytest.mark.parametrize("field", ["system", "tools"])
+def test_the_system_and_the_tools_are_counted_with_the_messages(field):
+    messages = [{"role": "user", "content": "word " * 2000}]
+    extra = "rule " * 2000 if field == "system" else [{"name": "t", "description": "rule " * 2000}]
+    alone, _ = _transport._input_estimate({"messages": messages}, 1, 1.0)
+    both, _ = _transport._input_estimate({"messages": messages, field: extra}, 1, 1.0)
+    assert both >= alone + 2000
+
+
+@pytest.mark.parametrize("make", [OpenRouter, Anthropic], ids=["chat-completions", "messages"])
+def test_the_input_ceiling_comes_after_every_field_a_caller_could_pass_by_place(make):
+    names = [f.name for f in dataclasses.fields(make) if f.init]
+    assert names[-1] == "max_input_tokens" and names.count("max_input_tokens") == 1
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5])
+@pytest.mark.parametrize("make", [OpenRouter, Anthropic], ids=["chat-completions", "messages"])
+def test_a_ceiling_that_is_not_a_positive_int_is_refused_when_the_backend_is_built(make, bad):
+    with pytest.raises(ValueError, match="max_input_tokens is a positive int or None"):
+        make(model="m", max_input_tokens=bad)

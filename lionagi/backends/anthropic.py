@@ -35,6 +35,7 @@ from ._transport import (
     _calibrated,
     _ceiling,
     _input_estimate,
+    _InputUncountedError,
     _over_ceiling,
     _redact,
     _retry_after,
@@ -126,10 +127,11 @@ class Anthropic:
     )
     # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
     credentials: CredentialProvider = field(default_factory=lambda: Environment(ENV))
-    # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
-    # before it is sent, with nothing counted. None checks nothing
-    max_input_tokens: int | None = None
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
+    # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
+    # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
+    # its place
+    max_input_tokens: int | None = None
     _tail: str | None = field(
         default=None, init=False, repr=False
     )  # the previous call's tail, by entry name
@@ -185,7 +187,14 @@ class Anthropic:
         try:
             body = self.body(messages)
             if self.max_input_tokens is not None:
-                counted, estimate = _input_estimate(body, self.max_input_tokens, self._input_scale)
+                try:
+                    # off the loop: a long body takes a while to count, and the encoding's first use
+                    # reads its file
+                    counted, estimate = await asyncio.to_thread(
+                        _input_estimate, body, self.max_input_tokens, self._input_scale
+                    )
+                except _InputUncountedError as e:
+                    raise AnthropicError(str(e)) from None
                 if estimate > self.max_input_tokens:
                     raise AnthropicError(
                         _over_ceiling(estimate, self.max_input_tokens, self._input_scale)

@@ -164,7 +164,9 @@ class Catalog:
         passes is sent as asked, and refused when it is over the ceiling. The input ceiling the
         backend refuses a request over is the model's context window, None where the catalog names
         none; a `max_input_tokens` the caller passes is used as asked, and refused when it is over
-        the window (lionagi ADR-0130)."""
+        the window, and `max_input_tokens=None` checks nothing (lionagi ADR-0130 D1). Where the window
+        holds the output as well as the input, a ceiling at the window leaves no room for the answer:
+        a caller that wants that room passes a ceiling under the window by the output it expects."""
         if model is None:
             name, _, model = name.partition("/") if isinstance(name, str) else (name, "", "")
         if not isinstance(model, str) or not model.strip():
@@ -187,20 +189,17 @@ class Catalog:
                 f"{provider.key}/{model}: max_tokens {asked} is over the model's ceiling of {facts.max_output}"
             )
         limit = asked if asked is not None else facts.max_output or DEFAULT_MAX_TOKENS
-        ceiling = options.pop("max_input_tokens", None)
-        if ceiling is not None and (type(ceiling) is not int or ceiling <= 0):
-            raise CatalogError(f"max_input_tokens is a positive int, not {ceiling!r}")
         window = facts.context_window
+        ceiling = options.pop("max_input_tokens", window)
+        if ceiling is not None and (type(ceiling) is not int or ceiling <= 0):
+            raise CatalogError(f"max_input_tokens is a positive int or None, not {ceiling!r}")
         if ceiling is not None and window is not None and ceiling > window:
             raise CatalogError(
                 f"{provider.key}/{model}: max_input_tokens {ceiling} is over the model's context"
                 f" window of {window}"
             )
         backend = provider.factory(
-            model=model,
-            max_tokens=limit,
-            max_input_tokens=ceiling if ceiling is not None else window,
-            **options,
+            model=model, max_tokens=limit, max_input_tokens=ceiling, **options
         )
         return Resolved(provider=provider.key, model=model, facts=facts, backend=backend)
 
