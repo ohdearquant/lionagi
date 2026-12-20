@@ -1,4 +1,4 @@
-"""The program form (ADR-0008): read whole, checked before anything runs, evaluated over data."""
+"""The program form (ADR-0155): read whole, checked before anything runs, evaluated over data."""
 
 import ast
 import asyncio
@@ -109,7 +109,7 @@ HISTORY = (
     Entry(seq=0, kind=Kind.RESULT, content=Result("list_books", True, CATALOG), alias="catalog"),
 )
 
-# the record's example (ADR-0008/C6), its text filled in; the book is a value the program binds, as the
+# the record's example (ADR-0155/C6), its text filled in; the book is a value the program binds, as the
 # runtime keeps no notes (lionagi ADR-0147 D3)
 EXAMPLE = (
     'book1 = {title: "Dune", description: "Messiah of the desert", author: "Herbert"}',
@@ -607,7 +607,7 @@ def test_a_late_launch_outliving_every_command_the_settle_began_with_is_cut_at_t
 def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_bounds_the_wait(
     limits,
 ):
-    # ADR-0002 C1 and S4: a program's walk settles every command it launched before its OUT{} assembles,
+    # ADR-0149 C1 and S4: a program's walk settles every command it launched before its OUT{} assembles,
     # one the output does not name included; only the tag form's OUT{} waits for what it names alone
     ends: list = []
     run = _run(
@@ -699,7 +699,7 @@ def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_b
     _cut_at_the_deadline(cuts)
 
 
-# every OUT{} the deadline can find (ADR-0002 S6), by the turn it is in, the refusals in a row before it,
+# every OUT{} the deadline can find (ADR-0149 S6), by the turn it is in, the refusals in a row before it,
 # `max_refusals` (3 when unset) and what its field reads: a literal, a command settled earlier in its turn,
 # one settled in an earlier turn, or one still computing at the deadline
 _S6_CELLS = [
@@ -1924,7 +1924,7 @@ def test_a_part_a_command_shrank_after_it_was_counted_still_counts_at_the_size_i
 
 
 def test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output():
-    # the output is a copy as a capture is (ADR-0007/C1): a list, dict, set, tuple, model or result is
+    # the output is a copy as a capture is (ADR-0154/C1): a list, dict, set, tuple, model or result is
     # copied, a value of another kind is shared, and the size limit counts it as one whatever it holds
     run = _run(
         _growing_actor("out-blob"),

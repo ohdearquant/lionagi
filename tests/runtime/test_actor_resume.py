@@ -1,6 +1,6 @@
 """A resumed run folds its history's turns in order, admitting each value by the rule the live loop
-applied at that point of the record; nothing runs again and no note is written again (ADR-0007/C4,
-ADR-0018/C6)."""
+applied at that point of the record; nothing runs again and no note is written again (ADR-0154/C4,
+ADR-0156 D3)."""
 
 import asyncio
 import json

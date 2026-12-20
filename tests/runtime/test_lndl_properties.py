@@ -194,7 +194,7 @@ def test_a_well_formed_turn_reads_back_exactly_what_was_written(turn):
     st.sampled_from(["\n", "\r\n"]),
 )
 def test_a_heredoc_body_is_verbatim_and_crlf_reads_as_its_lf_lines(tagged, newline):
-    # ADR-0004/C2
+    # ADR-0151/C2
     tag, body = tagged
     written = body.replace("\n", newline)
     p = parse(f"<lact r>run(cmd=<<{tag}{newline}{written}{newline}{tag}, n=1)</lact>")
@@ -233,7 +233,7 @@ INSIDE = st.lists(
 
 @given(INSIDE, PROSE)
 def test_a_string_literals_contents_are_never_read_for_tags_or_out(inside, prose):
-    # ADR-0004/C1
+    # ADR-0151/C1
     p = parse(f"{prose}\n<lact a>f(x={inside!r}, y=1)</lact>\n{prose}")
     assert [(a.alias, a.args) for a in p.lacts] == [("a", {"x": inside, "y": 1})]
     assert p.lvars == [] and p.out is None and p.problems == []
@@ -274,7 +274,7 @@ def slipped_calls(draw):
     slip = draw(st.sampled_from(["comma", "closers", "string"]))
     if slip == "comma":
         # the comma is supplied after any value: a string, a number, a closing bracket, a name, a
-        # pointer, or a heredoc's closing line (ADR-0004/C2 lets the next argument follow the tag)
+        # pointer, or a heredoc's closing line (ADR-0151/C2 lets the next argument follow the tag)
         i = draw(st.integers(0, len(drawn) - 2))
         return f"{name}({', '.join(parts[: i + 1])} {', '.join(parts[i + 1 :])})", name, args, COMMA
     if slip == "closers":
@@ -288,7 +288,7 @@ def slipped_calls(draw):
 
 @given(slipped_calls())
 def test_every_repair_the_reader_makes_is_named(slipped):
-    # ADR-0004/C3: a repaired call runs, and the turn is told what was supplied
+    # ADR-0151/C3: a repaired call runs, and the turn is told what was supplied
     text, name, args, note = slipped
     got_name, got_args, got_repairs = parse_call_noting(text)
     assert got_name == name and _same(got_args, args)

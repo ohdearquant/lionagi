@@ -310,7 +310,7 @@ def test_line_breaks_in_strings_are_escaped_and_the_call_keeps_its_own_lines():
     p = parse('<lact e>edit(new="a\nb",\n     old="c")</lact>')
     assert p.lacts[0].name == "edit"
     assert p.lacts[0].args == {"new": "a\nb", "old": "c"}
-    assert p.problems == []  # the value is what was written, so nothing is named (ADR-0004/C3)
+    assert p.problems == []  # the value is what was written, so nothing is named (ADR-0151/C3)
     p = parse("<lact e>edit(new='x\ny', path='p')</lact>")
     assert p.lacts[0].args == {"new": "x\ny", "path": "p"}
     assert p.problems == []
@@ -796,7 +796,7 @@ def test_plain_is_the_prose_the_parser_leaves(text, prose):
 @pytest.mark.parametrize("closed", [True, False], ids=["closed", "unclosed"])
 @pytest.mark.parametrize("nl", ["\n", "\r\n"], ids=["lf", "crlf"])
 def test_a_heredoc_body_reads_as_lf_lines_whether_or_not_its_closing_line_is_there(nl, closed):
-    """ADR-0004/C2: a CRLF body reads as its lines, LF-ended; a body never closed runs to the call's
+    """ADR-0151/C2: a CRLF body reads as its lines, LF-ended; a body never closed runs to the call's
     closing tag and reads the same way."""
     text = (
         f"<lact a>f(x=<<EOF{nl}one{nl}two{nl}EOF)</lact>"

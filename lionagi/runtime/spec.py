@@ -1,4 +1,4 @@
-"""A Spec is one thing an actor lets be said outward (ADR-0001/C1).
+"""A Spec is one thing an actor lets be said outward (ADR-0148/C1).
 
 A Spec is a Pydantic model class registered under a name. The class is the guidance the model
 reads and the validator the system runs; there is no second schema.

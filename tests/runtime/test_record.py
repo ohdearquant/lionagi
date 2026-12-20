@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from lionagi.runtime.checkpoint import entry_of, entry_row
 from lionagi.runtime.record import Directive, Entry, Kind, Record, ViewEntry, directives, fold
 
-# The record's own names, spelled out here so the tests do not borrow the module's table (ADR-0007/C1).
+# The record's own names, spelled out here so the tests do not borrow the module's table (ADR-0154/C1).
 PREFIX = {Kind.INPUT: "_in", Kind.SYSTEM: "_sys", Kind.TEXT: "_m", Kind.RESULT: "_r"}
 
 
@@ -387,7 +387,7 @@ def test_showing_the_first_entry_of_a_summarized_span_keeps_the_rest_of_the_span
     direct(r, "show", "_m1")
     view = fold(r)
     assert shape(view).count("_m1") == 1
-    # _m2 and _m3 are still summarized, so the summary still stands somewhere in the view (ADR-0007/C3)
+    # _m2 and _m3 are still summarized, so the summary still stands somewhere in the view (ADR-0154/C3)
     assert [v.summary for v in view if v.summary is not None] == ["three notes"]
 
 
@@ -505,7 +505,7 @@ def states(plan, names, protect_input):
 
 
 def standing_summaries(plan, names, protect_input):
-    """Summary texts by where their span begins, in the order they were made (ADR-0007/C3): a summary
+    """Summary texts by where their span begins, in the order they were made (ADR-0154/C3): a summary
     keeps the names it replaced that no later show brought back, stands in front of the first of
     them, and is gone once a show has brought back every one."""
     fx = effects(plan, names, protect_input)

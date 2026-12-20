@@ -1,4 +1,4 @@
-"""A handler's effect class orders its turn (ADR-0005/C6): a `write`, the default, waits for every
+"""A handler's effect class orders its turn (ADR-0152/C6): a `write`, the default, waits for every
 earlier command of the turn but the `pure` ones, a `read` for the nearest earlier `write`, a `pure`
 command for its pointers only; reads overlap reads."""
 

@@ -181,7 +181,7 @@ def test_a_backend_that_returns_its_text_directly_is_not_awaited(store):
 
 
 def test_a_backend_that_hands_back_something_other_than_text_aborts_the_run(store):
-    # ADR-0009/C1 has the backend hand back text; anything else is an abort with the outcome unset
+    # lion1 ADR-0009/C1 has the backend hand back text; anything else is an abort with the outcome unset
     actor = Actor("edge-not-text", store=store)
     live = []
 
@@ -230,7 +230,7 @@ def test_with_reply_on_commands_a_turn_whose_commands_all_landed_is_the_reply_an
     assert asked == [2, 4, 5]
     assert run.outcome == Stopped(5) and run.turn == 4
     # the false wait ends the run before a notification: the reply is the record's last entry before
-    # the closure the outcome writes (ADR-0006/C1)
+    # the closure the outcome writes (ADR-0153/C1)
     *body, closure = run.record.entries
     assert closure.kind is Kind.SYSTEM and closure.content.startswith("<system closure")
     assert body[-1].kind is Kind.TEXT and run.record.latest(Kind.TEXT).content == "bye"
@@ -411,7 +411,7 @@ def test_a_result_that_already_is_the_output_fills_it_as_it_is(store):
     )
     assert (
         run.output["tally"] is run.resolve("a") == made[0]
-    )  # the RESULT holds a capture (ADR-0007/C1)
+    )  # the RESULT holds a capture (ADR-0154/C1)
 
 
 @pytest.mark.parametrize(
@@ -494,7 +494,7 @@ def test_a_result_json_cannot_carry_is_shown_by_its_repr():
 
 
 def test_a_command_task_ending_in_neither_a_result_nor_a_cancel_aborts_the_run(store):
-    # ADR-0002/S5: the turn's settle raises it and never drops it
+    # ADR-0149/S5: the turn's settle raises it and never drops it
     actor = Actor("edge-halt", store=store)
     live = []
 
@@ -579,7 +579,7 @@ def test_an_answer_whose_asking_run_has_ended_comes_back_as_a_reply_and_only_a_s
     assert answer("no answer").outcome == Exhausted(1)
     assert (
         asker.inbox == []
-    )  # a failed peer sends nothing to an origin that is not waiting (ADR-0010/C3)
+    )  # a failed peer sends nothing to an origin that is not waiting (lion1 ADR-0010/C3)
 
     ask_once("second")
     answered = answer('OUT{answer: "42"}')
@@ -725,7 +725,7 @@ def test_an_out_literal_with_an_unhashable_key_is_a_retry_that_names_the_field(s
 )
 def test_a_value_nested_past_what_the_reader_walks_is_a_retry(turn, emits, store):
     # json.loads and ast.literal_eval raise RecursionError, or MemoryError, on text this deep: it is
-    # a value the output refuses, told to the model, never an end of the run (ADR-0002/S1)
+    # a value the output refuses, told to the model, never an end of the run (ADR-0149/S1)
     finish = (
         'OUT{done: {summary: "ok", files: ["a"]}}' if emits is Done else "OUT{tally: {value: 3}}"
     )
@@ -776,7 +776,7 @@ def test_every_command_of_a_turn_is_admitted_before_any_of_them_runs(eager, forw
 @pytest.mark.parametrize("settled", [0, 1], ids=["first-turn", "after-a-settled-turn"])
 def test_a_backend_that_raises_leaves_the_run_with_no_outcome(settled, store):
     # a settled turn without OUT{} leaves Continue in run.outcome, and the abort left it there: the
-    # run read as settled while it ended by a raise (ADR-0002/C4: an abort is not one of the four)
+    # run read as settled while it ended by a raise (ADR-0149/C4: an abort is not one of the four)
     actor = Actor("edge-abort", store=store)
     seen: list = []
     calls = 0

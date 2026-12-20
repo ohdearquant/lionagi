@@ -1,4 +1,4 @@
-"""A flow run (ADR-0026 D3): the flow file's steps, each a run of its own under its profile, its text a
+"""A flow run (ADR-0156 D5): the flow file's steps, each a run of its own under its profile, its text a
 template of the submission's variables and the earlier steps' results, its row naming its run and the
 steps it read. The flow's own run row is written first; the steps run in order and a fanout's items
 together; the flow closes with the named step's output, or `stopped` naming the step that failed. A
@@ -76,7 +76,7 @@ class _Item:
 
 def flow_from(directory: Path, name: str) -> Flow:
     """`[flow.<name>]` of the directory's `flows.toml`, read now (an edit counts at the next submission,
-    S4): `output` and `parallel`, and its `step` array, each with `name`, `profile`, `say` and optionally
+    ADR-0156 D5): `output` and `parallel`, and its `step` array, each with `name`, `profile`, `say` and optionally
     `each`. A key this record does not name refuses, with its name."""
     path = Path(directory) / "flows.toml"
     try:
@@ -136,7 +136,7 @@ def _refs(step: Step) -> list[str]:
 
 
 def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
-    """What each step reads, its row's `inputs_from`, checked whole before any row is written (C3): a
+    """What each step reads, its row's `inputs_from`, checked whole before any row is written (ADR-0156 D5): a
     name in braces is a variable given at submission, an earlier step's `.text` or `.output`, or a fanout
     step's `item`; `each` is a variable holding a JSON list or an earlier step's `.output`. A name that
     resolves to nothing refuses the flow, naming the step and the name."""
@@ -220,7 +220,7 @@ async def _one(
     row: dict[str, Any],
     opened: Callable[[str, str], None],
 ) -> _Item:
-    """One run under the step's profile, its step row written with its run row (ADR-0026 D4). A run that
+    """One run under the step's profile, its step row written with its run row (ADR-0156 D5). A run that
     raises is closed by the actor as `stopped`; it is this step's failure, never the flow's crash. So is
     an error after the run ended (its box's end): the item keeps the run's outcome beside the error."""
     run = None
@@ -252,7 +252,7 @@ async def run_flow(
     opened: Callable[[str, str], None] = lambda what, run_id: None,
     trigger: list[str] | None = None,
 ) -> Ended:
-    """Run `flow` (C1 to C3): `read` refuses before any row; then the flow's run row; then each step,
+    """Run `flow` (ADR-0156 D5): `read` refuses before any row; then the flow's run row; then each step,
     `opened` told each id as its run opens, a fanout's items `flow.parallel` at once. The first step that
     ends other than in success stops the flow, and no later step opens."""
     reads = read(flow, variables)
@@ -352,7 +352,7 @@ def _answered(op: asyncio.Future[None]) -> bool:
 async def _carried(
     op: asyncio.Future[None], flow_id: str, what: str, pending: BaseException | None
 ) -> None:
-    """The flow's open or close (ADR-0026 S21). An interrupt that lands in it, the command's first, lets
+    """The flow's open or close (ADR-0156 D5). An interrupt that lands in it, the command's first, lets
     it finish and goes on after it; a second cuts it, and says the row may stay open: a cancel that comes
     after a `KeyboardInterrupt`, which only a second SIGINT raises, is one. So does one whose own task the
     loop's end cancelled first, whatever the store had done by then. One that fails as the flow ends on

@@ -1,4 +1,4 @@
-"""The checkpoint (ADR-0019): named state plus a folded view, computed with no model call from what the
+"""The checkpoint (ADR-0156 D4): named state plus a folded view, computed with no model call from what the
 store holds, never written as a file. The take is pure and checks the kinds and whys it is handed. A
 run of this runtime takes none: its rows are the store's (`tests/runtime/test_runstore.py`)."""
 

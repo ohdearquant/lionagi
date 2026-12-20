@@ -1,4 +1,4 @@
-"""LNDL: the three constructs the runtime extracts from a turn (ADR-0004/C1).
+"""LNDL: the three constructs the runtime extracts from a turn (ADR-0151/C1).
 
     <lvar alias>value</lvar>                    name a value
     <lvar spec.field alias>value</lvar>          name a value that fills one field of an output Spec
@@ -10,7 +10,7 @@ on a line, so a script or a code block needs no escaping. Everything else in the
 is ignored. Pointers (`*name`) are left unresolved here; the runtime dereferences them at execution
 time.
 
-The program form (ADR-0008): the message as one fenced block of statements, read whole and checked
+The program form (ADR-0155): the message as one fenced block of statements, read whole and checked
 before anything runs, its expressions evaluated by the runtime over data.
 
     book = lookup(title="…")
@@ -283,7 +283,7 @@ def _lift_heredocs(source: str) -> tuple[str, list[str]]:
         else:
             body = source[m.end() : end.start()]
             # "the lines verbatim" means the lines, not their transport line endings
-            # (ADR-0004/C2); a CRLF body otherwise keeps a stray `\r` on every line.
+            # (ADR-0151/C2); a CRLF body otherwise keeps a stray `\r` on every line.
             body = body.replace("\r\n", "\n")
             docs.append(body[:-1] if body.endswith("\n") else body)
             i = end.end()
@@ -487,7 +487,7 @@ def _insert_commas(source: str) -> str | None:
 _CLOSERS = "the call's closers were missing at its end and were supplied"
 _COMMA = "a comma between arguments was missing and was supplied"
 # a repair's name -> what the model is told of it; a line break escaped inside a string changes nothing
-# the model would rewrite, so it is counted and not told (ADR-0004/C3)
+# the model would rewrite, so it is counted and not told (ADR-0151/C3)
 _TOLD = {"closers": _CLOSERS, "comma": _COMMA}
 
 
@@ -728,7 +728,7 @@ def _closer(
     one with no closing line at all runs to the call's first closing tag, which ends the call. When a
     string runs to the end of the text, one was left open at a closing tag, which stands in for the
     call's closers: the call ends at the first closing tag outside its heredocs, strings or not
-    (ADR-0004/C1, C2, C3). The `skip` spans are stepped over unread. None when there is no closer."""
+    (ADR-0151/C1, C2, C3). The `skip` spans are stepped over unread. None when there is no closer."""
     skip = dict(skip)
     depth, first, docs, i = 1, None, [], pos
     strings: list[tuple[int, int]] = []  # the string literals read so far
@@ -837,7 +837,7 @@ def _constructs(text: str):
                     # strings are opaque to the closing tag only to keep one inside a call's string:
                     # a body that is not a call, or a call that then cannot be read (a quote left open
                     # at a closing tag, paired with a later one), is bounded again as before, its
-                    # heredocs still verbatim (ADR-0004/C3)
+                    # heredocs still verbatim (ADR-0151/C3)
                     closer = _closer(text, opener.end(), kind, skip=docs)[0] or closer
             if closer is None:  # an opener without any closer: prose
                 yield (
@@ -884,7 +884,7 @@ def plain(text: str) -> str:
 
 def parse(text: str) -> Program:
     """Every construct in the text, in order. Raises `LNDLError` on the first one that cannot be read;
-    the error carries the repairs the readings before it applied, so they are counted (ADR-0008/D2)."""
+    the error carries the repairs the readings before it applied, so they are counted (ADR-0155/D2)."""
     repairs: list[str] = []
     try:
         return _parse_constructs(text, repairs)
@@ -921,7 +921,7 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
         elif not _CALLISH.match(body.strip()):
             # a shell line, a script, a paragraph of prose, written in <lact>: it is a value, not a request,
             # kept under the alias rather than lost to a wasted turn, so a later turn can point at the
-            # alias it used (ADR-0004/A1)
+            # alias it used (ADR-0151/A1)
             lvars.append(Lvar(alias=alias, value=body.strip(), spec=spec, field=fld))
             problems.append(
                 f"<lact {alias}> held a value, not a call, so it was kept as <lvar {alias}>; to act on "
@@ -939,13 +939,13 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
 
     if (
         len(outs) > 1
-    ):  # a second finish refuses the message whole, as the loop's own frame does (ADR-0002/C1)
+    ):  # a second finish refuses the message whole, as the loop's own frame does (ADR-0149/C1)
         err = LNDLError(
             f"one OUT{{...}} per turn and this turn carries {len(outs)}, so nothing in it was executed: "
             "write it again with one OUT{...}"
         )
         # a log written before this rule ran the turn's values and calls: a replay of that log admits
-        # them from here (ADR-0018/C6); a live turn is refused whole
+        # them from here (ADR-0156 D3); a live turn is refused whole
         err.program = Program(lvars, lacts, None, problems)
         raise err
     out = None
@@ -962,7 +962,7 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
 def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = None) -> str:
     """The LNDL section of the system prompt; `outputs` names what OUT{} may fill, for the example.
     `commands` is the profile's subset: the context commands are described only when it has them (a
-    profile is told nothing about a command it cannot run, ADR-0001/C5); None means all."""
+    profile is told nothing about a command it cannot run, ADR-0148/C5); None means all."""
     o = outputs[0] if outputs else "name"
     has = (lambda name: True) if commands is None else set(commands).__contains__
     curating = (
@@ -986,7 +986,7 @@ def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = Non
         f"(this run's outputs: {', '.join(outputs) if outputs else 'listed below'}); a single-field output "
         f"also takes a literal, OUT{{{o}: 3}}, and any output takes a dict literal of its fields, "
         f"OUT{{{o}: {{field: value, ...}}}}\n"
-        # the concrete example names commands only when the profile has them (ADR-0001/C5: a command
+        # the concrete example names commands only when the profile has them (ADR-0148/C5: a command
         # outside the subset is never presented); otherwise the shape is shown with placeholder names
         + (
             'Example: <lact f1>read_file(path="src/x.py")</lact> then, next turn, '
@@ -1015,7 +1015,7 @@ def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = Non
     )
 
 
-# --- the program form (ADR-0008) ---------------------------------------------------------
+# --- the program form (ADR-0155) ---------------------------------------------------------
 
 LIMIT = 100_000  # characters and items, counted through nesting: the most one built value may hold
 
@@ -1026,7 +1026,7 @@ _WORK: ContextVar[int] = ContextVar("_WORK", default=0)
 
 @dataclass(frozen=True)
 class Repair:
-    """One entry of the catalogue (ADR-0008/D2): a rewrite of the block, None when it does not apply."""
+    """One entry of the catalogue (ADR-0155/D2): a rewrite of the block, None when it does not apply."""
 
     name: str
     rewrite: Callable[[str], str | None]
@@ -1034,7 +1034,7 @@ class Repair:
 
 REPAIRS: tuple[
     Repair, ...
-] = (  # the readings of ADR-0004/C3, in the order a combination applies them
+] = (  # the readings of ADR-0151/C3, in the order a combination applies them
     Repair("closers", _close_dangling),
     Repair("newline", _escape_newlines_in_strings),
     Repair("comma", _insert_commas),
@@ -1377,7 +1377,7 @@ def _key(node: ast.Dict, key: ast.expr | None) -> str:
 
 
 def check(script: Script, commands: Iterable[str], known: Callable[[str], bool]) -> None:
-    """ADR-0008/C1 over the read program, before anything runs: every command in the subset, every
+    """ADR-0155/C1 over the read program, before anything runs: every command in the subset, every
     pointer at a name bound on an earlier line of an enclosing block or on the record, every name bound
     once. A pointer reaches only backwards, so no cycle over reference and control edges can form."""
     names = set(commands)
@@ -1452,7 +1452,7 @@ class Env(Protocol):
 
 
 async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None) -> Any:
-    """ADR-0008/C3: the value of a checked expression. Access and indexing read and never call; the one
+    """ADR-0155/C3: the value of a checked expression. Access and indexing read and never call; the one
     call is `DO`, a command node. EvalError names what could not be computed."""
     bound = bound or {}
     match node:
@@ -1658,7 +1658,7 @@ def _kind(value: Any) -> str:
 
 
 def program_guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = None) -> str:
-    """The program section of the system prompt, in place of the three constructs' (ADR-0008/C6)."""
+    """The program section of the system prompt, in place of the three constructs' (ADR-0155/C6)."""
     o = outputs[0] if outputs else "name"
     show = (
         "*name or context.show" if commands is None or "context.show" in set(commands) else "*name"

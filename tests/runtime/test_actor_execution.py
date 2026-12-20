@@ -1,6 +1,6 @@
 """What the model is told about a command that did not succeed follows whether its handler was entered:
 refused or cancelled before it, `not executed`; entered and failed, `failed after starting`; cancelled
-while it ran, `completion unknown`. The fact rides the RESULT entry (ADR-0005/C1, ADR-0006/C2)."""
+while it ran, `completion unknown`. The fact rides the RESULT entry (ADR-0152/C1, ADR-0153/C2)."""
 
 import asyncio
 import json

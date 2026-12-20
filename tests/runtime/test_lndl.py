@@ -181,7 +181,7 @@ def test_a_heredoc_body_holding_an_unmatched_closer_is_taken_whole():
 
 def test_a_heredoc_body_written_with_crlf_keeps_its_lines_not_its_line_endings():
     # the body was sliced to the closing line and only a trailing `\n` was stripped, so a
-    # CRLF-written body left a stray `\r` on every line (ADR-0004/C2: "the lines verbatim" means
+    # CRLF-written body left a stray `\r` on every line (ADR-0151/C2: "the lines verbatim" means
     # the lines, not their transport line endings).
     p = parse("<lact r1>run(cmd=<<EOF\r\nset -e\r\necho hi\r\nexit 0\r\nEOF)</lact>")
     assert p.lacts[0].args == {"cmd": "set -e\necho hi\nexit 0"}

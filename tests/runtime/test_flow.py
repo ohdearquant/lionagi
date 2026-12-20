@@ -1,4 +1,4 @@
-"""The flow driver (ADR-0026 D3): a flow file read whole, every name its templates read checked before
+"""The flow driver (ADR-0156 D5): a flow file read whole, every name its templates read checked before
 any row is written, its steps run in order and a fanout's items together, the first step that does not
 succeed stopping it, and an interrupt in the flow's open or close carried or cut as the store allows."""
 

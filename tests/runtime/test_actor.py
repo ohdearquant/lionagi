@@ -218,7 +218,7 @@ def _echo_actor(name: str) -> Actor:
 
 
 def test_a_program_the_reader_refuses_is_a_retry_that_runs_nothing_like_an_unreadable_call(store):
-    # two fenced blocks: a program profile's reader refuses the message whole (ADR-0002/C1, fourth row)
+    # two fenced blocks: a program profile's reader refuses the message whole (ADR-0149/C1, fourth row)
     ran: list[str] = []
     actor = Actor("t3p", store=store)
 
@@ -448,7 +448,7 @@ def test_the_view_is_append_only_until_the_budget_then_folds_once_to_placeholder
 def test_the_context_line_measures_the_view_it_will_stand_in_not_the_pre_fold_one():
     # `context:` once reported `used` (the pre-fold size) on the same notification that also
     # carries a fold directive, so the model was told nearly double the view it actually got;
-    # `folded:` keeps the pre-fold figure, where it reads as past tense (ADR-0006/D1).
+    # `folded:` keeps the pre-fold figure, where it reads as past tense (ADR-0153/D1).
     actor = _big_actor("t7c")
     turns = [f"<lact a{i}>big()</lact>" for i in range(1, 8)]
     run = asyncio.run(
@@ -492,7 +492,7 @@ def _counting(*turns: str, seen: list[tuple[int, int, int]]):
 
 
 def test_the_context_figure_is_the_last_reported_prompt_count_plus_the_view_added_since():
-    # on 4240 bench calls (ADR-0006/A3): the view at four characters a token read 1.2 x low plus
+    # on 4240 bench calls (ADR-0153/A3): the view at four characters a token read 1.2 x low plus
     # the uncounted system message; the provider's own count of the last prompt is exact, so only the
     # view added since it is estimated
     seen: list[tuple[int, int, int]] = []
@@ -621,7 +621,7 @@ def test_a_hidden_result_is_a_placeholder_and_a_summarized_one_is_not():
 def test_context_show_on_a_summarized_entry_drops_the_stale_summary_too():
     # `show` once cleared `hidden` and `summarized` but left the entry's text in `summaries`, so a
     # reopened entry carried both itself and its stale summary; a shown entry renders as itself
-    # (ADR-0007/C3).
+    # (ADR-0154/C3).
     actor = _echo_actor("t7e")
     run = asyncio.run(
         actor.run(
@@ -1730,7 +1730,7 @@ def test_a_handler_running_at_the_deadline_is_cancelled_with_the_one_waiting_on_
             scripted("<lact a1>nap(seconds=2)</lact><lact a2>echo(text=*a1)</lact>"),
         )
     )
-    # the nap outlives the budget: cancelled at the deadline beside the turn's wait (ADR-0003/S3), and
+    # the nap outlives the budget: cancelled at the deadline beside the turn's wait (ADR-0150/S3), and
     # the echo waiting on it with it; the cost check before a start is what refuses (the cost test below)
     assert run.resolve("a1") == Result(
         "nap", False, error="cancelled before it finished", reason="cancelled"
@@ -2392,7 +2392,7 @@ class Halt(BaseException):
 
 
 def test_a_defect_in_a_command_out_did_not_name_is_raised_before_the_run_returns():
-    # ADR-0002/S5: a task out by a door the loop does not watch is seen through by the reap, never dropped
+    # ADR-0149/S5: a task out by a door the loop does not watch is seen through by the reap, never dropped
     actor = _echo_actor("t-defect-unnamed")
     runs = []
     actor.bus.subscribe("run.started", lambda ev: runs.append(actor.runs[ev.payload["run"]]))

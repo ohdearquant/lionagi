@@ -75,12 +75,40 @@ def test_each_migrated_record_is_its_source_after_the_conversion(
     assert held == convert(n, sources[n])
 
 
+# The record that restates what lion1's 0018, 0019, 0025 and 0026 decided for the moved code.
+RESTATED = "ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md"
+
+# A number this repository reuses, as the moved code and its tests could still cite it: lion1's
+# 0001 to 0029. One cited as `lion1 ADR-0009`, or as `lionagi ADR-0011`, says which series it means.
+_SERIES_NUMBER = re.compile(r"(?<![\w-])(lion1 |lionagi )?ADR-00(0[1-9]|[12][0-9])\b")
+
+
 def test_no_migrated_record_names_another_by_its_lion1_number() -> None:
-    texts = {m.name: (ADR_DIR / m.name).read_text(encoding="utf-8") for m in MIGRATED.values()}
+    names = [m.name for m in MIGRATED.values()] + [RESTATED]
+    texts = {name: (ADR_DIR / name).read_text(encoding="utf-8") for name in names}
     found = [
         f"{name}: {hit.group(0)}"
         for name, text in texts.items()
         for hit in re.finditer(r"lion1 ADR-000[1-8]\b|\[\[", text)
+    ]
+    assert not found, found
+
+
+def test_the_runtime_cites_no_record_by_a_number_two_series_share() -> None:
+    assert _SERIES_NUMBER.search("(ADR-0004/C1)").group(1) is None
+    assert _SERIES_NUMBER.search("(lion1 ADR-0009/C4)").group(1) == "lion1 "
+    paths = [
+        p
+        for root in ("lionagi/runtime", "tests/runtime")
+        for p in sorted((REPO_ROOT / root).rglob("*.py"))
+    ]
+    assert paths, "no runtime source found"
+    found = [
+        f"{p.relative_to(REPO_ROOT)}:{i}: {hit.group(0)}"
+        for p in paths
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        for hit in _SERIES_NUMBER.finditer(line)
+        if hit.group(1) is None
     ]
     assert not found, found
 

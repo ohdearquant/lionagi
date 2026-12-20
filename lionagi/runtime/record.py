@@ -1,4 +1,4 @@
-"""The record and the view (ADR-0007).
+"""The record and the view (ADR-0154).
 
 The record is append-only and has four kinds. Every entry has a monotonic sequence number and a
 short name derived from it; names are pointers and live as long as the record. What the model
@@ -178,7 +178,7 @@ def directives(record: Record, consumed: Iterable[Directive] = ()) -> list[Direc
     than the notification carrying it, then the fold event. A consumption dated `at` happened before
     the entry at that seq landed (a reader settles before its RESULT, a branch reads before the next
     entry), so among equals the consumed hides come first: a show carried by that
-    entry stands over them (ADR-0008/D3); record order settles the rest. `consumed`: hides not on the
+    entry stands over them (ADR-0155/D3); record order settles the rest. `consumed`: hides not on the
     record yet, the ones the notification being written will carry, folded as they will be."""
     out: list[tuple[int, int, Directive]] = [(d.at, 0, d) for d in consumed]
     for e in record:
@@ -203,7 +203,7 @@ def fold(
     does not, the summary names it. A directive reaches only entries earlier than its date; INPUT is
     never hidden unless `protect_input` is False;
     a name that resolves to nothing is ignored, a directive cannot crash the fold. The runtime's own
-    fold event (the view past its budget, ADR-0007/C2) is a `hide` directive on the notification
+    fold event (the view past its budget, ADR-0154/C2) is a `hide` directive on the notification
     that announces it, so it happens once and replays like any other.
     """
     entries = record.entries
@@ -222,7 +222,7 @@ def fold(
             hidden.update(targets)
         elif d.op == "show":
             hidden.difference_update(targets)
-            # A shown entry is back as itself (ADR-0007/C3) and leaves every span it was under; the
+            # A shown entry is back as itself (ADR-0154/C3) and leaves every span it was under; the
             # rest of a span stays summarized, so its summary still stands.
             for _, members in spans:
                 members.difference_update(targets)

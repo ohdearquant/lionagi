@@ -1,6 +1,6 @@
-"""The checkpoint (ADR-0019): the named values and the folded view of a session at a turn, computed from
+"""The checkpoint (ADR-0156 D4): the named values and the folded view of a session at a turn, computed from
 what the store holds, never prose about the run and never a file. A run of this runtime needs none: its
-rows are the store's and its history replays them (ADR-0025 C3). A harness that is not a run of this
+rows are the store's and its history replays them (ADR-0156 D3). A harness that is not a run of this
 runtime (a Claude Code or Codex session) is written into the store as a session of its own source by its
 adapter, and its checkpoint at any turn is read back from there: `take` folds what it is handed and
 calls no model. The adapter hands its own vocabulary of kinds and whys; a run's is the default.
@@ -58,9 +58,7 @@ class Var:
     name: str
     kind: str  # one of the taker's kinds; a run's are fact | posture
     value: Any
-    source: (
-        str  # where it was read: declared | notes | registry | khive | gh | what the harness names
-    )
+    source: str  # where it was read: declared, or what the harness names
     at: str  # ISO time, or the record seq for a resident
     size: int | None = (
         None  # set when the value is over LAZY: the restore names it, never prints it
@@ -120,7 +118,7 @@ def entry_row(e: Entry) -> dict:
 
 
 def entry_of(row: dict) -> Entry | None:
-    """A log row (the chat log's `entry_row`, ADR-0018/D1) back as a record entry: a result as Result,
+    """A log row (the chat log's `entry_row`, ADR-0156 D2) back as a record entry: a result as Result,
     the inbound marks, each result's execution fact and its two captures (the request the handler
     entered, its return before the after hooks), a refused turn's reason,
     the context directives and a program's computed values kept, the seq as it was; None for a row of
@@ -243,7 +241,7 @@ def jsonable(value: Any) -> Any:
 
 def row_json(value: Any, **kw: Any) -> str:
     """`value` as a row's JSON, `kw` passed to `json.dumps`: what JSON cannot hold, `jsonable` writes as
-    its str (ADR-0018 D16), and a key JSON cannot hold (one that is not a string or a number) and a value
+    its str (ADR-0156 D2), and a key JSON cannot hold (one that is not a string or a number) and a value
     holds itself are written the same way, each as its str, so the row is written and the run or the
     chat goes on. A replay reads that part back as the str, as it reads anything else `jsonable` wrote."""
     try:
@@ -284,7 +282,7 @@ def take(
     """The checkpoint of a session at a turn: `source` names the session and the turn, `view` is its
     exchanges folded by the reader of that session's backend. Pure: no model call, nothing written. Vars keep
     their order and a later one of the same name stands (a declared var over a harvested one). A kind or
-    a why outside `kinds` and `whys` is refused (ADR-0019/C1); a var of a kind in `eager` is never made
+    a why outside `kinds` and `whys` is refused (ADR-0156 D4); a var of a kind in `eager` is never made
     lazy. The id is `<session_id>@<turns>` from `source`, the turns the view's when `source` names
     none; the time `now`."""
     kinds, whys, eager = tuple(kinds), tuple(whys), frozenset(eager)
@@ -333,7 +331,7 @@ def _one(value: Any) -> str:
 def listed(
     c: Checkpoint, then: str, *, kinds: Iterable[str] = KINDS, whys: Iterable[str] = WHYS
 ) -> Checkpoint:
-    """The checkpoint when its why and every var's kind are on the lists (ADR-0019/C1); otherwise
+    """The checkpoint when its why and every var's kind are on the lists (ADR-0156 D4); otherwise
     refused, the value named, never left out; `then` says what was not done."""
     kinds, whys = tuple(kinds), tuple(whys)
     if c.why not in whys:

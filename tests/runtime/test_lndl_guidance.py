@@ -178,7 +178,7 @@ def _presented(name: str, text: str) -> bool:
     st.sets(st.sampled_from(DEFAULTS)), st.lists(st.from_regex(r"[a-z][a-z_]{0,8}", fullmatch=True))
 )
 def test_a_command_outside_the_subset_is_never_presented(subset, others):
-    # ADR-0001/C5: the prompt is generated from the profile's subset alone
+    # ADR-0148/C5: the prompt is generated from the profile's subset alone
     commands = set(subset) | (set(others) - set(DEFAULTS))
     text = guidance(commands=commands)
     for name in DEFAULTS:
@@ -193,7 +193,7 @@ def test_every_default_command_is_presented_when_the_profile_has_them_all():
 
 
 def test_the_heredoc_is_named_before_the_pointer_form():
-    # ADR-0004/D3: the heredoc is the first form for a multi-line or quoted value
+    # ADR-0151/D3: the heredoc is the first form for a multi-line or quoted value
     for text in (guidance(), guidance(commands=())):
         heredoc = text.index("is written as a heredoc argument")
         pointer = text.index("or goes in its own <lvar s1>...</lvar> and is passed as a pointer")

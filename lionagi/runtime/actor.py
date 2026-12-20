@@ -1,5 +1,5 @@
-"""The actor, its profiles, its handlers, and the turn loop (ADR-0001, ADR-0002, ADR-0005,
-ADR-0006, ADR-0010).
+"""The actor, its profiles, its handlers, and the turn loop (ADR-0148, ADR-0149, ADR-0152,
+ADR-0153, lion1 ADR-0010).
 
 An actor is one addressable principal: its handlers are its Operable, and it has the inbox and the
 privileges. A profile is how the model is configured when the actor runs. A run is
@@ -111,7 +111,7 @@ class Message:
         None  # the run whose record this renders: a backend keeping sessions keys on it
     )
     # a stand-in for entries the view no longer shows whole: a placeholder or a summary. A session that
-    # still holds the entry under this name holds more than the view, which it may keep (ADR-0009/C4)
+    # still holds the entry under this name holds more than the view, which it may keep (lion1 ADR-0009/C4)
     folded: bool = False
 
     def __post_init__(self) -> None:
@@ -144,7 +144,7 @@ class Reply(str):
 
 
 def reported_cost(cost: object) -> float:
-    """A cost a backend reported, as the caps read it (ADR-0003/S7): the float of an int or float,
+    """A cost a backend reported, as the caps read it (ADR-0150/S7): the float of an int or float,
     exactly those types, finite and zero or more. Anything else is NaN, never room: a negative figure
     would hand back what was spent, a subclass's comparison could say anything, a bool or a `Decimal`
     is not the figure owed, and an int past a float's range has no figure to sum."""
@@ -161,7 +161,7 @@ def reported_cost(cost: object) -> float:
 class SessionPlan:
     """What a backend keeping a session will do with the view it is about to get: its `plan(view,
     forced=..., run=...)` answers before the notification is written, so the notification says it
-    (ADR-0009/C4). `restart`: the session starts over from the view, or from a point it passed
+    (lion1 ADR-0009/C4). `restart`: the session starts over from the view, or from a point it passed
     before the view changed. `frees`: estimated tokens the session holds that the view does not show,
     which a restart drops. `tokens`: the prompt count the call is expected to stand in, from the
     backend's own last count, or None when it has none."""
@@ -173,14 +173,14 @@ class SessionPlan:
 
 Backend = Callable[[list[Message]], "Awaitable[str] | str"]
 """A chat completion backend: the view in, the model's text out, a `Reply` when it knows the prompt's
-size (ADR-0009/C1, ADR-0009/C2)."""
+size (lion1 ADR-0009/C1, lion1 ADR-0009/C2)."""
 
 
 # --- agents and handlers -----------------------------------------------------------------------
 
 Language = Literal[
     "core", "program"
-]  # core: the three constructs; program: one fenced program (ADR-0008/C6)
+]  # core: the three constructs; program: one fenced program (ADR-0155/C6)
 _LANGUAGES = get_args(Language)
 
 
@@ -197,7 +197,7 @@ class Profile:
     privileges: frozenset[str] = frozenset()
     system: str = ""  # the role's own prose, ahead of the generated guidance
     language: Language = "core"
-    # the role's values for the job's bounds, taken where the job leaves one unset (ADR-0003/C1)
+    # the role's values for the job's bounds, taken where the job leaves one unset (ADR-0150/C1)
     defaults: dict[str, float] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
@@ -244,7 +244,7 @@ class Handler:
     fn: HandlerFn
     requires: frozenset[str] = frozenset()
     # write: waits for every earlier command of its turn but the pure ones; read: for the nearest
-    # earlier write; pure: for its pointers only (ADR-0005/C6)
+    # earlier write; pure: for its pointers only (ADR-0152/C6)
     effect: Effect = "write"
 
     def __post_init__(self) -> None:
@@ -343,7 +343,7 @@ _SYSTEM_FRAME = re.compile(r"(?:<|&lt;)system\s+turn\s*=", re.IGNORECASE)
 _BREAK = re.compile(r"\r\n|\r|\n")
 
 
-# the runtime's value for each bound a job and its profile leave unset (ADR-0003/C1); None: unbounded
+# the runtime's value for each bound a job and its profile leave unset (ADR-0150/C1); None: unbounded
 _BOUNDS: dict[str, float | None] = {
     "max_turns": 100,
     "max_idle": 3,
@@ -394,10 +394,10 @@ class RunRequest:
     # a resumed conversation: entries of an earlier run, replayed onto this run's record before its
     # inputs, their aliases and values in reach again (a pointer to an old result or value resolves)
     history: tuple[Entry, ...] = ()
-    # for the store (ADR-0025): what started this run, by id, and the run it resumes by replay
+    # for the store (ADR-0147 D2): what started this run, by id, and the run it resumes by replay
     trigger: tuple[str, ...] = ()
     continues: str | None = None
-    # for the store too: this run as one step of a flow's run (ADR-0026 D3), its row written with the
+    # for the store too: this run as one step of a flow's run (ADR-0156 D5), its row written with the
     # run's own: `flow_run_id`, `idx`, `name` and `inputs_from`, the steps its text read
     step: dict[str, Any] | None = None
 
@@ -409,7 +409,7 @@ class Handle:
 
 @dataclass(frozen=True)
 class Inbound:
-    """Something another actor queued here, or an answer coming back (ADR-0010/C1, ADR-0010/C3)."""
+    """Something another actor queued here, or an answer coming back (lion1 ADR-0010/C1, lion1 ADR-0010/C3)."""
 
     handle: Handle
     content: Any
@@ -483,8 +483,8 @@ class Run:
             False  # hand the conversation back at the next turn boundary (a person's interrupt)
         )
         self.call: asyncio.Future | None = None  # the backend call in flight, what `interrupt` cuts
-        self.store_flushed = 0  # entries of the record the store holds, by count (ADR-0025 C1)
-        self.store_unsure = False  # a flush failed part way: rows it sent may stand (ADR-0025 D10)
+        self.store_flushed = 0  # entries of the record the store holds, by count (ADR-0156 D3)
+        self.store_unsure = False  # a flush failed part way: rows it sent may stand
         self.store_call_started = 0.0  # when the open call row's request went out
         self.cut = (
             False  # `interrupt` cancelled the call: the turn ends with no message, not the run
@@ -513,7 +513,7 @@ class Run:
             Counter()
         )  # repairs the reading applied to this run's turns, by name
         # each unknown command name, the nearest name the profile has and the edit distance between them:
-        # what a name repair would have done, measured while it is off (ADR-0008/D2)
+        # what a name repair would have done, measured while it is off (ADR-0155/D2)
         self.misnamed: list[tuple[str, str | None, int | None]] = []
         self.thunks: dict[
             str, Callable[[], Awaitable[dict[str, Any]]]
@@ -524,7 +524,7 @@ class Run:
         # results a program consumed, each with the seq it was consumed at, hidden by the next notification
         self.intermediates: dict[str, int] = {}
         # a program's values not computed yet, for the whole run: the seq of the TEXT that bound it and
-        # its expression; a value nothing has read stays bound (ADR-0008/C6)
+        # its expression; a value nothing has read stays bound (ADR-0155/C6)
         self.unread: dict[str, tuple[int, ast.expr]] = {}
         self.computed: list[
             str
@@ -569,7 +569,7 @@ class Run:
 
 
 class Context:
-    """What a handler needs and the model does not see (ADR-0005/C3)."""
+    """What a handler needs and the model does not see (ADR-0152/C3)."""
 
     def __init__(self, run: Run, alias: str, handler: Handler):
         self.run = run
@@ -695,7 +695,7 @@ DEFAULT_HANDLERS: tuple[Handler, ...] = (
 
 class Output(BaseModel):
     """What OUT{} filled, assembled and validated: the `out` command's request, which a before hook may
-    rewrite and the job's `accept` judges last (ADR-0003/C4). OUT{} is how the model asks for it, so
+    rewrite and the job's `accept` judges last (ADR-0150/C4). OUT{} is how the model asks for it, so
     the Operable does not list it as a command."""
 
     __spec_name__ = "out"
@@ -705,7 +705,7 @@ class Output(BaseModel):
 def _held(run: Run, fields: dict[str, Any]) -> dict[str, Any]:
     """OUT{} held to the run's outputs: a field off the list, a required output missing or a value
     its output refuses is an error. The assembled fields and a before hook's rewrite of them go
-    through the same rule, so a rewrite cannot hand back what the model could not (ADR-0003/C4)."""
+    through the same rule, so a rewrite cannot hand back what the model could not (ADR-0150/C4)."""
     emits = {spec_name(s): s for s in run.request.emits}
     if emits and set(fields) - set(emits):
         raise ValueError(
@@ -753,7 +753,7 @@ class Actor:
 
             store = MemoryStore()
         self.name = name
-        self.store = store  # the runs' rows (ADR-0025)
+        self.store = store  # the runs' rows (ADR-0147 D2)
         self.privileges = frozenset(privileges)
         self.bus = bus or Bus()
         self.handlers: dict[str, Handler] = {}
@@ -844,7 +844,7 @@ class Actor:
         return self.operable.subset(sorted(names, key=list(self.operable).index))
 
     def queue(self, content: Any, context: Context) -> Handle:
-        """Hand something to this actor from inside a handler (ADR-0010/C1, ADR-0010/C2).
+        """Hand something to this actor from inside a handler (lion1 ADR-0010/C1, lion1 ADR-0010/C2).
 
         It lands as INPUT in this actor's next run, or in a run already going. A handler that returns
         the Handle is settled by the answer: its alias resolves to what the other actor emitted, and
@@ -1064,7 +1064,7 @@ class Actor:
                     run.repairs.update(
                         program.repairs
                     )  # applied by the reading, whatever the check says
-                    if isinstance(program, Script):  # whole, before anything runs (ADR-0008/C1)
+                    if isinstance(program, Script):  # whole, before anything runs (ADR-0155/C1)
                         check_script(program, subset.names(), run.known)
                 except lndl.LNDLError as e:
                     m.meta["unread"] = True  # a resumed log reads the refusal, not the turn again
@@ -1099,10 +1099,10 @@ class Actor:
                         found = await walk.execute(program)
                     except (
                         lndl.LNDLError
-                    ) as e:  # the output could not be computed: a retry (ADR-0008/C7)
+                    ) as e:  # the output could not be computed: a retry (ADR-0155/C7)
                         found, failed = None, str(e)
                     # the turn's class is what its walk did, never the program's text: a command launched,
-                    # one computing an earlier turn's value ran included, or OUT{} reached (ADR-0002/C1)
+                    # one computing an earlier turn's value ran included, or OUT{} reached (ADR-0149/C1)
                     acted, spoke = walk.acted, bool(program.body)
                     program = Program(
                         lacts=walk.lacts, out=None if found is None else lndl.Out(found)
@@ -1167,12 +1167,12 @@ class Actor:
                 except lndl.LNDLError as e:
                     await _settle(run, tasks)
                     # the error clears only once the whole turn, assembly included, read: a finish
-                    # that fails the same way every turn is counted as the same error (ADR-0002/C3)
+                    # that fails the same way every turn is counted as the same error (ADR-0149/C3)
                     self._retry(run, str(e))
                     self.bus.emit("turn.retry", run=run.id, turn=turn_no, error=str(e))
                     continue
                 # OUT{} is the `out` command: the actor's before hooks see the assembled output, and
-                # the job's `accept` is the last of them, so it judges what they left (ADR-0003/C4)
+                # the job's `accept` is the last of them, so it judges what they left (ADR-0150/C4)
                 befores = list(self.befores)
                 if request.accept is not None:
 
@@ -1218,7 +1218,7 @@ class Actor:
         except BaseException as e:
             # a backend that raised ends this run; whoever queued work here and is waiting on the
             # answer hears that, with the error, or its own command waits forever. The run has no
-            # outcome (ADR-0002/C4): the Continue a settled turn left is not its end
+            # outcome (ADR-0149/C4): the Continue a settled turn left is not its end
             run.outcome = None
             try:
                 cancelled = await _reaped(run)
@@ -1288,7 +1288,7 @@ class Actor:
 
     def _dispatch(self, run: Run, program: Program, subset: Operable) -> list[asyncio.Task]:
         # Every command in the turn runs, OUT{} or not: a model writes "edit, then done" in one turn
-        # and means both (why not scratch: ADR-0002, Alternatives).
+        # and means both (why not scratch: ADR-0149, Alternatives).
         # every command of the turn is admitted before any of them runs: under an eager task factory
         # the coroutine would otherwise run inside create_task, settle, and only then be registered as
         # pending (a second RESULT under its alias from `_never_started`), and a pointer at a later
@@ -1349,7 +1349,7 @@ class Actor:
     def _never_started(self, run: Run, la: Lact, task: asyncio.Task) -> None:
         """A command cancelled before its coroutine ran: none of `_perform`'s exits happened, so the
         alias would stay in `pending` and no RESULT would land. One cancelled before it entered is
-        recorded by the loop (ADR-0002/C1) and `pending` drops the alias on every exit (ADR-0005/C1)."""
+        recorded by the loop (ADR-0149/C1) and `pending` drops the alias on every exit (ADR-0152/C1)."""
         if run.pending.get(la.alias) is not task:
             return  # `_perform` ran and settled the command itself
         run.pending.pop(la.alias)
@@ -1544,7 +1544,7 @@ class Actor:
         # the return before the first after hook rides the entry; each hook works on copies, so only
         # a replacement it returns changes the result, and a failed hook's copy is dropped. The out
         # command returns the record's own captures, held: taken as they are, the output holds what
-        # its names resolve to (ADR-0007/C1), not a copy of it
+        # its names resolve to (ADR-0154/C1), not a copy of it
         try:
             result = result if handler is _OUT else _captured(result)
         except (
@@ -1582,8 +1582,8 @@ class Actor:
         befores: list[BeforeFn] | None = None,
     ) -> Result | BaseModel:
         """The privilege check, then the before hooks in registration order (the actor's, or the list
-        handed in: `out` adds the job's `accept` last, ADR-0003/C4): the refusal as the command's
-        Result, else the request the hooks left. A session CLI's own tool call asks it too (ADR-0009/C6)."""
+        handed in: `out` adds the job's `accept` last, ADR-0150/C4): the refusal as the command's
+        Result, else the request the hooks left. A session CLI's own tool call asks it too (lion1 ADR-0009/C6)."""
         if not requires <= run.profile.privileges:
             missing = sorted(requires - run.profile.privileges)
             return Result(la.name, False, error=f"{la.name} requires {missing}", reason="privilege")
@@ -1727,7 +1727,7 @@ class Actor:
             raise lndl.LNDLError(str(e)) from None
 
     def _deliver(self, run: Run, error: BaseException | None = None) -> None:
-        """An answered inbound goes back to its origin under the same handle (ADR-0010/C3)."""
+        """An answered inbound goes back to its origin under the same handle (lion1 ADR-0010/C3)."""
         done = error is None and isinstance(run.outcome, Success)
         how = (
             f"in error ({type(error).__name__}: {error})"
@@ -1780,7 +1780,7 @@ class Actor:
         lines = [f"<system turn={run.turn}/{run.bounds['max_turns']} time={clock} seq={r.seq}>"]
         # consumed since the last notification: hidden before the model sees them, folded with the hides
         # this notification will carry, so a show the program made after a consumption stands over it
-        # here as it will on the record (ADR-0008/D3) and the figure counts what the backend receives
+        # here as it will on the record (ADR-0155/D3) and the figure counts what the backend receives
         view = self._fold(run, _consumed(run))
         used = _tokens(_messages(view))
         context_line = len(lines)
@@ -1788,7 +1788,7 @@ class Actor:
         folded: Directive | None = None
         # the figure the fold decides on: the view's estimate plus what the backend's last reported
         # count stood above the view beyond its floor for this run, history the record never saw
-        # (ADR-0009/A3). The floor itself, the backend's fixed context, is never counted: a fold
+        # (lion1 ADR-0009/A3). The floor itself, the backend's fixed context, is never counted: a fold
         # cannot take it off, and counting it would fold every turn past a budget it exceeds.
         excess = 0
         if run.anchor is not None and run.floor is not None:
@@ -1838,12 +1838,12 @@ class Actor:
                     f"folded: the view was ~{used} of {run.request.view_budget} tokens{beyond} with "
                     "nothing older to fold; the conversation starts over from this view"
                 )
-        # context: measures the view it will stand in (ADR-0006/D1); a fold just decided
+        # context: measures the view it will stand in (ADR-0153/D1); a fold just decided
         # changed that view, so the post-fold size is the one measured; folded: keeps the pre-fold
         # figure, where it reads as past tense. With a count the backend reported, the figure is that
         # count plus the view added since; a shrink takes off what left at the rate this run's reported
         # growth has measured per estimated token, so a backend's fixed context is never scaled with
-        # the view (ADR-0006/C4, ADR-0009/C3).
+        # the view (ADR-0153/C4, lion1 ADR-0009/C3).
         run.view_est = keep
         shown = keep
         if run.anchor is not None:
@@ -1856,7 +1856,7 @@ class Actor:
         if run.plan is not None:
             # a backend keeping a session says what this call will stand in: its session may still hold
             # what a directive took out of the view (a restart that does not pay yet waits), or start
-            # over from it, dropping more than the view shows (ADR-0009/C4)
+            # over from it, dropping more than the view shows (lion1 ADR-0009/C4)
             post = view
             if folded is not None:
                 post = self._fold(run, _consumed(run) + (dataclasses.replace(folded, at=r.seq),))
@@ -1987,7 +1987,7 @@ def _model(backend: Any) -> str:
 
 def _consumed(run: Run) -> tuple[Directive, ...]:
     """The hides of what a program consumed since the last notification, dated at each consumption
-    (ADR-0008/D3), so a show the program made after one stands over it."""
+    (ADR-0155/D3), so a show the program made after one stands over it."""
     by_at: dict[int, list[str]] = {}
     for alias, at in run.intermediates.items():
         by_at.setdefault(at, []).append(alias)
@@ -2011,7 +2011,7 @@ def _clock(seconds: float) -> str:
 
 
 def _spent(run: Run) -> Spent | None:
-    """The bound spent at a turn's start, in the order the record names them (ADR-0003/C2): time,
+    """The bound spent at a turn's start, in the order the record names them (ADR-0150/C2): time,
     cost, turns, idle turns, and the context figure the last notification told; a deadline that
     falls on the last turn reads time."""
     if over := _over(run):
@@ -2041,14 +2041,14 @@ def _read(text: str, language: str = "core", refused: str | None = None) -> Prog
     """A turn as the loop reads it, live or resumed; LNDLError is what the model is told."""
     if (
         refused
-    ):  # the backend refused the turn (a mixed response, ADR-0004/C4); the record keeps why
+    ):  # the backend refused the turn (a mixed response, ADR-0151/C4); the record keeps why
         raise lndl.LNDLError(refused)
     seen = "".join(
         c for c in text if unicodedata.category(c) != "Cf"
     )  # zero-width characters hide nothing
     if frame := _SYSTEM_FRAME.search(seen):
         # a model that writes the loop's own frame goes on as if the results in it were real, so none
-        # of it runs (ADR-0004/C4). A mention is refused too: every rule that spared the tag in
+        # of it runs (ADR-0151/C4). A mention is refused too: every rule that spared the tag in
         # backticks also spared a frame made to look like one
         line = len(_BREAK.findall(seen, 0, frame.start())) + 1
         shown = _BREAK.split(seen[frame.start() :], 1)[0].strip()
@@ -2088,7 +2088,7 @@ def _admit(run: Run, program: Program, seq: int) -> list[tuple[Lvar, str | None]
 
 
 class _Failed(Exception):  # noqa: N818 -- control-flow signal, not an error
-    """A block finished Failed: nothing after it runs, in it or around it (ADR-0008/C7)."""
+    """A block finished Failed: nothing after it runs, in it or around it (ADR-0155/C7)."""
 
 
 class _Limit(asyncio.Timeout):
@@ -2113,7 +2113,7 @@ class _Limit(asyncio.Timeout):
 
 
 class _Walk:
-    """One program over the dispatcher (ADR-0008/D1, D3): a command runs as its own task when its block
+    """One program over the dispatcher (ADR-0155/D1, D3): a command runs as its own task when its block
     reaches it, a value is computed when first read, and a branch's control result gates the rest of
     its block. The results a reader that settled ok read are consumed: the next notification hides
     them."""
@@ -2442,7 +2442,7 @@ def _coerce(spec: Spec, fld: str, value: Any) -> Any:
     """Text arriving for a field. Kept as written wherever the field takes text (`str`, `str | int`,
     a Literal of strings): a quoted value in a dict literal means the string. Read as a JSON or
     Python literal only for a field that cannot take text at all (a list, a number, a bool: what a
-    namespaced lvar holds when its field is not text). The Spec stays the validator (ADR-0001/C1)."""
+    namespaced lvar holds when its field is not text). The Spec stays the validator (ADR-0148/C1)."""
     info = spec.model_fields.get(fld)
     if info is None or not isinstance(value, str):
         return value
@@ -2527,7 +2527,7 @@ async def _settle(
 
 
 def _left(run: Run) -> float | None:
-    """What the time budget leaves: the deadline beside a settle (ADR-0003/S3); None without one."""
+    """What the time budget leaves: the deadline beside a settle (ADR-0150/S3); None without one."""
     if run.bounds["time_budget"] is None:
         return None
     return max(0.0, run.bounds["time_budget"] - run.elapsed)
@@ -2550,9 +2550,9 @@ async def _waited(task: asyncio.Future) -> Any:
 
 async def _reap(run: Run) -> None:
     """At the run's end, whatever is still pending is cancelled and waited for, so its cancelled
-    RESULT is on the record when `run` returns and no command task outlives it (ADR-0002/C1); every
+    RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C1); every
     task no settle saw through is seen through here, so a defect in one `OUT{}` did not name is raised
-    before the run returns (ADR-0002/S5)."""
+    before the run returns (ADR-0149/S5)."""
     for task in run.pending.values():
         task.cancel()
     await _settle(run, list(run.tasks), by_deadline=False)
@@ -2573,7 +2573,7 @@ async def _reaped(run: Run) -> bool:
 
 
 def _closure(run: Run) -> str:
-    """The SYSTEM entry a run that ends by an outcome appends after the reap (ADR-0006/C1): the outcome
+    """The SYSTEM entry a run that ends by an outcome appends after the reap (ADR-0153/C1): the outcome
     and the commands cancelled since the last notification, which no notification told."""
     last = run.record.latest(Kind.SYSTEM)
     since = last.seq if last is not None else -1
@@ -2628,7 +2628,7 @@ def _deref(run: Run, key: str, value: Any) -> Any:
 
 
 def _captured(value: Any, memo: dict[int, Any] | None = None) -> Any:
-    """A value as a capture holds it (ADR-0007/C1): a scalar shared, a list, dict, set or tuple copied,
+    """A value as a capture holds it (ADR-0154/C1): a scalar shared, a list, dict, set or tuple copied,
     a Spec instance or a Result rebuilt on captured fields and extras; a value reached twice, or a list
     or dict holding itself, is copied once."""
     memo = {} if memo is None else memo
@@ -2762,7 +2762,7 @@ def _message(v: ViewEntry) -> Message:
         res: Result = e.content
         body = _text(res.value) if res.ok else f"error: {res.error}"
         # the command that landed; a failed one left the view as it was. A session-keeping backend reads
-        # what a directive changed off the view itself, never off this mark (ADR-0009/C4)
+        # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
         spec = res.spec if res.ok else None
         return Message("user", f"[{e.name} {e.alias} {res.spec}] {body}", name=e.name, spec=spec)
     label = e.name
