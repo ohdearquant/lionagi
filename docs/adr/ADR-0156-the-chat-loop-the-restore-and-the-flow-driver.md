@@ -171,6 +171,9 @@ goes on in its place.
   folds what it is handed, and the host or an adapter hands it.
 - A fanout's width bounds one step. Nothing bounds runs across flows, or against a day's cost; that
   is the host's admission control.
+- Nothing bounds a fanout's length either: `each` may name an earlier step's output, a list the
+  model wrote, and the step opens one run per item however many there are. A host that runs flows
+  over model-made lists bounds the count before it admits them.
 - Nothing bounds a chain: a run that continues another replays the whole chain. A fold point, after
   which a continuation starts fresh, is not decided here.
 - The moved modules' comments cite this repository's records: lion1's 0001 to 0008 by their numbers
