@@ -214,10 +214,17 @@ def test_native_calls_become_the_answers_text_then_each_call_as_its_command():
     lines = text.splitlines()
     assert lines[0] == "Reading it." and lines[1] == "<lact call_1>fs.read(path='a.txt')</lact>"
     assert lines[2].endswith(">echo()</lact>")  # no arguments: a command with no fields
-    assert lines[3].endswith(">echo(arguments='[1, 2]')</lact>")  # not an object: handed on whole
-    assert lines[4].endswith(">echo(arguments='{\"x\": NaN}')</lact>")  # not JSON: handed on whole
+    # not an object, and not JSON: no command, the command named and the text given beside it
+    assert lines[3].endswith(">unread_arguments(name='echo', arguments='[1, 2]')</lact>")
+    assert lines[4].endswith(">unread_arguments(name='echo', arguments='{\"x\": NaN}')</lact>")
     p = parse(text)
-    assert [la.name for la in p.lacts] == ["fs.read", "echo", "echo", "echo", "echo"]
+    assert [la.name for la in p.lacts] == [
+        "fs.read",
+        "echo",
+        "unread_arguments",
+        "unread_arguments",
+        "echo",
+    ]
     aliases = [la.alias for la in p.lacts]
     # an id the parser reads is the alias; one it does not, or one used again, is derived
     assert aliases[0] == "call_1" and aliases[4] == "call_5" and len(set(aliases)) == 5
@@ -248,11 +255,12 @@ def test_a_native_call_naming_no_offered_tool_is_one_the_runtime_refuses_with_th
         {"n": float("inf")},  # one the transport already read
     ],
 )
-def test_arguments_that_cannot_be_written_as_the_commands_fields_go_on_whole(arguments):
+def test_arguments_that_cannot_be_written_as_the_commands_fields_reach_no_command(arguments):
     calls = [{"id": "c1", "function": {"name": "echo", "arguments": arguments}}]
     p = parse(native_calls_text("", calls, {"echo": "echo"}))
     (la,) = p.lacts
-    assert la.name == "echo" and set(la.args) == {"arguments"}
+    assert la.name == "unread_arguments" and set(la.args) == {"name", "arguments"}
+    assert la.args["name"] == "echo" and isinstance(la.args["arguments"], str)
 
 
 def test_a_name_outside_the_command_form_is_one_call_the_runtime_refuses_with_the_name_given():
