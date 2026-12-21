@@ -872,6 +872,39 @@ class Actor:
         self.bus.emit("inbox.queued", actor=self.name, handle=handle.id, origin=context.actor.name)
         return handle
 
+    async def call(
+        self, run: Run, name: str, args: dict[str, Any], *, alias: str = "call"
+    ) -> Result:
+        """One command from outside the model's text: a command-line agent's tool call, which reaches
+        the run's handlers over MCP (lionagi ADR-0157 D6). It takes every command's path (the
+        profile's names, validation, the privilege check, the before hooks, the handler, the after
+        hooks) and lands one RESULT on the run's record, which is returned. The entry is named
+        *alias*, suffixed with the record's next seq while the record, a running command or a value
+        holds that name. A cancel while it runs lands the command as cancelled and is raised on."""
+        if self.runs.get(run.id) is not run:
+            raise ValueError(f"run {run.id} is not a live run of {self.name}")
+        if alias.startswith("_"):
+            raise ValueError(
+                f"alias {alias!r} starts with _, which the record keeps for its own names"
+            )
+        chosen, n = alias, run.record.seq
+        while run.record.get(chosen) is not None or chosen in run.pending or chosen in run.values:
+            chosen, n = f"{alias}_{n}", n + 1
+        la = Lact(chosen, name, dict(args))
+        admitted = asyncio.get_running_loop().create_future()
+        admitted.set_result(None)  # nothing else of a turn is admitted with it
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("Actor.call runs inside a task")
+        run.pending[chosen] = task  # the name is held while it runs: a twin takes the next one
+        await self._perform(run, la, self.subset(run.profile), admitted)
+        entry = run.record.get(chosen)
+        if entry is None or not isinstance(entry.content, Result):
+            return Result(
+                name, False, error="its result did not land on the record", reason="failed"
+            )
+        return entry.content
+
     # the loop
 
     async def run(
