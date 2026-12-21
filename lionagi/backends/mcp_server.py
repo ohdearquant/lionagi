@@ -15,9 +15,16 @@ The server takes one connection, the first that presents this turn's secret, run
 refuses every other, each refusal kept in `refused`. Each tool it offers is one of the handlers the
 run's profile names, under its spec's name with every character a model's tool name may not hold
 written `_`, and its input schema is the spec's JSON schema. A call goes through `Actor.call`, so it
-is checked and lands on the run's record as any command does. At the turn's end the server closes
-the socket, cancels the calls still running (each lands as cancelled), removes the directory and
-forgets the secret.
+is checked and lands on the run's record as any command does. The server runs at most
+`_IN_FLIGHT` of the client's requests at once and answers one past them with an error, unrun. A
+request the client gives up on (`notifications/cancelled`) is cancelled: its call lands as
+cancelled, and the client is sent no answer to it, as MCP has it. One cancelled before its call
+reaches the actor (the cancel read in the same pass as its request) never runs and leaves nothing
+on the record. A cancel that arrives while the
+answer is already being sent is too late: the client may still receive that answer, which MCP lets
+it drop, and the call stands on the record as it ended. At the turn's end the server
+closes the socket, cancels the calls still running (each lands as cancelled), removes the
+directory and forgets the secret.
 """
 
 from __future__ import annotations
@@ -49,6 +56,9 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 BRIDGE = Path(__file__).with_name("_mcp_bridge.py")
 _HELLO_S = 5.0  # how long a connection has to present its secret once it has connected
 _LIMIT = 16 * 1024 * 1024  # the longest message a client may send, in bytes
+# the most requests the client may have running at once: one past them is answered with an error and
+# never run, so a client cannot pile up handler work without end
+_IN_FLIGHT = 16
 _UNSAID = re.compile(r"[^A-Za-z0-9_-]")  # what a model's tool name may not hold
 _CANCELLED = "the call was cancelled before it finished; it is on the record as cancelled"
 
@@ -110,6 +120,8 @@ class ToolServer:
         self._closed = False
         self._connections: set[asyncio.Task] = set()
         self._calls: set[asyncio.Task] = set()
+        self._running: dict[int | str, asyncio.Task] = {}  # the client's requests by id
+        self._given_up: set[asyncio.Task] = set()  # requests the client cancelled: never answered
         self._writing = asyncio.Lock()
 
     async def __aenter__(self) -> ToolServer:
@@ -230,8 +242,9 @@ class ToolServer:
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Read the client's messages until it goes away. Each request runs in a task of its own, so
-        calls that arrive together run together; a call still running when the client goes away
-        settles and lands all the same."""
+        calls that arrive together run together, up to `_IN_FLIGHT` of them; one past them is
+        answered with an error at once and never runs. A call still running when the client goes
+        away settles and lands all the same."""
         while True:
             try:
                 line = await reader.readline()
@@ -252,10 +265,40 @@ class ToolServer:
                 await self._send(writer, _error(ident, -32600, "not a JSON-RPC 2.0 message"))
                 continue
             if "method" not in message or "id" not in message:
-                continue  # a notification, or an answer to a request this server never makes
+                # a notification, or an answer to a request this server never makes: only a cancel
+                # does anything
+                if message.get("method") == "notifications/cancelled":
+                    self._cancel(message.get("params"))
+                continue
+            key = _key(message["id"])
+            if key is not None and key in self._running:
+                taken = "a request with this id is still running; this one was not run"
+                await self._send(writer, _error(message["id"], -32600, taken))
+                continue
+            if len(self._calls) >= _IN_FLIGHT:
+                busy = (
+                    f"{_IN_FLIGHT} requests are already running; this one was not run: send it "
+                    "again once one of them has answered"
+                )
+                await self._send(writer, _error(message["id"], -32000, busy))
+                continue
             call = asyncio.create_task(self._request(message, writer))
             self._calls.add(call)
             call.add_done_callback(self._calls.discard)
+            call.add_done_callback(self._given_up.discard)
+            if key is not None:
+                self._running[key] = call
+                call.add_done_callback(lambda _, key=key: self._running.pop(key, None))
+
+    def _cancel(self, params: Any) -> None:
+        """The client gave up on the request `params` names: it is cancelled, its call lands as
+        cancelled, and the client is sent no answer to it. A request that is not running, or a
+        cancel that names none, changes nothing."""
+        key = _key(params.get("requestId")) if isinstance(params, dict) else None
+        task = self._running.get(key) if key is not None else None
+        if task is not None and not task.done():
+            self._given_up.add(task)
+            task.cancel()
 
     async def _request(self, message: dict[str, Any], writer: asyncio.StreamWriter) -> None:
         ident, method, params = message["id"], message["method"], message.get("params")
@@ -279,8 +322,9 @@ class ToolServer:
                     answer = await self._call(ident, params)
                 except asyncio.CancelledError:
                     # cancelled from the actor's side (its alias, or the run's end): the client hears
-                    # so; at the turn's end the connection goes with the server and hears nothing
-                    if not self._closed:
+                    # so; at the turn's end the connection goes with the server and hears nothing,
+                    # and a request the client cancelled itself is not answered
+                    if not self._closed and asyncio.current_task() not in self._given_up:
                         await self._send(writer, _tool(ident, _CANCELLED, error=True))
                     raise
             else:
@@ -317,6 +361,14 @@ class ToolServer:
             with contextlib.suppress(ConnectionError):
                 writer.write(data)
                 await writer.drain()
+
+
+def _key(ident: Any) -> int | str | None:
+    """A request id the server can find its request by: a string or an integer (`true` is no id,
+    though it equals 1), else None."""
+    if isinstance(ident, str) or (isinstance(ident, int) and not isinstance(ident, bool)):
+        return ident
+    return None
 
 
 def _answer(ident: Any, result: dict[str, Any]) -> dict[str, Any]:

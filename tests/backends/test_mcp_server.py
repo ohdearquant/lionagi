@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
+from lionagi.backends import mcp_server
 from lionagi.backends.mcp_server import BRIDGE, PROTOCOL_VERSIONS, ToolServer, ToolServerError
 from lionagi.runtime import Actor, Kind, Profile, Run, RunRequest
 
@@ -262,6 +263,37 @@ def test_calls_that_arrive_together_run_together_and_each_lands_once():
     assert len({e.alias for e in rows}) == 2
 
 
+def test_a_request_past_the_ones_in_flight_is_answered_with_an_error_and_never_runs(monkeypatch):
+    """The client may have at most `_IN_FLIGHT` requests running: one past them is answered at once
+    with an error and never runs, and once one of them has answered the next is taken."""
+    monkeypatch.setattr(mcp_server, "_IN_FLIGHT", 2)
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            for ident, key in ((1, "a"), (2, "b"), (3, "c")):
+                await client.send(ident, "tools/call", {"name": "slow", "arguments": {"key": key}})
+            turned = await client.read()  # while the two running calls are still held
+            await _until(lambda: len(w.entered) == 2)
+            _gate(w, "a").set()
+            done = await client.read()
+            await client.send(4, "tools/call", {"name": "slow", "arguments": {"key": "d"}})
+            await _until(lambda: len(w.entered) == 3)
+            for key in ("b", "d"):
+                _gate(w, key).set()
+            rest = [await client.read(), await client.read()]
+            await client.close()
+            return turned, done, rest
+
+    turned, done, rest = _go(main)
+    assert turned["id"] == 3 and turned["error"]["code"] == -32000
+    assert "2 requests are already running; this one was not run" in turned["error"]["message"]
+    assert done["id"] == 1 and sorted(a["id"] for a in rest) == [2, 4]
+    assert w.entered == ["a", "b", "d"]
+    assert sorted(e.content.value for e in _results(w.run)) == ["done a", "done b", "done d"]
+
+
 def test_a_call_whose_client_went_away_still_settles_and_lands_once():
     w = _world()
 
@@ -405,6 +437,129 @@ def test_a_call_cancelled_from_the_actors_side_is_answered_and_lands_as_cancelle
         ("note", None),
     ]
     assert w.run.pending == {}
+
+
+def _cancel_line(params: Any) -> bytes:
+    return (
+        json.dumps(
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": params}
+        ).encode()
+        + b"\n"
+    )
+
+
+@pytest.mark.parametrize("ident", [1, "one"])
+def test_a_call_the_client_cancels_lands_as_cancelled_and_is_never_answered(ident):
+    """`notifications/cancelled` naming a running request cancels its call, which lands as
+    cancelled while the turn goes on; the client is sent no answer to it, so the next line it reads
+    answers what it asked next. Both command-line agents name the request by its id and give a
+    reason."""
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            await client.send(ident, "tools/call", {"name": "slow", "arguments": {"key": "a"}})
+            await _until(lambda: w.entered == ["a"])
+            await client.raw(_cancel_line({"requestId": ident, "reason": "user-cancel"}))
+            await _until(lambda: len(_results(w.run)) == 1)  # landed before the turn's end
+            after = await client.ask(2, "ping")
+            await client.close()
+            return after
+
+    after = _go(main)
+    assert after == {"jsonrpc": "2.0", "id": 2, "result": {}}
+    (row,) = _results(w.run)
+    assert (row.content.spec, row.content.ok, row.content.reason) == ("slow", False, "cancelled")
+    assert w.run.pending == {}
+
+
+def test_a_request_cancelled_before_it_starts_never_runs_and_is_never_answered():
+    """A cancel the server reads in the same pass as its request, before the request's task has
+    run: the handler never runs, nothing lands on the record, no answer is sent, and the id is free
+    again."""
+    w = _world()
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "slow", "arguments": {"key": "a"}},
+    }
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            await client.raw(json.dumps(request).encode() + b"\n" + _cancel_line({"requestId": 1}))
+            after = await client.ask(2, "ping")
+            _gate(w, "b").set()
+            again = await client.call(1, "slow", {"key": "b"})
+            await client.close()
+            return after, again
+
+    after, again = _go(main)
+    assert after == {"jsonrpc": "2.0", "id": 2, "result": {}}  # the next line answers the ping
+    assert again["content"][0]["text"] == "done b" and w.entered == ["b"]
+    (row,) = _results(w.run)
+    assert row.content.ok and row.content.value == "done b"
+    assert w.run.pending == {}
+
+
+def test_a_cancel_that_names_no_running_request_changes_nothing():
+    """An id of another type, one not running, one that is no id, and a cancel naming nothing all
+    leave the running call alone, and none is answered."""
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            await client.send(1, "tools/call", {"name": "slow", "arguments": {"key": "a"}})
+            await _until(lambda: w.entered == ["a"])
+            for params in (
+                {"requestId": "1"},
+                {"requestId": 7},
+                {"requestId": True},
+                {"requestId": [1]},
+                {},
+                [1],
+                None,
+            ):
+                await client.raw(_cancel_line(params))
+            pinged = await client.ask(2, "ping")
+            _gate(w, "a").set()
+            done = await client.read()
+            await client.close()
+            return pinged, done
+
+    pinged, done = _go(main)
+    assert pinged["id"] == 2 and pinged["result"] == {}
+    assert done["id"] == 1 and done["result"]["content"][0]["text"] == "done a"
+    (row,) = _results(w.run)
+    assert row.content.ok and row.content.value == "done a"
+
+
+def test_a_request_whose_id_is_still_running_is_refused_and_never_runs():
+    """Two requests running under one id could not be told apart by a cancel: the second is
+    refused unrun, and the id is free again once the first has answered."""
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            await client.send(1, "tools/call", {"name": "slow", "arguments": {"key": "a"}})
+            await _until(lambda: w.entered == ["a"])
+            refused = await client.ask(1, "tools/call", {"name": "slow", "arguments": {"key": "b"}})
+            _gate(w, "a").set()
+            first = await client.read()
+            _gate(w, "c").set()
+            again = await client.call(1, "slow", {"key": "c"})
+            await client.close()
+            return refused, first, again
+
+    refused, first, again = _go(main)
+    assert refused["id"] == 1 and refused["error"]["code"] == -32600
+    assert "still running" in refused["error"]["message"]
+    assert first["result"]["content"][0]["text"] == "done a"
+    assert again["content"][0]["text"] == "done c" and w.entered == ["a", "c"]
 
 
 def test_one_client_per_turn_and_a_second_is_refused_while_the_first_is_served():

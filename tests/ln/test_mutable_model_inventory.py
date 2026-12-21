@@ -475,6 +475,18 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
     ): "``importlib.abc.MetaPathFinder``, the import system's finder base",
     (
         "lionagi.backends._transport",
+        "_BoundHTTPHandler",
+        "class-base-unresolved",
+        "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPHandler', ctx=Load())",
+    ): "``urllib.request.HTTPHandler``, the standard library's http handler",
+    (
+        "lionagi.backends._transport",
+        "_BoundHTTPSHandler",
+        "class-base-unresolved",
+        "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPSHandler', ctx=Load())",
+    ): "``urllib.request.HTTPSHandler``, the standard library's https handler",
+    (
+        "lionagi.backends._transport",
         "_NoRedirect",
         "class-base-unresolved",
         "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPRedirectHandler', ctx=Load())",
@@ -504,6 +516,12 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "type-call",
         "Call(func=Name(id='type', ctx=Load()), args=[Name(id='name', ctx=Load()), Tuple(elts=[Name(id='Node', ctx=Load())], ctx=Load()), Name(id='namespace', ctx=Load())], keywords=[])",
     ): "a node class built by a factory",
+    (
+        "lionagi.backends._transport",
+        "_bound_tls",
+        "type-call",
+        "Call(func=Name(id='type', ctx=Load()), args=[JoinedStr(values=[Constant(value='_Bound'), FormattedValue(value=Attribute(value=Name(id='cls', ctx=Load()), attr='__name__', ctx=Load()), conversion=-1)]), Tuple(elts=[Name(id='_BoundTLS', ctx=Load()), Name(id='cls', ctx=Load())], ctx=Load()), Dict(keys=[], values=[])], keywords=[])",
+    ): "a TLS socket class combined with the request-deadline mixin, not a model",
     # An assignment to a class authority outside a class body; here it rebinds one
     # connection object's class to a stop-once subclass, on an object the scan does
     # not inventory:
@@ -542,6 +560,32 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "model-config-value",
         "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='alias_generator', value=Name(id='_to_camel', ctx=Load())), keyword(arg='populate_by_name', value=Constant(value=True)), keyword(arg='extra', value=Constant(value='forbid'))]))",
     ): "a config whose alias generator is a callable",
+    # A backend dataclass (no model) keeping one session per run: its session state is parked and
+    # restored by name, from a fixed tuple of field names or a call's own outcome:
+    (
+        "lionagi.backends.claude_code",
+        "ClaudeCodeSession._keep",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='key', ctx=Load()), Name(id='value', ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
+    (
+        "lionagi.backends.claude_code",
+        "ClaudeCodeSession._switch",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='k', ctx=Load()), Subscript(value=Name(id='saved', ctx=Load()), slice=Name(id='k', ctx=Load()), ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
+    (
+        "lionagi.backends.codex",
+        "CodexSession._keep",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='key', ctx=Load()), Name(id='value', ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
+    (
+        "lionagi.backends.codex",
+        "CodexSession._switch",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='k', ctx=Load()), Subscript(value=Name(id='saved', ctx=Load()), slice=Name(id='k', ctx=Load()), ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
     # An attribute assignment whose owner is not a plain name; here each increments a
     # counter field on an object held in a dict slot:
     (
