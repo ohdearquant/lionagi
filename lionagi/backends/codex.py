@@ -323,7 +323,9 @@ class Codex:
         # this call's own directory: its retries reuse it, and it goes once the child is joined
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
         answered = 0  # attempts that came back, billed whether or not they answered
-        unknown = False  # an attempt killed at its timeout: what it used went unread
+        unknown = (
+            False  # an attempt killed at its timeout or with no totals: what it used went unread
+        )
         try:
             (scratch / "AGENTS.md").write_text(SCRATCH_AGENTS_MD)
             (scratch / "instructions.md").write_text(INSTRUCTIONS)
@@ -333,8 +335,8 @@ class Codex:
                 answered += 1
                 usage_total.update({k: v for k, v in usage.items() if isinstance(v, int)})
                 notes += seen
-                # its bill went unread: killed at its timeout, or ended with no reply and no totals
-                unknown = unknown or failure.startswith("timed out") or (text is None and not usage)
+                # its bill went unread: killed at its timeout, or ended with no totals, replied or not
+                unknown = unknown or failure.startswith("timed out") or not usage
                 if text is not None:
                     break
                 notes.append(f"attempt {attempt + 1} failed: {failure}")
@@ -762,10 +764,8 @@ class CodexSession(Codex):
                 unknown = unknown or lost
                 usage_total.update(usage)
                 notes += seen
-                # its bill went unread: killed at its timeout, or ended with no reply and no totals
-                unknown = (
-                    unknown or failure.startswith("timed out") or (text is None and not totals)
-                )
+                # its bill went unread: killed at its timeout, or ended with no totals, replied or not
+                unknown = unknown or failure.startswith("timed out") or not totals
                 if server is not None:
                     offered = {tool["name"] for tool in server.tools}
                     turned = _refused(raw.get("stream", ""), server.name, offered)

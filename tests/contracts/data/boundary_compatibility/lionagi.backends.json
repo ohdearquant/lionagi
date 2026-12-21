@@ -12,6 +12,9 @@
     "lionagi/backends/credentials.py": [
       "os.environ.get:self.variable"
     ],
+    "lionagi/backends/mcp_client.py": [
+      "os.environ:k"
+    ],
     "lionagi/backends/openrouter.py": [
       "os.environ.get:ENV"
     ]
@@ -40,6 +43,9 @@
     ],
     "lionagi/backends/markup.py": [
       "__all__ = (\"native_calls_text\", \"normalize\", \"tool_calls_text\")"
+    ],
+    "lionagi/backends/mcp_client.py": [
+      "__all__ = (\n    \"MCPClient\",\n    \"MCPError\",\n    \"MCPToolError\",\n    \"PROTOCOL_VERSION\",\n    \"handlers\",\n    \"qualified_name\",\n    \"register\",\n)"
     ],
     "lionagi/backends/mcp_server.py": [
       "__all__ = (\"BRIDGE\", \"PROTOCOL_VERSIONS\", \"ToolServer\", \"ToolServerError\")"
@@ -86,6 +92,15 @@
       "native_calls_text",
       "normalize",
       "tool_calls_text"
+    ],
+    "lionagi/backends/mcp_client.py": [
+      "MCPClient",
+      "MCPError",
+      "MCPTool",
+      "MCPToolError",
+      "handlers",
+      "qualified_name",
+      "register"
     ],
     "lionagi/backends/mcp_server.py": [
       "ToolServer",

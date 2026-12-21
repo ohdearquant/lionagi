@@ -80,6 +80,10 @@ turn = {"input_tokens": 100 + held // 4, "cached_input_tokens": 40 if resumed el
 state["replies"].append(text)
 state["totals"] = {k: state["totals"][k] + turn[k] for k in turn}
 json.dump(state, open(os.path.join(threads, thread), "w"))
+if "NOTOTALS" in prompt:  # a reply, and no totals printed for it
+    ev(type="item.completed", item={"type": "agent_message", "text": text})
+    open(out, "w").write(text)
+    sys.exit(0)
 printed = dict(state["totals"])
 if "LOWER" in prompt:  # a thread whose totals came back below the call before
     printed["input_tokens"] = 7
@@ -649,3 +653,12 @@ def test_a_timed_out_attempt_marks_the_calls_usage_unknown(cli):
         asyncio.run(asyncio.wait_for(s([SYSTEM, Message("user", "[_in0] HANG", name="_in0")]), 30))
     (call,) = s.calls
     assert call["usage_unknown"] is True and s.session_id is None
+
+
+def test_a_reply_that_printed_no_totals_marks_the_calls_usage_unknown(cli):
+    s = CodexSession(cli=cli)
+    text = asyncio.run(s([SYSTEM, Message("user", "[_in0] NOTOTALS", name="_in0")]))
+    assert "reply 1 of thread" in text
+    # it replied, and what it used went unread: unknown, never zero
+    (call,) = s.calls
+    assert call["usage_unknown"] is True

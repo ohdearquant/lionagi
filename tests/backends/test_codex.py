@@ -113,6 +113,11 @@ if "EMPTY" in prompt and n == 1:
     ev(type="turn.started")
     ev(type="turn.completed", usage={**usage, "output_tokens": 900, "reasoning_output_tokens": 900})
     sys.exit(0)
+if "NOTOTALS" in prompt:  # an answer, and no totals printed for it
+    ev(type="turn.started")
+    ev(type="item.completed", item={"type": "agent_message", "text": "an answer"})
+    open(out, "w").write("an answer")
+    sys.exit(0)
 if "BLANKFINAL" in prompt:  # commentary carried the answer, the final message came back empty
     ev(type="turn.started")
     ev(type="item.completed", item={"type": "agent_message", "text": '<lact r1>run(cmd="ls")</lact>'})
@@ -650,6 +655,13 @@ def test_a_transient_failure_is_retried_and_the_attempts_are_recorded(fake_cli):
     assert any(n.startswith("attempt 1 failed: exited 1: ") and "429" in n for n in call["notes"])
     # the failed attempt printed no totals: what it used went unread, not nothing
     assert call["usage_unknown"] is True
+
+
+def test_an_answer_that_printed_no_totals_marks_the_calls_usage_unknown(fake_cli):
+    backend = Codex(cli=fake_cli)
+    assert asyncio.run(backend([Message("user", "NOTOTALS")])) == "an answer"
+    # it answered, and what it used went unread: unknown, never zero
+    assert backend.calls[-1]["usage_unknown"] is True
 
 
 def test_an_empty_answer_is_retried_and_both_attempts_usage_is_counted(fake_cli):
