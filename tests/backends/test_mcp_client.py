@@ -163,7 +163,9 @@ def test_a_tools_answer_is_its_structured_content_else_its_text_and_a_failure_ra
 
     got = _go(main)
     assert got["shape"] == {"n": 4}
-    assert got["parts"] == "first\n[image image/png]\ninside\n[resource_link file:///b]"
+    assert got["parts"] == (
+        "first\n[image image/png]\ninside\n[resource_link file:///b]\n[resource]"
+    )
     assert got["after"] == "abab"  # a failed call leaves the server spoken to
 
 
@@ -235,6 +237,8 @@ def test_a_server_that_never_answers_its_start_times_out_and_is_stopped(tmp_path
 
     _go(main)
     assert client.proc.returncode is not None
+    # a start is never cancelled at the server: it is stopped instead
+    assert not any(m.get("method") == "notifications/cancelled" for m in _log(tmp_path / "log"))
 
 
 def test_stopping_kills_a_server_that_outlives_its_input_and_terminate(tmp_path):
@@ -288,6 +292,54 @@ def test_a_call_cancelled_while_it_waits_is_cancelled_at_the_server(tmp_path):
     ]
     (note,) = [m for m in _log(log) if m.get("method") == "notifications/cancelled"]
     assert note["params"]["requestId"] == asked["id"]
+
+
+def test_a_call_not_answered_in_time_is_cancelled_at_the_server(tmp_path):
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, call_timeout=0.5) as client:
+            with pytest.raises(MCPError, match="did not answer tools/call within 0.5 s"):
+                await client.call("slow", {})
+            await _until(
+                lambda: any(m.get("method") == "notifications/cancelled" for m in _log(log))
+            )
+            return await client.call("echo", {"text": "on"})
+
+    assert _go(main) == "on"
+    (asked,) = [
+        m for m in _log(log) if m.get("method") == "tools/call" and m["params"]["name"] == "slow"
+    ]
+    (note,) = [m for m in _log(log) if m.get("method") == "notifications/cancelled"]
+    assert note["params"] == {
+        "requestId": asked["id"],
+        "reason": "the client stopped waiting after 0.5 s",
+    }
+
+
+def test_answers_under_ids_the_client_never_gave_are_let_go(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "oddids", call_timeout=10) as client:
+            return [await client.call("echo", {"text": t}) for t in ("a", "b")]
+
+    # a list or an object id, a float equal to the id and its string are none of them the answer
+    assert _go(main) == ["a", "b"]
+
+
+def test_a_fault_in_the_reader_fails_what_waits_and_what_follows(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "asks") as client:
+
+            async def broken(message):
+                raise RuntimeError("cannot answer")
+
+            client._answer = broken  # the server's request during the call meets a fault
+            with pytest.raises(MCPError, match="could not be read: RuntimeError: cannot answer"):
+                await asyncio.wait_for(client.call("slow", {}), 10)
+            with pytest.raises(MCPError, match="could not be read"):
+                await client.call("echo", {"text": "x"})
+
+    _go(main)
 
 
 def test_the_servers_own_requests_are_answered_and_stray_output_is_let_go(tmp_path):

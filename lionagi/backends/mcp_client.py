@@ -202,8 +202,8 @@ class MCPClient:
         return content
 
     async def request(self, method: str, params: Any = None, timeout: float | None = None) -> Any:
-        """One request and its answer's result. A request cancelled while it waits is cancelled at
-        the server too."""
+        """One request and its answer's result. A request cancelled while it waits, or not answered
+        within `timeout`, is cancelled at the server too."""
         if self._gone is not None:
             raise MCPError(self._gone)
         ident = next(self._ids)
@@ -217,19 +217,26 @@ class MCPClient:
             async with asyncio.timeout(timeout):
                 return await waiting
         except TimeoutError:
+            await self._cancel(method, ident, f"the client stopped waiting after {timeout} s")
             raise MCPError(
                 f"server {self.name!r} did not answer {method} within {timeout} s"
             ) from None
         except asyncio.CancelledError:
-            if self._gone is None:
-                with contextlib.suppress(MCPError):
-                    note = {"requestId": ident, "reason": "the caller cancelled it"}
-                    await self._send(
-                        {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": note}
-                    )
+            await self._cancel(method, ident, "the caller cancelled it")
             raise
         finally:
             self._waiting.pop(ident, None)
+
+    async def _cancel(self, method: str, ident: int, reason: str) -> None:
+        """Tell the server a request is no longer waited for, so it can stop the work. A start is
+        never cancelled (MCP forbids it): a server that does not answer it is stopped instead."""
+        if method == "initialize" or self._gone is not None:
+            return
+        note = {"requestId": ident, "reason": reason}
+        with contextlib.suppress(MCPError):
+            await self._send(
+                {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": note}
+            )
 
     async def close(self) -> None:
         """Stop the server and wait for it; a request still waiting fails. A second close does
@@ -241,13 +248,11 @@ class MCPClient:
             if proc is not None and proc.returncode is None:
                 if proc.stdin is not None and not proc.stdin.is_closing():
                     proc.stdin.close()
-                for sig in (None, signal.SIGTERM, signal.SIGKILL):
-                    if sig is not None:
-                        _signal(proc, sig)
+                for kill in (None, False, True):  # its input closed, then terminate, then kill
+                    if kill is not None:
+                        _stop(proc, kill=kill)
                     try:
-                        await asyncio.wait_for(
-                            proc.wait(), None if sig == signal.SIGKILL else _GRACE
-                        )
+                        await asyncio.wait_for(proc.wait(), None if kill else _GRACE)
                         break
                     except TimeoutError:
                         continue
@@ -275,17 +280,40 @@ class MCPClient:
 
     async def _read(self) -> None:
         """Read the server's messages until its output ends: an answer settles its request, a
-        request of the server's is answered, a notification is let go."""
+        request of the server's is answered, a notification is let go. However the reading ends,
+        every request still waiting fails, so none waits for an answer nothing will read."""
         assert self.proc is not None and self.proc.stdout is not None
         why = "closed its output"
+        try:
+            try:
+                why = await self._receive(self.proc.stdout)
+            except Exception as e:  # a fault of this reader's own: the server is no longer heard
+                why = f"could not be read: {type(e).__name__}: {e}"
+            # the reading ended: wait a moment for the exit and the last of standard error, to say
+            # why
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.proc.wait(), _GRACE)
+            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.shield(self._tasks[1]), _GRACE)
+            code = self.proc.returncode
+            tail = self._stderr.decode(errors="replace").strip()
+            self._gone = self._gone or (
+                f"server {self.name!r} {why}"
+                + (f" and exited with code {code}" if code is not None else "")
+                + (f": {tail}" if tail else "")
+            )  # fmt: skip
+        finally:
+            self._fail(self._gone or f"server {self.name!r} {why}")
+
+    async def _receive(self, stream: asyncio.StreamReader) -> str:
+        """Settle requests from the server's messages until its output ends; says why it ended."""
         while True:
             try:
-                line = await self.proc.stdout.readline()
+                line = await stream.readline()
             except ValueError:  # longer than the limit: the stream is out of step, so it ends
-                why = f"sent a message over {_LIMIT} bytes"
-                break
+                return f"sent a message over {_LIMIT} bytes"
             if not line:
-                break
+                return "closed its output"
             try:
                 message = json.loads(line)
             except (ValueError, RecursionError):
@@ -296,7 +324,10 @@ class MCPClient:
                 if "id" in message:
                     await self._answer(message)
                 continue
-            waiting = self._waiting.get(message.get("id"))  # type: ignore[arg-type]
+            ident = message.get("id")
+            # this client's ids are ints: an answer under any other id (a list, an object, `true`,
+            # `2.0`) answers nothing of this client's, whatever it compares equal to
+            waiting = self._waiting.get(ident) if type(ident) is int else None
             if waiting is None or waiting.done():
                 continue
             error = message.get("error")
@@ -306,19 +337,6 @@ class MCPClient:
                 waiting.set_exception(MCPError(f"server {self.name!r}: {text} ({code})"))
             else:
                 waiting.set_result(message.get("result"))
-        # the output ended: wait a moment for the exit and the last of standard error, to say why
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self.proc.wait(), _GRACE)
-        with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-            await asyncio.wait_for(asyncio.shield(self._tasks[1]), _GRACE)
-        code = self.proc.returncode
-        said = f" with code {code}" if code is not None else ""
-        tail = self._stderr.decode(errors="replace").strip()
-        self._gone = self._gone or (
-            f"server {self.name!r} {why}" + (f" and exited{said}" if code is not None else "")
-            + (f": {tail}" if tail else "")
-        )  # fmt: skip
-        self._fail(self._gone)
 
     async def _drain(self) -> None:
         """Read the server's standard error, so a full pipe never stalls it, keeping the tail."""
@@ -345,13 +363,17 @@ class MCPClient:
                 waiting.set_exception(MCPError(why or f"server {self.name!r} is gone"))
 
 
-def _signal(proc: asyncio.subprocess.Process, sig: int) -> None:
-    """Send `sig` to the server's process group, which it leads, so a process it started goes too."""
+def _stop(proc: asyncio.subprocess.Process, *, kill: bool) -> None:
+    """Terminate, or kill, the server's process group, which it leads, so a process it started goes
+    too. Where there are no process groups (Windows) the server alone is stopped, and terminating
+    it there is already killing it."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         if hasattr(os, "killpg"):
-            os.killpg(proc.pid, sig)
-        else:  # no process groups here
-            proc.send_signal(sig)
+            os.killpg(proc.pid, signal.SIGKILL if kill else signal.SIGTERM)
+        elif kill:
+            proc.kill()
+        else:
+            proc.terminate()
 
 
 def _content(content: Any) -> str:
@@ -361,12 +383,13 @@ def _content(content: Any) -> str:
         if not isinstance(item, dict):
             continue
         kind = item.get("type")
+        resource = item["resource"] if isinstance(item.get("resource"), dict) else {}
         if kind == "text" and isinstance(item.get("text"), str):
             parts.append(item["text"])
-        elif kind == "resource" and isinstance((item.get("resource") or {}).get("text"), str):
-            parts.append(item["resource"]["text"])
+        elif kind == "resource" and isinstance(resource.get("text"), str):
+            parts.append(resource["text"])
         else:
-            uri = item.get("uri") or (item.get("resource") or {}).get("uri")
+            uri = item.get("uri") or resource.get("uri")
             what = " ".join(str(v) for v in (kind, item.get("mimeType"), uri) if v)
             parts.append(f"[{what}]")
     return "\n".join(parts)

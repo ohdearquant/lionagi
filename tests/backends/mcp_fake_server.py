@@ -95,10 +95,12 @@ def call(ident, params):
             {"type": "image", "data": "", "mimeType": "image/png"},
             {"type": "resource", "resource": {"uri": "file:///a", "text": "inside"}},
             {"type": "resource_link", "uri": "file:///b", "name": "b"},
+            {"type": "resource", "resource": "not an object"},
         ]
         answer(ident, {"content": content})
     elif name == "slow":
-        pass
+        if MODE == "asks":  # a request of the server's own while the call waits
+            send({"jsonrpc": "2.0", "id": "s9", "method": "ping"})
     elif name == "env":
         text(ident, json.dumps(sorted(os.environ)))
     elif name == "die":
@@ -143,6 +145,9 @@ def main():
                 page["nextCursor"] = str(start + PAGE)
             answer(ident, page)
         elif method == "tools/call":
+            if MODE == "oddids":  # answers under ids the client never gave, before the real one
+                for odd in ([ident], {"id": ident}, float(ident), str(ident)):
+                    text(odd, "not yours")
             call(ident, message["params"])
         else:
             send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "no method"}})

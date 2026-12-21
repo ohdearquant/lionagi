@@ -6,6 +6,16 @@
 - **Date**: 2026-08-08
 - **Relations**: extends ADR-0011
 
+## Amendment 1 (2026-12-21): the tool part of a name on the runtime
+
+On the runtime (ADR-0147), a model names a command as a dotted Python identifier, so a
+registered name cannot hold a hyphen. There the tool part of `mcp__{server}__{tool}` is the
+server's spelling with each `-` said as `_`: a server's `read-file` registers as
+`mcp__fs__read_file`. D2, D3 and D6 are unchanged: a call sends the server its own name for
+the tool, a server's tools register whole or not at all, and a qualified name over 64
+characters is refused. Two tools of one server whose names differ only by `-` and `_` would
+get one registered name, so the server is refused (D3).
+
 ## Context
 
 lionagi ships an MCP server whose entire surface is a single tool named `request`, and
