@@ -16,7 +16,9 @@ written `_`, and its input schema is the spec's JSON schema. A call goes through
 is checked and lands on the run's record as any command does. The server runs at most
 `_IN_FLIGHT` of the client's requests at once and answers one past them with an error, unrun. A
 request the client gives up on (`notifications/cancelled`) is cancelled: its call lands as
-cancelled, and the client is sent no answer to it, as MCP has it. At the turn's end the server
+cancelled, and the client is sent no answer to it, as MCP has it. A cancel that arrives while the
+answer is already being sent is too late: the client may still receive that answer, which MCP lets
+it drop, and the call stands on the record as it ended. At the turn's end the server
 closes the socket, cancels the calls still running (each lands as cancelled), removes the
 directory and forgets the secret.
 """
