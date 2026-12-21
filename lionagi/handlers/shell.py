@@ -6,6 +6,11 @@ not a shell: a command reads and writes whatever this process's user may, and re
 when the host does. Confinement is the host's job (a container, a virtual machine, a user of its
 own), so an application turns `bash` on by name only on a host that provides it.
 
+The shell is handed a short list of this process's environment and no credential, but that does
+not hide one from it: a process of the same user can read this process's environment
+(`/proc/<pid>/environ` on Linux, the process arguments on macOS). A credential the shell must not
+reach is kept out of this process too, by the host that confines it.
+
 The line runs in a process group of its own. When it ends, when its deadline passes, or when the
 call is cancelled, the whole group is killed, so nothing it started in the background outlives the
 call. A process that leaves the group on purpose (a new session) is not ended; its output is read
@@ -30,8 +35,10 @@ from lionagi.runtime.actor import Context, Handler
 
 __all__ = ("Bash", "bash_handler")
 
-# what the shell is given of this process's environment: its home, user, path, shell, temporary
-# directory, locale and time zone, and no credential; the backends keep the same names (ADR-0157 D6)
+# the names the shell's own environment is given from this process's: home, user, path, shell,
+# temporary directory, locale and time zone. It is the child's environment that carries no
+# credential; this process's is not out of its reach (see the module description). The backends
+# keep the same names (ADR-0157 D6).
 _ENV_KEPT = (
     "HOME",
     "USER",
