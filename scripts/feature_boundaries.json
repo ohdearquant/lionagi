@@ -137,6 +137,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.mcp_client": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.openrouter": {
       "layer": "adapter",
       "owner": "backends"
