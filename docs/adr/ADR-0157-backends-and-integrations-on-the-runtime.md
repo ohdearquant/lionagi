@@ -69,11 +69,15 @@ with it, and a process that leaves the group on purpose is not.
 
 What a tool returns is data. A search hit, a page, a file's text or a command's output enters the
 record as the result of the command that produced it and reaches the model as that result; nothing in
-it registers a handler, widens one or runs one. Every action stays gated where ADR-0147 and ADR-0152
-gate it: by the handlers the host registered and by each handler's declared effect. No handler can
-stop a page from asking the model to do something, so what the model can then do is bounded by the
-tools its host turned on: a host that turns on the web tools beside `bash` or `edit` gives text from
-the open internet a reader that holds those tools.
+it registers a handler, widens one or runs one. Every action stays gated where the runtime gates a
+command: by the handlers the host registered (ADR-0147 D8), by the privileges a handler requires of
+the run's profile, and by the actor's before hooks, which see each command with its arguments before
+it runs and may refuse it. A handler's declared effect orders commands (ADR-0152) and admits none.
+No handler can stop a page from asking the model to do something, so what the model can then do is
+bounded by the tools its host turned on: a host that turns on the web tools beside `bash` or `edit`
+gives text from the open internet a reader that holds those tools. Turning the tools on is not the
+safeguard for that pairing. Such a host holds each `bash` or `edit` command for its own approval in
+a before hook, or runs `bash` where the host confines it.
 
 The D9 row for ADR-0011 departs from that record's D2 in one point. A function becomes a handler
 whose spec is built from its signature, and there a parameter with a default is optional, where the
