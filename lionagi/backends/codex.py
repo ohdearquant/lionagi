@@ -502,9 +502,14 @@ class Codex:
                 "collab_tool_call",
             ):  # none with DISABLED and CHAT in force. The stream is no proof of that: it showed
                 # nothing of a sub-agent the model started, nor of its code-execution call (0.156.1)
-                notes.append(
-                    f"{item['type']}: {str(item.get('command') or item.get('tool') or item)[:120]}"
+                # an item is named as it starts and again as it completes, so each note says which
+                phase = kind.removeprefix("item.") if isinstance(kind, str) else kind
+                what = (
+                    f"{item.get('server')}.{item.get('tool')}"  # the server's tool, as it was called
+                    if item["type"] == "mcp_tool_call"
+                    else str(item.get("command") or item.get("tool") or item)
                 )
+                notes.append(f"{item['type']} {phase}: {what[:120]}")
         text = last.read_text() if last.exists() else ""
         if not text.strip():
             text = text_from_events or ""

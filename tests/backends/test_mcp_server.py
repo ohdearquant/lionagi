@@ -617,6 +617,35 @@ def test_the_directory_and_configuration_are_this_users_alone_and_the_secret_is_
     assert not server.directory.exists()
 
 
+def test_the_resource_requests_a_program_offers_its_model_are_refused_and_run_nothing():
+    """A program can offer its model tools of its own that read a server's resources whenever it is
+    given a server (Codex does). This server has none: each such request is answered as a method it
+    does not serve, and nothing lands on the record."""
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            asked = {"capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}
+            init = await client.ask(0, "initialize", {**asked, "protocolVersion": "2025-06-18"})
+            got = [
+                await client.ask(1, "resources/list", {}),
+                await client.ask(2, "resources/templates/list", {}),
+                await client.ask(3, "resources/read", {"uri": "lionagi://note"}),
+            ]
+            await client.close()
+            return init, got
+
+    init, got = _go(main)
+    assert init["result"]["capabilities"] == {"tools": {"listChanged": False}}
+    assert [(g["id"], g["error"]["code"], "result" in g) for g in got] == [
+        (1, -32601, False),
+        (2, -32601, False),
+        (3, -32601, False),
+    ]
+    assert _results(w.run) == []
+
+
 def test_messages_that_are_not_requests_it_serves_are_answered_with_their_error():
     w = _world()
 

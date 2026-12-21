@@ -237,7 +237,12 @@ def test_an_acting_session_runs_the_runs_handlers_through_the_turns_server_and_t
     assert len(bytes.fromhex(acted["secret"])) == 32 and acted["secret"] not in " ".join(argv)
     assert not Path(acted["directory"]).exists()
     call = s.calls[0]
-    assert "error" not in call and "mcp_tool_call: note" in call["notes"]
+    assert "error" not in call
+    # one call, named once as it started and once as it completed, by its server and tool
+    assert [n for n in call["notes"] if n.startswith("mcp_tool_call")] == [
+        "mcp_tool_call started: lionagi.note",
+        "mcp_tool_call completed: lionagi.note",
+    ]
 
 
 def test_a_call_the_cli_turned_away_before_it_reached_the_server_fails_the_turn(tmp_path):
