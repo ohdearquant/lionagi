@@ -7,5 +7,19 @@ tool, and registers it on its actor, so a tool the model may use is one the appl
 from .builtin import BUILTIN, builtin
 from .code import LocalTree, Tree
 from .function import function_handler
+from .web import Brave, Jina, SearchProvider, SearXNG, Tavily, WebError, web
 
-__all__ = ("BUILTIN", "LocalTree", "Tree", "builtin", "function_handler")
+__all__ = (
+    "BUILTIN",
+    "Brave",
+    "Jina",
+    "LocalTree",
+    "SearXNG",
+    "SearchProvider",
+    "Tavily",
+    "Tree",
+    "WebError",
+    "builtin",
+    "function_handler",
+    "web",
+)

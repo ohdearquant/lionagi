@@ -9,7 +9,8 @@
       "from .builtin import BUILTIN, builtin",
       "from .code import LocalTree, Tree",
       "from .function import function_handler",
-      "__all__ = (\"BUILTIN\", \"LocalTree\", \"Tree\", \"builtin\", \"function_handler\")"
+      "from .web import Brave, Jina, SearchProvider, SearXNG, Tavily, WebError, web",
+      "__all__ = (\n    \"BUILTIN\",\n    \"Brave\",\n    \"Jina\",\n    \"LocalTree\",\n    \"SearXNG\",\n    \"SearchProvider\",\n    \"Tavily\",\n    \"Tree\",\n    \"WebError\",\n    \"builtin\",\n    \"function_handler\",\n    \"web\",\n)"
     ],
     "lionagi/handlers/builtin.py": [
       "__all__ = (\"BUILTIN\", \"builtin\")"
@@ -22,6 +23,9 @@
     ],
     "lionagi/handlers/shell.py": [
       "__all__ = (\"Bash\", \"bash_handler\")"
+    ],
+    "lionagi/handlers/web.py": [
+      "__all__ = (\n    \"WebError\",\n    \"WebSearch\",\n    \"WebFetch\",\n    \"Hit\",\n    \"SearchProvider\",\n    \"SearXNG\",\n    \"Brave\",\n    \"Tavily\",\n    \"Jina\",\n    \"web\",\n)"
     ]
   },
   "public_definitions": {
@@ -48,6 +52,19 @@
     "lionagi/handlers/shell.py": [
       "Bash",
       "bash_handler"
+    ],
+    "lionagi/handlers/web.py": [
+      "Brave",
+      "Hit",
+      "Jina",
+      "SearXNG",
+      "SearchProvider",
+      "Tavily",
+      "WebError",
+      "WebFetch",
+      "WebSearch",
+      "html_text",
+      "web"
     ]
   }
 }
