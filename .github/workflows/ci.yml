@@ -752,6 +752,8 @@ jobs:
             - '.github/workflows/ci.yml'
           runtime:
             - 'lionagi/runtime/**'
+            # importing lionagi.runtime runs lionagi/__init__.py first
+            - 'lionagi/__init__.py'
             - 'tests/runtime/**'
             - 'tests/conftest.py'
             - 'tests/_shared_conftest.py'
