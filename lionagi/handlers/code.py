@@ -3,7 +3,7 @@ number, a directory's names, a search, and an edit that lands only where its tex
 
 They work through a `Tree`. `LocalTree` is a directory on this machine, so an edit is a write there;
 a tree held somewhere else implements the same four calls. Nothing is registered by importing this
-module: `code_handlers` and `file_handlers` return handlers for the application to register.
+module: `builtin` registers the ones an application names.
 """
 
 from __future__ import annotations
@@ -28,8 +28,6 @@ __all__ = (
     "ReadLines",
     "Search",
     "Tree",
-    "code_handlers",
-    "file_handlers",
     "numbered",
     "reend",
     "replace_once",
@@ -259,29 +257,16 @@ def _as_tree(tree: Tree | str | os.PathLike[str]) -> Tree:
     return LocalTree(tree) if isinstance(tree, (str, os.PathLike)) else tree
 
 
-def file_handlers(tree: Tree | str | os.PathLike[str]) -> tuple[Handler, Handler]:
-    """`read` and `list_dir` over `tree`, for an actor to register: a directory on this machine (a
-    `LocalTree` of it, nothing outside it) or any `Tree`. Both only read."""
-    files = _as_tree(tree)
+def _handlers(code: Tree) -> dict[str, Handler]:
+    """Each tool over `code`, by name. `edit` writes and every other one only reads. An edit reads
+    the file, replaces its text and writes it back, so two edits made here run one after the other."""
+    edits = asyncio.Lock()
 
     async def read(req: Read, ctx: Context) -> str:
-        return await files.read(req.path)
+        return await code.read(req.path)
 
     async def list_dir(req: ListDir, ctx: Context) -> list[str]:
-        return await files.list_dir(req.path)
-
-    return Handler(Read, read, effect="read"), Handler(ListDir, list_dir, effect="read")
-
-
-def code_handlers(tree: Tree | str | os.PathLike[str]) -> tuple[Handler, Handler, Handler]:
-    """`read_lines`, `search` and `edit` over `tree`, for an actor to register: a directory on this
-    machine (a `LocalTree` of it, nothing outside it) or any `Tree`.
-
-    `read_lines` and `search` only read; `edit` writes. An edit reads the file, replaces its text
-    and writes it back, so two edits through the same handlers run one after the other.
-    """
-    code = _as_tree(tree)
-    edits = asyncio.Lock()
+        return await code.list_dir(req.path)
 
     async def read_lines(req: ReadLines, ctx: Context) -> str:
         body, start, end, total = numbered(await code.read(req.path), req.start, req.end)
@@ -297,15 +282,17 @@ def code_handlers(tree: Tree | str | os.PathLike[str]) -> tuple[Handler, Handler
         new = req.new.replace("\r\n", "\n")  # a CRLF here is a line end, written as the file's own
         async with edits:
             before = await code.read(req.path)
-            crlf = (
-                "\r\n" in before
-            )  # matched as read_lines shows it, written with each line's ending
+            # matched as read_lines shows it, written back with each line's own ending
+            crlf = "\r\n" in before
             after = replace_once(before.replace("\r\n", "\n") if crlf else before, req.old, new)
             await code.write(req.path, reend(before, after) if crlf else after)
         return f"edited {req.path}: {before.count(chr(10))} -> {after.count(chr(10))} lines"
 
-    return (
+    made = (
+        Handler(Read, read, effect="read"),
+        Handler(ListDir, list_dir, effect="read"),
         Handler(ReadLines, read_lines, effect="read"),
         Handler(Search, search, effect="read"),
         Handler(Edit, edit, effect="write"),
     )
+    return {h.name: h for h in made}

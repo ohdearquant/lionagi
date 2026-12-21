@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.handlers import LocalTree, code_handlers, file_handlers
+from lionagi.handlers import BUILTIN, LocalTree, builtin
 from lionagi.handlers.code import Edit, numbered, reend, replace_once
-from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
+from lionagi.runtime import Actor, Kind, MemoryStore, Message, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 
 
@@ -46,12 +46,9 @@ def sample(root: Path) -> None:
 
 
 def results(store, tree, *turns: str) -> dict:
-    """The results of a scripted run with the code and file handlers over `tree`, by alias."""
+    """The results of a scripted run with every built-in tool over `tree`, by alias."""
     actor = Actor("c", store=store)
-    handlers = (*code_handlers(tree), *file_handlers(tree))
-    for handler in handlers:
-        actor.register(handler)
-    names = {h.name for h in handlers} | {h.name for h in DEFAULT_HANDLERS}
+    names = builtin(actor, tree, enable=BUILTIN) | {h.name for h in DEFAULT_HANDLERS}
     profile = Profile(name="c", specs=frozenset(names), system="x")
     run = asyncio.run(
         actor.run(profile, RunRequest(inputs=("go",), max_turns=len(turns)), scripted(*turns))
@@ -59,9 +56,10 @@ def results(store, tree, *turns: str) -> dict:
     return {e.alias: e.content for e in run.record if e.kind is Kind.RESULT}
 
 
-def test_the_handlers_are_named_for_their_specs_and_only_edit_writes(tmp_path):
-    handlers = {h.name: h.effect for h in (*code_handlers(tmp_path), *file_handlers(tmp_path))}
-    assert handlers == {
+def test_every_tool_is_named_for_its_spec_and_only_edit_writes(tmp_path, store):
+    actor = Actor("c", store=store)
+    assert builtin(actor, tmp_path, enable=BUILTIN) == frozenset(BUILTIN)
+    assert {name: actor.handlers[name].effect for name in BUILTIN} == {
         "read_lines": "read",
         "search": "read",
         "edit": "write",
@@ -235,8 +233,9 @@ def test_read_lines_shows_a_bare_carriage_return_as_text(tmp_path, store):
 
 
 def _edit(root: Path):
-    (_, _, edit) = code_handlers(root)
-    return edit.fn
+    actor = Actor("e", store=MemoryStore())
+    builtin(actor, root, enable=["edit"])
+    return actor.handlers["edit"].fn
 
 
 @pytest.mark.parametrize(
@@ -362,13 +361,11 @@ def test_the_local_tree_refuses_paths_that_leave_it(tmp_path):
 def test_a_link_out_made_after_the_tree_is_built_is_refused_by_every_tool(tmp_path, store, engine):
     outside, elsewhere, root = _outside(tmp_path)
     tree = local(root, engine)
-    handlers = (*code_handlers(tree), *file_handlers(tree))  # built before any link exists
+    actor = Actor("c", store=store)
+    names = builtin(actor, tree, enable=BUILTIN)  # registered before any link exists
+    names |= {h.name for h in DEFAULT_HANDLERS}
     (root / "late.py").symlink_to(outside)
     (root / "late_dir").symlink_to(elsewhere, target_is_directory=True)
-    actor = Actor("c", store=store)
-    for handler in handlers:
-        actor.register(handler)
-    names = {h.name for h in handlers} | {h.name for h in DEFAULT_HANDLERS}
     run = asyncio.run(
         actor.run(
             Profile(name="c", specs=frozenset(names), system="x"),
