@@ -178,8 +178,8 @@ class MCPClient:
     async def tools(self) -> list[dict[str, Any]]:
         """Every tool the server advertises, across its pages. `timeout` bounds the listing whole,
         so a server that answers each page at once with yet another cursor is still stopped, and a
-        server that advertises over `_TOOLS` tools, or whose pages hold over `_LISTED` bytes, is
-        refused."""
+        server that advertises over `_TOOLS` tools, or whose pages and cursors hold over `_LISTED`
+        bytes, is refused."""
         tools: list[dict[str, Any]] = []
         held = 0
         cursor: Any = None
@@ -211,6 +211,10 @@ class MCPClient:
                         raise MCPError(
                             f"server {self.name!r} gave tools/list a cursor it already gave"
                         )
+                    # a cursor is kept and sent back, so it counts as the pages do
+                    held += len(cursor.encode("utf-8", "surrogatepass"))
+                    if held > _LISTED:
+                        raise MCPError(f"server {self.name!r} listed tools over {_LISTED} bytes")
                     seen.add(cursor)
         except TimeoutError:
             raise MCPError(

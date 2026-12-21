@@ -160,6 +160,10 @@ def main():
                 tool = {"name": f"w{n}", "description": "x" * 100_000, "inputSchema": {}}
                 answer(ident, {"tools": [tool], "nextCursor": str(n + 1)})
                 continue
+            if MODE == "widecursor":  # empty pages, each with a long cursor, without end
+                n = int(cursor.split("-")[0]) if cursor else 0
+                answer(ident, {"tools": [], "nextCursor": f"{n + 1}-" + "x" * 100_000})
+                continue
             if MODE == "many":  # pages of a hundred tools, without end
                 n = int(cursor or 0)
                 tools = [

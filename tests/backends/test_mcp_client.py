@@ -481,6 +481,20 @@ def test_a_listing_whose_pages_hold_too_much_is_refused(tmp_path, monkeypatch):
     assert sum(m.get("method") == "tools/list" for m in _log(log)) == 10
 
 
+def test_a_listing_whose_cursors_hold_too_much_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_client, "_LISTED", 1_000_000)
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, "widecursor") as client:
+            with pytest.raises(MCPError, match="listed tools over 1000000 bytes"):
+                await client.tools()
+
+    _go(main)
+    # empty pages, so only the cursors count: the tenth passes the bound
+    assert sum(m.get("method") == "tools/list" for m in _log(log)) == 10
+
+
 def test_a_server_is_spoken_to_only_in_a_revision_the_client_speaks(tmp_path):
     async def main():
         async with _client(tmp_path / "older", "older") as client:
