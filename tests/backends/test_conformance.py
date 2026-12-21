@@ -567,17 +567,18 @@ def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend, dead
     model = backend.make(retries=0, deadline=deadline)
 
     async def go():
-        task = asyncio.ensure_future(model([Message("user", "hi")]))
-        while not entered.is_set():
-            await asyncio.sleep(0.01)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        try:
+            task = asyncio.ensure_future(model([Message("user", "hi")]))
+            while not entered.is_set():
+                await asyncio.sleep(0.01)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            # inside the loop: asyncio.run joins the held worker thread before it returns
+            release.set()
 
-    try:
-        asyncio.run(go())
-    finally:
-        release.set()
+    asyncio.run(go())
     call = model.calls[-1]
     assert call["error"] == "cancelled" and call["attempts"] == 1
     assert call["cost_complete"] is False  # the request was out: its bill is unknown, not absent
@@ -586,25 +587,40 @@ def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend, dead
 # the call's deadline (lionagi ADR-0029): one bound over the key's asking, every attempt and every wait
 
 _PAST = "no answer within the call's deadline of 0.2 s"
+# for a case that needs a request sent before the deadline: wide enough that a loaded machine still
+# sends it in time, and still far inside the 10 s hold and the 60 s wait it cuts
+_SENT_BY = 2.0
+_PAST_SENT = f"no answer within the call's deadline of {_SENT_BY:g} s"
 
 
 def test_a_request_still_out_at_the_deadline_ends_the_call_with_its_envelope(monkeypatch, backend):
-    release = threading.Event()
+    sent, release = threading.Event(), threading.Event()
+    out_when_ended: list[bool] = []
 
     def hold(req, timeout=None):
+        sent.set()
         release.wait(10)
         return _Response(backend.answer("late", 10), None)
 
     monkeypatch.setattr(_transport, "_open", hold)
-    model = backend.make(retries=0, deadline=0.2)
-    try:
-        with pytest.raises(backend.error, match=f"^{_PAST}$") as e:
-            _call(model)
-    finally:
-        release.set()
+    model = backend.make(retries=0, deadline=_SENT_BY)
+
+    async def go():
+        try:
+            await model([Message("user", "hi")])
+        finally:
+            # whether the request had gone out when the deadline ended the call, read before the
+            # hold is let go
+            out_when_ended.append(sent.is_set())
+            # inside the loop: asyncio.run joins the held worker thread before it returns
+            release.set()
+
+    with pytest.raises(backend.error, match=f"^{_PAST_SENT}$") as e:
+        asyncio.run(go())
+    assert out_when_ended == [True]
     assert e.value.__context__ is None
     (call,) = model.calls
-    assert call["error"] == _PAST and call["attempts"] == 1
+    assert call["error"] == _PAST_SENT and call["attempts"] == 1
     assert call["cost_complete"] is False  # the request was out: its bill is unknown, not absent
 
 
@@ -613,12 +629,12 @@ def test_a_wait_between_attempts_is_cut_at_the_deadline_and_nothing_more_is_sent
 ):
     recorded = Provider(Refused(429, headers={"Retry-After": "60"}), Ok(backend.answer("x", 10)))
     monkeypatch.setattr(_transport, "_open", recorded)
-    model = backend.make(retries=1, deadline=0.2)
-    with pytest.raises(backend.error, match=f"^{_PAST}$"):
+    model = backend.make(retries=1, deadline=_SENT_BY)
+    with pytest.raises(backend.error, match=f"^{_PAST_SENT}$"):
         _call(model)
     assert len(recorded.requests) == 1
     (call,) = model.calls
-    assert call["error"] == _PAST and call["attempts"] == 1
+    assert call["error"] == _PAST_SENT and call["attempts"] == 1
 
 
 def test_a_key_still_being_asked_for_at_the_deadline_ends_the_call_with_nothing_sent(
