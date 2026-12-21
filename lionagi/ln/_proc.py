@@ -166,6 +166,12 @@ class GroupLaunch:
     platform binaries is still ended, the sentinel with it. The sentinel also ends by itself once
     the lifeline's write end, held here, is closed: by :meth:`close`, or by this process ending.
 
+    The launcher holds its exec until :meth:`exec_error` or :meth:`wait_exec_error` is called,
+    which a spawner does only after binding the leader (:func:`observe_process_group_leader`).
+    Until then the pid is the launcher's, whose environment always reads, so a command that
+    exits at once is never collected before it is bound. A launch closed before either is
+    called ends its launcher and its group with the command never run.
+
     Where ``sys.executable`` is itself a platform binary the sentinel's environment does not
     read either. Teardown then closes the lifeline itself and gives the sentinel a moment to
     leave before it reads the group, so the group is judged as it was without one.
@@ -180,10 +186,11 @@ class GroupLaunch:
         try:
             self._fds["lifeline_end"], self._fds["lifeline"] = os.pipe()
             self._fds["status"], self._fds["status_end"] = os.pipe()
+            self._fds["go_end"], self._fds["go"] = os.pipe()
         except BaseException:
             self.close()
             raise
-        self.pass_fds = (self._fds["lifeline_end"], self._fds["status_end"])
+        self.pass_fds = (self._fds["lifeline_end"], self._fds["status_end"], self._fds["go_end"])
         self.argv = [
             sys.executable,
             "-I",
@@ -196,15 +203,30 @@ class GroupLaunch:
 
     def started(self) -> None:
         """Close this process's copies of the ends the launcher was handed."""
-        self._close("lifeline_end", "status_end")
+        self._close("lifeline_end", "status_end", "go_end")
+
+    def _release(self) -> None:
+        """Let the launcher exec the command. A launcher that is gone is not an error here: the
+        status pipe says what happened to it."""
+        fd = self._fds.pop("go", None)
+        if fd is None:
+            return
+        try:
+            with contextlib.suppress(OSError):
+                os.write(fd, b"1")
+        finally:
+            with contextlib.suppress(OSError):
+                os.close(fd)
 
     async def exec_error(self) -> OSError | None:
-        """Wait until the launcher has exec'd the command: the error that stopped it, or None.
+        """Let the launcher exec the command, then wait until it has: the error that stopped it,
+        or None. Call after the leader is bound; see the class.
 
         A failed exec is reported as ``subprocess`` reports one, an :class:`OSError` with the
         errno and the program; the launcher has then ended its group. Call after
         :meth:`started`, which leaves the launcher holding the only write end.
         """
+        self._release()
         fd = self._fds.get("status")
         if fd is None:
             return None
@@ -238,6 +260,7 @@ class GroupLaunch:
         raised with the status pipe closed; the launcher may still be running, and ending it,
         its group and its pipes is the caller's.
         """
+        self._release()
         fd = self._fds.get("status")
         if fd is None:
             return None

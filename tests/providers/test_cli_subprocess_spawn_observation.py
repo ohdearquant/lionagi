@@ -1215,7 +1215,12 @@ class TestACancellationBeforeTheHandleArrives:
         task = asyncio.create_task(
             _drain(ndjson_from_cli(_stubborn_cmd(kid_pid, ready), on_spawn=recorded.append))
         )
-        assert await _wait_for_file(ready), "the leg never reported ready"
+        # The launcher holds the CLI until the spawn has bound it, so the window is
+        # entered once the OS has made the child, not once the CLI reports ready.
+        loop = asyncio.get_running_loop()
+        until = loop.time() + 15.0
+        while not started and loop.time() < until:
+            await asyncio.sleep(0.01)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -1225,8 +1230,10 @@ class TestACancellationBeforeTheHandleArrives:
         assert started, "the spawn never reached the OS"
         assert not recorded, "the cancellation did not land inside the spawn window"
 
-        await _assert_dies(int(kid_pid.read_text()), "the descendant of an abandoned spawn")
         await _assert_dies(started[0], "the abandoned leg")
+        # Whatever the CLI started before its group was ended went with the group.
+        if kid_pid.exists():
+            await _assert_dies(int(kid_pid.read_text()), "the descendant of an abandoned spawn")
 
 
 def _load(path: str):
