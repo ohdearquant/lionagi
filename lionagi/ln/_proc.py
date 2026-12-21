@@ -161,16 +161,18 @@ class GroupLaunch:
     Spawned as :attr:`argv` with ``start_new_session=True`` and ``pass_fds=pass_fds``, the
     launcher forks a sentinel into the new group and then execs the command in its own pid. The
     pid the spawn returns is the command's, with the command's start time and exit status, and
-    the command holds neither pipe. The sentinel inherits the environment, so it is a member
+    the command holds none of the launcher's pipes. The sentinel inherits the environment, so it is a member
     teardown can read for as long as the group lives, and a group whose other members are all
     platform binaries is still ended, the sentinel with it. The sentinel also ends by itself once
     the lifeline's write end, held here, is closed: by :meth:`close`, or by this process ending.
 
     The launcher holds its exec until :meth:`exec_error` or :meth:`wait_exec_error` is called,
     which a spawner does only after binding the leader (:func:`observe_process_group_leader`).
-    Until then the pid is the launcher's, whose environment always reads, so a command that
-    exits at once is never collected before it is bound. A launch closed before either is
-    called ends its launcher and its group with the command never run.
+    Until then the pid is the launcher's, whose environment carries the spawn marker (and reads
+    unless ``sys.executable`` is a platform binary, below), so a command that exits at once is
+    never collected before it is bound. A launch closed before either is called ends its
+    launcher and its group with the command never run. The release itself cannot end this
+    process by SIGPIPE, whatever became of the launcher (:meth:`started`).
 
     Where ``sys.executable`` is itself a platform binary the sentinel's environment does not
     read either. Teardown then closes the lifeline itself and gives the sentinel a moment to
@@ -202,12 +204,15 @@ class GroupLaunch:
         ]
 
     def started(self) -> None:
-        """Close this process's copies of the ends the launcher was handed."""
-        self._close("lifeline_end", "status_end", "go_end")
+        """Close this process's copies of the ends the launcher was handed, all but the read end
+        of the release pipe. That one is held here until the release, so the pipe always has a
+        reader and the release write cannot raise SIGPIPE in this process, which ends a process
+        that keeps the signal's default action, as the ``li`` command does."""
+        self._close("lifeline_end", "status_end")
 
     def _release(self) -> None:
-        """Let the launcher exec the command. A launcher that is gone is not an error here: the
-        status pipe says what happened to it."""
+        """Let the launcher exec the command. A launcher that is gone leaves the byte unread in
+        the pipe and is not an error here: the status pipe says what happened to it."""
         fd = self._fds.pop("go", None)
         if fd is None:
             return
@@ -217,6 +222,7 @@ class GroupLaunch:
         finally:
             with contextlib.suppress(OSError):
                 os.close(fd)
+            self._close("go_end")
 
     async def exec_error(self) -> OSError | None:
         """Let the launcher exec the command, then wait until it has: the error that stopped it,

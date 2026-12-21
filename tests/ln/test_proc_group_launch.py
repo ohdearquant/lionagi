@@ -15,6 +15,7 @@ import contextlib
 import os
 import shlex
 import signal
+import subprocess
 import sys
 import time
 import types
@@ -140,6 +141,30 @@ async def test_a_launch_closed_before_it_is_released_never_runs_its_command(
     # The launcher reports the cancelled exec and ends the group it leads, itself with it.
     assert await asyncio.wait_for(proc.wait(), 10) == -signal.SIGKILL
     assert not ran.exists()
+
+
+def test_releasing_a_launcher_that_is_gone_does_not_end_this_process() -> None:
+    # The li command restores SIGPIPE's default action, under which a write to a pipe nobody reads
+    # ends the writer. Here the launcher is killed while it holds its exec, and then released.
+    code = (
+        "import os, signal, subprocess, sys, time\n"
+        "from lionagi.ln._proc import GroupLaunch\n"
+        "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+        "launch = GroupLaunch([sys.executable, '-c', 'pass'])\n"
+        "proc = subprocess.Popen(launch.argv, pass_fds=launch.pass_fds, start_new_session=True)\n"
+        "launch.started()\n"
+        "time.sleep(0.5)\n"
+        "os.killpg(proc.pid, signal.SIGKILL)\n"
+        "proc.wait()\n"
+        "time.sleep(0.5)\n"
+        "print('released', launch.wait_exec_error(timeout=10))\n"
+        "launch.close()\n"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env=env
+    )
+    assert (done.returncode, done.stdout.strip()) == (0, "released None"), done.stderr
 
 
 async def test_a_command_collected_before_its_exec_is_reported_keeps_its_leader(

@@ -72,7 +72,7 @@ def main(argv: list[str]) -> None:
         _start_sentinel(lifeline)
         os.close(lifeline)
         # Held until the spawner has bound this pid to its spawn; until then the pid is this
-        # interpreter's, whose environment always reads.
+        # interpreter's, whose environment carries the spawn marker.
         released = os.read(go, 1)
         os.close(go)
         if released != b"1":
