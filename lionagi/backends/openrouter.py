@@ -610,15 +610,16 @@ def _post(
         return _redact(text, key, windows) if key else text
 
     retry_after = None
+    ends = time.monotonic() + timeout  # the whole request, body included, within its timeout
     try:
         with _transport._open(req, timeout=timeout) as resp:
-            raw = resp.read().decode(errors="replace")
+            raw = _transport._read_by(resp, ends, timeout).decode(errors="replace")
     except urllib.error.HTTPError as e:
         # the status first: a refusal whose body is cut mid-read is still that refusal, and retried as one
         retry_after = _retry_after({k.lower(): v for k, v in (e.headers or {}).items()})
         try:
             # redacted whole, then cut: cut first, an echo across the 500th character kept its start
-            detail = red(e.read().decode(errors="replace"))[:500]
+            detail = red(_transport._read_by(e, ends, timeout).decode(errors="replace"))[:500]
         except (http.client.HTTPException, OSError) as cut:
             detail = f"(the body could not be read: {type(cut).__name__})"
         error = f"HTTP {e.code}: {detail}"

@@ -627,13 +627,14 @@ def _post(
             _redact(k.lower(), key.lower(), folded): _redact(str(v), key, windows) for k, v in items
         }
 
+    ends = time.monotonic() + timeout  # the whole request, body included, within its timeout
     try:
         with _transport._open(req, timeout=timeout) as resp:
             # the headers first: a body cut mid-read still names its response on the failed envelope
             headers = read(resp.headers.items())
             if heard is not None:
                 heard(headers)
-            raw = resp.read().decode(errors="replace")
+            raw = _transport._read_by(resp, ends, timeout).decode(errors="replace")
     except urllib.error.HTTPError as e:
         # the status and headers first: a refusal whose body is cut mid-read is still that refusal
         headers = read(e.headers.items())
@@ -641,7 +642,9 @@ def _post(
             heard(headers)
         try:
             # redacted whole, then cut: cut first, an echo across the 500th character kept its start
-            detail = _redact(e.read().decode(errors="replace"), key, windows)[:500]
+            detail = _redact(
+                _transport._read_by(e, ends, timeout).decode(errors="replace"), key, windows
+            )[:500]
         except (http.client.HTTPException, OSError) as cut:
             detail = f"(the body could not be read: {type(cut).__name__})"
         failed = AnthropicError(
