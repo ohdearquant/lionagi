@@ -12,6 +12,7 @@ import email.utils
 import json
 import math
 import re
+import socket
 import time
 import urllib.parse
 import urllib.request
@@ -50,6 +51,50 @@ _OPENER = _build_opener()  # read at each request, so a test can stand another i
 def _open(req: urllib.request.Request, timeout: float):
     """One request, sent on `_OPENER`: the only way a backend's request leaves."""
     return _OPENER.open(req, timeout=timeout)
+
+
+# the most one read of a response body takes; a body is read a read at a time so that the time left is
+# checked between reads
+_CHUNK = 65_536
+
+
+def _socket(resp: object) -> socket.socket | None:
+    """The socket a urllib response reads from, or None when *resp* reads from none, as a recorded
+    response does. A response hands its socket out through no public name: `http.client` keeps it on
+    the reader under `fp.raw._sock`, and an `HTTPError` keeps that response as its own `fp`."""
+    fp = getattr(resp, "fp", None)
+    for _ in range(2):
+        sock = getattr(getattr(fp, "raw", None), "_sock", None)
+        if isinstance(sock, socket.socket):
+            return sock
+        fp = getattr(fp, "fp", None)
+    return None
+
+
+def _read_by(resp, ends: float, timeout: float) -> bytes:
+    """The whole body of *resp*, read before `ends` on `time.monotonic`, the end of the request's
+    `timeout` counted from when it was sent. A socket timeout bounds each read alone, so a server that
+    sends a few bytes at a time keeps one `read()` going as long as it likes, and the worker thread the
+    request runs on with it, past the request's timeout and the call's deadline. Read here a read at a
+    time, each read's wait cut to what is left of the request's time; past it, `TimeoutError`."""
+    sock = _socket(resp)
+    parts: list[bytes] = []
+    while True:
+        left = ends - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"the response did not arrive in full within {timeout:g} s")
+        if sock is not None:
+            sock.settimeout(left)
+        try:
+            part = resp.read1(_CHUNK)
+        except TimeoutError:
+            # the read's wait was cut to the time left, so this is the request's time ending
+            raise TimeoutError(
+                f"the response did not arrive in full within {timeout:g} s"
+            ) from None
+        if not part:
+            return b"".join(parts)
+        parts.append(part)
 
 
 def _windows(key: str) -> dict[int, frozenset[str]]:
@@ -245,9 +290,9 @@ def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
 def _left(limit: asyncio.Timeout, timeout: float) -> float:
     """The transport timeout for the next request: the backend's own, or what the call's deadline
     leaves when that is less. A request is sent only while the deadline is ahead (`_passed`), so what
-    is left is above zero, which urllib would read as never blocking. It bounds each read of the
-    response, not the whole of it, so a server that keeps sending slowly can hold the request's
-    worker past the deadline."""
+    is left is above zero, which urllib would read as never blocking. Each read waits at most this
+    long, and the body as a whole is read within it (`_read_by`), so a server that keeps sending
+    slowly cannot hold the request's worker past the deadline."""
     when = limit.when()
     if when is None:
         return timeout

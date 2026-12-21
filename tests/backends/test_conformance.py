@@ -241,11 +241,11 @@ def _headers(values: dict | None) -> email.message.Message:
 
 class _Response:
     def __init__(self, body: dict, headers: dict | None) -> None:
-        self._raw = json.dumps(body).encode()
+        self._raw = io.BytesIO(json.dumps(body).encode())
         self.headers = _headers(headers)
 
-    def read(self) -> bytes:
-        return self._raw
+    def read1(self, n: int = -1) -> bytes:
+        return self._raw.read1(n)
 
     def __enter__(self) -> _Response:
         return self

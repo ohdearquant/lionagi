@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import http.client
+import io
 import json
 import threading
 import urllib.parse
@@ -513,7 +514,7 @@ def test_a_body_cut_mid_read_keeps_its_own_headers_on_the_failed_envelope(monkey
             return False
 
         @staticmethod
-        def read():
+        def read1(n=-1):
             raise http.client.IncompleteRead(b"{")
 
     monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: Cut())
@@ -542,23 +543,13 @@ def test_a_refusal_whose_body_is_cut_mid_read_is_still_that_refusal_with_its_hea
         hdrs["Retry-After"] = "0"
 
         class Cut(urllib.error.HTTPError):
-            def read(self, *a):
+            def read1(self, *a):
                 raise http.client.IncompleteRead(b"{")
 
         return Cut(mod.URL, code, "cut", hdrs, None)
 
-    class Blank:
+    class Blank(_Body):
         headers = {"request-id": "req_blank"}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        @staticmethod
-        def read():
-            return json.dumps(_ok("", blocks=[])).encode()
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key-01")
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
@@ -573,7 +564,7 @@ def test_a_refusal_whose_body_is_cut_mid_read_is_still_that_refusal_with_its_hea
     assert failed["limits"] == {"request-id": "req_401"} and failed["attempts"] == 1
     assert failed["total_cost_usd"] == 0.0 and failed["cost_complete"] is True
     # after a billed blank answer: the 503's cut body ends the call with the bill kept and the 503 named
-    answers = iter([Blank(), cut(503, "req_503")])
+    answers = iter([Blank(json.dumps(_ok("", blocks=[]))), cut(503, "req_503")])
 
     def urlopen(req, timeout):
         nxt = next(answers)
@@ -653,22 +644,10 @@ def test_the_key_comes_from_the_credential_provider_asked_once_per_call(monkeypa
 def test_the_key_rides_only_the_request_header_and_is_in_no_envelope_or_error(monkeypatch):
     seen = {}
 
-    class _Resp:
-        headers = {"request-id": "r"}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def read(self):
-            return json.dumps(_ok("hi")).encode()
-
     def urlopen(req, timeout):
         seen["headers"] = dict(req.headers)
         seen["body"] = req.data.decode()
-        return _Resp()
+        return _Body(json.dumps(_ok("hi")))
 
     monkeypatch.setattr(mod._transport, "_open", urlopen)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
@@ -720,7 +699,7 @@ class _Body:
     headers = {"request-id": "r"}
 
     def __init__(self, raw):
-        self.raw = raw
+        self._stream = io.BytesIO(raw.encode())
 
     def __enter__(self):
         return self
@@ -728,8 +707,8 @@ class _Body:
     def __exit__(self, *a):
         return False
 
-    def read(self):
-        return self.raw.encode()
+    def read1(self, n=-1):
+        return self._stream.read1(n)
 
 
 def _windows(key):
@@ -1297,10 +1276,10 @@ def test_a_cancellation_while_the_body_is_coming_keeps_the_headers_already_read(
     class _Slow(_Body):
         headers = {"request-id": "req_slow", "anthropic-ratelimit-requests-remaining": "7"}
 
-        def read(self):
+        def read1(self, n=-1):
             entered.set()
             release.wait(5)
-            return super().read()
+            return super().read1(n)
 
     _respond(monkeypatch, _Slow(json.dumps(_ok("late"))))
     backend = Anthropic(model="claude-haiku-5-5", retries=0)
