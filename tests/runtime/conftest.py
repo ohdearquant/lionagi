@@ -16,9 +16,10 @@ _HERE = Path(__file__).resolve().parent
 # event loop, a socket or a SQLite connection left open there (`with sqlite3.connect(...)` commits
 # and does not close, and from Python 3.13 an unclosed connection reports when it is collected), and
 # a child process another module started with asyncio and left unclosed: its transport, its pipes'
-# transports and the pipe files, opened from a descriptor number. The runtime starts no child process
-# and holds no descriptor number of its own (`test_leak_filters`), so such a leak is never the
-# runtime's. pytest words each as `Exception ignored in:
+# transports and the pipe files, opened from a descriptor number (any file another module opened
+# by number reads the same and is ignored with them, as any socket or connection is). The runtime
+# starts no child process and holds no descriptor number of its own (`test_leak_filters`), so such
+# a leak is never the runtime's. pytest words each as `Exception ignored in:
 # <object>`, and a filter's message cannot hold a colon, so `.` stands for it. Python 3.14 words
 # them `Exception ignored while finalizing database connection <object>`, `... while calling
 # deallocator <function>` and `... while finalizing file <object>`, so those wordings are listed too.

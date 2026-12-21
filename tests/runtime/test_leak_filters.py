@@ -40,7 +40,7 @@ def _spawns(source: str) -> list[str]:
         if isinstance(node, ast.Import)
         for a in node.names
         if a.name == "os"
-    } | {"os"}
+    }
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -71,6 +71,7 @@ def test_the_runtime_starts_no_process_and_holds_no_descriptor_so_such_a_leak_is
     assert sorted(_spawns("import os\nopen(os.open('p', 0))\nf.fileno()\n")) == ["fileno", "open"]
     assert _spawns("import tempfile\ntempfile.mkstemp()\n") == ["mkstemp"]
     assert _spawns("run.profile.system.strip()\nself.pipe = None\nstore.open()\n") == []
+    assert _spawns("os = Store()\nos.open()\nos.pipe()\n") == []  # `os` not imported is not it
     modules = sorted(_RUNTIME.rglob("*.py"))
     assert _RUNTIME / "__init__.py" in modules, modules  # the runtime was found where it lives
     found = {str(m.relative_to(_RUNTIME)): _spawns(m.read_text()) for m in modules}
