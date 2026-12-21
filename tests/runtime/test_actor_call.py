@@ -19,6 +19,10 @@ class Slow(BaseModel):
     pass
 
 
+class Squat(BaseModel):
+    pass
+
+
 def _actor(name: str):
     actor = Actor(name)
     entered = asyncio.Event()
@@ -67,6 +71,48 @@ def test_a_call_on_a_run_not_live_or_under_a_record_name_is_refused():
 
     asyncio.run(main())
     assert _results(run) == [] and _results(other) == []
+
+
+def test_a_call_whose_name_is_taken_while_it_runs_answers_that_its_result_did_not_land():
+    actor, run, _ = _actor("t-call-taken")
+
+    @actor.handler(Squat)
+    def squat(req, ctx):
+        ctx.run.record.append(Kind.TEXT, "squatter", alias=ctx.alias)
+        return "done"
+
+    result = asyncio.run(actor.call(run, "squat", {}, alias="x"))
+    assert (result.ok, result.reason, result.error) == (
+        False,
+        "failed",
+        "its result did not land on the record",
+    )
+    assert _results(run) == []
+    assert [alias for alias, _ in run.failed] == ["x"]
+    assert run.pending == {}
+
+
+def test_a_call_stepped_outside_a_task_is_refused_before_it_holds_a_name():
+    actor, run, _ = _actor("t-call-no-task")
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        said = loop.create_future()
+
+        def step():  # a loop callback: the loop runs, and no task is current
+            coro = actor.call(run, "note", {"text": "a"})
+            try:
+                coro.send(None)
+            except RuntimeError as e:
+                said.set_result(str(e))
+            except BaseException as e:  # any other end fails the test
+                said.set_exception(e)
+
+        loop.call_soon(step)
+        return await said
+
+    assert asyncio.run(main()) == "Actor.call runs inside a task"
+    assert _results(run) == [] and run.pending == {}
 
 
 def test_a_call_cancelled_while_its_handler_runs_lands_as_cancelled_and_is_raised_on():
