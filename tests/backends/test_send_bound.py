@@ -376,3 +376,36 @@ def test_a_handler_for_a_scheme_that_is_not_bound_is_refused():
     for given in (_Own(), _Own, urllib.request.HTTPHandler(), urllib.request.HTTPSHandler):
         with pytest.raises(TypeError, match="unbound by the request's timeout"):
             _transport._build_opener(given)
+
+
+def test_a_handler_that_opens_connections_itself_is_refused_whatever_its_class():
+    # any handler with a `default_open`, `http_open` or `https_open` takes part in opening a request,
+    # so one that is no urllib HTTP handler could still open a plain connection ahead of the bound one
+    class _Around(urllib.request.BaseHandler):
+        handler_order = 100  # ahead of the bound handler's 500
+
+        def https_open(self, req):
+            return urllib.request.HTTPSHandler().https_open(req)
+
+    class _Default(urllib.request.BaseHandler):
+        def default_open(self, req):
+            return None
+
+    class _Also(_transport._BoundHTTPSHandler):  # bound for https, but opening http too
+        def http_open(self, req):
+            return urllib.request.HTTPHandler().http_open(req)
+
+    class _ProxyThatOpens(urllib.request.ProxyHandler):
+        def https_open(self, req):
+            return urllib.request.HTTPSHandler().https_open(req)
+
+    late = urllib.request.BaseHandler()
+    late.http_open = lambda req: None  # an open set on the instance
+    for given in (_Around(), _Around, _Default(), _Also(), _Also, _ProxyThatOpens({}), late):
+        with pytest.raises(TypeError, match="unbound by the request's timeout"):
+            _transport._build_opener(given)
+    # a proxy handler's opens for its proxies' schemes only point the request at the proxy
+    proxied = urllib.request.ProxyHandler({"https": "http://proxy.invalid:8080"})
+    assert hasattr(proxied, "https_open")
+    kinds = {type(h) for h in _transport._build_opener(proxied).handlers}
+    assert _transport._BoundHTTPSHandler in kinds and _transport._BoundHTTPHandler in kinds

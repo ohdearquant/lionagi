@@ -268,31 +268,46 @@ class _BoundHTTPSHandler(_BoundOpen, urllib.request.HTTPSHandler):
     pass
 
 
+# what a handler defines to open a connection itself: any of them takes part in opening a request
+_OPENS = ("default_open", "http_open", "https_open")
+
+
 def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
     """The standard handlers, the environment's proxies among them as `urlopen` has them, with every
     redirect refused and http and https opened by the bound handlers; *handlers* are added after
-    them. One for http or https stands in for the bound handler of its scheme, so it must be a bound
-    handler itself (a subclass of `_BoundHTTPHandler` or `_BoundHTTPSHandler`): any other opens its
-    connections unbound, and a response sent slowly would outlast the request's timeout. Such a
-    handler is refused with `TypeError`."""
+    them.
+
+    A handler that can open a connection itself, whatever its class (one that defines
+    `default_open`, `http_open` or `https_open`), must be a bound handler: a subclass of
+    `_BoundHTTPHandler` opening http, or of `_BoundHTTPSHandler` opening https, which then stands in
+    for the bound handler of its scheme. Any other would open its connections unbound, and a response
+    sent slowly would outlast the request's timeout, so it is refused with `TypeError`. A
+    `ProxyHandler` is not such a handler: the opens it is given for its proxies' schemes point the
+    request at the proxy and hand it on to the bound handlers."""
 
     def kind(h) -> type:
         return h if isinstance(h, type) else type(h)
 
-    ours = []
-    for scheme, mine, base in (
-        ("http", _BoundHTTPHandler, urllib.request.HTTPHandler),
-        ("https", _BoundHTTPSHandler, urllib.request.HTTPSHandler),
-    ):
-        given = [kind(h) for h in handlers if issubclass(kind(h), base)]
-        for k in given:
-            if not issubclass(k, mine):
-                raise TypeError(
-                    f"{k.__qualname__} would open {scheme} unbound by the request's timeout; "
-                    f"make it a subclass of {mine.__name__}"
-                )
-        if not given:
-            ours.append(mine)
+    for h in handlers:
+        k = kind(h)
+        opens = {m for m in _OPENS if any(m in vars(c) for c in k.__mro__)}
+        if not issubclass(k, urllib.request.ProxyHandler):
+            opens |= {m for m in _OPENS if m in getattr(h, "__dict__", {})}
+        if issubclass(k, _BoundHTTPHandler):
+            opens.discard("http_open")
+        if issubclass(k, _BoundHTTPSHandler):
+            opens.discard("https_open")
+        if opens:
+            raise TypeError(
+                f"{k.__qualname__} would open connections itself ({', '.join(sorted(opens))}), "
+                "unbound by the request's timeout; a handler that opens http or https must be a "
+                f"subclass of {_BoundHTTPHandler.__name__} or {_BoundHTTPSHandler.__name__}"
+            )
+    ours = [
+        mine
+        for mine in (_BoundHTTPHandler, _BoundHTTPSHandler)
+        if not any(issubclass(kind(h), mine) for h in handlers)
+    ]
     return urllib.request.build_opener(_NoRedirect, *ours, *handlers)
 
 
