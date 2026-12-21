@@ -29,7 +29,7 @@ SHIPPED = codex_mod.MEASURED  # what the backend ships as measured, read before 
 FAKE_SETTINGS = (
     "FAKE_CODEX_VERSION",
     "FAKE_CODEX_VERSION_EXIT",
-    "FAKE_CODEX_MODELS",
+    "FAKE_CODEX_MODELS_FILE",
     "FAKE_CODEX_MODELS_EXIT",
     "FAKE_CODEX_LOG",
 )
@@ -53,9 +53,10 @@ if argv == ["--version"]:
 if argv[:2] == ["debug", "models"]:  # the CLI's catalogue: one model with tools of its own, one without
     with open(os.path.join(here, "catalogue-asked"), "a") as f:
         f.write("x")
-    if os.environ.get("FAKE_CODEX_MODELS"):
+    if os.environ.get("FAKE_CODEX_MODELS_FILE"):
         sys.stderr.write("no catalogue here")
-        print(os.environ["FAKE_CODEX_MODELS"])
+        with open(os.environ["FAKE_CODEX_MODELS_FILE"]) as f:
+            print(f.read())
         sys.exit(int(os.environ.get("FAKE_CODEX_MODELS_EXIT", "0")))
     acting = {"tool_mode": "code_mode_only", "multi_agent_version": "v2", "shell_type": "unified_exec",
               "apply_patch_tool_type": "freeform", "experimental_supported_tools": ["clock"],
@@ -323,9 +324,12 @@ def test_an_unmeasured_release_goes_only_when_asked_for_and_every_call_says_so(
     ],
 )
 def test_a_cli_that_prints_no_catalogue_fails_the_call_before_any_prompt_goes_out(
-    fake_cli, observed, monkeypatch, printed, code
+    fake_cli, observed, monkeypatch, tmp_path, printed, code
 ):
-    monkeypatch.setenv("FAKE_CODEX_MODELS", printed)
+    # through a file: the deepest case is longer than Linux lets one environment string carry
+    printed_file = tmp_path / "printed-catalogue"
+    printed_file.write_text(printed)
+    monkeypatch.setenv("FAKE_CODEX_MODELS_FILE", str(printed_file))
     monkeypatch.setenv("FAKE_CODEX_MODELS_EXIT", str(code))
     backend = Codex(cli=fake_cli)
     with pytest.raises(
@@ -337,7 +341,7 @@ def test_a_cli_that_prints_no_catalogue_fails_the_call_before_any_prompt_goes_ou
     assert call["attempts"] == 0 and "printed no model catalogue" in call["error"]
     assert call["total_cost_usd"] is None and call["usage"]["input_tokens"] == 0
     monkeypatch.delenv(
-        "FAKE_CODEX_MODELS"
+        "FAKE_CODEX_MODELS_FILE"
     )  # nothing was kept of the failure: the next call asks again
     assert asyncio.run(backend([Message("user", "hi")])).startswith("seen ")
 
