@@ -13,9 +13,10 @@ The server takes one connection, the first that presents this turn's secret, run
 refuses every other, each refusal kept in `refused`. Each tool it offers is one of the handlers the
 run's profile names, under its spec's name with every character a model's tool name may not hold
 written `_`, and its input schema is the spec's JSON schema. A call goes through `Actor.call`, so it
-is checked and lands on the run's record as any command does. At the turn's end the server closes
-the socket, cancels the calls still running (each lands as cancelled), removes the directory and
-forgets the secret.
+is checked and lands on the run's record as any command does. The server runs at most
+`_IN_FLIGHT` of the client's requests at once and answers one past them with an error, unrun. At
+the turn's end the server closes the socket, cancels the calls still running (each lands as
+cancelled), removes the directory and forgets the secret.
 """
 
 from __future__ import annotations
@@ -47,6 +48,9 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 BRIDGE = Path(__file__).with_name("_mcp_bridge.py")
 _HELLO_S = 5.0  # how long a connection has to present its secret once it has connected
 _LIMIT = 16 * 1024 * 1024  # the longest message a client may send, in bytes
+# the most requests the client may have running at once: one past them is answered with an error and
+# never run, so a client cannot pile up handler work without end
+_IN_FLIGHT = 16
 _UNSAID = re.compile(r"[^A-Za-z0-9_-]")  # what a model's tool name may not hold
 _CANCELLED = "the call was cancelled before it finished; it is on the record as cancelled"
 
@@ -215,8 +219,9 @@ class ToolServer:
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Read the client's messages until it goes away. Each request runs in a task of its own, so
-        calls that arrive together run together; a call still running when the client goes away
-        settles and lands all the same."""
+        calls that arrive together run together, up to `_IN_FLIGHT` of them; one past them is
+        answered with an error at once and never runs. A call still running when the client goes
+        away settles and lands all the same."""
         while True:
             try:
                 line = await reader.readline()
@@ -238,6 +243,13 @@ class ToolServer:
                 continue
             if "method" not in message or "id" not in message:
                 continue  # a notification, or an answer to a request this server never makes
+            if len(self._calls) >= _IN_FLIGHT:
+                busy = (
+                    f"{_IN_FLIGHT} requests are already running; this one was not run: send it "
+                    "again once one of them has answered"
+                )
+                await self._send(writer, _error(message["id"], -32000, busy))
+                continue
             call = asyncio.create_task(self._request(message, writer))
             self._calls.add(call)
             call.add_done_callback(self._calls.discard)

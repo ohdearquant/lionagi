@@ -24,7 +24,9 @@
   promise's "today's behavior", is the one promise D4 changes, and only while the option is on, so
   with the option off the promise holds; carries the cache placement ADR-0126 R3 assigns to this
   record, whose reference is Claude Code's placement (lion1 ADR-0028 S10 and A1), a claim external
-  to this repository's ADR corpus and held here at `docs/lion1-adr/ADR-0028-the-messages-backend-and-the-api-key-accounts.md`; read with
+  to this repository's ADR corpus, kept in its history at
+  `lion1/docs/adr/028-anthropic/ADR-0028-the-messages-backend-and-the-api-key-accounts.md` as of commit
+  30d3aa88c50c42ada90bf296a725168ab43ac78d, the backend part of it restated by ADR-0157; read with
   ADR-0125 step 2, whose request compiler inherits these rules; Amendment 1 qualifies ADR-0132
   Amendment 2's placement of the first round's guidance on endpoints that place the prompt cache;
   Amendment 4 reads the estimate of ADR-0130 Amendment 1's host fold and adds that fold's
