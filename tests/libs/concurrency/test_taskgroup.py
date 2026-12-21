@@ -108,21 +108,25 @@ async def test_taskgroup_start_with_initialization(anyio_backend):
 async def test_taskgroup_mixed_success_and_cancellation(anyio_backend):
     completed = []
     cancelled = []
+    # the canceller waits for both fast workers by event, never by a clock, so a
+    # stalled runner cannot let the cancel land before they finish
+    finished = {1: anyio.Event(), 2: anyio.Event()}
 
     async def fast_worker(n):
         await anyio.sleep(0.001)
         completed.append(n)
+        finished[n].set()
 
     async def slow_worker(n):
         try:
-            await anyio.sleep(0.5)  # Reduced from 1.0
-            completed.append(n)
+            await anyio.sleep_forever()
         except BaseException:  # Catch all cancellations
             cancelled.append(n)
             raise
 
     async def canceller():
-        await anyio.sleep(0.01)  # Reduced from 0.02
+        for event in finished.values():
+            await event.wait()
         tg.cancel_scope.cancel()
 
     async with create_task_group() as tg:
@@ -134,7 +138,7 @@ async def test_taskgroup_mixed_success_and_cancellation(anyio_backend):
         tg.start_soon(slow_worker, 3)
         tg.start_soon(slow_worker, 4)
 
-        # Trigger cancellation
+        # Trigger cancellation once both fast tasks have finished
         tg.start_soon(canceller)
 
     assert set(completed) == {1, 2}  # Fast tasks completed
