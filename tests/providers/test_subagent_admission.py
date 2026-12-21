@@ -209,6 +209,7 @@ async def test_a_killed_holder_frees_its_slot(home):
     finally:
         holder.send_signal(signal.SIGKILL)
         holder.wait(timeout=10)
+        holder.stdout.close()
     lease = await _admit(env)
     assert len(lease.slots) == 1
     lease.release()
@@ -389,6 +390,7 @@ def test_admitters_racing_on_one_pool_admit_exactly_up_to_its_cap(
         for proc in procs:
             proc.kill()
             proc.wait(timeout=10)
+            proc.stdout.close()
     assert outcomes.count("admitted") == admitted, outcomes
     assert outcomes.count("refused") == len(workloads) - admitted, outcomes
 
@@ -422,6 +424,7 @@ async def test_racers_below_a_holder_at_a_higher_index_admit_up_to_the_room_left
                 for proc in procs:
                     proc.kill()
                     proc.wait(timeout=10)
+                    proc.stdout.close()
             start = str(time.time() + 3.0)
         assert outcomes == [["admitted", "refused"]] * 3, outcomes
     finally:
