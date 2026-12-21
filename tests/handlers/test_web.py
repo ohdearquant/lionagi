@@ -4,6 +4,7 @@ the two commands driven through a real Actor. One live test per provider runs on
 is set."""
 
 import asyncio
+import contextlib
 import http.client
 import http.server
 import importlib
@@ -258,6 +259,15 @@ def test_searxng_refuses_a_url_that_is_not_an_instance():
         SearXNG("searx.example")
 
 
+@pytest.mark.parametrize(
+    "url", ["https://user:secret-pw@searx.example", "https://user@searx.example"]
+)
+def test_searxng_refuses_an_instance_url_with_a_user_or_a_password_and_never_repeats_it(url):
+    with pytest.raises(WebError, match="with a user or a password in it is refused") as refused:
+        SearXNG(url)
+    assert "secret-pw" not in str(refused.value) and "searx.example" not in str(refused.value)
+
+
 def test_searxng_whose_json_is_off_answers_403(wire):
     wire.answers = [http_error(403)]
     with pytest.raises(
@@ -440,6 +450,13 @@ def test_a_key_of_eight_characters_is_blanked_and_a_shorter_one_is_left():
     assert w._credentials(carrying(**{"X-Subscription-Token": "12345678"})) == (b"12345678",)
     assert w._credentials(carrying(Authorization="Bearer 1234567")) == ()
     assert w._credentials(carrying(**{"X-Subscription-Token": "1234567"})) == ()
+
+
+@pytest.mark.parametrize("adapter", [Brave, Tavily, Jina])
+def test_an_adapter_refuses_a_key_too_short_to_be_blanked(adapter):
+    with pytest.raises(ValueError, match="a key under 8 characters is refused"):
+        adapter("1234567")
+    assert adapter("12345678")._key == "12345678"
 
 
 @pytest.mark.parametrize(("make", "_body"), PROVIDERS)
@@ -770,22 +787,24 @@ def test_a_scripted_fetch_reads_a_page_and_a_private_address_is_a_failed_result(
 
 def test_a_self_closed_script_or_a_stray_end_tag_leaves_nothing_hidden_on_the_page():
     # `<script/>` opens a script in HTML; a `</script>` inside a template closed the template's skip
-    assert w.html_text("<script/>hidden js</script><p>shown</p>") == "shown"
-    assert w.html_text("<style/>hidden css</style><p>shown</p>") == "shown"
+    assert w._html_text("<script/>hidden js</script><p>shown</p>") == "shown"
+    assert w._html_text("<style/>hidden css</style><p>shown</p>") == "shown"
     # what follows `<script/>` is raw text to its end tag, so a tag spelled inside it opens nothing
-    assert w.html_text('<script/>const s = "<script/>";</script><p>visible</p>') == "visible"
-    assert w.html_text('<style/>p::after {content: "<style/>"}</style><p>visible</p>') == "visible"
-    assert w.html_text("<template><div></script>hidden</div></template><p>shown</p>") == "shown"
+    assert w._html_text('<script/>const s = "<script/>";</script><p>visible</p>') == "visible"
+    assert w._html_text('<style/>p::after {content: "<style/>"}</style><p>visible</p>') == "visible"
+    assert w._html_text("<template><div></script>hidden</div></template><p>shown</p>") == "shown"
     assert (
-        w.html_text("<template/><p>hidden</p></template><p>shown</p>") == "shown"
+        w._html_text("<template/><p>hidden</p></template><p>shown</p>") == "shown"
     )  # opened, not raw
-    assert w.html_text("<p>a</p><svg/><p>b</p>") == "a\nb"  # svg is foreign content: `/>` closes it
+    assert (
+        w._html_text("<p>a</p><svg/><p>b</p>") == "a\nb"
+    )  # svg is foreign content: `/>` closes it
 
 
 def test_a_tag_spelled_inside_a_noscript_opens_nothing_so_its_end_tag_ends_it():
-    assert w.html_text("<noscript><noscript></noscript><p>visible</p>") == "visible"
-    assert w.html_text("<noscript><p>hidden</p><script></noscript><p>shown</p>") == "shown"
-    assert w.html_text("<noscript/>hidden</noscript><p>shown</p>") == "shown"  # `/>` opens it
+    assert w._html_text("<noscript><noscript></noscript><p>visible</p>") == "visible"
+    assert w._html_text("<noscript><p>hidden</p><script></noscript><p>shown</p>") == "shown"
+    assert w._html_text("<noscript/>hidden</noscript><p>shown</p>") == "shown"  # `/>` opens it
 
 
 def test_html_becomes_text_without_scripts_styles_or_markup():
@@ -795,7 +814,7 @@ def test_html_becomes_text_without_scripts_styles_or_markup():
         "<ul><li>a</li><li>b &amp; c</li></ul>"
         "<noscript>enable js</noscript><p>end</p></body></html>"
     )
-    assert w.html_text(page) == "T\nHead\none two\na\nb & c\nend"
+    assert w._html_text(page) == "T\nHead\none two\na\nb & c\nend"
 
 
 def test_fetch_caps_the_text_at_max_chars(wire, public_dns):
@@ -1048,6 +1067,108 @@ def test_a_redirect_is_followed_only_to_a_public_address(public_dns, monkeypatch
         )
         with pytest.raises(WebError):
             handler.redirect_request(req, io.BytesIO(), 302, "Found", Message(), target)
+
+
+@pytest.mark.parametrize("address", ["224.0.1.1", "ff0e::1"])
+def test_a_multicast_address_is_refused_though_the_library_calls_it_global(monkeypatch, address):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    monkeypatch.setattr(
+        w.socket, "getaddrinfo", lambda *a, **k: [(family, 1, 6, "", (address, 80))]
+    )
+    assert ipaddress.ip_address(address).is_global  # so only the multicast rule refuses it
+    with pytest.raises(WebError, match=f"resolves to {re.escape(address)}, not a public address"):
+        w._check_url("http://group.example/")
+
+
+@pytest.mark.parametrize("host", ["2130706433", "0177.0.0.1", "0x7f.0.0.1"])
+def test_a_decimal_octal_or_hex_spelling_of_loopback_is_judged_by_what_it_resolves_to(host):
+    # a spelling means what the system resolver makes of it, and that answer is the one checked: the
+    # decimal and hex forms are loopback everywhere, while one resolver reads the octal as 177.0.0.1
+    (answer,) = {info[4][0] for info in socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)}
+    assert host == "0177.0.0.1" or answer == "127.0.0.1"
+    if answer == "127.0.0.1":
+        with pytest.raises(WebError, match="resolves to 127.0.0.1, not a public address"):
+            w._check_url(f"http://{host}/")
+    else:
+        assert w._public_addresses(host, 80)[0][4][0] == answer  # the address it would dial
+
+
+class Body:
+    """A 3xx's body, longer than any read may take; it counts what is read of it."""
+
+    def __init__(self):
+        self.read_bytes, self.closed = 0, False
+
+    def read(self, n=-1):
+        if self.closed:
+            return b""
+        size = w.MAX_BYTES + 1 if n is None or n < 0 else min(n, w.MAX_BYTES + 1)
+        self.read_bytes += size
+        return b"x" * size
+
+    def close(self):
+        self.closed = True
+
+
+class Parent:
+    """Stands in for the opener a redirect handler hands the next hop to."""
+
+    def __init__(self):
+        self.opened: list[str] = []
+
+    def open(self, req, timeout=None):
+        self.opened.append(req.full_url)
+        return "followed"
+
+
+def redirect(location: str, monkeypatch):
+    """Runs urllib's own 302 handling, through `_Redirects`, on a response whose body is `Body`."""
+    answers = {
+        "pages.example": PUBLIC,
+        "metadata.example": [(2, 1, 6, "", ("169.254.169.254", 80))],
+    }
+    monkeypatch.setattr(w.socket, "getaddrinfo", lambda host, *a, **k: answers[host])
+    handler, body, headers = w._Redirects(True), Body(), Message()
+    handler.parent = Parent()
+    headers["Location"] = location
+    req = urllib.request.Request("https://pages.example/a")
+    req.timeout = 5.0  # what the opener sets on a request it opens
+    return handler, body, lambda: handler.http_error_302(req, body, 302, "Found", headers)
+
+
+def test_a_redirect_body_past_the_cap_is_closed_unread_and_the_redirect_followed(monkeypatch):
+    handler, body, follow = redirect("/b", monkeypatch)
+    assert follow() == "followed"
+    assert body.read_bytes == 0 and body.closed
+    assert handler.parent.opened == ["https://pages.example/b"]
+
+
+@pytest.mark.parametrize("location", ["ftp://files.example/x", "http://metadata.example/"])
+def test_a_redirect_its_check_refuses_closes_the_response_and_opens_nothing(monkeypatch, location):
+    # urllib follows a redirect to ftp itself; only the check on each hop refuses it
+    handler, body, follow = redirect(location, monkeypatch)
+    with pytest.raises(WebError):
+        follow()
+    assert body.closed and body.read_bytes == 0 and handler.parent.opened == []
+
+
+def test_a_fetch_never_hands_its_request_to_a_configured_proxy(dialed, monkeypatch):
+    asked: list[str] = []
+
+    def resolve(host, *a, **k):
+        asked.append(host)
+        return PUBLIC
+
+    proxy = "http://proxy.example:3128"
+    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, proxy)
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": proxy, "https": proxy})
+    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
+    monkeypatch.setattr(w.socket, "getaddrinfo", resolve)
+    with pytest.raises(WebError, match="request failed: refused"):
+        w._fetch("http://pages.example/", 100, timeout=5.0)
+    # the check, then the checked dial; a proxy's name is never resolved, its address never dialed
+    assert asked == ["pages.example", "pages.example"]
 
 
 def test_fetch_errors_are_failed_results_that_name_the_cause(wire, public_dns):
@@ -1640,13 +1761,113 @@ def local():
     thread.join(5)
 
 
-def test_behind_an_environment_proxy_the_request_is_the_proxys_to_open(local, monkeypatch):
-    # the proxy is dialed by its own name, loopback here, and is handed the whole URL to resolve itself
+def loopback(host, port):
+    """Stands in for `_public_addresses`: every name is said to be the local server."""
+    return [(2, 1, 6, "", ("127.0.0.1", port))]
+
+
+def test_a_fetch_takes_no_proxy_whatever_the_environment_or_the_system_sets(local, monkeypatch):
+    # a proxy would resolve the name itself, past the check: a fetch dials the address it checked
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{local}")
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": f"http://127.0.0.1:{local}"})
     monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
-    monkeypatch.setattr(w, "_public_addresses", lambda host, port: PUBLIC)
-    assert w._fetch("http://pages.example/a", 100, timeout=5.0) == "answered"
-    assert Seen.seen == ["http://pages.example/a"]
+    monkeypatch.setattr(w, "_public_addresses", loopback)
+    assert w._fetch(f"http://pages.example:{local}/a", 100, timeout=5.0) == "answered"
+    assert Seen.seen == ["/a"]  # the request line a proxy is sent would be the whole URL
+
+
+@contextlib.contextmanager
+def serving(handler: type[http.server.BaseHTTPRequestHandler]):
+    """A local server, one thread per request, at a port it yields."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_a_redirect_body_is_never_read_however_long_it_is(monkeypatch):
+    release = threading.Event()
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/a":
+                self.send_response(302)
+                self.send_header("Location", "/b")
+                self.send_header("Content-Length", str(2 * w.MAX_BYTES))
+                self.end_headers()
+                try:  # past the cap, and short of the length declared: the rest never comes
+                    self.wfile.write(b"x" * (w.MAX_BYTES + 1))
+                    self.wfile.flush()
+                except OSError:  # the client closed it unread
+                    pass
+                release.wait(10)
+                return
+            body = b"the page"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(w, "_public_addresses", loopback)
+    try:
+        with serving(Page) as port:
+            # a read of the whole body would wait for bytes that never come, to the deadline
+            assert w._fetch(f"http://pages.example:{port}/a", 100, timeout=3.0) == "the page"
+    finally:
+        release.set()
+
+
+def test_a_redirect_to_another_scheme_is_refused_before_it_is_followed(monkeypatch):
+    # urllib itself follows a redirect to ftp; only the check on each hop refuses it
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", "ftp://files.example/x")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        urllib.request.FTPHandler, "ftp_open", lambda self, req: opened.append(req.full_url)
+    )
+    monkeypatch.setattr(w, "_public_addresses", loopback)
+    with (
+        serving(Page) as port,
+        pytest.raises(WebError, match="reads http and https addresses, not 'ftp'"),
+    ):
+        w._fetch(f"http://pages.example:{port}/a", 100, timeout=5.0)
+    assert opened == []
+
+
+def test_the_first_check_runs_under_the_request_deadline(dialed, monkeypatch):
+    asked: list[str] = []
+
+    def slow_once(host, *a, **k):
+        asked.append(host)
+        if len(asked) == 1:
+            time.sleep(0.6)  # the check's resolution outlasts the whole request
+        return PUBLIC
+
+    monkeypatch.setattr(w.socket, "getaddrinfo", slow_once)
+    with pytest.raises(WebError, match="timed out after 0.3s"):
+        w._fetch("https://pages.example/", 100, timeout=0.3)
+    assert dialed.made == []  # nothing is dialed once the deadline has passed
 
 
 def test_a_host_on_the_proxy_bypass_list_is_dialed_at_a_checked_address(local, monkeypatch):

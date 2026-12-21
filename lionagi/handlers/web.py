@@ -47,7 +47,9 @@ __all__ = (
     "web",
 )
 
-TIMEOUT = 20.0  # seconds for a whole request, redirects included; name resolution is the system's
+TIMEOUT = (
+    20.0  # seconds for a whole request, redirects included; a resolver call runs to its own end
+)
 MAX_BYTES = 2_000_000  # what a request reads of a body: a page whatever `max_chars` asks, a provider's answer
 SNIPPET_CHARS = 1000
 
@@ -99,7 +101,8 @@ class SearchProvider(Protocol):
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
     """A search provider's redirect is refused: it would carry the key's header to another host. A page
-    fetch follows redirects, but every hop is checked like the first address."""
+    fetch follows redirects, but every hop is checked like the first address, and a redirect's own body
+    is never read."""
 
     def __init__(self, guard: bool) -> None:
         self.guard = guard
@@ -107,6 +110,9 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not self.guard:
             return None  # the caller reads it as the HTTP error it is
+        # urllib reads the 3xx's body whole, with no bound, before it follows; closed here it reads as
+        # empty, and a target refused below leaves no response open
+        fp.close()
         _check_url(urllib.parse.urljoin(req.full_url, newurl))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -297,20 +303,40 @@ class _HTTPS(urllib.request.HTTPSHandler):
 
 
 def _urlopen(req: urllib.request.Request, timeout: float, guard: bool = False):
-    """`guard` is a page fetch: redirects followed, each to a checked address. Without it, a provider."""
-    opener = urllib.request.build_opener(_HTTP(guard), _HTTPS(guard), _Redirects(guard))
+    """`guard` is a page fetch: no proxy, whatever the environment or the system sets, so every
+    connection is a checked dial; redirects followed, each to a checked address. Without it, a
+    provider's request, through the environment's proxy when one is set."""
+    handlers: list[urllib.request.BaseHandler] = [_HTTP(guard), _HTTPS(guard), _Redirects(guard)]
+    if guard:
+        handlers.append(
+            urllib.request.ProxyHandler({})
+        )  # in place of the one that reads the settings
+    opener = urllib.request.build_opener(*handlers)
     return opener.open(req, timeout=timeout)
+
+
+_KEY_MIN = 8  # a shorter key could not be blanked from an answer without blanking ordinary text
+
+
+def _checked_key(name: str, key: str) -> str:
+    """An adapter's key, refused when it is too short to be blanked out of what the provider sends."""
+    if len(key) < _KEY_MIN:
+        raise ValueError(
+            f"{name}: a key under {_KEY_MIN} characters is refused; it could not be blanked out of"
+            " what the provider sends back"
+        )
+    return key
 
 
 def _credentials(req: urllib.request.Request) -> tuple[bytes, ...]:
     """The key a provider request carries, the header's value after any auth scheme, longest first. One
-    under 8 characters is left alone: blanking it would blank ordinary text."""
+    under `_KEY_MIN` characters is left alone: blanking it would blank ordinary text."""
     found = {
         value.split(" ", 1)[-1]
         for name, value in req.header_items()
         if name.lower() in ("authorization", "x-subscription-token")
     }
-    return tuple(sorted((v.encode() for v in found if len(v) >= 8), key=len, reverse=True))
+    return tuple(sorted((v.encode() for v in found if len(v) >= _KEY_MIN), key=len, reverse=True))
 
 
 def _blank(data: bytes, credentials: tuple[bytes, ...]) -> bytes:
@@ -459,7 +485,8 @@ def _unsupported(provider: str, argument: str, value: str) -> WebError:
 # `format=json`, `time_range` (day, month, year). No auth. The instance must list `json` under
 # `search: formats` in its settings or it answers 403. The API has no page-size parameter, so `count`
 # trims the list here. It documents no site restriction and no "week" range: those raise, they are
-# not guessed.
+# not guessed. The instance address is the host's and is not checked as a fetch's is, so a private
+# instance serves; one with a user or a password in it is refused, never sent.
 class SearXNG:
     name = "searxng"
 
@@ -467,6 +494,8 @@ class SearXNG:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
             raise WebError(f"searxng: {url!r} is not an http or https instance URL")
+        if parts.username is not None or parts.password is not None:
+            raise WebError("searxng: an instance URL with a user or a password in it is refused")
         self.base = url.rstrip("/")
         self.timeout = timeout
 
@@ -505,7 +534,7 @@ class Brave:
     FRESHNESS = {"day": "pd", "week": "pw", "month": "pm", "year": "py"}
 
     def __init__(self, key: str, timeout: float = TIMEOUT) -> None:
-        self._key = key
+        self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
     def request(self, req: WebSearch) -> urllib.request.Request:
@@ -556,7 +585,7 @@ class Tavily:
     URL = "https://api.tavily.com/search"
 
     def __init__(self, key: str, timeout: float = TIMEOUT) -> None:
-        self._key = key
+        self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
     def request(self, req: WebSearch) -> urllib.request.Request:
@@ -604,7 +633,7 @@ class Jina:
     URL = "https://s.jina.ai/search"
 
     def __init__(self, key: str, timeout: float = TIMEOUT) -> None:
-        self._key = key
+        self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
     def request(self, req: WebSearch) -> urllib.request.Request:
@@ -699,7 +728,7 @@ class _Text(HTMLParser):
             self.parts.append(data)
 
 
-def html_text(html: str) -> str:
+def _html_text(html: str) -> str:
     parser = _Text()
     parser.feed(html)
     parser.close()
@@ -715,11 +744,10 @@ def _check_url(url: str) -> None:
     interpreters disagree on (`_DISPUTED`).
 
     What it covers: the address in the request and in every redirect it follows, each resolved here.
-    On a direct connection the socket then dials an answer checked in the same call (`_connect_public`),
-    so a name whose answer changes after this check has nowhere to enter. What it does not: behind an
-    environment proxy the proxy resolves the name itself, and what the proxy may reach is the proxy's
-    to restrict; nor does any of it stop a public host from serving what it likes. Run the tool
-    where reaching the open internet, and only that, is acceptable."""
+    A fetch takes no proxy, so its socket then dials an answer checked in the same call
+    (`_connect_public`), and a name whose answer changes after this check has nowhere to enter. What
+    it does not: stop a public host from serving what it likes. Run the tool where reaching the open
+    internet, and only that, is acceptable."""
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError as e:  # an unmatched bracket, a netloc that normalizes into a delimiter
@@ -795,17 +823,17 @@ def _connect_public(host: str, port: int, timeout: float | None) -> socket.socke
 
 
 def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT) -> str:
-    _check_url(url)
-    req = urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-        url,
-        headers={
-            "User-Agent": "lionagi-web-fetch",
-            "Accept": "text/html,text/plain;q=0.9,*/*;q=0.1",
-        },
-        method="GET",
-    )
     with _Clock(timeout) as clock:
         try:
+            _check_url(url)  # under the clock: a resolution that outlasts it leaves no time to dial
+            req = urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
+                url,
+                headers={
+                    "User-Agent": "lionagi-web-fetch",
+                    "Accept": "text/html,text/plain;q=0.9,*/*;q=0.1",
+                },
+                method="GET",
+            )
             with _urlopen(req, timeout, guard=True) as resp:
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if not (kind.startswith("text/") or kind in _TEXT_TYPES):
@@ -835,7 +863,7 @@ def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT) -> str:
     except LookupError:  # a charset name Python does not know
         text = body[:MAX_BYTES].decode("utf-8", errors="replace")
     if kind in ("text/html", "application/xhtml+xml"):
-        text = html_text(text)
+        text = _html_text(text)
     if len(text) > max_chars:
         text, cut = text[:max_chars], True
     return text + (f"\n[cut at {len(text)} characters]" if cut else "")
@@ -847,7 +875,16 @@ def web(
     """Register `web_search` over `search` when a provider is given, and `web_fetch` when `fetch` is
     true; with neither, nothing is registered. Both read (effect "read"). The provider is built by the
     host with its own key; nothing here reads one from the process environment. Returns the names
-    registered."""
+    registered.
+
+    A page fetch takes no proxy: the environment's and the system's proxy settings are not read for
+    it, so every connection it opens dials an address it checked. A search provider's request goes
+    through the environment's proxy when one is set. `SearXNG`'s instance address is the host's and
+    is not checked as a fetch's address is.
+
+    Name resolution is a blocking system call that no deadline interrupts, so a request ends at its
+    deadline plus what the resolver takes. Each call runs in a worker thread; a call the runtime
+    cancels leaves that thread running until the request's own deadline ends it."""
     names: list[str] = []
     if search is not None:
         provider = search

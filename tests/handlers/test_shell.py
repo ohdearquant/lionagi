@@ -1,6 +1,6 @@
-"""`bash` (lionagi ADR-0157 D9 and Amendment 3): one line under pipefail from the tree's root, the
-whole result returned, the child given the kept environment names only, and every process the line
-started ended when it ends, when its deadline passes, or when the call is cancelled."""
+"""`bash` (lionagi ADR-0157 D9 and Amendment 3): one line under pipefail from the tree's root, its
+result returned with each stream bounded, the child given the kept environment names only, and the
+line's process group ended when it ends, when its deadline passes, or when the call is cancelled."""
 
 import asyncio
 import os
@@ -47,11 +47,31 @@ def test_a_line_runs_from_the_root_and_returns_its_whole_result(tmp_path):
 
 def test_a_pipeline_fails_when_any_command_in_it_fails(tmp_path):
     assert bash(tmp_path, "false | cat")["rc"] == 1
+    assert bash(tmp_path, "false | (exit 2) | cat")["rc"] == 2  # the last command to fail
 
 
 def test_large_output_comes_back_whole(tmp_path):
     got = bash(tmp_path, "head -c 300000 /dev/zero | tr '\\0' a")
     assert got["rc"] == 0 and got["stdout"] == "a" * 300000
+
+
+def test_output_past_the_cap_keeps_its_start_and_end_and_says_what_was_cut(tmp_path, monkeypatch):
+    monkeypatch.setattr(shell_mod, "_KEEP", 1000)
+    line = "printf START; head -c 100000 /dev/zero | tr '\\0' a; printf END"
+    got = bash(tmp_path, f"{line}; ({line}) >&2")
+    for stream in (got["stdout"], got["stderr"]):
+        head, cut, tail = stream.partition("\n[99008 bytes of output cut here]\n")
+        assert cut, stream[:600]
+        assert head == "START" + "a" * 495
+        assert tail == "a" * 497 + "END"
+
+
+def test_a_line_that_prints_without_end_holds_a_bounded_result(tmp_path):
+    got = bash(tmp_path, "head -c 50000000 /dev/zero | tr '\\0' a; echo done")
+    assert got["rc"] == 0
+    assert len(got["stdout"]) < shell_mod._KEEP + 100
+    assert got["stdout"].startswith("a" * 1000) and got["stdout"].endswith("aadone\n")
+    assert "bytes of output cut here" in got["stdout"]
 
 
 def test_the_shell_keeps_the_names_the_backends_keep():
@@ -60,11 +80,11 @@ def test_the_shell_keeps_the_names_the_backends_keep():
 
 def test_a_provider_key_in_this_process_is_absent_in_the_shell(tmp_path, monkeypatch):
     for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LIONAGI_TEST_SECRET"):
-        monkeypatch.setenv(name, "sk-test-not-for-the-child")
+        monkeypatch.setenv(name, "value-not-for-the-child")
     monkeypatch.setenv("TZ", "UTC")
     got = bash(tmp_path, "env")
     names = {line.split("=", 1)[0] for line in got["stdout"].splitlines() if "=" in line}
-    assert "sk-test-not-for-the-child" not in got["stdout"]
+    assert "value-not-for-the-child" not in got["stdout"]
     assert not names & {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LIONAGI_TEST_SECRET"}
     assert "PATH" in names and "TZ" in names  # the kept names do arrive
     bash_own = {"PWD", "OLDPWD", "SHLVL", "_"}  # set by bash itself, not handed in

@@ -1,7 +1,7 @@
 ---
 adr: ADR-0023
 status: proposed
-liveness: operating (two commands, four provider adapters, the address check, the checked dial, and every request's bounds and deadline, save the steps S9 leaves out of it, are pinned by tests; the live provider tests are opt-in, S1)
+liveness: operating (two commands, four provider adapters, the address check, the checked dial, and every request's bounds and deadline, save the resolver time S9 names, are pinned by tests; the live provider tests are opt-in, S1)
 date: "2026-10-02"
 area: web
 kind: new
@@ -49,7 +49,7 @@ it reach, stay the operator's decisions (A1). Source: `hub/tools/web.py`, `hub/t
 
 | # | statement | source | if false |
 | - | --------- | ------ | -------- |
-| A1 | The process runs where reaching the open internet, and only that, is acceptable. The commands are not a boundary against the operator's own network. | the deployment | an egress proxy goes in front of the process; C6 names what the proxy then owns |
+| A1 | The process runs where reaching the open internet, and only that, is acceptable. The commands are not a boundary against the operator's own network. | the deployment | the operator's network restricts the process; a fetch reads no proxy settings (C6), so the restriction sits in the network, not in a proxy the fetch is told about |
 | A2 | The supported interpreters, 3.11 to 3.14 at any patch release, disagree on which addresses are global only inside the five ranges C5 names. | the `ipaddress` documentation, and the module's source in 3.11.16, 3.12.14, 3.13.15 and 3.14.7 | an address one release calls global and another does not passes where it reads as global; its range joins C5's |
 | A3 | Each search provider's API is what its reference said when read on 2026-10-02; the references are cited beside each adapter. | the provider references | the adapter raises on the unexpected body (C3) and is rewritten from the new reference |
 | A4 | `Request.has_proxy()` and `Request._tunnel_host` say whether urllib's proxy handler took a request, on 3.11 to 3.14. | the CPython source of `urllib.request` | a request reads as direct: a private proxy's address is refused, the safe direction |
@@ -92,7 +92,7 @@ results, every result D3 drops included, is a result that says so.
 A key is sent only in the header its search provider documents, and a search provider's redirect is
 an error, never followed: it would carry that header elsewhere. A provider that echoes a key of 8 or
 more characters, in an error, a result or a failure's text, has it replaced by `[credential]` before
-anything is read; a shorter key is left, and S8 says why.
+anything is read; an adapter refuses a shorter key when it is built, and S8 says why.
 
 ### C4: An argument a search provider does not document is refused, never guessed _(enforced: mechanical)_ ^c4
 
@@ -125,25 +125,27 @@ one checked.
 Five ranges are refused whole, whatever the interpreter calls them, because the supported patch
 releases disagree on them (A2): 192.0.0.0/24, 64:ff9b:1::/48, 2001::/23, 2002::/16 and 3fff::/20.
 
-The proxy's own reach is C6's and S6's.
+A redirect's target is checked before it is followed, and the redirect's own body is never read.
 
-### C6: A fetch the proxy does not take dials an address that was checked _(enforced: mechanical)_ ^c6
+### C6: A fetch takes no proxy and dials an address that was checked _(enforced: mechanical)_ ^c6
 
 - **Subject**: every connection a fetch opens, redirects included.
 - **Violated when**: a socket dials a name or an answer that was not checked, TLS verifies a name
-  other than the host asked for, or a second reading of the proxy settings changes the route.
+  other than the host asked for, or a fetch is handed to a proxy.
 
-A direct connection is a checked dial: the name is resolved once more at the connection, every
-answer is checked again, and the socket connects to one of those addresses. Whether the proxy took a
-request is read off the request the proxy handler changed, at the dial, so the settings are read
-once. A request the proxy took is the proxy's to open: it resolves the name, and what it may reach
-is the proxy's to restrict.
+A fetch's opener carries a proxy handler with no proxies, so neither the environment's nor the
+system's proxy settings are read for it: a proxy would resolve the name itself, past C5's check.
+Every connection is a checked dial: the name is resolved once more at the connection, every answer
+is checked again, and the socket connects to one of those addresses. The dial is chosen from the
+request itself (`_via_proxy`), never from a second reading of settings. A search provider's request
+still goes through the environment's proxy when one is set.
 
 ### C7: Every request ends by one deadline and reads a bounded body _(enforced: mechanical)_ ^c7
 
 - **Subject**: every call of the four search provider adapters (S12) and every fetch, redirects
   included.
-- **Violated when**: a request outlives its deadline by more than one socket operation; more than
+- **Violated when**: a request outlives its deadline by more than one socket operation and the
+  resolver time S9 names; more than
   2,000,001 bytes of a body are read; a fetch returns a body that is not a text type, or page text
   past `max_chars`; or a cut is not marked.
 
@@ -188,7 +190,8 @@ or non-list result list.
   `test_a_provider_answer_past_the_cap_is_refused_and_never_read_whole`,
   `test_a_body_that_is_not_json_or_not_the_documented_shape`,
   `test_a_provider_redirect_is_an_error_and_never_followed`,
-  `test_a_body_that_ends_short_of_its_declared_length_is_a_cut_body_not_an_answer`.
+  `test_a_body_that_ends_short_of_its_declared_length_is_a_cut_body_not_an_answer`,
+  `test_an_adapter_refuses_a_key_too_short_to_be_blanked`.
 
 ### D3: `SearXNG`, `Brave`, `Tavily`, `Jina` and `provider_from_env` ^d3
 
@@ -215,8 +218,9 @@ Serves C3 and C5. `_check_url` takes the scheme, the host and the port from the 
 `_public_addresses`, which resolves the host and refuses on the first answer that is not a public
 address; C5's five ranges are `_DISPUTED`. An address `urlsplit` refuses is a `WebError` that names
 it. `_carried_v4` returns the low 32 bits of a mapped, compatible, `::ffff:0:0:0/96` or
-`64:ff9b::/96` address. `_Redirects` runs `_check_url` on each redirect's target before it is
-followed.
+`64:ff9b::/96` address. `_Redirects` closes each redirect's response unread, since urllib would
+read its body whole, and runs `_check_url` on the target before it is followed: urllib itself
+follows a redirect to ftp, and this check is what refuses it.
 
 - **Landing evidence**: `tests/test_web_tools.py`:
   `test_fetch_refuses_loopback_link_local_and_private_addresses`,
@@ -226,29 +230,37 @@ followed.
   `test_fetch_refuses_a_name_that_resolves_to_a_private_address`,
   `test_fetch_refuses_other_schemes_and_hosts_that_do_not_resolve`,
   `test_a_url_the_parser_refuses_is_a_failed_result_that_names_it`,
-  `test_a_redirect_is_followed_only_to_a_public_address`.
+  `test_a_redirect_is_followed_only_to_a_public_address`,
+  `test_a_multicast_address_is_refused_though_the_library_calls_it_global`,
+  `test_a_decimal_octal_or_hex_spelling_of_loopback_is_judged_by_what_it_resolves_to`,
+  `test_a_redirect_body_past_the_cap_is_closed_unread_and_the_redirect_followed`,
+  `test_a_redirect_its_check_refuses_closes_the_response_and_opens_nothing`,
+  `test_a_redirect_body_is_never_read_however_long_it_is`,
+  `test_a_redirect_to_another_scheme_is_refused_before_it_is_followed`.
 
 ### D5: `_connect_public`, the two pinned connections and `_via_proxy` ^d5
 
 Serves C6 and C7. `_connect_public` resolves, checks and connects to an address, never to the name,
 trying each checked address through `_connect` (D8), so the clock watches the socket from its
 creation. `_Pinned` and `_PinnedTLS` use it as their `connect`; the TLS one verifies the host asked
-for against the default trust store. The two handlers are always installed for a fetch and pick the
-pinned connection unless `_via_proxy` reads the request as taken by the proxy.
+for against the default trust store. The two handlers are always installed for a fetch, beside a
+`ProxyHandler({})` in place of the one that reads the proxy settings, and pick the pinned connection
+unless `_via_proxy` reads the request as taken by a proxy.
 
 - **Landing evidence**: `tests/test_web_tools.py`:
   `test_a_name_whose_answer_changes_after_the_check_is_refused_at_the_connection`,
   `test_a_direct_fetch_follows_a_redirect_through_checked_connections`,
   `test_the_tls_connection_verifies_the_name_it_was_asked_for`,
   `test_proxy_settings_that_change_between_two_readings_open_no_unchecked_connection`,
-  `test_behind_an_environment_proxy_the_request_is_the_proxys_to_open`,
+  `test_a_fetch_takes_no_proxy_whatever_the_environment_or_the_system_sets`,
+  `test_a_fetch_never_hands_its_request_to_a_configured_proxy`,
   `test_a_direct_socket_is_watched_before_it_connects_and_closed_when_it_does_not`.
 
-### D6: `_fetch` and `html_text` ^d6
+### D6: `_fetch` and `_html_text` ^d6
 
-Serves C7. `_fetch` checks the address, opens it with the guarded opener, refuses a content type
+Serves C7. `_fetch` checks the address under the request's clock, opens it with the guarded opener, refuses a content type
 that is not text, reads through `_read` (D2) to know a cut happened, decodes with the declared
-charset or UTF-8, and cuts at `max_chars` with a marker. `html_text` drops script, style, noscript,
+charset or UTF-8, and cuts at `max_chars` with a marker. `_html_text` drops script, style, noscript,
 template and svg content. An end tag closes only its own element. Script, style and noscript content
 is raw text to its end tag, `<script/>` and `<noscript/>` included, as HTML reads it; only svg
 closes itself.
@@ -275,7 +287,8 @@ error and its detail included.
   `test_a_timed_tls_connection_is_watched_from_its_dial_and_before_its_handshake`,
   `test_a_proxy_that_answers_connect_a_byte_now_and_then_is_cut_at_the_deadline`,
   `test_an_error_whose_detail_outlasts_the_deadline_is_a_timeout`,
-  `test_a_status_that_arrives_after_the_deadline_is_a_timeout`.
+  `test_a_status_that_arrives_after_the_deadline_is_a_timeout`,
+  `test_the_first_check_runs_under_the_request_deadline`.
 
 ### D8: `_dial` and `_connect`: one address at a time under the request's clock ^d8
 
@@ -306,7 +319,7 @@ is raised when no address answers.
 | An HTTP client dependency | the hub takes none for two kinds of GET and one POST, and pinning the dial needs the connection class either way |
 | Check the name, then let the client connect by name | the name can answer differently the second time; the checked dial resolves and connects in one place (C6) |
 | Choose the transport from the proxy settings before opening | the proxy handler reads them again; a change between the two readings sent a request by name on an unchecked connection (C6) |
-| Refuse to fetch behind a proxy | a host that reaches the internet only through its proxy could not fetch at all; the proxy is the operator's boundary (A1) |
+| Send a fetch through the environment's proxy | the proxy resolves the name itself, so C5's check would cover nothing the request reaches; a fetch dials only what it checked, and a host that reaches the internet only through a proxy cannot fetch (S6) |
 | Translate an unsupported argument into something close | a week read as a month, or a site folded into a query the service does not parse, returns results the model did not ask for (C4) |
 | A search provider's own page reader for the fetch | every address the model opens goes to a third party and needs a key; the direct fetch needs neither |
 | A headless browser | a dependency and a process per page; pages that need scripts are left out (S4) |
@@ -331,14 +344,20 @@ is raised when no address answers.
   prefix 64:ff9b:1::/48 is refused whole (C5). A network that translates under a prefix of its own
   gives a global IPv6 address this check cannot tell from any other; that network is the operator's
   (A1).
-- **S6**: Behind a proxy the address is still resolved here for C5's check. A host that can resolve
-  outside names only through its proxy refuses every fetch as unresolvable, and says so.
+- **S6**: A fetch takes no proxy (C6). A host that reaches the internet only through a proxy cannot
+  fetch: the name does not resolve or the dial fails, and the failed result says which. A search
+  provider's request still uses the environment's proxy.
 - **S7**: A redirect between http and https is followed. A fetch sends no credential, so the change
   exposes the address asked for and nothing else.
 - **S8**: The key is blanked as its exact bytes. An answer that escapes or encodes it is not caught.
-  A key under 8 characters is left, because blanking it would blank ordinary text. A provider that
+  An adapter refuses a key under 8 characters when it is built, because blanking one that short
+  would blank ordinary text; `_credentials` leaves one that reaches it anyway. A provider that
   reflects its own key back is the provider's defect, and this is a backstop.
-- **S9**: Not under the deadline: name resolution, which the system's resolver bounds.
+- **S9**: Name resolution is a blocking system call the deadline cannot interrupt. A fetch's first
+  check runs under the request's clock, so a resolution that outlasts the deadline leaves no time
+  for a dial, but the request ends at its deadline plus what the resolver takes. Each call runs in a
+  worker thread, and a call the runtime cancels leaves that thread running until the request's own
+  deadline ends it.
 - **S10**: The pinned connections replace the standard `connect` and raise its audit event,
   `http.client.connect`, themselves; they do not set `TCP_NODELAY`, which changes latency only.
 - **S11**: The tests D2, D3, D4 and D7 name turn red when C5's five ranges are left to the

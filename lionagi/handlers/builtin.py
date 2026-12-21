@@ -26,9 +26,11 @@ def builtin(
     """Register on `actor` the tools named in `enable`, over `tree`, and return their names.
 
     `tree` is a directory on this machine (a `LocalTree` of it, nothing outside it) or any `Tree`.
-    An empty `enable` registers nothing. A name not in `BUILTIN` is refused with ValueError before
-    any tool is registered, and so is `bash` over a `Tree` that is not a `LocalTree`, which has no
-    shell on this machine; a single string where the list belongs is refused with TypeError.
+    An empty `enable` registers nothing. A name not in `BUILTIN`, one another tool already holds on
+    `actor`, and `bash` over a `Tree` that is not a `LocalTree`, which has no shell on this machine,
+    are refused with ValueError before any tool is registered, so a refusal leaves the actor as it
+    was; a single string where the list belongs is refused with TypeError. A second call naming tools
+    this one registered re-points them at its `tree`.
 
     `bash` runs as this process's user and is not confined to the tree: name it only on a host that
     confines it.
@@ -52,6 +54,15 @@ def builtin(
     made = _handlers(code)
     if "bash" in names:
         made["bash"] = bash_handler(code.root)
+    taken = [
+        name
+        for name in names
+        if (held := actor.operable.get(name)) is not None and held is not made[name].spec
+    ]
+    if taken:
+        raise ValueError(
+            f"another tool on this actor is named {', '.join(map(repr, taken))}; nothing was registered"
+        )
     for name in names:
         actor.register(made[name])
     return frozenset(names)
