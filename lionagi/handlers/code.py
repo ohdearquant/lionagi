@@ -128,6 +128,9 @@ class LocalTree:
     A file is read and written as UTF-8 with its own line endings, so an edit changes its span and
     nothing else. A write goes to a temporary file beside the target, which then replaces it, so a
     write that fails (text that cannot be encoded, a full disk, a kill) leaves the file as it was.
+    Only a regular file is read: a FIFO, a socket or a device is refused before anything waits on it.
+    A hard link inside the tree to a file outside it is read as the tree's own file, and an edit
+    replaces it in the tree without touching the file's other name.
     """
 
     def __init__(self, root: str | os.PathLike[str]) -> None:
@@ -212,7 +215,13 @@ class LocalTree:
             if proc.returncode is None:
                 proc.kill()
             raise
-        message = err.decode("utf-8", "replace").strip()
+        # rg parses the ignore files above the tree to find its repository even under
+        # --no-ignore-parent, and fails on one it cannot read: that file is not the tree's, so its
+        # complaint (and the host's path in it) is dropped, and on its own it fails nothing
+        complaints = err.decode("utf-8", "replace").strip().splitlines()
+        kept = [line for line in complaints if not _above(line)]
+        failed = proc.returncode > 1 and (bool(kept) or len(kept) == len(complaints))
+        message = "\n".join(kept)
         if cut:
             out = out[: out.rfind(b"\n") + 1]  # whole lines only
         lines = out.decode("utf-8", "replace").split("\n")  # `.` prints `./x`
@@ -222,12 +231,22 @@ class LocalTree:
                 found
                 + f"[search stopped at {SHOWN} bytes of matches; narrow the pattern or the path]\n"
             )
-        if proc.returncode > 1:  # 1 is "no matches" for both
+        if failed:  # 1 is "no matches" for both
             if not found:
                 raise ValueError(message or f"search exited {proc.returncode}")
             # an unreadable file fails the search and leaves the matches it found
             return found + f"[search: {message or f'exited {proc.returncode}'}]\n"
         return found
+
+
+_IGNORE_NAMES = frozenset({".gitignore", ".ignore", ".rgignore", "exclude"})
+
+
+def _above(line: str) -> bool:
+    """rg's complaint about an ignore file above the tree. The search path is relative, so rg names
+    every path it walks inside the tree relative too; an absolute one is a parent's."""
+    path, sep, _ = line.removeprefix("rg: ").partition(": ")
+    return bool(sep) and Path(path).is_absolute() and Path(path).name in _IGNORE_NAMES
 
 
 @contextlib.contextmanager
@@ -260,7 +279,10 @@ async def _kept(stream: asyncio.StreamReader, limit: int, *, drain: bool) -> tup
 
 
 def _read(target: Path, path: str) -> str:
-    with target.open("rb") as f:
+    # opened without waiting, so a FIFO with no writer answers at once and is refused below
+    with os.fdopen(os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise ValueError(f"{path} is not a regular file; the tools read files")
         data = f.read(FILE_MAX + 1)
     if len(data) > FILE_MAX:
         raise ValueError(f"{path} is over {FILE_MAX} bytes; the tools read files up to that size")
@@ -394,6 +416,8 @@ def _handlers(code: Tree) -> dict[str, Handler]:
         body, start, end, total = await asyncio.to_thread(numbered, text, req.start, req.end)
         if total == 0:  # numbered's (1, 0, 0) names no line; say what the file is instead
             return f"{req.path} is empty"
+        if start > total:
+            return f"{req.path} has {total} lines; there is no line {start}"
         if len(body) > SHOWN:
             at = body.rfind("\n", 0, SHOWN)
             if at < 0:  # its first line alone is over the bound
@@ -417,7 +441,7 @@ def _handlers(code: Tree) -> dict[str, Handler]:
 
     async def edit(req: Edit, ctx: Context) -> str:
         new = req.new.replace("\r\n", "\n")  # a CRLF here is a line end, written as the file's own
-        if req.new == req.old:
+        if new == req.old.replace("\r\n", "\n"):  # as they are matched and written
             raise ValueError("`old` and `new` are the same text; the edit would change nothing")
         async with edits:
             before = await code.read(req.path)
