@@ -131,10 +131,46 @@ def _time_left(ends: float) -> float:
     return left
 
 
+class _Lookup:
+    """One lookup of a name and port, run in a thread of its own; every request that asks for that
+    name and port while it runs waits on this one."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self.key = (host, port)
+        self.done = threading.Event()
+        self.infos: list | None = None
+        self.error: Exception | None = None
+
+    def run(self) -> None:
+        try:
+            self.infos = socket.getaddrinfo(*self.key, 0, socket.SOCK_STREAM)
+        except Exception as exc:  # handed to each request waiting on it, raised there
+            self.error = exc
+        finally:
+            _forget(self)
+            self.done.set()
+
+
+# the lookups running now, one per name and port: a resolver that never answers holds one thread per
+# name a request asked for, never one per request
+_LOOKUPS: dict[tuple[str, int], _Lookup] = {}
+_LOOKUPS_LOCK = threading.Lock()
+# names looked up at once; while this many wait on the resolver, a request for another name fails at once
+_LOOKUPS_MAX = 32
+
+
+def _forget(lookup: _Lookup) -> None:
+    with _LOOKUPS_LOCK:
+        if _LOOKUPS.get(lookup.key) is lookup:
+            del _LOOKUPS[lookup.key]
+
+
 def _resolve(host: str, port: int, ends: float) -> list:
     """The addresses of *host*, looked up within what is left of the request. The lookup cannot be
     cut short, so it runs in a thread of its own; past the time left it is left to finish there and
-    the request ends with `TimeoutError`. A host given as an address is not looked up."""
+    the request ends with `TimeoutError`. A request for a name and port already being looked up waits
+    on that lookup instead of starting another, and while `_LOOKUPS_MAX` lookups are running a request
+    for any other name ends with `OSError`. A host given as an address is not looked up."""
     left = _time_left(ends)
     try:
         ipaddress.ip_address(host)
@@ -142,22 +178,22 @@ def _resolve(host: str, port: int, ends: float) -> list:
         pass
     else:
         return socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    found: dict = {}
-
-    def look() -> None:
-        try:
-            found["infos"] = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-        except Exception as exc:  # handed to the request's thread, raised there
-            found["error"] = exc
-
-    lookup = threading.Thread(target=look, name="lionagi-resolve", daemon=True)
-    lookup.start()
-    lookup.join(left)
-    if lookup.is_alive():
+    with _LOOKUPS_LOCK:
+        lookup = _LOOKUPS.get((host, port))
+        if lookup is None:
+            if len(_LOOKUPS) >= _LOOKUPS_MAX:
+                raise OSError(f"{_LOOKUPS_MAX} name lookups are already waiting on the resolver")
+            lookup = _LOOKUPS[(host, port)] = _Lookup(host, port)
+            try:
+                threading.Thread(target=lookup.run, name="lionagi-resolve", daemon=True).start()
+            except BaseException:
+                del _LOOKUPS[(host, port)]
+                raise
+    if not lookup.done.wait(left):
         raise TimeoutError("timed out")
-    if "error" in found:
-        raise found["error"]
-    return found["infos"]
+    if lookup.error is not None:
+        raise lookup.error
+    return lookup.infos
 
 
 def _bound_connection(address, timeout, source_address=None) -> _BoundSocket:
@@ -235,17 +271,28 @@ class _BoundHTTPSHandler(_BoundOpen, urllib.request.HTTPSHandler):
 def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
     """The standard handlers, the environment's proxies among them as `urlopen` has them, with every
     redirect refused and http and https opened by the bound handlers; *handlers* are added after
-    them, and one for http or https stands in for the bound handler of its scheme."""
-    ours = [
-        mine
-        for mine, base in (
-            (_BoundHTTPHandler, urllib.request.HTTPHandler),
-            (_BoundHTTPSHandler, urllib.request.HTTPSHandler),
-        )
-        if not any(
-            isinstance(h, base) or (isinstance(h, type) and issubclass(h, base)) for h in handlers
-        )
-    ]
+    them. One for http or https stands in for the bound handler of its scheme, so it must be a bound
+    handler itself (a subclass of `_BoundHTTPHandler` or `_BoundHTTPSHandler`): any other opens its
+    connections unbound, and a response sent slowly would outlast the request's timeout. Such a
+    handler is refused with `TypeError`."""
+
+    def kind(h) -> type:
+        return h if isinstance(h, type) else type(h)
+
+    ours = []
+    for scheme, mine, base in (
+        ("http", _BoundHTTPHandler, urllib.request.HTTPHandler),
+        ("https", _BoundHTTPSHandler, urllib.request.HTTPSHandler),
+    ):
+        given = [kind(h) for h in handlers if issubclass(kind(h), base)]
+        for k in given:
+            if not issubclass(k, mine):
+                raise TypeError(
+                    f"{k.__qualname__} would open {scheme} unbound by the request's timeout; "
+                    f"make it a subclass of {mine.__name__}"
+                )
+        if not given:
+            ours.append(mine)
     return urllib.request.build_opener(_NoRedirect, *ours, *handlers)
 
 

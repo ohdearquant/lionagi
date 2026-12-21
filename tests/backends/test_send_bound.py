@@ -72,8 +72,9 @@ def _drip(sock, first: bytes, stop: threading.Event, wrap=None) -> threading.Thr
     return thread
 
 
-def _timed_open(opener, url: str, timeout: float) -> float:
-    """How long `_open` took to give up on *url* on *opener*; it must give up with `TimeoutError`."""
+def _timed_open(url: str, timeout: float) -> float:
+    """How long `_open` took to give up on *url* on the opener the test stood in as `_OPENER`; it must
+    give up with `TimeoutError`."""
     req = urllib.request.Request(url, data=b"{}", method="POST")
     t0 = time.monotonic()
     with pytest.raises(TimeoutError):
@@ -91,7 +92,7 @@ def test_headers_sent_slowly_are_cut_at_the_request_timeout(server_end, monkeypa
     stop = threading.Event()
     server = _drip(server_end, b"HTTP/1.1 200 OK\r\n", stop)
     try:
-        took = _timed_open(_transport._OPENER, f"http://{_HOST}/v1", 0.3)
+        took = _timed_open(f"http://{_HOST}/v1", 0.3)
     finally:
         stop.set()
         server.join(5)
@@ -105,7 +106,7 @@ def test_a_tunnel_answered_slowly_is_cut_at_the_request_timeout(server_end, monk
     # the proxy's reply to the tunnel's CONNECT, its header never ending
     server = _drip(server_end, b"HTTP/1.1 200 Connection established\r\n", stop)
     try:
-        took = _timed_open(_transport._OPENER, f"https://{_HOST}/v1", 0.3)
+        took = _timed_open(f"https://{_HOST}/v1", 0.3)
     finally:
         stop.set()
         server.join(5)
@@ -173,7 +174,7 @@ def test_headers_sent_slowly_over_tls_are_cut_at_the_request_timeout(
     wrap = lambda sock: server_context.wrap_socket(sock, server_side=True)  # noqa: E731
     server = _drip(server_end, b"HTTP/1.1 200 OK\r\n", stop, wrap)
     try:
-        took = _timed_open(opener, f"https://{_HOST}/v1", 0.5)
+        took = _timed_open(f"https://{_HOST}/v1", 0.5)
     finally:
         stop.set()
         server.join(5)
@@ -243,17 +244,80 @@ def test_addresses_that_do_not_answer_end_the_connect_at_the_request_timeout(mon
     assert time.monotonic() - t0 < 1.0 and len(tried) == 1
 
 
-def test_a_slow_name_lookup_is_cut_at_the_request_timeout(monkeypatch, sending):
-    def slow(*args, **kwargs):
-        time.sleep(3.0)
+@pytest.fixture
+def stalled(monkeypatch):
+    """A resolver that answers no lookup until the test releases it; every lookup it was asked for
+    is let finish before the next test."""
+    release = threading.Event()
+    asked = []
+
+    def stall(host, port, *args, **kwargs):
+        asked.append((host, port))
+        release.wait(10.0)
         return _addresses(1)
 
-    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    monkeypatch.setattr(socket, "getaddrinfo", stall)
+    yield asked, release
+    release.set()
+    for lookup in list(_transport._LOOKUPS.values()):
+        lookup.done.wait(10.0)
+    assert not _transport._LOOKUPS
+
+
+def test_a_slow_name_lookup_is_cut_at_the_request_timeout(stalled, sending):
     sending(0.3)
     t0 = time.monotonic()
     with pytest.raises(TimeoutError):
         _transport._bound_connection((_HOST, 443), 30.0)
     assert time.monotonic() - t0 < 1.0
+
+
+def test_requests_for_a_name_being_looked_up_wait_on_that_lookup(stalled, sending):
+    asked, release = stalled
+    for _ in range(3):
+        sending(0.1)
+        with pytest.raises(TimeoutError):
+            _transport._resolve(_HOST, 443, _transport._SENDING.ends)
+    # three requests timed out on one lookup, which is still running
+    assert asked == [(_HOST, 443)]
+    lookup = _transport._LOOKUPS[(_HOST, 443)]
+    release.set()
+    assert lookup.done.wait(5.0)
+    # once it has answered it is forgotten, and the next request looks the name up again
+    sending(5.0)
+    assert _transport._resolve(_HOST, 443, _transport._SENDING.ends) == _addresses(1)
+    assert asked == [(_HOST, 443), (_HOST, 443)]
+
+
+def test_past_the_most_lookups_at_once_another_name_fails_at_once(stalled, sending, monkeypatch):
+    asked, _release = stalled
+    monkeypatch.setattr(_transport, "_LOOKUPS_MAX", 2)
+    for host in ("a.example.invalid", "b.example.invalid"):
+        sending(0.05)
+        with pytest.raises(TimeoutError):
+            _transport._resolve(host, 443, _transport._SENDING.ends)
+    sending(5.0)
+    t0 = time.monotonic()
+    with pytest.raises(OSError, match="already waiting on the resolver") as caught:
+        _transport._resolve("c.example.invalid", 443, _transport._SENDING.ends)
+    assert not isinstance(caught.value, TimeoutError)
+    assert time.monotonic() - t0 < 1.0
+    assert [host for host, _ in asked] == ["a.example.invalid", "b.example.invalid"]
+    # a name already being looked up still waits on its lookup rather than failing
+    sending(0.05)
+    with pytest.raises(TimeoutError):
+        _transport._resolve("a.example.invalid", 443, _transport._SENDING.ends)
+
+
+def test_a_lookup_that_fails_raises_its_error_in_the_request(monkeypatch, sending):
+    def refuse(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "no such name")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    sending(5.0)
+    with pytest.raises(socket.gaierror):
+        _transport._resolve(_HOST, 443, _transport._SENDING.ends)
+    assert not _transport._LOOKUPS
 
 
 def test_past_the_request_time_nothing_is_looked_up_or_connected(monkeypatch):
@@ -293,10 +357,22 @@ def test_a_context_with_its_own_socket_class_keeps_it_behind_the_bound_one():
     assert _transport._bound_tls(_Pinned) is bound and _transport._bound_tls(bound) is bound
 
 
-def test_a_handler_for_a_scheme_stands_in_for_its_bound_one():
+def test_a_bound_handler_for_a_scheme_stands_in_for_the_bound_one():
+    class _Own(_transport._BoundHTTPSHandler):
+        pass
+
+    for given in (_Own(), _Own):
+        kinds = {type(h) for h in _transport._build_opener(given).handlers}
+        assert _Own in kinds and _transport._BoundHTTPSHandler not in kinds
+        assert _transport._BoundHTTPHandler in kinds
+
+
+def test_a_handler_for_a_scheme_that_is_not_bound_is_refused():
+    # urllib's own handlers open plain connections, so a response sent slowly would outlast the
+    # request's timeout; the opener refuses them rather than leave a scheme unbound
     class _Own(urllib.request.HTTPSHandler):
         pass
 
-    kinds = {type(h) for h in _transport._build_opener(_Own()).handlers}
-    assert _Own in kinds and _transport._BoundHTTPSHandler not in kinds
-    assert _transport._BoundHTTPHandler in kinds
+    for given in (_Own(), _Own, urllib.request.HTTPHandler(), urllib.request.HTTPSHandler):
+        with pytest.raises(TypeError, match="unbound by the request's timeout"):
+            _transport._build_opener(given)

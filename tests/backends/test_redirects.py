@@ -31,7 +31,7 @@ KEY = "sk-made.up.redirected.key.0123"
 ELSEWHERE = "elsewhere.example"
 
 
-class _Hosts(urllib.request.HTTPSHandler):
+class _Hosts(_transport._BoundHTTPSHandler):
     """Every https host at once: `elsewhere.example` answers 200, any other answers *status* with a
     `Location` on `elsewhere.example`. Each request that arrives is recorded with its headers."""
 
