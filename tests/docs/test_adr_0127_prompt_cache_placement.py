@@ -104,8 +104,11 @@ def test_relation_to_adr_0126_names_the_claude_code_reference() -> None:
     assert "the cache placement ADR-0126 R3 assigns to this record" in flat
     assert "Claude Code's placement (lion1 ADR-0028 S10 and A1" in flat
     assert "a claim external to this repository's ADR corpus" in flat
+    # the record's path is the ADR's to give; this file names no path under the removed tree
+    assert "kept in its history at" in flat
+    assert "ADR-0028-the-messages-backend-and-the-api-key-accounts.md` as of commit" in flat
     assert (
-        "held here at `docs/lion1-adr/ADR-0028-the-messages-backend-and-the-api-key-accounts.md`"
+        "30d3aa88c50c42ada90bf296a725168ab43ac78d, the backend part of it restated by ADR-0157"
         in flat
     )
 
