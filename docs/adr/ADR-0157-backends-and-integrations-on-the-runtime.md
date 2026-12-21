@@ -199,7 +199,9 @@ user alone.
 lion1's gate over a CLI's own tool calls (its ADR-0009 C6, through the program's pre-tool hook) is
 not ported: with the built-in tools off, every tool call arrives at the MCP server and is checked
 where the handler runs. The child is started with an environment and a home that carry its own login
-and nothing else (ADR-0142). A session that cannot resume, or whose last call failed, starts over
+and nothing else (ADR-0142). A backend the host gives no environment hands its child the host's
+home, user, path, shell, temporary directory, locale and time zone and nothing more, so a provider
+key reaches the child only in an environment the host passes. A session that cannot resume, or whose last call failed, starts over
 from the view and never continues a thread a failed call touched (lion1 ADR-0009 C4 and C7).
 
 ### D7: the order
