@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from lionagi.backends import mcp_client
 from lionagi.backends.mcp_client import (
     PROTOCOL_VERSION,
     MCPClient,
@@ -141,6 +142,23 @@ def test_a_tools_spec_is_its_schema_and_checks_its_top_level(tmp_path):
     given = {"path": "p", "class": "c", "model_x": 1.5, "limit": None, "extra": [1]}
     request = read.model_validate(given)
     assert request.model_dump(mode="json", by_alias=True, exclude_unset=True) == given
+
+
+def test_a_key_the_schema_requires_without_describing_it_is_required_all_the_same():
+    tool = {
+        "name": "t",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "required": ["a", "b"],
+        },
+    }
+    spec = mcp_client._spec("s", "T", tool)
+    with pytest.raises(ValidationError):
+        spec.model_validate({"a": "x"})  # `b` is required, though no property names it
+    given = {"a": "x", "b": [1]}
+    sent = spec.model_validate(given).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    assert sent == given
 
 
 def test_privileges_given_as_an_iterator_are_required_by_every_tool_and_a_bare_string_is_refused(
