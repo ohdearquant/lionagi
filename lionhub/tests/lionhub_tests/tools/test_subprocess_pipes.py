@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
+import time
 
 import pytest
 
@@ -45,4 +47,24 @@ def test_a_command_ended_at_its_timeout_leaves_both_pipes_closed(spawned) -> Non
     assert result.get("timed_out") is True
     (proc,) = spawned
     # Nothing outside the group held the pipes, so both drains reached their end in the grace.
+    assert proc.stdout.closed and proc.stderr.closed
+
+
+def test_a_pipe_held_past_the_call_closes_when_its_drain_reaches_the_end(spawned) -> None:
+    # The command leaves a process in a session of its own holding both pipes for 4 s, past the
+    # timeout and the cleanup grace, so the call returns while both drains are still reading.
+    holder = (
+        "import subprocess, time; "
+        "subprocess.Popen(['/bin/sleep', '4'], start_new_session=True); "
+        "time.sleep(30)"
+    )
+    result = subprocess_mod._subprocess_sync([sys.executable, "-c", holder], False, 1.5, None)
+
+    assert result.get("timed_out") is True
+    (proc,) = spawned
+    assert not proc.stdout.closed and not proc.stderr.closed
+    # The holder exits, each drain reaches the end, and closes its pipe.
+    ends = time.monotonic() + 15
+    while not (proc.stdout.closed and proc.stderr.closed) and time.monotonic() < ends:
+        time.sleep(0.05)
     assert proc.stdout.closed and proc.stderr.closed

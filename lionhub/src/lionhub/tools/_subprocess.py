@@ -104,6 +104,20 @@ def _drain(stream, buf: bytearray) -> bool:
     return truncated
 
 
+def _drain_and_close(stream, buf: bytearray, truncated: list[bool]) -> None:
+    """Drain *stream* into *buf*, then close it. The drain is the pipe's only reader, so the pipe is
+    closed when the drain reaches its end, whenever that is: after the call has returned too, where
+    something outside the command's group held the pipe past the cleanup grace. Left open, the
+    reader would wait for the garbage collector."""
+    try:
+        truncated[0] = _drain(stream, buf)
+    finally:
+        close = getattr(stream, "close", None)
+        if close is not None:
+            with contextlib.suppress(OSError):
+                close()
+
+
 def _decode_output(buf: bytes | bytearray, truncated: bool) -> str:
     text = bytes(buf).decode("utf-8", errors="replace")
     if truncated:
@@ -243,25 +257,15 @@ def _await_command(
     stderr_truncated = [False]
 
     def _drain_stdout():
-        stdout_truncated[0] = _drain(proc.stdout, stdout_buf)
+        _drain_and_close(proc.stdout, stdout_buf, stdout_truncated)
 
     def _drain_stderr():
-        stderr_truncated[0] = _drain(proc.stderr, stderr_buf)
+        _drain_and_close(proc.stderr, stderr_buf, stderr_truncated)
 
     t_out = threading.Thread(target=_drain_stdout, daemon=True)
     t_err = threading.Thread(target=_drain_stderr, daemon=True)
     t_out.start()
     t_err.start()
-
-    def _close_drained_pipes() -> None:
-        # A pipe whose drain has reached its end is closed here, not left for the garbage
-        # collector. One a drain is still reading stays open: closing a buffered reader waits
-        # for the read in progress, and a descendant holding the pipe can keep that going.
-        for stream, drain in ((proc.stdout, t_out), (proc.stderr, t_err)):
-            close = getattr(stream, "close", None)
-            if close is not None and not drain.is_alive():
-                with contextlib.suppress(OSError):
-                    close()
 
     if not _wait_for_exit(proc, max(0.0, deadline - time.monotonic())):
         timed_out = True
@@ -301,7 +305,6 @@ def _await_command(
         # daemon drain running when the cleanup grace has elapsed.
         t_out.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
         t_err.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
-        _close_drained_pipes()
         # The drain may still be running, so read the cap from the buffer itself.
         stdout = bytes(stdout_buf)
         return {
@@ -314,7 +317,6 @@ def _await_command(
     # Where the exit was observed without collecting the child, collect it now.
     if proc.returncode is None:
         _collect(proc)
-    _close_drained_pipes()
     return {
         "stdout": _decode_output(stdout_buf, stdout_truncated[0]),
         "stderr": _decode_output(stderr_buf, stderr_truncated[0]),
