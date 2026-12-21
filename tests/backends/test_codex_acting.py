@@ -55,6 +55,11 @@ def answer(text):
     ev(type='item.completed', item={'id': 'm', 'type': 'agent_message', 'text': text})
     ev(type='turn.completed', usage=usage)
     Path(argv[argv.index('-o') + 1]).write_text(text)
+    if (here / 'rollout').exists() and os.environ.get('CODEX_HOME'):  # the session file, as the CLI keeps it
+        day = Path(os.environ['CODEX_HOME'], 'sessions', '2026', '12', '21')
+        day.mkdir(parents=True, exist_ok=True)
+        thread = '0199aaaa-0000-4000-8000-%012d' % n
+        (day / f'rollout-2026-12-21T00-00-00-{thread}.jsonl').write_text((here / 'rollout').read_text())
     sys.exit(0)
 
 
@@ -387,5 +392,63 @@ def test_the_refusals_are_read_past_lines_of_a_shape_the_stream_does_not_carry()
             "error": {"message": "turned away"},
         },
     }
-    lines = ["[1, 2]", "5", "[" * 100_000 + "]" * 100_000, json.dumps(refused)]
+    listed = {"type": "item.completed", "item": {**refused["item"], "tool": ["note"]}}
+    lines = ["[1, 2]", "5", "[" * 100_000 + "]" * 100_000, json.dumps(listed), json.dumps(refused)]
     assert codex_mod._refused("\n".join(lines), "s", {"note"}) == ["turned away"]
+
+
+def test_with_no_environment_given_the_child_gets_the_kept_names_and_no_provider_key(
+    tmp_path, monkeypatch
+):
+    """A host that passes no `env`: the child is handed this process's home, user, path, shell,
+    temporary directory, locale and time zone (lionagi ADR-0157 D6), and a provider key set here
+    does not reach it."""
+    from lionagi.backends import claude_code
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-of-the-host")
+    monkeypatch.setenv("LEAK_CANARY", "1")
+    s = CodexSession(cli=_program(tmp_path))
+    assert asyncio.run(s([SYSTEM, IN0, SYS1])) == "chatted"
+    (names,) = _numbered(tmp_path, "env")
+    assert "OPENAI_API_KEY" not in names and "LEAK_CANARY" not in names and "PATH" in names
+    assert {n for n in names if not n.startswith("__")} <= set(claude_code._ENV_KEPT)
+
+
+def _home(directory: Path) -> str:
+    directory.mkdir()
+    (directory / "auth.json").write_text("{}")
+    return str(directory)
+
+
+def test_an_acting_turn_hands_back_the_prompt_of_its_last_request_never_the_turns_whole_input(
+    tmp_path,
+):
+    """An acting turn makes a request per round of tool calls and `turn.completed` counts the
+    input of all of them: here 100, of requests of 40 and 60. The prompt handed back is the last
+    request's, as the thread's session file counts it; with no session file there is no such count
+    and none is handed back."""
+    rows = [
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "last_token_usage": {"input_tokens": last},
+                    "total_token_usage": {"input_tokens": total},
+                },
+            },
+        }
+        for last, total in ((40, 40), (60, 100))
+    ]
+    program = _program(tmp_path / "program")
+    (tmp_path / "program" / "rollout").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    w = _world()
+    s = CodexSession(cli=program, actor=w.actor, home=_home(tmp_path / "home"))
+    reply = asyncio.run(s(_on([SYSTEM, IN0, SYS1], w.run.id)))
+    assert reply == "done" and w.ran == ["hello"]
+    assert s.calls[0]["usage"]["input_tokens"] == 100
+    assert reply.prompt_tokens == s.calls[0]["prompt_tokens"] == 60
+    bare = _world()
+    s = CodexSession(cli=_program(tmp_path / "bare"), actor=bare.actor, home=_home(tmp_path / "h2"))
+    reply = asyncio.run(s(_on([SYSTEM, IN0, SYS1], bare.run.id)))
+    assert reply == "done" and reply.prompt_tokens is None and s.calls[0]["prompt_tokens"] is None

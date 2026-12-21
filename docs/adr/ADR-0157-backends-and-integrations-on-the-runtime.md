@@ -14,6 +14,18 @@
   [ADR-0149](ADR-0149-the-run.md), [ADR-0151](ADR-0151-the-language.md) and
   [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)
 
+## Amendment 1 (2026-12-21): a program that takes its MCP configuration on its command line
+
+D6 puts the socket's path in a configuration file and never on a command line. The Codex backend
+starts `codex exec` with `--ignore-user-config`, so the CLI reads no configuration file of the
+user's, and it hands the CLI the turn's server as `-c mcp_servers.<server>.*` arguments: the
+bridge's command and arguments, and an environment naming the socket's path, the run, the turn and
+the path of the file that holds the secret. The secret itself is never an argument. It stays in
+that file, in the turn's directory, readable by the user alone, and the bridge reads it from there.
+A process that reads the child's arguments learns where the socket and the secret are; opening
+either takes the user's own authority, which D6 already does not keep out. Every other clause of
+D6 holds for this backend as written.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its

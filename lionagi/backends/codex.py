@@ -38,7 +38,8 @@ the link stays a link and both homes read one file. `CODEX_ACCESS_TOKEN` alone i
 the link is the way. A scratch AGENTS.md beside the call says there are no guidance files to read,
 for the shared-home case.
 
-A failed call is retried when the stream says the failure was the transport's or the model
+A turn the stream says failed, or a child that exits non-zero, is a failed attempt whatever text
+it left. A failed call is retried when the stream says the failure was the transport's or the model
 returned nothing: `turn.failed` on a 429/5xx or a timeout (never on 401/403), or `turn.completed`
 with no message (a reasoning-heavy turn that ran out of output). Each call has its own scratch
 directory, reused by its retries and removed once its child is joined; a call that fails for good
@@ -91,8 +92,11 @@ from pathlib import Path
 
 from lionagi.backends.claude_code import (
     _REPLY,
+    ClaudeCodeError,
     _beyond,
+    _child_env,
     _clipped,
+    _identity,
     _named,
     _new,
     _plain,
@@ -206,9 +210,12 @@ class Codex:
     model: str | None = None  # None: the CLI's default
     effort: str | None = None  # model_reasoning_effort: low | medium | high | xhigh | max
     cli: str | None = None
-    home: str | None = None  # CODEX_HOME for the call; None = the CLI's own (shared) home
+    # CODEX_HOME for the call; None = the CLI's own (shared) home, `.codex` in the child's HOME
+    home: str | None = None
     # the child's whole environment: the host's to set to its own login and nothing else (ADR-0142).
-    # None: this process's. `home`, when given, is set in it
+    # None: this process's home, user, path, shell, temporary directory, locale and time zone and
+    # nothing more (lionagi ADR-0157 D6): a provider key reaches the child only in an `env` given.
+    # `home`, when given, is set in it
     env: dict[str, str] | None = None
     timeout: float = 900.0  # per attempt; a high-effort model on a large view takes minutes
     retries: int = 2  # further attempts after a transient failure or an empty answer
@@ -225,6 +232,9 @@ class Codex:
     _release_note: str | None = field(
         default=None, repr=False
     )  # on an unmeasured release, what notes say
+    # the CLI's file as last asked, links followed, and what tells it from a file put in its place
+    _file: str | None = field(default=None, repr=False)
+    _stamp: tuple[int, ...] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         self.cli = self.cli or shutil.which("codex")
@@ -240,7 +250,7 @@ class Codex:
 
     def argv(self, scratch: Path) -> list[str]:
         return [
-            self.cli,
+            self._file or self.cli,
             "exec",
             "--json",
             "--ephemeral",
@@ -255,10 +265,11 @@ class Codex:
 
     def _flags(self, scratch: Path, served: list[str] | None = None) -> list[str]:
         """What every call passes, one-shot or on a thread: nothing that acts, the framing, the model,
-        and the turn's server when one is `served`."""
+        and the turn's server when one is `served`. Each `-c` value is a TOML literal; a JSON string
+        is one."""
         argv = [
             "-c",
-            f'model_catalog_json="{scratch / "models.json"}"',  # the catalogue with `CHAT` in every entry
+            f"model_catalog_json={json.dumps(str(scratch / 'models.json'))}",  # `CHAT` in every entry
             "-c",
             "agents.max_depth=0",  # removes the first sub-agent version's spawn_agent; the flag does not
             "-c",
@@ -266,7 +277,7 @@ class Codex:
             "-c",
             "tools.web_search=false",
             "-c",
-            f'model_instructions_file="{scratch / "instructions.md"}"',
+            f"model_instructions_file={json.dumps(str(scratch / 'instructions.md'))}",
             "-c",
             "include_environment_context=false",  # the cwd and sandbox lines: a workspace it refuses to edit
             "-c",
@@ -287,7 +298,7 @@ class Codex:
         if self.model:
             argv += ["-m", self.model]
         if self.effort:
-            argv += ["-c", f'model_reasoning_effort="{self.effort}"']
+            argv += ["-c", f"model_reasoning_effort={json.dumps(self.effort)}"]
         argv += [*(served or ()), "-"]  # the prompt on stdin
         return argv
 
@@ -311,6 +322,7 @@ class Codex:
         # this call's own directory: its retries reuse it, and it goes once the child is joined
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
         answered = 0  # attempts that came back, billed whether or not they answered
+        unknown = False  # an attempt killed at its timeout: what it used went unread
         try:
             (scratch / "AGENTS.md").write_text(SCRATCH_AGENTS_MD)
             (scratch / "instructions.md").write_text(INSTRUCTIONS)
@@ -320,6 +332,7 @@ class Codex:
                 answered += 1
                 usage_total.update({k: v for k, v in usage.items() if isinstance(v, int)})
                 notes += seen
+                unknown = unknown or failure.startswith("timed out")
                 if text is not None:
                     break
                 notes.append(f"attempt {attempt + 1} failed: {failure}")
@@ -331,17 +344,19 @@ class Codex:
                     continue
                 error = f"codex {failure}"
                 break
-        except CancelledError:
-            # a cancel in a backoff, or in a later attempt, after an attempt came back: that attempt's
-            # usage still lands on `calls` (lion1 ADR-0009/C5)
+        except BaseException as e:
+            # a cancel in a backoff, or anything raised in a later attempt, after an attempt came back:
+            # that attempt's usage still lands on `calls` (lion1 ADR-0009/C5)
             if answered:
                 self.calls.append(
-                    {**self._envelope(usage_total, notes, t0, attempt + 1), "error": "cancelled"}
+                    {**self._envelope(usage_total, notes, t0, attempt + 1), "error": _cause(e)}
                 )
             raise
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         envelope = self._envelope(usage_total, notes, t0, attempt + 1)
+        if unknown:
+            envelope["usage_unknown"] = True
         if error is not None:
             # the billed attempts' usage and the last attempt's raw stream ride on the failed envelope
             # (lion1 ADR-0009/C5): the scratch that held the stream is gone. Each text is kept by head and tail
@@ -376,18 +391,27 @@ class Codex:
         }
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ if self.env is None else self.env)
+        """The child's whole environment: `env`, else the kept names of this process's (lionagi
+        ADR-0157 D6), with `home` as its CODEX_HOME."""
+        env = _child_env(self.env)
         if self.home:
             env["CODEX_HOME"] = self.home
         return env
 
     async def _catalog(self) -> str:
         """The catalogue a call hands the CLI: every entry of the CLI's own rebuilt from `KEPT` and
-        `CHAT`. Asked of the CLI, after its release, and kept once both have answered (calls that
-        start together before that each ask). A release outside `MEASURED` is refused unless
-        `unmeasured`; a CLI that prints no catalogue, or exits non-zero whatever it printed, fails
-        the call. Either way no prompt has gone out."""
-        if self._chat_catalog is None:
+        `CHAT`. Asked of the CLI, after its release, and kept while the CLI's file is the one that
+        answered: a file put in its place, as an upgrade under a live backend puts one, is asked
+        again, and the file asked is the one every call starts (calls that start together before
+        both have answered each ask). A release outside `MEASURED` is refused unless `unmeasured`; a
+        CLI that prints no catalogue, or exits non-zero whatever it printed, fails the call, and so
+        does a `model` its catalogue does not list. Either way no prompt has gone out."""
+        try:
+            file, stamp = _identity(self.cli)
+        except ClaudeCodeError as e:
+            raise CodexError(str(e)) from None
+        if self._chat_catalog is None or (file, stamp) != (self._file, self._stamp):
+            self._chat_catalog, self._release_note, self._file = None, None, file
             code, out, err = await self._ask("--version")
             found = re.search(r"\d+\.\d+\.\d+[^\s]*", out) if code == 0 else None
             release = found.group() if found else None
@@ -423,22 +447,32 @@ class Codex:
                     f"codex debug models printed no model catalogue (exit {code}): "
                     f"{_clipped(err.strip() or out.strip())}"
                 ) from None
+            slugs = {entry["slug"] for entry in entries if isinstance(entry.get("slug"), str)}
+            if self.model is not None and self.model not in slugs:
+                raise CodexError(
+                    f"model {self.model!r} is not in the CLI's model catalogue "
+                    f"({', '.join(sorted(slugs)) or 'no model'})"
+                )
             self._release_note = note
             self._chat_catalog = json.dumps({"models": entries})
+            self._stamp = stamp
         return self._chat_catalog
 
     async def _ask(self, *args: str) -> tuple[int | None, str, str]:
         """`codex <args>` with nothing on its stdin, within `_CATALOG_S`: its exit code and what it
         printed."""
-        proc = await asyncio.create_subprocess_exec(
-            self.cli,
-            *args,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=self._env(),
-            start_new_session=True,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self._file or self.cli,
+                *args,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=self._env(),
+                start_new_session=True,
+            )
+        except OSError as e:
+            raise CodexError(f"codex {' '.join(args)} could not be started: {e}") from None
         try:
             out, err = await _joined(proc, None, _CATALOG_S)
         except TimeoutError:
@@ -455,15 +489,18 @@ class Codex:
         stream named)."""
         last = scratch / "last.txt"
         last.unlink(missing_ok=True)
-        proc = await asyncio.create_subprocess_exec(
-            *(argv or self.argv(scratch)),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=str(cwd or scratch),
-            env=self._env(),
-            start_new_session=True,  # the CLI's whole process group: a kill ends its children too
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *(argv or self.argv(scratch)),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=str(cwd or scratch),
+                env=self._env(),
+                start_new_session=True,  # the CLI's whole process group: a kill ends its children too
+            )
+        except OSError as e:  # nothing went out
+            return None, {}, f"could not be started: {e}", [], {}, None
         try:
             out, err = await _joined(proc, prompt, self.timeout)
         except TimeoutError:
@@ -475,6 +512,7 @@ class Codex:
         kinds: Counter = Counter()
         text_from_events: str | None = None  # the last non-empty message; the final one can be ""
         thread: str | None = None
+        failed: str | None = None  # the turn's own failure, as its `turn.failed` said it
         for line in out.decode(errors="replace").split(
             "\n"
         ):  # an event ends at LF; its text may hold U+2028
@@ -485,6 +523,8 @@ class Codex:
             if not isinstance(event, dict):  # JSON, and no event
                 continue
             kind = event.get("type")
+            if not isinstance(kind, str):  # no event the stream carries
+                continue
             item = event.get("item") if isinstance(event.get("item"), dict) else {}
             kinds[f"{kind}/{item['type']}" if item.get("type") else kind] += 1
             if kind == "thread.started":
@@ -495,9 +535,8 @@ class Codex:
                 usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
             elif kind == "turn.failed":
                 error = event.get("error")
-                failures.append(
-                    str(error.get("message") if isinstance(error, dict) else error)[:300]
-                )
+                failed = str(error.get("message") if isinstance(error, dict) else error)[:300]
+                failures.append(failed)
             elif kind == "error":
                 failures.append(str(event.get("message"))[:300])
             elif item.get("type") == "agent_message":
@@ -514,30 +553,27 @@ class Codex:
             ):  # none with DISABLED and CHAT in force. The stream is no proof of that: it showed
                 # nothing of a sub-agent the model started, nor of its code-execution call (0.156.1)
                 # an item is named as it starts and again as it completes, so each note says which
-                phase = kind.removeprefix("item.") if isinstance(kind, str) else kind
+                phase = kind.removeprefix("item.")
                 what = (
                     f"{item.get('server')}.{item.get('tool')}"  # the server's tool, as it was called
                     if item["type"] == "mcp_tool_call"
                     else str(item.get("command") or item.get("tool") or item)
                 )
                 notes.append(f"{item['type']} {phase}: {what[:120]}")
-        text = last.read_text() if last.exists() else ""
+        stderr_tail = err.decode(errors="replace").strip()[-300:]
+        if failed is not None or proc.returncode != 0:
+            # the turn's verdict, whatever text it left: a turn that failed is no answer, and its
+            # own failure names it (reconnects precede it)
+            head = f"exited {proc.returncode}: " if proc.returncode != 0 else "turn failed: "
+            why = head + (failed or (failures[-1] if failures else stderr_tail))
+            return None, usage, why, notes + failures, raw, thread
+        text = last.read_text(errors="replace") if last.exists() else ""
         if not text.strip():
             text = text_from_events or ""
-        if text.strip():
-            return (
-                text,
-                usage,
-                "",
-                notes + failures,
-                raw,
-                thread,
-            )  # reconnects on a call that still answered
-        stderr_tail = err.decode(errors="replace").strip()[-300:]
-        if (
-            proc.returncode != 0 or failures
-        ):  # the last failure is the turn's verdict; reconnects precede it
-            why = f"exited {proc.returncode}: " + (failures[-1] if failures else stderr_tail)
+        if text.strip():  # reconnects on a call that still answered are its notes
+            return text, usage, "", notes + failures, raw, thread
+        if failures:  # reconnects, and no turn that answered or failed
+            why = f"exited {proc.returncode}: " + failures[-1]
         else:
             why = f"no message: events {dict(kinds)}; " + ("; ".join(notes) or stderr_tail)
         return None, usage, why, notes + failures, raw, thread
@@ -561,7 +597,11 @@ class CodexSession(Codex):
 
     An attempt that fails on a resumed thread leaves that thread in a state this backend cannot
     see (the CLI may have kept the prompt): its retry starts a new thread from the whole view, and
-    a call that fails or is cancelled there is never gone on from."""
+    a call that fails or is cancelled there is never gone on from.
+
+    The CLI writes each thread's session file, every prompt and reply of it, under its home: the
+    shared one unless `home` is given. This backend reads that file for its meter and its prompt
+    count and removes none of them."""
 
     # with `actor` the session acts: the handlers the actor's profile offers the run it serves are its
     # tools, through a `ToolServer` opened for each attempt's run and turn and handed to the CLI as
@@ -614,11 +654,13 @@ class CodexSession(Codex):
             # keeps a thread per run id, so two runs through one backend never share one
             self._switch(run)
         first = next((m for m in body if m.name is not None), None)
+        opened = self._point.content[0][:2] if self._point and self._point.content else None
         if (
             run is None
-            and self.sent
+            and (self.sent or opened is not None)
             and (
                 system != self._system
+                or (opened is not None and body and (body[0].name, hash(body[0].content)) != opened)
                 or (
                     first is not None
                     and first.name in self.sent
@@ -626,9 +668,10 @@ class CodexSession(Codex):
                 )
             )
         ):
-            # a caller that names no run: entry names start over at _in0 in every run, so a first
-            # entry already delivered with other content, or another system prompt, is a different
-            # run on this backend. It gets its own thread; nothing is treated as sent.
+            # a caller that names no run: a view that opens with another entry than the thread did,
+            # named or not, a first named entry already delivered with other content (entry names
+            # start over at _in0 in every run), or another system prompt is a different run on this
+            # backend. It gets its own thread; nothing is treated as sent.
             self.session_id, self.sent, self._last, self._point, self.base = (
                 None,
                 {},
@@ -705,6 +748,7 @@ class CodexSession(Codex):
                 unknown = unknown or lost
                 usage_total.update(usage)
                 notes += seen
+                unknown = unknown or failure.startswith("timed out")  # its bill went unread
                 if server is not None:
                     offered = {tool["name"] for tool in server.tools}
                     turned = _refused(raw.get("stream", ""), server.name, offered)
@@ -733,13 +777,15 @@ class CodexSession(Codex):
                     continue
                 error = f"codex {failure}"
                 break
-        except CancelledError:
+        except BaseException as e:
+            # a cancel, or anything raised out of an attempt: the thread it went out on is not gone
+            # on from, and the attempts that came back still land their usage on `calls`
+            # (lion1 ADR-0009/C5)
             if resumed:
                 self._keep(run, _NO_THREAD)
-            # the attempts that came back still land their usage on `calls` (lion1 ADR-0009/C5)
             if answered:
                 self.calls.append(
-                    {**self._envelope(usage_total, notes, t0, attempt + 1), "error": "cancelled"}
+                    {**self._envelope(usage_total, notes, t0, attempt + 1), "error": _cause(e)}
                 )
             raise
         finally:
@@ -762,11 +808,14 @@ class CodexSession(Codex):
                 {**envelope, "error": _clipped(error), **{k: _clipped(v) for k, v in raw.items()}}
             )
             raise CodexError(error)
-        envelope.update(self._meter(thread))
-        # the answering attempt's own input count, cache read included (lion1 ADR-0009/C2): with no tools a
-        # call is one request, so its share of the thread's input is the prompt it stood in. The
-        # envelope carries it too: its `usage` sums the attempts, and a log's reader needs this one
-        count = usage.get("input_tokens")
+        metered, last = self._meter(thread)
+        envelope.update(metered)
+        # the prompt the answering attempt stood in, cache read included (lion1 ADR-0009/C2): the input
+        # count of the last request the thread's session file holds. Without it, a chat's call is one
+        # request, so its share of the thread's input is that prompt; an acting call makes a request per
+        # round of tool calls and its share sums them, which is no prompt's size, so none is handed
+        # back. The envelope carries it too: its `usage` sums the attempts, and a log's reader needs it
+        count = last if last is not None else usage.get("input_tokens") if actor is None else None
         envelope["prompt_tokens"] = count
         self.calls.append(envelope)
         if thread is None:
@@ -849,7 +898,7 @@ class CodexSession(Codex):
         """A persisted `exec`, or its `resume` of `thread`. The resume form takes no `--sandbox` and no
         `-C`: the sandbox goes by its config key in both forms, the directory by the child's own."""
         return [
-            self.cli,
+            self._file or self.cli,
             "exec",
             *(("resume", thread) if thread is not None else ()),
             "--json",
@@ -860,20 +909,23 @@ class CodexSession(Codex):
             *self._flags(scratch, served),
         ]
 
-    def _meter(self, thread: str | None) -> dict:
+    def _meter(self, thread: str | None) -> tuple[dict, int | None]:
         """The model's context window and the plan's rate limits, as the CLI last wrote them in the
-        thread's session file. Nothing when the file is not found or not read: its layout is the
-        CLI's own, and a subscription has no other spend figure."""
+        thread's session file, and the input count of the last request it counted there, cache read
+        included. Nothing when the file is not found or not read: its layout is the CLI's own, and a
+        subscription has no other spend figure. The file is under the child's home: `home`, else the
+        CODEX_HOME of the child's environment, else `.codex` in its HOME."""
         if thread is None or not _THREAD.fullmatch(thread):
-            return {}
-        home = Path(self.home or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            return {}, None
+        env = self._env()
+        home = Path(env.get("CODEX_HOME") or Path(env.get("HOME") or Path.home()) / ".codex")
         try:
             (path,) = (home / "sessions").glob(f"*/*/*/rollout-*-{thread}.jsonl")
             with path.open("rb") as f:
                 f.seek(max(0, path.stat().st_size - _TAIL))
                 lines = f.read().decode(errors="replace").split("\n")
         except (OSError, ValueError):
-            return {}
+            return {}, None
         for line in reversed(lines):
             try:
                 payload = json.loads(line)["payload"]
@@ -882,14 +934,18 @@ class CodexSession(Codex):
             except (ValueError, KeyError, TypeError, RecursionError):
                 continue
             out = {}
-            info = payload.get("info")
-            window = info.get("model_context_window") if isinstance(info, dict) else None
+            info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+            window = info.get("model_context_window")
             if isinstance(window, int) and not isinstance(window, bool):
                 out["context_window"] = window
             if isinstance(payload.get("rate_limits"), dict):
                 out["rate_limits"] = payload["rate_limits"]
-            return out
-        return {}
+            request = info.get("last_token_usage")
+            count = request.get("input_tokens") if isinstance(request, dict) else None
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                count = None
+            return out, count
+        return {}, None
 
     def _keep(self, run: str | None, state: dict) -> None:
         """`state` onto `run`'s thread: this backend's own fields when that run is the current one,
@@ -923,6 +979,11 @@ _NO_THREAD = {
     "_last": None,
     "_point": None,
 }  # nothing to go on from
+
+
+def _cause(e: BaseException) -> str:
+    """What a call's envelope says ended it when something was raised out of an attempt."""
+    return "cancelled" if isinstance(e, CancelledError) else _clipped(f"{type(e).__name__}: {e}")
 
 
 def _share(totals: dict, prev: dict | None) -> tuple[dict, bool]:
@@ -992,7 +1053,8 @@ def _refused(stream: str, server: str, tools: set[str]) -> list[str]:
             and item.get("status") == "failed"
             and item.get("result") is None
             and item.get("server") == server
-            and item.get("tool") in tools
+            and isinstance(item.get("tool"), str)
+            and item["tool"] in tools
         ):
             error = item.get("error")
             said.append(str(error.get("message") if isinstance(error, dict) else error)[:300])

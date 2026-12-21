@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from lionagi.backends import claude_code
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import INSTRUCTIONS, CodexError, CodexSession
 from lionagi.runtime import Message
@@ -48,7 +49,7 @@ else:
              "totals": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0}}
 out = argv[argv.index("-o") + 1]
 scratch = os.path.dirname(out)
-catalog = next(a.split("=", 1)[1].strip('"') for a in argv if a.startswith("model_catalog_json="))
+catalog = next(json.loads(a.split("=", 1)[1]) for a in argv if a.startswith("model_catalog_json="))
 seen = {"argv": argv, "cwd": os.getcwd(), "scratch": scratch, "thread": thread, "resumed": resumed,
         "prompt": prompt, "catalog": json.load(open(catalog)), "agents_md": open("AGENTS.md").read(),
         "instructions": open(os.path.join(scratch, "instructions.md")).read()}
@@ -60,6 +61,11 @@ if not os.environ.get("FAKE_CODEX_NO_THREAD"):
 ev(type="turn.started")
 state["prompts"].append(prompt)  # the CLI keeps a prompt it was sent, whatever comes of the turn
 json.dump(state, open(os.path.join(threads, thread), "w"))
+if "FAILTEXT" in prompt:  # a turn that failed after its message, the message written all the same
+    ev(type="item.completed", item={"type": "agent_message", "text": "half"})
+    open(out, "w").write("half")
+    ev(type="turn.failed", error={"message": "the stream ended early"})
+    sys.exit(0)
 if "RESUME429" in prompt and resumed:
     ev(type="turn.failed", error={"message": "unexpected status 429 Too Many Requests"})
     sys.exit(1)
@@ -138,6 +144,14 @@ def _nosleep(monkeypatch):
 def measured(monkeypatch):
     """The fake prints the release every case here takes as measured, unless a case says otherwise."""
     monkeypatch.setattr(codex_mod, "MEASURED", ("0.156.1",))
+
+
+@pytest.fixture(autouse=True)
+def fake_settings(monkeypatch):
+    """The fake's settings: its environment holds only the names the backend keeps of this
+    process's."""
+    settings = ("FAKE_CODEX_VERSION", "FAKE_CODEX_NO_THREAD", "FAKE_CODEX_ROLLOUT")
+    monkeypatch.setattr(claude_code, "_ENV_KEPT", (*claude_code._ENV_KEPT, *settings))
 
 
 def _chat(size: int = 400) -> dict[str, Message]:
@@ -507,6 +521,19 @@ def test_two_runs_through_one_backend_each_keep_their_own_thread(cli, observed):
     )  # a run not seen has no thread
 
 
+def test_a_caller_naming_no_run_and_no_entry_gets_a_new_thread_for_another_conversation(
+    cli, observed
+):
+    """Unnamed messages under one system prompt: a view that opens with another message than the
+    thread did is another conversation, and never goes on in the first one's thread."""
+    s = CodexSession(cli=cli)
+    asyncio.run(s([SYSTEM, Message("user", "one")]))
+    asyncio.run(s([SYSTEM, Message("user", "another")]))
+    a, b = observed()
+    assert not b["resumed"] and b["thread"] != a["thread"] and b["prompt"] == "another"
+    assert s.calls[1]["step"] == "start"
+
+
 def test_a_caller_naming_no_run_gets_a_new_thread_when_its_first_entry_differs(cli, observed):
     s = CodexSession(cli=cli)
     asyncio.run(s([SYSTEM, Message("user", "[_in0] one conversation", name="_in0")]))
@@ -583,3 +610,42 @@ def test_an_unmeasured_release_is_refused_before_a_thread_is_started(cli, observ
     noted = CodexSession(cli=cli, unmeasured=True)
     asyncio.run(noted([SYSTEM, Message("user", "[_in0] hello", name="_in0")]))
     assert noted.calls[0]["notes"][0].startswith("codex-cli 0.157.0 is not a release")
+
+
+def test_a_failed_turn_that_left_a_message_is_no_reply_and_its_thread_is_not_gone_on_from(
+    cli, observed
+):
+    """A resumed turn writes its message, then the stream says the turn failed: the call fails, and
+    the thread it touched is left behind, so the next call starts a new one from the view."""
+    s = CodexSession(cli=cli, retries=0)
+    one = [SYSTEM, Message("user", "[_in0] hello", name="_in0")]
+    first = asyncio.run(s(one))
+    with pytest.raises(CodexError, match="^codex turn failed: the stream ended early"):
+        asyncio.run(s([*one, _turn(first, "_t1"), Message("user", "[_in2] FAILTEXT", name="_in2")]))
+    assert s.session_id is None and s.calls[-1]["error"].startswith("codex turn failed")
+    asyncio.run(s([*one, _turn(first, "_t1"), Message("user", "[_in2] again", name="_in2")]))
+    assert [c["resumed"] for c in observed()] == [False, True, False]
+
+
+def test_anything_raised_out_of_an_attempt_on_a_resumed_thread_leaves_the_thread_behind(
+    cli, observed, monkeypatch
+):
+    s = CodexSession(cli=cli)
+    one = [SYSTEM, Message("user", "[_in0] hello", name="_in0")]
+    first = asyncio.run(s(one))
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("the attempt broke")
+
+    monkeypatch.setattr(s, "_attempt", broken)
+    with pytest.raises(RuntimeError, match="the attempt broke"):
+        asyncio.run(s([*one, _turn(first, "_t1"), Message("user", "[_in2] more", name="_in2")]))
+    assert s.session_id is None and s.sent == {}
+
+
+def test_a_timed_out_attempt_marks_the_calls_usage_unknown(cli):
+    s = CodexSession(cli=cli, timeout=0.5, retries=0)
+    with pytest.raises(CodexError, match="timed out"):
+        asyncio.run(asyncio.wait_for(s([SYSTEM, Message("user", "[_in0] HANG", name="_in0")]), 30))
+    (call,) = s.calls
+    assert call["usage_unknown"] is True and s.session_id is None

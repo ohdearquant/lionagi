@@ -7,10 +7,12 @@ import re
 import stat
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
 
+from lionagi.backends import claude_code
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import CHAT, DISABLED, INSTRUCTIONS, KEPT, Codex, CodexError
 from lionagi.runtime import Actor, Message, Profile, RunRequest
@@ -20,6 +22,22 @@ from lionagi.runtime import Actor, Message, Profile, RunRequest
 def measured(monkeypatch):
     """The fake prints the release every case here takes as measured, unless a case says otherwise."""
     monkeypatch.setattr(codex_mod, "MEASURED", ("0.156.1",))
+
+
+SHIPPED = codex_mod.MEASURED  # what the backend ships as measured, read before any case moves it
+# the fake's settings: its environment holds only the names the backend keeps of this process's
+FAKE_SETTINGS = (
+    "FAKE_CODEX_VERSION",
+    "FAKE_CODEX_VERSION_EXIT",
+    "FAKE_CODEX_MODELS",
+    "FAKE_CODEX_MODELS_EXIT",
+    "FAKE_CODEX_LOG",
+)
+
+
+@pytest.fixture(autouse=True)
+def fake_settings(monkeypatch):
+    monkeypatch.setattr(claude_code, "_ENV_KEPT", (*claude_code._ENV_KEPT, *FAKE_SETTINGS))
 
 
 # The fake keeps a per-scratch attempt counter beside `last.txt`, so a prompt can ask for a
@@ -56,8 +74,9 @@ n = int(open(counter).read()) + 1 if os.path.exists(counter) else 1
 open(counter, "w").write(str(n))
 if os.environ.get("FAKE_CODEX_LOG"):
     scratch = os.path.dirname(out)
-    catalog = next(a.split("=", 1)[1].strip('"') for a in argv if a.startswith("model_catalog_json="))
+    catalog = next(json.loads(a.split("=", 1)[1]) for a in argv if a.startswith("model_catalog_json="))
     seen = {"argv": argv, "cwd": os.getcwd(), "scratch": scratch, "attempt": n,
+            "program": os.environ.get("FAKE_CODEX_PROGRAM"),
             "catalog": json.load(open(catalog)), "catalog_path": catalog,
             "agents_md": open(os.path.join(scratch, "AGENTS.md")).read(),
             "instructions": open(os.path.join(scratch, "instructions.md")).read()}
@@ -100,6 +119,24 @@ if "BLANKFINAL" in prompt:  # commentary carried the answer, the final message c
     ev(type="turn.completed", usage=usage)
     open(out, "w").write("")
     sys.exit(0)
+if "FAILEDWITHTEXT" in prompt:  # a turn the stream says failed, its message written all the same
+    ev(type="turn.started")
+    ev(type="item.completed", item={"type": "agent_message", "text": "half an answer"})
+    ev(type="turn.failed", error="a bare string")
+    open(out, "w").write("half an answer")
+    sys.exit(0)
+if "EXITEDWITHTEXT" in prompt:  # a child that answered, then exited non-zero
+    ev(type="turn.started")
+    ev(type="item.completed", item={"type": "agent_message", "text": "an answer"})
+    ev(type="turn.completed", usage=usage)
+    open(out, "w").write("an answer")
+    sys.stderr.write("panicked at shutdown")
+    sys.exit(3)
+if "BADBYTES" in prompt:  # an answer file that is not UTF-8
+    ev(type="turn.started")
+    ev(type="turn.completed", usage=usage)
+    open(out, "wb").write(b"ok \\xff")
+    sys.exit(0)
 if "MALFORMED" in prompt:  # lines of shapes the stream does not carry, then the answer
     ev(type="turn.started")
     print("[1, 2]")
@@ -108,7 +145,8 @@ if "MALFORMED" in prompt:  # lines of shapes the stream does not carry, then the
     ev(type="item.completed", item=["not", "an", "item"])
     ev(type="item.completed", item={"type": "agent_message", "text": {"not": "text"}})
     ev(type="error", message=None)
-    ev(type="turn.failed", error="a bare string")
+    print(json.dumps({"type": []}))
+    print(json.dumps({"type": {"a": 1}, "item": {"type": "agent_message", "text": "not taken"}}))
     ev(type="item.completed", item={"type": "agent_message", "text": "survived"})
     ev(type="turn.completed", usage=[1])
     open(out, "w").write("")
@@ -145,9 +183,11 @@ def observed(tmp_path: Path, monkeypatch):
 
 
 def _seeded(**kwargs) -> Codex:
-    """A backend with its catalogue already in hand, for a fake CLI that speaks only `exec`."""
+    """A backend with its catalogue already in hand, for a fake CLI that speaks only `exec`: taken
+    as the CLI's file's own, so that file is not asked again."""
     backend = Codex(**kwargs)
     backend._chat_catalog = '{"models": []}'
+    backend._file, backend._stamp = claude_code._identity(backend.cli)
     return backend
 
 
@@ -162,14 +202,25 @@ def test_the_view_goes_in_as_one_transcript_and_usage_comes_back_shaped(fake_cli
     (seen,) = observed()
     assert seen["agents_md"].startswith("This process is a text harness")
     argv = seen["argv"]  # the CLI's agent framing replaced, its environment lines dropped
-    assert f'model_instructions_file="{Path(seen["scratch"]) / "instructions.md"}"' in argv
+    instructions = json.dumps(str(Path(seen["scratch"]) / "instructions.md"))
+    assert f"model_instructions_file={instructions}" in argv
     assert seen["instructions"] == INSTRUCTIONS
     assert "include_environment_context=false" in argv
+    for flag in (  # nothing that acts and nothing it would be told it has
+        "agents.max_depth=0",
+        'web_search="disabled"',
+        "tools.web_search=false",
+        "include_permissions_instructions=false",
+        "include_apps_instructions=false",
+        "include_collaboration_mode_instructions=false",
+    ):
+        assert argv[argv.index(flag) - 1] == "-c", flag
     call = backend.calls[-1]
     assert call["usage"]["input_tokens"] == 20 and call["usage"]["cache_read_input_tokens"] == 100
     assert call["usage"]["output_tokens"] == 9 and call["usage"]["reasoning_output_tokens"] == 4
     assert call["total_cost_usd"] is None and call["duration_api_ms"] >= 0
     assert call["attempts"] == 1 and call["notes"] == ["clamping hook timeout"]
+    assert "usage_unknown" not in call
 
 
 def test_each_call_hands_the_cli_a_catalogue_holding_only_what_a_chat_needs(fake_cli, observed):
@@ -741,6 +792,7 @@ def test_a_timeout_after_the_cli_exited_still_stops_what_it_left_holding_the_pip
     with pytest.raises(CodexError, match="timed out"):
         asyncio.run(asyncio.wait_for(backend([Message("user", "hi")]), 15))
     assert time.monotonic() - t0 < 10
+    assert backend.calls[-1]["usage_unknown"] is True  # killed mid-turn: what it used went unread
     child = int((tmp_path / "child").read_text())
     for _ in range(200):
         try:
@@ -782,3 +834,109 @@ def test_a_call_cancelled_in_its_backoff_keeps_the_bill_of_the_attempt_that_came
     assert call["usage"]["output_tokens"] == 900 and call["notes"][-1].startswith(
         "attempt 1 failed: no message"
     )
+
+
+@pytest.mark.parametrize(
+    ("prompt", "why"),
+    [
+        ("FAILEDWITHTEXT", "codex turn failed: a bare string"),
+        ("EXITEDWITHTEXT", "codex exited 3: panicked at shutdown"),
+    ],
+)
+def test_a_turn_the_stream_says_failed_or_a_child_that_exits_non_zero_is_no_answer(
+    fake_cli, observed, prompt, why
+):
+    """Whatever text the turn left, in its answer file or its events: a `turn.failed` or a non-zero
+    exit fails the attempt, and neither failure is a transport's, so it is not tried again."""
+    backend = Codex(cli=fake_cli)
+    with pytest.raises(CodexError) as e:
+        asyncio.run(backend([Message("user", prompt)]))
+    assert str(e.value) == why
+    assert [s["attempt"] for s in observed()] == [1]
+    (call,) = backend.calls
+    assert call["error"] == why and call["attempts"] == 1
+
+
+def test_an_answer_file_that_is_not_utf8_is_read_with_its_bad_bytes_replaced(fake_cli):
+    assert asyncio.run(Codex(cli=fake_cli)([Message("user", "BADBYTES")])) == "ok \ufffd"
+
+
+def test_a_program_that_cannot_be_started_fails_the_call_as_the_backends_error(tmp_path: Path):
+    cli = tmp_path / "codex"
+    cli.write_text("#!/bin/sh\nexit 0\n")  # no execute bit
+    backend = Codex(cli=str(cli))
+    with pytest.raises(CodexError, match=r"^codex --version could not be started: "):
+        asyncio.run(backend([Message("user", "hi")]))
+    assert backend.calls[-1]["attempts"] == 0
+    seeded = _seeded(cli=str(cli), retries=2)
+    with pytest.raises(CodexError, match=r"^codex could not be started: "):
+        asyncio.run(seeded([Message("user", "hi")]))
+    assert seeded.calls[-1]["attempts"] == 1  # nothing went out, and nothing is tried again
+
+
+def test_a_model_the_clis_catalogue_does_not_list_is_refused_before_any_prompt_goes_out(
+    fake_cli, observed
+):
+    backend = Codex(model="gpt-unlisted", cli=fake_cli)
+    with pytest.raises(
+        CodexError,
+        match=r"model 'gpt-unlisted' is not in the CLI's model catalogue \(gpt-5\.5, gpt-6-luna\)",
+    ):
+        asyncio.run(backend([Message("user", "hi")]))
+    assert observed() == [] and backend.calls[0]["attempts"] == 0
+
+
+def test_each_quoted_value_on_the_command_line_reads_back_as_given_whatever_it_holds(
+    fake_cli, tmp_path: Path
+):
+    """The scratch paths and the effort go to the CLI as TOML literals: a quote or a backslash in
+    one reads back as itself, never as the end of the value."""
+    scratch = tmp_path / 'odd "dir" \\ here'
+    argv = Codex(cli=fake_cli, effort='hi"gh\\')._flags(scratch)
+    values = dict(argv[i + 1].split("=", 1) for i, a in enumerate(argv) if a == "-c")
+    read = {key: tomllib.loads("v = " + value)["v"] for key, value in values.items()}
+    assert read["model_catalog_json"] == str(scratch / "models.json")
+    assert read["model_instructions_file"] == str(scratch / "instructions.md")
+    assert read["model_reasoning_effort"] == 'hi"gh\\'
+
+
+def test_the_release_shipped_as_measured_is_taken_and_the_one_before_it_is_refused(
+    fake_cli, monkeypatch
+):
+    """Every other case here moves `MEASURED` to the fake's release; this one reads what ships."""
+    assert SHIPPED == ("0.177.1",)
+    monkeypatch.setattr(codex_mod, "MEASURED", SHIPPED)
+    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.177.1")
+    assert asyncio.run(Codex(cli=fake_cli)([Message("user", "hi")])).startswith("seen ")
+    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.156.1")
+    with pytest.raises(CodexError, match="codex-cli 0.156.1 is not a release"):
+        asyncio.run(Codex(cli=fake_cli)([Message("user", "hi")]))
+
+
+def test_a_cli_put_in_place_under_a_live_backend_is_asked_its_release_again(
+    tmp_path: Path, observed
+):
+    """The `codex` a backend was built with names another file now, as an upgrade leaves it: the
+    next call asks that file its release and refuses it, unmeasured, before any prompt goes out.
+    Each call starts the file it asked, never the name."""
+    script = tmp_path / "fake_codex.py"
+    script.write_text(FAKE)
+    for name, release in (("old", "0.156.1"), ("new", "0.157.0")):
+        program = tmp_path / name
+        program.write_text(
+            f'#!/bin/sh\nexport FAKE_CODEX_PROGRAM="$0" FAKE_CODEX_VERSION="codex-cli {release}"\n'
+            f'exec "{sys.executable}" "{script}" "$@"\n'
+        )
+        program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    link = tmp_path / "codex"
+    link.symlink_to(tmp_path / "old")
+    backend = Codex(cli=str(link))
+    assert asyncio.run(backend([Message("user", "hi")])).startswith("seen ")
+    (seen,) = observed()
+    assert seen["program"] == os.path.realpath(tmp_path / "old")
+    upgraded = tmp_path / "codex.next"
+    upgraded.symlink_to(tmp_path / "new")
+    os.replace(upgraded, link)
+    with pytest.raises(CodexError, match="codex-cli 0.157.0 is not a release"):
+        asyncio.run(backend([Message("user", "again")]))
+    assert len(observed()) == 1 and backend.calls[-1]["attempts"] == 0
