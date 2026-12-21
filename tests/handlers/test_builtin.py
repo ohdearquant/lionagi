@@ -13,7 +13,7 @@ DEFAULTS = {h.name for h in DEFAULT_HANDLERS}
 
 
 def test_the_built_in_tools_are_these():
-    assert BUILTIN == ("read", "list_dir", "read_lines", "search", "edit")
+    assert BUILTIN == ("read", "list_dir", "read_lines", "search", "edit", "bash")
 
 
 def test_enable_has_no_default():
@@ -40,6 +40,27 @@ def test_a_name_that_is_no_tool_registers_nothing(tmp_path, store, enable):
     with pytest.raises(ValueError, match="no built-in tool is named"):
         builtin(actor, tmp_path, enable=enable)
     assert set(actor.handlers) == DEFAULTS
+
+
+def test_bash_over_a_tree_held_elsewhere_registers_nothing(store):
+    class Elsewhere:
+        async def read(self, path: str) -> str:
+            return ""
+
+        async def write(self, path: str, text: str) -> None:
+            pass
+
+        async def search(self, pattern: str, path: str, include: str | None) -> str:
+            return ""
+
+        async def list_dir(self, path: str) -> list[str]:
+            return []
+
+    actor = Actor("b", store=store)
+    with pytest.raises(ValueError, match="bash runs in a directory on this machine"):
+        builtin(actor, Elsewhere(), enable=["read", "bash"])
+    assert set(actor.handlers) == DEFAULTS
+    assert builtin(actor, Elsewhere(), enable=["read"]) == frozenset({"read"})
 
 
 def test_a_string_in_place_of_the_list_is_refused(tmp_path, store):

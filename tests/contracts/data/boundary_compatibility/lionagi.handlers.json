@@ -1,4 +1,9 @@
 {
+  "environment_lookups": {
+    "lionagi/handlers/shell.py": [
+      "os.environ:name"
+    ]
+  },
   "package_exports": {
     "lionagi/handlers/__init__.py": [
       "from .builtin import BUILTIN, builtin",
@@ -14,6 +19,9 @@
     ],
     "lionagi/handlers/function.py": [
       "__all__ = (\"function_handler\",)"
+    ],
+    "lionagi/handlers/shell.py": [
+      "__all__ = (\"Bash\", \"bash_handler\")"
     ]
   },
   "public_definitions": {
@@ -36,6 +44,10 @@
     ],
     "lionagi/handlers/function.py": [
       "function_handler"
+    ],
+    "lionagi/handlers/shell.py": [
+      "Bash",
+      "bash_handler"
     ]
   }
 }

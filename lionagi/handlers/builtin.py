@@ -11,11 +11,13 @@ from collections.abc import Iterable
 
 from lionagi.runtime.actor import Actor
 
-from .code import Tree, _as_tree, _handlers
+from .code import LocalTree, Tree, _as_tree, _handlers
+from .shell import bash_handler
 
 __all__ = ("BUILTIN", "builtin")
 
-BUILTIN = ("read", "list_dir", "read_lines", "search", "edit")  # every name `builtin` takes
+# every name `builtin` takes; `bash` is not confined to the tree (see lionagi.handlers.shell)
+BUILTIN = ("read", "list_dir", "read_lines", "search", "edit", "bash")
 
 
 def builtin(
@@ -25,7 +27,11 @@ def builtin(
 
     `tree` is a directory on this machine (a `LocalTree` of it, nothing outside it) or any `Tree`.
     An empty `enable` registers nothing. A name not in `BUILTIN` is refused with ValueError before
-    any tool is registered; a single string where the list belongs is refused with TypeError.
+    any tool is registered, and so is `bash` over a `Tree` that is not a `LocalTree`, which has no
+    shell on this machine; a single string where the list belongs is refused with TypeError.
+
+    `bash` runs as this process's user and is not confined to the tree: name it only on a host that
+    confines it.
     """
     if isinstance(enable, str):
         raise TypeError(f"enable takes a list of tool names, not the string {enable!r}")
@@ -38,7 +44,14 @@ def builtin(
         )
     if not names:
         return frozenset()
-    made = _handlers(_as_tree(tree))
+    code = _as_tree(tree)
+    if "bash" in names and not isinstance(code, LocalTree):
+        raise ValueError(
+            "bash runs in a directory on this machine, and this tree is held elsewhere"
+        )
+    made = _handlers(code)
+    if "bash" in names:
+        made["bash"] = bash_handler(code.root)
     for name in names:
         actor.register(made[name])
     return frozenset(names)

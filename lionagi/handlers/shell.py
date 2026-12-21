@@ -1,0 +1,163 @@
+"""`bash` as a runtime handler (lionagi ADR-0157 D9 and Amendment 3): one line under
+`bash -o pipefail` from a directory, ended with every process it started.
+
+The shell is not confined to that directory. The path rules of `LocalTree` bind the file tools and
+not a shell: a command reads and writes whatever this process's user may, and reaches the network
+when the host does. Confinement is the host's job (a container, a virtual machine, a user of its
+own), so an application turns `bash` on by name only on a host that provides it.
+
+The line runs in a process group of its own. When it ends, when its deadline passes, or when the
+call is cancelled, the whole group is killed, so nothing it started in the background outlives the
+call. A process that leaves the group on purpose (a new session) is not ended; its output is read
+for a few seconds more and then cut, and the result says so.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import time
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from lionagi.runtime.actor import Context, Handler
+
+__all__ = ("Bash", "bash_handler")
+
+# what the shell is given of this process's environment: its home, user, path, shell, temporary
+# directory, locale and time zone, and no credential; the backends keep the same names (ADR-0157 D6)
+_ENV_KEPT = (
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+)
+_DRAIN_S = 5.0  # how long output may still arrive once the group is ended
+_CUT = "output after the line ended was cut: a process outside its group still held it"
+
+
+class Bash(BaseModel):
+    """Run one shell line with `bash -o pipefail -c` from the tree's root. It is not confined to
+    the tree: it runs as this process's user, with what that user can read, write and reach. Every
+    process the line starts is ended when it ends. Returns rc, stdout, stderr, elapsed and
+    timed_out, the output whole."""
+
+    command: str = Field(
+        min_length=1,
+        description="one shell line; a pipeline's rc is its first failing command's, so "
+        "`pytest | tail` still fails when pytest does",
+    )
+    timeout: float = Field(
+        default=120,
+        gt=0,
+        le=3600,
+        description="seconds; the line and every process it started are ended at this",
+    )
+
+
+def _env() -> dict[str, str]:
+    return {name: os.environ[name] for name in _ENV_KEPT if name in os.environ}
+
+
+def _end_group(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):  # the group is already gone
+        pass
+
+
+class _Line(asyncio.SubprocessProtocol):
+    """What the line printed, with its exit and the end of its output kept apart: a process left
+    holding the output does not hold up the exit."""
+
+    def __init__(self) -> None:
+        loop = asyncio.get_running_loop()
+        self.out, self.err = bytearray(), bytearray()
+        self.exited: asyncio.Future[None] = loop.create_future()
+        self.drained: asyncio.Future[None] = loop.create_future()
+        self._open = {1, 2}
+
+    def pipe_data_received(self, fd: int, data: bytes) -> None:
+        (self.out if fd == 1 else self.err).extend(data)
+
+    def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
+        self._open.discard(fd)
+        if not self._open and not self.drained.done():
+            self.drained.set_result(None)
+
+    def process_exited(self) -> None:
+        if not self.exited.done():
+            self.exited.set_result(None)
+
+
+async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
+    started = time.monotonic()
+    transport, line = await asyncio.get_running_loop().subprocess_exec(
+        _Line,
+        "bash",
+        "-o",
+        "pipefail",
+        "-c",
+        command,
+        cwd=cwd,
+        env=_env(),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,  # its own process group, whose id is its pid
+    )
+    pgid = transport.get_pid()
+    timed_out = cut = False
+    try:
+        try:
+            # the line's own exit, not the end of its output, which a background process may hold
+            await asyncio.wait_for(asyncio.shield(line.exited), timeout)
+        except TimeoutError:
+            timed_out = True
+        _end_group(pgid)  # what the line left running in the background ends with it
+        await line.exited
+        try:
+            await asyncio.wait_for(asyncio.shield(line.drained), _DRAIN_S)
+        except TimeoutError:
+            cut = True
+    except BaseException:  # a cancelled call leaves nothing of the line running
+        _end_group(pgid)
+        raise
+    finally:
+        transport.close()  # the pipes, still open where a process outside the group holds them
+    stderr = line.err.decode("utf-8", "replace")
+    if timed_out:
+        stderr = (stderr + f"\nended at the {timeout:g}s timeout").strip()
+    if cut:
+        stderr = (stderr + "\n" + _CUT).strip()
+    rc = transport.get_returncode()
+    rc = -1 if rc is None else rc
+    return {
+        "rc": 128 - rc if rc < 0 else rc,  # a process ended by signal N reads as a shell's 128 + N
+        "stdout": line.out.decode("utf-8", "replace"),
+        "stderr": stderr,
+        "elapsed": round(time.monotonic() - started, 2),
+        "timed_out": timed_out,
+    }
+
+
+def bash_handler(root: str | os.PathLike[str]) -> Handler:
+    """A `bash` handler that runs each line from the directory `root`. It writes (effect "write").
+    The line is not confined to `root`; see this module's description."""
+    cwd = Path(root).resolve()
+    if not cwd.is_dir():
+        raise NotADirectoryError(f"{root} is not a directory")
+
+    async def bash(req: Bash, ctx: Context) -> dict[str, Any]:
+        return await _run(req.command, cwd, req.timeout)
+
+    return Handler(Bash, bash, effect="write")
