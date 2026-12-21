@@ -5,6 +5,7 @@ resolved backend sends."""
 import pytest
 
 from lionagi.backends import CATALOG, Catalog, CatalogError, Model, OpenRouter, Provider
+from lionagi.backends.anthropic import Anthropic
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS
 
 
@@ -22,7 +23,9 @@ def test_a_provider_and_model_resolve_to_that_providers_backend_for_the_model():
 
 def test_a_provider_the_catalog_does_not_hold_is_refused_naming_the_ones_it_does():
     for name in ("nope/some-model", "/some-model"):
-        with pytest.raises(CatalogError, match="in this catalog, which holds deepseek, groq"):
+        with pytest.raises(
+            CatalogError, match="in this catalog, which holds anthropic, deepseek, groq"
+        ):
             CATALOG.resolve(name)
     with pytest.raises(CatalogError, match="which holds none"):
         Catalog(providers=()).resolve("openrouter/x")
@@ -143,10 +146,11 @@ def test_a_fact_is_a_positive_token_count_or_unknown():
             Model(max_output=bad)
 
 
-def test_the_shipped_catalog_is_the_chat_completions_servers_until_the_messages_backend_joins():
+def test_the_shipped_catalog_is_the_messages_endpoint_and_the_chat_completions_servers():
     keys = [p.key for p in CATALOG.providers]
     assert keys == [
         "openrouter",
+        "anthropic",
         "openai",
         "deepseek",
         "groq",
@@ -154,8 +158,20 @@ def test_the_shipped_catalog_is_the_chat_completions_servers_until_the_messages_
         "perplexity",
         "ollama",
     ]
-    with pytest.raises(CatalogError):
-        CATALOG.resolve("anthropic/claude-opus-5-5")
+
+
+def test_an_anthropic_model_resolves_to_the_messages_backend_with_its_window():
+    got = CATALOG.resolve("anthropic/claude-opus-5-5-20261001")
+    assert isinstance(got.backend, Anthropic)
+    assert got.provider == "anthropic" and got.model == "claude-opus-5-5-20261001"
+    # a dated release reads its family's row, and the input ceiling is that window
+    assert got.facts == Model(context_window=1000000)
+    assert got.backend.model == "claude-opus-5-5-20261001"
+    assert got.backend.max_input_tokens == 1000000
+    assert got.backend.max_tokens == DEFAULT_MAX_TOKENS
+    assert CATALOG.resolve("anthropic/claude-haiku-4-5").facts.context_window == 200000
+    unlisted = CATALOG.resolve("anthropic/claude-next")
+    assert unlisted.facts == Model() and unlisted.backend.max_input_tokens is None
 
 
 @pytest.mark.parametrize(
