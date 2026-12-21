@@ -1426,6 +1426,7 @@ CI_CHANGES_FILTERS = {
     "lionrs": ["lionrs/**", ".github/workflows/ci.yml"],
     "runtime": [
         "lionagi/runtime/**",
+        "lionagi/__init__.py",
         "tests/runtime/**",
         "tests/conftest.py",
         "tests/_shared_conftest.py",
