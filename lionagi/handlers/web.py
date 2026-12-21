@@ -19,6 +19,7 @@ import functools
 import http.client
 import ipaddress
 import json
+import os
 import re
 import socket
 import ssl
@@ -53,9 +54,9 @@ __all__ = (
     "web",
 )
 
-TIMEOUT = (
-    20.0  # seconds for a whole request, redirects included; a resolver call runs to its own end
-)
+# seconds for a whole request, redirects included. The clock starts when a web thread takes the
+# call, so a call's wait for a thread is outside it; a resolver call runs to its own end
+TIMEOUT = 20.0
 MAX_BYTES = 2_000_000  # what a request reads of a body: a page whatever `max_chars` asks, a provider's answer
 SNIPPET_CHARS = 1000
 
@@ -245,6 +246,21 @@ def _forget(lookup: _Lookup) -> None:
             del _LOOKUPS[lookup.key]
 
 
+def _start_afresh_after_fork() -> None:
+    """A forked child has none of its parent's threads. The pool it inherited would count the
+    parent's idle threads and start none, a lookup running at the fork would hold its name and a
+    place under `_LOOKUPS_MAX` for good, and a lock held at the fork would stay held. The child
+    starts with a new pool, an empty table and a new lock."""
+    global _LOOKUPS, _LOOKUPS_LOCK
+    _pool.cache_clear()
+    _LOOKUPS = {}
+    _LOOKUPS_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_start_afresh_after_fork)
+
+
 def _resolve(host: str, port: int) -> list[tuple]:
     """The addresses of `host`, looked up within what is left of the request. The lookup cannot be cut
     short, so under a request's clock it runs in a thread of its own; past the deadline it is left to
@@ -275,7 +291,7 @@ def _resolve(host: str, port: int) -> list[tuple]:
         raise TimeoutError("the request's deadline passed while its host name was looked up")
     if lookup.error is not None:
         raise lookup.error
-    return lookup.infos
+    return lookup.infos  # every waiter gets this one list; none of them changes it
 
 
 class _Timed(http.client.HTTPConnection):
@@ -566,7 +582,7 @@ def _unsupported(provider: str, argument: str, value: str) -> WebError:
 
 
 # --- providers -------------------------------------------------------------------------------------
-# Each adapter below follows the provider's own API reference as published on the date given.
+# Each adapter below was written from the provider's own API reference, read on the date given.
 
 
 # Reference (read 2026-10-02): https://docs.searxng.org/dev/search_api.html for the parameters;

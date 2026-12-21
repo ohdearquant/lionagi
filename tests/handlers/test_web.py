@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import socket
 import ssl
 import threading
@@ -22,6 +23,7 @@ import types
 import urllib.error
 import urllib.parse
 import urllib.request
+import warnings
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 
@@ -2114,7 +2116,7 @@ def test_a_name_the_resolver_never_answers_ends_the_fetch_at_its_deadline(dialed
     try:
         with pytest.raises(WebError, match="timed out after 0.3s"):
             w._fetch("https://stalled.example/", 100, timeout=0.3)
-        assert time.monotonic() - began < 2.0
+        assert time.monotonic() - began < 1.0
     finally:
         release.set()
     assert dialed.made == []
@@ -2188,6 +2190,116 @@ def test_a_web_call_cancelled_before_a_thread_takes_it_never_runs():
 
     asyncio.run(main())
     assert ran == []
+
+
+@pytest.mark.parametrize("make, body", PROVIDERS)
+def test_a_search_runs_on_the_web_calls_own_threads(make, body, monkeypatch):
+    threads: list[str] = []
+
+    def answered(name, req, timeout=w.TIMEOUT):
+        threads.append(threading.current_thread().name)
+        return body
+
+    monkeypatch.setattr(w, "_json", answered)
+    run(make().search(WebSearch(query="x")))
+    assert len(threads) == 1 and threads[0].startswith("lionagi-web_"), threads
+
+
+def test_a_fetch_runs_on_the_web_calls_own_threads(store, monkeypatch):
+    threads: list[str] = []
+
+    def fetched(url, max_chars, timeout=w.TIMEOUT):
+        threads.append(threading.current_thread().name)
+        return "text"
+
+    monkeypatch.setattr(w, "_fetch", fetched)
+    actor = Actor("f", store=store)
+    web(actor, fetch=True)
+    assert (
+        run(actor.handlers["web_fetch"].fn(WebFetch(url="https://pages.example/"), None)) == "text"
+    )
+    assert len(threads) == 1 and threads[0].startswith("lionagi-web_"), threads
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="the platform has no fork")
+def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
+    # the child has none of the parent's threads: an inherited pool would start no thread for a
+    # call, a lookup running at the fork would hold its name and the one place under the cap, and
+    # the table's lock, held at the fork, would never be released
+    release = threading.Event()
+
+    def stalled(*a, **k):
+        release.wait(5)
+        return PUBLIC
+
+    monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
+    monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
+    asyncio.run(w._off_loop(int))  # one web call: the pool holds an idle thread
+
+    def held() -> None:
+        with w._Clock(5), contextlib.suppress(TimeoutError):
+            w._resolve("held.example", 443)
+
+    locked, unlock = threading.Event(), threading.Event()
+
+    def lock_held() -> None:  # by a thread the child will not have
+        with w._LOOKUPS_LOCK:
+            locked.set()
+            unlock.wait(5)
+
+    holder = threading.Thread(target=held)
+    locker = threading.Thread(target=lock_held)
+    holder.start()
+    read, write = os.pipe()
+    try:
+        waited = time.monotonic() + 2
+        while ("held.example", 443) not in w._LOOKUPS and time.monotonic() < waited:
+            time.sleep(0.01)
+        assert ("held.example", 443) in w._LOOKUPS
+        locker.start()
+        assert locked.wait(2)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # a fork beside running threads
+            pid = os.fork()
+        if pid == 0:  # the child: report on the pipe, then leave without running pytest's teardown
+            answer = "no answer"
+            try:
+                w.socket.getaddrinfo = lambda *a, **k: PUBLIC
+                name = asyncio.run(
+                    asyncio.wait_for(w._off_loop(lambda: threading.current_thread().name), 3)
+                )
+                with w._Clock(3):
+                    again = w._resolve("held.example", 443) == PUBLIC
+                    other = w._resolve("other.example", 443) == PUBLIC
+                answer = f"{name} {again} {other}"
+            except BaseException as e:
+                answer = repr(e)
+            finally:
+                os.write(write, answer.encode())
+                os._exit(0)
+        unlock.set()
+        os.close(write)
+        write = -1
+        ended = time.monotonic() + 15
+        while os.waitpid(pid, os.WNOHANG) == (0, 0):
+            if time.monotonic() > ended:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                pytest.fail("the forked child did not finish")
+            time.sleep(0.05)
+        with os.fdopen(read, "rb") as pipe:
+            read = -1
+            answer = pipe.read().decode()
+    finally:
+        for fd in (read, write):
+            if fd >= 0:
+                os.close(fd)
+        unlock.set()
+        release.set()
+        holder.join(5)
+        if locker.ident is not None:  # started
+            locker.join(5)
+    assert answer.startswith("lionagi-web_") and answer.endswith(" True True"), answer
 
 
 def test_a_host_on_the_proxy_bypass_list_is_dialed_at_a_checked_address(local, monkeypatch):
