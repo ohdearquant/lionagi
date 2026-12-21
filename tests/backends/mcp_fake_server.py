@@ -142,6 +142,10 @@ def main():
             if MODE == "noisy":
                 sys.stdout.write("starting up\n")  # not a message: a client lets it go
             asked = message["params"]["protocolVersion"]
+            if MODE == "older":  # a revision before the one asked for, which the client speaks
+                asked = "2024-11-05"
+            if MODE == "future":  # a revision the client does not speak
+                asked = "2099-01-01"
             info = {"name": "fake", "version": "1"}
             answer(
                 ident, {"protocolVersion": asked, "capabilities": {"tools": {}}, "serverInfo": info}
@@ -150,6 +154,11 @@ def main():
             cursor = (message.get("params") or {}).get("cursor")
             if MODE == "endless":  # every page at once, each with a cursor it never gave before
                 answer(ident, {"tools": [], "nextCursor": str(int(cursor or 0) + 1)})
+                continue
+            if MODE == "wide":  # pages of one tool with a long description, without end
+                n = int(cursor or 0)
+                tool = {"name": f"w{n}", "description": "x" * 100_000, "inputSchema": {}}
+                answer(ident, {"tools": [tool], "nextCursor": str(n + 1)})
                 continue
             if MODE == "many":  # pages of a hundred tools, without end
                 n = int(cursor or 0)

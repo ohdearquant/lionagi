@@ -467,6 +467,61 @@ def test_a_server_that_advertises_too_many_tools_is_refused(tmp_path):
     _go(main)
 
 
+def test_a_listing_whose_pages_hold_too_much_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_client, "_LISTED", 1_000_000)
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, "wide") as client:
+            with pytest.raises(MCPError, match="listed tools over 1000000 bytes"):
+                await client.tools()
+
+    _go(main)
+    # refused at the size, long before the count: the tenth page of one tool each passes it
+    assert sum(m.get("method") == "tools/list" for m in _log(log)) == 10
+
+
+def test_a_server_is_spoken_to_only_in_a_revision_the_client_speaks(tmp_path):
+    async def main():
+        async with _client(tmp_path / "older", "older") as client:
+            older = (client.server["protocolVersion"], await client.call("echo", {"text": "x"}))
+        with pytest.raises(MCPError, match="'2099-01-01', which this client does not speak"):
+            await _client(tmp_path / "future", "future").start()
+        return older
+
+    assert _go(main) == ("2024-11-05", "x")
+    # the refused server heard initialize and nothing after it
+    assert [m.get("method") for m in _log(tmp_path / "future")] == ["initialize"]
+
+
+def test_a_burst_of_lines_already_read_lets_other_tasks_run_between_them():
+    async def main():
+        client = MCPClient("burst", sys.executable)
+        stream = asyncio.StreamReader()
+        stream.feed_data(b"not a message\n" * 5000)
+        stream.feed_eof()
+        ticks = 0
+
+        async def tick():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0)
+
+        ticker = asyncio.create_task(tick())
+        await asyncio.sleep(0)
+        before = ticks
+        why = await client._receive(stream)
+        during = ticks - before
+        ticker.cancel()
+        return why, during
+
+    why, during = _go(main)
+    assert why == "closed its output"
+    # every line was in the buffer, so reading never suspended; the ticker ran between the lines
+    assert during >= 4000
+
+
 def test_answers_under_ids_the_client_never_gave_are_let_go(tmp_path):
     async def main():
         async with _client(tmp_path / "log", "oddids", call_timeout=10) as client:

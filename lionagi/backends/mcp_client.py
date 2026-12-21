@@ -34,9 +34,12 @@ __all__ = (
     "register",
 )
 
-# the MCP revision this client asks for; a server answering with another is spoken to all the same,
-# since the requests this client makes are the same in every revision
+# the MCP revision this client asks for, and the revisions it speaks: a server answering with one of
+# these is spoken to, since the requests this client makes are the same in each, and a server answering
+# with any other is refused, as the specification has a client do with a revision it does not support
 PROTOCOL_VERSION = "2025-06-18"
+_SPOKEN = ("2024-11-05", "2025-03-26", PROTOCOL_VERSION)
+_LISTED = 64 * 1024 * 1024  # the most a server's tool listing may hold over all its pages, in bytes
 _LIMIT = 16 * 1024 * 1024  # the longest message a server may send, in bytes
 _SERVER = re.compile(r"[A-Za-z][A-Za-z0-9_]*")  # a server's name: one word a call can say
 _TOOL = re.compile(r"[A-Za-z0-9_-]+")  # a tool's own name, as providers take it (ADR-0112 D6)
@@ -154,9 +157,16 @@ class MCPClient:
                 "clientInfo": {"name": "lionagi", "version": _version()},
             }
             answer = await self.request("initialize", hello, self.timeout)
-            if not isinstance(answer, dict) or not isinstance(answer.get("protocolVersion"), str):
+            version = answer.get("protocolVersion") if isinstance(answer, dict) else None
+            if not isinstance(version, str):
                 raise MCPError(
                     f"server {self.name!r} answered initialize without a protocol version"
+                )
+            if version not in _SPOKEN:
+                raise MCPError(
+                    f"server {self.name!r} answered initialize with protocol version "
+                    f"{version[:64]!r}, which this client does not speak (it asked for "
+                    f"{PROTOCOL_VERSION})"
                 )
             self.server = answer
             await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -168,8 +178,10 @@ class MCPClient:
     async def tools(self) -> list[dict[str, Any]]:
         """Every tool the server advertises, across its pages. `timeout` bounds the listing whole,
         so a server that answers each page at once with yet another cursor is still stopped, and a
-        server that advertises over `_TOOLS` tools is refused."""
+        server that advertises over `_TOOLS` tools, or whose pages hold over `_LISTED` bytes, is
+        refused."""
         tools: list[dict[str, Any]] = []
+        held = 0
         cursor: Any = None
         seen: set[str] = set()
         try:
@@ -183,6 +195,12 @@ class MCPClient:
                         raise MCPError(
                             f"server {self.name!r} answered tools/list without a list of tools"
                         )
+                    try:
+                        held += len(json.dumps(page))
+                    except (TypeError, ValueError, RecursionError):
+                        held = _LISTED + 1  # a page that cannot be measured is not kept
+                    if held > _LISTED:
+                        raise MCPError(f"server {self.name!r} listed tools over {_LISTED} bytes")
                     tools += page
                     if len(tools) > _TOOLS:
                         raise MCPError(f"server {self.name!r} advertised over {_TOOLS} tools")
@@ -352,6 +370,9 @@ class MCPClient:
                 return f"sent a message over {_LIMIT} bytes"
             if not line:
                 return "closed its output"
+            # a line already buffered is read without suspending, so each line yields once: a burst
+            # of lines, skipped or not, does not keep other tasks and their deadlines from running
+            await asyncio.sleep(0)
             try:
                 message = json.loads(line)
             except (ValueError, RecursionError):
