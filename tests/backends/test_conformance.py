@@ -193,7 +193,12 @@ BACKENDS = (
     Backend(
         name="anthropic",
         module=anthropic_mod,
-        make=lambda **kw: Anthropic(model="claude-haiku-5-5", **kw),
+        # as the catalog offers it; the input ceiling is unchecked unless a case asks for one
+        make=lambda **kw: (
+            CATALOG.resolve(
+                "anthropic", "claude-haiku-5-5", **{"max_input_tokens": None, **kw}
+            ).backend
+        ),
         error=AnthropicError,
         env="ANTHROPIC_API_KEY",
         key="sk-ant-api03-made.up.messages.key.0123456789",
@@ -1190,6 +1195,7 @@ def test_a_model_whose_ceiling_is_under_the_default_is_sent_its_own(monkeypatch,
     model = small.resolve(offered.key, "small-1", retries=0).backend
     assert _call(model) == "fine"
     (sent,) = provider.requests
-    assert json.loads(sent.data)[model.limit_field] == 4096
+    # the Messages endpoint takes the limit as `max_tokens`; a chat-completions server names its own
+    assert json.loads(sent.data)[getattr(model, "limit_field", "max_tokens")] == 4096
     # and a model the table does not list is sent the default
     assert small.resolve(offered.key, "other").backend.max_tokens == DEFAULT_MAX_TOKENS

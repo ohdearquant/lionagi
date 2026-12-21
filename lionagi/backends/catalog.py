@@ -21,6 +21,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any
 
+from .anthropic import Anthropic
 from .credentials import Environment
 from .openrouter import ChatCompletions, OpenRouter
 
@@ -230,6 +231,25 @@ _OPENROUTER_MODELS = {
 }
 
 
+# input tokens each model of the Messages endpoint accepts, carried from lionagi 1.x's table for that
+# provider; a dated release reads its family's row
+_ANTHROPIC_MODELS = {
+    "claude-fable-5-1": Model(context_window=1000000),
+    "claude-mythos-5-1": Model(context_window=1000000),
+    "claude-opus-5-5": Model(context_window=1000000),
+    "claude-sonnet-5-5": Model(context_window=1000000),
+    "claude-haiku-5-5": Model(context_window=1000000),
+    "claude-opus-4-7": Model(context_window=1000000),
+    "claude-opus-4-6": Model(context_window=1000000),
+    "claude-sonnet-4-6": Model(context_window=1000000),
+    "claude-sonnet-4-5": Model(context_window=200000),
+    "claude-haiku-4-5": Model(context_window=200000),
+    "claude-3-5-sonnet": Model(context_window=200000),
+    "claude-3-5-haiku": Model(context_window=200000),
+    "claude-3-opus": Model(context_window=200000),
+}
+
+
 def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[..., ChatCompletions]:
     """The OpenAI-compatible backend for one server: its endpoint, the variable its key is read from
     (None for a server that takes no key), and any setting it needs beyond the defaults."""
@@ -237,11 +257,12 @@ def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[...
     return partial(ChatCompletions, url=url, routing=False, credentials=credentials, **settings)
 
 
-# the backends this step offers (ADR-0157 D7, D9): one chat-completions server per provider, each at
-# the endpoint and key variable lionagi 1.x used for it; the Messages backend joins in 3b
+# the backends offered (ADR-0157 D7, D9): Anthropic's Messages endpoint, and one chat-completions
+# server per provider, each at the endpoint and key variable lionagi 1.x used for it
 CATALOG = Catalog(
     providers=(
         Provider(key="openrouter", factory=OpenRouter, models=_OPENROUTER_MODELS),
+        Provider(key="anthropic", factory=Anthropic, models=_ANTHROPIC_MODELS),
         Provider(
             key="openai",
             # its newer models take the output limit only under this name
