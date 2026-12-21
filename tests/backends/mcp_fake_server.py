@@ -126,6 +126,12 @@ def main():
             if method == "notifications/initialized" and MODE == "deaf":
                 while True:  # never reads its input again, so the pipe to it fills
                     signal.pause()
+            if method == "notifications/initialized" and MODE == "deafpings":
+                # asks again and again and never reads an answer, so the pipe to it fills
+                for i in range(50000):
+                    send({"jsonrpc": "2.0", "id": f"p{i}", "method": "ping"})
+                while True:
+                    signal.pause()
             if method == "notifications/initialized" and MODE == "ping":
                 send({"jsonrpc": "2.0", "id": "s1", "method": "ping"})
                 send({"jsonrpc": "2.0", "id": "s2", "method": "roots/list"})

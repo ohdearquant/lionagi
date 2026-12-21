@@ -8,7 +8,9 @@ a log the case reads.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
+import logging
 import sys
 import time
 import uuid
@@ -398,6 +400,44 @@ def test_a_call_cancelled_while_its_sending_waits_returns_and_the_server_is_stop
     took, code = _go(main)
     assert took < 2.0 + 1.5, took
     assert code is not None
+
+
+def test_a_request_given_up_while_its_sending_waits_leaves_no_failure_unread(tmp_path, caplog):
+    """A call given up while its sending waits, timed out or cancelled, is let go before the server
+    is stopped, so the stop sets no failure on it that nothing reads: asyncio logs each such failure
+    when the request is collected."""
+
+    async def main():
+        async with _client(tmp_path / "a", "deaf", call_timeout=0.5) as client:
+            with pytest.raises(MCPError, match="did not answer tools/call"):
+                await client.call("echo", {"text": BIG})
+        async with _client(tmp_path / "b", "deaf") as client:
+            call = asyncio.create_task(client.call("echo", {"text": BIG}))
+            await asyncio.sleep(0.3)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        _go(main)
+        gc.collect()
+    assert "never retrieved" not in caplog.text
+
+
+def test_a_server_that_stops_reading_while_it_asks_is_stopped_and_a_call_fails_at_once(tmp_path):
+    """The server asks again and again and never reads the answers, so the pipe to it fills and
+    an answer's sending waits, holding the reading. After a grace the server is stopped, and a call
+    with no timeout of its own fails at once."""
+
+    async def main():
+        async with _client(tmp_path / "log", "deafpings") as client:
+            await _until(lambda: client.proc.returncode is not None, 2.0 + 3.0)
+            started = time.monotonic()
+            with pytest.raises(MCPError, match="stopped reading its input, so it was stopped"):
+                await asyncio.wait_for(client.call("echo", {"text": "x"}), 5)
+            return time.monotonic() - started
+
+    assert _go(main) < 0.5
 
 
 def test_a_server_that_advertises_too_many_tools_is_refused(tmp_path):

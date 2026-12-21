@@ -235,15 +235,23 @@ class MCPClient:
                 await self._send(message)
                 return await waiting
         except TimeoutError:
+            self._drop(ident, waiting)
             await self._cancel(method, ident, f"the client stopped waiting after {timeout} s")
             raise MCPError(
                 f"server {self.name!r} did not answer {method} within {timeout} s"
             ) from None
         except asyncio.CancelledError:
+            self._drop(ident, waiting)
             await self._cancel(method, ident, "the caller cancelled it")
             raise
         finally:
             self._waiting.pop(ident, None)
+
+    def _drop(self, ident: int, waiting: asyncio.Future[Any]) -> None:
+        """Let a request go that nothing waits for now. It leaves the requests still waiting, so a
+        stop that fails them all (see `_cancel`) sets no failure on it that nothing would read."""
+        self._waiting.pop(ident, None)
+        waiting.cancel()
 
     async def _cancel(self, method: str, ident: int, reason: str) -> None:
         """Tell the server a request is no longer waited for, so it can stop the work. A start is
@@ -377,15 +385,29 @@ class MCPClient:
 
     async def _answer(self, message: dict[str, Any]) -> None:
         """A request of the server's: a ping is answered, and anything else is refused, since this
-        client offers the server nothing (its capabilities are empty)."""
+        client offers the server nothing (its capabilities are empty).
+
+        The answer waits at most `_GRACE` to be taken, since this reading waits on it. A server that
+        does not take it in that time has stopped reading its input: it is stopped, its output then
+        ends, and so does this reading, failing every request still waiting. A server already gone
+        is not answered."""
+        if self._gone is not None:
+            return
         ident, method = message["id"], message["method"]
         if method == "ping":
             answer: dict[str, Any] = {"jsonrpc": "2.0", "id": ident, "result": {}}
         else:
             error = {"code": -32601, "message": f"this client offers no {method}"}
             answer = {"jsonrpc": "2.0", "id": ident, "error": error}
-        with contextlib.suppress(MCPError):
-            await self._send(answer)
+        try:
+            async with asyncio.timeout(_GRACE):
+                await self._send(answer)
+        except MCPError:
+            pass
+        except TimeoutError:
+            self._gone = f"server {self.name!r} stopped reading its input, so it was stopped"
+            if self.proc is not None and self.proc.returncode is None:
+                _stop(self.proc, kill=False)  # not `close`: that waits for this reading to end
 
     def _fail(self, why: str | None) -> None:
         for waiting in self._waiting.values():
