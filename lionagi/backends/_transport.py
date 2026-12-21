@@ -270,6 +270,13 @@ class _BoundHTTPSHandler(_BoundOpen, urllib.request.HTTPSHandler):
 
 # what a handler defines to open a connection itself: any of them takes part in opening a request
 _OPENS = ("default_open", "http_open", "https_open")
+# how each bound handler opens its scheme: urllib's own `<scheme>_open`, which hands its connection
+# class to `_BoundOpen.do_open`, which opens it bound. A subclass that replaces either opens its
+# connections its own way, whatever its class says
+_KEPT = (
+    (_BoundHTTPHandler, "http_open", urllib.request.HTTPHandler.http_open),
+    (_BoundHTTPSHandler, "https_open", urllib.request.HTTPSHandler.https_open),
+)
 
 
 def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
@@ -281,7 +288,9 @@ def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.Opene
     `default_open`, `http_open` or `https_open`), must be a bound handler: a subclass of
     `_BoundHTTPHandler` opening http, or of `_BoundHTTPSHandler` opening https, which then stands in
     for the bound handler of its scheme. Any other would open its connections unbound, and a response
-    sent slowly would outlast the request's timeout, so it is refused with `TypeError`. A
+    sent slowly would outlast the request's timeout, so it is refused with `TypeError`. So is a bound
+    handler that replaces how it opens its scheme, on its class or on the instance: it keeps urllib's
+    `http_open` or `https_open` and the bound `do_open`, or it is no bound handler. A
     `ProxyHandler` is not such a handler: the opens it is given for its proxies' schemes point the
     request at the proxy and hand it on to the bound handlers."""
 
@@ -293,10 +302,22 @@ def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.Opene
         opens = {m for m in _OPENS if any(m in vars(c) for c in k.__mro__)}
         if not issubclass(k, urllib.request.ProxyHandler):
             opens |= {m for m in _OPENS if m in getattr(h, "__dict__", {})}
-        if issubclass(k, _BoundHTTPHandler):
-            opens.discard("http_open")
-        if issubclass(k, _BoundHTTPSHandler):
-            opens.discard("https_open")
+        own = {} if isinstance(h, type) else getattr(h, "__dict__", {})
+        for bound, name, kept in _KEPT:
+            if not issubclass(k, bound):
+                continue
+            changed = [
+                m
+                for m, want in ((name, kept), ("do_open", _BoundOpen.do_open))
+                if getattr(k, m) is not want or m in own
+            ]
+            if changed:
+                raise TypeError(
+                    f"{k.__qualname__} replaces how a bound handler opens its connections "
+                    f"({', '.join(changed)}), so they would be unbound by the request's timeout; "
+                    f"a bound handler keeps urllib's {name} and the bound do_open"
+                )
+            opens.discard(name)
         if opens:
             raise TypeError(
                 f"{k.__qualname__} would open connections itself ({', '.join(sorted(opens))}), "

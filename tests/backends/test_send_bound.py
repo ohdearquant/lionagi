@@ -404,6 +404,45 @@ def test_a_handler_that_opens_connections_itself_is_refused_whatever_its_class()
     for given in (_Around(), _Around, _Default(), _Also(), _Also, _ProxyThatOpens({}), late):
         with pytest.raises(TypeError, match="unbound by the request's timeout"):
             _transport._build_opener(given)
+
+
+def test_a_bound_handler_that_replaces_how_it_opens_its_scheme_is_refused():
+    # a bound handler's class stands for its open path: urllib's own `<scheme>_open`, handing its
+    # connection class to the bound `do_open`. One that replaces either, on its class or on the
+    # instance, could open a plain connection while it still looks bound
+    class _Opens(_transport._BoundHTTPSHandler):
+        handler_order = 100  # ahead of the bound handler's 500
+
+        def https_open(self, req):
+            return urllib.request.HTTPSHandler().https_open(req)
+
+    class _DoOpens(_transport._BoundHTTPHandler):
+        def do_open(self, http_class, req, **http_conn_args):
+            return urllib.request.HTTPHandler.do_open(self, http_class, req, **http_conn_args)
+
+    late = _transport._BoundHTTPSHandler()
+    late.https_open = lambda req: urllib.request.HTTPSHandler().https_open(req)
+    later = _transport._BoundHTTPHandler()
+    later.do_open = lambda http_class, req, **kw: None
+    for given, named in (
+        (_Opens(), "https_open"),
+        (_Opens, "https_open"),
+        (_DoOpens(), "do_open"),
+        (_DoOpens, "do_open"),
+        (late, "https_open"),
+        (later, "do_open"),
+    ):
+        with pytest.raises(
+            TypeError, match=rf"opens its connections \({named}\), so they would be unbound"
+        ):
+            _transport._build_opener(given)
+
+    # one that keeps its open path may change anything else, and stands in for the bound one
+    class _Ordered(_transport._BoundHTTPSHandler):
+        handler_order = 400
+
+    kinds = {type(h) for h in _transport._build_opener(_Ordered()).handlers}
+    assert _Ordered in kinds and _transport._BoundHTTPSHandler not in kinds
     # a proxy handler's opens for its proxies' schemes only point the request at the proxy
     proxied = urllib.request.ProxyHandler({"https": "http://proxy.invalid:8080"})
     assert hasattr(proxied, "https_open")

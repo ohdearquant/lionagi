@@ -31,16 +31,15 @@ KEY = "sk-made.up.redirected.key.0123"
 ELSEWHERE = "elsewhere.example"
 
 
-class _Hosts(_transport._BoundHTTPSHandler):
+class _Hosts:
     """Every https host at once: `elsewhere.example` answers 200, any other answers *status* with a
     `Location` on `elsewhere.example`. Each request that arrives is recorded with its headers."""
 
     def __init__(self, status: int) -> None:
-        super().__init__()
         self.status = status
         self.reached: list[tuple[str, dict]] = []
 
-    def https_open(self, req):
+    def answer(self, req):
         host = urllib.parse.urlsplit(req.full_url).hostname
         self.reached.append((host, dict(req.header_items())))
         headers = http.client.HTTPMessage()
@@ -57,7 +56,12 @@ class _Hosts(_transport._BoundHTTPSHandler):
 @pytest.fixture
 def hosts(monkeypatch, request):
     standing = _Hosts(request.param)
-    monkeypatch.setattr(_transport, "_OPENER", _transport._build_opener(standing))
+    # the bound https handler answers in place of a connection, so the opener is the one the backends
+    # always use, its refusal of redirects included, and nothing goes out
+    monkeypatch.setattr(
+        _transport._BoundHTTPSHandler, "https_open", lambda self, req: standing.answer(req)
+    )
+    monkeypatch.setattr(_transport, "_OPENER", _transport._build_opener())
     return standing
 
 
