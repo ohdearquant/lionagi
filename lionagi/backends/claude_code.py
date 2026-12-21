@@ -550,7 +550,9 @@ def _noted(envelope: dict, note: str | None) -> dict:
 
 async def _measured(cli: str, env: dict[str, str] | None, unmeasured: bool) -> str | None:
     """None for a release `MEASURED` names. Any other is refused before any prompt goes out, unless
-    `unmeasured`, and then this is the note every call carries."""
+    `unmeasured`, and then this is the note every call carries. The release is read by running the
+    program as a call would run it: `MEASURED` says how a release keeps its tools, never whether
+    the program the caller named is to be trusted."""
     code, out = await _version(cli, env)
     found = re.search(r"\d+\.\d+\.\d+\S*", out) if code == 0 else None
     release = found.group() if found else None
@@ -763,7 +765,7 @@ async def _exec(
         raise ClaudeCodeError(
             f"claude reported {data.get('subtype')}: {data.get('result')}", envelope
         )
-    text = data.pop("result", "") or ""
+    text = data.pop("result", None)
     if not isinstance(text, str):
         raise ClaudeCodeError(f"claude's result is no text: {text!r}", data)
     return text, data

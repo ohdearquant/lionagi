@@ -1897,7 +1897,7 @@ def test_an_acting_call_that_does_not_answer_closes_its_turns_server_and_lands_o
 def test_a_program_that_cannot_start_or_prints_no_result_lands_the_failure_on_calls(tmp_path):
     """Once a call asks its program to start, its failure stands on `calls`, in both shapes: a file
     that cannot be started, output that is not UTF-8, JSON that is no object, and a result that is
-    no text."""
+    missing or no text, however falsey."""
     plain = tmp_path / "plain"
     plain.write_text("not a program")  # not executable
     latin = _cli(tmp_path, "latin", "", 0)
@@ -1907,6 +1907,10 @@ def test_a_program_that_cannot_start_or_prints_no_result_lands_the_failure_on_ca
         (latin, "unparseable claude output"),
         (_cli(tmp_path, "listed", "[1, 2]", 0), "claude printed no result object"),
         (_cli(tmp_path, "numbered", '{"result": 5}', 0), "claude's result is no text"),
+        (_cli(tmp_path, "resultless", '{"subtype": "success"}', 0), "claude's result is no text"),
+        (_cli(tmp_path, "nulled", '{"result": null}', 0), "claude's result is no text"),
+        (_cli(tmp_path, "zeroed", '{"result": 0}', 0), "claude's result is no text"),
+        (_cli(tmp_path, "falsed", '{"result": false}', 0), "claude's result is no text"),
     )
     for cli, why in cases:
         for backend, view in (
