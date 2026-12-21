@@ -1,5 +1,10 @@
 {
   "environment_lookups": {
+    "lionagi/backends/_mcp_bridge.py": [
+      "os.environ:\"LIONAGI_TOOLS_RUN\"",
+      "os.environ:\"LIONAGI_TOOLS_SOCKET\"",
+      "os.environ:\"LIONAGI_TOOLS_TURN\""
+    ],
     "lionagi/backends/credentials.py": [
       "os.environ.get:self.variable"
     ],
@@ -26,11 +31,17 @@
     "lionagi/backends/markup.py": [
       "__all__ = (\"native_calls_text\", \"normalize\", \"tool_calls_text\")"
     ],
+    "lionagi/backends/mcp_server.py": [
+      "__all__ = (\"BRIDGE\", \"PROTOCOL_VERSIONS\", \"ToolServer\", \"ToolServerError\")"
+    ],
     "lionagi/backends/openrouter.py": [
       "__all__ = (\n    \"URL\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
     ]
   },
   "public_definitions": {
+    "lionagi/backends/_mcp_bridge.py": [
+      "main"
+    ],
     "lionagi/backends/anthropic.py": [
       "Anthropic",
       "AnthropicError",
@@ -55,6 +66,10 @@
       "native_calls_text",
       "normalize",
       "tool_calls_text"
+    ],
+    "lionagi/backends/mcp_server.py": [
+      "ToolServer",
+      "ToolServerError"
     ],
     "lionagi/backends/openrouter.py": [
       "ChatCompletions",
