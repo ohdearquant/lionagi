@@ -1,5 +1,13 @@
 {
   "environment_lookups": {
+    "lionagi/backends/_mcp_bridge.py": [
+      "os.environ:\"LIONAGI_TOOLS_RUN\"",
+      "os.environ:\"LIONAGI_TOOLS_SOCKET\"",
+      "os.environ:\"LIONAGI_TOOLS_TURN\""
+    ],
+    "lionagi/backends/claude_code.py": [
+      "os.environ.get:f\"ANTHROPIC_DEFAULT_{model.upper()}_MODEL\""
+    ],
     "lionagi/backends/credentials.py": [
       "os.environ.get:self.variable"
     ],
@@ -20,17 +28,26 @@
     "lionagi/backends/catalog.py": [
       "__all__ = (\n    \"CATALOG\",\n    \"DEFAULT_MAX_TOKENS\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"Model\",\n    \"Provider\",\n    \"Resolved\",\n)"
     ],
+    "lionagi/backends/claude_code.py": [
+      "__all__ = (\"MEASURED\", \"ClaudeCode\", \"ClaudeCodeError\", \"ClaudeCodeSession\")"
+    ],
     "lionagi/backends/credentials.py": [
       "__all__ = (\n    \"CredentialError\",\n    \"CredentialProvider\",\n    \"Environment\",\n    \"Key\",\n    \"Keychain\",\n    \"LABEL\",\n    \"ask\",\n    \"named\",\n)"
     ],
     "lionagi/backends/markup.py": [
       "__all__ = (\"native_calls_text\", \"normalize\", \"tool_calls_text\")"
     ],
+    "lionagi/backends/mcp_server.py": [
+      "__all__ = (\"BRIDGE\", \"PROTOCOL_VERSIONS\", \"ToolServer\", \"ToolServerError\")"
+    ],
     "lionagi/backends/openrouter.py": [
       "__all__ = (\n    \"URL\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n)"
     ]
   },
   "public_definitions": {
+    "lionagi/backends/_mcp_bridge.py": [
+      "main"
+    ],
     "lionagi/backends/anthropic.py": [
       "Anthropic",
       "AnthropicError",
@@ -42,6 +59,11 @@
       "Model",
       "Provider",
       "Resolved"
+    ],
+    "lionagi/backends/claude_code.py": [
+      "ClaudeCode",
+      "ClaudeCodeError",
+      "ClaudeCodeSession"
     ],
     "lionagi/backends/credentials.py": [
       "CredentialError",
@@ -55,6 +77,10 @@
       "native_calls_text",
       "normalize",
       "tool_calls_text"
+    ],
+    "lionagi/backends/mcp_server.py": [
+      "ToolServer",
+      "ToolServerError"
     ],
     "lionagi/backends/openrouter.py": [
       "ChatCompletions",

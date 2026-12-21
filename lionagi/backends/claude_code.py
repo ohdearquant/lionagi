@@ -49,10 +49,11 @@ from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
 
 __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 
-# the program's releases whose tools were measured through this backend as built, none yet: every
-# other release is refused before any prompt, so each upgrade stops the backend until its release is
-# measured (lion1 ADR-0009 S22, S23)
-MEASURED: tuple[str, ...] = ()
+# the program's releases whose tools were measured through this backend as built: the model offered
+# only the turn's server tools, called by name with no tool search between. Every other release is
+# refused before any prompt, so each upgrade stops the backend until its release is measured (lion1
+# ADR-0009 S22, S23)
+MEASURED: tuple[str, ...] = ("2.1.353",)
 
 
 class ClaudeCodeError(RuntimeError):
