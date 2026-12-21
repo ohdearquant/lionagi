@@ -610,7 +610,7 @@ def test_the_input_count_of_turn_completed_is_handed_back_and_the_next_figure_st
     fake_cli, store
 ):
     # the answering attempt's count, cache read included; the envelope's sum over two attempts is the
-    # size of neither prompt (ADR-0009/C2)
+    # size of neither prompt (lion1 ADR-0009/C2)
     backend = Codex(cli=fake_cli)
     text = asyncio.run(backend([Message("user", "EMPTY first")]))
     assert (

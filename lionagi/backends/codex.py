@@ -1,4 +1,4 @@
-"""Codex CLI as a chat-completion backend (ADR-0009): `codex exec`, one call per turn.
+"""Codex CLI as a chat-completion backend (lion1 ADR-0009): `codex exec`, one call per turn.
 
 The view goes in as one prompt with its roles marked, the model's final message comes out. The
 CLI is an agent, so every feature that lets the model act is switched off by flag (shell, exec,
@@ -48,7 +48,7 @@ within `claude_code._DIAGNOSTIC_CHARS` characters, counting what it left out. Th
 (its events of note, each failed attempt's reason) are kept to the first `_NOTES`, each of them by
 its head and tail within the same cap, then one entry counting the rest.
 
-`CodexSession` is the same CLI kept on one thread per run (ADR-0009/C7): the first call starts a
+`CodexSession` is the same CLI kept on one thread per run (lion1 ADR-0009/C7): the first call starts a
 thread, each later call resumes it (`codex exec resume <thread>`) with only what the view gained,
 and the run's system prompt is the CLI's instructions. Measured on 0.156.1: a resumed thread
 remembers its turns and takes the same flags and catalogue; resumed from another directory it is
@@ -168,10 +168,10 @@ _CATALOG_S = 60.0  # how long the CLI has to print its catalogue: it reads a fil
 # a restart's price, a character sent outside the provider's cache in reads of one inside it: the
 # provider's published prices put cached input at a tenth of fresh input and charge nothing more
 # to write. A subscription bills neither; the ratio only weighs a restart. Assumed, not measured
-# (ADR-0009/A4)
+# (lion1 ADR-0009/A4)
 _FRESH_OVER_CACHED = 10
 # the provider's cache life from its last read: 5 to 10 minutes idle by its documentation, the low
-# end taken (ADR-0009/A4)
+# end taken (lion1 ADR-0009/A4)
 _CACHE_TTL_S = 300.0
 _TAIL = 65536  # the most of a thread's session file read for its last token count
 _THREAD = re.compile(
@@ -213,7 +213,7 @@ class Codex:
     timeout: float = 900.0  # per attempt; a high-effort model on a large view takes minutes
     retries: int = 2  # further attempts after a transient failure or an empty answer
     # run on a CLI release outside `MEASURED`, where nobody has asked the model what it can call:
-    # for whoever is asking it, and for nothing served (ADR-0009/S23): it is the one way back to a
+    # for whoever is asking it, and for nothing served (lion1 ADR-0009/S23): it is the one way back to a
     # model that may act unseen. Every call's notes then say the release is unmeasured
     unmeasured: bool = False
     calls: list[dict] = field(
@@ -301,7 +301,7 @@ class Codex:
             catalog = await self._catalog()
         except (
             CodexError
-        ) as e:  # no attempt went out; the call still lands its envelope (ADR-0009/C5)
+        ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
             self.calls.append(
                 {**self._envelope(usage_total, notes, t0, 0), "error": _clipped(str(e))}
             )
@@ -333,7 +333,7 @@ class Codex:
                 break
         except CancelledError:
             # a cancel in a backoff, or in a later attempt, after an attempt came back: that attempt's
-            # usage still lands on `calls` (ADR-0009/C5)
+            # usage still lands on `calls` (lion1 ADR-0009/C5)
             if answered:
                 self.calls.append(
                     {**self._envelope(usage_total, notes, t0, attempt + 1), "error": "cancelled"}
@@ -344,13 +344,13 @@ class Codex:
         envelope = self._envelope(usage_total, notes, t0, attempt + 1)
         if error is not None:
             # the billed attempts' usage and the last attempt's raw stream ride on the failed envelope
-            # (ADR-0009/C5): the scratch that held the stream is gone. Each text is kept by head and tail
+            # (lion1 ADR-0009/C5): the scratch that held the stream is gone. Each text is kept by head and tail
             self.calls.append(
                 {**envelope, "error": _clipped(error), **{k: _clipped(v) for k, v in raw.items()}}
             )
             raise CodexError(error)
         self.calls.append(envelope)
-        # the answering attempt's input count, cache read included, is the prompt it sent (ADR-0009/C2);
+        # the answering attempt's input count, cache read included, is the prompt it sent (lion1 ADR-0009/C2);
         # the envelope sums every attempt for the bill
         return Reply(text, prompt_tokens=usage.get("input_tokens"))
 
@@ -401,7 +401,7 @@ class Codex:
                 note = (
                     f"{said} is not a release this backend's tools-off claim was measured on "
                     f"({', '.join(MEASURED) or 'none yet'}): the model may have tools no flag "
-                    "removes (ADR-0009/S19)"
+                    "removes (lion1 ADR-0009/S19)"
                 )
                 if not self.unmeasured:
                     raise CodexError(
@@ -657,7 +657,7 @@ class CodexSession(Codex):
             catalog = await self._catalog()
         except (
             CodexError
-        ) as e:  # no attempt went out; the call still lands its envelope (ADR-0009/C5)
+        ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
             self.calls.append(
                 {**self._envelope(usage_total, notes, t0, 0), "error": _clipped(str(e))}
             )
@@ -736,7 +736,7 @@ class CodexSession(Codex):
         except CancelledError:
             if resumed:
                 self._keep(run, _NO_THREAD)
-            # the attempts that came back still land their usage on `calls` (ADR-0009/C5)
+            # the attempts that came back still land their usage on `calls` (lion1 ADR-0009/C5)
             if answered:
                 self.calls.append(
                     {**self._envelope(usage_total, notes, t0, attempt + 1), "error": "cancelled"}
@@ -763,7 +763,7 @@ class CodexSession(Codex):
             )
             raise CodexError(error)
         envelope.update(self._meter(thread))
-        # the answering attempt's own input count, cache read included (ADR-0009/C2): with no tools a
+        # the answering attempt's own input count, cache read included (lion1 ADR-0009/C2): with no tools a
         # call is one request, so its share of the thread's input is the prompt it stood in. The
         # envelope carries it too: its `usage` sums the attempts, and a log's reader needs this one
         count = usage.get("input_tokens")
@@ -790,7 +790,7 @@ class CodexSession(Codex):
     ) -> SessionPlan:
         """What the next call on this view does, asked before the notification is written: whether
         the thread is started over, what it holds beyond the view, and the count it will stand in
-        (ADR-0009/C7). The call decides the same on the same view, unless the thread's cache life
+        (lion1 ADR-0009/C7). The call decides the same on the same view, unless the thread's cache life
         ends between the two. `run` names the record even when its view is still empty, so another
         run's thread is never the one planned."""
         run = run if run is not None else view[0].run if view else None
