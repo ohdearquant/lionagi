@@ -648,6 +648,8 @@ def test_a_transient_failure_is_retried_and_the_attempts_are_recorded(fake_cli):
     call = backend.calls[-1]
     assert call["attempts"] == 2
     assert any(n.startswith("attempt 1 failed: exited 1: ") and "429" in n for n in call["notes"])
+    # the failed attempt printed no totals: what it used went unread, not nothing
+    assert call["usage_unknown"] is True
 
 
 def test_an_empty_answer_is_retried_and_both_attempts_usage_is_counted(fake_cli):
@@ -659,6 +661,7 @@ def test_an_empty_answer_is_retried_and_both_attempts_usage_is_counted(fake_cli)
     assert call["usage"]["output_tokens"] == 909 and call["usage"]["reasoning_output_tokens"] == 904
     assert call["usage"]["cache_read_input_tokens"] == 200 and call["usage"]["input_tokens"] == 40
     assert any(n.startswith("attempt 1 failed: no message: events") for n in call["notes"])
+    assert "usage_unknown" not in call  # the empty attempt printed its totals
 
 
 def test_the_input_count_of_turn_completed_is_handed_back_and_the_next_figure_stands_on_it(

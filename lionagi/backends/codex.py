@@ -221,7 +221,8 @@ class Codex:
     retries: int = 2  # further attempts after a transient failure or an empty answer
     # run on a CLI release outside `MEASURED`, where nobody has asked the model what it can call:
     # for whoever is asking it, and for nothing served (lion1 ADR-0009/S23): it is the one way back to a
-    # model that may act unseen. Every call's notes then say the release is unmeasured
+    # model that may act unseen. Every call's notes then say the release is unmeasured, and a session
+    # given an actor refuses every call on it
     unmeasured: bool = False
     calls: list[dict] = field(
         default_factory=list
@@ -332,7 +333,8 @@ class Codex:
                 answered += 1
                 usage_total.update({k: v for k, v in usage.items() if isinstance(v, int)})
                 notes += seen
-                unknown = unknown or failure.startswith("timed out")
+                # its bill went unread: killed at its timeout, or ended with no reply and no totals
+                unknown = unknown or failure.startswith("timed out") or (text is None and not usage)
                 if text is not None:
                     break
                 notes.append(f"attempt {attempt + 1} failed: {failure}")
@@ -645,6 +647,33 @@ class CodexSession(Codex):
             live = actor.runs.get(run) if run is not None else None
             if live is None:
                 raise CodexError(f"{actor.name} has no live run {run!r} for the session to act in")
+        usage_total: Counter = Counter()
+        notes: list[str] = []
+        t0 = time.monotonic()
+        error: str | None = None
+        try:
+            catalog = await self._catalog()
+        except (
+            CodexError
+        ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
+            self.calls.append(
+                {**self._envelope(usage_total, notes, t0, 0), "error": _clipped(str(e))}
+            )
+            raise
+        if self._release_note:
+            notes.append(self._release_note)
+            if actor is not None:
+                # an unmeasured release is for nothing served: a session that acts is refused it
+                # before a tool server is built or a prompt goes out (lion1 ADR-0009/S23)
+                refused = (
+                    f"{self._release_note}; a session that acts serves the turn's tools, and is "
+                    "refused a release nobody has measured"
+                )
+                self.calls.append(
+                    {**self._envelope(usage_total, notes, t0, 0), "error": _clipped(refused)}
+                )
+                raise CodexError(refused)
+        if actor is not None and live is not None:
             try:
                 ToolServer(actor, run, live.turn, name=self.server)
             except ToolServerError as e:
@@ -692,21 +721,6 @@ class CodexSession(Codex):
         step = self._step(body, tail, forced)
         if step.kind == "full":
             self.restarts += 1
-        usage_total: Counter = Counter()
-        notes: list[str] = []
-        t0 = time.monotonic()
-        error: str | None = None
-        try:
-            catalog = await self._catalog()
-        except (
-            CodexError
-        ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
-            self.calls.append(
-                {**self._envelope(usage_total, notes, t0, 0), "error": _clipped(str(e))}
-            )
-            raise
-        if self._release_note:
-            notes.append(self._release_note)
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
         answered = 0  # attempts that came back, billed whether or not they answered
         resumed = False  # an attempt went out on the thread held; the CLI may have kept its prompt
@@ -748,7 +762,10 @@ class CodexSession(Codex):
                 unknown = unknown or lost
                 usage_total.update(usage)
                 notes += seen
-                unknown = unknown or failure.startswith("timed out")  # its bill went unread
+                # its bill went unread: killed at its timeout, or ended with no reply and no totals
+                unknown = (
+                    unknown or failure.startswith("timed out") or (text is None and not totals)
+                )
                 if server is not None:
                     offered = {tool["name"] for tool in server.tools}
                     turned = _refused(raw.get("stream", ""), server.name, offered)

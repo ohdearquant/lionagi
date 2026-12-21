@@ -312,6 +312,8 @@ def test_an_attempt_whose_model_called_a_tool_is_never_tried_again(tmp_path):
     assert len(_numbered(tmp_path, "attempt")) == 1 and w.ran == ["hello"]
     (row,) = _results(w.run)
     assert row.content.value == "noted hello" and s.calls[0]["attempts"] == 1
+    # the failed turn printed no totals: what it used went unread, not nothing
+    assert s.calls[0]["usage_unknown"] is True
 
 
 def test_a_failure_before_any_tool_call_is_tried_again_on_a_server_of_its_own(
@@ -368,6 +370,33 @@ def test_with_no_release_measured_every_release_is_refused_before_any_prompt(tmp
     with pytest.raises(CodexError, match=r"codex-cli 0\.156\.1 .*\(none yet\).*unmeasured=True"):
         asyncio.run(s([SYSTEM, IN0, SYS1]))
     assert _numbered(tmp_path, "attempt") == []
+
+
+def test_an_acting_session_is_refused_a_release_nobody_has_measured(tmp_path, monkeypatch):
+    """An unmeasured release is for nothing served: a session given an actor refuses every call on
+    it before a tool server is built or a prompt goes out, and the call's envelope still lands. A
+    session that only chats keeps the release."""
+    monkeypatch.setattr(codex_mod, "MEASURED", ())
+    built = []
+
+    class Counted(codex_mod.ToolServer):
+        def __init__(self, *a, **k):
+            built.append(a)
+            super().__init__(*a, **k)
+
+    monkeypatch.setattr(codex_mod, "ToolServer", Counted)
+    w = _world()
+    s = CodexSession(cli=_program(tmp_path), actor=w.actor, unmeasured=True)
+    with pytest.raises(CodexError, match=r"^codex-cli 0\.156\.1 .*nobody has measured$"):
+        asyncio.run(s(_on([SYSTEM, IN0, SYS1], w.run.id)))
+    assert built == [] and _numbered(tmp_path, "attempt") == [] and w.ran == []
+    (call,) = s.calls
+    assert call["attempts"] == 0 and call["error"].startswith("codex-cli 0.156.1 is not a release")
+    assert call["notes"][0].startswith("codex-cli 0.156.1 is not a release")
+    assert s.restarts == 0 and s.session_id is None
+    chat = CodexSession(cli=_program(tmp_path), unmeasured=True)
+    assert asyncio.run(chat([SYSTEM, IN0, SYS1])) == "chatted"
+    assert chat.calls[0]["notes"][0].startswith("codex-cli 0.156.1 is not a release")
 
 
 def test_the_environment_given_is_the_childs_whole_environment(tmp_path, monkeypatch):
