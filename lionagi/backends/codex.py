@@ -61,11 +61,15 @@ Built with an `actor`, a `CodexSession` acts (lionagi ADR-0157 D6): each attempt
 for the run and turn it serves and names it to the CLI as `mcp_servers.<server>` on the command line,
 with the path of the file holding the turn's secret, never the secret, and with its tools approved:
 `codex exec` refuses every call to a server whose tools are not, having nobody to ask (measured on
-0.177.1). Every other way for the model to act stays off as above, so the run's handlers are its only
-tools, and each call lands on the run's record through `Actor.call`. A call the CLI refused before
-it reached the server, or a connection the server refused, fails the call. An attempt whose model
-called a tool is never retried: its handlers have run, and a second attempt would answer without
-knowing.
+0.177.1). Every other way for the model to act stays off as above, but one no flag removes: with
+any server named, the CLI offers its model three tools of its own that read a server's resources
+(`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`). Measured on 0.177.1, the
+model called all three, and each reached only the turn's server, which has no resources and declined
+it, so nothing ran. The run's handlers are the only tools that do anything, and each call lands on
+the run's record through `Actor.call`. A call to one of the turn's tools that the CLI refused before
+it reached the server, or a connection the server refused, fails the call; a resource request the
+server declined does not. An attempt whose model called a tool is never retried: its handlers have
+run, and a second attempt would answer without knowing.
 """
 
 from __future__ import annotations
@@ -134,10 +138,11 @@ DISABLED = (  # codex features that let the model act; `codex features list` nam
     "view_image",
     "goals",  # get_goal, create_goal, update_goal
 )
-# the CLI releases on which a model, asked through this backend as built, listed no tool and could
-# run none (lion1 ADR-0009 A2, S19), none yet: on any other the claim is unmeasured and the backend
-# refuses
-MEASURED: tuple[str, ...] = ()
+# the CLI releases on which a model, asked through this backend as built, could act only through the
+# run's handlers: as a chat it listed no tool and could run none (lion1 ADR-0009 A2, S19); acting, it
+# had the turn's tools and the CLI's three resource tools, which reached only the turn's server and
+# were declined there. On any other release the claim is unmeasured and the backend refuses
+MEASURED: tuple[str, ...] = ("0.177.1",)
 # what a chat needs of the CLI's catalogue entry for a model: its name, its window, how it reasons,
 # how its request is shaped. Nothing else of an entry is handed back, so a field that gives a model
 # a tool (its tool mode, its sub-agent version, its patch and search tools, any a later release adds)
@@ -695,7 +700,8 @@ class CodexSession(Codex):
                 usage_total.update(usage)
                 notes += seen
                 if server is not None:
-                    turned = _refused(raw.get("stream", ""))
+                    offered = {tool["name"] for tool in server.tools}
+                    turned = _refused(raw.get("stream", ""), server.name, offered)
                     if server.refused or turned:
                         error = (
                             f"the turn's tool server refused {len(server.refused)} connection(s) "
@@ -954,10 +960,16 @@ def _served(server: ToolServer) -> list[str]:
     ]
 
 
-def _refused(stream: str) -> list[str]:
-    """What the CLI itself said of each call to a server's tools it refused before the call reached
-    the server: an `mcp_tool_call` that failed with no result. A tool that answered with an error
-    fails with that answer as its result (both measured on 0.177.1)."""
+def _refused(stream: str, server: str, tools: set[str]) -> list[str]:
+    """What the CLI itself said of each call to one of the turn's tools (`tools` on `server`) it
+    refused before the call reached the server: an `mcp_tool_call` of that tool that failed with no
+    result. A tool that answered with an error fails with that answer as its result (both measured
+    on 0.177.1).
+
+    The CLI also offers its model tools of its own that read a server's resources, under the same
+    server's name. The turn's server has no resources and declines each such request, which fails
+    the same way, with no result (measured on 0.177.1); nothing ran, and it is no refusal of the
+    turn's tools, so it is not counted here."""
     said = []
     for line in stream.split("\n"):
         try:
@@ -971,6 +983,8 @@ def _refused(stream: str) -> list[str]:
             and item.get("type") == "mcp_tool_call"
             and item.get("status") == "failed"
             and item.get("result") is None
+            and item.get("server") == server
+            and item.get("tool") in tools
         ):
             error = item.get("error")
             said.append(str(error.get("message") if isinstance(error, dict) else error)[:300])

@@ -99,6 +99,13 @@ def ask(ident, method, params):
 
 ask(1, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'codex', 'version': '0'}})
 tools = ask(2, 'tools/list', {})['result']['tools']
+if mode == 'resources':  # the CLI's own resource tool, which the server declines
+    declined = ask(9, 'resources/list', {})['error']
+    ev(type='item.completed', item={
+        'id': 'r', 'type': 'mcp_tool_call', 'server': name, 'tool': 'list_mcp_resources',
+        'arguments': {}, 'result': None, 'status': 'failed',
+        'error': {'message': 'resources/list failed: Mcp error: %d: %s' % (declined['code'], declined['message'])},
+    })
 ev(type='item.started', item={'id': 'c', 'type': 'mcp_tool_call', 'server': name, 'tool': 'note',
                                'arguments': {'text': 'hello'}, 'status': 'in_progress'})
 called = ask(3, 'tools/call', {'name': 'note', 'arguments': {'text': 'hello'}})['result']
@@ -257,6 +264,23 @@ def test_a_call_the_cli_turned_away_before_it_reached_the_server_fails_the_turn(
         asyncio.run(s(_on([SYSTEM, IN0, SYS1], w.run.id)))
     assert "may not have reached its tools" in s.calls[0]["error"] and w.ran == []
     assert len(_numbered(tmp_path, "attempt")) == 1 and s.session_id is None
+
+
+def test_a_resource_call_the_server_declined_is_no_refusal_and_the_turn_goes_on(tmp_path):
+    """The CLI offers its model tools of its own that read the server's resources. The turn's server
+    has none and declines the request, so the call fails with no result, as a refusal does; it is
+    not one: nothing ran, the turn's own tool is called as asked, and the turn answers."""
+    w = _world()
+    s = CodexSession(cli=_program(tmp_path, "resources"), actor=w.actor)
+    reply = asyncio.run(s(_on([SYSTEM, IN0, SYS1], w.run.id)))
+    assert reply == "done" and w.ran == ["hello"]
+    call = s.calls[0]
+    assert "error" not in call
+    assert [n for n in call["notes"] if n.startswith("mcp_tool_call")] == [
+        "mcp_tool_call completed: lionagi.list_mcp_resources",
+        "mcp_tool_call started: lionagi.note",
+        "mcp_tool_call completed: lionagi.note",
+    ]
 
 
 def test_a_connection_the_turns_server_refused_fails_the_turn_with_its_envelope(tmp_path):
