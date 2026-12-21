@@ -2101,6 +2101,95 @@ def test_the_first_check_runs_under_the_request_deadline(dialed, monkeypatch):
     assert dialed.made == []  # nothing is dialed once the deadline has passed
 
 
+def test_a_name_the_resolver_never_answers_ends_the_fetch_at_its_deadline(dialed, monkeypatch):
+    # the lookup cannot be cut short; the request stops waiting for it when its deadline passes
+    release = threading.Event()
+
+    def stalled(*a, **k):
+        release.wait(5)
+        return PUBLIC
+
+    monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
+    began = time.monotonic()
+    try:
+        with pytest.raises(WebError, match="timed out after 0.3s"):
+            w._fetch("https://stalled.example/", 100, timeout=0.3)
+        assert time.monotonic() - began < 2.0
+    finally:
+        release.set()
+    assert dialed.made == []
+
+
+def test_lookups_waiting_on_the_resolver_are_shared_by_name_and_capped(dialed, monkeypatch):
+    release = threading.Event()
+    asked: list[str] = []
+
+    def stalled(host, *a, **k):
+        asked.append(host)
+        release.wait(5)
+        return PUBLIC
+
+    monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
+    monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
+    try:
+        for _ in range(2):  # the second request waits on the lookup the first one started
+            with pytest.raises(WebError, match="timed out after 0.3s"):
+                w._fetch("https://stalled.example/", 100, timeout=0.3)
+        with pytest.raises(WebError, match="name lookups are already waiting on the resolver"):
+            w._fetch("https://other.example/", 100, timeout=0.3)
+        assert asked == ["stalled.example"]
+    finally:
+        release.set()
+
+
+def test_web_calls_run_on_a_bounded_pool_of_their_own():
+    # calls that stall hold the web handlers' threads, never the event loop's default pool
+    release = threading.Event()
+    lock = threading.Lock()
+    running, peak, names = [0], [0], set()
+
+    def held() -> None:
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+            names.add(threading.current_thread().name)
+        release.wait(5)
+        with lock:
+            running[0] -= 1
+
+    async def main() -> None:
+        calls = [asyncio.ensure_future(w._off_loop(held)) for _ in range(w._CALLS_MAX + 4)]
+        await asyncio.sleep(0.5)
+        try:
+            assert peak[0] == w._CALLS_MAX
+        finally:
+            release.set()
+        await asyncio.gather(*calls)
+
+    asyncio.run(main())
+    assert names and all(name.startswith("lionagi-web") for name in names)
+
+
+def test_a_web_call_cancelled_before_a_thread_takes_it_never_runs():
+    release = threading.Event()
+    ran: list[int] = []
+
+    async def main() -> None:
+        busy = [asyncio.ensure_future(w._off_loop(release.wait, 5)) for _ in range(w._CALLS_MAX)]
+        await asyncio.sleep(0.2)
+        late = asyncio.ensure_future(w._off_loop(ran.append, 1))
+        await asyncio.sleep(0.2)
+        late.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await late  # the cancel has reached the pool's queue once the call has ended
+        release.set()
+        await asyncio.gather(*busy)
+        await asyncio.sleep(0.2)
+
+    asyncio.run(main())
+    assert ran == []
+
+
 def test_a_host_on_the_proxy_bypass_list_is_dialed_at_a_checked_address(local, monkeypatch):
     resolved: list[str] = []
 
