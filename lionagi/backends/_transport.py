@@ -9,10 +9,13 @@ import asyncio
 import base64
 import datetime
 import email.utils
+import http.client
 import json
 import math
 import re
 import socket
+import ssl
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -39,18 +42,146 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# when, on `time.monotonic`, the request `_open` is sending on this thread must have its response's
+# status line and headers by; unset outside a send
+_SENDING = threading.local()
+
+
+def _bound(sock: socket.socket) -> None:
+    """Cuts *sock*'s wait for its next operation to what is left of the request this thread is sending.
+    A socket timeout bounds one operation, and a connect, a TLS handshake or a `sendall` as a whole,
+    but each read alone: a server or proxy that sends a few bytes at a time keeps the tunnel's reply
+    or the response's status line and headers coming as long as it likes. Cut before each operation,
+    the request's timeout bounds them all together. Past it, `TimeoutError`; outside a send the
+    socket's timeout is left as it is."""
+    ends = getattr(_SENDING, "ends", None)
+    if ends is None:
+        return
+    left = ends - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("timed out")
+    sock.settimeout(left)
+
+
+class _BoundSocket(socket.socket):
+    """A plain connection's socket, every wait cut by `_bound`: the proxy tunnel's reply is read on it,
+    and a plain-http request is sent and answered on it."""
+
+    def recv(self, *args, **kwargs):
+        _bound(self)
+        return super().recv(*args, **kwargs)
+
+    def recv_into(self, *args, **kwargs):
+        _bound(self)
+        return super().recv_into(*args, **kwargs)
+
+    def send(self, *args, **kwargs):
+        _bound(self)
+        return super().send(*args, **kwargs)
+
+    def sendall(self, *args, **kwargs):
+        _bound(self)
+        return super().sendall(*args, **kwargs)
+
+
+class _BoundSSLSocket(ssl.SSLSocket):
+    """A TLS connection's socket, every wait cut by `_bound`: `recv` and `recv_into` read through
+    `read`, and `sendall` sends through `send`."""
+
+    def do_handshake(self, *args, **kwargs):
+        _bound(self)
+        return super().do_handshake(*args, **kwargs)
+
+    def read(self, *args, **kwargs):
+        _bound(self)
+        return super().read(*args, **kwargs)
+
+    def send(self, *args, **kwargs):
+        _bound(self)
+        return super().send(*args, **kwargs)
+
+
+def _bound_connection(address, timeout, source_address=None) -> _BoundSocket:
+    """What `http.client` connects with, connected within what is left of the request, as a
+    `_BoundSocket`. The host's name is resolved before the connect and is not bounded here."""
+    ends = getattr(_SENDING, "ends", None)
+    if ends is not None:
+        timeout = ends - time.monotonic()
+        if timeout <= 0:
+            raise TimeoutError("timed out")
+    sock = socket.create_connection(address, timeout, source_address)
+    wait = sock.gettimeout()
+    bound = _BoundSocket(sock.family, sock.type, sock.proto, sock.detach())
+    bound.settimeout(wait)
+    return bound
+
+
+class _BoundHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _bound_connection
+
+
+class _BoundHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _bound_connection
+        # the context this connection wraps its socket with; set on the context, as `ssl` documents,
+        # because the socket is made inside the wrap
+        self._context.sslsocket_class = _BoundSSLSocket
+
+
+_BOUND = {
+    http.client.HTTPConnection: _BoundHTTPConnection,
+    http.client.HTTPSConnection: _BoundHTTPSConnection,
+}
+
+
+class _BoundOpen:
+    """Opens each connection as its bound kind, so the request's timeout bounds everything up to
+    the response's headers (`_bound`)."""
+
+    def do_open(self, http_class, req, **http_conn_args):
+        return super().do_open(_BOUND.get(http_class, http_class), req, **http_conn_args)
+
+
+class _BoundHTTPHandler(_BoundOpen, urllib.request.HTTPHandler):
+    pass
+
+
+class _BoundHTTPSHandler(_BoundOpen, urllib.request.HTTPSHandler):
+    pass
+
+
 def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
     """The standard handlers, the environment's proxies among them as `urlopen` has them, with every
-    redirect refused; *handlers* are added after them."""
-    return urllib.request.build_opener(_NoRedirect, *handlers)
+    redirect refused and http and https opened by the bound handlers; *handlers* are added after
+    them, and one for http or https stands in for the bound handler of its scheme."""
+    ours = [
+        mine
+        for mine, base in (
+            (_BoundHTTPHandler, urllib.request.HTTPHandler),
+            (_BoundHTTPSHandler, urllib.request.HTTPSHandler),
+        )
+        if not any(
+            isinstance(h, base) or (isinstance(h, type) and issubclass(h, base)) for h in handlers
+        )
+    ]
+    return urllib.request.build_opener(_NoRedirect, *ours, *handlers)
 
 
 _OPENER = _build_opener()  # read at each request, so a test can stand another in
 
 
 def _open(req: urllib.request.Request, timeout: float):
-    """One request, sent on `_OPENER`: the only way a backend's request leaves."""
-    return _OPENER.open(req, timeout=timeout)
+    """One request, sent on `_OPENER`: the only way a backend's request leaves. Connecting, a proxy's
+    tunnel, the TLS handshake, sending, and the response's status line and headers all happen within
+    *timeout* as a whole; the body is read within what is left of it by `_read_by`."""
+    _SENDING.ends = time.monotonic() + timeout
+    try:
+        return _OPENER.open(req, timeout=timeout)
+    finally:
+        _SENDING.ends = None
 
 
 # the most one read of a response body takes; a body is read a read at a time so that the time left is
@@ -290,9 +421,9 @@ def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
 def _left(limit: asyncio.Timeout, timeout: float) -> float:
     """The transport timeout for the next request: the backend's own, or what the call's deadline
     leaves when that is less. A request is sent only while the deadline is ahead (`_passed`), so what
-    is left is above zero, which urllib would read as never blocking. Each read waits at most this
-    long, and the body as a whole is read within it (`_read_by`), so a server that keeps sending
-    slowly cannot hold the request's worker past the deadline."""
+    is left is above zero, which urllib would read as never blocking. The request as a whole is sent
+    and answered within it, up to the response's headers by `_open` and the body by `_read_by`, so a
+    server that keeps sending slowly cannot hold the request's worker past the deadline."""
     when = limit.when()
     if when is None:
         return timeout

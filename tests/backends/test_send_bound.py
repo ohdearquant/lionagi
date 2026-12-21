@@ -1,0 +1,224 @@
+"""A request's timeout bounds everything before the body as a whole: connecting, a proxy's tunnel, the
+TLS handshake, sending, and the response's status line and headers. A socket timeout bounds each read
+alone, so a server or proxy that sends those a few bytes at a time would hold the worker thread the
+request runs on past the request's timeout and the call's deadline. Each server here answers over a
+socket pair standing in for the connection, so no case listens on a port."""
+
+from __future__ import annotations
+
+import datetime
+import socket
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from lionagi.backends import _transport
+
+_HOST = "api.example.invalid"
+_GAP = 0.02  # one byte this often: every read is answered well inside the timeout
+_BYTES = 200  # about four seconds of bytes
+
+
+class _Pair(_transport._BoundSocket):
+    """One end of a socket pair standing in for a connected TCP socket. A pair is a local socket,
+    which takes no TCP option, so the one `http.client` sets is ignored."""
+
+    def setsockopt(self, *args):
+        pass
+
+
+@pytest.fixture
+def server_end(monkeypatch):
+    ours, theirs = socket.socketpair()
+
+    def connect(address, timeout, source_address=None):
+        sock = _Pair(ours.family, ours.type, ours.proto, ours.detach())
+        sock.settimeout(timeout)
+        return sock
+
+    monkeypatch.setattr(_transport, "_bound_connection", connect)
+    yield theirs
+    ours.close()  # nothing, once a connection has taken it
+    theirs.close()
+
+
+def _drip(sock, first: bytes, stop: threading.Event, wrap=None) -> threading.Thread:
+    """Serves *sock*: takes the request, sends *first*, then a header line one byte at a time that
+    never ends, each byte inside any one read's timeout."""
+
+    def serve():
+        conn = sock
+        try:
+            if wrap is not None:
+                conn = wrap(sock)
+            conn.recv(65_536)
+            conn.sendall(first + b"X-Pad: ")
+            for _ in range(_BYTES):
+                if stop.wait(_GAP):
+                    return
+                conn.sendall(b"x")
+        except OSError:
+            pass
+        finally:
+            if conn is not sock:
+                conn.close()  # the wrapped socket took over the pair's end
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return thread
+
+
+def _timed_open(opener, url: str, timeout: float) -> float:
+    """How long `_open` took to give up on *url* on *opener*; it must give up with `TimeoutError`."""
+    req = urllib.request.Request(url, data=b"{}", method="POST")
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError):
+        try:
+            _transport._open(req, timeout)
+        except urllib.error.URLError as e:
+            raise e.reason from None
+    return time.monotonic() - t0
+
+
+def test_headers_sent_slowly_are_cut_at_the_request_timeout(server_end, monkeypatch):
+    monkeypatch.setattr(
+        _transport, "_OPENER", _transport._build_opener(urllib.request.ProxyHandler({}))
+    )
+    stop = threading.Event()
+    server = _drip(server_end, b"HTTP/1.1 200 OK\r\n", stop)
+    try:
+        took = _timed_open(_transport._OPENER, f"http://{_HOST}/v1", 0.3)
+    finally:
+        stop.set()
+        server.join(5)
+    assert took < 1.0  # the header alone takes about four seconds
+
+
+def test_a_tunnel_answered_slowly_is_cut_at_the_request_timeout(server_end, monkeypatch):
+    proxies = urllib.request.ProxyHandler({"https": "http://proxy.example.invalid:8080"})
+    monkeypatch.setattr(_transport, "_OPENER", _transport._build_opener(proxies))
+    stop = threading.Event()
+    # the proxy's reply to the tunnel's CONNECT, its header never ending
+    server = _drip(server_end, b"HTTP/1.1 200 Connection established\r\n", stop)
+    try:
+        took = _timed_open(_transport._OPENER, f"https://{_HOST}/v1", 0.3)
+    finally:
+        stop.set()
+        server.join(5)
+    assert took < 1.0
+
+
+def _tls_pair(tmp_path) -> tuple[ssl.SSLContext, ssl.SSLContext]:
+    """A server context with a certificate for `_HOST`, and a client context that trusts it."""
+    pytest.importorskip("cryptography")
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, _HOST)])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(_HOST)]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = cert.public_bytes(serialization.Encoding.PEM)
+    cert_file, key_file = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert_file.write_bytes(pem)
+    key_file.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    server.load_cert_chain(cert_file, key_file)
+    client = ssl.create_default_context(cadata=pem.decode())
+    return server, client
+
+
+def test_headers_sent_slowly_over_tls_are_cut_at_the_request_timeout(
+    server_end, monkeypatch, tmp_path
+):
+    server_context, client_context = _tls_pair(tmp_path)
+    opener = _transport._build_opener(
+        urllib.request.ProxyHandler({}), _transport._BoundHTTPSHandler(context=client_context)
+    )
+    monkeypatch.setattr(_transport, "_OPENER", opener)
+    stop = threading.Event()
+    wrap = lambda sock: server_context.wrap_socket(sock, server_side=True)  # noqa: E731
+    server = _drip(server_end, b"HTTP/1.1 200 OK\r\n", stop, wrap)
+    try:
+        took = _timed_open(opener, f"https://{_HOST}/v1", 0.5)
+    finally:
+        stop.set()
+        server.join(5)
+    assert took < 1.5
+
+
+def test_outside_a_send_a_socket_keeps_its_timeout():
+    with _transport._BoundSocket() as sock:
+        sock.settimeout(7.0)
+        _transport._bound(sock)
+        assert sock.gettimeout() == 7.0
+
+
+def test_a_connection_is_made_within_what_is_left_of_the_request(monkeypatch):
+    asked = []
+    ours, theirs = socket.socketpair()
+
+    def create_connection(address, timeout, source_address=None):
+        asked.append(timeout)
+        ours.settimeout(timeout)
+        return ours
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    _transport._SENDING.ends = time.monotonic() + 5.0
+    try:
+        with _transport._bound_connection((_HOST, 443), 30.0) as sock:
+            assert isinstance(sock, _transport._BoundSocket)
+            assert 0 < sock.gettimeout() <= 5.0
+        assert len(asked) == 1 and 0 < asked[0] <= 5.0
+        # past the request's time, no connection is attempted
+        _transport._SENDING.ends = time.monotonic() - 1.0
+        with pytest.raises(TimeoutError):
+            _transport._bound_connection((_HOST, 443), 30.0)
+        assert len(asked) == 1
+    finally:
+        _transport._SENDING.ends = None
+        theirs.close()
+
+
+def test_the_backends_open_http_and_https_with_the_bound_handlers():
+    kinds = {type(h) for h in _transport._OPENER.handlers}
+    assert {_transport._BoundHTTPHandler, _transport._BoundHTTPSHandler} <= kinds
+    assert not kinds & {urllib.request.HTTPHandler, urllib.request.HTTPSHandler}
+
+
+def test_a_tls_connection_wraps_its_socket_as_a_bound_one():
+    conn = _transport._BoundHTTPSConnection(_HOST)
+    assert conn._create_connection is _transport._bound_connection
+    assert conn._context.sslsocket_class is _transport._BoundSSLSocket
+
+
+def test_a_handler_for_a_scheme_stands_in_for_its_bound_one():
+    class _Own(urllib.request.HTTPSHandler):
+        pass
+
+    kinds = {type(h) for h in _transport._build_opener(_Own()).handlers}
+    assert _Own in kinds and _transport._BoundHTTPSHandler not in kinds
+    assert _transport._BoundHTTPHandler in kinds
