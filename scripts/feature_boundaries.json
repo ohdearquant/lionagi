@@ -161,6 +161,14 @@
       "layer": "sdk",
       "owner": "configuration"
     },
+    "lionagi.handlers": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.function": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
     "lionagi.hooks": {
       "layer": "adapter",
       "owner": "hooks"

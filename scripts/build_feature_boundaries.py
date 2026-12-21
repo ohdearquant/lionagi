@@ -46,6 +46,7 @@ MODULE_RULES = {
     "lionagi.service.types": ("contracts", "provider_contracts"),
     "lionagi.adapters": ("adapter", "data_adapters"),
     "lionagi.backends": ("adapter", "backends"),
+    "lionagi.handlers": ("adapter", "handlers"),
     "lionagi.hooks": ("adapter", "hooks"),
     "lionagi.plugins": ("adapter", "plugins"),
     "lionagi.testing": ("root", "testing"),
