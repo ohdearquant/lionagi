@@ -835,6 +835,12 @@ def _terminate_with_a_descendant(*, escapes_group: bool, holds_pipe: bool, grace
             if proc is not None and proc.returncode is None:
                 with contextlib.suppress(Exception):
                     proc.kill()
+            if proc is not None:
+                # The descendant may have held the child's stderr. With both gone the pipe
+                # reaches its end, so the transport closes before asyncio.run closes the
+                # loop instead of being left for the garbage collector to warn about.
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(proc.communicate(), 5)
 
     with tempfile.TemporaryDirectory() as td:
         return asyncio.run(_run(pathlib.Path(td) / "descendant.pid"))
