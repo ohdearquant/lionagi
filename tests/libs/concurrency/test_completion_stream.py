@@ -3,6 +3,8 @@
 Covers lifecycle, cancellation, error handling, and edge cases.
 """
 
+import inspect
+
 import anyio
 import pytest
 
@@ -259,6 +261,26 @@ async def test_completion_stream_exception_propagation(anyio_backend):
     assert any(
         isinstance(e, ValueError) and "Task 3 failed" in str(e) for e in exc_info.value.exceptions
     )
+
+
+async def test_completion_stream_closes_the_coroutines_it_never_started(anyio_backend):
+    """An error cancels the others: the coroutines still waiting for the limiter are closed, not
+    left to warn that they were never awaited when the collector reaches them."""
+    from lionagi.ln.concurrency._compat import ExceptionGroup
+
+    async def failing_task(x):
+        await anyio.sleep(0.001)
+        if x == 0:
+            raise ValueError("first fails")
+        return x
+
+    coros = [failing_task(i) for i in range(10)]
+    with pytest.raises(ExceptionGroup):
+        async with CompletionStream(coros, limit=1) as stream:
+            async for _ in stream:
+                pass
+
+    assert [inspect.getcoroutinestate(c) for c in coros] == [inspect.CORO_CLOSED] * 10
 
 
 async def test_completion_stream_cleanup_on_exception(anyio_backend):
