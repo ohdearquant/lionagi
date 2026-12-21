@@ -1,0 +1,477 @@
+"""An MCP server's tools as the runtime's handlers (lionagi ADR-0157 D9, ADR-0112).
+
+Each case starts the fake server beside this file as a child process and speaks MCP to it over its
+standard streams, as the client does with any server; the server writes each message it receives to
+a log the case reads.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import BaseModel, ValidationError
+
+from lionagi.backends import mcp_client
+from lionagi.backends.mcp_client import (
+    PROTOCOL_VERSION,
+    MCPClient,
+    MCPError,
+    MCPToolError,
+    handlers,
+    qualified_name,
+    register,
+)
+from lionagi.runtime import Actor, Kind, Profile, RunRequest
+from lionagi.runtime.spec import render_guidance
+
+SERVER = Path(__file__).with_name("mcp_fake_server.py")
+NAMES = [
+    "mcp__fake__echo",
+    "mcp__fake__read_file",
+    "mcp__fake__fail",
+    "mcp__fake__shape",
+    "mcp__fake__parts",
+    "mcp__fake__slow",
+    "mcp__fake__env",
+    "mcp__fake__die",
+]
+
+
+def _client(log: Path, mode: str = "normal", **kw: Any) -> MCPClient:
+    return MCPClient("fake", sys.executable, [str(SERVER), mode], env={"FAKE_LOG": str(log)}, **kw)
+
+
+def _log(log: Path) -> list[dict]:
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+async def _until(check, seconds: float = 10.0) -> None:
+    for _ in range(int(seconds / 0.02)):
+        if check():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the condition never held")
+
+
+def _go(main) -> Any:
+    return asyncio.run(asyncio.wait_for(main(), 60))
+
+
+def _by_name(built) -> dict:
+    return {h.name: h for h in built}
+
+
+def test_a_servers_tools_register_whole_and_a_call_sends_the_servers_own_name(tmp_path):
+    log = tmp_path / "log"
+    actor = Actor(f"mcp-{uuid.uuid4().hex[:8]}")
+
+    async def main():
+        async with _client(log) as client:
+            names = await register(actor, client)
+            turn = '<lact r>mcp__fake__read_file(path="notes.txt")</lact>'
+
+            async def backend(messages):
+                return turn
+
+            run = await actor.run(Profile("p"), RunRequest(inputs=("go",), max_turns=1), backend)
+            return names, run, client.server
+
+    names, run, server = _go(main)
+    # every page of the listing, in the server's order, a `-` said as `_`
+    assert names == NAMES
+    assert server["serverInfo"] == {"name": "fake", "version": "1"}
+    (row,) = [e for e in run.record.entries if e.kind is Kind.RESULT]
+    assert (row.content.spec, row.content.ok, row.content.value) == (
+        "mcp__fake__read_file",
+        True,
+        "read notes.txt",
+    )
+    sent = [m for m in _log(log) if m.get("method") == "tools/call"]
+    # the server hears its own name for the tool and only the arguments given
+    assert [m["params"] for m in sent] == [
+        {"name": "read-file", "arguments": {"path": "notes.txt"}}
+    ]
+    listed = [m for m in _log(log) if m.get("method") == "tools/list"]
+    assert [m.get("params") for m in listed] == [{}, {"cursor": "3"}, {"cursor": "6"}]
+    (hello,) = [m for m in _log(log) if m.get("method") == "initialize"]
+    assert hello["params"]["protocolVersion"] == PROTOCOL_VERSION
+    assert [m["method"] for m in _log(log)][:2] == ["initialize", "notifications/initialized"]
+
+
+def test_a_tools_spec_is_its_schema_and_checks_its_top_level(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log") as client:
+            return _by_name(await handlers(client, requires={"net"}))
+
+    built = _go(main)
+    echo, read = built["mcp__fake__echo"].spec, built["mcp__fake__read_file"].spec
+    assert all(h.requires == frozenset({"net"}) and h.effect == "write" for h in built.values())
+    # what a provider's tool calling is sent, and what the model is shown
+    assert echo.model_json_schema() == {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string", "description": "what to say"},
+            "times": {"type": "integer"},
+        },
+        "required": ["text"],
+        "additionalProperties": False,
+    }
+    guidance = render_guidance(echo)
+    assert guidance.splitlines()[0] == "mcp__fake__echo: Say the text back."
+    assert "  text: str  # what to say" in guidance and "  times: int = None" in guidance
+    with pytest.raises(ValidationError):
+        echo.model_validate({})  # `text` is required
+    with pytest.raises(ValidationError):
+        echo.model_validate({"text": "a", "loud": True})  # the schema takes no other key
+    with pytest.raises(ValidationError):
+        read.model_validate({"path": "p", "mode": "other"})
+    with pytest.raises(ValidationError):
+        read.model_validate({"path": "p", "tags": [1]})
+    # names Python or pydantic cannot hold are held under made ones and sent as the server's own
+    given = {"path": "p", "class": "c", "model_x": 1.5, "limit": None, "extra": [1]}
+    request = read.model_validate(given)
+    assert request.model_dump(mode="json", by_alias=True, exclude_unset=True) == given
+
+
+def test_a_key_the_schema_requires_without_describing_it_is_required_all_the_same():
+    tool = {
+        "name": "t",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "required": ["a", "b"],
+        },
+    }
+    spec = mcp_client._spec("s", "T", tool)
+    with pytest.raises(ValidationError):
+        spec.model_validate({"a": "x"})  # `b` is required, though no property names it
+    given = {"a": "x", "b": [1]}
+    sent = spec.model_validate(given).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    assert sent == given
+
+
+def test_privileges_given_as_an_iterator_are_required_by_every_tool_and_a_bare_string_is_refused(
+    tmp_path,
+):
+    async def main():
+        async with _client(tmp_path / "log") as client:
+            built = await handlers(client, requires=iter(["net", "fs"]))
+            with pytest.raises(TypeError, match=r"pass \('net',\) for one"):
+                await handlers(client, requires="net")
+            return built
+
+    built = _go(main)
+    assert len(built) == len(NAMES)
+    assert {h.requires for h in built} == {frozenset({"net", "fs"})}
+
+
+def test_a_listing_that_never_ends_is_stopped_at_its_timeout_and_its_last_page_cancelled(tmp_path):
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, "endless", timeout=0.5) as client:
+            started = time.monotonic()
+            with pytest.raises(MCPError, match=r"did not list its tools within 0\.5 s"):
+                await client.tools()
+            took = time.monotonic() - started
+            await _until(
+                lambda: any(m.get("method") == "notifications/cancelled" for m in _log(log))
+            )
+            return took
+
+    took = _go(main)
+    assert took < 5
+    listed = [m for m in _log(log) if m.get("method") == "tools/list"]
+    # many pages, each answered at once, and the one still waiting at the deadline cancelled
+    assert len(listed) > 2
+    (cancelled,) = [m for m in _log(log) if m.get("method") == "notifications/cancelled"]
+    assert cancelled["params"]["requestId"] in {m["id"] for m in listed}
+
+
+def test_a_tools_answer_is_its_structured_content_else_its_text_and_a_failure_raises(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log") as client:
+            built = _by_name(await handlers(client))
+
+            async def call(name, **args):
+                handler = built[name]
+                return await handler.fn(handler.spec.model_validate(args), None)
+
+            got = {
+                "shape": await call("mcp__fake__shape", n=2),
+                "parts": await call("mcp__fake__parts"),
+            }
+            with pytest.raises(MCPToolError, match="^nope$"):
+                await call("mcp__fake__fail")
+            with pytest.raises(MCPError, match="no tool nothing"):
+                await client.call("nothing", {})
+            got["after"] = await call("mcp__fake__echo", text="ab", times=2)
+            return got
+
+    got = _go(main)
+    assert got["shape"] == {"n": 4}
+    assert got["parts"] == (
+        "first\n[image image/png]\ninside\n[resource_link file:///b]\n[resource]"
+    )
+    assert got["after"] == "abab"  # a failed call leaves the server spoken to
+
+
+def test_names_that_would_collide_or_run_long_refuse_the_whole_server(tmp_path):
+    actor = Actor(f"mcp-{uuid.uuid4().hex[:8]}")
+
+    class Held(BaseModel):
+        __spec_name__ = "mcp__fake__env"
+
+    async def main():
+        errors = {}
+        for mode in ("collide", "long", "badschema"):
+            async with _client(tmp_path / mode, mode) as client:
+                with pytest.raises(MCPError) as caught:
+                    await register(actor, client)
+                errors[mode] = str(caught.value)
+        before = set(actor.operable)
+        actor.handler(Held)(lambda req, ctx: None)
+        async with _client(tmp_path / "held") as client:
+            with pytest.raises(MCPError) as caught:
+                await register(actor, client)
+            errors["held"] = str(caught.value)
+        return errors, before
+
+    errors, before = _go(main)
+    assert "'a-b' and 'a_b' would both be called 'mcp__fake__a_b'" in errors["collide"]
+    assert "71 characters, over 64" in errors["long"]
+    assert "its input schema is not an object" in errors["badschema"]
+    assert "['mcp__fake__env'] are already registered" in errors["held"]
+    # nothing of any of the four was registered
+    assert not any(name.startswith("mcp__") for name in before)
+    assert {n for n in actor.operable if n.startswith("mcp__")} == {"mcp__fake__env"}
+
+
+def test_server_and_tool_names_are_checked_where_they_are_given():
+    assert qualified_name("fs", "read-file") == "mcp__fs__read_file"
+    for server in ("my__fs", "1fs", "fs-x", "", "fs.x"):
+        with pytest.raises(MCPError, match="load the server under another name"):
+            MCPClient(server, sys.executable)
+    for tool in ("read file", "", "a.b", "é"):
+        with pytest.raises(MCPError, match="a tool name is letters"):
+            qualified_name("fs", tool)
+    assert len(qualified_name("fs", "t" * 55)) == 64  # the longest taken
+    with pytest.raises(MCPError, match="65 characters, over 64"):
+        qualified_name("fs", "t" * 56)
+
+
+def test_a_server_that_exits_mid_call_fails_the_call_with_its_code_and_what_it_said(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log") as client:
+            with pytest.raises(MCPError) as died:
+                await client.call("die", {})
+            with pytest.raises(MCPError) as after:
+                await client.call("echo", {"text": "x"})
+            return str(died.value), str(after.value), client.proc.returncode
+
+    died, after, code = _go(main)
+    assert "exited with code 3" in died and "dying now" in died
+    assert after == died  # nothing more is sent to a server that is gone
+    assert code == 3
+
+
+def test_a_server_that_never_answers_its_start_times_out_and_is_stopped(tmp_path):
+    client = _client(tmp_path / "log", "mute", timeout=0.5)
+
+    async def main():
+        with pytest.raises(MCPError, match="did not answer initialize within 0.5 s"):
+            await client.start()
+
+    _go(main)
+    assert client.proc.returncode is not None
+    # a start is never cancelled at the server: it is stopped instead
+    assert not any(m.get("method") == "notifications/cancelled" for m in _log(tmp_path / "log"))
+
+
+def test_stopping_kills_a_server_that_outlives_its_input_and_terminate(tmp_path):
+    client = _client(tmp_path / "log", "stubborn")
+
+    async def main():
+        await client.start()
+        started = time.monotonic()
+        await client.close()
+        await client.close()  # a second close does nothing
+        return time.monotonic() - started
+
+    took = _go(main)
+    assert client.proc.returncode == -9  # neither its input closing nor SIGTERM ended it
+    assert took < 10
+
+
+def test_the_server_sees_only_the_environment_it_is_given_and_what_a_program_needs(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("LIONAGI_TEST_TOKEN", "not for the server")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    async def main():
+        async with _client(tmp_path / "log") as client:
+            return json.loads(await client.call("env", {}))
+
+    seen = _go(main)
+    assert "LIONAGI_TEST_TOKEN" not in seen
+    assert "FAKE_LOG" in seen and "PATH" in seen
+
+
+def test_a_call_cancelled_while_it_waits_is_cancelled_at_the_server(tmp_path):
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log) as client:
+            call = asyncio.create_task(client.call("slow", {}))
+            await _until(lambda: any(m.get("method") == "tools/call" for m in _log(log)))
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+            await _until(
+                lambda: any(m.get("method") == "notifications/cancelled" for m in _log(log))
+            )
+            return await client.call("echo", {"text": "on"})
+
+    assert _go(main) == "on"
+    (asked,) = [
+        m for m in _log(log) if m.get("method") == "tools/call" and m["params"]["name"] == "slow"
+    ]
+    (note,) = [m for m in _log(log) if m.get("method") == "notifications/cancelled"]
+    assert note["params"]["requestId"] == asked["id"]
+
+
+def test_a_call_not_answered_in_time_is_cancelled_at_the_server(tmp_path):
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, call_timeout=0.5) as client:
+            with pytest.raises(MCPError, match="did not answer tools/call within 0.5 s"):
+                await client.call("slow", {})
+            await _until(
+                lambda: any(m.get("method") == "notifications/cancelled" for m in _log(log))
+            )
+            return await client.call("echo", {"text": "on"})
+
+    assert _go(main) == "on"
+    (asked,) = [
+        m for m in _log(log) if m.get("method") == "tools/call" and m["params"]["name"] == "slow"
+    ]
+    (note,) = [m for m in _log(log) if m.get("method") == "notifications/cancelled"]
+    assert note["params"] == {
+        "requestId": asked["id"],
+        "reason": "the client stopped waiting after 0.5 s",
+    }
+
+
+BIG = "x" * 4_000_000  # past the pipe to a server and the writer's buffer together
+
+
+def test_a_call_to_a_server_that_stopped_reading_fails_in_time_and_the_server_is_stopped(
+    tmp_path,
+):
+    """The server takes nothing after its start, so a large call fills the pipe to it and the
+    sending waits. The sending counts against the call's timeout; the note cancelling the call
+    cannot be sent either, so after a grace the server is stopped and every later call fails at
+    once."""
+
+    async def main():
+        async with _client(tmp_path / "log", "deaf", call_timeout=0.5) as client:
+            started = time.monotonic()
+            with pytest.raises(MCPError, match="did not answer tools/call within 0.5 s"):
+                await client.call("echo", {"text": BIG})
+            took = time.monotonic() - started
+            code = client.proc.returncode
+            started = time.monotonic()
+            with pytest.raises(MCPError, match="stopped reading its input, so it was stopped"):
+                await client.call("echo", {"text": "small"})
+            return took, code, time.monotonic() - started
+
+    took, code, then = _go(main)
+    # the timeout, then at most the grace for the note: never the minute the case is given
+    assert took < 0.5 + 2.0 + 1.5, took
+    assert code is not None and then < 0.5
+
+
+def test_a_call_cancelled_while_its_sending_waits_returns_and_the_server_is_stopped(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "deaf") as client:  # no call timeout at all
+            call = asyncio.create_task(client.call("echo", {"text": BIG}))
+            await asyncio.sleep(0.3)
+            started = time.monotonic()
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+            return time.monotonic() - started, client.proc.returncode
+
+    took, code = _go(main)
+    assert took < 2.0 + 1.5, took
+    assert code is not None
+
+
+def test_a_server_that_advertises_too_many_tools_is_refused(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "many") as client:
+            with pytest.raises(MCPError, match="advertised over 1024 tools"):
+                await client.tools()
+
+    _go(main)
+
+
+def test_answers_under_ids_the_client_never_gave_are_let_go(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "oddids", call_timeout=10) as client:
+            return [await client.call("echo", {"text": t}) for t in ("a", "b")]
+
+    # a list or an object id, a float equal to the id and its string are none of them the answer
+    assert _go(main) == ["a", "b"]
+
+
+def test_a_fault_in_the_reader_fails_what_waits_and_what_follows(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "asks") as client:
+
+            async def broken(message):
+                raise RuntimeError("cannot answer")
+
+            client._answer = broken  # the server's request during the call meets a fault
+            with pytest.raises(MCPError, match="could not be read: RuntimeError: cannot answer"):
+                await asyncio.wait_for(client.call("slow", {}), 10)
+            with pytest.raises(MCPError, match="could not be read"):
+                await client.call("echo", {"text": "x"})
+
+    _go(main)
+
+
+def test_the_servers_own_requests_are_answered_and_stray_output_is_let_go(tmp_path):
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, "ping") as client:
+            await _until(lambda: sum("method" not in m for m in _log(log)) == 2)
+            first = await client.call("echo", {"text": "x"})
+        async with _client(tmp_path / "noisy", "noisy") as client:
+            second = await client.call("echo", {"text": "y"})
+        return first, second
+
+    assert _go(main) == ("x", "y")
+    answers = {m["id"]: m for m in _log(log) if "method" not in m}
+    assert answers["s1"]["result"] == {}
+    assert answers["s2"]["error"]["code"] == -32601
+
+
+def test_a_server_that_cannot_be_started_says_so():
+    async def main():
+        with pytest.raises(MCPError, match="could not be started"):
+            await MCPClient("gone", "/nonexistent/server").start()
+
+    _go(main)
