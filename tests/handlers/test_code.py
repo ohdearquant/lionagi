@@ -3,16 +3,23 @@ its pattern as an option, an edit that lands only where `old` is unique, and a t
 reaches out of, a link made after it included."""
 
 import asyncio
+import importlib
 import itertools
+import os
 import shutil
+import stat
+import time
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 from lionagi.handlers import BUILTIN, LocalTree, builtin
 from lionagi.handlers.code import Edit, numbered, reend, replace_once
 from lionagi.runtime import Actor, Kind, MemoryStore, Message, Profile, RunRequest
-from lionagi.runtime.actor import DEFAULT_HANDLERS
+from lionagi.runtime.actor import DEFAULT_HANDLERS, Handler
+
+c = importlib.import_module("lionagi.handlers.code")
 
 CODE = tuple(name for name in BUILTIN if name != "bash")  # the tools over the tree
 
@@ -78,6 +85,9 @@ def test_numbered_and_replace_once_are_exact():
         replace_once("x = 1\ny = 1\n", "= 1", "= 2")
     with pytest.raises(ValueError, match="occurs 0 times"):
         replace_once("x = 1\n", "z", "")
+    # `}\n}` starts at two places in three closing braces: counted apart, they would read as one
+    with pytest.raises(ValueError, match="occurs 2 times"):
+        replace_once("}\n}\n}", "}\n}", "X")
 
 
 def test_read_lines_search_and_edit_over_a_tree(tmp_path, store, engine):
@@ -426,3 +436,202 @@ def test_a_tree_given_as_any_tree_object_is_used_as_it_is(store):
     )
     assert memory.files == {"a.py": "x = 2\n"}
     assert r["s"].value == "a.py:1:x = 2\n" and r["l"].value == ["a.py"]
+
+
+def test_a_write_that_fails_leaves_the_file_as_it_was(tmp_path, store, monkeypatch):
+    f = tmp_path / "a.py"
+    f.write_bytes(b"x = 1\r\ny = 2\n")
+    f.chmod(0o640)
+    # a lone surrogate, which LNDL reads through its escape, cannot be written as UTF-8
+    r = results(
+        store, tmp_path, '<lact e>edit(path="a.py", old="x = 1", new="x = \\ud800")</lact>', "done"
+    )
+    assert r["e"].ok is False and f.read_bytes() == b"x = 1\r\ny = 2\n"
+
+    def full(src, dst):  # the disk fills before the new text lands
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(c.os, "replace", full)
+    r = results(
+        store, tmp_path, '<lact e>edit(path="a.py", old="x = 1", new="x = 3")</lact>', "done"
+    )
+    monkeypatch.undo()
+    assert r["e"].ok is False and f.read_bytes() == b"x = 1\r\ny = 2\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.py"]  # no temporary file is left
+    r = results(
+        store, tmp_path, '<lact e>edit(path="a.py", old="x = 1", new="x = 3")</lact>', "done"
+    )
+    assert r["e"].ok and f.read_bytes() == b"x = 3\r\ny = 2\n"
+    assert stat.S_IMODE(f.stat().st_mode) == 0o640  # the file keeps its mode
+
+
+def test_an_edit_that_changes_nothing_is_refused(tmp_path, store):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    r = results(
+        store, tmp_path, '<lact e>edit(path="a.py", old="x = 1", new="x = 1")</lact>', "done"
+    )
+    assert r["e"].ok is False and "same text" in r["e"].error
+
+
+def test_two_edits_of_one_file_at_once_both_land():
+    class Slow:
+        """A tree whose read and write yield, so two unlocked edits would both read the old text."""
+
+        def __init__(self) -> None:
+            self.text = "a = 1\nb = 1\n"
+
+        async def read(self, path: str) -> str:
+            await asyncio.sleep(0.01)
+            return self.text
+
+        async def write(self, path: str, text: str) -> None:
+            await asyncio.sleep(0.01)
+            self.text = text
+
+    tree = Slow()
+    edit = c._handlers(tree)["edit"].fn
+
+    async def both() -> None:
+        await asyncio.gather(
+            edit(Edit(path="f", old="a = 1", new="a = 2"), None),
+            edit(Edit(path="f", old="b = 1", new="b = 2"), None),
+        )
+
+    asyncio.run(both())
+    assert tree.text == "a = 2\nb = 2\n"
+
+
+def test_a_file_or_span_or_search_past_the_bound_says_what_it_left_out(
+    tmp_path, store, engine, monkeypatch
+):
+    monkeypatch.setattr(c, "SHOWN", 100)
+    (tmp_path / "long.py").write_text("".join(f"needle {n:02}\n" for n in range(40)))
+    r = results(
+        store,
+        local(tmp_path, engine),
+        '<lact r>read(path="long.py")</lact><lact rl>read_lines(path="long.py")</lact>'
+        '<lact s>search(pattern="needle")</lact>',
+        "done",
+    )
+    assert r["r"].ok is False and "over 100" in r["r"].error
+    head, *shown, marker = r["rl"].value.splitlines()
+    assert head == f"long.py lines 1-{len(shown)} of 40" and shown[0] == "1: needle 00"
+    assert marker == f"[cut after line {len(shown)}: the span is over 100 characters]"
+    *found, note = r["s"].value.splitlines()
+    assert found and len("\n".join(found)) <= 100 and found[0] == "long.py:1:needle 00"
+    assert note.startswith("[search stopped at 100 bytes")
+
+
+def test_a_search_that_runs_past_its_time_is_stopped(tmp_path, monkeypatch):
+    slow = tmp_path / "slow.sh"
+    slow.write_text("#!/bin/sh\nexec sleep 30\n")
+    slow.chmod(0o755)
+    root = tmp_path / "tree"
+    root.mkdir()
+    tree = LocalTree(root)
+    tree.rg = str(slow)  # a search program that never answers
+    monkeypatch.setattr(c, "SEARCH_SECONDS", 0.5)
+    began = time.monotonic()
+    with pytest.raises(TimeoutError, match="ran past 0.5s"):
+        asyncio.run(tree.search("x", ".", None))
+    assert time.monotonic() - began < 5
+
+
+def test_a_search_that_fails_on_one_file_keeps_the_matches_it_found(tmp_path, store, engine):
+    if os.geteuid() == 0:
+        pytest.skip("root reads a file whatever its mode")
+    (tmp_path / "a.py").write_text("needle = 1\n")
+    shut = tmp_path / "b.py"
+    shut.write_text("needle = 2\n")
+    shut.chmod(0)
+    try:
+        r = results(
+            store, local(tmp_path, engine), '<lact s>search(pattern="needle")</lact>', "done"
+        )
+    finally:
+        shut.chmod(0o644)
+    first, *rest = r["s"].value.splitlines()
+    assert first == "a.py:1:needle = 1" and rest and rest[-1].startswith("[search: ")
+
+
+def test_an_include_glob_never_reaches_the_git_directory(tmp_path, store, engine):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("needle\n")
+    r = results(
+        store,
+        local(tmp_path, engine),
+        '<lact s>search(pattern="needle", include="HEAD")</lact>',
+        "done",
+    )
+    assert r["s"].value == "(no matches)"
+
+
+def test_rg_reads_no_ignore_file_above_the_tree(tmp_path, store):
+    if shutil.which("rg") is None:
+        pytest.skip("rg is not installed")
+    (tmp_path / ".gitignore").write_text("*.py\n[\n")  # hides every .py, and a line rg cannot read
+    root = tmp_path / "tree"
+    root.mkdir()
+    (root / "m.py").write_text("needle = 1\n")
+    r = results(store, local(root, "rg"), '<lact s>search(pattern="needle")</lact>', "done")
+    assert r["s"].value.splitlines() == ["m.py:1:needle = 1"]
+
+
+def test_an_error_names_the_path_given_never_where_the_tree_sits(tmp_path, store):
+    (tmp_path / "pkg").mkdir()
+    r = results(
+        store,
+        tmp_path,
+        '<lact a>read(path="missing.py")</lact><lact b>read(path="pkg")</lact>'
+        '<lact l>list_dir(path="nowhere")</lact>',
+        "done",
+    )
+    for alias, path in (("a", "missing.py"), ("b", "pkg"), ("l", "nowhere")):
+        assert r[alias].ok is False and path in r[alias].error, (alias, r[alias])
+        assert str(tmp_path) not in r[alias].error, (alias, r[alias])
+
+
+def test_a_sibling_whose_name_starts_with_the_roots_is_outside_it(tmp_path):
+    root = tmp_path / "tree"
+    root.mkdir()
+    sibling = tmp_path / "tree2"
+    sibling.mkdir()
+    (sibling / "s.py").write_text("secret = 1\n")
+    t = LocalTree(root)
+    for path in ("../tree2/s.py", str(sibling / "s.py")):
+        with pytest.raises(PermissionError, match="outside"):
+            asyncio.run(t.read(path))
+
+
+def test_builtin_refuses_a_name_another_tool_holds_and_registers_nothing(tmp_path, store):
+    class Read(BaseModel):
+        """A tool of the application's own, named read."""
+
+    async def mine(req, ctx):
+        return "mine"
+
+    actor = Actor("c", store=store)
+    actor.register(Handler(Read, mine, effect="read"))
+    with pytest.raises(ValueError, match="'read'"):
+        builtin(actor, tmp_path, enable=["list_dir", "read"])
+    assert "list_dir" not in actor.handlers and actor.handlers["read"].fn is mine
+
+
+def test_a_second_builtin_call_re_points_its_tools(tmp_path, store):
+    one, two = tmp_path / "one", tmp_path / "two"
+    for d in (one, two):
+        d.mkdir()
+        (d / "f.txt").write_text(d.name)
+    actor = Actor("c", store=store)
+    builtin(actor, one, enable=["read"])
+    builtin(actor, two, enable=["read"])
+    names = {"read"} | {h.name for h in DEFAULT_HANDLERS}
+    run = asyncio.run(
+        actor.run(
+            Profile(name="c", specs=frozenset(names), system="x"),
+            RunRequest(inputs=("go",), max_turns=2),
+            scripted('<lact r>read(path="f.txt")</lact>', "done"),
+        )
+    )
+    (result,) = [e.content for e in run.record if e.kind is Kind.RESULT]
+    assert result.value == "two"
