@@ -2302,6 +2302,47 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
     assert answer.startswith("lionagi-web_") and answer.endswith(" True True"), answer
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="the platform has no fork")
+def test_a_child_forked_inside_a_request_is_under_no_request_clock():
+    # the forking thread is the child's only one; the request's clock it was under has no timer in
+    # the child, so a connection opened there outside a request of its own must not inherit it
+    read, write = os.pipe()
+    try:
+        with w._Clock(0.05):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)  # a fork beside running threads
+                pid = os.fork()
+            if (
+                pid == 0
+            ):  # the child: report on the pipe, then leave without running pytest's teardown
+                answer = "no answer"
+                try:
+                    time.sleep(0.2)  # past the parent's deadline
+                    answer = f"{getattr(w._current, 'clock', 'unset')} {w._left(7.0)}"
+                except BaseException as e:
+                    answer = repr(e)
+                finally:
+                    os.write(write, answer.encode())
+                    os._exit(0)
+        os.close(write)
+        write = -1
+        ended = time.monotonic() + 15
+        while os.waitpid(pid, os.WNOHANG) == (0, 0):
+            if time.monotonic() > ended:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                pytest.fail("the forked child did not finish")
+            time.sleep(0.05)
+        with os.fdopen(read, "rb") as pipe:
+            read = -1
+            answer = pipe.read().decode()
+    finally:
+        for fd in (read, write):
+            if fd >= 0:
+                os.close(fd)
+    assert answer == "None 7.0", answer
+
+
 def test_a_host_on_the_proxy_bypass_list_is_dialed_at_a_checked_address(local, monkeypatch):
     resolved: list[str] = []
 
