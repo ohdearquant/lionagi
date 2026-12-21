@@ -6,7 +6,7 @@
       "os.environ:\"LIONAGI_TOOLS_TURN\""
     ],
     "lionagi/backends/claude_code.py": [
-      "os.environ.get:f\"ANTHROPIC_DEFAULT_{model.upper()}_MODEL\""
+      "os.environ:name"
     ],
     "lionagi/backends/credentials.py": [
       "os.environ.get:self.variable"

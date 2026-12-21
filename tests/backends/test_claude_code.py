@@ -33,6 +33,11 @@ def measured(monkeypatch):
         return 0, f"{RELEASE} (Claude Code)"
 
     monkeypatch.setattr(claude_code, "_version", version)
+    # the program's path names itself and no file is read for it, unless a case says otherwise
+    monkeypatch.setattr(claude_code, "_identity", lambda cli: (cli, ()))
+
+
+_IDENTITY = claude_code._identity  # the real read of the file the program's path names
 
 
 def _fake_exec(calls: list[dict]):
@@ -52,6 +57,11 @@ def _fake_exec(calls: list[dict]):
 
 def _after(args: list[str], flag: str) -> str:
     return args[args.index(flag) + 1]
+
+
+def _last(args: list[str], flag: str) -> str:
+    """The value of a flag's last occurrence: the one the program keeps."""
+    return args[len(args) - 1 - args[::-1].index(flag) + 1]
 
 
 SYSTEM = Message("system", "the profile")
@@ -929,8 +939,9 @@ def test_every_call_starts_the_program_with_its_tools_off_its_settings_unread_an
     for seen in (chat, session):
         a = seen["argv"]
         assert a[:3] == ["-p", "--output-format", "json"]
-        assert _after(a, "--tools") == "" and _after(a, "--setting-sources") == ""
-        assert "--strict-mcp-config" in a and "--mcp-config" not in a and "--allowedTools" not in a
+        assert _last(a, "--tools") == "" and _last(a, "--setting-sources") == ""
+        assert a[-5:] == ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+        assert "--mcp-config" not in a and "--allowedTools" not in a
         assert not any("permission" in arg or "dangerously" in arg for arg in a)
     assert (
         "--no-session-persistence" in chat["argv"]
@@ -1072,6 +1083,10 @@ def test_an_acting_session_runs_the_runs_handlers_through_the_turns_server_and_t
     results = [e for e in run.record.entries if e.kind is Kind.RESULT]
     assert len(results) == 1 and results[0].content.ok and results[0].content.value == "noted hello"
     argv = acted["argv"]
+    # the fixed flags come last, after every argument the session adds, so none is named again
+    assert argv[-5:] == ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+    assert _last(argv, "--tools") == "" and _last(argv, "--setting-sources") == ""
+    assert argv.count("--mcp-config") == 1
     assert _after(argv, "--allowedTools") == "mcp__lionagi" and acted["mode"] == 0o600
     assert acted["entry"]["env"]["LIONAGI_TOOLS_SECRET"] not in " ".join(argv)
     assert not Path(_after(argv, "--mcp-config")).parent.exists()
@@ -1625,12 +1640,15 @@ def test_a_cache_writes_price_in_reads_is_the_served_models(monkeypatch, envelop
     assert claude_code._write_over_read(envelope, asked) == ratio
 
 
-def test_an_alias_prices_as_the_model_the_environment_points_it_at(monkeypatch):
-    """`ANTHROPIC_DEFAULT_OPUS_MODEL` moves what the CLI runs for `opus`, and the call inherits it."""
-    monkeypatch.setenv("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-haiku-4-5")
-    assert claude_code._write_over_read({}, "opus") == 20
+def test_an_alias_prices_as_the_model_the_childs_environment_points_it_at(monkeypatch):
+    """`ANTHROPIC_DEFAULT_OPUS_MODEL` moves what the CLI runs for `opus` when the child is given it;
+    this process's own does not reach a child given no environment, so it moves nothing."""
+    env = {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-haiku-4-5"}
+    assert claude_code._write_over_read({}, "opus", env) == 20
+    env = {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-fable-5-1"}
+    assert claude_code._write_over_read({}, "opus", env) == 80
     monkeypatch.setenv("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-fable-5-1")
-    assert claude_code._write_over_read({}, "opus") == 80
+    assert claude_code._write_over_read({}, "opus") == 40
 
 
 def test_a_continued_chats_first_figure_stands_on_the_last_session_calls_count(monkeypatch):
@@ -1768,3 +1786,181 @@ def test_what_the_session_holds_beyond_the_view_counts_each_of_two_identical_rep
     )
     assert claude_code._beyond(view, held) == 400  # one shown, the other held beyond it
     assert claude_code._beyond(view + view, held) == 0
+
+
+def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_that_file(
+    tmp_path, monkeypatch
+):
+    """The program's path is a link: each call follows it, reads the release again only when the
+    file it names is another one or was replaced, and starts the file whose release it read. A link
+    turned to a release not measured is refused before any prompt; a path naming nothing is refused."""
+    monkeypatch.setattr(claude_code, "_version", _VERSION)
+    monkeypatch.setattr(claude_code, "_identity", _IDENTITY)
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+    first = _program(old)
+    _program(new, "1.0.0 (Claude Code)")
+    link = tmp_path / "claude"
+    link.symlink_to(first)
+    chat = ClaudeCode(cli=str(link))
+    asyncio.run(chat([IN0]))
+    asyncio.run(chat([IN0]))
+    # the file the link names was started (it writes beside itself), and its release read once
+    assert len(_argvs(old)) == 2 and len(list(old.glob("version-*"))) == 1
+    assert _argvs(tmp_path) == []
+    link.unlink()
+    link.symlink_to(new / "claude")
+    with pytest.raises(ClaudeCodeError, match=r"Claude Code 1\.0\.0 is not a release"):
+        asyncio.run(chat([IN0]))
+    assert _argvs(new) == [] and len(chat.calls) == 2
+    link.unlink()
+    link.symlink_to(first)
+    Path(first).write_text(Path(first).read_text() + "\n")  # the same path, a file replaced
+    asyncio.run(chat([IN0]))
+    assert len(_argvs(old)) == 3 and len(list(old.glob("version-*"))) == 2
+    link.unlink()
+    link.symlink_to(tmp_path / "missing")
+    with pytest.raises(ClaudeCodeError, match="is gone"):
+        asyncio.run(chat([IN0]))
+    assert len(chat.calls) == 3
+
+
+def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
+    tmp_path, monkeypatch
+):
+    """With no `env` the child is handed `_ENV_KEPT` of this process's environment and nothing else:
+    no provider key, and nothing that says another Claude Code started it. An `env` given is the
+    child's whole environment."""
+    monkeypatch.setattr(claude_code, "_version", _VERSION)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "from-the-host")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    script = RECORDS.replace(
+        "'prompt': prompt}", "'prompt': prompt, 'env': dict(__import__('os').environ)}"
+    )
+    assert script != RECORDS
+    cli = _program(tmp_path / "p", script=script)
+    asyncio.run(ClaudeCode(cli=cli)([IN0]))
+    asyncio.run(ClaudeCode(cli=cli, env={"HOME": "/h", "ANTHROPIC_API_KEY": "given"})([IN0]))
+    kept, given = (seen["env"] for seen in _argvs(tmp_path / "p"))
+    assert "ANTHROPIC_API_KEY" not in kept and "CLAUDECODE" not in kept
+    assert kept["HOME"] == str(tmp_path / "home")
+    # what the platform's own start-up adds is named with leading underscores
+    assert {k for k in kept if not k.startswith("__")} <= set(claude_code._ENV_KEPT)
+    assert given["ANTHROPIC_API_KEY"] == "given" and given["HOME"] == "/h"
+    assert "CLAUDECODE" not in given
+
+
+@pytest.mark.parametrize("how", ["fails", "times out", "is cancelled"])
+def test_an_acting_call_that_does_not_answer_closes_its_turns_server_and_lands_on_calls(
+    tmp_path, monkeypatch, how
+):
+    """The turn's server is open while the program runs and closed however the call ends: its
+    directory, configuration included, is gone, and the call stands on `calls` with why it ended."""
+    real = claude_code._exec
+    seen: list[Path] = []
+
+    async def through(cli, args, prompt, **kw):
+        config = Path(_last(args, "--mcp-config"))
+        assert config.is_file()
+        seen.append(config)
+        return await real(cli, args, prompt, **kw)
+
+    monkeypatch.setattr(claude_code, "_exec", through)
+    if how == "fails":
+        cli = _cli(tmp_path, "down", "", 1, "DOWN-REASON")
+    else:
+        cli = _program(tmp_path / "slow", script="import time; time.sleep(30)")
+    w = _world()
+    s = ClaudeCodeSession(cli=cli, actor=w.actor, timeout=0.5 if how == "times out" else 30)
+    view = _on([SYSTEM, IN0, SYS1], w.run.id)
+
+    async def go():
+        if how == "is cancelled":
+            await asyncio.wait_for(s(view), 0.5)
+        else:
+            await s(view)
+
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError if how == "is cancelled" else ClaudeCodeError):
+        asyncio.run(go())
+    assert time.monotonic() - t0 < 10
+    assert len(seen) == 1 and not seen[0].parent.exists()
+    why = {
+        "fails": "DOWN-REASON",
+        "times out": "did not answer within 0.5s",
+        "is cancelled": claude_code._CANCELLED,
+    }[how]
+    assert len(s.calls) == 1 and why in s.calls[0]["error"]
+
+
+def test_a_program_that_cannot_start_or_prints_no_result_lands_the_failure_on_calls(tmp_path):
+    """Once a call asks its program to start, its failure stands on `calls`, in both shapes: a file
+    that cannot be started, output that is not UTF-8, JSON that is no object, and a result that is
+    no text."""
+    plain = tmp_path / "plain"
+    plain.write_text("not a program")  # not executable
+    latin = _cli(tmp_path, "latin", "", 0)
+    (tmp_path / "latin.out").write_bytes(b'{"result": "caf\xe9"}')
+    cases = (
+        (str(plain), "claude could not start"),
+        (latin, "unparseable claude output"),
+        (_cli(tmp_path, "listed", "[1, 2]", 0), "claude printed no result object"),
+        (_cli(tmp_path, "numbered", '{"result": 5}', 0), "claude's result is no text"),
+    )
+    for cli, why in cases:
+        for backend, view in (
+            (ClaudeCode(cli=cli), [IN0]),
+            (ClaudeCodeSession(cli=cli), [SYSTEM, IN0, SYS1]),
+        ):
+            with pytest.raises(ClaudeCodeError, match=why):
+                asyncio.run(backend(view))
+            assert len(backend.calls) == 1 and why in backend.calls[0]["error"], backend.calls
+
+
+def test_figures_that_are_no_numbers_are_read_as_unknown_and_the_call_stands(tmp_path):
+    """A program that prints its usage and cost as something other than numbers answers all the
+    same: what it cost is kept as printed, and a share that cannot be taken is unknown."""
+    odd = json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": "ok",
+            "total_cost_usd": "x",
+            "duration_api_ms": float("nan"),
+            "num_turns": "2",
+            "usage": {
+                "input_tokens": "5",
+                "output_tokens": 1,
+                "iterations": [{"input_tokens": "3", "cache_read_input_tokens": True}],
+            },
+            "modelUsage": {"claude-x": {"inputTokens": "9"}, "other": 4},
+        }
+    )
+    cli = _cli(tmp_path, "odd", odd, 0)
+    chat = ClaudeCode(cli=cli)
+    assert asyncio.run(chat([IN0])) == "ok" and chat.calls[0]["total_cost_usd"] == "x"
+    s = ClaudeCodeSession(cli=cli)
+    asyncio.run(s([SYSTEM, IN0, SYS1]))
+    asyncio.run(s([SYSTEM, IN0, M2, R3, SYS4]))
+    assert len(s.calls) == 2
+    assert s.calls[1]["total_cost_usd"] is None and s.calls[1]["duration_api_ms"] is None
+
+
+def test_an_acting_session_runs_its_turns_uncapped_unless_told_and_refuses_a_cap_of_one(
+    monkeypatch, servers
+):
+    """A tool's result comes back in the model's next turn, so an acting session held to one turn
+    could act and never answer: it is refused. Unless told otherwise an acting session sets no cap,
+    and the chat shape keeps its one turn."""
+    with pytest.raises(ClaudeCodeError, match="needs more than one model turn"):
+        _acting(max_turns=1)
+    calls: list[dict] = []
+    monkeypatch.setattr(claude_code, "_exec", _fake_exec(calls))
+    s = _acting()
+    asyncio.run(s(_on([SYSTEM, IN0, SYS1])))
+    assert s.max_turns == 0 and "--max-turns" not in calls[0]["args"]
+    asyncio.run(_acting(max_turns=8)(_on([SYSTEM, IN0, SYS1])))
+    assert _after(calls[1]["args"], "--max-turns") == "8"
+    assert ClaudeCodeSession(cli="/bin/claude").max_turns == 1

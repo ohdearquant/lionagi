@@ -18,12 +18,23 @@ invented a `grep` tool it was never given). The program's pre-tool hook is not u
 built-in tools off, every tool call reaches the turn's server and is checked where the handler runs.
 
 Before any prompt goes out a backend reads the program's release and refuses one `MEASURED` does not
-name. A release is measured by asking the model for its tools through a backend built with
-`unmeasured=True`, which notes the release on every call, then added to `MEASURED`.
+name. It reads the file the program's path names with every link followed, starts that file and no
+other, and reads the release again whenever the path comes to name another file or the file there is
+replaced (an updater repoints the link), so no call starts a release that was not read. A release is
+measured by asking the model for its tools through a backend built with `unmeasured=True`, which
+notes the release on every call, then added to `MEASURED`.
 
-A call that fails lands on `calls` as a failed envelope before the error is raised: the CLI's own
-result envelope when it printed one (a refused turn carries its cost), else one whose cost is
-unknown. The error carries the CLI's whole detail; the copy on `calls` keeps its head and tail within
+The child's environment is the one the backend is given, and with none a short list of this
+process's (`_ENV_KEPT`: its home, user, path, shell, temporary directory, locale and time zone): a
+provider key in this process would otherwise be used ahead of the program's own login, and the
+parent's other variables would reach the program (ADR-0157 D6, ADR-0142).
+
+A call that asks its program to start and fails lands on `calls` as a failed envelope before the
+error is raised: the CLI's own result envelope when it printed one (a refused turn carries its cost),
+else one whose cost is unknown, whatever failed (the start itself, output that is not text or holds
+no result object, a figure that is not a number). A call refused before its program is asked to start
+(a release not measured, a run the actor does not hold, tools that cannot be offered, a server that
+cannot open) leaves nothing on `calls` and its session as it was. The error carries the CLI's whole detail; the copy on `calls` keeps its head and tail within
 `_DIAGNOSTIC_CHARS` characters, counting what it left out. A session whose call failed or was
 cancelled starts over from the view at its next call, and never goes on in a thread that call
 touched.
@@ -34,6 +45,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import os
 import re
 import shutil
@@ -66,17 +78,22 @@ class ClaudeCodeError(RuntimeError):
 
 @dataclass
 class _Release:
-    """The program's release as a backend read it, once: None on a release `MEASURED` names, else the
-    note every call carries."""
+    """The program's release as a backend read it: the file it was read from and that file's
+    identity then (`_identity`), and None on a release `MEASURED` names, else the note every call
+    carries. Each call resolves the program's path again, reads the release again when the file
+    differs, and is handed the file read, which it starts in place of the path."""
 
-    checked: bool = False
+    seen: tuple[str, tuple[int, ...]] | None = None
     note: str | None = None
 
-    async def check(self, cli: str, env: dict[str, str] | None, unmeasured: bool) -> str | None:
-        if not self.checked:
-            self.note = await _measured(cli, env, unmeasured)
-            self.checked = True
-        return self.note
+    async def check(
+        self, cli: str, env: dict[str, str] | None, unmeasured: bool
+    ) -> tuple[str, str | None]:
+        found = _identity(cli)
+        if found != self.seen:
+            self.note = await _measured(found[0], env, unmeasured)
+            self.seen = found
+        return found[0], self.note
 
 
 @dataclass
@@ -87,7 +104,7 @@ class ClaudeCode:
     cli: str | None = None
     timeout: float = 300.0
     # the child's whole environment: the host's to set to its own login and nothing else (ADR-0142).
-    # None: this process's
+    # None: `_ENV_KEPT` of this process's, which holds no credential
     env: dict[str, str] | None = None
     unmeasured: bool = False  # lets a release `MEASURED` does not name through, noted on every call
     calls: list[dict] = field(
@@ -101,7 +118,7 @@ class ClaudeCode:
             raise ClaudeCodeError("claude CLI not found on PATH")
 
     async def __call__(self, messages: list[Message]) -> Reply:
-        note = await self._release.check(self.cli, self.env, self.unmeasured)
+        program, note = await self._release.check(self.cli, self.env, self.unmeasured)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         prompt = _transcript(messages[1:] if system else messages)
         args = ["--max-turns", "1"]
@@ -109,7 +126,7 @@ class ClaudeCode:
             args += ["--system-prompt", system]
         try:
             text, envelope = await _exec(
-                self.cli, args, prompt, model=self.model, timeout=self.timeout, env=self.env
+                program, args, prompt, model=self.model, timeout=self.timeout, env=self.env
             )
         except ClaudeCodeError as e:
             failed = {**(e.envelope or {"total_cost_usd": None}), "error": _clipped(str(e))}
@@ -175,7 +192,11 @@ class ClaudeCodeSession:
     as new, or read back from a point that still holds it when that is cheaper.
 
     A call that fails or is cancelled leaves its session to start over from the whole view at the
-    run's next call: no point it passed is gone on from (ADR-0157 D6, lion1 ADR-0009 C4 and C7)."""
+    run's next call: no point it passed is gone on from (ADR-0157 D6, lion1 ADR-0009 C4 and C7).
+
+    The program keeps every session it runs in its own configuration directory under the child's
+    home: each prompt and reply, one file per session and so one per fork. This backend removes none
+    of them; whoever runs it owns that directory."""
 
     model: str | None = None
     cli: str | None = None
@@ -186,13 +207,15 @@ class ClaudeCodeSession:
     # cap). Without, the chat shape: the model answers in text and the runtime runs its commands
     actor: Actor | None = None
     server: str = "lionagi"
-    max_turns: int = 1
+    # None: 1 for the chat shape, no cap for one that acts. An acting session refuses 1: a model turn
+    # that calls a tool ends before its result, so a call held to one turn could act and never answer
+    max_turns: int | None = None
     effort: str | None = (
         None  # the CLI's --effort (low, medium, high, xhigh, max); None = its default
     )
     cwd: str | Path | None = None
     # the child's whole environment: the host's to set to its own login and nothing else (ADR-0142).
-    # None: this process's
+    # None: `_ENV_KEPT` of this process's, which holds no credential
     env: dict[str, str] | None = None
     unmeasured: bool = False  # lets a release `MEASURED` does not name through, noted on every call
     calls: list[dict] = field(default_factory=list)
@@ -214,12 +237,19 @@ class ClaudeCodeSession:
     _release: _Release = field(default_factory=_Release, repr=False)
 
     def __post_init__(self) -> None:
+        if self.max_turns is None:
+            self.max_turns = 0 if self.actor is not None else 1
+        if self.actor is not None and self.max_turns == 1:
+            raise ClaudeCodeError(
+                "an acting session needs more than one model turn: the turn that calls a tool ends "
+                "before the tool's result, so a call held to one turn could act and never answer"
+            )
         self.cli = self.cli or shutil.which("claude")
         if not self.cli:
             raise ClaudeCodeError("claude CLI not found on PATH")
 
     async def __call__(self, messages: list[Message]) -> Reply:
-        note = await self._release.check(self.cli, self.env, self.unmeasured)
+        program, note = await self._release.check(self.cli, self.env, self.unmeasured)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
         run = messages[0].run if messages else None
@@ -308,7 +338,7 @@ class ClaudeCodeSession:
         try:
             try:
                 text, envelope = await _exec(
-                    self.cli,
+                    program,
                     args,
                     prompt,
                     model=self.model,
@@ -469,7 +499,7 @@ class ClaudeCodeSession:
             step = _Step("fork", p, view[k:] + tail, _prompt(view[k:] + tail), kept - size, tokens)
             options.append((writes, step))
         options.append((system + whole - len(_plain(new)) - stale, full))
-        ratio = _write_over_read(cur.envelope, self.model)
+        ratio = _write_over_read(cur.envelope, self.model, self.env)
         writes, best = min(options, key=lambda o: ratio * o[0] - self.payback * o[1].frees)
         if forced or (best.frees > 0 and self.payback * best.frees >= ratio * writes):
             return best
@@ -543,16 +573,19 @@ async def _measured(cli: str, env: dict[str, str] | None, unmeasured: bool) -> s
 async def _version(cli: str, env: dict[str, str] | None) -> tuple[int | None, str]:
     """`claude --version` with nothing on its stdin, within `_RELEASE_S`: its exit code, None when it
     did not end in time, and what it printed. The child is stopped on a timeout or a cancel, as a
-    call's is."""
-    proc = await asyncio.create_subprocess_exec(
-        cli,
-        "--version",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-        start_new_session=True,
-    )
+    call's is; one that cannot start printed nothing."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            cli,
+            "--version",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=_child_env(env),
+            start_new_session=True,
+        )
+    except OSError as e:
+        return None, f"it could not start: {e.strerror or e}"
     try:
         out, err = await asyncio.wait_for(proc.communicate(), _RELEASE_S)
     except (TimeoutError, asyncio.CancelledError) as e:
@@ -566,37 +599,38 @@ async def _version(cli: str, env: dict[str, str] | None) -> tuple[int | None, st
     return proc.returncode, (out + err).decode(errors="replace")
 
 
-def _write_over_read(envelope: dict, model: str | None) -> int:
+def _write_over_read(envelope: dict, model: str | None, env: dict[str, str] | None = None) -> int:
     """A cache write's price in reads for the model the CLI reported serving the call (the one that
     took the most input when it names several), else for the model asked for, a family alias read as
     the model the CLI resolves it to. A served name that is no model id falls through to the one asked
-    for; a model id the table does not name prices at 20, the table's usual, and so does nothing named."""
+    for; a model id the table does not name prices at 20, the table's usual, and so does nothing named.
+    An alias resolves in `env`, the child's environment as `_child_env` gives it."""
     served = envelope.get("modelUsage")
     if isinstance(served, dict) and served:
 
         def taken(item: tuple[str, object]) -> int:
             entry = item[1] if isinstance(item[1], dict) else {}
             return sum(
-                int(entry.get(k) or 0)
+                int(_number(entry.get(k)) or 0)
                 for k in ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
             )
 
         name, entry = max(served.items(), key=taken)
         for said in ((entry.get("canonicalModel") if isinstance(entry, dict) else None), name):
-            if (ratio := _ratio(said)) is not None:
+            if (ratio := _ratio(said, env)) is not None:
                 return ratio
-    ratio = _ratio(model)
+    ratio = _ratio(model, env)
     return 20 if ratio is None else ratio
 
 
-def _ratio(model: object) -> int | None:
-    """The table's price for a model id, a family alias resolved first; None for a name that is
-    neither, which says nothing about the model."""
+def _ratio(model: object, env: dict[str, str] | None = None) -> int | None:
+    """The table's price for a model id, a family alias resolved first in the child's environment;
+    None for a name that is neither, which says nothing about the model."""
     if not isinstance(model, str):
         return None
     model = model.removesuffix("[1m]")  # the same model with the long context
     if model in _ALIASES:
-        model = os.environ.get(f"ANTHROPIC_DEFAULT_{model.upper()}_MODEL") or _ALIASES[model]
+        model = _child_env(env).get(f"ANTHROPIC_DEFAULT_{model.upper()}_MODEL") or _ALIASES[model]
     if not model.startswith("claude-"):
         return None
     # an entry names its model and an id continuing it after a hyphen (a dated id), never another id
@@ -617,17 +651,17 @@ def _prompt_tokens(envelope: dict) -> int | None:
     turn stands in is the last turn's, which `usage.iterations` carries when the CLI printed it (one
     `message` entry, measured 2026-09-24: 31895 of a 188926 total over 6 turns), else the sum over
     `num_turns`, an average that reads low by up to half the call's own growth."""
-    usage = envelope.get("usage") or {}
+    usage = envelope.get("usage")
     parts = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-    if not any(k in usage for k in parts):
+    if not isinstance(usage, dict) or not any(k in usage for k in parts):
         return None
     iterations = usage.get("iterations")
     if isinstance(iterations, list) and iterations and isinstance(iterations[-1], dict):
         last = iterations[-1]
         if any(k in last for k in parts):
-            return sum(int(last.get(k) or 0) for k in parts)
-    turns = max(1, int(envelope.get("num_turns") or 1))
-    return sum(int(usage.get(k) or 0) for k in parts) // turns
+            return sum(int(_number(last.get(k)) or 0) for k in parts)
+    turns = max(1, int(_number(envelope.get("num_turns")) or 1))
+    return sum(int(_number(usage.get(k)) or 0) for k in parts) // turns
 
 
 def _delta(envelope: dict, prev: dict | None) -> dict:
@@ -644,7 +678,7 @@ def _delta(envelope: dict, prev: dict | None) -> dict:
     for k in ("total_cost_usd", "duration_api_ms"):
         # a running total missing on either side, or one below the last, leaves this call's share
         # unknown, never negative: a total that went down was not accumulated over the last one
-        now, before = envelope.get(k), prev.get(k)
+        now, before = _number(envelope.get(k)), _number(prev.get(k))
         out[k] = None if now is None or before is None or now < before else now - before
     return out
 
@@ -663,21 +697,25 @@ async def _exec(
     argv = [cli, "-p", "--output-format", "json"]
     if not persist:
         argv.append("--no-session-persistence")
-    # the program's own tools off, no settings or CLAUDE.md read, and no MCP server but one the call
-    # names (ADR-0157 D6): in one place, so no caller's arguments can leave any of them out
-    argv += ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
     if model:
         argv += ["--model", model]
     argv += args
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd=str(cwd) if cwd else None,
-        env=env,
-        start_new_session=True,  # the CLI's whole process group: a kill ends its children too
-    )
+    # the program's own tools off, no settings or CLAUDE.md read, and no MCP server but one the call
+    # names (ADR-0157 D6): in one place and last, so no caller's arguments can leave any of them out
+    # or name them again after them
+    argv += ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=str(cwd) if cwd else None,
+            env=_child_env(env),
+            start_new_session=True,  # the CLI's whole process group: a kill ends its children too
+        )
+    except OSError as e:
+        raise ClaudeCodeError(f"claude could not start: {type(e).__name__}: {e}") from None
     try:
         out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=timeout)
     except (TimeoutError, asyncio.CancelledError) as e:
@@ -712,15 +750,44 @@ async def _exec(
         raise ClaudeCodeError(f"claude exited {proc.returncode}: {detail}", envelope)
     try:
         data = json.loads(out.decode())
-    except json.JSONDecodeError as e:
+    except ValueError as e:  # not UTF-8, or not JSON
         raise ClaudeCodeError(f"unparseable claude output: {e}: {out!r}") from None
+    if not isinstance(data, dict):
+        raise ClaudeCodeError(f"claude printed no result object: {out!r}")
     if data.get("is_error"):
         envelope = {k: v for k, v in data.items() if k != "result"}
         raise ClaudeCodeError(
             f"claude reported {data.get('subtype')}: {data.get('result')}", envelope
         )
     text = data.pop("result", "") or ""
+    if not isinstance(text, str):
+        raise ClaudeCodeError(f"claude's result is no text: {text!r}", data)
     return text, data
+
+
+def _child_env(env: dict[str, str] | None) -> dict[str, str]:
+    """The child's whole environment: `env` as given, else `_ENV_KEPT` of this process's."""
+    if env is not None:
+        return dict(env)
+    return {name: os.environ[name] for name in _ENV_KEPT if name in os.environ}
+
+
+def _identity(cli: str) -> tuple[str, tuple[int, ...]]:
+    """The file `cli` names with every link followed, and what tells it from a file put in its
+    place: its device, inode, size and times. A program that is gone is refused."""
+    path = os.path.realpath(cli)
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        raise ClaudeCodeError(f"the program {cli} is gone ({path}): {e.strerror or e}") from None
+    return path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _number(value: object) -> int | float | None:
+    """A figure the program printed, or None for anything that is no finite number."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return value if math.isfinite(value) else None
 
 
 def _clipped(text: str) -> str:
@@ -761,6 +828,20 @@ _DIAGNOSTIC_CHARS = (
     4096  # the most characters of a call's error, stream, stderr or note `calls` keeps
 )
 _RELEASE_S = 60.0  # how long the program has to print its release
+# what a child is given of this process's environment when the backend is given none: its home, user,
+# path, shell, temporary directory, locale and time zone, and no credential (ADR-0157 D6, ADR-0142)
+_ENV_KEPT = (
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+)
 _CANCELLED = "the call was cancelled before it answered"
 _clock = time.monotonic
 _REPLY = "\x00reply"  # a point's entry for the model's reply: no record entry is named so
