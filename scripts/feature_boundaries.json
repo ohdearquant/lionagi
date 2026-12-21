@@ -133,6 +133,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.claude_code": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.credentials": {
       "layer": "adapter",
       "owner": "backends"
