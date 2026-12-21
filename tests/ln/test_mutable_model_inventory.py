@@ -574,6 +574,20 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "setattr-arguments",
         "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='k', ctx=Load()), Subscript(value=Name(id='saved', ctx=Load()), slice=Name(id='k', ctx=Load()), ctx=Load())], keywords=[])",
     ): "a session backend's per-run state, written back by name",
+    # An MCP tool's spec takes any argument name its server's schema names, so no namespace is
+    # protected; the empty tuple is not a constant, and neither config sets a frozen option:
+    (
+        "lionagi.backends.mcp_client",
+        "MCPTool",
+        "model-config-value",
+        "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='allow')), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
+    ): "an MCP tool's spec, which protects no field name",
+    (
+        "lionagi.backends.mcp_client",
+        "_ClosedTool",
+        "model-config-value",
+        "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='forbid')), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
+    ): "an MCP tool's spec, which protects no field name",
     # An attribute assignment whose owner is not a plain name; here each increments a
     # counter field on an object held in a dict slot:
     (
