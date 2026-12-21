@@ -7,7 +7,9 @@ local socket in it, a secret of 32 random bytes, and beside them an MCP configur
 names the bridge (`_mcp_bridge.py`) with the socket's path and the secret in the bridge's
 environment, never on a command line. The program starts the bridge; the bridge presents the secret
 and the run and turn it is for, and from then on relays MCP between the program's standard streams
-and this server.
+and this server. A program that takes its servers on its own command line, where every process on
+the machine can read them, is handed instead the path of a file in that directory holding the secret
+(`bridge(secret_file=True)`).
 
 The server takes one connection, the first that presents this turn's secret, run and turn, and
 refuses every other, each refusal kept in `refused`. Each tool it offers is one of the handlers the
@@ -99,7 +101,9 @@ class ToolServer:
         self.directory: Path | None = None
         self.socket: Path | None = None
         self.config: Path | None = None
+        self.secret_file: Path | None = None  # the secret, for a bridge started from a command line
         self.refused: list[str] = []  # why each connection turned away was refused
+        self.called = 0  # the tool calls this server has taken to the actor
         self._secret: str | None = None
         self._server: asyncio.Server | None = None
         self._taken = False  # a client has connected; no other ever will
@@ -126,6 +130,10 @@ class ToolServer:
                 self._connected, path=self.socket, limit=_LIMIT
             )
             os.chmod(self.socket, 0o600)
+            self.secret_file = self.directory / "secret"
+            fd = os.open(self.secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(self._secret)
             self.config = self.directory / "mcp.json"
             fd = os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -135,17 +143,24 @@ class ToolServer:
             raise
         return self
 
-    def bridge(self) -> dict[str, Any]:
+    def bridge(self, *, secret_file: bool = False) -> dict[str, Any]:
         """The MCP server entry the program starts: this interpreter running the bridge isolated,
-        with the socket's path, the secret, the run and the turn in its environment."""
-        if self._secret is None or self.socket is None:
+        with the socket's path, the secret, the run and the turn in its environment. With
+        `secret_file` the environment names the file holding the secret instead of the secret, for a
+        program that is handed the entry on its command line."""
+        if self._secret is None or self.socket is None or self.secret_file is None:
             raise ToolServerError("the server is not open")
+        secret = (
+            {"LIONAGI_TOOLS_SECRET_FILE": str(self.secret_file)}
+            if secret_file
+            else {"LIONAGI_TOOLS_SECRET": self._secret}
+        )
         return {
             "command": sys.executable,
             "args": ["-I", str(BRIDGE)],
             "env": {
                 "LIONAGI_TOOLS_SOCKET": str(self.socket),
-                "LIONAGI_TOOLS_SECRET": self._secret,
+                **secret,
                 "LIONAGI_TOOLS_RUN": self.run,
                 "LIONAGI_TOOLS_TURN": str(self.turn),
             },
@@ -286,6 +301,7 @@ class ToolServer:
         if self._closed or live is None or live.turn != self.turn:
             return _tool(ident, "the turn this server was for has ended; nothing ran", error=True)
         tool = params["name"]
+        self.called += 1
         result = await self.actor.call(
             live, self.specs.get(tool, tool), arguments, alias=f"mcp_{_UNSAID.sub('_', tool)[:48]}"
         )

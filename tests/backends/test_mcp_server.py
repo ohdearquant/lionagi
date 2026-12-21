@@ -11,14 +11,16 @@ import contextlib
 import json
 import os
 import stat
+import sys
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
-from lionagi.backends.mcp_server import PROTOCOL_VERSIONS, ToolServer, ToolServerError
+from lionagi.backends.mcp_server import BRIDGE, PROTOCOL_VERSIONS, ToolServer, ToolServerError
 from lionagi.runtime import Actor, Kind, Profile, Run, RunRequest
 
 
@@ -470,6 +472,98 @@ def test_the_bridge_relays_mcp_between_the_program_and_the_server():
     assert answers[1]["serverInfo"]["name"] == "lionagi"
     assert answers[2]["content"][0]["text"] == "noted via"
     assert (code, err) == (0, b"")
+
+
+async def _bridged(env: dict[str, str], *messages: dict) -> tuple[list[dict], int, bytes]:
+    """The bridge started with `env` over this process's environment, sent `messages`: its answers
+    to the requests among them, its exit code and what it wrote to standard error."""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        str(BRIDGE),
+        env={**os.environ, **env},
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    for message in messages:
+        proc.stdin.write(json.dumps(message).encode() + b"\n")
+    await proc.stdin.drain()
+    asked = sum(1 for m in messages if "id" in m)
+    answers = []
+    for _ in range(asked):
+        line = await asyncio.wait_for(proc.stdout.readline(), 10)
+        if not line:
+            break
+        answers.append(json.loads(line))
+    proc.stdin.close()
+    code = await asyncio.wait_for(proc.wait(), 10)
+    return answers, code, await proc.stderr.read()
+
+
+def test_a_bridge_handed_the_secrets_file_reads_the_secret_from_it_and_the_file_is_this_users():
+    """For a program that takes its servers on its command line the entry names the file holding the
+    secret, never the secret: the file is the user's alone, the bridge reaches the server by it, the
+    call is counted, and the file goes with the turn's directory."""
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            entry = server.bridge(secret_file=True)
+            path = Path(entry["env"]["LIONAGI_TOOLS_SECRET_FILE"])
+            seen = (stat.S_IMODE(os.stat(path).st_mode), path.read_text())
+            init = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "t"},
+            }
+            answers, code, err = await _bridged(
+                entry["env"],
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "note", "arguments": {"text": "by file"}},
+                },
+            )
+            plain = server.bridge()["env"]["LIONAGI_TOOLS_SECRET"]
+            return entry, path, seen, plain, answers, code, err, server.called
+
+    entry, path, (mode, secret), plain, answers, code, err, called = _go(main)
+    assert "LIONAGI_TOOLS_SECRET" not in entry["env"] and plain not in json.dumps(entry)
+    assert (
+        mode == 0o600
+        and secret == plain
+        and path.parent == Path(entry["env"]["LIONAGI_TOOLS_SOCKET"]).parent
+    )
+    assert answers[1]["result"]["content"][0]["text"] == "noted by file"
+    assert (code, err, called) == (0, b"", 1)
+    assert not path.exists()
+
+
+def test_a_bridge_whose_secrets_file_cannot_be_read_says_so_and_never_connects():
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            env = {**server.bridge(secret_file=True)["env"]}
+            env["LIONAGI_TOOLS_SECRET_FILE"] = str(server.directory / "no such file")
+            _, code, err = await _bridged(env)
+            return code, err, list(server.refused), server.called
+
+    code, err, refused, called = _go(main)
+    assert code == 2 and b"the secret cannot be read" in err
+    assert refused == [] and called == 0
+
+
+def test_a_server_not_yet_open_has_no_entry_to_hand_a_program():
+    w = _world()
+    server = ToolServer(w.actor, w.run.id, 1)
+    for secret_file in (False, True):
+        with pytest.raises(ToolServerError, match="not open"):
+            server.bridge(secret_file=secret_file)
 
 
 def test_the_program_started_after_another_caller_took_the_turn_is_refused_and_its_calls_stay():

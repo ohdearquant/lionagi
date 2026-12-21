@@ -2,11 +2,15 @@
   "environment_lookups": {
     "lionagi/backends/_mcp_bridge.py": [
       "os.environ:\"LIONAGI_TOOLS_RUN\"",
+      "os.environ:\"LIONAGI_TOOLS_SECRET_FILE\"",
       "os.environ:\"LIONAGI_TOOLS_SOCKET\"",
       "os.environ:\"LIONAGI_TOOLS_TURN\""
     ],
     "lionagi/backends/claude_code.py": [
       "os.environ.get:f\"ANTHROPIC_DEFAULT_{model.upper()}_MODEL\""
+    ],
+    "lionagi/backends/codex.py": [
+      "os.environ.get:\"CODEX_HOME\""
     ],
     "lionagi/backends/credentials.py": [
       "os.environ.get:self.variable"
@@ -30,6 +34,9 @@
     ],
     "lionagi/backends/claude_code.py": [
       "__all__ = (\"MEASURED\", \"ClaudeCode\", \"ClaudeCodeError\", \"ClaudeCodeSession\")"
+    ],
+    "lionagi/backends/codex.py": [
+      "__all__ = (\n    \"TRANSIENT\",\n    \"DISABLED\",\n    \"MEASURED\",\n    \"KEPT\",\n    \"CHAT\",\n    \"INSTRUCTIONS\",\n    \"SCRATCH_AGENTS_MD\",\n    \"CodexError\",\n    \"Codex\",\n    \"CodexSession\",\n)"
     ],
     "lionagi/backends/credentials.py": [
       "__all__ = (\n    \"CredentialError\",\n    \"CredentialProvider\",\n    \"Environment\",\n    \"Key\",\n    \"Keychain\",\n    \"LABEL\",\n    \"ask\",\n    \"named\",\n)"
@@ -64,6 +71,11 @@
       "ClaudeCode",
       "ClaudeCodeError",
       "ClaudeCodeSession"
+    ],
+    "lionagi/backends/codex.py": [
+      "Codex",
+      "CodexError",
+      "CodexSession"
     ],
     "lionagi/backends/credentials.py": [
       "CredentialError",
