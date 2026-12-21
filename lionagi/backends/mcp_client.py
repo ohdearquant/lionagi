@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import copy
 import itertools
 import json
 import keyword
@@ -323,8 +322,9 @@ class MCPClient:
             # why
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.proc.wait(), _GRACE)
-            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(asyncio.shield(self._tasks[1]), _GRACE)
+            with contextlib.suppress(asyncio.CancelledError):
+                # waits on the standard-error reader, and leaves it running when the time is up
+                await asyncio.wait({self._tasks[1]}, timeout=_GRACE)
             code = self.proc.returncode
             tail = self._stderr.decode(errors="replace").strip()
             self._gone = self._gone or (
@@ -448,7 +448,8 @@ class MCPTool(BaseModel):
 
     @classmethod
     def model_json_schema(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return copy.deepcopy(cls.__mcp_schema__)
+        # a copy the caller may change: the schema is JSON, as the server sent it
+        return json.loads(json.dumps(cls.__mcp_schema__))
 
 
 class _ClosedTool(MCPTool):
@@ -517,9 +518,14 @@ def _spec(server: str, name: str, tool: Mapping[str, Any]) -> type[MCPTool]:
     required = schema.get("required") or []
     if not isinstance(properties, Mapping) or not isinstance(required, list):
         raise MCPError(f"server {server!r} tool {tool['name']!r}: its input schema is malformed")
+    # a key the schema requires without describing it is required all the same, of any type
+    named = {
+        **properties,
+        **{k: {} for k in required if isinstance(k, str) and k not in properties},
+    }
     fields: dict[str, Any] = {}
     taken: set[str] = set()
-    for key, prop in properties.items():
+    for key, prop in named.items():
         about = prop.get("description") if isinstance(prop, Mapping) else None
         field = Field(
             ... if key in required else None,

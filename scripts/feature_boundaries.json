@@ -141,11 +141,11 @@
       "layer": "adapter",
       "owner": "backends"
     },
-    "lionagi.backends.mcp_server": {
+    "lionagi.backends.mcp_client": {
       "layer": "adapter",
       "owner": "backends"
     },
-    "lionagi.backends.mcp_client": {
+    "lionagi.backends.mcp_server": {
       "layer": "adapter",
       "owner": "backends"
     },
