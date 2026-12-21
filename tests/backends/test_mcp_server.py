@@ -365,6 +365,46 @@ def test_a_connection_without_this_turns_secret_run_and_turn_is_refused():
     assert len(_results(w.run)) == 1
 
 
+def test_a_hello_nested_past_the_parsers_depth_is_refused_and_the_turn_still_connects():
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, answer = await _Client.connect(server, b"[" * 100_000 + b"\n")
+            await client.close()
+            client, ok = await _Client.connect(server)
+            await client.close()
+            return answer, ok
+
+    assert _go(main) == ({"refused": "no secret was presented"}, {"ok": True})
+
+
+def test_a_call_cancelled_from_the_actors_side_is_answered_and_lands_as_cancelled():
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            await client.send(1, "tools/call", {"name": "slow", "arguments": {"key": "a"}})
+            await _until(lambda: w.entered == ["a"])
+            w.run.pending["mcp_slow"].cancel()  # as a cancel of its alias does
+            answer = await client.read()
+            still = await client.call(2, "note", {"text": "after"})
+            await client.close()
+            return answer, still
+
+    answer, still = _go(main)
+    assert answer["id"] == 1 and answer["result"]["isError"] is True
+    assert "cancelled" in answer["result"]["content"][0]["text"]
+    assert still["content"][0]["text"] == "noted after"
+    rows = _results(w.run)
+    assert [(e.content.spec, e.content.reason) for e in rows] == [
+        ("slow", "cancelled"),
+        ("note", None),
+    ]
+    assert w.run.pending == {}
+
+
 def test_one_client_per_turn_and_a_second_is_refused_while_the_first_is_served():
     w = _world()
 
@@ -492,6 +532,8 @@ def test_messages_that_are_not_requests_it_serves_are_answered_with_their_error(
             got = []
             await client.raw(b"{not json\n")
             got.append(await client.read())
+            await client.raw(b"[" * 100_000 + b"\n")  # nested past the parser's depth
+            got.append(await client.read())
             await client.raw(
                 json.dumps({"jsonrpc": "1.0", "id": 5, "method": "ping"}).encode() + b"\n"
             )
@@ -509,6 +551,7 @@ def test_messages_that_are_not_requests_it_serves_are_answered_with_their_error(
 
     got = _go(main)
     assert [(g["id"], g.get("error", {}).get("code")) for g in got] == [
+        (None, -32700),
         (None, -32700),
         (5, -32600),
         (6, -32601),

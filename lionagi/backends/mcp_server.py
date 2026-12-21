@@ -48,6 +48,7 @@ BRIDGE = Path(__file__).with_name("_mcp_bridge.py")
 _HELLO_S = 5.0  # how long a connection has to present its secret once it has connected
 _LIMIT = 16 * 1024 * 1024  # the longest message a client may send, in bytes
 _UNSAID = re.compile(r"[^A-Za-z0-9_-]")  # what a model's tool name may not hold
+_CANCELLED = "the call was cancelled before it finished; it is on the record as cancelled"
 
 
 def _version() -> str:
@@ -194,7 +195,8 @@ class ToolServer:
             try:
                 line = await asyncio.wait_for(reader.readline(), _HELLO_S)
                 hello = json.loads(line) if line else None
-            except (TimeoutError, ValueError):  # ValueError: not JSON, or past the limit
+            # ValueError: not JSON, or past the limit; RecursionError: nested past the parser's depth
+            except (TimeoutError, ValueError, RecursionError):
                 hello = None
             why = self._admit(hello)
             if why is not None:
@@ -227,7 +229,7 @@ class ToolServer:
                 continue
             try:
                 message = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past the parser's depth
                 await self._send(writer, _error(None, -32700, "the message is not JSON"))
                 continue
             if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -258,7 +260,14 @@ class ToolServer:
             elif method == "tools/list":
                 answer = _answer(ident, {"tools": self.tools})
             elif method == "tools/call":
-                answer = await self._call(ident, params)
+                try:
+                    answer = await self._call(ident, params)
+                except asyncio.CancelledError:
+                    # cancelled from the actor's side (its alias, or the run's end): the client hears
+                    # so; at the turn's end the connection goes with the server and hears nothing
+                    if not self._closed:
+                        await self._send(writer, _tool(ident, _CANCELLED, error=True))
+                    raise
             else:
                 answer = _error(ident, -32601, f"this server has no method {method!r}")
         except Exception as e:  # an answer the server cannot make: the client hears why

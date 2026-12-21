@@ -117,6 +117,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends._mcp_bridge": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends._transport": {
       "layer": "adapter",
       "owner": "backends"
@@ -134,6 +138,10 @@
       "owner": "backends"
     },
     "lionagi.backends.markup": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.mcp_server": {
       "layer": "adapter",
       "owner": "backends"
     },
