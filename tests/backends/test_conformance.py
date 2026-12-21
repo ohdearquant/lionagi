@@ -594,9 +594,11 @@ _PAST_SENT = f"no answer within the call's deadline of {_SENT_BY:g} s"
 
 
 def test_a_request_still_out_at_the_deadline_ends_the_call_with_its_envelope(monkeypatch, backend):
-    release = threading.Event()
+    sent, release = threading.Event(), threading.Event()
+    out_when_ended: list[bool] = []
 
     def hold(req, timeout=None):
+        sent.set()
         release.wait(10)
         return _Response(backend.answer("late", 10), None)
 
@@ -607,11 +609,15 @@ def test_a_request_still_out_at_the_deadline_ends_the_call_with_its_envelope(mon
         try:
             await model([Message("user", "hi")])
         finally:
+            # whether the request had gone out when the deadline ended the call, read before the
+            # hold is let go
+            out_when_ended.append(sent.is_set())
             # inside the loop: asyncio.run joins the held worker thread before it returns
             release.set()
 
     with pytest.raises(backend.error, match=f"^{_PAST_SENT}$") as e:
         asyncio.run(go())
+    assert out_when_ended == [True]
     assert e.value.__context__ is None
     (call,) = model.calls
     assert call["error"] == _PAST_SENT and call["attempts"] == 1
