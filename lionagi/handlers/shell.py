@@ -146,19 +146,15 @@ async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
         start_new_session=True,  # its own process group, whose id is its pid
     )
     pgid = transport.get_pid()
-    timed_out = cut = False
     try:
-        try:
-            # the line's own exit, not the end of its output, which a background process may hold
-            await asyncio.wait_for(asyncio.shield(line.exited), timeout)
-        except TimeoutError:
-            timed_out = True
+        # the line's own exit, not the end of its output, which a background process may hold;
+        # `asyncio.wait` leaves the future as it is when the time runs out or the call is cancelled
+        exited, _ = await asyncio.wait({line.exited}, timeout=timeout)
+        timed_out = not exited
         _end_group(pgid)  # what the line left running in the background ends with it
         await line.exited
-        try:
-            await asyncio.wait_for(asyncio.shield(line.drained), _DRAIN_S)
-        except TimeoutError:
-            cut = True
+        drained, _ = await asyncio.wait({line.drained}, timeout=_DRAIN_S)
+        cut = not drained
     except BaseException:  # a cancelled call leaves nothing of the line running
         _end_group(pgid)
         raise
