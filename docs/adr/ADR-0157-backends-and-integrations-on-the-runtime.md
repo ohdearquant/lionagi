@@ -14,6 +14,74 @@
   [ADR-0149](ADR-0149-the-run.md), [ADR-0151](ADR-0151-the-language.md) and
   [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)
 
+## Amendment 1 (2026-12-21): a program that takes its MCP configuration on its command line
+
+D6 puts the socket's path in a configuration file and never on a command line. The Codex backend
+starts `codex exec` with `--ignore-user-config`, so the CLI reads no configuration file of the
+user's, and it hands the CLI the turn's server as `-c mcp_servers.<server>.*` arguments: the
+bridge's command and arguments, and an environment naming the socket's path, the run, the turn and
+the path of the file that holds the secret. The secret itself is never an argument. It stays in
+that file, in the turn's directory, readable by the user alone, and the bridge reads it from there.
+A process that reads the child's arguments learns where the socket and the secret are; opening
+either takes the user's own authority, which D6 already does not keep out. Every other clause of
+D6 holds for this backend as written.
+
+## Amendment 2 (2026-12-21): the Gemini and pi command-line backends are not offered
+
+D7 ends step 3c with the Gemini and pi command-line backends, and D9 lands both in 3c. Neither
+program can be started as D6 requires today, so step 3c's command-line backends end at Codex, and
+neither program is offered as an acting backend on the runtime until a release of it is measured to
+meet D6. The Gemini command-line agent lionagi drives is the Antigravity CLI (`agy`): lionagi 1.x
+refuses to hand it an MCP server set because it takes none, and no flag lionagi starts it with turns
+its own tools off. pi has a flag that turns its built-in tools off and no MCP channel: its
+tools come from extensions it loads. No extension of lionagi's own is written to bridge pi to the
+turn's server, and no other Gemini program takes the place of `agy`.
+
+Each program is offered again when a release of it passes two measurements, made through the
+backend as built, as D6 measures a release:
+
+- The Antigravity CLI: (1) started headless with the arguments the backend uses, the model, asked
+  for its tools, names none of the program's own; (2) handed the turn's MCP server through the
+  configuration the backend writes for that turn, the program starts the bridge, and a call to one
+  of the server's tools reaches the runtime's handler and lands on the record once.
+- pi: (1) started with its built-in tools off and no extension loaded, the model, asked for its
+  tools, names none; (2) the program itself, not an extension written for it, starts an MCP server
+  named for the turn, and a call to one of that server's tools reaches the runtime's handler and
+  lands on the record once.
+
+A change that offers either program carries those two measurements and its own tests, as the Codex
+backend did. lionagi 1.x's Gemini and pi providers are unchanged: they run outside the runtime under
+their own sandbox and are not backends of this record.
+
+## Amendment 3 (2026-12-21): where the tools live, and a function's spec
+
+The tools of step 3d live in the package `lionagi.handlers`, which imports nothing of lionagi but
+the runtime and itself, as the backends do, and which no backend imports. Until 2.0 the name
+`lionagi.tools` stays the redirect to the tools that moved out of the core, so 1.x imports of it
+keep working.
+
+The tools lionagi ships are turned on by name, as ADR-0147 D8 keeps every tool off until named:
+`builtin` registers exactly the names it is given, an empty list registers nothing, and there is no
+default set and no wildcard. `bash` is one of them and is not confined to the tree it runs in: the
+path rules of the file tools do not bind a shell, so confining it is the host's job. Its child is
+given the kept environment names only, as a backend's is under D6; the line's process group is ended
+with it, and a process that leaves the group on purpose is not.
+
+What a tool returns is data. A search hit, a page, a file's text or a command's output enters the
+record as the result of the command that produced it and reaches the model as that result; nothing in
+it registers a handler, widens one or runs one. Every action stays gated where ADR-0147 and ADR-0152
+gate it: by the handlers the host registered and by each handler's declared effect. No handler can
+stop a page from asking the model to do something, so what the model can then do is bounded by the
+tools its host turned on: a host that turns on the web tools beside `bash` or `edit` gives text from
+the open internet a reader that holds those tools.
+
+The D9 row for ADR-0011 departs from that record's D2 in one point. A function becomes a handler
+whose spec is built from its signature, and there a parameter with a default is optional, where the
+1.x schema listed every parameter as required; a positional-only parameter, `*args` and `**kwargs`
+are refused when the handler is built, since a call is the validated fields passed by name. Nothing
+in lionagi 2 reads a 1.x tool schema, and the runtime validates every call against the spec, so the
+required list the model reads is the one the call is held to.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
@@ -215,7 +283,8 @@ from the view and never continues a thread a failed call touched (lion1 ADR-0009
 2. **3b.** The Anthropic Messages backend through the conformance suite, with its cache placement
    and pricing (lion1 ADR-0028 C1, C2, D1, D2). It is offered only from this sub-step on.
 3. **3c.** The MCP server over the runtime's handlers (D6), then the MCP client, then the Claude
-   Code and Codex backends restored, then the Gemini and pi command-line backends.
+   Code and Codex backends restored; the Gemini and pi command-line backends are not offered
+   (Amendment 2).
 4. **3d.** The tools: the function tool descriptor and the built-in tool provider (ADR-0011,
    ADR-0013) with lion1's coding tools, and the web tools (lion1 ADR-0023) with the search providers.
 5. **3e.** Google's API, OpenAI's Responses API, the lattice engine where 3a's backend does not
@@ -270,7 +339,7 @@ Integrations:
 | Google Gemini API | 3e | its own backend, written onto the contract from lionagi's adapter |
 | the lattice engine (chat) | 3a or 3e | the OpenAI-compatible backend if it passes the suite there, else its own backend in 3e; adapter selection is a backend option |
 | Claude Code, Codex | 3c | restored from lion1, under D6 |
-| Gemini CLI, pi | 3c | written onto the contract from lionagi's adapters, under D6 |
+| Gemini CLI, pi | deferred | a departure from D5: neither program can run with its own tools off and the turn's MCP server on (Amendment 2); each returns in a change that passes that amendment's two measurements, written onto the contract from lionagi's adapters, under D6 |
 | embeddings, audio, images, batch endpoints | deferred | a departure from D5: the runtime's backend turns a view into text and no step of ADR-0147 D6 consumes these; each returns as a handler through its own record when a use for it is named |
 | search and web: SearXNG, Brave, Tavily, Jina, Exa, Firecrawl, Perplexity search | 3d | search providers of the web tools (lion1 ADR-0023), each refusing an argument it does not document |
 | the MCP client | 3c | tools from MCP servers as handlers (ADR-0112) |
