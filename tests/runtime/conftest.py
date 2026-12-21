@@ -17,7 +17,8 @@ _HERE = Path(__file__).resolve().parent
 # and does not close, and from Python 3.13 an unclosed connection reports when it is collected), and
 # a child process another module started with asyncio and left unclosed: its transport, its pipes'
 # transports and the pipe files, opened from a descriptor number. The runtime starts no child process
-# of its own, so such a leak is never the runtime's. pytest words each as `Exception ignored in:
+# and holds no descriptor number of its own (`test_leak_filters`), so such a leak is never the
+# runtime's. pytest words each as `Exception ignored in:
 # <object>`, and a filter's message cannot hold a colon, so `.` stands for it. Python 3.14 words
 # them `Exception ignored while finalizing database connection <object>`, `... while calling
 # deallocator <function>` and `... while finalizing file <object>`, so those wordings are listed too.
