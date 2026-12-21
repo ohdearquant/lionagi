@@ -420,6 +420,13 @@ def test_a_bound_handler_that_replaces_how_it_opens_its_scheme_is_refused():
         def do_open(self, http_class, req, **http_conn_args):
             return urllib.request.HTTPHandler.do_open(self, http_class, req, **http_conn_args)
 
+    class _Mixin:
+        def do_open(self, http_class, req, **http_conn_args):
+            return urllib.request.HTTPHandler.do_open(self, http_class, req, **http_conn_args)
+
+    class _MixedIn(_Mixin, _transport._BoundHTTPSHandler):  # its do_open, ahead in the order
+        pass
+
     late = _transport._BoundHTTPSHandler()
     late.https_open = lambda req: urllib.request.HTTPSHandler().https_open(req)
     later = _transport._BoundHTTPHandler()
@@ -429,12 +436,39 @@ def test_a_bound_handler_that_replaces_how_it_opens_its_scheme_is_refused():
         (_Opens, "https_open"),
         (_DoOpens(), "do_open"),
         (_DoOpens, "do_open"),
+        (_MixedIn(), "do_open"),
         (late, "https_open"),
         (later, "do_open"),
     ):
         with pytest.raises(
             TypeError, match=rf"opens its connections \({named}\), so they would be unbound"
         ):
+            _transport._build_opener(given)
+
+    # one that answers for its own attributes can hand the opener an open its class never shows,
+    # bound handler or not
+    def _unbound(req):
+        return urllib.request.HTTPSHandler().https_open(req)
+
+    class _Answers(_transport._BoundHTTPSHandler):
+        def __getattribute__(self, name):
+            return _unbound if name == "https_open" else super().__getattribute__(name)
+
+    class _Missing(urllib.request.BaseHandler):
+        def __getattr__(self, name):
+            if name == "https_open":
+                return _unbound
+            raise AttributeError(name)
+
+        def __dir__(self):
+            return [*super().__dir__(), "https_open"]
+
+    for given, named in (
+        (_Answers(), "__getattribute__"),
+        (_Answers, "__getattribute__"),
+        (_Missing(), "__getattr__, __dir__"),
+    ):
+        with pytest.raises(TypeError, match=rf"its own attributes \({named}\), so the opener"):
             _transport._build_opener(given)
 
     # one that keeps its open path may change anything else, and stands in for the bound one
