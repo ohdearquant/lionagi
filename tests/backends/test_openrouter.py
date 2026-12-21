@@ -648,7 +648,7 @@ def test_an_answer_naming_the_keys_public_start_is_not_rewritten_and_one_past_it
 def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypatch):
     # the body's read raised inside the refusal's handler, so a 503 left as a TimeoutError, unretried
     class Stalled(io.BytesIO):
-        def read(self, *a):
+        def read1(self, *a):
             raise TimeoutError("timed out")
 
     posts = []
