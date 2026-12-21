@@ -27,6 +27,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any, Literal, Protocol
 
@@ -44,6 +45,9 @@ __all__ = (
     "Brave",
     "Tavily",
     "Jina",
+    "Exa",
+    "Firecrawl",
+    "Perplexity",
     "web",
 )
 
@@ -334,7 +338,7 @@ def _credentials(req: urllib.request.Request) -> tuple[bytes, ...]:
     found = {
         value.split(" ", 1)[-1]
         for name, value in req.header_items()
-        if name.lower() in ("authorization", "x-subscription-token")
+        if name.lower() in ("authorization", "x-subscription-token", "x-api-key")
     }
     return tuple(sorted((v.encode() for v in found if len(v) >= _KEY_MIN), key=len, reverse=True))
 
@@ -664,6 +668,155 @@ class Jina:
         request = self.request(req)
         data = await asyncio.to_thread(_json, self.name, request, self.timeout)
         return self.parse(data, req.count)
+
+
+# Reference (read 2026-12-21): https://exa.ai/docs/reference/search. POST https://api.exa.ai/search,
+# header `x-api-key`, JSON body `query`, `numResults`, `type` ("auto"), `contents` (`highlights`),
+# `includeDomains` and `startPublishedDate` (an ISO 8601 date-time). Results are `results[]` with
+# `title`, `url`, `publishedDate` and the contents asked for: `highlights[]`, else `text` or
+# `summary`. It has no recency word, so `recency` is sent as the start date that far back from now,
+# a month as 30 days and a year as 365.
+class Exa:
+    name = "exa"
+    URL = "https://api.exa.ai/search"
+    DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+    def __init__(self, key: str, timeout: float = TIMEOUT) -> None:
+        self._key = _checked_key(self.name, key)
+        self.timeout = timeout
+
+    def request(self, req: WebSearch) -> urllib.request.Request:
+        body: dict[str, Any] = {
+            "query": req.query,
+            "numResults": req.count,
+            "type": "auto",
+            "contents": {"highlights": True},
+        }
+        if req.site is not None:
+            body["includeDomains"] = [_domain(req.site)]
+        if req.recency is not None:
+            start = datetime.now(UTC) - timedelta(days=self.DAYS[req.recency])
+            body["startPublishedDate"] = start.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
+            self.URL,
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "x-api-key": self._key},
+            method="POST",
+        )
+
+    @staticmethod
+    def _snippet(r: dict) -> Any:
+        marks = r.get("highlights")
+        if isinstance(marks, list):
+            texts = [m for m in marks if isinstance(m, str) and m]
+            if texts:
+                return " ... ".join(texts)
+        return r.get("text") or r.get("summary")
+
+    def parse(self, data: dict) -> list[Hit]:
+        hits = (
+            _hit(r.get("title"), r.get("url"), self._snippet(r), r.get("publishedDate"))
+            for r in _items(self.name, data.get("results"))
+        )
+        return [h for h in hits if h]
+
+    async def search(self, req: WebSearch) -> list[Hit]:
+        request = self.request(req)
+        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        return self.parse(data)
+
+
+# Reference (read 2026-12-21): https://docs.firecrawl.dev/api-reference/endpoint/search. POST
+# https://api.firecrawl.dev/v2/search, header `Authorization: Bearer <key>`, JSON body `query`,
+# `limit` (1 to 100), `sources` (`[{"type": "web"}]`, the default, sent to fix the answer's shape),
+# `includeDomains` (host names) and `tbs` (`qdr:d`, `qdr:w`, `qdr:m`, `qdr:y`). The answer is
+# `{"success": true, "data": {"web": [...]}}`, each entry with `title`, `description` and `url`;
+# it carries no date. Errors it documents: 408 timeout and 500, each with `success: false`.
+class Firecrawl:
+    name = "firecrawl"
+    URL = "https://api.firecrawl.dev/v2/search"
+    TBS = {"day": "qdr:d", "week": "qdr:w", "month": "qdr:m", "year": "qdr:y"}
+
+    def __init__(self, key: str, timeout: float = TIMEOUT) -> None:
+        self._key = _checked_key(self.name, key)
+        self.timeout = timeout
+
+    def request(self, req: WebSearch) -> urllib.request.Request:
+        body: dict[str, Any] = {
+            "query": req.query,
+            "limit": req.count,
+            "sources": [{"type": "web"}],
+        }
+        if req.site is not None:
+            body["includeDomains"] = [_domain(req.site)]
+        if req.recency is not None:
+            body["tbs"] = self.TBS[req.recency]
+        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
+            self.URL,
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
+            method="POST",
+        )
+
+    def parse(self, data: dict) -> list[Hit]:
+        section = data.get("data")
+        if section is None:
+            raise WebError(f"{self.name}: unexpected response, it has no result list")
+        if not isinstance(section, dict):
+            kind = type(section).__name__
+            raise WebError(
+                f"{self.name}: unexpected response, the data section is a {kind}, not an object"
+            )
+        hits = (
+            _hit(r.get("title"), r.get("url"), r.get("description"))
+            for r in _items(self.name, section.get("web"))
+        )
+        return [h for h in hits if h]
+
+    async def search(self, req: WebSearch) -> list[Hit]:
+        request = self.request(req)
+        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        return self.parse(data)
+
+
+# Reference (read 2026-12-21): https://docs.perplexity.ai/api-reference/search-post. POST
+# https://api.perplexity.ai/search, header `Authorization: Bearer <key>`, JSON body `query`,
+# `max_results` (1 to 20), `search_domain_filter` (domains; a leading `-` would exclude one) and
+# `search_recency_filter` (hour, day, week, month, year). Results are `results[]` with `title`,
+# `url`, `snippet`, `date` (publication) and `last_updated`. Errors it documents: 400, 401, 429, each
+# as `{"error": {"message", "type", "code"}}`.
+class Perplexity:
+    name = "perplexity"
+    URL = "https://api.perplexity.ai/search"
+
+    def __init__(self, key: str, timeout: float = TIMEOUT) -> None:
+        self._key = _checked_key(self.name, key)
+        self.timeout = timeout
+
+    def request(self, req: WebSearch) -> urllib.request.Request:
+        body: dict[str, Any] = {"query": req.query, "max_results": req.count}
+        if req.site is not None:
+            body["search_domain_filter"] = [_domain(req.site)]
+        if req.recency is not None:
+            body["search_recency_filter"] = req.recency
+        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
+            self.URL,
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
+            method="POST",
+        )
+
+    def parse(self, data: dict) -> list[Hit]:
+        hits = (
+            _hit(r.get("title"), r.get("url"), r.get("snippet"), r.get("date"))
+            for r in _items(self.name, data.get("results"))
+        )
+        return [h for h in hits if h]
+
+    async def search(self, req: WebSearch) -> list[Hit]:
+        request = self.request(req)
+        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        return self.parse(data)
 
 
 # --- fetching a page -------------------------------------------------------------------------------

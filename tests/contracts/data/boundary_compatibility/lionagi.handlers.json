@@ -9,8 +9,8 @@
       "from .builtin import BUILTIN, builtin",
       "from .code import LocalTree, Tree",
       "from .function import function_handler",
-      "from .web import Brave, Jina, SearchProvider, SearXNG, Tavily, WebError, web",
-      "__all__ = (\n    \"BUILTIN\",\n    \"Brave\",\n    \"Jina\",\n    \"LocalTree\",\n    \"SearXNG\",\n    \"SearchProvider\",\n    \"Tavily\",\n    \"Tree\",\n    \"WebError\",\n    \"builtin\",\n    \"function_handler\",\n    \"web\",\n)"
+      "from .web import (\n    Brave,\n    Exa,\n    Firecrawl,\n    Jina,\n    Perplexity,\n    SearchProvider,\n    SearXNG,\n    Tavily,\n    WebError,\n    web,\n)",
+      "__all__ = (\n    \"BUILTIN\",\n    \"Brave\",\n    \"Exa\",\n    \"Firecrawl\",\n    \"Jina\",\n    \"LocalTree\",\n    \"Perplexity\",\n    \"SearXNG\",\n    \"SearchProvider\",\n    \"Tavily\",\n    \"Tree\",\n    \"WebError\",\n    \"builtin\",\n    \"function_handler\",\n    \"web\",\n)"
     ],
     "lionagi/handlers/builtin.py": [
       "__all__ = (\"BUILTIN\", \"builtin\")"
@@ -25,7 +25,7 @@
       "__all__ = (\"Bash\", \"bash_handler\")"
     ],
     "lionagi/handlers/web.py": [
-      "__all__ = (\n    \"WebError\",\n    \"WebSearch\",\n    \"WebFetch\",\n    \"Hit\",\n    \"SearchProvider\",\n    \"SearXNG\",\n    \"Brave\",\n    \"Tavily\",\n    \"Jina\",\n    \"web\",\n)"
+      "__all__ = (\n    \"WebError\",\n    \"WebSearch\",\n    \"WebFetch\",\n    \"Hit\",\n    \"SearchProvider\",\n    \"SearXNG\",\n    \"Brave\",\n    \"Tavily\",\n    \"Jina\",\n    \"Exa\",\n    \"Firecrawl\",\n    \"Perplexity\",\n    \"web\",\n)"
     ]
   },
   "public_definitions": {
@@ -53,8 +53,11 @@
     ],
     "lionagi/handlers/web.py": [
       "Brave",
+      "Exa",
+      "Firecrawl",
       "Hit",
       "Jina",
+      "Perplexity",
       "SearXNG",
       "SearchProvider",
       "Tavily",
