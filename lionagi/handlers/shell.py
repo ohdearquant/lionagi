@@ -1,5 +1,5 @@
 """`bash` as a runtime handler (lionagi ADR-0157 D9 and Amendment 3): one line under
-`bash -o pipefail` from a directory, ended with every process it started.
+`bash -o pipefail` from a directory, ended with its process group.
 
 The shell is not confined to that directory. The path rules of `LocalTree` bind the file tools and
 not a shell: a command reads and writes whatever this process's user may, and reaches the network
@@ -10,6 +10,9 @@ The line runs in a process group of its own. When it ends, when its deadline pas
 call is cancelled, the whole group is killed, so nothing it started in the background outlives the
 call. A process that leaves the group on purpose (a new session) is not ended; its output is read
 for a few seconds more and then cut, and the result says so.
+
+What the line prints is kept up to `_KEEP` bytes a stream, its first half and its last, so a line
+that prints without end costs a bounded amount of memory; the result says how much was cut.
 """
 
 from __future__ import annotations
@@ -43,29 +46,56 @@ _ENV_KEPT = (
 )
 _DRAIN_S = 5.0  # how long output may still arrive once the group is ended
 _CUT = "output after the line ended was cut: a process outside its group still held it"
+_KEEP = 1024 * 1024  # bytes of a stream kept: its first half and its last half
 
 
 class Bash(BaseModel):
     """Run one shell line with `bash -o pipefail -c` from the tree's root. It is not confined to
-    the tree: it runs as this process's user, with what that user can read, write and reach. Every
-    process the line starts is ended when it ends. Returns rc, stdout, stderr, elapsed and
-    timed_out, the output whole."""
+    the tree: it runs as this process's user, with what that user can read, write and reach. The
+    line's process group is ended when it ends. Returns rc, stdout, stderr, elapsed and
+    timed_out; a stream over a megabyte keeps its start and its end and says how much was cut."""
 
     command: str = Field(
         min_length=1,
-        description="one shell line; a pipeline's rc is its first failing command's, so "
+        description="one shell line; a pipeline's rc is that of its last command to fail, so "
         "`pytest | tail` still fails when pytest does",
     )
     timeout: float = Field(
         default=120,
         gt=0,
         le=3600,
-        description="seconds; the line and every process it started are ended at this",
+        description="seconds; the line and its process group are ended at this",
     )
 
 
 def _env() -> dict[str, str]:
     return {name: os.environ[name] for name in _ENV_KEPT if name in os.environ}
+
+
+class _Kept:
+    """One stream's output, at most `_KEEP` bytes of it: the first half as it came, then the
+    latest half, with a count of the bytes dropped between them."""
+
+    def __init__(self) -> None:
+        self.head, self.tail = bytearray(), bytearray()
+        self.dropped = 0
+
+    def add(self, data: bytes) -> None:
+        room = _KEEP // 2 - len(self.head)
+        if room > 0:
+            self.head += data[:room]
+            data = data[room:]
+        self.tail += data
+        over = len(self.tail) - (_KEEP - _KEEP // 2)
+        if over > 0:
+            del self.tail[:over]
+            self.dropped += over
+
+    def text(self) -> str:
+        if not self.dropped:
+            return (self.head + self.tail).decode("utf-8", "replace")
+        cut = f"\n[{self.dropped} bytes of output cut here]\n"
+        return self.head.decode("utf-8", "replace") + cut + self.tail.decode("utf-8", "replace")
 
 
 def _end_group(pgid: int) -> None:
@@ -81,13 +111,13 @@ class _Line(asyncio.SubprocessProtocol):
 
     def __init__(self) -> None:
         loop = asyncio.get_running_loop()
-        self.out, self.err = bytearray(), bytearray()
+        self.out, self.err = _Kept(), _Kept()
         self.exited: asyncio.Future[None] = loop.create_future()
         self.drained: asyncio.Future[None] = loop.create_future()
         self._open = {1, 2}
 
     def pipe_data_received(self, fd: int, data: bytes) -> None:
-        (self.out if fd == 1 else self.err).extend(data)
+        (self.out if fd == 1 else self.err).add(data)
 
     def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
         self._open.discard(fd)
@@ -134,7 +164,7 @@ async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
         raise
     finally:
         transport.close()  # the pipes, still open where a process outside the group holds them
-    stderr = line.err.decode("utf-8", "replace")
+    stderr = line.err.text()
     if timed_out:
         stderr = (stderr + f"\nended at the {timeout:g}s timeout").strip()
     if cut:
@@ -143,7 +173,7 @@ async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
     rc = -1 if rc is None else rc
     return {
         "rc": 128 - rc if rc < 0 else rc,  # a process ended by signal N reads as a shell's 128 + N
-        "stdout": line.out.decode("utf-8", "replace"),
+        "stdout": line.out.text(),
         "stderr": stderr,
         "elapsed": round(time.monotonic() - started, 2),
         "timed_out": timed_out,
