@@ -328,6 +328,14 @@ def test_a_server_name_the_clis_configuration_key_cannot_hold_is_refused_at_cons
         CodexSession(cli=_program(tmp_path), server=name)
 
 
+def test_with_no_release_measured_every_release_is_refused_before_any_prompt(tmp_path, monkeypatch):
+    monkeypatch.setattr(codex_mod, "MEASURED", ())
+    s = CodexSession(cli=_program(tmp_path))
+    with pytest.raises(CodexError, match=r"codex-cli 0\.156\.1 .*\(none yet\).*unmeasured=True"):
+        asyncio.run(s([SYSTEM, IN0, SYS1]))
+    assert _numbered(tmp_path, "attempt") == []
+
+
 def test_the_environment_given_is_the_childs_whole_environment(tmp_path, monkeypatch):
     """`env` is all the CLI's child gets (ADR-0142): nothing of this process's environment rides
     along with it."""

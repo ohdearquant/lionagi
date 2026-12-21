@@ -395,7 +395,8 @@ class Codex:
                 )
                 note = (
                     f"{said} is not a release this backend's tools-off claim was measured on "
-                    f"({', '.join(MEASURED)}): the model may have tools no flag removes (ADR-0009/S19)"
+                    f"({', '.join(MEASURED) or 'none yet'}): the model may have tools no flag "
+                    "removes (ADR-0009/S19)"
                 )
                 if not self.unmeasured:
                     raise CodexError(
