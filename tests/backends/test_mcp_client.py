@@ -141,6 +141,44 @@ def test_a_tools_spec_is_its_schema_and_checks_its_top_level(tmp_path):
     assert request.model_dump(mode="json", by_alias=True, exclude_unset=True) == given
 
 
+def test_privileges_given_as_an_iterator_are_required_by_every_tool_and_a_bare_string_is_refused(
+    tmp_path,
+):
+    async def main():
+        async with _client(tmp_path / "log") as client:
+            built = await handlers(client, requires=iter(["net", "fs"]))
+            with pytest.raises(TypeError, match=r"pass \('net',\) for one"):
+                await handlers(client, requires="net")
+            return built
+
+    built = _go(main)
+    assert len(built) == len(NAMES)
+    assert {h.requires for h in built} == {frozenset({"net", "fs"})}
+
+
+def test_a_listing_that_never_ends_is_stopped_at_its_timeout_and_its_last_page_cancelled(tmp_path):
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, "endless", timeout=0.5) as client:
+            started = time.monotonic()
+            with pytest.raises(MCPError, match=r"did not list its tools within 0\.5 s"):
+                await client.tools()
+            took = time.monotonic() - started
+            await _until(
+                lambda: any(m.get("method") == "notifications/cancelled" for m in _log(log))
+            )
+            return took
+
+    took = _go(main)
+    assert took < 5
+    listed = [m for m in _log(log) if m.get("method") == "tools/list"]
+    # many pages, each answered at once, and the one still waiting at the deadline cancelled
+    assert len(listed) > 2
+    (cancelled,) = [m for m in _log(log) if m.get("method") == "notifications/cancelled"]
+    assert cancelled["params"]["requestId"] in {m["id"] for m in listed}
+
+
 def test_a_tools_answer_is_its_structured_content_else_its_text_and_a_failure_raises(tmp_path):
     async def main():
         async with _client(tmp_path / "log") as client:

@@ -139,6 +139,9 @@ def main():
             )
         elif method == "tools/list":
             cursor = (message.get("params") or {}).get("cursor")
+            if MODE == "endless":  # every page at once, each with a cursor it never gave before
+                answer(ident, {"tools": [], "nextCursor": str(int(cursor or 0) + 1)})
+                continue
             start = int(cursor) if cursor else 0
             page = {"tools": TOOLS[start : start + PAGE]}
             if start + PAGE < len(TOOLS):

@@ -93,7 +93,7 @@ class MCPClient:
     The server is started with `env` and the few variables a program needs to run (`PATH`, `HOME`,
     the locale and the like), never the rest of this process's environment, and in a session of its
     own, so a signal meant for this process does not reach it. `timeout` bounds the start and each
-    listing; `call_timeout`, when given, each tool call. Stopping it closes its input, then
+    listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it closes its input, then
     terminates and at last kills its process group, and waits for it."""
 
     def __init__(
@@ -166,24 +166,36 @@ class MCPClient:
         return self
 
     async def tools(self) -> list[dict[str, Any]]:
-        """Every tool the server advertises, across its pages."""
+        """Every tool the server advertises, across its pages. `timeout` bounds the listing whole,
+        so a server that answers each page at once with yet another cursor is still stopped."""
         tools: list[dict[str, Any]] = []
         cursor: Any = None
         seen: set[str] = set()
-        while True:
-            answer = await self.request(
-                "tools/list", {"cursor": cursor} if cursor else {}, self.timeout
-            )
-            page = answer.get("tools") if isinstance(answer, dict) else None
-            if not isinstance(page, list):
-                raise MCPError(f"server {self.name!r} answered tools/list without a list of tools")
-            tools += page
-            cursor = answer.get("nextCursor")
-            if not cursor:
-                return tools
-            if not isinstance(cursor, str) or cursor in seen:
-                raise MCPError(f"server {self.name!r} gave tools/list a cursor it already gave")
-            seen.add(cursor)
+        try:
+            async with asyncio.timeout(self.timeout):
+                while True:
+                    # the page waits on the listing's deadline, and is cancelled at the server
+                    # when that passes
+                    answer = await self.request("tools/list", {"cursor": cursor} if cursor else {})
+                    page = answer.get("tools") if isinstance(answer, dict) else None
+                    if not isinstance(page, list):
+                        raise MCPError(
+                            f"server {self.name!r} answered tools/list without a list of tools"
+                        )
+                    tools += page
+                    cursor = answer.get("nextCursor")
+                    if not cursor:
+                        return tools
+                    if not isinstance(cursor, str) or cursor in seen:
+                        raise MCPError(
+                            f"server {self.name!r} gave tools/list a cursor it already gave"
+                        )
+                    seen.add(cursor)
+        except TimeoutError:
+            raise MCPError(
+                f"server {self.name!r} did not list its tools within {self.timeout} s "
+                f"({len(seen) + 1} pages asked for)"
+            ) from None
 
     async def call(self, tool: str, arguments: Mapping[str, Any]) -> Any:
         """Call `tool`, by the server's own name for it. The value is the tool's structured content
@@ -531,6 +543,11 @@ async def handlers(client: MCPClient, *, requires: Iterable[str] = ()) -> list[H
     Each handler requires the privileges `requires` names. Each is a write (it waits for every earlier
     command of its turn): what a server's tool does is the server's to say, and nothing it says of
     itself is taken as a promise."""
+    if isinstance(requires, str):
+        raise TypeError(
+            f"requires={requires!r} names privileges one to an item; pass ({requires!r},) for one"
+        )
+    needs = frozenset(requires)  # once: an iterator would be spent on the first tool
     found: dict[str, str] = {}
     built = []
     for tool in await client.tools():
@@ -543,11 +560,7 @@ async def handlers(client: MCPClient, *, requires: Iterable[str] = ()) -> list[H
                 f"called {name!r}"
             )
         found[name] = tool["name"]
-        built.append(
-            Handler(
-                _spec(client.name, name, tool), _caller(client, tool["name"]), frozenset(requires)
-            )
-        )
+        built.append(Handler(_spec(client.name, name, tool), _caller(client, tool["name"]), needs))
     return built
 
 
