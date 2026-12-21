@@ -1,0 +1,429 @@
+"""The coding tools over a local tree: numbered spans, a search that reports no match and never reads
+its pattern as an option, an edit that lands only where `old` is unique, and a tree that nothing
+reaches out of, a link made after it included."""
+
+import asyncio
+import itertools
+import shutil
+from pathlib import Path
+
+import pytest
+
+from lionagi.handlers import LocalTree, code_handlers, file_handlers
+from lionagi.handlers.code import Edit, numbered, reend, replace_once
+from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
+from lionagi.runtime.actor import DEFAULT_HANDLERS
+
+
+@pytest.fixture(params=["rg", "grep"])
+def engine(request) -> str:
+    """Which search program a test's tree runs: rg where it is installed, and grep always."""
+    if request.param == "rg" and shutil.which("rg") is None:
+        pytest.skip("rg is not installed")
+    return request.param
+
+
+def scripted(*turns: str):
+    it = iter(turns)
+
+    async def backend(messages: list[Message]) -> str:
+        return next(it)
+
+    return backend
+
+
+def local(root: Path, engine: str = "grep") -> LocalTree:
+    t = LocalTree(root)
+    if engine == "grep":
+        t.rg = None
+    return t
+
+
+def sample(root: Path) -> None:
+    (root / "pkg").mkdir()
+    (root / "pkg" / "m.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return f() + 1\n")
+    (root / "notes.txt").write_text("f is one\n")
+
+
+def results(store, tree, *turns: str) -> dict:
+    """The results of a scripted run with the code and file handlers over `tree`, by alias."""
+    actor = Actor("c", store=store)
+    handlers = (*code_handlers(tree), *file_handlers(tree))
+    for handler in handlers:
+        actor.register(handler)
+    names = {h.name for h in handlers} | {h.name for h in DEFAULT_HANDLERS}
+    profile = Profile(name="c", specs=frozenset(names), system="x")
+    run = asyncio.run(
+        actor.run(profile, RunRequest(inputs=("go",), max_turns=len(turns)), scripted(*turns))
+    )
+    return {e.alias: e.content for e in run.record if e.kind is Kind.RESULT}
+
+
+def test_the_handlers_are_named_for_their_specs_and_only_edit_writes(tmp_path):
+    handlers = {h.name: h.effect for h in (*code_handlers(tmp_path), *file_handlers(tmp_path))}
+    assert handlers == {
+        "read_lines": "read",
+        "search": "read",
+        "edit": "write",
+        "read": "read",
+        "list_dir": "read",
+    }
+
+
+def test_numbered_and_replace_once_are_exact():
+    body, start, end, total = numbered("a\nb\nc\nd\n", 2, 9)
+    assert (body, start, end, total) == ("2: b\n3: c\n4: d", 2, 4, 4)
+    assert replace_once("x = 1\ny = 1\n", "y = 1", "y = 2") == "x = 1\ny = 2\n"
+    with pytest.raises(ValueError, match="occurs 2 times"):
+        replace_once("x = 1\ny = 1\n", "= 1", "= 2")
+    with pytest.raises(ValueError, match="occurs 0 times"):
+        replace_once("x = 1\n", "z", "")
+
+
+def test_read_lines_search_and_edit_over_a_tree(tmp_path, store, engine):
+    sample(tmp_path)
+    r = results(
+        store,
+        local(tmp_path, engine),
+        '<lact r1>read_lines(path="pkg/m.py", start=5, end=99)</lact>'
+        '<lact s1>search(pattern="return f", path=".")</lact>'
+        '<lact s2>search(pattern="def f", include="*.txt")</lact>'
+        '<lact s3>search(pattern="[unclosed", path=".")</lact>',
+        '<lact e1>edit(path="pkg/m.py", old="return 1\\n", new="return 2\\n")</lact>'
+        '<lact e2>edit(path="pkg/m.py", old="return f() + 1", new="return f() + 2")</lact>'
+        '<lact e3>edit(path="pkg/m.py", old="return", new="yield")</lact>',
+        "done",
+    )
+    assert r["r1"].value == "pkg/m.py lines 5-6 of 6\n5: def g():\n6:     return f() + 1"
+    assert r["s1"].value.splitlines() == ["pkg/m.py:6:    return f() + 1"]
+    assert r["s2"].value == "(no matches)"
+    # rg says "unclosed character class", GNU grep "Unmatched [", BSD grep "brackets ([ ]) not balanced"
+    assert r["s3"].ok is False and any(
+        w in r["s3"].error.lower() for w in ("unclosed", "unmatched", "balanced")
+    )
+    assert r["e1"].ok and r["e2"].ok  # two edits of one file in one turn: both land
+    assert r["e3"].ok is False and "occurs 2 times" in r["e3"].error
+    assert (tmp_path / "pkg" / "m.py").read_text() == (
+        "def f():\n    return 2\n\n\ndef g():\n    return f() + 2\n"
+    )
+
+
+def test_read_and_list_dir_over_a_tree(tmp_path, store):
+    sample(tmp_path)
+    (tmp_path / ".hidden").write_text("h\n")
+    r = results(
+        store,
+        tmp_path,
+        '<lact r>read(path="notes.txt")</lact><lact l1>list_dir()</lact>'
+        '<lact l2>list_dir(path="pkg")</lact><lact l3>list_dir(path="..")</lact>',
+        "done",
+    )
+    assert r["r"].value == "f is one\n"
+    assert r["l1"].value == [".hidden", "notes.txt", "pkg/"]
+    assert r["l2"].value == ["m.py"]
+    assert r["l3"].ok is False and "outside the tree" in r["l3"].error
+
+
+def test_a_pattern_that_starts_with_a_dash_is_searched_for_and_never_read_as_an_option(
+    tmp_path, store, engine
+):
+    (tmp_path / "cli.py").write_text('flags = ["--verbose", "-x"]\n')
+    r = results(
+        store,
+        local(tmp_path, engine),
+        '<lact a>search(pattern="--verbose")</lact>'
+        '<lact b>search(pattern="-x")</lact>'
+        '<lact c>search(pattern="--version")</lact>'
+        '<lact d>search(pattern="--files", path="cli.py")</lact>',
+        "done",
+    )
+    assert r["a"].value.splitlines() == ['cli.py:1:flags = ["--verbose", "-x"]']
+    assert r["b"].value.splitlines() == ['cli.py:1:flags = ["--verbose", "-x"]']
+    # as options these would print the program's version and its file list, and exit 0
+    assert r["c"].value == "(no matches)"
+    assert r["d"].value == "(no matches)"
+
+
+def test_search_over_a_single_file_still_prints_the_filename(tmp_path, store, engine):
+    sample(tmp_path)
+    r = results(
+        store,
+        local(tmp_path, engine),
+        '<lact s>search(pattern="return f", path="pkg/m.py")</lact>',
+        "done",
+    )
+    assert r["s"].value.splitlines() == ["pkg/m.py:6:    return f() + 1"]
+
+
+def test_search_reaches_hidden_files_but_never_the_git_directory(tmp_path, store, engine):
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "ci.yml").write_text("needle: 1\n")
+    (tmp_path / ".git" / "objects").mkdir(parents=True)
+    (tmp_path / ".git" / "HEAD").write_text("needle\n")
+    r = results(
+        store, local(tmp_path, engine), '<lact s>search(pattern="needle", path=".")</lact>', "done"
+    )
+    assert r["s"].value.splitlines() == [".github/ci.yml:1:needle: 1"]
+
+
+def test_rg_skips_what_an_ignore_file_names_in_a_tree_that_is_not_a_repository(tmp_path, store):
+    if shutil.which("rg") is None:
+        pytest.skip("rg is not installed")
+    (tmp_path / ".gitignore").write_text("build/\n")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "m.py").write_text("needle = 1\n")
+    (tmp_path / "m.py").write_text("needle = 2\n")
+    r = results(store, local(tmp_path, "rg"), '<lact s>search(pattern="needle")</lact>', "done")
+    assert r["s"].value.splitlines() == ["m.py:1:needle = 2"]
+
+
+def test_read_lines_on_an_empty_file_says_so(tmp_path, store):
+    (tmp_path / "empty.py").write_text("")
+    r = results(store, tmp_path, '<lact r>read_lines(path="empty.py")</lact>', "done")
+    assert r["r"].ok and r["r"].value == "empty.py is empty"
+
+
+def test_an_edit_keeps_a_crlf_files_other_bytes(tmp_path, store):
+    (tmp_path / "win.txt").write_bytes(b"a = 1\r\nb = 1\r\nc = 1\r\n")
+    r = results(
+        store, tmp_path, '<lact e>edit(path="win.txt", old="b = 1", new="b = 2")</lact>', "done"
+    )
+    assert r["e"].ok, r["e"].error
+    assert (tmp_path / "win.txt").read_bytes() == b"a = 1\r\nb = 2\r\nc = 1\r\n"
+
+
+def test_an_edit_keeps_each_line_of_a_mixed_endings_file(tmp_path, store):
+    (tmp_path / "mixed.txt").write_bytes(b"a = 1\r\nb = 1\nc = 1\r\nd = 1")
+    r = results(
+        store,
+        tmp_path,
+        '<lact e>edit(path="mixed.txt", old="c = 1", new="c = 2\\nc2 = 3")</lact>',
+        "done",
+    )
+    assert r["e"].ok, r["e"].error
+    assert (tmp_path / "mixed.txt").read_bytes() == b"a = 1\r\nb = 1\nc = 2\r\nc2 = 3\r\nd = 1"
+    assert reend("x\r\ny\n", "x\ny\nz\n") == "x\r\ny\nz\n"
+    assert reend("x\r\n", "w\nx\n") == "w\r\nx\r\n"
+
+
+def test_an_edit_leaves_a_bare_carriage_return_where_it_was(tmp_path, store):
+    (tmp_path / "one.txt").write_bytes(b"a\r\nb\r")
+    (tmp_path / "two.txt").write_bytes(b"x\r\r\ny\r\n")
+    r = results(
+        store,
+        tmp_path,
+        '<lact e1>edit(path="one.txt", old="a", new="A")</lact>'
+        '<lact e2>edit(path="two.txt", old="y", new="Y")</lact>',
+        "done",
+    )
+    assert r["e1"].ok and r["e2"].ok, (r["e1"].error, r["e2"].error)
+    written = ((tmp_path / "one.txt").read_bytes(), (tmp_path / "two.txt").read_bytes())
+    assert written == (b"A\r\nb\r", b"x\r\r\nY\r\n")
+
+
+def test_read_lines_shows_a_bare_carriage_return_as_text(tmp_path, store):
+    (tmp_path / "one.txt").write_bytes(b"a\r\nb\r")
+    (tmp_path / "two.txt").write_bytes(b"x\r\r\ny\r\n")
+    r = results(
+        store,
+        tmp_path,
+        '<lact r1>read_lines(path="one.txt")</lact><lact r2>read_lines(path="two.txt")</lact>',
+        "done",
+    )
+    assert r["r1"].value == "one.txt lines 1-2 of 2\n1: a\n2: b\r"
+    assert r["r2"].value == "two.txt lines 1-2 of 2\n1: x\r\n2: y"
+
+
+def _edit(root: Path):
+    (_, _, edit) = code_handlers(root)
+    return edit.fn
+
+
+@pytest.mark.parametrize(
+    ("file", "new", "want"),
+    [
+        (b"a\r\nb\r\n", "B\r\nC", b"a\r\nB\r\nC\r\n"),
+        (b"a\r\nb\r\n", "B\nC", b"a\r\nB\r\nC\r\n"),
+        (b"a\r\nb\r\n", "B\rC", b"a\r\nB\rC\r\n"),
+        (b"a\r\nb\r\n", "B\r\r\nC", b"a\r\nB\r\r\nC\r\n"),
+        (b"a\nb\n", "B\r\nC", b"a\nB\nC\n"),
+        (b"a\nb\n", "B\nC", b"a\nB\nC\n"),
+        (b"a\nb\n", "B\rC", b"a\nB\rC\n"),
+        (b"a\r\nb\nc\r\n", "B\r\nC", b"a\r\nB\nC\nc\r\n"),
+        (b"a\r\nb", "B\r\nC", b"a\r\nB\r\nC"),
+    ],
+    ids=[
+        "crlf-file-crlf-new",
+        "crlf-file-lf-new",
+        "crlf-file-bare-cr-new",
+        "crlf-file-bare-cr-then-crlf-new",
+        "lf-file-crlf-new",
+        "lf-file-lf-new",
+        "lf-file-bare-cr-new",
+        "mixed-file-crlf-new",
+        "unterminated-last-line-crlf-new",
+    ],
+)
+def test_an_edit_reads_each_crlf_of_the_replacement_as_a_line_end(tmp_path, file, new, want):
+    # a CRLF in the replacement is one line end, a bare CR in it stays text, and every new line takes
+    # the ending of the line before it
+    (tmp_path / "f.txt").write_bytes(file)
+    asyncio.run(_edit(tmp_path)(Edit(path="f.txt", old="b", new=new), None))
+    assert (tmp_path / "f.txt").read_bytes() == want
+
+
+def test_an_edit_of_a_small_corpus_matches_the_read_and_changes_no_other_line(tmp_path):
+    # every string of length 0..6 over a, CR and LF holding a CRLF: the file as read_lines shows it is
+    # what an edit matches, an edit of it to itself writes the same bytes, and in a file whose LFs all
+    # follow a CR an edit of one line leaves every other line byte-identical (with mixed endings the
+    # diff may pair an untouched line with an equal line ending otherwise, so those take only the
+    # first). The replacement is spelled with CRLF line ends, and with LF ones where no row ends in a
+    # CR of its own: an LF after a CR in the replacement is a CRLF, a line end, and the CR is not kept.
+    edit, f = _edit(tmp_path), tmp_path / "f.txt"
+
+    async def corpus() -> int:
+        edits = 0
+        strings = itertools.chain.from_iterable(
+            itertools.product("a\r\n", repeat=n) for n in range(7)
+        )
+        for chars in strings:
+            text = "".join(chars)
+            if "\r\n" not in text:
+                continue
+            shown = [row.partition(": ")[2] for row in numbered(text)[0].split("\n")]
+            tail = "\n" if text.endswith("\n") else ""
+            read = "\n".join(shown) + tail
+            f.write_bytes(text.encode())
+            await edit(
+                Edit(path="f.txt", old=read, new=text), None
+            )  # spelled as the file spells it
+            assert f.read_bytes().decode() == text, repr(text)
+            edits += 1
+            if text.count("\n") != text.count("\r\n"):
+                continue
+            lines = text.split("\n")
+            for i in range(len(shown)):
+                want = [*lines[:i], "Z\r" if i < len(lines) - 1 else "Z", *lines[i + 1 :]]
+                for end in ("\r\n", "\n"):
+                    new = end.join([*shown[:i], "Z", *shown[i + 1 :]]) + (end if tail else "")
+                    if end == "\n" and "\r\n" in new:
+                        continue
+                    f.write_bytes(text.encode())
+                    await edit(Edit(path="f.txt", old=read, new=new), None)
+                    assert f.read_bytes().decode().split("\n") == want, (repr(text), i, end)
+                    edits += 1
+        return edits
+
+    # every string once, then each line of the 161 CRLF-only ones with a CRLF replacement and, in 254
+    # of those lines, with an LF one
+    assert asyncio.run(corpus()) == 484 + 306 + 254
+
+
+def test_an_edit_keeps_the_ending_of_a_line_holding_a_unicode_separator():
+    # numbering at U+2028 (str.splitlines) while the edit matched at LF read the line before the
+    # edited one as two, and gave it back the LF of the edit side
+    before = "left\u2028right\r\ntarget = 1\r\n"
+    assert numbered(before)[3] == 2 and numbered(before)[0] == "1: left\u2028right\n2: target = 1"
+    after = replace_once(before.replace("\r\n", "\n"), "target = 1", "target = 2")
+    assert reend(before, after) == "left\u2028right\r\ntarget = 2\r\n"
+    assert reend("a\x85b\r\nc\n", "a\x85b\nC\n") == "a\x85b\r\nC\n"  # NEL likewise
+
+
+def _outside(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A file and a directory outside a tree's root, and the root."""
+    outside = tmp_path / "outside.py"
+    outside.write_text("secret = 1\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "deep.py").write_text("secret = 2\n")
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "in.py").write_text("x = 1\n")
+    return outside, elsewhere, root
+
+
+def test_the_local_tree_refuses_paths_that_leave_it(tmp_path):
+    outside, elsewhere, root = _outside(tmp_path)
+    (root / "link.py").symlink_to(outside)
+    t = LocalTree(root)
+    assert asyncio.run(t.read("in.py")) == "x = 1\n"
+    assert asyncio.run(t.read(str(root / "in.py"))) == "x = 1\n"  # absolute inside the tree is fine
+    for path in ("../outside.py", str(outside), "link.py"):
+        with pytest.raises(PermissionError, match="outside"):
+            asyncio.run(t.read(path))
+        with pytest.raises(PermissionError, match="outside"):
+            asyncio.run(t.write(path, "changed\n"))
+    for call in (t.search("secret", "..", None), t.list_dir("..")):
+        with pytest.raises(PermissionError, match="outside"):
+            asyncio.run(call)
+    assert outside.read_text() == "secret = 1\n"
+
+
+def test_a_link_out_made_after_the_tree_is_built_is_refused_by_every_tool(tmp_path, store, engine):
+    outside, elsewhere, root = _outside(tmp_path)
+    tree = local(root, engine)
+    handlers = (*code_handlers(tree), *file_handlers(tree))  # built before any link exists
+    (root / "late.py").symlink_to(outside)
+    (root / "late_dir").symlink_to(elsewhere, target_is_directory=True)
+    actor = Actor("c", store=store)
+    for handler in handlers:
+        actor.register(handler)
+    names = {h.name for h in handlers} | {h.name for h in DEFAULT_HANDLERS}
+    run = asyncio.run(
+        actor.run(
+            Profile(name="c", specs=frozenset(names), system="x"),
+            RunRequest(inputs=("go",), max_turns=2),
+            scripted(
+                '<lact r>read(path="late.py")</lact>'
+                '<lact rl>read_lines(path="late_dir/deep.py")</lact>'
+                '<lact l>list_dir(path="late_dir")</lact>'
+                '<lact s>search(pattern="secret", path="late_dir")</lact>'
+                '<lact e>edit(path="late.py", old="secret = 1", new="secret = 3")</lact>'
+                '<lact w>search(pattern="secret")</lact>',
+                "done",
+            ),
+        )
+    )
+    r = {e.alias: e.content for e in run.record if e.kind is Kind.RESULT}
+    for alias in ("r", "rl", "l", "s", "e"):
+        assert r[alias].ok is False and "outside the tree" in r[alias].error, (alias, r[alias])
+    # a search of the whole tree walks past both links: it follows none it meets
+    assert r["w"].value == "(no matches)"
+    assert outside.read_text() == "secret = 1\n"
+
+
+def test_a_tree_is_a_directory_that_exists(tmp_path):
+    with pytest.raises(NotADirectoryError):
+        LocalTree(tmp_path / "missing")
+    (tmp_path / "f").write_text("")
+    with pytest.raises(NotADirectoryError):
+        LocalTree(tmp_path / "f")
+
+
+def test_a_tree_given_as_any_tree_object_is_used_as_it_is(store):
+    class Memory:
+        def __init__(self) -> None:
+            self.files = {"a.py": "x = 1\n"}
+
+        async def read(self, path: str) -> str:
+            return self.files[path]
+
+        async def write(self, path: str, text: str) -> None:
+            self.files[path] = text
+
+        async def search(self, pattern: str, path: str, include: str | None) -> str:
+            return "".join(f"{p}:1:{t}" for p, t in self.files.items() if pattern in t)
+
+        async def list_dir(self, path: str) -> list[str]:
+            return sorted(self.files)
+
+    memory = Memory()
+    r = results(
+        store,
+        memory,
+        '<lact e>edit(path="a.py", old="x = 1", new="x = 2")</lact>',
+        '<lact s>search(pattern="x = 2")</lact><lact l>list_dir()</lact>',
+        "done",
+    )
+    assert memory.files == {"a.py": "x = 2\n"}
+    assert r["s"].value == "a.py:1:x = 2\n" and r["l"].value == ["a.py"]
