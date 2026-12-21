@@ -155,6 +155,16 @@ def test_headers_sent_slowly_over_tls_are_cut_at_the_request_timeout(
     server_end, monkeypatch, tmp_path
 ):
     server_context, client_context = _tls_pair(tmp_path)
+    handshakes = []
+
+    class _Checked(ssl.SSLSocket):
+        """A socket class of the caller's, checking the peer in its handshake."""
+
+        def do_handshake(self, *args, **kwargs):
+            super().do_handshake(*args, **kwargs)
+            handshakes.append(self.getpeercert()["subjectAltName"])
+
+    client_context.sslsocket_class = _Checked
     opener = _transport._build_opener(
         urllib.request.ProxyHandler({}), _transport._BoundHTTPSHandler(context=client_context)
     )
@@ -168,6 +178,8 @@ def test_headers_sent_slowly_over_tls_are_cut_at_the_request_timeout(
         stop.set()
         server.join(5)
     assert took < 1.5
+    # the caller's own check ran in the handshake, behind the bound socket
+    assert handshakes == [(("DNS", _HOST),)]
 
 
 def test_outside_a_send_a_socket_keeps_its_timeout():
@@ -177,30 +189,83 @@ def test_outside_a_send_a_socket_keeps_its_timeout():
         assert sock.gettimeout() == 7.0
 
 
-def test_a_connection_is_made_within_what_is_left_of_the_request(monkeypatch):
+def _addresses(n: int) -> list:
+    return [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (f"192.0.2.{i}", 443))
+        for i in range(1, n + 1)
+    ]
+
+
+@pytest.fixture
+def sending():
+    def until(seconds: float) -> None:
+        _transport._SENDING.ends = time.monotonic() + seconds
+
+    yield until
+    _transport._SENDING.ends = None
+
+
+def test_each_address_is_tried_within_what_is_left_of_the_request(monkeypatch, sending):
+    tried = []
+
+    class _Socket(_transport._BoundSocket):
+        def connect(self, where):
+            tried.append((where, self.gettimeout()))
+            if len(tried) == 1:
+                raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _addresses(2))
+    monkeypatch.setattr(_transport, "_BoundSocket", _Socket)
+    sending(5.0)
+    with _transport._bound_connection((_HOST, 443), 30.0) as sock:
+        assert isinstance(sock, _Socket)
+    # the first address refused, the second connected; each was given only what was left
+    assert [where for where, _ in tried] == [("192.0.2.1", 443), ("192.0.2.2", 443)]
+    assert 0 < tried[1][1] <= tried[0][1] <= 5.0
+
+
+def test_addresses_that_do_not_answer_end_the_connect_at_the_request_timeout(monkeypatch, sending):
+    tried = []
+
+    class _Silent(_transport._BoundSocket):
+        def connect(self, where):
+            tried.append(where)
+            time.sleep(self.gettimeout())  # an address that never answers, until its timeout
+            raise TimeoutError("timed out")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _addresses(3))
+    monkeypatch.setattr(_transport, "_BoundSocket", _Silent)
+    sending(0.3)
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError):
+        _transport._bound_connection((_HOST, 443), 30.0)
+    # one address took the whole timeout, and no other was tried after it
+    assert time.monotonic() - t0 < 1.0 and len(tried) == 1
+
+
+def test_a_slow_name_lookup_is_cut_at_the_request_timeout(monkeypatch, sending):
+    def slow(*args, **kwargs):
+        time.sleep(3.0)
+        return _addresses(1)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    sending(0.3)
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError):
+        _transport._bound_connection((_HOST, 443), 30.0)
+    assert time.monotonic() - t0 < 1.0
+
+
+def test_past_the_request_time_nothing_is_looked_up_or_connected(monkeypatch):
     asked = []
-    ours, theirs = socket.socketpair()
-
-    def create_connection(address, timeout, source_address=None):
-        asked.append(timeout)
-        ours.settimeout(timeout)
-        return ours
-
-    monkeypatch.setattr(socket, "create_connection", create_connection)
-    _transport._SENDING.ends = time.monotonic() + 5.0
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: asked.append(a) or _addresses(1))
+    _transport._SENDING.ends = time.monotonic() - 1.0
     try:
-        with _transport._bound_connection((_HOST, 443), 30.0) as sock:
-            assert isinstance(sock, _transport._BoundSocket)
-            assert 0 < sock.gettimeout() <= 5.0
-        assert len(asked) == 1 and 0 < asked[0] <= 5.0
-        # past the request's time, no connection is attempted
-        _transport._SENDING.ends = time.monotonic() - 1.0
         with pytest.raises(TimeoutError):
             _transport._bound_connection((_HOST, 443), 30.0)
-        assert len(asked) == 1
     finally:
         _transport._SENDING.ends = None
-        theirs.close()
+    assert asked == []
 
 
 def test_the_backends_open_http_and_https_with_the_bound_handlers():
@@ -213,6 +278,19 @@ def test_a_tls_connection_wraps_its_socket_as_a_bound_one():
     conn = _transport._BoundHTTPSConnection(_HOST)
     assert conn._create_connection is _transport._bound_connection
     assert conn._context.sslsocket_class is _transport._BoundSSLSocket
+
+
+def test_a_context_with_its_own_socket_class_keeps_it_behind_the_bound_one():
+    class _Pinned(ssl.SSLSocket):
+        pass
+
+    context = ssl.create_default_context()
+    context.sslsocket_class = _Pinned
+    conn = _transport._BoundHTTPSConnection(_HOST, context=context)
+    bound = conn._context.sslsocket_class
+    assert issubclass(bound, _Pinned) and issubclass(bound, _transport._BoundTLS)
+    # made once for the class, and never stacked on itself
+    assert _transport._bound_tls(_Pinned) is bound and _transport._bound_tls(bound) is bound
 
 
 def test_a_handler_for_a_scheme_stands_in_for_its_bound_one():

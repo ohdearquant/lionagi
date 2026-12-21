@@ -10,6 +10,7 @@ import base64
 import datetime
 import email.utils
 import http.client
+import ipaddress
 import json
 import math
 import re
@@ -84,9 +85,10 @@ class _BoundSocket(socket.socket):
         return super().sendall(*args, **kwargs)
 
 
-class _BoundSSLSocket(ssl.SSLSocket):
-    """A TLS connection's socket, every wait cut by `_bound`: `recv` and `recv_into` read through
-    `read`, and `sendall` sends through `send`."""
+class _BoundTLS:
+    """Cuts every wait of a TLS socket by `_bound`: `recv` and `recv_into` read through `read`, and
+    `sendall` sends through `send`. Put in front of the socket class a context already has, so what
+    that class does in its handshake or its reads still runs."""
 
     def do_handshake(self, *args, **kwargs):
         _bound(self)
@@ -101,19 +103,95 @@ class _BoundSSLSocket(ssl.SSLSocket):
         return super().send(*args, **kwargs)
 
 
+class _BoundSSLSocket(_BoundTLS, ssl.SSLSocket):
+    """A TLS connection's socket where the context has the standard socket class."""
+
+
+# each socket class a context had, with `_BoundTLS` in front of it
+_BOUND_TLS: dict[type, type] = {ssl.SSLSocket: _BoundSSLSocket}
+_BOUND_TLS_LOCK = threading.Lock()
+
+
+def _bound_tls(cls: type) -> type:
+    """*cls* with `_BoundTLS` in front of it, made once per class; a class that has it already is
+    returned as it is."""
+    if issubclass(cls, _BoundTLS):
+        return cls
+    with _BOUND_TLS_LOCK:
+        bound = _BOUND_TLS.get(cls)
+        if bound is None:
+            bound = _BOUND_TLS[cls] = type(f"_Bound{cls.__name__}", (_BoundTLS, cls), {})
+        return bound
+
+
+def _time_left(ends: float) -> float:
+    left = ends - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("timed out")
+    return left
+
+
+def _resolve(host: str, port: int, ends: float) -> list:
+    """The addresses of *host*, looked up within what is left of the request. The lookup cannot be
+    cut short, so it runs in a thread of its own; past the time left it is left to finish there and
+    the request ends with `TimeoutError`. A host given as an address is not looked up."""
+    left = _time_left(ends)
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    found: dict = {}
+
+    def look() -> None:
+        try:
+            found["infos"] = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+        except Exception as exc:  # handed to the request's thread, raised there
+            found["error"] = exc
+
+    lookup = threading.Thread(target=look, name="lionagi-resolve", daemon=True)
+    lookup.start()
+    lookup.join(left)
+    if lookup.is_alive():
+        raise TimeoutError("timed out")
+    if "error" in found:
+        raise found["error"]
+    return found["infos"]
+
+
 def _bound_connection(address, timeout, source_address=None) -> _BoundSocket:
-    """What `http.client` connects with, connected within what is left of the request, as a
-    `_BoundSocket`. The host's name is resolved before the connect and is not bounded here."""
+    """What `http.client` connects with, as a `_BoundSocket`. In a send, the host's name is looked up
+    and each of its addresses tried in turn within what is left of the request, as
+    `socket.create_connection` tries them, so neither a slow lookup nor a run of unreachable
+    addresses takes longer than the request's timeout. Outside a send it is `create_connection`."""
     ends = getattr(_SENDING, "ends", None)
-    if ends is not None:
-        timeout = ends - time.monotonic()
-        if timeout <= 0:
-            raise TimeoutError("timed out")
-    sock = socket.create_connection(address, timeout, source_address)
-    wait = sock.gettimeout()
-    bound = _BoundSocket(sock.family, sock.type, sock.proto, sock.detach())
-    bound.settimeout(wait)
-    return bound
+    if ends is None:
+        sock = socket.create_connection(address, timeout, source_address)
+        wait = sock.gettimeout()
+        bound = _BoundSocket(sock.family, sock.type, sock.proto, sock.detach())
+        bound.settimeout(wait)
+        return bound
+    host, port = address
+    error: OSError | None = None
+    for family, kind, proto, _name, where in _resolve(host, port, ends):
+        sock = None
+        try:
+            sock = _BoundSocket(family, kind, proto)
+            sock.settimeout(_time_left(ends))
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            return sock
+        except OSError as exc:
+            if sock is not None:
+                sock.close()
+            error = exc
+            if isinstance(exc, TimeoutError) and ends <= time.monotonic():
+                break
+    if error is None:
+        raise OSError("getaddrinfo returns an empty list")
+    raise error
 
 
 class _BoundHTTPConnection(http.client.HTTPConnection):
@@ -127,8 +205,9 @@ class _BoundHTTPSConnection(http.client.HTTPSConnection):
         super().__init__(*args, **kwargs)
         self._create_connection = _bound_connection
         # the context this connection wraps its socket with; set on the context, as `ssl` documents,
-        # because the socket is made inside the wrap
-        self._context.sslsocket_class = _BoundSSLSocket
+        # because the socket is made inside the wrap. The class the context has stays behind the bound
+        # one, so a check it makes still runs; outside a send the bound class changes nothing
+        self._context.sslsocket_class = _bound_tls(self._context.sslsocket_class)
 
 
 _BOUND = {
