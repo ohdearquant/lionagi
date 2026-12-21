@@ -14,21 +14,35 @@ _HERE = Path(__file__).resolve().parent
 
 # What a garbage collection during a runtime test finalizes for another module in a shared run: an
 # event loop, a socket or a SQLite connection left open there (`with sqlite3.connect(...)` commits
-# and does not close, and from Python 3.13 an unclosed connection reports when it is collected).
-# pytest words each as `Exception ignored in: <object>`, and a filter's message cannot hold a colon,
-# so `.` stands for it. Python 3.14 words the SQLite one `Exception ignored while finalizing database
-# connection <object>`, so that wording is listed too. Any other unraisable error stays an error. The
-# runtime's own SQLite stores are closed when each test ends (`_close_stores`).
+# and does not close, and from Python 3.13 an unclosed connection reports when it is collected), and
+# a child process another module started with asyncio and left unclosed: its transport, its pipes'
+# transports and the pipe files, opened from a descriptor number (any file another module opened
+# by number reads the same and is ignored with them, as any socket or connection is). The runtime
+# starts no child process and holds no descriptor number of its own (`test_leak_filters`), so such
+# a leak is never the runtime's. pytest words each as `Exception ignored in:
+# <object>`, and a filter's message cannot hold a colon, so `.` stands for it. Python 3.14 words
+# them `Exception ignored while finalizing database connection <object>`, `... while calling
+# deallocator <function>` and `... while finalizing file <object>`, so those wordings are listed too.
+# Any other unraisable error stays an error, a file opened by its path among them. The runtime's own
+# SQLite stores are closed when each test ends (`_close_stores`).
+_DELETERS = (
+    r"(BaseEventLoop|BaseSubprocessTransport|_UnixReadPipeTransport|_UnixWritePipeTransport)"
+)
 _LEAKED = (
     *(
         f"ignore:Exception ignored in. {obj}:pytest.PytestUnraisableExceptionWarning"
         for obj in (
-            r"<function BaseEventLoop\.__del__ ",
+            rf"<function {_DELETERS}\.__del__ ",
             r"<socket\.socket ",
             r"<sqlite3\.Connection ",
+            r"<_io\.FileIO name=\d+ ",
         )
     ),
     "ignore:Exception ignored while finalizing database connection <sqlite3\\.Connection "
+    ":pytest.PytestUnraisableExceptionWarning",
+    rf"ignore:Exception ignored while calling deallocator <function {_DELETERS}\.__del__ "
+    ":pytest.PytestUnraisableExceptionWarning",
+    r"ignore:Exception ignored while finalizing file <_io\.FileIO name=\d+ "
     ":pytest.PytestUnraisableExceptionWarning",
 )
 
@@ -41,9 +55,9 @@ settings.register_profile("runtime-deep", max_examples=20_000, deadline=None, pr
 
 def pytest_collection_modifyitems(config, items):
     # Beside the rest of the suite, a garbage collection during a runtime test can finalize an event
-    # loop or a socket another module leaked, and the warning lands on that test. In such a run the
-    # runtime's tests ignore those two and nothing else (`_LEAKED`); run alone, as the runtime's own
-    # job runs them, they stay errors.
+    # loop, a socket, a connection or a child process another module leaked, and the warning lands on
+    # that test. In such a run the runtime's tests ignore those and nothing else (`_LEAKED`); run
+    # alone, as the runtime's own job runs them, they stay errors.
     shared = any(_HERE not in Path(item.path).resolve().parents for item in items)
     for item in items:
         if _HERE in Path(item.path).resolve().parents:
