@@ -7,6 +7,7 @@ default set and no wildcard, so a tool the model may use is one the application 
 from __future__ import annotations
 
 import os
+import weakref
 from collections.abc import Iterable
 
 from lionagi.runtime.actor import Actor
@@ -16,6 +17,10 @@ from .code import Tree, _as_tree, _handlers
 __all__ = ("BUILTIN", "builtin")
 
 BUILTIN = ("read", "list_dir", "read_lines", "search", "edit")  # every name `builtin` takes
+
+# every handler `builtin` registered, on any actor: a name is ours to re-point only when its handler
+# is one of these, since an application's own handler may be built on the same spec class
+_OURS: weakref.WeakSet = weakref.WeakSet()
 
 
 def builtin(
@@ -44,12 +49,12 @@ def builtin(
     taken = [
         name
         for name in names
-        if (held := actor.operable.get(name)) is not None and held is not made[name].spec
+        if (held := actor.handlers.get(name)) is not None and held not in _OURS
     ]
     if taken:
         raise ValueError(
             f"another tool on this actor is named {', '.join(map(repr, taken))}; nothing was registered"
         )
     for name in names:
-        actor.register(made[name])
+        _OURS.add(actor.register(made[name]))
     return frozenset(names)
