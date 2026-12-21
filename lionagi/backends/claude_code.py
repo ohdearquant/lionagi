@@ -20,8 +20,9 @@ built-in tools off, every tool call reaches the turn's server and is checked whe
 Before any prompt goes out a backend reads the program's release and refuses one `MEASURED` does not
 name. It reads the file the program's path names with every link followed, starts that file and no
 other, and reads the release again whenever the path comes to name another file or the file there is
-replaced (an updater repoints the link), so no call starts a release that was not read. A release is
-measured by asking the model for its tools through a backend built with `unmeasured=True`, which
+replaced (an updater repoints the link), so no call starts a release that was not read, short of a
+file replaced between that look at its identity and the start: a window the check does not close.
+A release is measured by asking the model for its tools through a backend built with `unmeasured=True`, which
 notes the release on every call, then added to `MEASURED`.
 
 The child's environment is the one the backend is given, and with none a short list of this
@@ -34,8 +35,8 @@ error is raised: the CLI's own result envelope when it printed one (a refused tu
 else one whose cost is unknown, whatever failed (the start itself, output that is not text or holds
 no result object, a figure that is not a number). A call refused before its program is asked to start
 (a release not measured, a run the actor does not hold, tools that cannot be offered, a server that
-cannot open) leaves nothing on `calls` and its session as it was. The error carries the CLI's whole detail; the copy on `calls` keeps its head and tail within
-`_DIAGNOSTIC_CHARS` characters, counting what it left out. A session whose call failed or was
+cannot open) leaves nothing on `calls` and its session as it was. The error carries the CLI's whole
+detail; the copy on `calls` keeps its head and tail within `_DIAGNOSTIC_CHARS` characters, counting what it left out. A session whose call failed or was
 cancelled starts over from the view at its next call, and never goes on in a thread that call
 touched.
 """
@@ -64,7 +65,9 @@ __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 # the program's releases whose tools were measured through this backend as built: the model offered
 # only the turn's server tools, called by name with no tool search between. Every other release is
 # refused before any prompt, so each upgrade stops the backend until its release is measured (lion1
-# ADR-0009 S22, S23)
+# ADR-0009 S22, S23). 2.1.353 was also measured with no environment given (2026-12-21): started
+# under `_ENV_KEPT` alone with the fixed flags, it found its login through the home directory with
+# no provider key and answered one turn
 MEASURED: tuple[str, ...] = ("2.1.353",)
 
 
@@ -208,7 +211,8 @@ class ClaudeCodeSession:
     actor: Actor | None = None
     server: str = "lionagi"
     # None: 1 for the chat shape, no cap for one that acts. An acting session refuses 1: a model turn
-    # that calls a tool ends before its result, so a call held to one turn could act and never answer
+    # that calls a tool ends before its result, so a call held to one turn could act and never answer.
+    # With no cap, an acting call is bounded by `timeout` alone
     max_turns: int | None = None
     effort: str | None = (
         None  # the CLI's --effort (low, medium, high, xhigh, max); None = its default

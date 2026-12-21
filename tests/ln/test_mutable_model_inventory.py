@@ -560,6 +560,20 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "model-config-value",
         "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='alias_generator', value=Name(id='_to_camel', ctx=Load())), keyword(arg='populate_by_name', value=Constant(value=True)), keyword(arg='extra', value=Constant(value='forbid'))]))",
     ): "a config whose alias generator is a callable",
+    # A backend dataclass (no model) keeping one session per run: its session state is parked and
+    # restored by name, from a fixed tuple of field names or a call's own outcome:
+    (
+        "lionagi.backends.claude_code",
+        "ClaudeCodeSession._keep",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='key', ctx=Load()), Name(id='value', ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
+    (
+        "lionagi.backends.claude_code",
+        "ClaudeCodeSession._switch",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='k', ctx=Load()), Subscript(value=Name(id='saved', ctx=Load()), slice=Name(id='k', ctx=Load()), ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
     # An attribute assignment whose owner is not a plain name; here each increments a
     # counter field on an object held in a dict slot:
     (
