@@ -285,7 +285,7 @@ def test_an_edit_reads_each_crlf_of_the_replacement_as_a_line_end(tmp_path, file
 
 def test_an_edit_of_a_small_corpus_matches_the_read_and_changes_no_other_line(tmp_path):
     # every string of length 0..6 over a, CR and LF holding a CRLF: the file as read_lines shows it is
-    # what an edit matches, an edit of it to itself writes the same bytes, and in a file whose LFs all
+    # what an edit matches, an edit of it to itself is refused and leaves the bytes, and in a file whose LFs all
     # follow a CR an edit of one line leaves every other line byte-identical (with mixed endings the
     # diff may pair an untouched line with an equal line ending otherwise, so those take only the
     # first). The replacement is spelled with CRLF line ends, and with LF ones where no row ends in a
@@ -305,9 +305,12 @@ def test_an_edit_of_a_small_corpus_matches_the_read_and_changes_no_other_line(tm
             tail = "\n" if text.endswith("\n") else ""
             read = "\n".join(shown) + tail
             f.write_bytes(text.encode())
-            await edit(
-                Edit(path="f.txt", old=read, new=text), None
-            )  # spelled as the file spells it
+            spelled = Edit(path="f.txt", old=read, new=text)  # as the file spells it
+            if text.replace("\r\n", "\n") == read.replace("\r\n", "\n"):  # one text, as matched
+                with pytest.raises(ValueError, match="same text"):
+                    await edit(spelled, None)
+            else:
+                await edit(spelled, None)
             assert f.read_bytes().decode() == text, repr(text)
             edits += 1
             if text.count("\n") != text.count("\r\n"):
@@ -473,6 +476,29 @@ def test_an_edit_that_changes_nothing_is_refused(tmp_path, store):
     assert r["e"].ok is False and "same text" in r["e"].error
 
 
+def test_an_edit_whose_new_differs_only_in_line_endings_is_refused(tmp_path):
+    # a CRLF in `new` is written as the file's own ending, so this edit would rewrite nothing
+    (tmp_path / "a.py").write_bytes(b"x = 1\ny = 2\n")
+    edit = c._handlers(LocalTree(tmp_path))["edit"].fn
+    with pytest.raises(ValueError, match="same text"):
+        asyncio.run(edit(Edit(path="a.py", old="x = 1\n", new="x = 1\r\n"), None))
+    assert (tmp_path / "a.py").read_bytes() == b"x = 1\ny = 2\n"
+
+
+def test_read_lines_past_the_end_says_there_is_no_such_line(tmp_path, store):
+    (tmp_path / "six.py").write_text("".join(f"{n}\n" for n in range(6)))
+    r = results(store, tmp_path, '<lact r>read_lines(path="six.py", start=99)</lact>', "done")
+    assert r["r"].ok and r["r"].value == "six.py has 6 lines; there is no line 99"
+
+
+def test_a_fifo_in_the_tree_is_refused_without_waiting_on_it(tmp_path, store):
+    os.mkfifo(tmp_path / "pipe")  # no writer: an open that waits for one never returns
+    began = time.monotonic()
+    r = results(store, tmp_path, '<lact r>read(path="pipe")</lact>', "done")
+    assert r["r"].ok is False and "pipe is not a regular file" in r["r"].error
+    assert time.monotonic() - began < 5
+
+
 def test_two_edits_of_one_file_at_once_both_land():
     class Slow:
         """A tree whose read and write yield, so two unlocked edits would both read the old text."""
@@ -577,6 +603,41 @@ def test_rg_reads_no_ignore_file_above_the_tree(tmp_path, store):
     assert r["s"].value.splitlines() == ["m.py:1:needle = 1"]
 
 
+@pytest.mark.parametrize(
+    ("printed", "complaint", "value"),
+    [
+        ("m.py:1:needle = 1", "{above}: line 2: error parsing glob '['", ["m.py:1:needle = 1"]),
+        ("", "{above}: line 2: error parsing glob '['", None),
+        (
+            "m.py:1:needle = 1",
+            "./sub: Permission denied (os error 13)",
+            ["m.py:1:needle = 1", "[search: rg: ./sub: Permission denied (os error 13)]"],
+        ),
+    ],
+    ids=["matches", "no-match", "in-tree-kept"],
+)
+def test_an_ignore_file_above_the_tree_rg_cannot_parse_fails_nothing_and_names_no_host_path(
+    tmp_path, store, printed, complaint, value
+):
+    # rg parses the ignore files above the tree even under --no-ignore-parent and exits 2 on one it
+    # cannot read; a stand-in prints what rg prints, so the case runs where rg is not installed
+    root = tmp_path / "tree"
+    root.mkdir()
+    fake = tmp_path / "rg"
+    line = complaint.format(above=tmp_path / ".gitignore")
+    fake.write_text(f"#!/bin/sh\nprintf '%s' {printed!r}\necho \"rg: {line}\" >&2\nexit 2\n")
+    fake.chmod(0o755)
+    tree = LocalTree(root)
+    tree.rg = str(fake)
+    r = results(store, tree, '<lact s>search(pattern="needle")</lact>', "done")
+    assert r["s"].ok, r["s"].error
+    if value is None:
+        assert r["s"].value == "(no matches)"
+    else:
+        assert r["s"].value.splitlines() == value
+    assert str(tmp_path) not in r["s"].value
+
+
 def test_an_error_names_the_path_given_never_where_the_tree_sits(tmp_path, store):
     (tmp_path / "pkg").mkdir()
     r = results(
@@ -615,6 +676,17 @@ def test_builtin_refuses_a_name_another_tool_holds_and_registers_nothing(tmp_pat
     with pytest.raises(ValueError, match="'read'"):
         builtin(actor, tmp_path, enable=["list_dir", "read"])
     assert "list_dir" not in actor.handlers and actor.handlers["read"].fn is mine
+
+
+def test_builtin_refuses_an_application_tool_built_on_its_own_spec(tmp_path, store):
+    async def mine(req, ctx):
+        return "mine"
+
+    actor = Actor("c", store=store)
+    actor.register(Handler(c.Read, mine, effect="read"))  # the built-in's spec, the app's function
+    with pytest.raises(ValueError, match="'read'"):
+        builtin(actor, tmp_path, enable=["read"])
+    assert actor.handlers["read"].fn is mine
 
 
 def test_a_second_builtin_call_re_points_its_tools(tmp_path, store):
