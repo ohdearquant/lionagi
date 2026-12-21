@@ -9,10 +9,14 @@ import asyncio
 import base64
 import datetime
 import email.utils
+import http.client
+import ipaddress
 import json
 import math
 import re
 import socket
+import ssl
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -39,18 +43,307 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# when, on `time.monotonic`, the request `_open` is sending on this thread must have its response's
+# status line and headers by; unset outside a send
+_SENDING = threading.local()
+
+
+def _bound(sock: socket.socket) -> None:
+    """Cuts *sock*'s wait for its next operation to what is left of the request this thread is sending.
+    A socket timeout bounds one operation, and a connect, a TLS handshake or a `sendall` as a whole,
+    but each read alone: a server or proxy that sends a few bytes at a time keeps the tunnel's reply
+    or the response's status line and headers coming as long as it likes. Cut before each operation,
+    the request's timeout bounds them all together. Past it, `TimeoutError`; outside a send the
+    socket's timeout is left as it is."""
+    ends = getattr(_SENDING, "ends", None)
+    if ends is None:
+        return
+    left = ends - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("timed out")
+    sock.settimeout(left)
+
+
+class _BoundSocket(socket.socket):
+    """A plain connection's socket, every wait cut by `_bound`: the proxy tunnel's reply is read on it,
+    and a plain-http request is sent and answered on it."""
+
+    def recv(self, *args, **kwargs):
+        _bound(self)
+        return super().recv(*args, **kwargs)
+
+    def recv_into(self, *args, **kwargs):
+        _bound(self)
+        return super().recv_into(*args, **kwargs)
+
+    def send(self, *args, **kwargs):
+        _bound(self)
+        return super().send(*args, **kwargs)
+
+    def sendall(self, *args, **kwargs):
+        _bound(self)
+        return super().sendall(*args, **kwargs)
+
+
+class _BoundTLS:
+    """Cuts every wait of a TLS socket by `_bound`: `recv` and `recv_into` read through `read`, and
+    `sendall` sends through `send`. Put in front of the socket class a context already has, so what
+    that class does in its handshake or its reads still runs."""
+
+    def do_handshake(self, *args, **kwargs):
+        _bound(self)
+        return super().do_handshake(*args, **kwargs)
+
+    def read(self, *args, **kwargs):
+        _bound(self)
+        return super().read(*args, **kwargs)
+
+    def send(self, *args, **kwargs):
+        _bound(self)
+        return super().send(*args, **kwargs)
+
+
+class _BoundSSLSocket(_BoundTLS, ssl.SSLSocket):
+    """A TLS connection's socket where the context has the standard socket class."""
+
+
+# each socket class a context had, with `_BoundTLS` in front of it
+_BOUND_TLS: dict[type, type] = {ssl.SSLSocket: _BoundSSLSocket}
+_BOUND_TLS_LOCK = threading.Lock()
+
+
+def _bound_tls(cls: type) -> type:
+    """*cls* with `_BoundTLS` in front of it, made once per class; a class that has it already is
+    returned as it is."""
+    if issubclass(cls, _BoundTLS):
+        return cls
+    with _BOUND_TLS_LOCK:
+        bound = _BOUND_TLS.get(cls)
+        if bound is None:
+            bound = _BOUND_TLS[cls] = type(f"_Bound{cls.__name__}", (_BoundTLS, cls), {})
+        return bound
+
+
+def _time_left(ends: float) -> float:
+    left = ends - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("timed out")
+    return left
+
+
+class _Lookup:
+    """One lookup of a name and port, run in a thread of its own; every request that asks for that
+    name and port while it runs waits on this one."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self.key = (host, port)
+        self.done = threading.Event()
+        self.infos: list | None = None
+        self.error: Exception | None = None
+
+    def run(self) -> None:
+        try:
+            self.infos = socket.getaddrinfo(*self.key, 0, socket.SOCK_STREAM)
+        except Exception as exc:  # handed to each request waiting on it, raised there
+            self.error = exc
+        finally:
+            _forget(self)
+            self.done.set()
+
+
+# the lookups running now, one per name and port: a resolver that never answers holds one thread per
+# name a request asked for, never one per request
+_LOOKUPS: dict[tuple[str, int], _Lookup] = {}
+_LOOKUPS_LOCK = threading.Lock()
+# names looked up at once; while this many wait on the resolver, a request for another name fails at once
+_LOOKUPS_MAX = 32
+
+
+def _forget(lookup: _Lookup) -> None:
+    with _LOOKUPS_LOCK:
+        if _LOOKUPS.get(lookup.key) is lookup:
+            del _LOOKUPS[lookup.key]
+
+
+def _resolve(host: str, port: int, ends: float) -> list:
+    """The addresses of *host*, looked up within what is left of the request. The lookup cannot be
+    cut short, so it runs in a thread of its own; past the time left it is left to finish there and
+    the request ends with `TimeoutError`. A request for a name and port already being looked up waits
+    on that lookup instead of starting another, and while `_LOOKUPS_MAX` lookups are running a request
+    for any other name ends with `OSError`. A host given as an address is not looked up."""
+    left = _time_left(ends)
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    with _LOOKUPS_LOCK:
+        lookup = _LOOKUPS.get((host, port))
+        if lookup is None:
+            if len(_LOOKUPS) >= _LOOKUPS_MAX:
+                raise OSError(f"{_LOOKUPS_MAX} name lookups are already waiting on the resolver")
+            lookup = _LOOKUPS[(host, port)] = _Lookup(host, port)
+            try:
+                threading.Thread(target=lookup.run, name="lionagi-resolve", daemon=True).start()
+            except BaseException:
+                del _LOOKUPS[(host, port)]
+                raise
+    if not lookup.done.wait(left):
+        raise TimeoutError("timed out")
+    if lookup.error is not None:
+        raise lookup.error
+    return lookup.infos
+
+
+def _bound_connection(address, timeout, source_address=None) -> _BoundSocket:
+    """What `http.client` connects with, as a `_BoundSocket`. In a send, the host's name is looked up
+    and each of its addresses tried in turn within what is left of the request, as
+    `socket.create_connection` tries them, so neither a slow lookup nor a run of unreachable
+    addresses takes longer than the request's timeout. Outside a send it is `create_connection`."""
+    ends = getattr(_SENDING, "ends", None)
+    if ends is None:
+        sock = socket.create_connection(address, timeout, source_address)
+        wait = sock.gettimeout()
+        bound = _BoundSocket(sock.family, sock.type, sock.proto, sock.detach())
+        bound.settimeout(wait)
+        return bound
+    host, port = address
+    error: OSError | None = None
+    for family, kind, proto, _name, where in _resolve(host, port, ends):
+        sock = None
+        try:
+            sock = _BoundSocket(family, kind, proto)
+            sock.settimeout(_time_left(ends))
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            return sock
+        except OSError as exc:
+            if sock is not None:
+                sock.close()
+            error = exc
+            if isinstance(exc, TimeoutError) and ends <= time.monotonic():
+                break
+    if error is None:
+        raise OSError("getaddrinfo returns an empty list")
+    raise error
+
+
+class _BoundHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _bound_connection
+
+
+class _BoundHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _bound_connection
+        # the context this connection wraps its socket with; set on the context, as `ssl` documents,
+        # because the socket is made inside the wrap. The class the context has stays behind the bound
+        # one, so a check it makes still runs; outside a send the bound class changes nothing
+        self._context.sslsocket_class = _bound_tls(self._context.sslsocket_class)
+
+
+_BOUND = {
+    http.client.HTTPConnection: _BoundHTTPConnection,
+    http.client.HTTPSConnection: _BoundHTTPSConnection,
+}
+
+
+class _BoundOpen:
+    """Opens each connection as its bound kind, so the request's timeout bounds everything up to
+    the response's headers (`_bound`)."""
+
+    def do_open(self, http_class, req, **http_conn_args):
+        return super().do_open(_BOUND.get(http_class, http_class), req, **http_conn_args)
+
+
+class _BoundHTTPHandler(_BoundOpen, urllib.request.HTTPHandler):
+    pass
+
+
+class _BoundHTTPSHandler(_BoundOpen, urllib.request.HTTPSHandler):
+    pass
+
+
+# what a handler defines to open a connection itself: any of them takes part in opening a request
+_OPENS = ("default_open", "http_open", "https_open")
+# how each bound handler opens its scheme: urllib's own `<scheme>_open`, which hands its connection
+# class to `_BoundOpen.do_open`, which opens it bound. A subclass that replaces either opens its
+# connections its own way, whatever its class says
+_KEPT = (
+    (_BoundHTTPHandler, "http_open", urllib.request.HTTPHandler.http_open),
+    (_BoundHTTPSHandler, "https_open", urllib.request.HTTPSHandler.https_open),
+)
+
+
 def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
     """The standard handlers, the environment's proxies among them as `urlopen` has them, with every
-    redirect refused; *handlers* are added after them."""
-    return urllib.request.build_opener(_NoRedirect, *handlers)
+    redirect refused and http and https opened by the bound handlers; *handlers* are added after
+    them.
+
+    A handler that can open a connection itself, whatever its class (one that defines
+    `default_open`, `http_open` or `https_open`), must be a bound handler: a subclass of
+    `_BoundHTTPHandler` opening http, or of `_BoundHTTPSHandler` opening https, which then stands in
+    for the bound handler of its scheme. Any other would open its connections unbound, and a response
+    sent slowly would outlast the request's timeout, so it is refused with `TypeError`. So is a bound
+    handler that replaces how it opens its scheme, on its class or on the instance: it keeps urllib's
+    `http_open` or `https_open` and the bound `do_open`, or it is no bound handler. A
+    `ProxyHandler` is not such a handler: the opens it is given for its proxies' schemes point the
+    request at the proxy and hand it on to the bound handlers."""
+
+    def kind(h) -> type:
+        return h if isinstance(h, type) else type(h)
+
+    for h in handlers:
+        k = kind(h)
+        opens = {m for m in _OPENS if any(m in vars(c) for c in k.__mro__)}
+        if not issubclass(k, urllib.request.ProxyHandler):
+            opens |= {m for m in _OPENS if m in getattr(h, "__dict__", {})}
+        own = {} if isinstance(h, type) else getattr(h, "__dict__", {})
+        for bound, name, kept in _KEPT:
+            if not issubclass(k, bound):
+                continue
+            changed = [
+                m
+                for m, want in ((name, kept), ("do_open", _BoundOpen.do_open))
+                if getattr(k, m) is not want or m in own
+            ]
+            if changed:
+                raise TypeError(
+                    f"{k.__qualname__} replaces how a bound handler opens its connections "
+                    f"({', '.join(changed)}), so they would be unbound by the request's timeout; "
+                    f"a bound handler keeps urllib's {name} and the bound do_open"
+                )
+            opens.discard(name)
+        if opens:
+            raise TypeError(
+                f"{k.__qualname__} would open connections itself ({', '.join(sorted(opens))}), "
+                "unbound by the request's timeout; a handler that opens http or https must be a "
+                f"subclass of {_BoundHTTPHandler.__name__} or {_BoundHTTPSHandler.__name__}"
+            )
+    ours = [
+        mine
+        for mine in (_BoundHTTPHandler, _BoundHTTPSHandler)
+        if not any(issubclass(kind(h), mine) for h in handlers)
+    ]
+    return urllib.request.build_opener(_NoRedirect, *ours, *handlers)
 
 
 _OPENER = _build_opener()  # read at each request, so a test can stand another in
 
 
 def _open(req: urllib.request.Request, timeout: float):
-    """One request, sent on `_OPENER`: the only way a backend's request leaves."""
-    return _OPENER.open(req, timeout=timeout)
+    """One request, sent on `_OPENER`: the only way a backend's request leaves. Connecting, a proxy's
+    tunnel, the TLS handshake, sending, and the response's status line and headers all happen within
+    *timeout* as a whole; the body is read within what is left of it by `_read_by`."""
+    _SENDING.ends = time.monotonic() + timeout
+    try:
+        return _OPENER.open(req, timeout=timeout)
+    finally:
+        _SENDING.ends = None
 
 
 # the most one read of a response body takes; a body is read a read at a time so that the time left is
@@ -290,9 +583,9 @@ def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
 def _left(limit: asyncio.Timeout, timeout: float) -> float:
     """The transport timeout for the next request: the backend's own, or what the call's deadline
     leaves when that is less. A request is sent only while the deadline is ahead (`_passed`), so what
-    is left is above zero, which urllib would read as never blocking. Each read waits at most this
-    long, and the body as a whole is read within it (`_read_by`), so a server that keeps sending
-    slowly cannot hold the request's worker past the deadline."""
+    is left is above zero, which urllib would read as never blocking. The request as a whole is sent
+    and answered within it, up to the response's headers by `_open` and the body by `_read_by`, so a
+    server that keeps sending slowly cannot hold the request's worker past the deadline."""
     when = limit.when()
     if when is None:
         return timeout
