@@ -279,6 +279,11 @@ _KEPT = (
 )
 
 
+# how an object answers for its attributes: a handler whose class defines any of them could hand the
+# opener an open these checks never read on its class, so this transport refuses it
+_ANSWERS = ("__getattribute__", "__getattr__", "__dir__")
+
+
 def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
     """The standard handlers, the environment's proxies among them as `urlopen` has them, with every
     redirect refused and http and https opened by the bound handlers; *handlers* are added after
@@ -290,8 +295,12 @@ def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.Opene
     for the bound handler of its scheme. Any other would open its connections unbound, and a response
     sent slowly would outlast the request's timeout, so it is refused with `TypeError`. So is a bound
     handler that replaces how it opens its scheme, on its class or on the instance: it keeps urllib's
-    `http_open` or `https_open` and the bound `do_open`, or it is no bound handler. A
-    `ProxyHandler` is not such a handler: the opens it is given for its proxies' schemes point the
+    `http_open` or `https_open` and the bound `do_open`, or it is no bound handler. So is any handler
+    that answers for its own attributes (`__getattribute__`, `__getattr__` or `__dir__`): the opener
+    asks it for its opens, and it could answer with one no check here read. So is a handler whose
+    class is made by a metaclass other than `type`: the checks read the class, and its metaclass could
+    answer them with attributes its instances do not have. A `ProxyHandler` is not
+    such a handler: the opens it is given for its proxies' schemes point the
     request at the proxy and hand it on to the bound handlers."""
 
     def kind(h) -> type:
@@ -299,6 +308,20 @@ def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.Opene
 
     for h in handlers:
         k = kind(h)
+        if type(k) is not type:
+            raise TypeError(
+                f"{k.__qualname__} is made by the metaclass {type(k).__qualname__}, which could "
+                "answer the checks here with attributes its instances do not have, so the opener "
+                "could be handed an open unbound by the request's timeout; a handler's class is "
+                "made by type"
+            )
+        answers = [m for m in _ANSWERS if getattr(k, m, None) is not getattr(object, m, None)]
+        if answers:
+            raise TypeError(
+                f"{k.__qualname__} answers for its own attributes ({', '.join(answers)}), so the "
+                "opener could be handed an open no check here read, unbound by the request's "
+                "timeout; a handler keeps the plain attribute lookup"
+            )
         opens = {m for m in _OPENS if any(m in vars(c) for c in k.__mro__)}
         if not issubclass(k, urllib.request.ProxyHandler):
             opens |= {m for m in _OPENS if m in getattr(h, "__dict__", {})}

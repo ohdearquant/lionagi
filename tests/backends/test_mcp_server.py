@@ -472,6 +472,36 @@ def test_a_call_the_client_cancels_lands_as_cancelled_and_is_never_answered(iden
     assert w.run.pending == {}
 
 
+def test_a_request_cancelled_before_it_starts_never_runs_and_is_never_answered():
+    """A cancel the server reads in the same pass as its request, before the request's task has
+    run: the handler never runs, nothing lands on the record, no answer is sent, and the id is free
+    again."""
+    w = _world()
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "slow", "arguments": {"key": "a"}},
+    }
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            await client.raw(json.dumps(request).encode() + b"\n" + _cancel_line({"requestId": 1}))
+            after = await client.ask(2, "ping")
+            _gate(w, "b").set()
+            again = await client.call(1, "slow", {"key": "b"})
+            await client.close()
+            return after, again
+
+    after, again = _go(main)
+    assert after == {"jsonrpc": "2.0", "id": 2, "result": {}}  # the next line answers the ping
+    assert again["content"][0]["text"] == "done b" and w.entered == ["b"]
+    (row,) = _results(w.run)
+    assert row.content.ok and row.content.value == "done b"
+    assert w.run.pending == {}
+
+
 def test_a_cancel_that_names_no_running_request_changes_nothing():
     """An id of another type, one not running, one that is no id, and a cancel naming nothing all
     leave the running call alone, and none is answered."""
