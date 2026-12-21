@@ -1,4 +1,4 @@
-"""Claude Code as a backend (lionagi ADR-0157 D6), restored from lion1's (its ADR-0009).
+"""Claude Code as a backend (lionagi ADR-0157 D6), restored from lion1's (lion1 ADR-0009).
 
 `ClaudeCode` is the chat-completion shape: one `claude -p` per turn, `--max-turns 1`, so the only way
 the model acts is LNDL in its text and every command goes through the runtime's handlers.
@@ -64,10 +64,10 @@ __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 
 # the program's releases whose tools were measured through this backend as built: the model offered
 # only the turn's server tools, called by name with no tool search between. Every other release is
-# refused before any prompt, so each upgrade stops the backend until its release is measured (lion1
-# ADR-0009 S22, S23). 2.1.353 was also measured with no environment given (2026-12-21): started
-# under `_ENV_KEPT` alone with the fixed flags, it found its login through the home directory with
-# no provider key and answered one turn
+# refused before any prompt, so each upgrade stops the backend until its release is measured
+# (lion1 ADR-0009 S22, S23). 2.1.353 was also measured with no environment given (2026-12-21):
+# started under `_ENV_KEPT` alone with the fixed flags, it found its login through the home
+# directory with no provider key and answered one turn
 MEASURED: tuple[str, ...] = ("2.1.353",)
 
 
