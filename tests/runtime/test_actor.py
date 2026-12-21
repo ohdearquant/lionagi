@@ -2069,18 +2069,20 @@ def test_a_grant_of_time_while_the_turns_commands_settle_moves_the_deadline_they
 
     turn = (
         '<lact m1>run.more(bound="time_budget", amount=5, reason="one more nap")</lact>'
-        "<lact n1>nap(seconds=1)</lact>"
+        "<lact n1>nap(seconds=2)</lact>"
     )
+    # the budget counts from the run's start, store and all, so it leaves a slow runner room to reach the
+    # turn before it is spent; the nap outlasts it
     run = asyncio.run(
         actor.run(
-            Profile("p"), RunRequest(inputs=("go",), max_turns=1, time_budget=0.5), scripted(turn)
+            Profile("p"), RunRequest(inputs=("go",), max_turns=1, time_budget=1.5), scripted(turn)
         )
     )
-    # the turn's commands settle once, and m1 raised the budget to 5.5 s meanwhile: the grant extended the
-    # settle, which waits to the deadline as it stands, so the nap finished that the 0.5 s the run began
+    # the turn's commands settle once, and m1 raised the budget to 6.5 s meanwhile: the grant extended the
+    # settle, which waits to the deadline as it stands, so the nap finished that the 1.5 s the run began
     # with would have cancelled
-    assert run.resolve("m1") == "time_budget raised from 0.5 to 5.5"
-    assert run.resolve("n1") == "rested" and run.elapsed > 0.5
+    assert run.resolve("m1") == "time_budget raised from 1.5 to 6.5"
+    assert run.resolve("n1") == "rested" and run.elapsed > 1.5
     assert run.timeouts == set()
 
 
