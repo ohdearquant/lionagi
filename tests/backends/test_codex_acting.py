@@ -373,3 +373,19 @@ def test_the_environment_given_is_the_childs_whole_environment(tmp_path, monkeyp
     assert asyncio.run(s([SYSTEM, IN0, SYS1])) == "chatted"
     (names,) = _numbered(tmp_path, "env")
     assert "GIVEN" in names and "LEAK_CANARY" not in names
+
+
+def test_the_refusals_are_read_past_lines_of_a_shape_the_stream_does_not_carry():
+    refused = {
+        "type": "item.completed",
+        "item": {
+            "type": "mcp_tool_call",
+            "status": "failed",
+            "result": None,
+            "server": "s",
+            "tool": "note",
+            "error": {"message": "turned away"},
+        },
+    }
+    lines = ["[1, 2]", "5", "[" * 100_000 + "]" * 100_000, json.dumps(refused)]
+    assert codex_mod._refused("\n".join(lines), "s", {"note"}) == ["turned away"]

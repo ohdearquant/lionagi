@@ -100,6 +100,19 @@ if "BLANKFINAL" in prompt:  # commentary carried the answer, the final message c
     ev(type="turn.completed", usage=usage)
     open(out, "w").write("")
     sys.exit(0)
+if "MALFORMED" in prompt:  # lines of shapes the stream does not carry, then the answer
+    ev(type="turn.started")
+    print("[1, 2]")
+    print("5")
+    print("[" * 100000 + "]" * 100000)
+    ev(type="item.completed", item=["not", "an", "item"])
+    ev(type="item.completed", item={"type": "agent_message", "text": {"not": "text"}})
+    ev(type="error", message=None)
+    ev(type="turn.failed", error="a bare string")
+    ev(type="item.completed", item={"type": "agent_message", "text": "survived"})
+    ev(type="turn.completed", usage=[1])
+    open(out, "w").write("")
+    sys.exit(0)
 disabled = [argv[i + 1] for i, a in enumerate(argv) if a == "--disable"]
 text = (f"seen {len(prompt)} chars; model={model}; {effort}; disabled={disabled}; "
         f"home={os.environ.get('CODEX_HOME')}; last-role-marker={'<ASSISTANT>' in prompt}")
@@ -255,6 +268,7 @@ def test_an_unmeasured_release_goes_only_when_asked_for_and_every_call_says_so(
         ('{"models": ["x"]}', 0),
         ('{"models": [{"slug": "m"}, 7]}', 0),
         ('{"models": [{"slug": "m"}]}', 1),  # a catalogue, from a command that failed: not taken
+        pytest.param("[" * 100_000 + "]" * 100_000, 0, id="nested-past-the-parsers-depth"),
     ],
 )
 def test_a_cli_that_prints_no_catalogue_fails_the_call_before_any_prompt_goes_out(
@@ -625,6 +639,16 @@ def test_a_blank_final_message_yields_the_last_non_empty_one_without_a_retry(fak
     backend = Codex(cli=fake_cli)
     text = asyncio.run(backend([Message("user", "BLANKFINAL")]))
     assert text == '<lact r1>run(cmd="ls")</lact>'
+    assert backend.calls[-1]["attempts"] == 1
+
+
+def test_lines_of_a_shape_the_stream_does_not_carry_are_passed_over(fake_cli):
+    """JSON that is no event, a line nested past the parser's depth, an item, a usage or an error of
+    another shape, and a message whose text is no text are each passed over: the call answers with
+    the message that is text, at its first attempt."""
+    backend = Codex(cli=fake_cli)
+    text = asyncio.run(backend([Message("user", "MALFORMED")]))
+    assert text == "survived"
     assert backend.calls[-1]["attempts"] == 1
 
 

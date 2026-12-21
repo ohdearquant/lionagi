@@ -418,7 +418,7 @@ class Codex:
                 entries = [
                     {**{k: entry[k] for k in KEPT if k in entry}, **CHAT} for entry in models
                 ]
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, RecursionError):
                 raise CodexError(
                     f"codex debug models printed no model catalogue (exit {code}): "
                     f"{_clipped(err.strip() or out.strip())}"
@@ -480,23 +480,29 @@ class Codex:
         ):  # an event ends at LF; its text may hold U+2028
             try:
                 event = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):  # not JSON, or nested past the parser's depth
+                continue
+            if not isinstance(event, dict):  # JSON, and no event
                 continue
             kind = event.get("type")
-            item = event.get("item") or {}
+            item = event.get("item") if isinstance(event.get("item"), dict) else {}
             kinds[f"{kind}/{item['type']}" if item.get("type") else kind] += 1
             if kind == "thread.started":
                 thread = (
                     event.get("thread_id") if isinstance(event.get("thread_id"), str) else thread
                 )
             elif kind == "turn.completed":
-                usage = event.get("usage") or {}
+                usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
             elif kind == "turn.failed":
-                failures.append(str((event.get("error") or {}).get("message"))[:300])
+                error = event.get("error")
+                failures.append(
+                    str(error.get("message") if isinstance(error, dict) else error)[:300]
+                )
             elif kind == "error":
                 failures.append(str(event.get("message"))[:300])
             elif item.get("type") == "agent_message":
-                text_from_events = item.get("text") or text_from_events
+                said = item.get("text")  # a text, or nothing to take
+                text_from_events = said if isinstance(said, str) and said else text_from_events
             elif item.get("type") == "error":
                 notes.append(str(item.get("message"))[:300])
             elif item.get("type") in (
@@ -873,7 +879,7 @@ class CodexSession(Codex):
                 payload = json.loads(line)["payload"]
                 if payload["type"] != "token_count":
                     continue
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, RecursionError):
                 continue
             out = {}
             info = payload.get("info")
@@ -974,9 +980,11 @@ def _refused(stream: str, server: str, tools: set[str]) -> list[str]:
     for line in stream.split("\n"):
         try:
             event = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # not JSON, or nested past the parser's depth
             continue
-        item = event.get("item") if isinstance(event, dict) else None
+        if not isinstance(event, dict):  # JSON, and no event
+            continue
+        item = event.get("item")
         if (
             event.get("type") == "item.completed"
             and isinstance(item, dict)
