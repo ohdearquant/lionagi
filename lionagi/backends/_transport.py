@@ -5,12 +5,14 @@ retry (lionagi ADR-0157 D5).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import datetime
 import email.utils
 import json
 import math
 import re
+import time
 import urllib.parse
 import urllib.request
 
@@ -216,6 +218,56 @@ def _wait(attempt: int, retry_after: float | None) -> float:
     if retry_after is not None:
         return min(max(retry_after, 0.0), _RETRY_AFTER_MAX)
     return min(2.0 * 2**attempt, _RETRY_AFTER_MAX)
+
+
+def _deadline(value: object) -> None:
+    """Refuses a call deadline that is not a positive, finite number of seconds or None."""
+    if value is None:
+        return
+    try:
+        finite = type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:  # an int past a float's range, which no clock can add
+        finite = False
+    if not finite or value <= 0:
+        raise ValueError(f"deadline is a positive number of seconds or None, not {value!r:.40}")
+
+
+def _past(deadline: float) -> str:
+    """What a call cut at its deadline says, on its envelope and in its error."""
+    return f"no answer within the call's deadline of {deadline:g} s"
+
+
+def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
+    """What a cancelled call's envelope says: the deadline that cut it, or `cancelled`."""
+    return _past(deadline) if deadline is not None and limit.expired() else "cancelled"
+
+
+def _left(limit: asyncio.Timeout, timeout: float) -> float:
+    """The transport timeout for the next request: the backend's own, or what the call's deadline
+    leaves when that is less. A request is sent only while the deadline is ahead (`_passed`), so what
+    is left is above zero, which urllib would read as never blocking. It bounds each read of the
+    response, not the whole of it, so a server that keeps sending slowly can hold the request's
+    worker past the deadline."""
+    when = limit.when()
+    if when is None:
+        return timeout
+    return max(min(timeout, when - asyncio.get_running_loop().time()), 0.001)
+
+
+def _sends_by(limit: asyncio.Timeout) -> float | None:
+    """The call's deadline on `time.monotonic`, the clock a worker thread reads, or None when the call
+    has none: a request that waited for a worker until past it is not sent."""
+    when = limit.when()
+    if when is None:
+        return None
+    return time.monotonic() + (when - asyncio.get_running_loop().time())
+
+
+def _passed(limit: asyncio.Timeout) -> bool:
+    """The call's deadline is at or before now, whether or not its timer has had a turn to fire: work
+    done on the loop thread, a key provider that answers synchronously, holds the timer back."""
+    when = limit.when()
+    return when is not None and when <= asyncio.get_running_loop().time()
 
 
 def _retry_after(headers: dict) -> float | None:

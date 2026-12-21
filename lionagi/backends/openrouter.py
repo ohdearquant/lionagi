@@ -32,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
+from asyncio import timeout as _bounded
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
@@ -45,13 +46,19 @@ from ._transport import (
     _KEY_FORM,
     _calibrated,
     _ceiling,
+    _deadline,
     _input_estimate,
     _InputUncountedError,
+    _left,
     _over_ceiling,
+    _passed,
+    _past,
     _redact,
     _retry_after,
     _scrubbed,
+    _sends_by,
     _wait,
+    _why,
     _windows,
 )
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
@@ -95,7 +102,7 @@ def _router_value(value: str) -> bool:
     provider: one written by hand that hands over OpenRouter's key, wraps the default or kept the key
     after the variable changed is refused at another address as the default is. A key a provider kept
     that is not of that form and is no longer what `ENV` holds carries nothing that marks it as
-    OpenRouter's, so it is not recognised: such a provider has chosen it for the other address."""
+    OpenRouter's, so it is not recognised and is sent to the other address."""
     if value.lower().startswith(_ROUTER_STEM):
         return True
     held = os.environ.get(ENV)
@@ -141,6 +148,10 @@ class ChatCompletions:
     # (lionagi ADR-0157 D3): built with the specs of the profile the backend serves; empty sends none
     tools: tuple[Spec, ...] = ()
     calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
+    # the whole call's bound, in seconds (lionagi ADR-0029): asking for the key, every attempt and every
+    # wait between them. A call past it ends with its envelope landed and an error naming the deadline.
+    # None bounds each request by `timeout` alone. Keyword-only, so no field moves from its place
+    deadline: float | None = field(default=None, kw_only=True)
     # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
     # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
     # its place
@@ -153,6 +164,7 @@ class ChatCompletions:
     def __post_init__(self) -> None:
         _endpoint(self.url)
         _ceiling(self.max_input_tokens)
+        _deadline(self.deadline)
         if _router_key(self.credentials) and self.url != URL:
             raise ValueError(
                 "credentials are given for any url but OpenRouter's own: a provider, or None "
@@ -197,6 +209,16 @@ class ChatCompletions:
         return body
 
     async def __call__(self, messages: list[Message]) -> str:
+        # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
+        try:
+            async with _bounded(self.deadline) as limit:
+                return await self._call(messages, limit)
+        except TimeoutError:
+            if self.deadline is None or not limit.expired():
+                raise
+        raise OpenRouterError(_past(self.deadline))  # past the handler, with no context (S32)
+
+    async def _call(self, messages: list[Message], limit: asyncio.Timeout) -> str:
         t0 = time.monotonic()
         account = None  # the key's account, once the provider has answered
         counted = None  # the request's input as the estimate counted it, when it was counted
@@ -236,7 +258,7 @@ class ChatCompletions:
             payload = json.dumps(body).encode()
         except CancelledError:
             # cancelled while the provider was asked: nothing was sent, and the envelope says so
-            self._bill_failure([], "cancelled", 0, t0)
+            self._bill_failure([], _why(limit, self.deadline), 0, t0)
             raise
         except Exception as e:
             # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0009/C5)
@@ -255,11 +277,23 @@ class ChatCompletions:
         sent = 0  # requests sent, the attempts a cancelled or unreadable call reports
         try:
             for attempt in range(self.retries + 1):
+                if _passed(limit):
+                    # the deadline is due and its timer has not had a turn, held back by work on the
+                    # loop thread (a key answered there, the body serialized): checked with nothing
+                    # between it and the dispatch, so no request goes out past it (lionagi ADR-0029 D2)
+                    self._bill_failure(spent, _past(self.deadline), sent, t0, account)
+                    raise OpenRouterError(_past(self.deadline))
                 try:
                     posting = True
                     sent += 1
                     data = await asyncio.to_thread(
-                        _post, payload, key, self.timeout, self.url, self.routing
+                        _post_by,
+                        _sends_by(limit),
+                        payload,
+                        key,
+                        _left(limit, self.timeout),
+                        self.url,
+                        self.routing,
                     )
                 except OpenRouterError as e:
                     posting = False
@@ -273,6 +307,11 @@ class ChatCompletions:
                     self._bill_failure(spent, str(e), attempt + 1, t0, account)
                     raise
                 posting = False
+                if data is None:
+                    # the deadline passed while the request waited for a worker: it was not sent
+                    sent -= 1
+                    self._bill_failure(spent, _past(self.deadline), sent, t0, account)
+                    raise OpenRouterError(_past(self.deadline))
                 spent.append(data.get("usage") or {})
                 if data.get("error"):
                     # a 200 whose body is the provider's error, not a choice: named by its own code and
@@ -363,7 +402,7 @@ class ChatCompletions:
         except CancelledError:
             if posting:
                 spent.append({})
-            self._bill_failure(spent, "cancelled", sent, t0, account)
+            self._bill_failure(spent, _why(limit, self.deadline), sent, t0, account)
             raise
         except OpenRouterError:
             raise
@@ -528,6 +567,21 @@ def _transient(message: str) -> bool:
 
 def _role(m: Message) -> str:
     return m.role if m.role in ("system", "user", "assistant") else "user"
+
+
+def _post_by(
+    by: float | None,
+    payload: bytes,
+    key: str | None,
+    timeout: float,
+    url: str = URL,
+    attribution: bool = True,
+) -> dict | None:
+    """`_post` on a worker thread, unless the call's deadline (`by`, on `time.monotonic`) passed while
+    the request waited for that worker: then nothing is sent and None comes back (lionagi ADR-0029 D2)."""
+    if by is not None and time.monotonic() >= by:
+        return None
+    return _post(payload, key, timeout, url, attribution)
 
 
 def _post(
