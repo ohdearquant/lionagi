@@ -355,6 +355,60 @@ def test_a_call_not_answered_in_time_is_cancelled_at_the_server(tmp_path):
     }
 
 
+BIG = "x" * 4_000_000  # past the pipe to a server and the writer's buffer together
+
+
+def test_a_call_to_a_server_that_stopped_reading_fails_in_time_and_the_server_is_stopped(
+    tmp_path,
+):
+    """The server takes nothing after its start, so a large call fills the pipe to it and the
+    sending waits. The sending counts against the call's timeout; the note cancelling the call
+    cannot be sent either, so after a grace the server is stopped and every later call fails at
+    once."""
+
+    async def main():
+        async with _client(tmp_path / "log", "deaf", call_timeout=0.5) as client:
+            started = time.monotonic()
+            with pytest.raises(MCPError, match="did not answer tools/call within 0.5 s"):
+                await client.call("echo", {"text": BIG})
+            took = time.monotonic() - started
+            code = client.proc.returncode
+            started = time.monotonic()
+            with pytest.raises(MCPError, match="stopped reading its input, so it was stopped"):
+                await client.call("echo", {"text": "small"})
+            return took, code, time.monotonic() - started
+
+    took, code, then = _go(main)
+    # the timeout, then at most the grace for the note: never the minute the case is given
+    assert took < 0.5 + 2.0 + 1.5, took
+    assert code is not None and then < 0.5
+
+
+def test_a_call_cancelled_while_its_sending_waits_returns_and_the_server_is_stopped(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "deaf") as client:  # no call timeout at all
+            call = asyncio.create_task(client.call("echo", {"text": BIG}))
+            await asyncio.sleep(0.3)
+            started = time.monotonic()
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+            return time.monotonic() - started, client.proc.returncode
+
+    took, code = _go(main)
+    assert took < 2.0 + 1.5, took
+    assert code is not None
+
+
+def test_a_server_that_advertises_too_many_tools_is_refused(tmp_path):
+    async def main():
+        async with _client(tmp_path / "log", "many") as client:
+            with pytest.raises(MCPError, match="advertised over 1024 tools"):
+                await client.tools()
+
+    _go(main)
+
+
 def test_answers_under_ids_the_client_never_gave_are_let_go(tmp_path):
     async def main():
         async with _client(tmp_path / "log", "oddids", call_timeout=10) as client:

@@ -44,6 +44,7 @@ _TOOL = re.compile(r"[A-Za-z0-9_-]+")  # a tool's own name, as providers take it
 _LONGEST = 64  # the longest tool name a provider takes (ADR-0112 D6)
 _KEPT = 8192  # how much of a server's standard error is kept to explain its end
 _GRACE = 2.0  # how long a server has to exit, once its input closes and again once it is told to
+_TOOLS = 1024  # the most tools a server may advertise
 # what a server is started with beside the environment its configuration names: what a program needs
 # to run, and none of the parent's keys or tokens
 _PASSED = (
@@ -167,7 +168,8 @@ class MCPClient:
 
     async def tools(self) -> list[dict[str, Any]]:
         """Every tool the server advertises, across its pages. `timeout` bounds the listing whole,
-        so a server that answers each page at once with yet another cursor is still stopped."""
+        so a server that answers each page at once with yet another cursor is still stopped, and a
+        server that advertises over `_TOOLS` tools is refused."""
         tools: list[dict[str, Any]] = []
         cursor: Any = None
         seen: set[str] = set()
@@ -183,6 +185,8 @@ class MCPClient:
                             f"server {self.name!r} answered tools/list without a list of tools"
                         )
                     tools += page
+                    if len(tools) > _TOOLS:
+                        raise MCPError(f"server {self.name!r} advertised over {_TOOLS} tools")
                     cursor = answer.get("nextCursor")
                     if not cursor:
                         return tools
@@ -214,8 +218,10 @@ class MCPClient:
         return content
 
     async def request(self, method: str, params: Any = None, timeout: float | None = None) -> Any:
-        """One request and its answer's result. A request cancelled while it waits, or not answered
-        within `timeout`, is cancelled at the server too."""
+        """One request and its answer's result. `timeout` bounds the sending and the answer together,
+        so a server that stops reading its input holds a request no longer than one that never
+        answers. A request cancelled while it waits, or not answered within `timeout`, is cancelled
+        at the server too; a server that will not take that cancel is stopped (see `_cancel`)."""
         if self._gone is not None:
             raise MCPError(self._gone)
         ident = next(self._ids)
@@ -225,8 +231,8 @@ class MCPClient:
         if params is not None:
             message["params"] = params
         try:
-            await self._send(message)
             async with asyncio.timeout(timeout):
+                await self._send(message)
                 return await waiting
         except TimeoutError:
             await self._cancel(method, ident, f"the client stopped waiting after {timeout} s")
@@ -241,14 +247,26 @@ class MCPClient:
 
     async def _cancel(self, method: str, ident: int, reason: str) -> None:
         """Tell the server a request is no longer waited for, so it can stop the work. A start is
-        never cancelled (MCP forbids it): a server that does not answer it is stopped instead."""
+        never cancelled (MCP forbids it): a server that does not answer it is stopped instead.
+
+        The telling waits at most `_GRACE`. A server that does not take the note in that time has
+        stopped reading its input, so nothing can be said to it again: it is stopped, and every
+        request after this one fails at once."""
         if method == "initialize" or self._gone is not None:
             return
         note = {"requestId": ident, "reason": reason}
-        with contextlib.suppress(MCPError):
-            await self._send(
-                {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": note}
-            )
+        try:
+            async with asyncio.timeout(_GRACE):
+                await self._send(
+                    {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": note}
+                )
+        except MCPError:
+            pass
+        except TimeoutError:
+            self._gone = f"server {self.name!r} stopped reading its input, so it was stopped"
+            if self.proc is not None and self.proc.returncode is None:
+                _stop(self.proc, kill=False)  # it would not see its input close: no wait for that
+            await self.close()
 
     async def close(self) -> None:
         """Stop the server and wait for it; a request still waiting fails. A second close does

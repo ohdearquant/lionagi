@@ -123,6 +123,9 @@ def main():
         if method is None:
             continue  # an answer to a request of this server's: logged above
         if "id" not in message:
+            if method == "notifications/initialized" and MODE == "deaf":
+                while True:  # never reads its input again, so the pipe to it fills
+                    signal.pause()
             if method == "notifications/initialized" and MODE == "ping":
                 send({"jsonrpc": "2.0", "id": "s1", "method": "ping"})
                 send({"jsonrpc": "2.0", "id": "s2", "method": "roots/list"})
@@ -141,6 +144,13 @@ def main():
             cursor = (message.get("params") or {}).get("cursor")
             if MODE == "endless":  # every page at once, each with a cursor it never gave before
                 answer(ident, {"tools": [], "nextCursor": str(int(cursor or 0) + 1)})
+                continue
+            if MODE == "many":  # pages of a hundred tools, without end
+                n = int(cursor or 0)
+                tools = [
+                    {"name": f"t{n}_{i}", "inputSchema": {"type": "object"}} for i in range(100)
+                ]
+                answer(ident, {"tools": tools, "nextCursor": str(n + 1)})
                 continue
             start = int(cursor) if cursor else 0
             page = {"tools": TOOLS[start : start + PAGE]}
