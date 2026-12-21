@@ -24,8 +24,10 @@ def builtin(
     """Register on `actor` the tools named in `enable`, over `tree`, and return their names.
 
     `tree` is a directory on this machine (a `LocalTree` of it, nothing outside it) or any `Tree`.
-    An empty `enable` registers nothing. A name not in `BUILTIN` is refused with ValueError before
-    any tool is registered; a single string where the list belongs is refused with TypeError.
+    An empty `enable` registers nothing. A name not in `BUILTIN`, or one another tool already holds
+    on `actor`, is refused with ValueError before any tool is registered, so a refusal leaves the
+    actor as it was; a single string where the list belongs is refused with TypeError. A second call
+    naming tools this one registered re-points them at its `tree`.
     """
     if isinstance(enable, str):
         raise TypeError(f"enable takes a list of tool names, not the string {enable!r}")
@@ -39,6 +41,15 @@ def builtin(
     if not names:
         return frozenset()
     made = _handlers(_as_tree(tree))
+    taken = [
+        name
+        for name in names
+        if (held := actor.operable.get(name)) is not None and held is not made[name].spec
+    ]
+    if taken:
+        raise ValueError(
+            f"another tool on this actor is named {', '.join(map(repr, taken))}; nothing was registered"
+        )
     for name in names:
         actor.register(made[name])
     return frozenset(names)

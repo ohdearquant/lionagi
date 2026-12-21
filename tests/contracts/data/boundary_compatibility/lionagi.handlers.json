@@ -10,7 +10,7 @@
       "__all__ = (\"BUILTIN\", \"builtin\")"
     ],
     "lionagi/handlers/code.py": [
-      "__all__ = (\n    \"Edit\",\n    \"ListDir\",\n    \"LocalTree\",\n    \"Read\",\n    \"ReadLines\",\n    \"Search\",\n    \"Tree\",\n    \"numbered\",\n    \"reend\",\n    \"replace_once\",\n)"
+      "__all__ = (\n    \"FILE_MAX\",\n    \"SEARCH_SECONDS\",\n    \"SHOWN\",\n    \"Edit\",\n    \"ListDir\",\n    \"LocalTree\",\n    \"Read\",\n    \"ReadLines\",\n    \"Search\",\n    \"Tree\",\n    \"numbered\",\n    \"reend\",\n    \"replace_once\",\n)"
     ],
     "lionagi/handlers/function.py": [
       "__all__ = (\"function_handler\",)"
@@ -29,10 +29,8 @@
       "Search",
       "Tree",
       "numbered",
-      "physical",
       "reend",
-      "replace_once",
-      "unended"
+      "replace_once"
     ],
     "lionagi/handlers/function.py": [
       "function_handler"
