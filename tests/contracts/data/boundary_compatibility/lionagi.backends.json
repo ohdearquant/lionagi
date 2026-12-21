@@ -5,6 +5,9 @@
       "os.environ:\"LIONAGI_TOOLS_SOCKET\"",
       "os.environ:\"LIONAGI_TOOLS_TURN\""
     ],
+    "lionagi/backends/claude_code.py": [
+      "os.environ:name"
+    ],
     "lionagi/backends/credentials.py": [
       "os.environ.get:self.variable"
     ],
@@ -27,6 +30,9 @@
     ],
     "lionagi/backends/catalog.py": [
       "__all__ = (\n    \"CATALOG\",\n    \"DEFAULT_MAX_TOKENS\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"Model\",\n    \"Provider\",\n    \"Resolved\",\n)"
+    ],
+    "lionagi/backends/claude_code.py": [
+      "__all__ = (\"MEASURED\", \"ClaudeCode\", \"ClaudeCodeError\", \"ClaudeCodeSession\")"
     ],
     "lionagi/backends/credentials.py": [
       "__all__ = (\n    \"CredentialError\",\n    \"CredentialProvider\",\n    \"Environment\",\n    \"Key\",\n    \"Keychain\",\n    \"LABEL\",\n    \"ask\",\n    \"named\",\n)"
@@ -59,6 +65,11 @@
       "Model",
       "Provider",
       "Resolved"
+    ],
+    "lionagi/backends/claude_code.py": [
+      "ClaudeCode",
+      "ClaudeCodeError",
+      "ClaudeCodeSession"
     ],
     "lionagi/backends/credentials.py": [
       "CredentialError",

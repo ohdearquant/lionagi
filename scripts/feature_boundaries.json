@@ -133,6 +133,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.claude_code": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.credentials": {
       "layer": "adapter",
       "owner": "backends"
@@ -156,6 +160,14 @@
     "lionagi.config": {
       "layer": "sdk",
       "owner": "configuration"
+    },
+    "lionagi.handlers": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.function": {
+      "layer": "adapter",
+      "owner": "handlers"
     },
     "lionagi.hooks": {
       "layer": "adapter",
