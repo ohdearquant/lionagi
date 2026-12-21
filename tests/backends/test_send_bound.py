@@ -471,6 +471,26 @@ def test_a_bound_handler_that_replaces_how_it_opens_its_scheme_is_refused():
         with pytest.raises(TypeError, match=rf"its own attributes \({named}\), so the opener"):
             _transport._build_opener(given)
 
+    # a metaclass answers for the class the checks read, so it can show them urllib's open and the
+    # plain lookup while its instances hand the opener another
+    class _Shows(type):
+        def __getattribute__(cls, name):
+            if name == "__getattribute__":
+                return object.__getattribute__
+            if name == "https_open":
+                return urllib.request.HTTPSHandler.https_open
+            return super().__getattribute__(name)
+
+    class _Hidden(_transport._BoundHTTPSHandler, metaclass=_Shows):
+        def __getattribute__(self, name):
+            return _unbound if name == "https_open" else super().__getattribute__(name)
+
+    assert getattr(_Hidden, "__getattribute__") is object.__getattribute__
+    assert _Hidden().https_open is _unbound  # what the class shows is not what the opener gets
+    for given in (_Hidden(), _Hidden):
+        with pytest.raises(TypeError, match=r"made by the metaclass \S*_Shows, which could answer"):
+            _transport._build_opener(given)
+
     # one that keeps its open path may change anything else, and stands in for the bound one
     class _Ordered(_transport._BoundHTTPSHandler):
         handler_order = 400
