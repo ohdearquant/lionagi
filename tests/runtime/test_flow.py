@@ -63,7 +63,7 @@ def test_a_flows_output_is_its_last_step_and_its_width_four_unless_it_says(tmp_p
         ("[flow.b]\n[flow.a]\n", r"no \[flow\.f\]; there is a, b$"),
         (
             "[flow.f]\nrun = 1\n" + STEP,
-            r"\[flow\.f\] \['run'\]: a flow holds output, parallel and step$",
+            r"\[flow\.f\] \['run'\]: a flow holds output, parallel, items and step$",
         ),
         ('[flow.f]\noutput = "a"\n', r"\[flow\.f\] holds no \[\[flow\.f\.step\]\] table$"),
         ("[flow.f]\nstep = []\n", r"holds no \[\[flow\.f\.step\]\] table$"),
@@ -82,6 +82,9 @@ def test_a_flows_output_is_its_last_step_and_its_width_four_unless_it_says(tmp_p
         ("[flow.f]\nparallel = true\n" + STEP, r"parallel True: a whole number, 1 or more$"),
         ("[flow.f]\nparallel = 0\n" + STEP, r"parallel 0: a whole number, 1 or more$"),
         ('[flow.f]\nparallel = "2"\n' + STEP, r"parallel '2': a whole number, 1 or more$"),
+        ("[flow.f]\nitems = 0\n" + STEP, r"\[flow\.f\] items 0: a whole number, 1 to 64$"),
+        ("[flow.f]\nitems = 65\n" + STEP, r"\[flow\.f\] items 65: a whole number, 1 to 64$"),
+        ("[flow.f]\nitems = true\n" + STEP, r"\[flow\.f\] items True: a whole number, 1 to 64$"),
     ],
 )
 def test_a_flow_file_that_cannot_be_read_whole_refuses_naming_what_is_wrong(tmp_path, text, said):
@@ -159,6 +162,19 @@ def test_each_step_reads_the_earlier_steps_its_text_and_its_each_name_in_flow_or
             {},
             r"step b: each a\.text names nothing",
         ),
+        *(
+            (
+                (Step("a", "p", "x"), Step("b", "p", "x", f"a.output{path}")),
+                {},
+                rf"step b: each a\.output{re.escape(path)} names nothing",
+            )
+            for path in (".", ".x.y", ".x[0]", ".*", ".0", "[0]")
+        ),
+        (
+            (Step("a", "p", "x", "xs"),),
+            {"xs": json.dumps(list(range(65)))},
+            r"step a: each xs has 65 items, over the flow's 64$",
+        ),
     ],
 )
 def test_a_name_that_resolves_to_nothing_refuses_the_flow_naming_the_step(steps, variables, said):
@@ -217,6 +233,79 @@ def test_a_fanout_over_an_output_that_is_not_a_list_stops_the_flow_at_that_step(
     assert [s["name"] for s in asyncio.run(store.steps(ended.id))] == ["a"]
     row = asyncio.run(store.result(ended.id))
     assert row["outcome"] == "stopped" and json.loads(row["output"]) == ended.output
+
+
+def planned(reply: str, each: str, items: int = 64, parallel: int = 4):
+    """A flow whose first step, `a`, replies `reply` and whose second, `b`, fans out over `each`: how it
+    ended and the names of the runs it opened."""
+    store = MemoryStore()
+
+    @asynccontextmanager
+    async def cast(profile):
+        said = reply if profile == "planner" else DONE
+        yield Actor("flow-clerk", store=store), Profile(profile), scripted(said)
+
+    steps = (Step("a", "planner", "go"), Step("b", "w", "{item}", each))
+    ended = asyncio.run(run_flow(store, Flow("f", steps, "b", parallel, items), {}, cast))
+    return ended, [s["name"] for s in asyncio.run(store.steps(ended.id))]
+
+
+def test_a_fanout_runs_once_per_item_of_a_list_a_step_wrote_in_a_field_of_its_output():
+    ended, runs = planned('OUT{items: ["x", "y"]}', "a.output.items", parallel=1)
+    assert ended.outcome == "success" and ended.output == [{"result": "done"}] * 2
+    assert runs == ["a", "b[0]", "b[1]"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "each"),
+    [
+        # the whole output is a table of fields, never a list, whatever a field of it holds
+        ('OUT{items: ["x", "y"]}', "a.output"),
+        ("OUT{output: [1, 2]}", "a.output"),
+        ("<lvar v>[1, 2]</lvar>OUT{result: [v]}", "a.output"),
+        ('OUT{items: ["x"]}', "a.output.rows"),
+        ('OUT{items: "[1, 2]"}', "a.output.items"),  # text, whatever it spells
+        ("<lvar v>[1, 2]</lvar>OUT{items: [v]}", "a.output.items"),
+    ],
+)
+def test_an_each_that_names_no_list_in_a_steps_output_stops_the_flow(reply, each):
+    ended, runs = planned(reply, each)
+    assert (ended.outcome, ended.failed, runs) == ("stopped", "b", ["a"])
+    assert ended.output == {"failed": "b", "error": f"each {each} is not a list"}
+
+
+def test_a_field_of_a_fanouts_outputs_names_no_list():
+    store = MemoryStore()
+    steps = (Step("a", "w", "{item}", "xs"), Step("b", "w", "{item}", "a.output.result"))
+    ended = asyncio.run(run_flow(store, Flow("f", steps, "b"), {"xs": "[1]"}, caster(store, DONE)))
+    assert ended.output == {"failed": "b", "error": "each a.output.result is not a list"}
+
+
+@pytest.mark.parametrize(("most", "n"), [(64, 64), (2, 2)])
+def test_a_written_list_as_long_as_the_flow_allows_runs_whole(most, n):
+    ended, runs = planned(f"OUT{{items: {list(range(n))}}}", "a.output.items", most)
+    assert ended.outcome == "success" and len(ended.output) == n
+    assert sorted(runs) == sorted(["a", *(f"b[{k}]" for k in range(n))])
+
+
+@pytest.mark.parametrize(("most", "n"), [(64, 65), (2, 3)])
+def test_a_written_list_over_what_the_flow_allows_stops_it_and_opens_none_of_its_runs(most, n):
+    ended, runs = planned(f"OUT{{items: {list(range(n))}}}", "a.output.items", most)
+    assert (ended.outcome, ended.failed, runs) == ("stopped", "b", ["a"])
+    assert ended.output == {
+        "failed": "b",
+        "error": f"each a.output.items has {n} items, over the flow's {most}",
+    }
+
+
+def test_an_empty_list_runs_nothing_and_the_flow_goes_on():
+    ended, runs = planned("OUT{items: []}", "a.output.items")
+    assert (ended.outcome, ended.output, runs) == ("success", [], ["a"])
+
+
+def test_a_flow_built_in_code_holds_the_same_ceiling():
+    with pytest.raises(FlowError, match=r"^items 65: a whole number, 1 to 64$"):
+        Flow("f", (Step("a", "p", "x"),), "a", items=65)
 
 
 def test_a_step_whose_box_fails_stops_the_flow_and_no_later_step_opens():
