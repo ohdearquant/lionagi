@@ -54,6 +54,7 @@ from ._transport import (
     _passed,
     _past,
     _redact,
+    _retries,
     _retry_after,
     _scrubbed,
     _sends_by,
@@ -165,6 +166,7 @@ class ChatCompletions:
         _endpoint(self.url)
         _ceiling(self.max_input_tokens)
         _deadline(self.deadline)
+        _retries(self.retries)
         if _router_key(self.credentials) and self.url != URL:
             raise ValueError(
                 "credentials are given for any url but OpenRouter's own: a provider, or None "

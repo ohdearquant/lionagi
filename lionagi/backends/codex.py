@@ -90,6 +90,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lionagi.backends._transport import _retries
 from lionagi.backends.claude_code import (
     _REPLY,
     ClaudeCodeError,
@@ -238,6 +239,7 @@ class Codex:
     _stamp: tuple[int, ...] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        _retries(self.retries)
         self.cli = self.cli or shutil.which("codex")
         if not self.cli:
             raise CodexError("codex CLI not found on PATH")
@@ -519,9 +521,7 @@ class Codex:
         text_from_events: str | None = None  # the last non-empty message; the final one can be ""
         thread: str | None = None
         failed: str | None = None  # the turn's own failure, as its `turn.failed` said it
-        for line in out.decode(errors="replace").split(
-            "\n"
-        ):  # an event ends at LF; its text may hold U+2028
+        for line in raw["stream"].split("\n"):  # an event ends at LF; its text may hold U+2028
             try:
                 event = json.loads(line)
             except (ValueError, RecursionError):  # not JSON, or nested past the parser's depth
@@ -1020,12 +1020,13 @@ def _share(totals: dict, prev: dict | None) -> tuple[dict, bool]:
     (`prev`): a total missing on either side, or below the one before, leaves that figure out, never
     negative. The input and its cached part are told together or not at all, since the fresh input
     is their difference, and a cached part above its input tells neither. An attempt that did not
-    print the input, its cached part and the output has not told what it used."""
+    print the input, its cached part and the output has not told what it used, nor has one with a
+    figure that is no count, here or in the call it resumed."""
     usage = _counts(totals)
-    known = usage.keys() | {"input_tokens", "cached_input_tokens", "output_tokens"}
+    known = totals.keys() | {"input_tokens", "cached_input_tokens", "output_tokens"}
     if prev is not None:
         before = _counts(prev)
-        known |= before.keys()
+        known |= prev.keys()
         usage = {k: now - before[k] for k, now in usage.items() if k in before and now >= before[k]}
     # an input left out reads as below any cached part, a cached part left out as above any input
     if usage.get("input_tokens", -1) < usage.get("cached_input_tokens", float("inf")):
