@@ -15,6 +15,7 @@ import tempfile
 import time
 import uuid
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -409,6 +410,45 @@ def test_a_header_that_begins_with_another_is_taken_out_whole():
     assert client._without("sent blue-3f9a77c1 by blue") == "sent [header] by [header]"
 
 
+ODD = "q7+Zk/9d-T%x=="  # a token with characters an encoder changes
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        quote(ODD, safe=""),
+        "q7%2bZk%2f9d-T%25x%3d%3d",
+        quote(ODD, safe="/"),
+        "".join(f"%{ord(c):02X}" for c in ODD),
+        "".join(f"\\u{ord(c):04x}" for c in ODD),
+        ODD.replace("/", "\\/"),
+        ODD.replace("-", "_"),
+    ],
+    ids=["percent", "lower", "partly", "every", "json", "slash", "name"],
+)
+def test_an_encoded_header_is_taken_out_of_a_refusal_and_of_a_tools_error(shown):
+    client = MCPHTTPClient(
+        "far", "https://example.com/mcp", headers={"Authorization": f"Bearer {ODD}"}
+    )
+    for text in (shown, f"Bearer {shown}", f"Bearer%20{shown}", f"Bearer+{shown}"):
+        refused = asyncio.run(
+            client._refused("tools/list", Body(f"no: {text} is old".encode(), status=401))
+        )
+        assert str(refused).endswith(": no: [header] is old")
+        with pytest.raises(MCPError, match=r": no: \[header\] \(1\)$"):
+            client._result({"error": {"code": 1, "message": f"no: {text}"}})
+
+
+@pytest.mark.parametrize("char", ["%", "\\", "%25", "\\u005c", "/", "a"])
+def test_a_header_of_one_repeated_piece_is_looked_for_in_little_time(char):
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": char * 200 + "!"})
+    begun = time.process_time()
+    for piece in (char, quote(char, safe=""), json.dumps(char)[1:-1]):
+        text = piece * 199 + "?"
+        assert client._without(text) == text
+    assert time.process_time() - begun < 5
+
+
 class Body:
     """A response whose body arrives in exactly these pieces."""
 
@@ -435,7 +475,7 @@ def test_a_header_cut_where_the_reading_of_a_refusal_stops_is_not_shown_in_part(
     value = f"Bearer {TOKEN}"
     client = MCPHTTPClient("far", "https://example.com/mcp", headers={"Authorization": value})
     sent = f"{value} ".encode() * 200
-    stop = next(n for n in range(2048 + len(value), len(sent)) if sent[:n].endswith(b"tok-3f"))
+    stop = next(n for n in range(2048 + 6 * len(value), len(sent)) if sent[:n].endswith(b"tok-3f"))
     refused = asyncio.run(client._refused("tools/list", Body(sent[:stop], sent[stop:], status=401)))
     assert "[header]" in str(refused) and "tok-" not in str(refused)
 

@@ -93,7 +93,7 @@ class MCPHTTPClient(MCPConnection):
                     f"server {name!r}: the value of header {header!r} is not printable ASCII "
                     "with no space at either end"
                 )
-        self._hidden = _forms(self._headers.values())  # what no error shows
+        self._hidden, self._longest = _shown(self._headers.values())  # what no error shows
         self._http: httpx.AsyncClient | None = None
         self._session: str | None = None
         self._asks: set[asyncio.Task[Any]] = set()  # the requests waiting on the server
@@ -258,17 +258,16 @@ class MCPHTTPClient(MCPConnection):
                 "is sent in it"
             )
             return MCPError(self._gone)
-        longest = max(map(len, self._hidden), default=0)
         held = bytearray()
         whole = True
         async for chunk in response.aiter_raw():
             held += chunk
-            if len(held) >= _ERROR + longest:
+            if len(held) >= _ERROR + self._longest:
                 whole = False
                 break
         said = self._without(held.decode(errors="replace"))
-        if not whole and longest:
-            said = said[:-longest]  # where the reading stopped, a value may stand in part
+        if not whole and self._longest:
+            said = said[: -self._longest]  # where the reading stopped, a value may stand in part
         said = " ".join(said.split())[:_ERROR]
         why = f"refused {method} (status {status})" + (f": {said}" if said else "")
         # a request it would not take did not run; one it failed in may have
@@ -283,9 +282,7 @@ class MCPHTTPClient(MCPConnection):
     def _without(self, text: str) -> str:
         """`text` with every header value given taken out: a server or a library may repeat what it
         was sent."""
-        for each in self._hidden:
-            text = text.replace(each, "[header]")
-        return text
+        return self._hidden.sub("[header]", text) if self._hidden else text
 
     async def _send(self, message: dict[str, Any]) -> None:
         """Send a message that has no answer."""
@@ -366,17 +363,28 @@ class MCPHTTPClient(MCPConnection):
                 raise self._failed(method, f"sent a message over {_LIMIT} bytes")
 
 
-def _forms(values: Iterable[str]) -> list[str]:
-    """Each way an error could show one of `values`, longest first: whole or without its scheme (the
-    token of `Bearer <token>`), and either as it stands, quoted by Python or JSON, or in a tool's
-    registered name."""
+def _shown(values: Iterable[str]) -> tuple[re.Pattern[str] | None, int]:
+    """What matches one of `values` as an error could show it, and the most characters that takes; None
+    when there are none. A value is matched whole or without its scheme (the token of
+    `Bearer <token>`), as it stands or quoted by Python or JSON, with any of its characters spelled as
+    `_spelled` says. Another encoding of the whole, such as base64, is not recognised."""
     parts = {part for value in values for part in (value, value.rpartition(" ")[2])}
-    forms = {
-        form
-        for part in parts
-        for form in (part, repr(part)[1:-1], json.dumps(part)[1:-1], part.replace("-", "_"))
-    }
-    return sorted(forms, key=len, reverse=True)
+    forms = {form for part in parts for form in (part, repr(part)[1:-1], json.dumps(part)[1:-1])}
+    if not forms:
+        return None, 0
+    # longest first, so that a value which begins with another is matched whole
+    ordered = sorted(forms, key=len, reverse=True)
+    pattern = "|".join("".join(map(_spelled, form)) for form in ordered)
+    return re.compile(pattern), len(ordered[0]) * len(r"\u0000")
+
+
+def _spelled(char: str) -> str:
+    """The ways one character may be written: percent-encoded or as a JSON escape, in either case of
+    hex; a space as a form writes it; a slash as JSON may; a hyphen as a tool's registered name has it;
+    or as it is."""
+    code = f"(?i:{ord(char):02x})"
+    other = {" ": r"|\+", "/": r"|\\/", "-": "|_"}.get(char, "")
+    return rf"(?:%{code}|\\u00{code}{other}|{re.escape(char)})"
 
 
 def _sendable(value: str) -> bool:
