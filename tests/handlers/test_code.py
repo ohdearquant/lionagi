@@ -350,15 +350,25 @@ def test_an_edit_leaves_every_line_it_does_not_touch_as_it_was_in_a_mixed_file()
                         got = c._edited(before, flat[i:j], new)
                         assert got.replace("\r\n", "\n") == flat[:i] + new + flat[j:]
                         now = got.split("\n")
-                        below = len(kept) - last - 1
+                        # the line the span ends in is touched, unless the span ends with the line
+                        # before it and the replacement leaves it a line of its own
+                        own = flat[j - 1] == "\n" and (flat[:i] + new)[-1:] in ("", "\n")
+                        under = kept[last if own else last + 1 :]
                         assert now[:first] == kept[:first], (before, flat[i:j], new)
-                        assert now[len(now) - below :] == kept[last + 1 :], (before, flat[i:j], new)
+                        assert now[len(now) - len(under) :] == under, (before, flat[i:j], new)
                         edits += 1
     assert edits > 10_000
 
 
 def test_a_new_line_under_an_untouched_one_takes_that_lines_ending():
     assert c._edited("x\r\ny\n", "y", "w\ny") == "x\r\nw\r\ny\n"
+
+
+def test_a_replaced_whole_line_leaves_the_ending_of_the_line_under_it():
+    assert c._edited("b\r\na\r\na\n", "b\na\n", "") == "a\n"
+    assert c._edited("b\r\na\n", "b\n", "a\n") == "a\r\na\n"
+    # a replacement that joins the line under it changes both: one line, ended as the first it replaced
+    assert c._edited("b\r\na\n", "b\n", "c") == "ca\r\n"
 
 
 def test_an_edit_diffs_only_the_lines_it_touches(tmp_path, monkeypatch):

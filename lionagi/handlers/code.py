@@ -399,9 +399,12 @@ def _edited(before: str, old: str, new: str) -> str:
     if flat == before:
         return after
     at = flat.index(old)
-    first, last = flat.count("\n", 0, at), flat.count("\n", 0, at + len(old))
+    first, stop = flat.count("\n", 0, at), flat.count("\n", 0, at + len(old))
+    end = at + len(new)  # where the replacement ends, in `after`
+    if not (old.endswith("\n") and (end == 0 or after[end - 1] == "\n")):
+        stop += 1  # the occurrence ends inside this line, or the replacement joins it
     lines = _physical(before)
-    head, touched, tail = lines[:first], lines[first : last + 1], lines[last + 1 :]
+    head, touched, tail = lines[:first], lines[first:stop], lines[stop:]
     start = flat.rfind("\n", 0, at) + 1  # where the touched lines start, in `flat` and in `after`
     rest = sum(len(_unended(line)) + line.endswith("\n") for line in tail)
     above = head[-1][len(_unended(head[-1])) :] if head else ""
