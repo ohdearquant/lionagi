@@ -43,6 +43,7 @@ from ._transport import (
     _passed,
     _past,
     _redact,
+    _retries,
     _retry_after,
     _scrubbed,
     _sends_by,
@@ -152,6 +153,7 @@ class Anthropic:
     def __post_init__(self) -> None:
         _ceiling(self.max_input_tokens)
         _deadline(self.deadline)
+        _retries(self.retries)
         if self.ttl not in TTLS:
             raise ValueError(f"ttl is one of {', '.join(TTLS)}, not {self.ttl!r}")
 

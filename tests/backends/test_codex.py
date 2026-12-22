@@ -679,6 +679,16 @@ def test_an_answer_that_printed_no_totals_marks_the_calls_usage_unknown(fake_cli
         ({"input_tokens": 120, "cached_input_tokens": -1, "output_tokens": 9}, (0, 0, 9)),
         ({"input_tokens": 120, "cached_input_tokens": 100}, (20, 100, 0)),
         ({"input_tokens": 120, "cached_input_tokens": 100, "output_tokens": True}, (20, 100, 0)),
+        # an optional total that was printed and is no count is not told either
+        (
+            {
+                "input_tokens": 120,
+                "cached_input_tokens": 100,
+                "output_tokens": 9,
+                "reasoning_output_tokens": -1,
+            },
+            (20, 100, 9),
+        ),
     ],
 )
 def test_totals_told_in_part_mark_the_calls_usage_unknown(fake_cli, totals, told):
@@ -692,6 +702,17 @@ def test_totals_told_in_part_mark_the_calls_usage_unknown(fake_cli, totals, told
     assert tuple(usage[k] for k in figures) == told
     assert call["usage_unknown"] is True
     assert text.prompt_tokens == (120 if told[0] else None)
+
+
+def test_a_total_that_was_no_count_on_the_resumed_call_leaves_the_share_unknown():
+    told = {"input_tokens": 120, "cached_input_tokens": 100, "output_tokens": 9}
+    later = {"input_tokens": 150, "cached_input_tokens": 110, "output_tokens": 12}
+    share = {"input_tokens": 30, "cached_input_tokens": 10, "output_tokens": 3}
+    assert codex_mod._share(later, told) == (share, False)
+    # printed as no count before, and left out or told now: the figure's share cannot be read
+    before = {**told, "reasoning_output_tokens": -1}
+    assert codex_mod._share(later, before) == (share, True)
+    assert codex_mod._share({**later, "reasoning_output_tokens": 4}, before) == (share, True)
 
 
 def test_a_call_that_ends_inside_a_later_attempt_marks_its_usage_unknown(fake_cli, monkeypatch):
