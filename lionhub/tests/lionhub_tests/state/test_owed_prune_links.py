@@ -26,6 +26,8 @@ from lionhub.state.lifecycle.deliveries import (
     retire_consumer,
 )
 
+from ._patient_prune import let_prune_wait
+
 ROOTS = ["direct", "play-root", "inv-root", "run-root", "free"]
 
 
@@ -198,7 +200,7 @@ async def test_retired_consumer_releases_run_and_linked_session_retention(
 @pytest.mark.parametrize("entry", ["cli", "age", "explicit"])
 @pytest.mark.parametrize("enrolling", [False, True], ids=["transition", "enrollment"])
 async def test_linked_terminal_writer_committing_during_prune_retains_its_session(
-    prune_store, entry, monkeypatch, enrolling, patient_prune
+    prune_store, entry, monkeypatch, enrolling
 ):
     from contextlib import asynccontextmanager
 
@@ -206,6 +208,7 @@ async def test_linked_terminal_writer_committing_during_prune_retains_its_sessio
 
     from lionhub.state import db as db_mod
 
+    let_prune_wait(monkeypatch)
     monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", None)
     monkeypatch.setattr(settings, "PRUNE_CHUNK_PAUSE_SECONDS", 0)
     async with StateDB() as producer, StateDB() as pruner, StateDB() as observer:

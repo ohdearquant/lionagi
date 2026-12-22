@@ -193,32 +193,6 @@ def pg_url():
         pg.stop()
 
 
-@pytest.fixture
-def patient_prune(monkeypatch):
-    """Let a PostgreSQL prune wait 10 s for a lock instead of 250 ms.
-
-    For a test that has to see the prune waiting before it commits the writer the
-    prune waits on. On a loaded runner that can take longer than 250 ms, and the
-    prune then ends with SQLSTATE 55P03 before the test has let it go on.
-    """
-    from sqlalchemy import text
-
-    import lionhub.state.db as state_db
-    from lionhub.orchestration.scheduler import db_maintenance
-
-    lock_candidates = state_db._locked_cli_worker_prune_candidates
-
-    async def lock_then_wait_longer(conn, session_ids, *, dialect):
-        locked = await lock_candidates(conn, session_ids, dialect=dialect)
-        if dialect == "postgresql":
-            await conn.execute(text("SET LOCAL lock_timeout = '10s'"))
-        return locked
-
-    # The scheduler holds the function by name; the command line imports it when it runs.
-    for module in (state_db, db_maintenance):
-        monkeypatch.setattr(module, "_locked_cli_worker_prune_candidates", lock_then_wait_longer)
-
-
 @pytest_asyncio.fixture(params=["sqlite", "postgresql"])
 async def prune_store(request, tmp_path, monkeypatch):
     import uuid
