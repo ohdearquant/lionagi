@@ -577,8 +577,10 @@ such as `/bin/sleep`. A group left holding only such descendants would have
 no readable member, so nothing would be signalled. The spawn therefore goes
 through a small launcher (`lionagi/ln/_group_launcher.py`, described by
 `GroupLaunch`): it forks a sentinel into the new group, closes its own copy
-of a lifeline pipe, and execs the CLI in its own pid. The returned pid,
-start time and exit status are the CLI's, and the CLI holds neither pipe.
+of a lifeline pipe, waits until the spawner has bound its pid to the spawn,
+and execs the CLI in its own pid. The returned pid,
+start time and exit status are the CLI's, and the CLI holds none of the
+launcher's pipes.
 The sentinel inherits the marker and keeps its standard streams on
 `/dev/null`, so it never delays stdout EOF. It stays readable for as long
 as the group lives, so teardown can still end the group, sentinel included.
