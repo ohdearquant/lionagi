@@ -89,6 +89,10 @@ _SHARED_DIR = "model-lists"
 # A check waits for another check of the same home at most the listing timeout and this.
 _LOCK_GRACE = 5.0
 _LOCK_POLL = 0.1
+# How often the lock is opened before the check goes on without it. When several processes create one
+# file at the same moment relative to a directory's descriptor, macOS answers all but one of them
+# that there is no such file; the file is there at the next try.
+_LOCK_OPENS = 5
 _RECORD_MAX_BYTES = 4 * 1024 * 1024
 # The longest reason a shared record may carry into a run's answer.
 _RECORD_REASON_MAX_CHARS = 2000
@@ -354,9 +358,15 @@ def _open_shared(directory: Path, name: str) -> tuple[int, int] | None:
         opened.callback(os.close, directory_fd)
         if not _private_directory(os.fstat(directory_fd)):
             return None
-        lock_fd = os.open(
-            f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600, dir_fd=directory_fd
-        )
+        for left in reversed(range(_LOCK_OPENS)):
+            try:
+                lock_fd = os.open(
+                    f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600, dir_fd=directory_fd
+                )
+                break
+            except FileNotFoundError:
+                if not left:
+                    raise
         opened.callback(os.close, lock_fd)
         if not _private_file(os.fstat(lock_fd)):
             return None
