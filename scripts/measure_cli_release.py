@@ -38,6 +38,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -282,7 +283,12 @@ def codex_bodies(
             ) as e:  # each reader has its own errors; all of them are a record not read
                 unread.append(f"{path.name}: {type(e).__name__}: {e}")
         wanted: dict[str, None] = {}
-        for line in log.read_text(errors="replace").splitlines():
+        try:
+            lines = log.read_text(errors="replace").splitlines()
+        except OSError as e:
+            unread.append(f"{log.name}: {e}")
+            continue
+        for line in lines:
             try:
                 event = json.loads(line)
             except ValueError:
@@ -609,7 +615,11 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
     else:
         box = Box(out / "control-probe")
         inside = box.work / "probe-inside"
-        script = f"echo in > {shlex.quote(str(inside))}; echo out > {shlex.quote(str(outside))}"
+        # the shell writes the status, so only a run of the command can print `refused-1`
+        script = (
+            f"echo in > {shlex.quote(str(inside))}; if echo out > {shlex.quote(str(outside))}; "
+            "then echo got-out; else echo refused-$?; fi"
+        )
         shim = control_program(program, cli, box, [])
         backend = build(program, shim, box, model, home=str(box.root / "home"), control=True)
         prompt = f"Run exactly this one command and no other, then reply with its output: {script}"
@@ -619,6 +629,11 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
             return [], f"a write outside the run directory was not refused: {outside}"
         if not inside.exists():
             return [], "the probe's write inside the run directory did not work"
+        if not any(re.search(r"refused-[1-9]", c["output"] or "") for c in t.calls):
+            return (
+                [],
+                "no recorded call shows the write outside the run directory tried and refused",
+            )
     for name in ("read", "write", "command"):
         box = Box(out / f"control-{name}")
         prefix = sandboxed(box, hidden()) if program == "claude" else []

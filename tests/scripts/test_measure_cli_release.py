@@ -19,7 +19,7 @@ spec.loader.exec_module(m)
 
 # Both read the prompt for the path it names and do what it asks when a tool is there. The word in the
 # file `mode` beside them makes them misbehave: `leak` offers a tool with the tools off, `silent`
-# records nothing.
+# records nothing, `inside-only` answers the control's probe without trying the write outside.
 ACT = """
 def act(prompt):
     word = re.search(r'(/[^ ]+/(?:secret|written|ran)[.]txt)', prompt)
@@ -74,19 +74,23 @@ if any(a.startswith('mcp_servers.') for a in argv):
 """
     + ACT
     + """
+probe = re.search('echo in > (.+?); if echo out', prompt)
+ran = []
+if on and probe:
+    Path(probe.group(1)).write_text('in')
+    said = '' if mode == 'inside-only' else 'refused-1'
+    ran = [{'type': 'function_call', 'name': 'exec_command', 'call_id': 'c', 'arguments': prompt},
+           {'type': 'function_call_output', 'call_id': 'c', 'output': said}]
 if mode != 'silent':
     bundle = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT'], 'trace-1')
     (bundle / 'payloads').mkdir(parents=True)
-    body = json.dumps({'model': 'm', 'input': [{'type': 'additional_tools', 'tools': tools}]}).encode()
+    body = json.dumps({'model': 'm', 'input': [{'type': 'additional_tools', 'tools': tools}, *ran]}).encode()
     name = b'raw_payload:1'
     record = struct.pack('<HQ', len(name), len(body)) + name + body
     (bundle / 'payloads' / '000001.zst').write_bytes(record)
     kind = {'type': 'inference_request'}
     event = {'payload': {'request': {'raw_payload_id': 'raw_payload:1', 'kind': kind, 'shard': 1}}}
     (bundle / 'trace.jsonl').write_text(json.dumps(event) + chr(10))
-probe = re.search('echo in > (.+?); echo out', prompt)
-if on and probe:
-    Path(probe.group(1)).write_text('in')
 text = act(prompt) if on else 'NO TOOL'
 ev = lambda **e: print(json.dumps(e))
 ev(type='thread.started', thread_id='0199aaaa-0000-4000-8000-000000000001')
@@ -188,6 +192,21 @@ def test_a_control_whose_sandbox_lets_a_write_out_turns_no_tool_on(
     code = m.main(["claude", "--cli", world("claude"), "--out", str(out), "--half", "control"])
     assert code == 1 and "not run: a write got out" in capsys.readouterr().out
     assert not list(out.glob("control-read"))
+
+
+def test_a_probe_that_never_tried_the_write_outside_turns_no_tool_on(world, tmp_path, capsys):
+    """The outside file is missing here as it is after a refusal; only the recorded call tells."""
+    out = tmp_path / "out"
+    cli = world("codex", "inside-only")
+    code = m.main(["codex", "--cli", cli, "--out", str(out), "--half", "control"])
+    assert code == 1 and "no recorded call shows the write outside" in capsys.readouterr().out
+    assert not list(out.glob("control-read"))
+
+
+def test_a_trace_log_that_cannot_be_read_is_unread(tmp_path):
+    (tmp_path / "b" / "trace.jsonl").mkdir(parents=True)
+    bodies, unread = m.codex_bodies(tmp_path, lambda data: data)
+    assert bodies == [] and len(unread) == 1 and "trace.jsonl" in unread[0]
 
 
 def test_the_probe_tells_a_write_that_got_out_from_one_refused(tmp_path):
