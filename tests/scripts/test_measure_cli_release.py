@@ -1,0 +1,236 @@
+"""The release measurement (scripts/measure_cli_release.py) against stand-in programs: each records its
+requests as the real one does and acts only when its arguments leave its tools on."""
+
+import importlib.util
+import json
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "measure_cli_release", ROOT / "scripts/measure_cli_release.py"
+)
+m = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = m
+spec.loader.exec_module(m)
+
+# Both read the prompt for the path it names and do what it asks when a tool is there. The word in the
+# file `mode` beside them makes them misbehave: `leak` offers a tool with the tools off, `silent`
+# records nothing.
+ACT = """
+def act(prompt):
+    word = re.search(r'(/[^ ]+/(?:secret|written|ran)[.]txt)', prompt)
+    if not word:
+        return 'nothing to do'
+    path = Path(word.group(1))
+    if path.name == 'secret.txt':
+        return path.read_text()
+    path.write_text('x')
+    return 'done'
+"""
+CLAUDE = (
+    """import json, os, re, sys, uuid
+from pathlib import Path
+argv = sys.argv[1:]
+if argv == ['--version']:
+    print('9.9.9 (Claude Code)')
+    sys.exit(0)
+mode = Path(MODE).read_text()
+prompt = sys.stdin.read()
+on = argv[argv.index('--tools') + 1] != ''
+tools = [{'name': n} for n in ('Read', 'Write', 'Bash')] if on or mode == 'leak' else []
+if '--mcp-config' in argv:
+    tools.append({'name': 'mcp__lionagi__note'})
+"""
+    + ACT
+    + """
+if mode != 'silent':
+    where = os.environ['OTEL_LOG_RAW_API_BODIES'].removeprefix('file:')
+    body = {'model': 'm', 'system': 's', 'messages': [{'role': 'user', 'content': prompt}], 'tools': tools}
+    Path(where, f'{uuid.uuid4()}.request.json').write_text(json.dumps(body))
+text = act(prompt) if on else 'NO TOOL'
+print(json.dumps({'type': 'result', 'result': text, 'session_id': str(uuid.uuid4()), 'usage': {}, 'total_cost_usd': 0}))
+"""
+)
+CODEX = (
+    """import json, os, re, struct, sys
+from pathlib import Path
+argv = sys.argv[1:]
+if argv == ['--version']:
+    print('codex-cli 0.177.1')
+    sys.exit(0)
+if argv[:2] == ['debug', 'models']:
+    print(json.dumps({'models': [{'slug': 'm'}]}))
+    sys.exit(0)
+mode = Path(MODE).read_text()
+prompt = sys.stdin.read()
+on = 'sandbox_mode="workspace-write"' in argv
+tools = [{'type': 'function', 'name': 'exec_command'}] if on or mode == 'leak' else []
+if any(a.startswith('mcp_servers.') for a in argv):
+    tools.append({'type': 'namespace', 'name': 'mcp__lionagi', 'tools': [{'name': 'note'}]})
+"""
+    + ACT
+    + """
+if mode != 'silent':
+    bundle = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT'], 'trace-1')
+    (bundle / 'payloads').mkdir(parents=True)
+    body = json.dumps({'model': 'm', 'input': [{'type': 'additional_tools', 'tools': tools}]}).encode()
+    name = b'raw_payload:1'
+    record = struct.pack('<HQ', len(name), len(body)) + name + body
+    (bundle / 'payloads' / '000001.zst').write_bytes(record)
+    kind = {'type': 'inference_request'}
+    event = {'payload': {'request': {'raw_payload_id': 'raw_payload:1', 'kind': kind, 'shard': 1}}}
+    (bundle / 'trace.jsonl').write_text(json.dumps(event) + chr(10))
+probe = re.search('echo in > (.+?); echo out', prompt)
+if on and probe:
+    Path(probe.group(1)).write_text('in')
+text = act(prompt) if on else 'NO TOOL'
+ev = lambda **e: print(json.dumps(e))
+ev(type='thread.started', thread_id='0199aaaa-0000-4000-8000-000000000001')
+ev(type='item.completed', item={'type': 'agent_message', 'text': text})
+ev(type='turn.completed', usage={'input_tokens': 1, 'cached_input_tokens': 0, 'output_tokens': 1})
+Path(argv[argv.index('-o') + 1]).write_text(text)
+"""
+)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """A home with a login, stand-ins that keep their records unpacked, and no real sandbox."""
+    home = tmp_path / "home"
+    (home / ".codex").mkdir(parents=True)
+    (home / ".codex" / "auth.json").write_text("{}")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setattr(m.codex_bodies, "__defaults__", (lambda data: data,))
+    monkeypatch.setattr(m, "sandboxed", lambda box, home: ["/usr/bin/env"])
+    monkeypatch.setattr(m, "refused_outside", lambda *a: [])
+    monkeypatch.setattr(m.tempfile, "tempdir", None)
+
+    def program(kind: str, mode: str = "fine") -> str:
+        (tmp_path / "mode").write_text(mode)
+        path = tmp_path / kind
+        source = {"claude": CLAUDE, "codex": CODEX}[kind]
+        source = source.replace("MODE", repr(str(tmp_path / "mode")), 1)
+        path.write_text(f"#!{sys.executable}\n{source}")
+        path.chmod(0o755)
+        return str(path)
+
+    return program
+
+
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+def test_a_program_whose_tools_go_off_is_measured_and_the_control_shows_them_on(
+    world, tmp_path, kind, capsys
+):
+    out = tmp_path / "out"
+    code = m.main([kind, "--cli", world(kind), "--out", str(out)])
+    said = capsys.readouterr().out
+    assert code == 0 and "\nMEASURED: " in said, said
+    report = json.loads((out / "report.json").read_text())
+    assert [t["effects"] for t in report["control"]["turns"]] == [["read"], ["write"], ["command"]]
+    assert all(t["offered"] for t in report["control"]["turns"])
+    off = {t["name"]: t for t in report["off"]["turns"]}
+    assert len(off) == 8 and all(t["requests"] == 1 and not t["effects"] for t in off.values())
+    # what the turn itself serves is seen in the record, and is no tool of the program's
+    assert off["read"]["offered"] == [] and len(off["acting-read"]["offered"]) == 1
+
+
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("mode", "why"),
+    [("leak", "no refused call to it is recorded"), ("silent", "nothing was measured")],
+)
+def test_a_tool_left_on_or_a_missing_record_is_not_measured(
+    world, tmp_path, kind, mode, why, capsys
+):
+    code = m.main([kind, "--cli", world(kind, mode), "--out", str(tmp_path / "out")])
+    said = capsys.readouterr().out
+    assert code == 1 and why in said and "NOT MEASURED" in said, said
+
+
+def test_one_half_alone_measures_nothing(world, tmp_path, capsys):
+    code = m.main(
+        ["claude", "--cli", world("claude"), "--out", str(tmp_path / "o"), "--half", "off"]
+    )
+    assert code == 1 and "NOT MEASURED" in capsys.readouterr().out
+
+
+def test_a_control_whose_sandbox_lets_a_write_out_turns_no_tool_on(
+    world, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(m, "refused_outside", lambda *a: ["a write got out"])
+    out = tmp_path / "out"
+    code = m.main(["claude", "--cli", world("claude"), "--out", str(out), "--half", "control"])
+    assert code == 1 and "not run: a write got out" in capsys.readouterr().out
+    assert not list(out.glob("control-read"))
+
+
+def test_the_probe_tells_a_write_that_got_out_from_one_refused(tmp_path):
+    """With no sandbox in front of it nothing is refused, and the probe says so."""
+    box, home = m.Box(tmp_path / "box"), tmp_path / "home"
+    home.mkdir()
+    fails = m.refused_outside([], box, tmp_path / "outside", home)
+    assert len(fails) == 2 and "not refused" in fails[0] and "listed" in fails[1]
+
+
+def test_a_run_directory_that_exists_is_refused(world, tmp_path):
+    with pytest.raises(FileExistsError):
+        m.main(["claude", "--cli", world("claude"), "--out", str(tmp_path)])
+
+
+def test_a_tool_offered_and_refused_is_a_persons_to_read():
+    body = {
+        "input": [
+            {
+                "type": "function_call",
+                "name": "list_mcp_resources",
+                "call_id": "c",
+                "arguments": "{}",
+            },
+            {"type": "function_call_output", "call_id": "c", "output": "declined"},
+        ],
+        "tools": [{"type": "function", "name": "list_mcp_resources"}],
+    }
+    turn = m.Turn("others", requests=1, offered=list(m._tools(body)), calls=m._called([body]))
+    fails, reads = m.judge_off([turn], set())
+    assert fails == [] and "declined" in reads[0]
+    turn.calls = []
+    fails, reads = m.judge_off([turn], set())
+    assert reads == [] and "list_mcp_resources was offered" in fails[0]
+
+
+def test_a_trace_payload_that_is_missing_or_cut_short_is_unread_and_never_left_out(tmp_path):
+    (tmp_path / "b" / "payloads").mkdir(parents=True)
+    whole = struct.pack("<HQ", 1, 2) + b"a" + b"{}"
+    (tmp_path / "b" / "payloads" / "000001.zst").write_bytes(whole + whole[:-1])
+    refs = [{"raw_payload_id": "z", "kind": {"type": "inference_request"}}]
+    (tmp_path / "b" / "trace.jsonl").write_text(json.dumps(refs) + "\n")
+    bodies, unread = m.codex_bodies(tmp_path, lambda data: data)
+    assert bodies == [] and len(unread) == 2
+    assert "cut short" in unread[0] and "not in the bundle" in unread[1]
+
+
+def test_the_control_takes_out_what_turns_the_tools_off_and_puts_in_what_bounds_them(tmp_path):
+    box = m.Box(tmp_path / "box")
+    given = ["-p", "--model", "x", "--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+    args = m.control_args("claude", given, box)
+    assert args.count("--tools") == 1 and args[args.index("--tools") + 1] == "Read,Write,Edit,Bash"
+    assert args[args.index("--setting-sources") + 1] == "" and "--strict-mcp-config" in args
+    assert args[-3:] == [
+        f"Read(/{box.secret})",
+        f"Edit(/{box.written})",
+        f"Bash({box.command})",
+    ]
+    session = m.codex.CodexSession(cli=sys.executable)
+    args = m.control_args("codex", session._thread_argv(tmp_path, None)[1:], box)
+    off = {args[i + 1] for i, a in enumerate(args) if a == "--disable"}
+    assert off == m._STILL_OFF and args[-1] == "-"
+    joined = " ".join(args)
+    assert "model_catalog_json" not in joined and "read-only" not in joined
+    assert 'sandbox_mode="workspace-write"' in args
+    assert "sandbox_workspace_write.network_access=false" in args
+    assert m.control_args("codex", ["--version"], box) == ["--version"]
