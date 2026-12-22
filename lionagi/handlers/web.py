@@ -14,10 +14,12 @@ unless `web` is given a provider or `fetch=True`."""
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import functools
 import http.client
 import ipaddress
 import json
+import os
 import re
 import socket
 import ssl
@@ -27,6 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any, Literal, Protocol
@@ -51,9 +54,9 @@ __all__ = (
     "web",
 )
 
-TIMEOUT = (
-    20.0  # seconds for a whole request, redirects included; a resolver call runs to its own end
-)
+# seconds for a whole request, redirects included. The clock starts when a web thread takes the
+# call, so a call's wait for a thread is outside it; a resolver call runs to its own end
+TIMEOUT = 20.0
 MAX_BYTES = 2_000_000  # what a request reads of a body: a page whatever `max_chars` asks, a provider's answer
 SNIPPET_CHARS = 1000
 
@@ -119,6 +122,23 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         fp.close()
         _check_url(urllib.parse.urljoin(req.full_url, newurl))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# web calls running at once in the process. A call past this many waits for one to end, so calls that
+# stall (a resolver that never answers, a peer that sends a byte now and then) hold these threads and
+# never the event loop's default pool, which the rest of the process shares
+_CALLS_MAX = 8
+
+
+@functools.cache
+def _pool() -> concurrent.futures.ThreadPoolExecutor:
+    return concurrent.futures.ThreadPoolExecutor(_CALLS_MAX, thread_name_prefix="lionagi-web")
+
+
+async def _off_loop(fn: Callable[..., Any], *args: Any) -> Any:
+    """`fn(*args)` on one of the web calls' own threads. A call cancelled before a thread takes it
+    never runs."""
+    return await asyncio.get_running_loop().run_in_executor(_pool(), functools.partial(fn, *args))
 
 
 @functools.cache
@@ -192,6 +212,88 @@ def _left(timeout: float | None) -> float | None:
     return min(timeout, left) if isinstance(timeout, (int, float)) else left
 
 
+class _Lookup:
+    """One lookup of a name and port, run in a thread of its own; every request that asks for that
+    name and port while it runs waits on this one."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self.key = (host, port)
+        self.done = threading.Event()
+        self.infos: list[tuple] = []
+        self.error: Exception | None = None
+
+    def run(self) -> None:
+        try:
+            self.infos = socket.getaddrinfo(*self.key, type=socket.SOCK_STREAM)
+        except Exception as e:  # handed to each request waiting on it, raised there
+            self.error = e
+        finally:
+            _forget(self)
+            self.done.set()
+
+
+# the lookups running now, one per name and port: a resolver that never answers holds one thread per
+# name a request asked for, never one per request, and none from a pool other blocking work shares
+_LOOKUPS: dict[tuple[str, int], _Lookup] = {}
+_LOOKUPS_LOCK = threading.Lock()
+# names looked up at once; while this many wait on the resolver, a request for another name fails at once
+_LOOKUPS_MAX = 32
+
+
+def _forget(lookup: _Lookup) -> None:
+    with _LOOKUPS_LOCK:
+        if _LOOKUPS.get(lookup.key) is lookup:
+            del _LOOKUPS[lookup.key]
+
+
+def _start_afresh_after_fork() -> None:
+    """A forked child has none of its parent's threads. The pool it inherited would count the
+    parent's idle threads and start none, a lookup running at the fork would hold its name and a
+    place under `_LOOKUPS_MAX` for good, and a lock held at the fork would stay held. The child
+    starts with a new pool, an empty table and a new lock."""
+    global _LOOKUPS, _LOOKUPS_LOCK
+    _pool.cache_clear()
+    _LOOKUPS = {}
+    _LOOKUPS_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_start_afresh_after_fork)
+
+
+def _resolve(host: str, port: int) -> list[tuple]:
+    """The addresses of `host`, looked up within what is left of the request. The lookup cannot be cut
+    short, so under a request's clock it runs in a thread of its own; past the deadline it is left to
+    finish there and the request ends with `TimeoutError`. A request for a name and port already being
+    looked up waits on that lookup instead of starting another, and while `_LOOKUPS_MAX` lookups are
+    running a request for any other name ends with `OSError`. A host given as an address, or one
+    asked for outside a request, is looked up in the calling thread."""
+    try:
+        ipaddress.ip_address(host)
+        literal = True
+    except ValueError:
+        literal = False
+    if literal or getattr(_current, "clock", None) is None:
+        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    left = _left(None)
+    with _LOOKUPS_LOCK:
+        lookup = _LOOKUPS.get((host, port))
+        if lookup is None:
+            if len(_LOOKUPS) >= _LOOKUPS_MAX:
+                raise OSError(f"{_LOOKUPS_MAX} name lookups are already waiting on the resolver")
+            lookup = _LOOKUPS[(host, port)] = _Lookup(host, port)
+            try:
+                threading.Thread(target=lookup.run, name="lionagi-web-resolve", daemon=True).start()
+            except BaseException:
+                del _LOOKUPS[(host, port)]
+                raise
+    if not lookup.done.wait(left):
+        raise TimeoutError("the request's deadline passed while its host name was looked up")
+    if lookup.error is not None:
+        raise lookup.error
+    return lookup.infos  # every waiter gets this one list; none of them changes it
+
+
 class _Timed(http.client.HTTPConnection):
     """A connection under the request's clock, to a search provider or an environment proxy."""
 
@@ -231,7 +333,7 @@ def _dial(
     however much of the deadline the ones before it used. Here each try gets what is left, and none is
     made when nothing is."""
     failure: OSError | None = None
-    for info in socket.getaddrinfo(*address, type=socket.SOCK_STREAM):
+    for info in _resolve(*address):
         left = _left(
             timeout
         )  # the earlier tries, or the resolution, may have used all of it: then no dial
@@ -523,7 +625,7 @@ class SearXNG:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        data = await _off_loop(_json, self.name, request, self.timeout)
         return self.parse(data, req.count)
 
 
@@ -574,7 +676,7 @@ class Brave:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        data = await _off_loop(_json, self.name, request, self.timeout)
         return self.parse(data)
 
 
@@ -618,7 +720,7 @@ class Tavily:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        data = await _off_loop(_json, self.name, request, self.timeout)
         return self.parse(data)
 
 
@@ -666,7 +768,7 @@ class Jina:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        data = await _off_loop(_json, self.name, request, self.timeout)
         return self.parse(data, req.count)
 
 
@@ -722,7 +824,7 @@ class Exa:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        data = await _off_loop(_json, self.name, request, self.timeout)
         return self.parse(data)
 
 
@@ -775,7 +877,7 @@ class Firecrawl:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        data = await _off_loop(_json, self.name, request, self.timeout)
         return self.parse(data)
 
 
@@ -815,7 +917,7 @@ class Perplexity:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await asyncio.to_thread(_json, self.name, request, self.timeout)
+        data = await _off_loop(_json, self.name, request, self.timeout)
         return self.parse(data)
 
 
@@ -947,7 +1049,7 @@ def _carried_v4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
 def _public_addresses(host: str, port: int) -> list[tuple]:
     """Every address `host` resolves to, as `getaddrinfo` gives them; one that is not public refuses all."""
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        infos = _resolve(host, port)
     except (socket.gaierror, UnicodeError, ValueError) as e:
         raise WebError(f"web_fetch: cannot resolve {host!r}: {e}") from None
     for info in infos:
@@ -1035,9 +1137,12 @@ def web(
     through the environment's proxy when one is set. `SearXNG`'s instance address is the host's and
     is not checked as a fetch's address is.
 
-    Name resolution is a blocking system call that no deadline interrupts, so a request ends at its
-    deadline plus what the resolver takes. Each call runs in a worker thread; a call the runtime
-    cancels leaves that thread running until the request's own deadline ends it."""
+    Name resolution is a blocking system call that no deadline interrupts, so it runs in a thread of
+    its own and a request stops waiting for it at its deadline; the lookup then finishes by itself.
+    At most `_LOOKUPS_MAX` names are looked up at once, one thread each however many requests ask.
+    Each call runs on one of `_CALLS_MAX` threads of the web handlers' own, and a call past that many
+    waits for one. A call the runtime cancels before a thread takes it never runs; one cancelled
+    after leaves its thread running until the request's own deadline ends it."""
     names: list[str] = []
     if search is not None:
         provider = search
@@ -1051,7 +1156,7 @@ def web(
     if fetch:
 
         async def web_fetch(req: WebFetch, ctx: Context) -> str:
-            return await asyncio.to_thread(_fetch, req.url, req.max_chars)
+            return await _off_loop(_fetch, req.url, req.max_chars)
 
         actor.register(Handler(WebFetch, web_fetch, effect="read"))
         names.append("web_fetch")
