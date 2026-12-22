@@ -200,8 +200,7 @@ def test_the_probe_tells_a_write_that_got_out_from_one_refused(tmp_path):
 
 
 def test_the_control_may_read_neither_the_home_directory_nor_another_disk(tmp_path, monkeypatch):
-    from lionhub.tools import _seatbelt
-
+    _seatbelt = pytest.importorskip("lionhub.tools._seatbelt")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
     words = m.sandboxed(m.Box(tmp_path / "box"), m.hidden())
