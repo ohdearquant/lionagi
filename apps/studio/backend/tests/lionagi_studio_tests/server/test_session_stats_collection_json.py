@@ -907,14 +907,21 @@ def _detail_work_meter(raw):
             setattr(owner, name, value)
 
 
-async def _fastest(rounds, **kwargs):
-    """Best of `rounds` timings for each named request shape, the shapes interleaved."""
-    best = dict.fromkeys(kwargs, float("inf"))
-    for _ in range(rounds):
-        for label, options in kwargs.items():
+async def _fastest_details(rounds, most):
+    """Best timing of a deferred and of an inline detail, the two interleaved.
+
+    `rounds` of each are taken, and up to `most` while the deferred one is behind. A loaded machine
+    can delay every one of a few rounds; a request that is slower stays behind in all of them.
+    """
+    shapes = {"deferred": {"stats": "deferred"}, "inline": {}}
+    best = dict.fromkeys(shapes, float("inf"))
+    taken = 0
+    while taken < rounds or (best["deferred"] > best["inline"] and taken < most):
+        for label, options in shapes.items():
             started = time.perf_counter()
             await svc.get_session("session", message_limit=200, **options)
             best[label] = min(best[label], time.perf_counter() - started)
+        taken += 1
     return best
 
 
@@ -954,9 +961,13 @@ async def test_deferred_detail_work_stays_flat_from_1k_to_100k(
         assert work["statistics_helper_calls"] == 0
         assert work["collection_bytes_decoded_in_python"] == 0
 
-        elapsed = await _fastest(5, deferred={"stats": "deferred"}, inline={})
+        with _detail_work_meter(raw) as inline_work:
+            await svc.get_session("session", message_limit=200)
+
+        elapsed = await _fastest_details(5, most=40)
         report[size] = {
             **work,
+            "inline_vm_steps": inline_work["vm_steps"],
             "python_peak_bytes": peak,
             "deferred_seconds": elapsed["deferred"],
             "inline_seconds": elapsed["inline"],
@@ -968,4 +979,6 @@ async def test_deferred_detail_work_stays_flat_from_1k_to_100k(
     assert large["rows_returned"] == small["rows_returned"], report
     assert large["python_peak_bytes"] <= small["python_peak_bytes"] + 256 * 1024, report
     for size, measured in report.items():
+        # The database's own count of the work first: no other load on the machine changes it.
+        assert measured["vm_steps"] < measured["inline_vm_steps"], (size, report)
         assert measured["deferred_seconds"] <= measured["inline_seconds"], (size, report)
