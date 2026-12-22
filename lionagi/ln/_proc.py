@@ -141,6 +141,37 @@ def _settle(future: asyncio.Future) -> None:
         future.set_result(None)
 
 
+# How long a cancelled start is given to see its child exit before it is cancelled again.
+_ABANDONED_START_GRACE = 1.0
+
+
+def _close_unclaimed_start(create: asyncio.Future) -> None:
+    """Close the pipes of a child whose start finished after its caller had gone."""
+    if create.cancelled() or create.exception() is not None:
+        return
+    transport = getattr(create.result(), "_transport", None)
+    if transport is not None:
+        transport.close()
+
+
+async def _abandon_start(create: asyncio.Future) -> None:
+    """Cancel a ``create_subprocess_exec`` task so that it ends whatever its pipes are doing.
+
+    A cancelled start kills its child and waits for the exit. In Python 3.11 and 3.12 that wait
+    is woken only once every pipe has been connected and then closed. A closing loop also cancels
+    the task connecting the pipes, so the wait never ends and the loop never closes.
+    The second cancel ends the wait; the child has been killed by then.
+    """
+    create.add_done_callback(_close_unclaimed_start)
+    if create.done():
+        return
+    create.cancel()
+    try:
+        await asyncio.wait({create}, timeout=_ABANDONED_START_GRACE)
+    finally:
+        create.cancel()
+
+
 # Run by path, in isolated mode, by the interpreter running this process; see GroupLaunch.
 _GROUP_LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_group_launcher.py")
 # How the synchronous wait watches the status pipe: poll where the platform has it, since one
@@ -202,6 +233,42 @@ class GroupLaunch:
             "--",
             *command,
         ]
+
+    async def spawn(
+        self,
+        *,
+        on_created: Callable[[asyncio.subprocess.Process], None] | None = None,
+        **kwargs: Any,
+    ) -> asyncio.subprocess.Process:
+        """Start the launcher on the running loop, with *kwargs* as
+        ``asyncio.create_subprocess_exec`` takes them, and do what :meth:`started` does.
+
+        The child carries this launch until :func:`_close_group_launch`. *on_created* is called
+        with it in the step the start returns it, before this call resumes, so an owner that
+        unwinds between the two can already end it.
+
+        A start that fails or is cancelled closes this launch before anything else, so the
+        launcher ends with its sentinel and the command is never run. It then returns within
+        about a second, also while the event loop is closing.
+        """
+
+        async def _create() -> asyncio.subprocess.Process:
+            proc = await asyncio.create_subprocess_exec(
+                *self.argv, pass_fds=self.pass_fds, **kwargs
+            )
+            self.started()
+            proc._lionagi_group_launch = self
+            if on_created is not None:
+                on_created(proc)
+            return proc
+
+        create = asyncio.ensure_future(_create())
+        try:
+            return await shield_quietly(create)
+        except BaseException:
+            self.close()
+            await _abandon_start(create)
+            raise
 
     def started(self) -> None:
         """Close this process's copies of the ends the launcher was handed, all but the read end
@@ -1645,21 +1712,13 @@ async def _spawn_in_group(
     # can read after the command has exited. The pid, start time and exit status are the
     # command's own.
     launch = GroupLaunch(argv)
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *launch.argv,
-            pass_fds=launch.pass_fds,
-            stdin=stdin,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=stderr,
-            start_new_session=True,
-            env=env,
-        )
-    except BaseException:
-        launch.close()
-        raise
-    launch.started()
-    proc._lionagi_group_launch = launch
+    proc = await launch.spawn(
+        stdin=stdin,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=stderr,
+        start_new_session=True,
+        env=env,
+    )
     # Bound before the exec report is read, while the launcher still holds the pid and its
     # environment carries the marker. A command that exits at once can be collected by the event
     # loop while the report is read, and a leader looked for after that is gone.
@@ -1667,7 +1726,12 @@ async def _spawn_in_group(
         getattr(proc, "pid", None),
         expected_marker=group_marker,
     )
-    exec_error = await launch.exec_error()
+    try:
+        exec_error = await launch.exec_error()
+    except BaseException:
+        # The command has been released and may be running, and the caller never gets the handle.
+        await _end_spawned_group(proc, leader_created, group_marker)
+        raise
     if exec_error is not None:
         # The launcher ended the group it made, the sentinel with it; collect the launcher.
         launch.close()

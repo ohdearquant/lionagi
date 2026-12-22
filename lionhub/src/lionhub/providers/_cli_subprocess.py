@@ -1813,22 +1813,21 @@ async def ndjson_from_cli(
                 # A pipe of this process's own, so its read end can stay open here (_KeptInput).
                 input_pipe = os.pipe()
                 spawn_kwargs = {**kwargs, "stdin": input_pipe[0]}
+
+            def _publish(created: asyncio.subprocess.Process) -> None:
+                published.proc = created
+
             try:
-                child = await asyncio.create_subprocess_exec(
-                    *launch.argv, pass_fds=launch.pass_fds, **spawn_kwargs
-                )
+                # Published in the step create returns it, so a caller that unwinds before this
+                # task resumes ends the child itself (_end_published_child).
+                child = await launch.spawn(on_created=_publish, **spawn_kwargs)
             except BaseException:
-                launch.close()
                 for fd in input_pipe or ():
                     with contextlib.suppress(OSError):
                         os.close(fd)
                 raise
-            launch.started()
-            # Held with the handle until the group has been ended (_close_group_launch).
-            child._lionagi_group_launch = launch
             if input_pipe is not None:
                 child._lionagi_kept_input = _KeptInput(*input_pipe)
-            published.proc = child
             # The launcher execs in place. Either wait below can let a short-lived
             # CLI be reaped before we bind its group to this spawn.
             observation_error = None
