@@ -214,8 +214,12 @@ speaks MCP's Streamable HTTP transport, under these rules:
   is refused before anything is sent. A redirect is refused and never followed, since following one
   would hand the credential to an address nobody named. A loopback address is never reached through a
   proxy.
-- **The credential** is a header the application gives. It goes to that address and appears in no
-  error, record or printed form of the client.
+- **The credential** is a header. The application gives the address and the credential together, as one
+  pair for one server, and the client never takes an address from a server's answer, a tool result or
+  the workspace's content. The credential goes to that address and appears in no error, record or
+  printed form of the client. The client cannot tell whether the two belong together, so an application
+  that learns the address from anywhere but its own configuration checks, before it connects, that the
+  credential was issued for that address.
 - **A request is one POST**, answered with one JSON message or with an event stream that ends with the
   answer. A request of the server's own that arrives on that stream is answered as it is over standard
   streams: a ping is, and anything else is refused. The separate stream a client may hold open for a
