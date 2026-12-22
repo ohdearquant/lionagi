@@ -54,8 +54,8 @@ __all__ = (
     "web",
 )
 
-# seconds for a whole request, redirects included. The clock starts when a web thread takes the
-# call, so a call's wait for a thread is outside it; a resolver call runs to its own end
+# seconds for a whole request, redirects included. The clock starts when the call is made, so a call's
+# wait for a web thread counts; a resolver call runs to its own end
 TIMEOUT = 20.0
 MAX_BYTES = 2_000_000  # what a request reads of a body: a page whatever `max_chars` asks, a provider's answer
 SNIPPET_CHARS = 1000
@@ -135,10 +135,34 @@ def _pool() -> concurrent.futures.ThreadPoolExecutor:
     return concurrent.futures.ThreadPoolExecutor(_CALLS_MAX, thread_name_prefix="lionagi-web")
 
 
-async def _off_loop(fn: Callable[..., Any], *args: Any) -> Any:
-    """`fn(*args)` on one of the web calls' own threads. A call cancelled before a thread takes it
-    never runs."""
-    return await asyncio.get_running_loop().run_in_executor(_pool(), functools.partial(fn, *args))
+def _waited(name: str, timeout: float) -> WebError:
+    return WebError(f"{name}: timed out after {timeout:g}s waiting for one of the web threads")
+
+
+def _taken(
+    name: str, timeout: float, began: float, fn: Callable[..., Any], args: tuple[Any, ...]
+) -> Any:
+    """`fn` on the web thread that took the call, unless its deadline has passed: a thread may take it
+    after the wait has ended and before `_off_loop` cancels it."""
+    if time.monotonic() - began >= timeout:
+        raise _waited(name, timeout)
+    return fn(*args, timeout, began)
+
+
+async def _off_loop(name: str, timeout: float, fn: Callable[..., Any], *args: Any) -> Any:
+    """`fn(*args, timeout, began)` on one of the web calls' own threads, where `began` is now, so the
+    wait for a thread is part of `timeout`. A call no thread has taken by then ends as timed out and
+    never runs, and neither does one cancelled while it waits; `fn` keeps the deadline once it runs."""
+    call = _pool().submit(_taken, name, timeout, time.monotonic(), fn, args)
+    answer = asyncio.wrap_future(call)
+    try:
+        await asyncio.wait({answer}, timeout=timeout)
+    except asyncio.CancelledError:  # `wait` leaves what it waited on running
+        answer.cancel()
+        raise
+    if call.cancel():  # false once a thread has taken it
+        raise _waited(name, timeout)
+    return await answer
 
 
 @functools.cache
@@ -151,14 +175,16 @@ def _tls() -> ssl.SSLContext:
 class _Clock:
     """One deadline for one request, redirects included. A socket's timeout bounds each read alone, so a
     peer sending a byte now and then held a request as long as it liked. When the deadline passes every
-    socket the request opened is shut, which ends a read blocked on it, and no further one is opened."""
+    socket the request opened is shut, which ends a read blocked on it, and no further one is opened.
+    The deadline is `seconds` after `began`, the monotonic time the call was made, or after now."""
 
-    def __init__(self, seconds: float) -> None:
-        self.deadline = time.monotonic() + seconds
+    def __init__(self, seconds: float, began: float | None = None) -> None:
+        now = time.monotonic()
+        self.deadline = (now if began is None else began) + seconds
         self.expired = False
         self._socks: list[socket.socket] = []
         self._lock = threading.Lock()
-        self._timer = threading.Timer(seconds, self._expire)
+        self._timer = threading.Timer(max(0.0, self.deadline - now), self._expire)
         self._timer.daemon = True
 
     def __enter__(self) -> _Clock:
@@ -486,11 +512,13 @@ def _read(resp: http.client.HTTPResponse) -> bytes:
     return body
 
 
-def _send(name: str, req: urllib.request.Request, timeout: float = TIMEOUT) -> bytes:
+def _send(
+    name: str, req: urllib.request.Request, timeout: float = TIMEOUT, began: float | None = None
+) -> bytes:
     """One request and its body, within `timeout` and `MAX_BYTES`, with the request's own key blanked
     out of whatever comes back; every way it can fail is a `WebError` that names the provider."""
     credentials = _credentials(req)
-    with _Clock(timeout) as clock:
+    with _Clock(timeout, began) as clock:
         try:
             with _urlopen(req, timeout) as resp:
                 body = _read(resp)
@@ -526,8 +554,10 @@ def _http(code: int) -> str:
     return f"HTTP {code}"
 
 
-def _json(name: str, req: urllib.request.Request, timeout: float = TIMEOUT) -> dict:
-    raw = _send(name, req, timeout)
+def _json(
+    name: str, req: urllib.request.Request, timeout: float = TIMEOUT, began: float | None = None
+) -> dict:
+    raw = _send(name, req, timeout, began)
     try:
         data = json.loads(raw)
     except ValueError:
@@ -629,7 +659,7 @@ class SearXNG:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await _off_loop(_json, self.name, request, self.timeout)
+        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
         return self.parse(data, req.count)
 
 
@@ -680,7 +710,7 @@ class Brave:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await _off_loop(_json, self.name, request, self.timeout)
+        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
         return self.parse(data)
 
 
@@ -724,7 +754,7 @@ class Tavily:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await _off_loop(_json, self.name, request, self.timeout)
+        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
         return self.parse(data)
 
 
@@ -772,7 +802,7 @@ class Jina:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await _off_loop(_json, self.name, request, self.timeout)
+        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
         return self.parse(data, req.count)
 
 
@@ -828,7 +858,7 @@ class Exa:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await _off_loop(_json, self.name, request, self.timeout)
+        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
         return self.parse(data)
 
 
@@ -881,7 +911,7 @@ class Firecrawl:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await _off_loop(_json, self.name, request, self.timeout)
+        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
         return self.parse(data)
 
 
@@ -921,7 +951,7 @@ class Perplexity:
 
     async def search(self, req: WebSearch) -> list[Hit]:
         request = self.request(req)
-        data = await _off_loop(_json, self.name, request, self.timeout)
+        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
         return self.parse(data)
 
 
@@ -1081,8 +1111,8 @@ def _connect_public(host: str, port: int, timeout: float | None) -> socket.socke
     raise failure or OSError(f"{host!r} resolves to no address")
 
 
-def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT) -> str:
-    with _Clock(timeout) as clock:
+def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT, began: float | None = None) -> str:
+    with _Clock(timeout, began) as clock:
         try:
             _check_url(url)  # under the clock: a resolution that outlasts it leaves no time to dial
             req = urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
@@ -1145,8 +1175,9 @@ def web(
     its own and a request stops waiting for it at its deadline; the lookup then finishes by itself.
     At most `_LOOKUPS_MAX` names are looked up at once, one thread each however many requests ask.
     Each call runs on one of `_CALLS_MAX` threads of the web handlers' own, and a call past that many
-    waits for one. A call the runtime cancels before a thread takes it never runs; one cancelled
-    after leaves its thread running until the request's own deadline ends it."""
+    waits for one. That wait counts against the call's deadline, and a call still waiting when it
+    passes ends as timed out without running. A call the runtime cancels before a thread takes it
+    never runs; one cancelled after leaves its thread running until the request's deadline ends it."""
     names: list[str] = []
     if search is not None:
         provider = search
@@ -1160,7 +1191,7 @@ def web(
     if fetch:
 
         async def web_fetch(req: WebFetch, ctx: Context) -> str:
-            return await _off_loop(_fetch, req.url, req.max_chars)
+            return await _off_loop("web_fetch", TIMEOUT, _fetch, req.url, req.max_chars)
 
         actor.register(Handler(WebFetch, web_fetch, effect="read"))
         names.append("web_fetch")
