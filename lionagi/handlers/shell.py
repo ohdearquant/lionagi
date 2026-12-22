@@ -6,9 +6,14 @@ not a shell: a command reads and writes whatever this process's user may, and re
 when the host does. Confinement is the host's job (a container, a virtual machine, a user of its
 own), so an application turns `bash` on by name only on a host that provides it.
 
+The shell is handed a short list of this process's environment and no credential, but that does
+not hide one from it: a process of the same user can read this process's environment
+(`/proc/<pid>/environ` on Linux, the process arguments on macOS). A credential the shell must not
+reach is kept out of this process too, by the host that confines it.
+
 The line runs in a process group of its own. When it ends, when its deadline passes, or when the
 call is cancelled, the whole group is killed, so nothing it started in the background outlives the
-call. A process that leaves the group on purpose (a new session) is not ended; its output is read
+call. A call cancelled while the shell is still being started never runs its line. A process that leaves the group on purpose (a new session) is not ended; its output is read
 for a few seconds more and then cut, and the result says so.
 
 What the line prints is kept up to `_KEEP` bytes a stream, its first half and its last, so a line
@@ -30,8 +35,10 @@ from lionagi.runtime.actor import Context, Handler
 
 __all__ = ("Bash", "bash_handler")
 
-# what the shell is given of this process's environment: its home, user, path, shell, temporary
-# directory, locale and time zone, and no credential; the backends keep the same names (ADR-0157 D6)
+# the names the shell's own environment is given from this process's: home, user, path, shell,
+# temporary directory, locale and time zone. It is the child's environment that carries no
+# credential; this process's is not out of its reach (see the module description). The backends
+# keep the same names (ADR-0157 D6).
 _ENV_KEPT = (
     "HOME",
     "USER",
@@ -45,6 +52,7 @@ _ENV_KEPT = (
     "TZ",
 )
 _DRAIN_S = 5.0  # how long output may still arrive once the group is ended
+_ABANDON_S = 1.0  # how long a cancelled start may take to see its shell exit
 _CUT = "output after the line ended was cut: a process outside its group still held it"
 _KEEP = 1024 * 1024  # bytes of a stream kept: its first half and its last half
 
@@ -129,22 +137,61 @@ class _Line(asyncio.SubprocessProtocol):
             self.exited.set_result(None)
 
 
+def _close_unclaimed(create: asyncio.Future) -> None:
+    """Close the pipes of a shell whose start finished after its caller had gone."""
+    if not create.cancelled() and create.exception() is None:
+        create.result()[0].close()
+
+
+async def _start(command: str, cwd: Path) -> tuple[asyncio.SubprocessTransport, _Line]:
+    """Start the shell, which holds the line until its pid is in hand here. A call cancelled before
+    that has no group to end, so the shell is never told to go on and leaves without running the
+    line."""
+    held, go = os.pipe()
+    try:
+        # it reads one line from the pipe, closes it, and becomes the shell that runs the command;
+        # with the other end closed instead, the read fails and it ends there
+        hold = f'read -r _ <&{held} && exec {held}<&- && exec bash -o pipefail -c "$0"'
+        create = asyncio.ensure_future(
+            asyncio.get_running_loop().subprocess_exec(
+                _Line,
+                "bash",
+                "-c",
+                hold,
+                command,
+                cwd=cwd,
+                env=_env(),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                pass_fds=(held,),
+                start_new_session=True,  # its own process group, whose id is its pid
+            )
+        )
+        try:
+            await asyncio.wait({create})  # a cancelled wait leaves the start as it is
+            started = create.result()
+        except BaseException:
+            create.add_done_callback(_close_unclaimed)
+            create.cancel()
+            # A cancelled start kills the shell and waits for its exit. In Python 3.11 and 3.12 a
+            # closing event loop can leave that wait with nothing to end it, and the loop then
+            # never closes; the second cancel ends it.
+            try:
+                await asyncio.wait({create}, timeout=_ABANDON_S)
+            finally:
+                create.cancel()
+            raise
+        os.write(go, b"\n")  # this process still holds the reading end, so the write cannot fail
+        return started
+    finally:
+        os.close(go)
+        os.close(held)
+
+
 async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
     started = time.monotonic()
-    transport, line = await asyncio.get_running_loop().subprocess_exec(
-        _Line,
-        "bash",
-        "-o",
-        "pipefail",
-        "-c",
-        command,
-        cwd=cwd,
-        env=_env(),
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,  # its own process group, whose id is its pid
-    )
+    transport, line = await _start(command, cwd)
     pgid = transport.get_pid()
     try:
         # the line's own exit, not the end of its output, which a background process may hold;

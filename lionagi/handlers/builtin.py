@@ -17,8 +17,10 @@ from .shell import bash_handler
 
 __all__ = ("BUILTIN", "builtin")
 
-# every name `builtin` takes; `bash` is not confined to the tree (see lionagi.handlers.shell)
-BUILTIN = ("read", "list_dir", "read_lines", "search", "edit", "bash")
+# the tools over a tree. `builtin` also takes "bash", which is not confined to the tree (see
+# lionagi.handlers.shell) and so is left out here: `enable=BUILTIN` never turns a shell on
+BUILTIN = ("read", "list_dir", "read_lines", "search", "edit")
+_NAMES = (*BUILTIN, "bash")  # every name `builtin` takes
 
 # every handler `builtin` registered, on any actor: a name is ours to re-point only when its handler
 # is one of these, since an application's own handler may be built on the same spec class
@@ -31,23 +33,23 @@ def builtin(
     """Register on `actor` the tools named in `enable`, over `tree`, and return their names.
 
     `tree` is a directory on this machine (a `LocalTree` of it, nothing outside it) or any `Tree`.
-    An empty `enable` registers nothing. A name not in `BUILTIN`, one another tool already holds on
-    `actor`, and `bash` over a `Tree` that is not a `LocalTree`, which has no shell on this machine,
-    are refused with ValueError before any tool is registered, so a refusal leaves the actor as it
+    An empty `enable` registers nothing. A name neither in `BUILTIN` nor `bash`, one another tool
+    already holds on `actor`, and `bash` over a `Tree` that is not a `LocalTree`, which has no shell
+    on this machine, are refused with ValueError before any tool is registered, so a refusal leaves the actor as it
     was; a single string where the list belongs is refused with TypeError. A second call naming tools
     this one registered re-points them at its `tree`.
 
     `bash` runs as this process's user and is not confined to the tree: name it only on a host that
-    confines it.
+    confines it. `BUILTIN` does not hold it.
     """
     if isinstance(enable, str):
         raise TypeError(f"enable takes a list of tool names, not the string {enable!r}")
     names = list(dict.fromkeys(enable))
-    unknown = [name for name in names if name not in BUILTIN]
+    unknown = [name for name in names if name not in _NAMES]
     if unknown:
         raise ValueError(
             f"no built-in tool is named {', '.join(map(repr, unknown))}; "
-            f"the tools are {', '.join(BUILTIN)}"
+            f"the tools are {', '.join(_NAMES)}"
         )
     if not names:
         return frozenset()

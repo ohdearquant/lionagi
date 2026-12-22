@@ -837,11 +837,12 @@ def test_a_system_shell_leader_does_not_leave_its_background_job_running(tmp_pat
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS hides a system binary's environment")
-def test_a_shell_that_exits_before_it_is_observed_does_not_leave_its_job_running(
+def test_a_shell_observed_late_has_not_run_and_does_not_leave_its_job_running(
     tmp_path, monkeypatch
 ):
-    """A thread preempted between the spawn and the leader observation sees the shell
-    already exited. The observation runs only once the shell is an uncollected zombie."""
+    """A thread preempted between the spawn and the leader observation still finds the
+    launcher holding the pid: the shell is released only once its leader is bound, so it
+    cannot have run, exited and been collected first."""
     import os
     import time
 
@@ -850,16 +851,15 @@ def test_a_shell_that_exits_before_it_is_observed_does_not_leave_its_job_running
     import lionhub.tools._subprocess as subprocess_mod
 
     observe = subprocess_mod.observe_process_group_leader
+    pid_file = tmp_path / "bg.pid"
+    seen: list[tuple[str, bool]] = []
 
-    def observe_after_exit(pid, **kwargs):
-        stop_by = time.monotonic() + 5.0
-        while psutil.Process(pid).status() != psutil.STATUS_ZOMBIE:
-            assert time.monotonic() < stop_by, "the shell did not exit"
-            time.sleep(0.005)
+    def observe_late(pid, **kwargs):
+        time.sleep(0.5)  # long past the launcher's start and the whole of the script
+        seen.append((psutil.Process(pid).status(), pid_file.exists()))
         return observe(pid, **kwargs)
 
-    monkeypatch.setattr(subprocess_mod, "observe_process_group_leader", observe_after_exit)
-    pid_file = tmp_path / "bg.pid"
+    monkeypatch.setattr(subprocess_mod, "observe_process_group_leader", observe_late)
     script = f"sleep 30 & echo $! > {pid_file}; echo started; exit 0"
     try:
         result = subprocess_mod._subprocess_sync(["/bin/sh", "-c", script], False, 1.0, None)
@@ -871,6 +871,8 @@ def test_a_shell_that_exits_before_it_is_observed_does_not_leave_its_job_running
         except (OSError, ValueError):
             pass
 
+    assert seen and seen[0][0] != psutil.STATUS_ZOMBIE
+    assert seen[0][1] is False, "the shell ran before its leader was bound"
     assert result["timed_out"] is True
     assert "started" in result["stdout"]
     assert stopped, "the background job outlived the call"
