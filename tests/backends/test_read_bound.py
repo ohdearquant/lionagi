@@ -39,6 +39,9 @@ class _Drip:
         # what one plain read waits for: every byte
         return b"".join(iter(self.read1, b""))
 
+    def close(self) -> None:
+        self._body.close()
+
 
 _BODY = json.dumps({"pad": "x" * 200}).encode()  # about two seconds at one byte every 10 ms
 _CUT = r"the response did not arrive in full within 0\.2 s"

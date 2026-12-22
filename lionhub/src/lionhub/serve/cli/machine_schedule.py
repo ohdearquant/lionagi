@@ -61,7 +61,8 @@ def _studio(path: str, method: str = "GET", body: dict[str, Any] | None = None) 
         with open_url(request, timeout=STUDIO_TIMEOUT_SECONDS) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:2000]
+        with exc:
+            detail = exc.read().decode(errors="replace")[:2000]
         raise MachineError(_error_kind(exc.code), _http_message(exc.code, detail)) from exc
     except OSError as exc:
         from lionhub.orchestration.schedule.parsing import (

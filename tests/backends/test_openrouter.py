@@ -665,14 +665,18 @@ def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypat
     assert asyncio.run(backend([Message("user", "hi")])) == "fine"
     assert len(posts) == 3 and backend.calls[-1]["attempts"] == 3
 
+    # held here, so only the backend's own close can have closed it
+    refusal = mod.urllib.error.HTTPError("https://x.invalid", 503, "Unavailable", {}, Stalled())
+
     def stalled(req, timeout):
-        raise mod.urllib.error.HTTPError(req.full_url, 503, "Unavailable", {}, Stalled())
+        raise refusal
 
     monkeypatch.setattr(mod._transport, "_open", stalled)
     with pytest.raises(
         OpenRouterError, match=r"^HTTP 503: \(the body could not be read: TimeoutError\)$"
     ):
         mod._post(b"{}", "sk-or-made-up", 5.0)
+    assert refusal.fp.closed
 
 
 @pytest.mark.parametrize(

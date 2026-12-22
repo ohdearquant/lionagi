@@ -55,7 +55,8 @@ def _api(path: str, method: str = "GET", body: dict | None = None) -> Any:
         with open_url(req, timeout=_SCHEDULE_API_TIMEOUT_SECONDS) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:
-        msg = exc.read().decode(errors="replace")
+        with exc:
+            msg = exc.read().decode(errors="replace")
         print(with_unauthorized_hint(exc.code, f"Error {exc.code}: {msg}"), file=sys.stderr)
         return None
     except OSError as exc:

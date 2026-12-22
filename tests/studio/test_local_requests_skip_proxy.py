@@ -18,6 +18,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -205,6 +206,34 @@ def test_machine_schedule_client_maps_a_loopback_404_to_not_found(serve, monkeyp
 
     assert caught.value.kind == "not_found"
     assert wire.hosts == [_DAEMON_HOST]
+
+
+@pytest.mark.parametrize("client", ["schedule", "machine", "doctor", "health"])
+def test_each_client_closes_the_response_of_an_http_error(serve, monkeypatch, client):
+    serve(_DAEMON_HOST)
+    monkeypatch.setenv("LIONAGI_STUDIO_URL", _DAEMON_URL)
+    monkeypatch.delitem(_ROUTES, "/health")
+    errors: list[urllib.error.HTTPError] = []
+
+    def kept(*args: object) -> urllib.error.HTTPError:
+        # an error nothing refers to is closed as it is freed; held here, only the client closes it
+        errors.append(urllib.error.HTTPError(*args))
+        return errors[-1]
+
+    monkeypatch.setattr(urllib.request, "HTTPError", kept)
+
+    if client == "schedule":
+        assert _api("/missing") is None
+    elif client == "machine":
+        with pytest.raises(MachineError):
+            _studio("/missing")
+    elif client == "doctor":
+        assert "HTTP 404" in _check_studio_daemon(f"{_DAEMON_URL}/missing")["detail"]
+    else:
+        assert _daemon_health(8765) is None
+
+    (error,) = errors
+    assert error.code == 404 and error.fp.closed
 
 
 def test_an_unreachable_loopback_daemon_is_reported_not_proxied(serve, monkeypatch):
