@@ -3,7 +3,7 @@
 
 """Which codex settings, if any, leave its model only one MCP server's tools, for one binary.
 
-ADR-0041 Amendment 9 (D2) proposes that a codex leg run on a computer host only once some set of
+ADR-0041 Amendment 9 (D2, withdrawn) proposed that a codex leg run on a computer host only once some set of
 codex settings is shown to leave the model no tool but those of the one MCP server the host names.
 The proof is the ``tools`` array in the Responses requests codex sends, never codex's own report
 of its tools. This probe measures candidate settings against that array and writes the table.
