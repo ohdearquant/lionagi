@@ -249,12 +249,16 @@ def _forget(lookup: _Lookup) -> None:
 def _start_afresh_after_fork() -> None:
     """A forked child has none of its parent's threads. The pool it inherited would count the
     parent's idle threads and start none, a lookup running at the fork would hold its name and a
-    place under `_LOOKUPS_MAX` for good, and a lock held at the fork would stay held. The child
-    starts with a new pool, an empty table and a new lock."""
+    place under `_LOOKUPS_MAX` for good, and a lock held at the fork would stay held. A fork taken
+    inside a request would leave the forking thread, the child's only one, under that request's
+    clock with no timer behind it, so a connection the child opens outside a request of its own would
+    be held to the parent's deadline and watched by a clock that never shuts it. The child starts
+    with a new pool, an empty table, a new lock and no request's clock."""
     global _LOOKUPS, _LOOKUPS_LOCK
     _pool.cache_clear()
     _LOOKUPS = {}
     _LOOKUPS_LOCK = threading.Lock()
+    _current.clock = None
 
 
 if hasattr(os, "register_at_fork"):
