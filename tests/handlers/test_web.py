@@ -2133,6 +2133,7 @@ def test_lookups_waiting_on_the_resolver_are_shared_by_name_and_capped(dialed, m
 
     monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
     monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
+    monkeypatch.setattr(w, "_LOOKUPS", {})  # an earlier test's lookup may still be running
     try:
         for _ in range(2):  # the second request waits on the lookup the first one started
             with pytest.raises(WebError, match="timed out after 0.3s"):
@@ -2234,6 +2235,7 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
 
     monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
     monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
+    monkeypatch.setattr(w, "_LOOKUPS", {})  # an earlier test's lookup may still be running
     asyncio.run(w._off_loop(int))  # one web call: the pool holds an idle thread
 
     def held() -> None:
@@ -2489,9 +2491,11 @@ def test_a_proxy_that_answers_connect_a_byte_now_and_then_is_cut_at_the_deadline
 def test_a_name_with_several_stalled_addresses_is_dialed_within_the_deadline(
     monkeypatch, url, proxy
 ):
-    # five addresses, each refusing after 0.15 s: the clock's 0.5 s ends the third try's wait, and no try
-    # may be given a timeout that reaches past it
+    # five addresses, each refusing after 0.15 s: the clock's 0.5 s ends the fourth try's wait, and no
+    # try may be given a timeout that reaches past it. The tries move a clock of the test's own, so a
+    # slow machine takes none of the time from them
     overruns: list[float] = []
+    now = [100.0]
 
     class Stalled:
         def __init__(self, family, kind, proto):
@@ -2501,8 +2505,8 @@ def test_a_name_with_several_stalled_addresses_is_dialed_within_the_deadline(
             self.timeout = timeout
 
         def connect(self, address):
-            overruns.append(time.monotonic() + self.timeout - w._current.clock.deadline)
-            time.sleep(min(self.timeout, 0.15))
+            overruns.append(now[0] + self.timeout - w._current.clock.deadline)
+            now[0] += min(self.timeout, 0.15)
             raise (
                 ConnectionRefusedError("refused")
                 if self.timeout > 0.15
@@ -2516,19 +2520,18 @@ def test_a_name_with_several_stalled_addresses_is_dialed_within_the_deadline(
             pass
 
     five = [(2, 1, 6, "", (f"192.0.2.{n}", 3128)) for n in range(1, 6)]
+    monkeypatch.setattr(w, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
     monkeypatch.setattr(w.socket, "socket", Stalled)
     monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: five)
     monkeypatch.setattr(
         urllib.request, "getproxies", lambda: {"http": proxy, "https": proxy} if proxy else {}
     )
     monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
-    began = time.monotonic()
     with pytest.raises(WebError, match="p: timed out after 0.5s"):
         w._send("p", urllib.request.Request(url), timeout=0.5)
-    assert time.monotonic() - began < 1.0
-    assert (
-        len(overruns) >= 3 and max(overruns) < 0.075
-    )  # each try ends by the deadline, at the latest
+    assert now[0] == pytest.approx(100.5)
+    # each try ends by the deadline, at the latest
+    assert len(overruns) >= 3 and max(overruns) < 0.001
 
 
 @pytest.mark.parametrize("in_headers", [False, True], ids=["body", "headers"])

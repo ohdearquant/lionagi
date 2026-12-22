@@ -1189,28 +1189,39 @@ class TestTheWholeGroupIsEnded:
 class TestACancellationBeforeTheHandleArrives:
     @pytest.mark.asyncio
     async def test_a_child_started_but_never_returned_is_still_ended(self, tmp_path, monkeypatch):
-        """The OS has already started the child by the time
-        ``create_subprocess_exec`` resumes. A cancellation landing in the window
-        before it returns leaves a running leg that this process holds no handle
-        for and that no callback has recorded, so neither the teardown below nor
-        any later sweep over the records can reach it.
+        """The CLI is already running, with what it started, by the time the
+        spawn reads the launcher's exec report. A cancellation landing before
+        the spawn returns leaves a running leg that this process holds no
+        handle for and that no callback has recorded, so neither the teardown
+        below nor any later sweep over the records can reach it.
 
         The window is widened deliberately. It is real and short, and a test
         that raced it would pass on timing rather than on the shield.
         """
+        from lionagi.ln._proc import GroupLaunch
+
         kid_pid = tmp_path / "kid.pid"
         ready = tmp_path / "ready"
         started: list[int] = []
         recorded: list[SpawnedProcess] = []
         real = asyncio.create_subprocess_exec
+        report = GroupLaunch.exec_error
 
-        async def slow(*args, **kwargs):
+        async def noted(*args, **kwargs):
             proc = await real(*args, **kwargs)
             started.append(proc.pid)
-            await asyncio.sleep(2.0)
             return proc
 
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", slow)
+        # The launcher execs the CLI when its report is asked for; the spawn is held after that
+        # until the CLI has started its descendant and said so.
+        async def released_then_slow(self):
+            error = await report(self)
+            await _wait_for_file(ready)
+            await asyncio.sleep(2.0)
+            return error
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", noted)
+        monkeypatch.setattr(GroupLaunch, "exec_error", released_then_slow)
 
         task = asyncio.create_task(
             _drain(ndjson_from_cli(_stubborn_cmd(kid_pid, ready), on_spawn=recorded.append))
@@ -1225,8 +1236,9 @@ class TestACancellationBeforeTheHandleArrives:
         assert started, "the spawn never reached the OS"
         assert not recorded, "the cancellation did not land inside the spawn window"
 
-        await _assert_dies(int(kid_pid.read_text()), "the descendant of an abandoned spawn")
         await _assert_dies(started[0], "the abandoned leg")
+        # What the CLI started before its group was ended went with the group.
+        await _assert_dies(int(kid_pid.read_text()), "the descendant of an abandoned spawn")
 
 
 def _load(path: str):

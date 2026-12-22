@@ -647,6 +647,8 @@ def _post(
             )[:500]
         except (http.client.HTTPException, OSError) as cut:
             detail = f"(the body could not be read: {type(cut).__name__})"
+        finally:
+            e.close()
         failed = AnthropicError(
             f"HTTP {e.code}: {detail}",
             status=e.code,

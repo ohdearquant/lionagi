@@ -334,6 +334,7 @@ def test_open_url_does_not_follow_a_redirect_from_loopback_to_another_host(
     with pytest.raises(urllib.error.HTTPError) as caught:
         _ssrf.open_url(f"http://{_LOOPBACK}/health", timeout=2.0)
 
+    caught.value.close()
     assert caught.value.code == status
     assert wire.connections == [_LOOPBACK]
 
@@ -373,8 +374,10 @@ def test_open_url_never_sends_authorization_to_a_non_loopback_host(status, monke
         f"http://{_LOOPBACK}/health", headers={"Authorization": "Bearer example-token"}
     )
 
-    with contextlib.suppress(urllib.error.HTTPError):
-        _ssrf.open_url(request, timeout=2.0)
+    try:
+        _ssrf.open_url(request, timeout=2.0).close()
+    except urllib.error.HTTPError as exc:
+        exc.close()
 
     def has_authorization(headers):
         return "authorization" in {name.lower() for name in headers}
@@ -399,5 +402,6 @@ def test_open_url_stops_at_the_redirect_that_leaves_loopback(monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as caught:
         _ssrf.open_url(f"http://{_LOOPBACK}/first", timeout=2.0)
 
+    caught.value.close()
     assert caught.value.code == 307
     assert wire.connections == [_LOOPBACK, "localhost:8765"]

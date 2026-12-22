@@ -1,9 +1,10 @@
 """The bridge a command-line agent starts as its MCP server (lionagi ADR-0157 D6).
 
 It connects to the turn's `ToolServer` over the local socket its environment names, presents the
-secret and the run and turn it is for, and then relays MCP between the agent's standard streams
-and the server, line by line. A refusal is written to standard error and the bridge exits 1, which
-the agent reports as an MCP server that did not start.
+secret (from its environment, or from the file its environment names) and the run and turn it is
+for, and then relays MCP between the agent's standard streams and the server, line by line. A
+refusal is written to standard error and the bridge exits 1, which the agent reports as an MCP
+server that did not start.
 
 It runs as `python -I <this file>`, so it imports the standard library alone: nothing from the
 working directory or the user's packages is read.
@@ -33,13 +34,20 @@ def _up(sock: socket.socket) -> None:
 def main() -> int:
     try:
         path = os.environ["LIONAGI_TOOLS_SOCKET"]
+        secret = os.environ.pop("LIONAGI_TOOLS_SECRET", None)
+        if secret is None:
+            with open(os.environ["LIONAGI_TOOLS_SECRET_FILE"], encoding="utf-8") as f:
+                secret = f.read()
         hello = {
-            "secret": os.environ.pop("LIONAGI_TOOLS_SECRET"),
+            "secret": secret,
             "run": os.environ["LIONAGI_TOOLS_RUN"],
             "turn": int(os.environ["LIONAGI_TOOLS_TURN"]),
         }
     except (KeyError, ValueError) as e:
         sys.stderr.write(f"lionagi tools bridge: its environment is incomplete: {e}\n")
+        return 2
+    except OSError as e:
+        sys.stderr.write(f"lionagi tools bridge: the secret cannot be read: {e}\n")
         return 2
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
