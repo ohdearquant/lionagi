@@ -12,12 +12,12 @@ import asyncio
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import Any, Self
 
 import httpx
 
-from lionagi.backends.mcp_client import _GRACE, _LIMIT, MCPConnection, MCPError, MCPToolError
+from lionagi.backends.mcp_client import _GRACE, _LIMIT, MCPConnection, MCPError
 from lionagi.backends.openrouter import _endpoint, _loopback
 
 __all__ = ("MCPHTTPClient",)
@@ -93,6 +93,7 @@ class MCPHTTPClient(MCPConnection):
                     f"server {name!r}: the value of header {header!r} is not printable ASCII "
                     "with no space at either end"
                 )
+        self._hidden = _forms(self._headers.values())  # what no error shows
         self._http: httpx.AsyncClient | None = None
         self._session: str | None = None
         self._asks: set[asyncio.Task[Any]] = set()  # the requests waiting on the server
@@ -136,12 +137,6 @@ class MCPHTTPClient(MCPConnection):
                 raise MCPError(self._gone or f"server {self.name!r} is gone") from None
             await self._cancel(method, ident, "the caller cancelled it")
             raise
-
-    async def call(self, tool: str, arguments: Mapping[str, Any]) -> Any:
-        try:
-            return await super().call(tool, arguments)
-        except MCPToolError as e:  # what a tool says of its failure may repeat a header too
-            raise MCPToolError(self._without(str(e))) from None
 
     async def close(self) -> None:
         """End the session and every request still waiting, which fails. A second close does
@@ -263,7 +258,7 @@ class MCPHTTPClient(MCPConnection):
                 "is sent in it"
             )
             return MCPError(self._gone)
-        longest = max(map(len, self._headers.values()), default=0)
+        longest = max(map(len, self._hidden), default=0)
         held = bytearray()
         whole = True
         async for chunk in response.aiter_raw():
@@ -286,12 +281,10 @@ class MCPHTTPClient(MCPConnection):
         return MCPError(f"{why}; {_MAYBE}" if method == "tools/call" else why)
 
     def _without(self, text: str) -> str:
-        """`text` with every header value given taken out, whole or without its scheme (the token of
-        `Bearer <token>`): a server or a library may repeat what it was sent."""
-        for value in sorted(self._headers.values(), key=len, reverse=True):
-            for part in (value, value.rpartition(" ")[2]):
-                if part:
-                    text = text.replace(part, "[header]")
+        """`text` with every header value given taken out: a server or a library may repeat what it
+        was sent."""
+        for each in self._hidden:
+            text = text.replace(each, "[header]")
         return text
 
     async def _send(self, message: dict[str, Any]) -> None:
@@ -367,8 +360,23 @@ class MCPHTTPClient(MCPConnection):
                     if field == b"data":
                         data.append(value.removeprefix(b" "))
                         held += len(value) + 1
+                        if held > _LIMIT:  # before the event is given, should it end in this chunk
+                            break
             if held + len(rest) > _LIMIT:
                 raise self._failed(method, f"sent a message over {_LIMIT} bytes")
+
+
+def _forms(values: Iterable[str]) -> list[str]:
+    """Each way an error could show one of `values`, longest first: whole or without its scheme (the
+    token of `Bearer <token>`), and either as it stands, quoted by Python or JSON, or in a tool's
+    registered name."""
+    parts = {part for value in values for part in (value, value.rpartition(" ")[2])}
+    forms = {
+        form
+        for part in parts
+        for form in (part, repr(part)[1:-1], json.dumps(part)[1:-1], part.replace("-", "_"))
+    }
+    return sorted(forms, key=len, reverse=True)
 
 
 def _sendable(value: str) -> bool:

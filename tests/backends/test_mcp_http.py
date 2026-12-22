@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from lionagi.backends import mcp_http
-from lionagi.backends.mcp_client import MCPError, MCPToolError, register
+from lionagi.backends.mcp_client import MCPError, MCPToolError, handlers, register
 from lionagi.backends.mcp_http import MCPHTTPClient
 from lionagi.runtime import Actor, Kind, Profile, RunRequest
 
@@ -44,6 +44,7 @@ class Server:
         self.connections = 0
         self.session: str | None = "s-1"
         self.on_call: Any = self._echo
+        self.tools: list[dict] = TOOLS
         self.first: bytes | None = None  # a whole response to give the first request
 
     async def _echo(self, message, writer):
@@ -70,7 +71,7 @@ class Server:
                 extra = {"Mcp-Session-Id": self.session} if self.session else {}
                 writer.write(reply(message, info, **extra))
             elif method == "tools/list":
-                writer.write(reply(message, {"tools": TOOLS}))
+                writer.write(reply(message, {"tools": self.tools}))
             elif method == "tools/call":
                 result = await self.on_call(message, writer)
                 if result is not None:
@@ -338,6 +339,76 @@ def test_no_error_repeats_a_header_the_server_sent_back(monkeypatch, pad):
         assert "[header] and [header]" in error
 
 
+@pytest.mark.parametrize("pad", [0, 55])
+def test_a_refused_revision_is_named_without_the_header_it_repeats(monkeypatch, pad):
+    """Also where the header would stand across the end of what is shown."""
+    server = Server()
+    body = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "v" * pad + TOKEN}}
+    ).encode()
+    server.first = response(200, body, **{"Content-Type": "application/json"})
+
+    async def main(client):
+        with pytest.raises(MCPError, match="does not speak") as refused:
+            await client.start()
+        return str(refused.value)
+
+    assert "tok-" not in _go(server, main, monkeypatch)
+
+
+OBJECT = {"type": "object"}
+
+
+@pytest.mark.parametrize(
+    ("token", "tools", "why"),
+    [
+        (TOKEN, [{"name": f"{TOKEN}!", "inputSchema": OBJECT}], "letters, digits"),
+        (TOKEN, [{"name": TOKEN + "x" * 60, "inputSchema": OBJECT}], "characters, over"),
+        (TOKEN, [{"name": TOKEN, "inputSchema": {}}], "not an object"),
+        (TOKEN, [{"name": TOKEN, "inputSchema": {**OBJECT, "required": 1}}], "malformed"),
+        (TOKEN, [{"name": TOKEN, "inputSchema": OBJECT}] * 2, "would both"),
+        ("a\\b'c\"d", [{"name": "a\\b'c\"d", "inputSchema": OBJECT}], "letters, digits"),
+    ],
+)
+def test_a_refused_tool_is_named_without_the_header_it_repeats(monkeypatch, token, tools, why):
+    server = Server()
+    server.tools = tools
+
+    async def main(client):
+        async with client:
+            with pytest.raises(MCPError, match=why) as refused:
+                await handlers(client)
+        return str(refused.value)
+
+    error = _go(server, main, monkeypatch, headers={"Authorization": f"Bearer {token}"})
+    assert "[header]" in error
+    for shown in (token, token.replace("-", "_"), repr(token)[1:-1]):
+        assert shown not in error
+
+
+def test_a_name_already_held_is_named_without_the_header_it_repeats(monkeypatch):
+    server = Server()
+    server.tools = [{"name": TOKEN, "inputSchema": OBJECT}]
+    actor = Actor(Profile("a", frozenset()))
+
+    async def main(client):
+        async with client:
+            await register(actor, client)
+            with pytest.raises(MCPError, match="already registered") as refused:
+                await register(actor, client)
+        return str(refused.value)
+
+    error = _go(server, main, monkeypatch)
+    assert "mcp__far__[header]" in error and "3f9a77c1" not in error
+
+
+def test_a_header_that_begins_with_another_is_taken_out_whole():
+    client = MCPHTTPClient(
+        "far", "https://example.com/mcp", headers={"X-Team": "blue", "X-Key": "blue-3f9a77c1"}
+    )
+    assert client._without("sent blue-3f9a77c1 by blue") == "sent [header] by [header]"
+
+
 class Body:
     """A response whose body arrives in exactly these pieces."""
 
@@ -507,6 +578,22 @@ def test_a_message_past_the_limit_is_refused(monkeypatch, kind):
                 await client.call("echo", {})
 
     _go(server, main, monkeypatch)
+
+
+def test_an_event_past_the_limit_is_refused_when_it_ends_in_the_chunk_that_brought_it(monkeypatch):
+    monkeypatch.setattr(mcp_http, "_LIMIT", 100)
+    client = MCPHTTPClient("far", "https://example.com/mcp")
+    got = []
+
+    async def main():
+        async for each in client._events(
+            "tools/list", Body(b"data: ok\n\ndata: " + b"x" * 200 + b"\n\n")
+        ):
+            got.append(each)
+
+    with pytest.raises(MCPError, match="sent a message over 100 bytes"):
+        asyncio.run(main())
+    assert got == [b"ok"]
 
 
 @pytest.mark.parametrize(

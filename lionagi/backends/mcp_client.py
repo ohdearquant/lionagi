@@ -1,9 +1,10 @@
 """The tools of an MCP server as the runtime's handlers (lionagi ADR-0157 D9, ADR-0112).
 
 A server is started as a child process and spoken to over its standard streams, one JSON-RPC message
-a line (MCP's stdio transport); `mcp_http` speaks to one at an address. Each tool it advertises becomes a `Handler` registered under
-`mcp__{server}__{tool}`, whose spec is built from the tool's input schema; a call sends the server
-its own name for the tool. A server's tools register whole or not at all.
+a line (MCP's stdio transport); `mcp_http` speaks to one at an address. Each tool it advertises
+becomes a `Handler` registered under `mcp__{server}__{tool}`, whose spec is built from the tool's
+input schema; a call sends the server its own name for the tool. A server's tools register whole or
+not at all.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import keyword
 import os
 import re
 import signal
+from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from importlib import metadata
 from typing import Any, ClassVar, Literal, Self, Union
@@ -90,7 +92,7 @@ def _check_server(server: str) -> None:
         )
 
 
-class MCPConnection:
+class MCPConnection(ABC):
     """One MCP server, however it is reached: what is asked of it is the same over either transport,
     and each transport says how a message goes out and how its answer comes back."""
 
@@ -109,17 +111,24 @@ class MCPConnection:
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
-    async def start(self) -> Self:
-        raise NotImplementedError
+    @abstractmethod
+    async def start(self) -> Self: ...
 
-    async def request(self, method: str, params: Any = None, timeout: float | None = None) -> Any:
-        raise NotImplementedError
+    @abstractmethod
+    async def request(
+        self, method: str, params: Any = None, timeout: float | None = None
+    ) -> Any: ...
 
-    async def close(self) -> None:
-        raise NotImplementedError
+    @abstractmethod
+    async def close(self) -> None: ...
 
-    async def _send(self, message: dict[str, Any]) -> None:
-        raise NotImplementedError
+    @abstractmethod
+    async def _send(self, message: dict[str, Any]) -> None: ...
+
+    def _without(self, text: str) -> str:
+        """`text`, which holds what the server said, as an error may show it: a transport that sends
+        the server a credential takes it out."""
+        return text
 
     async def _greet(self) -> None:
         """Open the conversation: refused when the server answers in a revision this client does not
@@ -136,7 +145,7 @@ class MCPConnection:
         if version not in _SPOKEN:
             raise MCPError(
                 f"server {self.name!r} answered initialize with protocol version "
-                f"{version[:64]!r}, which this client does not speak (it asked for "
+                f"{self._without(version)[:64]!r}, which this client does not speak (it asked for "
                 f"{PROTOCOL_VERSION})"
             )
         self.server = answer
@@ -197,10 +206,10 @@ class MCPConnection:
             "tools/call", {"name": tool, "arguments": dict(arguments)}, self.call_timeout
         )
         if not isinstance(answer, dict):
-            raise MCPError(f"server {self.name!r} answered {tool!r} with no result")
+            raise MCPError(self._without(f"server {self.name!r} answered {tool!r} with no result"))
         content = _content(answer.get("content"))
         if answer.get("isError"):
-            raise MCPToolError(content)
+            raise MCPToolError(self._without(content))
         if "structuredContent" in answer:
             return answer["structuredContent"]
         return content
@@ -647,17 +656,25 @@ async def handlers(client: MCPConnection, *, requires: Iterable[str] = ()) -> li
     needs = frozenset(requires)  # once: an iterator would be spent on the first tool
     found: dict[str, str] = {}
     built = []
-    for tool in await client.tools():
-        if not isinstance(tool, Mapping) or not isinstance(tool.get("name"), str):
-            raise MCPError(f"server {client.name!r} advertised a tool with no name")
-        name = qualified_name(client.name, tool["name"])
-        if name in found:
-            raise MCPError(
-                f"server {client.name!r}: tools {found[name]!r} and {tool['name']!r} would both be "
-                f"called {name!r}"
-            )
-        found[name] = tool["name"]
-        built.append(Handler(_spec(client.name, name, tool), _caller(client, tool["name"]), needs))
+    listed = await client.tools()
+    try:
+        for tool in listed:
+            if not isinstance(tool, Mapping) or not isinstance(tool.get("name"), str):
+                raise MCPError(f"server {client.name!r} advertised a tool with no name")
+            name = qualified_name(client.name, tool["name"])
+            if name in found:
+                raise MCPError(
+                    f"server {client.name!r}: tools {found[name]!r} and {tool['name']!r} would both "
+                    f"be called {name!r}"
+                )
+            found[name] = tool["name"]
+            spec = _spec(client.name, name, tool)
+            built.append(Handler(spec, _caller(client, tool["name"]), needs))
+    except MCPError as e:  # it names the tool, and may quote its schema
+        said = client._without(str(e))
+        if said == str(e):
+            raise
+        raise MCPError(said) from None
     return built
 
 
@@ -670,8 +687,10 @@ async def register(
     held = sorted(h.name for h in built if h.name in actor.operable)
     if held:
         raise MCPError(
-            f"server {client.name!r}: {held} are already registered on {actor.name}; "
-            "nothing of the server was registered"
+            client._without(
+                f"server {client.name!r}: {held} are already registered on {actor.name}; "
+                "nothing of the server was registered"
+            )
         )
     for handler in built:
         actor.register(handler)
