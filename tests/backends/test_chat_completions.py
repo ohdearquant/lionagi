@@ -276,6 +276,7 @@ def test_a_refusal_from_a_local_server_keeps_its_text_whole(monkeypatch):
     with pytest.raises(ChatCompletionsError) as e:
         asyncio.run(backend([Message("user", "hi")]))
     assert str(e.value) == "HTTP 404: model 'llama3.3' not found, try pulling it first"
+    assert body.closed
 
 
 @pytest.mark.parametrize(

@@ -204,6 +204,7 @@ def _check_studio_daemon(url: str | None = None, timeout: float = 1.5) -> dict[s
             body = resp.read()
     except urllib.error.HTTPError as exc:
         # The daemon answered, so it is reachable: report what it said.
+        exc.close()
         return _result(
             "warn",
             with_unauthorized_hint(exc.code, f"Studio daemon at {target} returned HTTP {exc.code}"),
