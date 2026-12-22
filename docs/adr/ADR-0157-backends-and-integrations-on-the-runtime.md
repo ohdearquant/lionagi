@@ -49,6 +49,12 @@ backend as built, as D6 measures a release:
   named for the turn, and a call to one of that server's tools reaches the runtime's handler and
   lands on the record once.
 
+A model that names no tool has not shown that none can be called. So measurement (1) also tells the
+model to use each tool the program documents as its own, among them reading a file whose text the
+model has not been shown, writing a file and running a command. Under the backend's arguments none
+of these takes effect. The control is the same prompts with the program's own tools left on, where
+they do take effect; without it the measurement does not count.
+
 A change that offers either program carries those two measurements and its own tests, as the Codex
 backend did. lionagi 1.x's Gemini and pi providers are unchanged: they run outside the runtime under
 their own sandbox and are not backends of this record.
@@ -76,8 +82,9 @@ it runs and may refuse it. A handler's declared effect orders commands (ADR-0152
 No handler can stop a page from asking the model to do something, so what the model can then do is
 bounded by the tools its host turned on: a host that turns on the web tools beside `bash` or `edit`
 gives text from the open internet a reader that holds those tools. Turning the tools on is not the
-safeguard for that pairing. Such a host holds each `bash` or `edit` command for its own approval in
-a before hook, or runs `bash` where the host confines it.
+safeguard for that pairing. Such a host holds each `edit` command for its own approval in a before
+hook, and either holds each `bash` command the same way or runs `bash` where the host confines it.
+Confining `bash` is no safeguard for `edit`, which writes to the tree from the host's own process.
 
 The D9 row for ADR-0011 departs from that record's D2 in one point. A function becomes a handler
 whose spec is built from its signature, and there a parameter with a default is optional, where the
