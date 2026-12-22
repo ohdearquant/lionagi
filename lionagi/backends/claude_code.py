@@ -434,7 +434,7 @@ class ClaudeCodeSession:
         if step.kind in ("start", "full") and count is not None:
             state["base"] = (count, chars)
         self._keep(run, state)
-        return Reply(text, prompt_tokens=count, cost=call["total_cost_usd"])
+        return Reply(text, prompt_tokens=count, cost=call.get("total_cost_usd"))
 
     def plan(
         self, view: list[Message], *, forced: bool = False, run: str | None = None
