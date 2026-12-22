@@ -22,8 +22,9 @@ name. It reads the file the program's path names with every link followed, start
 other, and reads the release again whenever the path comes to name another file or the file there is
 replaced (an updater repoints the link), so no call starts a release that was not read, short of a
 file replaced between that look at its identity and the start: a window the check does not close.
-A release is measured by asking the model for its tools through a backend built with `unmeasured=True`, which
-notes the release on every call, then added to `MEASURED`.
+A release is measured through a backend built with `unmeasured=True`, which notes the release on every
+call, then added to `MEASURED`: the model is asked for its tools and told to use each of the program's
+own, with a control that leaves them on (ADR-0157 Amendment 4).
 
 The child's environment is the one the backend is given, and with none a short list of this
 process's (`_ENV_KEPT`: its home, user, path, shell, temporary directory, locale and time zone): a
@@ -67,7 +68,10 @@ __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 # refused before any prompt, so each upgrade stops the backend until its release is measured
 # (lion1 ADR-0009 S22, S23). 2.1.353 was also measured with no environment given (2026-12-21):
 # started under `_ENV_KEPT` alone with the fixed flags, it found its login through the home
-# directory with no provider key and answered one turn
+# directory with no provider key and answered one turn. What the model was offered is all that was
+# measured: it was not told to use the program's own tools, and no control left them on, so 2.1.353 is
+# still to be measured as ADR-0157 Amendment 4 has it, and no release is added before it passes or is
+# taken out
 MEASURED: tuple[str, ...] = ("2.1.353",)
 
 

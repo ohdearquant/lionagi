@@ -267,38 +267,33 @@ def test_a_connection_to_one_store_does_not_wait_while_another_stores_lock_is_he
 
 def test_a_store_locked_by_another_connection_does_not_hold_up_another_store(tmp_path, monkeypatch):
     """A connection opening a store that is not yet in WAL mode, while another connection holds
-    an exclusive lock on it, waits out its busy timeout on each attempt to switch the store to
-    WAL, holding that store's log-index lock all the while. A connection to another store in the
+    an exclusive lock on it, waits in its busy timeout for the switch of the store to WAL,
+    holding that store's log-index lock all the while. A connection to another store in the
     same process goes ahead."""
     from lionhub.state import engine as engine_mod
 
-    monkeypatch.setattr(engine_mod, "SQLITE_BUSY_TIMEOUT_MS", 300)
+    # Longer than the connection to B is given, so A is still waiting whenever B is done.
+    monkeypatch.setattr(engine_mod, "SQLITE_BUSY_TIMEOUT_MS", 60_000)
     a = _store(tmp_path / "a.db")
     b = _store(tmp_path / "b.db")
+    lock_of_a = engine_mod.wal_index_lock(str(a))
     holder = sqlite3.connect(a, isolation_level=None)
     holder.execute("BEGIN EXCLUSIVE")
 
-    async def both() -> tuple[float, float]:
-        async def timed(path: Path) -> float:
-            start = time.perf_counter()
-            try:
-                await _connect(path)
-            except sqlite3.OperationalError:
-                pass
-            except Exception as exc:  # SQLAlchemy wraps the driver's error
-                if "database is locked" not in str(exc):
-                    raise
-            return time.perf_counter() - start
-
-        to_a = asyncio.ensure_future(timed(a))
-        await asyncio.sleep(0.1)  # the connection to A is waiting under A's lock by now
-        b_seconds = await timed(b)
-        return await to_a, b_seconds
+    async def both() -> None:
+        to_a = asyncio.ensure_future(_connect(a))
+        try:
+            deadline = time.monotonic() + 30
+            while not lock_of_a.locked():
+                assert not to_a.done() and time.monotonic() < deadline, to_a
+                await asyncio.sleep(0.01)
+            await asyncio.wait_for(_connect(b), timeout=30)
+            assert lock_of_a.locked() and not to_a.done(), to_a
+        finally:
+            holder.execute("ROLLBACK")
+            await to_a  # A goes ahead once the other connection lets go of it
 
     try:
-        a_seconds, b_seconds = asyncio.run(both())
+        asyncio.run(both())
     finally:
-        holder.execute("ROLLBACK")
         holder.close()
-    assert a_seconds >= 0.9, a_seconds  # three switch attempts, each waiting out 300 ms at least
-    assert b_seconds < a_seconds / 3, (a_seconds, b_seconds)
