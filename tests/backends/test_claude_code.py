@@ -1830,7 +1830,8 @@ def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
 ):
     """With no `env` the child is handed `_ENV_KEPT` of this process's environment and nothing else:
     no provider key, and nothing that says another Claude Code started it. An `env` given is the
-    child's whole environment."""
+    child's whole environment. Over either go the switches that turn off the advisor and tool search,
+    which no `env` can turn on again."""
     monkeypatch.setattr(claude_code, "_version", _VERSION)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "from-the-host")
     monkeypatch.setenv("CLAUDECODE", "1")
@@ -1841,12 +1842,22 @@ def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
     assert script != RECORDS
     cli = _program(tmp_path / "p", script=script)
     asyncio.run(ClaudeCode(cli=cli)([IN0]))
-    asyncio.run(ClaudeCode(cli=cli, env={"HOME": "/h", "ANTHROPIC_API_KEY": "given"})([IN0]))
-    kept, given = (seen["env"] for seen in _argvs(tmp_path / "p"))
+    env = {
+        "HOME": "/h",
+        "ANTHROPIC_API_KEY": "given",
+        "ENABLE_TOOL_SEARCH": "true",
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "0",
+    }
+    asyncio.run(ClaudeCode(cli=cli, env=env)([IN0]))
+    asyncio.run(ClaudeCodeSession(cli=cli, env=env)([SYSTEM, IN0, SYS1]))
+    kept, given, session = (seen["env"] for seen in _argvs(tmp_path / "p"))
+    off = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1", "ENABLE_TOOL_SEARCH": "false"}
+    assert all(off.items() <= child.items() for child in (kept, given, session))
+    assert env["ENABLE_TOOL_SEARCH"] == "true"  # the caller's own is not written to
     assert "ANTHROPIC_API_KEY" not in kept and "CLAUDECODE" not in kept
     assert kept["HOME"] == str(tmp_path / "home")
     # what the platform's own start-up adds is named with leading underscores
-    assert {k for k in kept if not k.startswith("__")} <= set(claude_code._ENV_KEPT)
+    assert {k for k in kept if not k.startswith("__")} <= {*claude_code._ENV_KEPT, *off}
     assert given["ANTHROPIC_API_KEY"] == "given" and given["HOME"] == "/h"
     assert "CLAUDECODE" not in given
 
@@ -1950,6 +1961,22 @@ def test_figures_that_are_no_numbers_are_read_as_unknown_and_the_call_stands(tmp
     asyncio.run(s([SYSTEM, IN0, M2, R3, SYS4]))
     assert len(s.calls) == 2
     assert s.calls[1]["total_cost_usd"] is None and s.calls[1]["duration_api_ms"] is None
+
+
+def test_an_answer_that_names_no_cost_is_returned_with_the_cost_unknown(tmp_path):
+    """A program that prints no cost at all has still answered: the reply stands on a session's first
+    call and on the ones after it, and its cost is unknown, never zero."""
+    bare = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
+    cli = _cli(tmp_path, "bare", bare, 0)
+    chat, session = ClaudeCode(cli=cli), ClaudeCodeSession(cli=cli)
+    for backend, views in (
+        (chat, [[IN0]]),
+        (session, [[SYSTEM, IN0, SYS1], [SYSTEM, IN0, M2, R3, SYS4]]),
+    ):
+        for view in views:
+            reply = asyncio.run(backend(view))
+            assert reply == "ok" and reply.cost is None
+        assert len(backend.calls) == len(views)
 
 
 def test_an_acting_session_runs_its_turns_uncapped_unless_told_and_refuses_a_cap_of_one(
