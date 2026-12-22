@@ -137,6 +137,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.codex": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.credentials": {
       "layer": "adapter",
       "owner": "backends"
@@ -165,7 +169,23 @@
       "layer": "adapter",
       "owner": "handlers"
     },
+    "lionagi.handlers.builtin": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.code": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
     "lionagi.handlers.function": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.shell": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.web": {
       "layer": "adapter",
       "owner": "handlers"
     },

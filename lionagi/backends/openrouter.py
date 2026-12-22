@@ -54,6 +54,7 @@ from ._transport import (
     _passed,
     _past,
     _redact,
+    _retries,
     _retry_after,
     _scrubbed,
     _sends_by,
@@ -165,6 +166,7 @@ class ChatCompletions:
         _endpoint(self.url)
         _ceiling(self.max_input_tokens)
         _deadline(self.deadline)
+        _retries(self.retries)
         if _router_key(self.credentials) and self.url != URL:
             raise ValueError(
                 "credentials are given for any url but OpenRouter's own: a provider, or None "
@@ -622,6 +624,8 @@ def _post(
             detail = red(_transport._read_by(e, ends, timeout).decode(errors="replace"))[:500]
         except (http.client.HTTPException, OSError) as cut:
             detail = f"(the body could not be read: {type(cut).__name__})"
+        finally:
+            e.close()
         error = f"HTTP {e.code}: {detail}"
     except urllib.error.URLError as e:
         # the transport's text can carry a proxy's or a server's line: redacted like a body

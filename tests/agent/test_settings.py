@@ -524,17 +524,20 @@ async def test_a_hook_cancelled_while_it_is_being_spawned_is_killed_once_it_exis
     import signal
     import sys
 
+    from lionagi.ln._proc import GroupLaunch
     from lionhub.agent.settings import _make_shell_hook
 
-    real_create = asyncio.create_subprocess_exec
+    report = GroupLaunch.exec_error
     release = asyncio.Event()
 
-    async def create_then_hold(*args, **kwargs):
-        proc = await real_create(*args, **kwargs)
+    # The launcher execs the hook when its exec report is asked for; the spawn is held after that,
+    # with the hook running.
+    async def run_then_hold(self):
+        error = await report(self)
         await release.wait()
-        return proc
+        return error
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_then_hold)
+    monkeypatch.setattr(GroupLaunch, "exec_error", run_then_hold)
 
     pids_file = tmp_path / "pids"
     script = tmp_path / "hook.py"

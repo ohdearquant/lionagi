@@ -43,6 +43,7 @@ from lionagi.backends import (
 from lionagi.backends import anthropic as anthropic_mod
 from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS, Catalog, Model
+from lionagi.backends.codex import Codex, CodexSession
 from lionagi.backends.credentials import Environment, Key
 from lionagi.runtime import Actor, Message, Profile, RunRequest
 from lionagi.runtime.actor import Reply
@@ -751,6 +752,13 @@ def test_each_request_waits_no_longer_than_the_deadline_leaves(
 def test_a_deadline_that_is_not_a_positive_number_is_refused_when_the_backend_is_built(make, bad):
     with pytest.raises(ValueError, match="deadline is a positive number of seconds or None"):
         make(model="m", deadline=bad)
+
+
+@pytest.mark.parametrize("bad", [-1, True, 1.0, None, "2"])
+@pytest.mark.parametrize("make", [OpenRouter, Anthropic, Codex, CodexSession])
+def test_retries_that_are_no_count_are_refused_when_the_backend_is_built(make, bad):
+    with pytest.raises(ValueError, match="retries is an int of 0 or more"):
+        make(model="m", retries=bad)
 
 
 # credentials

@@ -695,6 +695,14 @@ def _http_error(code, body, headers=None):
     return urllib.error.HTTPError(mod.URL, code, "x", hdrs, io.BytesIO(body.encode()))
 
 
+def test_a_refusals_response_is_closed_once_its_text_is_read(monkeypatch):
+    refusal = _http_error(401, "no")
+    _respond(monkeypatch, refusal)
+    with pytest.raises(AnthropicError, match="^HTTP 401: no$"):
+        mod._post(b'{"model": "m"}', 5.0, "sk-ant-made-up-key-0123456789")
+    assert refusal.fp.closed
+
+
 class _Body:
     headers = {"request-id": "r"}
 

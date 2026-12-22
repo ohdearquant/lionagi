@@ -593,6 +593,13 @@ def _deadline(value: object) -> None:
         raise ValueError(f"deadline is a positive number of seconds or None, not {value!r:.40}")
 
 
+def _retries(value: object) -> None:
+    """Refuses a count of further attempts that is not an int of 0 or more: below it no attempt is
+    made at all."""
+    if type(value) is not int or value < 0:
+        raise ValueError(f"retries is an int of 0 or more, not {value!r:.40}")
+
+
 def _past(deadline: float) -> str:
     """What a call cut at its deadline says, on its envelope and in its error."""
     return f"no answer within the call's deadline of {deadline:g} s"
