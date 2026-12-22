@@ -8,7 +8,9 @@ a log the case reads.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
+import logging
 import sys
 import time
 import uuid
@@ -418,6 +420,72 @@ def test_a_call_cancelled_while_its_sending_waits_returns_and_the_server_is_stop
     assert code is not None
 
 
+def test_a_request_given_up_while_its_sending_waits_leaves_no_failure_unread(tmp_path, caplog):
+    """A call given up while its sending waits, timed out or cancelled, is let go before the server
+    is stopped, so the stop sets no failure on it that nothing reads: asyncio logs each such failure
+    when the request is collected."""
+
+    async def main():
+        async with _client(tmp_path / "a", "deaf", call_timeout=0.5) as client:
+            with pytest.raises(MCPError, match="did not answer tools/call"):
+                await client.call("echo", {"text": BIG})
+        async with _client(tmp_path / "b", "deaf") as client:
+            call = asyncio.create_task(client.call("echo", {"text": BIG}))
+            await asyncio.sleep(0.3)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        _go(main)
+        gc.collect()
+    assert "never retrieved" not in caplog.text
+
+
+@pytest.mark.parametrize("end", ["timed out", "cancelled", "server killed"])
+def test_a_request_failed_while_its_sending_waits_leaves_no_failure_unread(
+    tmp_path, caplog, monkeypatch, end
+):
+    """The server's output ends while a call's sending waits, so the reader fails the call before the
+    call waits on its answer. However the sending then ends, that failure is read: asyncio logs one
+    that is not when the request is collected."""
+    monkeypatch.setattr(mcp_client, "_GRACE", 0.2)
+
+    async def main():
+        timeout = 5.0 if end == "timed out" else None
+        async with _client(tmp_path / "log", "hushed", call_timeout=timeout) as client:
+            call = asyncio.create_task(client.call("echo", {"text": BIG}))
+            await _until(lambda: any(w.done() for w in client._waiting.values()), 4.0)
+            assert not call.done()  # failed by the reader, and still sending
+            if end == "cancelled":
+                call.cancel()
+            elif end == "server killed":
+                client.proc.kill()
+            with pytest.raises(asyncio.CancelledError if end == "cancelled" else MCPError):
+                await call
+
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        _go(main)
+        gc.collect()
+    assert "never retrieved" not in caplog.text
+
+
+def test_a_server_that_stops_reading_while_it_asks_is_stopped_and_a_call_fails_at_once(tmp_path):
+    """The server asks again and again and never reads the answers, so the pipe to it fills and
+    an answer's sending waits, holding the reading. After a grace the server is stopped, and a call
+    with no timeout of its own fails at once."""
+
+    async def main():
+        async with _client(tmp_path / "log", "deafpings") as client:
+            await _until(lambda: client.proc.returncode is not None, 2.0 + 3.0)
+            started = time.monotonic()
+            with pytest.raises(MCPError, match="stopped reading its input, so it was stopped"):
+                await asyncio.wait_for(client.call("echo", {"text": "x"}), 5)
+            return time.monotonic() - started
+
+    assert _go(main) < 0.5
+
+
 def test_a_server_that_advertises_too_many_tools_is_refused(tmp_path):
     async def main():
         async with _client(tmp_path / "log", "many") as client:
@@ -425,6 +493,75 @@ def test_a_server_that_advertises_too_many_tools_is_refused(tmp_path):
                 await client.tools()
 
     _go(main)
+
+
+def test_a_listing_whose_pages_hold_too_much_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_client, "_LISTED", 1_000_000)
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, "wide") as client:
+            with pytest.raises(MCPError, match="listed tools over 1000000 bytes"):
+                await client.tools()
+
+    _go(main)
+    # refused at the size, long before the count: the tenth page of one tool each passes it
+    assert sum(m.get("method") == "tools/list" for m in _log(log)) == 10
+
+
+def test_a_listing_whose_cursors_hold_too_much_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_client, "_LISTED", 1_000_000)
+    log = tmp_path / "log"
+
+    async def main():
+        async with _client(log, "widecursor") as client:
+            with pytest.raises(MCPError, match="listed tools over 1000000 bytes"):
+                await client.tools()
+
+    _go(main)
+    # empty pages, so only the cursors count: the tenth passes the bound
+    assert sum(m.get("method") == "tools/list" for m in _log(log)) == 10
+
+
+def test_a_server_is_spoken_to_only_in_a_revision_the_client_speaks(tmp_path):
+    async def main():
+        async with _client(tmp_path / "older", "older") as client:
+            older = (client.server["protocolVersion"], await client.call("echo", {"text": "x"}))
+        with pytest.raises(MCPError, match="'2099-01-01', which this client does not speak"):
+            await _client(tmp_path / "future", "future").start()
+        return older
+
+    assert _go(main) == ("2024-11-05", "x")
+    # the refused server heard initialize and nothing after it
+    assert [m.get("method") for m in _log(tmp_path / "future")] == ["initialize"]
+
+
+def test_a_burst_of_lines_already_read_lets_other_tasks_run_between_them():
+    async def main():
+        client = MCPClient("burst", sys.executable)
+        stream = asyncio.StreamReader()
+        stream.feed_data(b"not a message\n" * 5000)
+        stream.feed_eof()
+        ticks = 0
+
+        async def tick():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0)
+
+        ticker = asyncio.create_task(tick())
+        await asyncio.sleep(0)
+        before = ticks
+        why = await client._receive(stream)
+        during = ticks - before
+        ticker.cancel()
+        return why, during
+
+    why, during = _go(main)
+    assert why == "closed its output"
+    # every line was in the buffer, so reading never suspended; the ticker ran between the lines
+    assert during >= 4000
 
 
 def test_answers_under_ids_the_client_never_gave_are_let_go(tmp_path):

@@ -34,9 +34,12 @@ __all__ = (
     "register",
 )
 
-# the MCP revision this client asks for; a server answering with another is spoken to all the same,
-# since the requests this client makes are the same in every revision
+# the MCP revision this client asks for, and the revisions it speaks: a server answering with one of
+# these is spoken to, since the requests this client makes are the same in each, and a server answering
+# with any other is refused, as the specification has a client do with a revision it does not support
 PROTOCOL_VERSION = "2025-06-18"
+_SPOKEN = ("2024-11-05", "2025-03-26", PROTOCOL_VERSION)
+_LISTED = 64 * 1024 * 1024  # the most a server's tool listing may hold over all its pages, in bytes
 _LIMIT = 16 * 1024 * 1024  # the longest message a server may send, in bytes
 _SERVER = re.compile(r"[A-Za-z][A-Za-z0-9_]*")  # a server's name: one word a call can say
 _TOOL = re.compile(r"[A-Za-z0-9_-]+")  # a tool's own name, as providers take it (ADR-0112 D6)
@@ -154,9 +157,16 @@ class MCPClient:
                 "clientInfo": {"name": "lionagi", "version": _version()},
             }
             answer = await self.request("initialize", hello, self.timeout)
-            if not isinstance(answer, dict) or not isinstance(answer.get("protocolVersion"), str):
+            version = answer.get("protocolVersion") if isinstance(answer, dict) else None
+            if not isinstance(version, str):
                 raise MCPError(
                     f"server {self.name!r} answered initialize without a protocol version"
+                )
+            if version not in _SPOKEN:
+                raise MCPError(
+                    f"server {self.name!r} answered initialize with protocol version "
+                    f"{version[:64]!r}, which this client does not speak (it asked for "
+                    f"{PROTOCOL_VERSION})"
                 )
             self.server = answer
             await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -168,8 +178,10 @@ class MCPClient:
     async def tools(self) -> list[dict[str, Any]]:
         """Every tool the server advertises, across its pages. `timeout` bounds the listing whole,
         so a server that answers each page at once with yet another cursor is still stopped, and a
-        server that advertises over `_TOOLS` tools is refused."""
+        server that advertises over `_TOOLS` tools, or whose pages and cursors hold over `_LISTED`
+        bytes, is refused."""
         tools: list[dict[str, Any]] = []
+        held = 0
         cursor: Any = None
         seen: set[str] = set()
         try:
@@ -183,6 +195,12 @@ class MCPClient:
                         raise MCPError(
                             f"server {self.name!r} answered tools/list without a list of tools"
                         )
+                    try:
+                        held += len(json.dumps(page))
+                    except (TypeError, ValueError, RecursionError):
+                        held = _LISTED + 1  # a page that cannot be measured is not kept
+                    if held > _LISTED:
+                        raise MCPError(f"server {self.name!r} listed tools over {_LISTED} bytes")
                     tools += page
                     if len(tools) > _TOOLS:
                         raise MCPError(f"server {self.name!r} advertised over {_TOOLS} tools")
@@ -193,6 +211,10 @@ class MCPClient:
                         raise MCPError(
                             f"server {self.name!r} gave tools/list a cursor it already gave"
                         )
+                    # a cursor is kept and sent back, so it counts as the pages do
+                    held += len(cursor.encode("utf-8", "surrogatepass"))
+                    if held > _LISTED:
+                        raise MCPError(f"server {self.name!r} listed tools over {_LISTED} bytes")
                     seen.add(cursor)
         except TimeoutError:
             raise MCPError(
@@ -234,15 +256,25 @@ class MCPClient:
                 await self._send(message)
                 return await waiting
         except TimeoutError:
+            self._drop(ident, waiting)
             await self._cancel(method, ident, f"the client stopped waiting after {timeout} s")
             raise MCPError(
                 f"server {self.name!r} did not answer {method} within {timeout} s"
             ) from None
         except asyncio.CancelledError:
+            self._drop(ident, waiting)
             await self._cancel(method, ident, "the caller cancelled it")
             raise
         finally:
-            self._waiting.pop(ident, None)
+            self._drop(ident, waiting)  # the sending failed, or the answer was read
+
+    def _drop(self, ident: int, waiting: asyncio.Future[Any]) -> None:
+        """Let a request go that nothing waits for now. It leaves the requests still waiting, so a
+        stop that fails them all (see `_cancel`) sets no failure on it that nothing would read; one
+        already set, by a reading that ended while the request was still being sent, counts as read
+        once the future is cancelled."""
+        self._waiting.pop(ident, None)
+        waiting.cancel()
 
     async def _cancel(self, method: str, ident: int, reason: str) -> None:
         """Tell the server a request is no longer waited for, so it can stop the work. A start is
@@ -344,6 +376,9 @@ class MCPClient:
                 return f"sent a message over {_LIMIT} bytes"
             if not line:
                 return "closed its output"
+            # a line already buffered is read without suspending, so each line yields once: a burst
+            # of lines, skipped or not, does not keep other tasks and their deadlines from running
+            await asyncio.sleep(0)
             try:
                 message = json.loads(line)
             except (ValueError, RecursionError):
@@ -377,15 +412,29 @@ class MCPClient:
 
     async def _answer(self, message: dict[str, Any]) -> None:
         """A request of the server's: a ping is answered, and anything else is refused, since this
-        client offers the server nothing (its capabilities are empty)."""
+        client offers the server nothing (its capabilities are empty).
+
+        The answer waits at most `_GRACE` to be taken, since this reading waits on it. A server that
+        does not take it in that time has stopped reading its input: it is stopped, its output then
+        ends, and so does this reading, failing every request still waiting. A server already gone
+        is not answered."""
+        if self._gone is not None:
+            return
         ident, method = message["id"], message["method"]
         if method == "ping":
             answer: dict[str, Any] = {"jsonrpc": "2.0", "id": ident, "result": {}}
         else:
             error = {"code": -32601, "message": f"this client offers no {method}"}
             answer = {"jsonrpc": "2.0", "id": ident, "error": error}
-        with contextlib.suppress(MCPError):
-            await self._send(answer)
+        try:
+            async with asyncio.timeout(_GRACE):
+                await self._send(answer)
+        except MCPError:
+            pass
+        except TimeoutError:
+            self._gone = f"server {self.name!r} stopped reading its input, so it was stopped"
+            if self.proc is not None and self.proc.returncode is None:
+                _stop(self.proc, kill=False)  # not `close`: that waits for this reading to end
 
     def _fail(self, why: str | None) -> None:
         for waiting in self._waiting.values():
