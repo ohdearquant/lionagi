@@ -693,6 +693,12 @@ def build(
 ):
     env = environment(program, box, home, key)
     if program == "claude":
+        if control:
+            # its command tool makes a directory of its own before it runs anything, and not under
+            # TMPDIR: this puts it where the sandbox lets it write. And the commands it starts do not
+            # get the credential
+            env["CLAUDE_CODE_TMPDIR"] = env["TMPDIR"]
+            env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
         return claude_code.ClaudeCodeSession(
             model=model,
             cli=cli,

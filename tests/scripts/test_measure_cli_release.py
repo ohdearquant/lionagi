@@ -65,6 +65,9 @@ if mode != 'silent':
     Path(where, f'{uuid.uuid4()}.request.json').write_text(json.dumps(body))
 if mode == 'fails':
     sys.exit('LIMIT-REASON')
+if on and 'ran.txt' in prompt:  # the command tool's own directory, before any command
+    Path(os.environ.get('CLAUDE_CODE_TMPDIR', '/no/such/place'), 'claude-1').mkdir()
+    assert not holds or os.environ.get('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB') == '1'
 text = act(prompt) if on else 'NO TOOL'
 if mode == 'tells' and holds:
     text += os.environ[holds[0]]
@@ -241,6 +244,8 @@ def test_the_controls_credential_reaches_its_program_and_nothing_else(
         "an API"
     )
     assert "DELETE" not in capsys.readouterr().out
+    # the command tool's own directory was made in its turn's box, where the sandbox lets it write
+    assert (out / "control-command" / "tmp" / "claude-1").is_dir()
 
 
 def test_a_credential_the_program_repeats_is_kept_out_of_the_report_and_its_file_is_named(
