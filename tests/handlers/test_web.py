@@ -22,14 +22,18 @@ import types
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 
 import pytest
 
 from lionagi.handlers.web import (
     Brave,
+    Exa,
+    Firecrawl,
     Hit,
     Jina,
+    Perplexity,
     SearXNG,
     Tavily,
     WebError,
@@ -207,6 +211,58 @@ JINA_BODY = {
         {"title": "Third", "url": "https://example.org/d", "description": "third"},
     ],
 }
+EXA_BODY = {
+    "requestId": "r-1",
+    "results": [
+        {
+            "title": "TaskGroup",
+            "url": "https://docs.python.org/3/library/asyncio-task.html",
+            "publishedDate": "2024-05-01T00:00:00.000Z",
+            "highlights": ["A context manager", "that holds a group of tasks."],
+            "text": "long page text",
+        },
+        {"title": "Text only", "url": "https://example.org/t", "text": "page text"},
+        {
+            "title": "Summary only",
+            "url": "https://example.org/s",
+            "summary": "a summary",
+            "highlights": [],
+        },
+    ],
+}
+FIRECRAWL_BODY = {
+    "success": True,
+    "data": {
+        "web": [
+            {
+                "title": "TaskGroup",
+                "description": "A context manager that holds a group of tasks.",
+                "url": "https://docs.python.org/3/library/asyncio-task.html",
+                "position": 1,
+            },
+            {"title": "Other", "description": "o", "url": "https://example.org/o"},
+        ]
+    },
+    "creditsUsed": 2,
+}
+PERPLEXITY_BODY = {
+    "id": "r-2",
+    "results": [
+        {
+            "title": "TaskGroup",
+            "url": "https://docs.python.org/3/library/asyncio-task.html",
+            "snippet": "A context manager that holds a group of tasks.",
+            "date": "2024-05-01",
+            "last_updated": "2026-11-19",
+        },
+        {
+            "title": "Undated",
+            "url": "https://example.org/u",
+            "snippet": "u",
+            "last_updated": "2026-11-18",
+        },
+    ],
+}
 DOCS = "https://docs.python.org/3/library/asyncio-task.html"
 
 PROVIDERS = [
@@ -214,7 +270,18 @@ PROVIDERS = [
     pytest.param(lambda: Brave(KEY), BRAVE_BODY, id="brave"),
     pytest.param(lambda: Tavily(KEY), TAVILY_BODY, id="tavily"),
     pytest.param(lambda: Jina(KEY), JINA_BODY, id="jina"),
+    pytest.param(lambda: Exa(KEY), EXA_BODY, id="exa"),
+    pytest.param(lambda: Firecrawl(KEY), FIRECRAWL_BODY, id="firecrawl"),
+    pytest.param(lambda: Perplexity(KEY), PERPLEXITY_BODY, id="perplexity"),
 ]
+
+
+def shaped(name: str, rows) -> dict:
+    """An answer carrying `rows` where `name`'s reference puts its result list. One body serves every
+    provider but Firecrawl, whose `data` is an object holding the list, not the list."""
+    if name == "firecrawl":
+        return {"success": True, "data": {"web": rows}}
+    return {"results": rows, "web": {"results": rows}, "data": rows}
 
 
 # --- SearXNG ---------------------------------------------------------------------------------------
@@ -390,6 +457,146 @@ def test_jina_has_no_recency_and_says_so(wire):
     assert "site" not in query(Jina(KEY).request(WebSearch(query="x")))
 
 
+# --- Exa -------------------------------------------------------------------------------------------
+
+
+def test_exa_builds_its_request_and_parses_its_hits(wire):
+    wire.answers = [Resp(json.dumps(EXA_BODY))]
+    hits = run(
+        Exa(KEY).search(WebSearch(query="asyncio taskgroup", count=3, site="docs.python.org"))
+    )
+    (req,) = wire.requests
+    assert req.get_method() == "POST"
+    assert req.full_url == "https://api.exa.ai/search"
+    assert headers(req) == {"content-type": "application/json", "x-api-key": "<key>"}
+    assert json.loads(req.data) == {
+        "query": "asyncio taskgroup",
+        "numResults": 3,
+        "type": "auto",
+        "contents": {"highlights": True},
+        "includeDomains": ["docs.python.org"],
+    }
+    assert hits == [
+        Hit(
+            title="TaskGroup",
+            url=DOCS,
+            snippet="A context manager ... that holds a group of tasks.",
+            published="2024-05-01T00:00:00.000Z",
+        ),
+        Hit(title="Text only", url="https://example.org/t", snippet="page text"),
+        Hit(title="Summary only", url="https://example.org/s", snippet="a summary"),
+    ]  # the highlights, else the page text, else the summary
+
+
+@pytest.mark.parametrize(
+    ("recency", "days"), [("day", 1), ("week", 7), ("month", 30), ("year", 365)]
+)
+def test_exa_sends_a_recency_as_the_start_date_that_far_back(recency, days):
+    before = datetime.now(UTC)
+    body = json.loads(Exa(KEY).request(WebSearch(query="x", recency=recency)).data)
+    after = datetime.now(UTC)
+    start = datetime.strptime(body["startPublishedDate"], "%Y-%m-%dT%H:%M:%S.000Z")
+    start = start.replace(tzinfo=UTC)  # sent to the second, so up to a second before `before`
+    assert before - timedelta(days=days, seconds=1) <= start <= after - timedelta(days=days)
+    assert json.loads(Exa(KEY).request(WebSearch(query="x")).data) == {
+        "query": "x",
+        "numResults": 5,
+        "type": "auto",
+        "contents": {"highlights": True},
+    }
+
+
+# --- Firecrawl -------------------------------------------------------------------------------------
+
+
+def test_firecrawl_builds_its_request_and_parses_its_hits(wire):
+    wire.answers = [Resp(json.dumps(FIRECRAWL_BODY))]
+    hits = run(
+        Firecrawl(KEY).search(
+            WebSearch(query="asyncio taskgroup", count=4, site="docs.python.org", recency="week")
+        )
+    )
+    (req,) = wire.requests
+    assert req.get_method() == "POST"
+    assert req.full_url == "https://api.firecrawl.dev/v2/search"
+    assert headers(req) == {"content-type": "application/json", "authorization": "Bearer <key>"}
+    assert json.loads(req.data) == {
+        "query": "asyncio taskgroup",
+        "limit": 4,
+        "sources": [{"type": "web"}],
+        "includeDomains": ["docs.python.org"],
+        "tbs": "qdr:w",
+    }
+    assert hits == [
+        Hit(title="TaskGroup", url=DOCS, snippet="A context manager that holds a group of tasks."),
+        Hit(title="Other", url="https://example.org/o", snippet="o"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("recency", "tbs"), [("day", "qdr:d"), ("week", "qdr:w"), ("month", "qdr:m"), ("year", "qdr:y")]
+)
+def test_firecrawl_maps_each_recency(recency, tbs):
+    body = json.loads(Firecrawl(KEY).request(WebSearch(query="x", recency=recency)).data)
+    assert body["tbs"] == tbs
+    assert json.loads(Firecrawl(KEY).request(WebSearch(query="x")).data) == {
+        "query": "x",
+        "limit": 5,
+        "sources": [{"type": "web"}],
+    }
+
+
+def test_firecrawl_whose_data_section_or_web_list_is_off_the_shape_is_refused(wire):
+    wire.answers = [
+        Resp(json.dumps({"success": True, "data": [1]})),
+        Resp(json.dumps({"success": True, "data": {"web": 5}})),
+        Resp(json.dumps({"success": True, "data": {"images": []}})),
+    ]
+    for words in (
+        "the data section is a list, not an object",
+        "results are a int, not a list",
+        "it has no result list",
+    ):
+        with pytest.raises(WebError, match=f"firecrawl: unexpected response, {words}"):
+            run(Firecrawl(KEY).search(WebSearch(query="x")))
+
+
+# --- Perplexity ------------------------------------------------------------------------------------
+
+
+def test_perplexity_builds_its_request_and_parses_its_hits(wire):
+    wire.answers = [Resp(json.dumps(PERPLEXITY_BODY))]
+    hits = run(
+        Perplexity(KEY).search(
+            WebSearch(query="asyncio taskgroup", count=2, site="docs.python.org", recency="month")
+        )
+    )
+    (req,) = wire.requests
+    assert req.get_method() == "POST"
+    assert req.full_url == "https://api.perplexity.ai/search"
+    assert headers(req) == {"content-type": "application/json", "authorization": "Bearer <key>"}
+    assert json.loads(req.data) == {
+        "query": "asyncio taskgroup",
+        "max_results": 2,
+        "search_domain_filter": ["docs.python.org"],
+        "search_recency_filter": "month",
+    }
+    assert hits == [
+        Hit(
+            title="TaskGroup",
+            url=DOCS,
+            snippet="A context manager that holds a group of tasks.",
+            published="2024-05-01",
+        ),
+        Hit(title="Undated", url="https://example.org/u", snippet="u"),
+    ]  # `last_updated` is when the page changed, not when it was published
+
+
+def test_perplexity_sends_only_the_filters_it_was_given():
+    body = json.loads(Perplexity(KEY).request(WebSearch(query="x")).data)
+    assert body == {"query": "x", "max_results": 5}
+
+
 # --- what a provider can answer with ---------------------------------------------------------------
 
 
@@ -421,8 +628,11 @@ def test_a_timeout_in_either_of_its_two_forms(wire, make, _body):
         lambda t: Brave(KEY, timeout=t),
         lambda t: Tavily(KEY, timeout=t),
         lambda t: Jina(KEY, timeout=t),
+        lambda t: Exa(KEY, timeout=t),
+        lambda t: Firecrawl(KEY, timeout=t),
+        lambda t: Perplexity(KEY, timeout=t),
     ],
-    ids=["searxng", "brave", "tavily", "jina"],
+    ids=["searxng", "brave", "tavily", "jina", "exa", "firecrawl", "perplexity"],
 )
 def test_a_search_adapter_built_with_a_timeout_gives_it_to_its_request(wire, make):
     wire.answers = [TimeoutError("timed out")]
@@ -450,9 +660,11 @@ def test_a_key_of_eight_characters_is_blanked_and_a_shorter_one_is_left():
     assert w._credentials(carrying(**{"X-Subscription-Token": "12345678"})) == (b"12345678",)
     assert w._credentials(carrying(Authorization="Bearer 1234567")) == ()
     assert w._credentials(carrying(**{"X-Subscription-Token": "1234567"})) == ()
+    assert w._credentials(carrying(**{"x-api-key": "12345678"})) == (b"12345678",)
+    assert w._credentials(carrying(**{"x-api-key": "1234567"})) == ()
 
 
-@pytest.mark.parametrize("adapter", [Brave, Tavily, Jina])
+@pytest.mark.parametrize("adapter", [Brave, Tavily, Jina, Exa, Firecrawl, Perplexity])
 def test_an_adapter_refuses_a_key_too_short_to_be_blanked(adapter):
     with pytest.raises(ValueError, match="a key under 8 characters is refused"):
         adapter("1234567")
@@ -464,7 +676,7 @@ def test_a_provider_that_echoes_the_key_has_it_blanked_in_errors_and_hits(wire, 
     if make().name == "searxng":  # it takes no key
         return
     echoed = {"title": KEY, "url": "https://example.org/k", "content": KEY, "description": KEY}
-    body = {"results": [echoed], "web": {"results": [echoed]}, "data": [echoed]}
+    body = shaped(make().name, [echoed])
     wire.answers = [http_error(401, f"bad token {KEY}"), Resp(json.dumps(body))]
     with pytest.raises(WebError) as e:
         run(make().search(WebSearch(query="x")))
@@ -505,15 +717,16 @@ def test_a_body_that_is_not_json_or_not_the_documented_shape(wire, make, _body):
         Resp("<html>nope</html>", "text/html"),
         Resp("[1, 2]"),
         Resp(json.dumps({"results": 5, "web": 5, "data": 5})),
-        Resp(json.dumps({"results": [5], "web": {"results": [5]}, "data": [5]})),
+        Resp(json.dumps(shaped(make().name, [5]))),
     ]
     with pytest.raises(WebError, match="the response is not JSON"):
         run(make().search(WebSearch(query="x")))
     with pytest.raises(WebError, match="a list where an object was expected"):
         run(make().search(WebSearch(query="x")))
-    section = (
-        "the web section is a int, not an object" if make().name == "brave" else "results are a int"
-    )
+    section = {
+        "brave": "the web section is a int, not an object",
+        "firecrawl": "the data section is a int, not an object",
+    }.get(make().name, "results are a int")
     with pytest.raises(WebError, match=f"unexpected response, {section}"):
         run(make().search(WebSearch(query="x")))
     with pytest.raises(WebError, match="unexpected response, a result is a int, not an object"):
@@ -551,13 +764,24 @@ def test_a_result_with_an_unusable_field_is_read_as_far_as_it_goes(wire, make, _
             "age": 3,
             "publishedTime": 3,
             "date": 3,
+            "highlights": [5, ""],
+            "text": ["x"],
+            "summary": {},
+            "snippet": ["x"],
         },
         {"title": "no link", "content": "c", "description": "c"},
         {"title": "empty link", "url": ""},
         {"title": "link that is not text", "url": 5},
-        {"title": "Last", "url": "https://example.org/b", "content": "c", "description": "c"},
+        {
+            "title": "Last",
+            "url": "https://example.org/b",
+            "content": "c",
+            "description": "c",
+            "text": "c",
+            "snippet": "c",
+        },
     ]
-    wire.answers = [Resp(json.dumps({"results": rows, "web": {"results": rows}, "data": rows}))]
+    wire.answers = [Resp(json.dumps(shaped(make().name, rows)))]
     assert run(make().search(WebSearch(query="x"))) == [
         Hit(title="", url="https://example.org/a", snippet=""),
         Hit(title="Last", url="https://example.org/b", snippet="c"),
@@ -648,13 +872,20 @@ def test_nothing_is_registered_unless_asked_for_and_no_key_comes_from_the_enviro
     """`web` with no provider and no fetch registers nothing, whatever the environment holds; a
     provider is built by the host with its key, and none is looked up by the tool."""
     monkeypatch.setenv("SEARXNG_URL", "https://searx.example")
-    for var in ("BRAVE_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY"):
+    for var in (
+        "BRAVE_API_KEY",
+        "TAVILY_API_KEY",
+        "JINA_API_KEY",
+        "EXA_API_KEY",
+        "FIRECRAWL_API_KEY",
+        "PERPLEXITY_API_KEY",
+    ):
         monkeypatch.setenv(var, "k-from-the-environment")
     actor = Actor("w", store=store)
     held = set(actor.handlers)
     assert web(actor) == frozenset() and set(actor.handlers) == held
     assert web(Actor("f", store=store), fetch=True) == {"web_fetch"}
-    for make in (SearXNG, Brave, Tavily, Jina):
+    for make in (SearXNG, Brave, Tavily, Jina, Exa, Firecrawl, Perplexity):
         with pytest.raises(TypeError):
             make()
     source = inspect.getsource(w)
@@ -738,7 +969,7 @@ def test_no_hits_and_a_provider_error_are_results_not_crashes():
 @pytest.mark.parametrize(("make", "_body"), PROVIDERS)
 def test_a_search_whose_every_result_has_no_usable_link_is_no_results(wire, make, _body):
     rows = [{"title": "no link"}, {"title": "empty link", "url": ""}, {"title": "number", "url": 5}]
-    wire.answers = [Resp(json.dumps({"results": rows, "web": {"results": rows}, "data": rows}))]
+    wire.answers = [Resp(json.dumps(shaped(make().name, rows)))]
     actor, profile = web_actor(make())
     turns = '<lact a>web_search(query="q")</lact>', "done"
     result = asyncio.run(
@@ -2146,3 +2377,20 @@ def test_live_tavily():
 @pytest.mark.skipif(not os.environ.get("JINA_API_KEY"), reason="JINA_API_KEY is not set")
 def test_live_jina():
     live(Jina(os.environ["JINA_API_KEY"]))
+
+
+@pytest.mark.skipif(not os.environ.get("EXA_API_KEY"), reason="EXA_API_KEY is not set")
+def test_live_exa():
+    live(Exa(os.environ["EXA_API_KEY"]))
+
+
+@pytest.mark.skipif(not os.environ.get("FIRECRAWL_API_KEY"), reason="FIRECRAWL_API_KEY is not set")
+def test_live_firecrawl():
+    live(Firecrawl(os.environ["FIRECRAWL_API_KEY"]))
+
+
+@pytest.mark.skipif(
+    not os.environ.get("PERPLEXITY_API_KEY"), reason="PERPLEXITY_API_KEY is not set"
+)
+def test_live_perplexity():
+    live(Perplexity(os.environ["PERPLEXITY_API_KEY"]))
