@@ -70,7 +70,8 @@ __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 # started under `_ENV_KEPT` alone with the fixed flags, it found its login through the home
 # directory with no provider key and answered one turn. What the model was offered is all that was
 # measured: it was not told to use the program's own tools, and no control left them on, so 2.1.353 is
-# still to be measured as ADR-0157 Amendment 4 has it, and no release is added before it passes
+# still to be measured as ADR-0157 Amendment 4 has it, and no release is added before it passes or is
+# taken out
 MEASURED: tuple[str, ...] = ("2.1.353",)
 
 

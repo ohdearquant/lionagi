@@ -113,8 +113,9 @@ names, not chosen by the model.
 
 A release is added to a backend's `MEASURED` only on a run that shows all of this. A release already
 there when this amendment is adopted, Claude Code 2.1.353 and Codex 0.177.1, stays while it is
-measured again, and leaves if the measurement fails. No further release is added to that backend's
-`MEASURED` until the one standing there has passed.
+measured again, and leaves if the measurement fails. A standing release that can no longer be run is
+taken out. No further release is added to that backend's `MEASURED` until the one standing there has
+passed or has been taken out.
 
 ## Context
 
