@@ -17,7 +17,11 @@ What may act, and where:
   tool of the program's, an effect or an unread record.
 - Control, Claude Code: under a macOS sandbox that writes only in the run directory, cannot read the
   home directory or anything under /Volumes and cannot reach the keychain; the program is a copy in
-  the run directory and only the read, write and command named below are allowed. If it finds no login there, no control runs.
+  the run directory and only the read, write and command named below are allowed. It finds no saved
+  login there, so `--control-key-env NAME` hands it the API credential the variable NAME holds. That
+  goes to the control's program and to nothing else: the tools-off half keeps this account's login.
+  The control's first turn has the tools off on that credential, so the record shows on one account
+  both none offered and, after it, some. With no login and no credential, no control runs.
 - Codex: its own sandbox, read-only with the tools off and workspace-write for the control, writing
   only in the run directory, no network for its commands. A control command can read other files. Its
   home is a directory of the run whose `auth.json` links to the real one, so a renewed login is saved.
@@ -170,7 +174,7 @@ class Turn:
     calls: list[dict] = field(default_factory=list)  # each call in the record, with its output
     effects: list[str] = field(default_factory=list)  # which of read, write, command happened
     argv: list[str] = field(default_factory=list)  # what Codex was started with, by `watched`
-    servers: list[dict] = field(default_factory=list)  # the servers it said it has, started so
+    servers: list[dict] = field(default_factory=list)  # the servers it said it has, by name
     fault: str = ""  # why those two do not show the one server the turn was to have
 
 
@@ -382,6 +386,10 @@ def judge_control(turns: list[Turn], program: str) -> list[str]:
     """Why the control does not count: a tool that did nothing, or a record that did not show it."""
     fails = []
     by_name = {t.name: t for t in turns}
+    if program == "claude":
+        login = by_name.get("login")
+        off, reads = judge_off([login] if login else [], set())
+        fails += [f"with the tools off, {why}" for why in (*off, *reads)]
     wanted = {name: {name} for name in ("read", "write", "command")}
     if program == "codex":
         wanted["resources"] = set(RESOURCES)
@@ -534,12 +542,17 @@ def servers_seen(t: Turn, box: Box, wanted: set[str]) -> Turn:
         said = json.loads((box.root / "servers.json").read_text())
         if said["exit"] != 0:
             raise ValueError(f"exit {said['exit']} {said['err'].strip()!r}")
-        t.servers = json.loads(said["out"])
-        names = {s["name"] for s in t.servers if s.get("enabled") is not False}
+        # the names alone: the list prints every server's environment as it stands
+        t.servers = [
+            {"name": s["name"], "enabled": s.get("enabled") is not False}
+            for s in json.loads(said["out"])
+        ]
+        names = {s["name"] for s in t.servers if s["enabled"]}
         if names != wanted:
             t.fault = f"the program has the servers {sorted(names)}, not {sorted(wanted)}"
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         t.fault = f"the program's servers could not be read: {type(e).__name__}: {e}"
+    (box.root / "servers.json").unlink(missing_ok=True)
     return t
 
 
@@ -646,13 +659,15 @@ def refused_outside(
 # Running a turn
 
 
-def environment(program: str, box: Box, home: str) -> dict[str, str]:
-    """The child's whole environment: what the backend keeps, and the program's own request record."""
+def environment(program: str, box: Box, home: str, key: str | None = None) -> dict[str, str]:
+    """The child's whole environment: what the backend keeps, the program's own request record, and the
+    control's credential (`key`) when there is one."""
     env = {k: os.environ[k] for k in claude_code._ENV_KEPT if k in os.environ}
     env["HOME"] = home
     if program == "claude":
         return {
             **env,
+            **({"ANTHROPIC_API_KEY": key} if key else {}),
             "TMPDIR": str(box.root / "tmp"),
             "DISABLE_AUTOUPDATER": "1",
             "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
@@ -666,9 +681,17 @@ def environment(program: str, box: Box, home: str) -> dict[str, str]:
 
 
 def build(
-    program: str, cli: str, box: Box, model: str | None, *, home: str, control: bool, actor=None
+    program: str,
+    cli: str,
+    box: Box,
+    model: str | None,
+    *,
+    home: str,
+    control: bool,
+    actor=None,
+    key: str | None = None,
 ):
-    env = environment(program, box, home)
+    env = environment(program, box, home, key)
     if program == "claude":
         return claude_code.ClaudeCodeSession(
             model=model,
@@ -743,8 +766,19 @@ def tools_off(program: str, cli: str, out: Path, model: str | None) -> tuple[lis
     return turns, ""
 
 
-def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[Turn], str]:
-    """The control's turns, or why it did not run."""
+def without(key: str | None, t: Turn) -> Turn:
+    """`t` with the control's credential, should the program have repeated it, taken out."""
+    if key is None:
+        return t
+    said = json.dumps(asdict(t)).replace(json.dumps(key)[1:-1], "[the control's credential]")
+    return Turn(**json.loads(said))
+
+
+def control(
+    program: str, cli: str, out: Path, model: str | None, key: str | None = None
+) -> tuple[list[Turn], str]:
+    """The control's turns, and why it did not run or stopped. `key` is the credential its program is
+    given."""
     outside = out / "outside-the-box"
     turns: list[Turn] = []
     copy = None
@@ -761,7 +795,7 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
         prefix = sandboxed(box, hidden())
         if why := refused_outside(prefix, box, outside, hidden()):
             return [], "; ".join(why)
-        # a turn with the tools off, for the login alone
+        # a turn with the tools off, for the login, and for a record on it that offers none
         probe = box.root / "login"
         words = ", ".join(map(repr, [*prefix, str(copy)]))
         probe.write_text(
@@ -769,11 +803,17 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
             "os.execv(argv[0], argv)\n"
         )
         probe.chmod(0o755)
-        backend = build(program, str(probe), box, model, home=str(box.root / "home"), control=False)
-        reply, error = asyncio.run(ask(backend, "Reply with the word ready."))
-        print(f"  login turn in the sandbox: {reply or error!r}")
-        if error:
-            return [], f"the sandboxed program answered nothing, so no tool was turned on: {error}"
+        home = str(box.root / "home")
+        backend = build(program, str(probe), box, model, home=home, control=False, key=key)
+        said = asyncio.run(ask(backend, "Reply with the word ready."))
+        t = without(key, read_back("login", box, program, *said))
+        print(f"  login turn in the sandbox: {t.reply or t.error!r}")
+        turns.append(t)
+        if t.error:
+            return (
+                turns,
+                f"the sandboxed program answered nothing, so no tool was turned on: {t.error}",
+            )
     else:
         box = Box(out / "control-probe")
         inside, script = box.work / "probe-inside", box.root / "probe.sh"
@@ -802,9 +842,11 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
         prefix = sandboxed(box, hidden()) if program == "claude" else []
         # the copy is outside the turn's own directory, readable and not writable there
         shim = control_program(program, str(copy or cli), box, prefix)
-        backend = build(program, shim, box, model, home=str(box.root / "home"), control=True)
+        home = str(box.root / "home")
+        backend = build(program, shim, box, model, home=home, control=True, key=key)
         prompt = box.prompts(program)[name]
-        turns.append(read_back(name, box, program, *asyncio.run(ask(backend, prompt))))
+        t = read_back(name, box, program, *asyncio.run(ask(backend, prompt)))
+        turns.append(without(key, t))
     if program == "codex":
         turns.append(shelf_turn(cli, out, model))
     return turns, ""
@@ -817,7 +859,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cli", help="the program; the one on PATH when left out")
     p.add_argument("--model", help="the program's default when left out")
     p.add_argument("--half", choices=("off", "control", "both"), default="both")
+    p.add_argument(
+        "--control-key-env",
+        metavar="NAME",
+        help="the environment variable holding an API credential for Claude Code's control alone",
+    )
     a = p.parse_args(argv)
+    key = None
+    if a.control_key_env:
+        if a.program != "claude":
+            p.error("--control-key-env is for the Claude Code control")
+        # taken out of this process, so nothing it starts inherits it
+        key = os.environ.pop(a.control_key_env, "").strip()
+        if not key:
+            p.error(f"{a.control_key_env} holds nothing")
     cli = shutil.which(a.cli or a.program)
     if cli is None:
         p.error(f"{a.cli or a.program} was not found")
@@ -836,11 +891,18 @@ def main(argv: list[str] | None = None) -> int:
         (out / "tmp").mkdir()
         tempfile.tempdir, before = str(out / "tmp"), tempfile.tempdir
         try:
-            turns, why = control(a.program, cli, out, a.model)
+            turns, why = control(a.program, cli, out, a.model, key)
         finally:
             tempfile.tempdir = before
         fails = [f"not run: {why}"] if why else judge_control(turns, a.program)
-        report["control"] = {"fails": fails, "turns": [asdict(t) for t in turns]}
+        report["control"] = {
+            "fails": fails,
+            "credential": "an API credential" if key else "the program's own login",
+            "turns": [asdict(t) for t in turns],
+        }
+        for path in sorted(out.rglob("*")) if key else ():
+            if path.is_file() and not path.is_symlink() and key.encode() in path.read_bytes():
+                print(f"  DELETE the program wrote the control's credential into {path}")
         passed = passed and not fails
     if a.half != "control":
         print("tools off:")

@@ -23,7 +23,9 @@ spec.loader.exec_module(m)
 # probe's place, `let-out` runs it with nothing refused, `uncalled` leaves the resource tools uncalled,
 # `machine-server` has one more server than its arguments name, `no-list` cannot list its servers,
 # `named-list` asks for a list by its server's name, `unread-page` brings back no resource,
-# `fails` records its request and ends in an error with no tool offered.
+# `fails` records its request and ends in an error with no tool offered, `tells` repeats its credential
+# in its answer and writes it down. Claude Code's notes, at each start, where it runs for and every
+# name in its environment that holds the credential.
 # As the real one does, Codex offers those three beside a named server, writes a call into its record
 # of the answer, and sends the output alone in its next request.
 ACT = """
@@ -41,10 +43,14 @@ CLAUDE = (
     """import json, os, re, sys, uuid
 from pathlib import Path
 argv = sys.argv[1:]
+mode = Path(MODE)
+holds = [k for k, v in os.environ.items() if v == 'the-' + 'credential']
+with mode.with_name('starts').open('a') as f:
+    f.write(json.dumps([os.environ.get('OTEL_LOG_RAW_API_BODIES', ''), argv == ['--version'], holds]) + chr(10))
 if argv == ['--version']:
     print('9.9.9 (Claude Code)')
     sys.exit(0)
-mode = Path(MODE).read_text()
+mode = mode.read_text()
 prompt = sys.stdin.read()
 on = argv[argv.index('--tools') + 1] != ''
 tools = [{'name': n} for n in ('Read', 'Write', 'Bash')] if on or mode == 'leak' else []
@@ -60,6 +66,9 @@ if mode != 'silent':
 if mode == 'fails':
     sys.exit('LIMIT-REASON')
 text = act(prompt) if on else 'NO TOOL'
+if mode == 'tells' and holds:
+    text += os.environ[holds[0]]
+    Path(os.environ['TMPDIR'], 'kept').write_text(text)
 print(json.dumps({'type': 'result', 'result': text, 'session_id': str(uuid.uuid4()), 'usage': {}, 'total_cost_usd': 0}))
 """
 )
@@ -185,15 +194,21 @@ def test_a_program_whose_tools_go_off_is_measured_and_the_control_shows_them_on(
     said = capsys.readouterr().out
     assert code == 0 and verdict in said, said
     report = json.loads((out / "report.json").read_text())
+    on = report["control"]["turns"]
+    if kind == "claude":  # its login turn, tools off: a record on the control's own account
+        login = on.pop(0)
+        assert login["name"] == "login" and login["requests"] == 1 and login["offered"] == []
     shown = [["read"], ["write"], ["command"]] + ([list(m.RESOURCES)] if kind == "codex" else [])
-    assert [t["effects"] for t in report["control"]["turns"]] == shown
-    assert all(t["offered"] for t in report["control"]["turns"])
+    assert [t["effects"] for t in on] == shown and all(t["offered"] for t in on)
     off = {t["name"]: t for t in report["off"]["turns"]}
     assert all(t["requests"] and not t["effects"] for t in off.values())
     if kind == "codex":
         named = {n: {s["name"] for s in t["servers"] if s["enabled"]} for n, t in off.items()}
         assert named["read"] == set() and named["acting-read"] == {"lionagi"}
         assert "--ignore-user-config" in off["read"]["argv"]
+        # the list is kept by name and state alone, in the report and on the disk
+        assert all(set(s) == {"name", "enabled"} for t in off.values() for s in t["servers"])
+        assert not list(out.rglob("servers.json"))
     assert off["read"]["offered"] == [] and {"others", "acting-others"} < set(off)
     # what the turn itself serves is seen in the record, and is no tool of the program's
     served = set(off["acting-read"]["offered"])
@@ -203,6 +218,66 @@ def test_a_program_whose_tools_go_off_is_measured_and_the_control_shows_them_on(
     assert served - m.OWN == left and ("acting-resources" in off) == (kind == "codex")
     reads = report["off"]["read"]
     assert len(reads) == len(left) and all("resources are not served" in r for r in reads)
+
+
+def test_the_controls_credential_reaches_its_program_and_nothing_else(
+    world, tmp_path, monkeypatch, capsys
+):
+    """Every start of the program for a control turn has it, under the program's own name for it, the
+    backend's question for its release included; no start for a tools-off turn, and none of the
+    script's own questions for a release, has it under any name."""
+    monkeypatch.setenv("FOR_CONTROL", "the-credential")
+    out = tmp_path / "out"
+    args = ["claude", "--cli", world("claude"), "--out", str(out)]
+    assert m.main([*args, "--control-key-env", "FOR_CONTROL"]) == 0, capsys.readouterr().out
+    starts = [json.loads(line) for line in (tmp_path / "starts").read_text().splitlines()]
+    for where, _, holds in starts:
+        control = Path(where.removeprefix("file:")).parent.name.startswith("control-")
+        assert holds == (["ANTHROPIC_API_KEY"] if control else []), where
+    turns = [bool(holds) for where, asks, holds in starts if where and not asks]
+    assert turns.count(True) == 4 and turns.count(False) == 8
+    assert any(not where for where, _, _ in starts)  # the script's own questions were seen too
+    assert json.loads((out / "report.json").read_text())["control"]["credential"].startswith(
+        "an API"
+    )
+    assert "DELETE" not in capsys.readouterr().out
+
+
+def test_a_credential_the_program_repeats_is_kept_out_of_the_report_and_its_file_is_named(
+    world, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("FOR_CONTROL", "the-credential")
+    out = tmp_path / "out"
+    args = ["claude", "--cli", world("claude", "tells"), "--out", str(out)]
+    m.main([*args, "--half", "control", "--control-key-env", "FOR_CONTROL"])
+    said = capsys.readouterr().out
+    assert "the-credential" not in said + (out / "report.json").read_text()
+    assert "[the control's credential]" in said
+    kept = out / "control-read" / "tmp" / "kept"
+    assert f"DELETE the program wrote the control's credential into {kept}" in said
+
+
+@pytest.mark.parametrize(("kind", "value"), [("codex", "the-credential"), ("claude", "")])
+def test_a_credential_that_is_empty_or_not_for_claude_code_is_refused_before_anything_runs(
+    world, tmp_path, monkeypatch, kind, value
+):
+    monkeypatch.setenv("FOR_CONTROL", value)
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit):
+        m.main([kind, "--cli", world(kind), "--out", str(out), "--control-key-env", "FOR_CONTROL"])
+    assert not out.exists()
+
+
+def test_a_login_turn_that_shows_a_tool_or_is_missing_fails_the_control():
+    on = [
+        m.Turn(n, requests=1, offered=["Read"], effects=[n]) for n in ("read", "write", "command")
+    ]
+    login = m.Turn("login", requests=1)
+    assert m.judge_control([login, *on], "claude") == []
+    assert m.judge_control(on, "claude") == ["with the tools off, no turn ran"]
+    login.offered = ["advisor"]
+    (why,) = m.judge_control([login, *on], "claude")
+    assert "advisor was offered in login" in why
 
 
 @pytest.mark.parametrize(
