@@ -15,6 +15,7 @@ import contextlib
 import os
 import shlex
 import signal
+import subprocess
 import sys
 import time
 import types
@@ -99,6 +100,71 @@ async def test_teardown_signals_no_group_whose_number_now_names_another_spawn() 
             os.killpg(theirs.pid, signal.SIGKILL)
         with contextlib.suppress(Exception):
             await asyncio.wait_for(theirs.wait(), 5)
+
+
+async def test_a_command_that_exits_at_once_waits_for_its_leader_to_be_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The launcher holds its exec until the exec report is asked for, which the spawner does only
+    # after binding the leader. A bind that comes late, on a loaded host or beside a child watcher
+    # that collects at once, still finds the launcher there, never a collected command.
+    observe = _proc.observe_process_group_leader
+
+    def late_observe(pid: int, *, expected_marker: str) -> float | None:
+        time.sleep(0.5)  # long past the launcher's start and the whole of /usr/bin/true
+        return observe(pid, expected_marker=expected_marker)
+
+    monkeypatch.setattr(_proc, "observe_process_group_leader", late_observe)
+    env, marker = _proc.prepare_process_group_env()
+    proc, created = await _proc._spawn_in_group(["/usr/bin/true"], env, marker)
+    try:
+        assert created is not None
+        assert _proc._spawn_witnesses(proc, created, marker)
+        assert await asyncio.wait_for(proc.wait(), 10) == 0
+    finally:
+        _proc._close_group_launch(proc)
+
+
+async def test_a_launch_closed_before_it_is_released_never_runs_its_command(
+    tmp_path: Path,
+) -> None:
+    ran = tmp_path / "ran"
+    launch = _proc.GroupLaunch(["/bin/sh", "-c", f"touch {shlex.quote(str(ran))}"])
+    proc = await asyncio.create_subprocess_exec(
+        *launch.argv, pass_fds=launch.pass_fds, start_new_session=True
+    )
+    launch.started()
+    # Long past the launcher's start: a launcher that did not hold would have run it by now.
+    await asyncio.sleep(1.0)
+    assert not ran.exists()
+    launch.close()
+    # The launcher reports the cancelled exec and ends the group it leads, itself with it.
+    assert await asyncio.wait_for(proc.wait(), 10) == -signal.SIGKILL
+    assert not ran.exists()
+
+
+def test_releasing_a_launcher_that_is_gone_does_not_end_this_process() -> None:
+    # The li command restores SIGPIPE's default action, under which a write to a pipe nobody reads
+    # ends the writer. Here the launcher is killed while it holds its exec, and then released.
+    code = (
+        "import os, signal, subprocess, sys, time\n"
+        "from lionagi.ln._proc import GroupLaunch\n"
+        "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+        "launch = GroupLaunch([sys.executable, '-c', 'pass'])\n"
+        "proc = subprocess.Popen(launch.argv, pass_fds=launch.pass_fds, start_new_session=True)\n"
+        "launch.started()\n"
+        "time.sleep(0.5)\n"
+        "os.killpg(proc.pid, signal.SIGKILL)\n"
+        "proc.wait()\n"
+        "time.sleep(0.5)\n"
+        "print('released', launch.wait_exec_error(timeout=10))\n"
+        "launch.close()\n"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env=env
+    )
+    assert (done.returncode, done.stdout.strip()) == (0, "released None"), done.stderr
 
 
 async def test_a_command_collected_before_its_exec_is_reported_keeps_its_leader(

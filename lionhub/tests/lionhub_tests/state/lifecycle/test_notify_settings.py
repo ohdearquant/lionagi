@@ -1443,16 +1443,27 @@ class _NotifyProcessGroup:
         self.descendant = None
 
     def install(self, monkeypatch):
+        from lionagi.ln._proc import GroupLaunch
+
         real_spawn = asyncio.create_subprocess_exec
         real_communicate = asyncio.subprocess.Process.communicate
+        real_report = GroupLaunch.exec_error
 
         async def start(*argv, **kwargs):
             proc = await real_spawn(*argv, **kwargs)
-            if _command(argv) != self.argv:
-                return proc
-            self.proc = proc
-            self.leader = psutil.Process(proc.pid)
-            assert os.getpgid(proc.pid) == proc.pid != os.getpgrp()
+            if _command(argv) == self.argv:
+                self.proc = proc
+                self.leader = psutil.Process(proc.pid)
+                assert os.getpgid(proc.pid) == proc.pid != os.getpgrp()
+            return proc
+
+        # The launcher execs the notifier when its exec report is asked for, so the spawn is held
+        # after that, with the notifier and its descendant running.
+        async def report_then_hold(launch):
+            error = await real_report(launch)
+            if _command(launch.argv) != self.argv:
+                return error
+            proc = self.proc
             try:
                 await _wait_for_notify_condition(
                     self.marker.is_file, "notify descendant did not report readiness"
@@ -1464,7 +1475,7 @@ class _NotifyProcessGroup:
                 self.ready.set()
                 if self.park_spawn:
                     await self.release.wait()
-                return proc
+                return error
             except asyncio.CancelledError:
                 # At this test seam asyncio already returned the handle. Mirror
                 # its real interrupted-spawn cleanup, which reaps only the child.
@@ -1483,6 +1494,7 @@ class _NotifyProcessGroup:
             return await real_communicate(proc, *args, **kwargs)
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+        monkeypatch.setattr(GroupLaunch, "exec_error", report_then_hold)
         monkeypatch.setattr(asyncio.subprocess.Process, "communicate", communicate)
 
     def group_alive(self):
