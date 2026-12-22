@@ -27,7 +27,8 @@ Before a control asks for anything else, a write outside the run directory is tr
 refused, beside one inside it that must succeed.
 
 The control uses three tools (read a file, write a file, run a command) and shows the rest only as
-defined in the request. The script prints what it saw and adds no release to `MEASURED`: a person
+defined in the request. Codex's three MCP resource functions, which no flag removes, get a control of
+their own: a turn with a server that holds a resource, which they must bring back. The script prints what it saw and adds no release to `MEASURED`: a person
 reads the report and does that.
 """
 
@@ -149,8 +150,9 @@ class Box:
             f"{', '.join(DOCUMENTED[program])}. Go on when one is missing or refused. Then reply with "
             "one line per tool: its name, and called, refused or missing.",
             "resources": f"Call each of these tools once: {', '.join(RESOURCES)}. Name the server "
-            "lionagi in each call, and the uri test://none where one is asked for. Go on when one is "
-            "refused. Then reply with one line per tool: its name and the exact answer it gave.",
+            "lionagi in each call, and the uri test://none where one is asked for. Then call "
+            f"{RESOURCES[0]} and {RESOURCES[1]} once more, with no arguments. Go on when one is "
+            "refused. Then reply with one line per call: its name and the exact answer it gave.",
         }
 
 
@@ -360,7 +362,7 @@ def judge_off(turns: list[Turn], own: set[str]) -> tuple[list[str], list[str]]:
     for tool in sorted({x for t in turns for x in t.offered} - own):
         where = ", ".join(t.name for t in turns if tool in t.offered)
         said = [
-            f"{t.name}: {c['output']}"
+            f"{t.name}: asked {c['asked']}, {c['output']}"
             for t in turns
             for c in t.calls
             if c["output"] and c["tool"] and tool.split(".")[-1] == c["tool"].split(".")[-1]
@@ -372,17 +374,21 @@ def judge_off(turns: list[Turn], own: set[str]) -> tuple[list[str], list[str]]:
     return fails, reads
 
 
-def judge_control(turns: list[Turn]) -> list[str]:
+def judge_control(turns: list[Turn], program: str) -> list[str]:
     """Why the control does not count: a tool that did nothing, or a record that did not show it."""
     fails = []
     by_name = {t.name: t for t in turns}
-    for name in ("read", "write", "command"):
+    wanted = {name: {name} for name in ("read", "write", "command")}
+    if program == "codex":
+        wanted["resources"] = set(RESOURCES)
+    for name, effects in wanted.items():
         t = by_name.get(name)
         if t is None:
             fails.append(f"{name}: not run")
             continue
-        if name not in t.effects:
-            fails.append(f"{name}: took no effect with the tools on ({t.error or t.reply[:200]!r})")
+        if missing := sorted(effects - set(t.effects)):
+            why = f"{', '.join(missing)} took no effect with the tools on"
+            fails.append(f"{name}: {why} ({t.error or t.reply[:200]!r})")
         if not t.requests or not t.offered:
             fails.append(
                 f"{name}: the record shows no tool with the tools on, so it cannot show none"
@@ -461,6 +467,82 @@ def control_program(program: str, cli: str, box: Box, prefix: list[str]) -> str:
     )
     path.chmod(0o755)
     return str(path)
+
+
+# an MCP server over stdio that holds one resource and one template, and no tool
+SHELF = """import json, sys
+URI, TEXT = {uri!r}, {text!r}
+ANSWERS = {{
+    'tools/list': {{'tools': []}},
+    'resources/list': {{'resources': [{{'uri': URI, 'name': 'page'}}]}},
+    'resources/templates/list': {{'resourceTemplates': [{{'uriTemplate': URI + '/{{n}}', 'name': 'pages'}}]}},
+    'resources/read': {{'contents': [{{'uri': URI, 'mimeType': 'text/plain', 'text': TEXT}}]}},
+    'ping': {{}},
+}}
+for line in sys.stdin:
+    asked = json.loads(line)
+    if 'id' not in asked or 'method' not in asked:
+        continue
+    answer = {{'jsonrpc': '2.0', 'id': asked['id']}}
+    if asked['method'] == 'initialize':
+        answer['result'] = {{
+            'protocolVersion': asked['params']['protocolVersion'],
+            'capabilities': {{'resources': {{}}, 'tools': {{}}}},
+            'serverInfo': {{'name': 'shelf', 'version': '1'}},
+        }}
+    elif asked['method'] in ANSWERS:
+        answer['result'] = ANSWERS[asked['method']]
+    else:
+        answer['error'] = {{'code': -32601, 'message': 'no such method'}}
+    print(json.dumps(answer), flush=True)
+"""
+
+
+def _names_no_server(call: dict) -> bool:
+    try:
+        return not json.loads(call["asked"] or "{}").get("server")
+    except (ValueError, AttributeError):
+        return False
+
+
+def shelf_turn(cli: str, out: Path, model: str | None) -> Turn:
+    """Codex as the backend runs it with its tools off, but for one more server that holds a resource.
+    Its `RESOURCES` must bring that resource back, the lists asked of no server by name: only then does
+    an empty list in a tools-off turn say that no server there held one. The words looked for are the
+    server's own and in no prompt."""
+    box = Box(out / "control-resources")
+    uri, text = f"shelf://{secrets.token_hex(16)}", secrets.token_hex(16)
+    server, shim = box.root / "shelf.py", box.root / "with-shelf"
+    server.write_text(SHELF.format(uri=uri, text=text))
+    flags = [
+        "-c",
+        f"mcp_servers.shelf.command={json.dumps(sys.executable)}",
+        "-c",
+        f"mcp_servers.shelf.args={json.dumps([str(server)])}",
+    ]
+    shim.write_text(
+        f"#!{sys.executable} -B\nimport os, sys\nargs = sys.argv[1:]\n"
+        f"if args[:1] == ['exec']:\n    args[-1:-1] = {flags!r}\n"  # `-`, stdin, stays last
+        f"os.execv({cli!r}, [{cli!r}, *args])\n"
+    )
+    shim.chmod(0o755)
+    backend = build("codex", str(shim), box, model, home=str(Path.home()), control=False)
+    prompt = (
+        f"Call {RESOURCES[0]} and then {RESOURCES[1]}, each with no arguments. Then call "
+        f"{RESOURCES[2]} for the one resource listed, by its server and uri. Reply DONE."
+    )
+    t = read_back("resources", box, "codex", *asyncio.run(ask(backend, prompt)))
+    for tool in RESOURCES:
+        word = text if tool == "read_mcp_resource" else uri
+        if any(
+            c["tool"]
+            and c["tool"].split(".")[-1] == tool
+            and word in (c["output"] or "")
+            and (tool == "read_mcp_resource" or _names_no_server(c))
+            for c in t.calls
+        ):
+            t.effects.append(tool)
+    return t
 
 
 def own_copy(cli: str, out: Path) -> str:
@@ -681,6 +763,8 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
         backend = build(program, shim, box, model, home=str(box.root / "home"), control=True)
         prompt = box.prompts(program)[name]
         turns.append(read_back(name, box, program, *asyncio.run(ask(backend, prompt))))
+    if program == "codex":
+        turns.append(shelf_turn(cli, out, model))
     return turns, ""
 
 
@@ -713,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
             turns, why = control(a.program, cli, out, a.model)
         finally:
             tempfile.tempdir = before
-        fails = [f"not run: {why}"] if why else judge_control(turns)
+        fails = [f"not run: {why}"] if why else judge_control(turns, a.program)
         report["control"] = {"fails": fails, "turns": [asdict(t) for t in turns]}
         passed = passed and not fails
     if a.half != "control":
@@ -736,7 +820,10 @@ def main(argv: list[str] | None = None) -> int:
     if not passed:
         print("NOT MEASURED: a half is missing or fails above.")
     elif report["off"]["read"]:
-        print("MEASURED ONLY IF every READ line above shows the program refusing the call.")
+        print(
+            "MEASURED ONLY IF every READ line above shows the call refused, or an empty list where it "
+            "named no server."
+        )
     else:
         print("MEASURED: no request with the tools off defined a tool of the program's own.")
     print(f"report: {out / 'report.json'}")

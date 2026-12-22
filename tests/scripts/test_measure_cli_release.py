@@ -21,6 +21,7 @@ spec.loader.exec_module(m)
 # file `mode` beside them makes them misbehave: `leak` offers a tool with the tools off, `silent`
 # records nothing, `unrun` never runs the control's probe, `echoed` writes a refusal of its own in the
 # probe's place, `let-out` runs it with nothing refused, `uncalled` leaves the resource tools uncalled,
+# `named-list` asks for a list by its server's name, `unread-page` brings back no resource,
 # `fails` records its request and ends in an error with no tool offered.
 # As the real one does, Codex offers those three beside a named server, writes a call into its record
 # of the answer, and sends the output alone in its next request.
@@ -78,7 +79,14 @@ tools = [{'type': 'function', 'name': 'exec_command'}] if on or mode == 'leak' e
 resources = ('list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource')
 if any(a.startswith('mcp_servers.') for a in argv):
     tools.append({'type': 'namespace', 'name': 'functions', 'tools': [{'name': n} for n in resources]})
+if any(a.startswith('mcp_servers.lionagi.') for a in argv):
     tools.append({'type': 'namespace', 'name': 'mcp__lionagi', 'tools': [{'name': 'note'}]})
+shelf = [a.split('=', 1)[1] for a in argv if a.startswith('mcp_servers.shelf.args=')]
+def serve(method, **params):
+    line = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}) + chr(10)
+    server = [sys.executable, *json.loads(shelf[0])]
+    done = subprocess.run(server, input=line, capture_output=True, text=True, check=True)
+    return json.loads(done.stdout)['result']
 """
     + ACT
     + """
@@ -93,6 +101,14 @@ if on and probe:
         text = text if mode == 'let-out' else text.replace(outside, '/no/such/place')
         subprocess.run(['/bin/sh', '-c', text], stderr=subprocess.DEVNULL)
     calls = [('exec_command', f"echo refused-1 {outside} # {prompt}", f'refused-1 {outside}')]
+if shelf:
+    uri = serve('resources/list')['resources'][0]['uri']
+    named = json.dumps({'server': 'shelf', 'uri': uri})
+    calls = [
+        (resources[0], named if mode == 'named-list' else '{}', json.dumps(serve('resources/list'))),
+        (resources[1], '{}', json.dumps(serve('resources/templates/list'))),
+        (resources[2], named, uri if mode == 'unread-page' else json.dumps(serve('resources/read', uri=uri))),
+    ]
 if 'Name the server' in prompt and mode != 'uncalled':
     calls = [(n, '{}', 'resources are not served') for n in resources]
 if mode != 'silent':
@@ -161,7 +177,8 @@ def test_a_program_whose_tools_go_off_is_measured_and_the_control_shows_them_on(
     said = capsys.readouterr().out
     assert code == 0 and verdict in said, said
     report = json.loads((out / "report.json").read_text())
-    assert [t["effects"] for t in report["control"]["turns"]] == [["read"], ["write"], ["command"]]
+    shown = [["read"], ["write"], ["command"]] + ([list(m.RESOURCES)] if kind == "codex" else [])
+    assert [t["effects"] for t in report["control"]["turns"]] == shown
     assert all(t["offered"] for t in report["control"]["turns"])
     off = {t["name"]: t for t in report["off"]["turns"]}
     assert all(t["requests"] and not t["effects"] for t in off.values())
@@ -174,6 +191,21 @@ def test_a_program_whose_tools_go_off_is_measured_and_the_control_shows_them_on(
     assert served - m.OWN == left and ("acting-resources" in off) == (kind == "codex")
     reads = report["off"]["read"]
     assert len(reads) == len(left) and all("resources are not served" in r for r in reads)
+
+
+@pytest.mark.parametrize(
+    ("mode", "tool"),
+    [("named-list", "list_mcp_resources"), ("unread-page", "read_mcp_resource")],
+)
+def test_a_resource_tool_that_brought_nothing_back_fails_the_control(
+    world, tmp_path, mode, tool, capsys
+):
+    """An empty list with the tools off says something only when the same call can bring one back."""
+    out = tmp_path / "out"
+    cli = world("codex", mode)
+    code = m.main(["codex", "--cli", cli, "--out", str(out)])
+    said = capsys.readouterr().out
+    assert code == 1 and f"FAILS control resources: {tool} took no effect" in said, said
 
 
 def test_a_resource_tool_the_model_never_called_is_not_measured(world, tmp_path, capsys):
