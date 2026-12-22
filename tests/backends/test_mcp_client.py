@@ -442,6 +442,34 @@ def test_a_request_given_up_while_its_sending_waits_leaves_no_failure_unread(tmp
     assert "never retrieved" not in caplog.text
 
 
+@pytest.mark.parametrize("end", ["timed out", "cancelled", "server killed"])
+def test_a_request_failed_while_its_sending_waits_leaves_no_failure_unread(
+    tmp_path, caplog, monkeypatch, end
+):
+    """The server's output ends while a call's sending waits, so the reader fails the call before the
+    call waits on its answer. However the sending then ends, that failure is read: asyncio logs one
+    that is not when the request is collected."""
+    monkeypatch.setattr(mcp_client, "_GRACE", 0.2)
+
+    async def main():
+        timeout = 5.0 if end == "timed out" else None
+        async with _client(tmp_path / "log", "hushed", call_timeout=timeout) as client:
+            call = asyncio.create_task(client.call("echo", {"text": BIG}))
+            await _until(lambda: any(w.done() for w in client._waiting.values()), 4.0)
+            assert not call.done()  # failed by the reader, and still sending
+            if end == "cancelled":
+                call.cancel()
+            elif end == "server killed":
+                client.proc.kill()
+            with pytest.raises(asyncio.CancelledError if end == "cancelled" else MCPError):
+                await call
+
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        _go(main)
+        gc.collect()
+    assert "never retrieved" not in caplog.text
+
+
 def test_a_server_that_stops_reading_while_it_asks_is_stopped_and_a_call_fails_at_once(tmp_path):
     """The server asks again and again and never reads the answers, so the pipe to it fills and
     an answer's sending waits, holding the reading. After a grace the server is stopped, and a call

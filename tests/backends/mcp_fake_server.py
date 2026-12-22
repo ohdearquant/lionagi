@@ -126,6 +126,10 @@ def main():
             if method == "notifications/initialized" and MODE == "deaf":
                 while True:  # never reads its input again, so the pipe to it fills
                     signal.pause()
+            if method == "notifications/initialized" and MODE == "hushed":
+                os.close(1)  # its output ends while it lives on, never reading its input again
+                while True:
+                    signal.pause()
             if method == "notifications/initialized" and MODE == "deafpings":
                 # asks again and again and never reads an answer, so the pipe to it fills
                 for i in range(50000):

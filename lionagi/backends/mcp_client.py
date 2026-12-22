@@ -266,11 +266,13 @@ class MCPClient:
             await self._cancel(method, ident, "the caller cancelled it")
             raise
         finally:
-            self._waiting.pop(ident, None)
+            self._drop(ident, waiting)  # the sending failed, or the answer was read
 
     def _drop(self, ident: int, waiting: asyncio.Future[Any]) -> None:
         """Let a request go that nothing waits for now. It leaves the requests still waiting, so a
-        stop that fails them all (see `_cancel`) sets no failure on it that nothing would read."""
+        stop that fails them all (see `_cancel`) sets no failure on it that nothing would read; one
+        already set, by a reading that ended while the request was still being sent, counts as read
+        once the future is cancelled."""
         self._waiting.pop(ident, None)
         waiting.cancel()
 
