@@ -323,20 +323,18 @@ class Codex:
         # this call's own directory: its retries reuse it, and it goes once the child is joined
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
         answered = 0  # attempts that came back, billed whether or not they answered
-        unknown = (
-            False  # an attempt killed at its timeout or with no totals: what it used went unread
-        )
+        unknown = False  # an attempt's totals were missing, in part or whole: `_share`
         try:
             (scratch / "AGENTS.md").write_text(SCRATCH_AGENTS_MD)
             (scratch / "instructions.md").write_text(INSTRUCTIONS)
             (scratch / "models.json").write_text(catalog)
             for attempt in range(self.retries + 1):
-                text, usage, failure, seen, raw, _ = await self._attempt(prompt, scratch)
+                text, totals, failure, seen, raw, _ = await self._attempt(prompt, scratch)
                 answered += 1
-                usage_total.update({k: v for k, v in usage.items() if isinstance(v, int)})
+                usage, lost = _share(totals, None)
+                usage_total.update(usage)
                 notes += seen
-                # its bill went unread: killed at its timeout, or ended with no totals, replied or not
-                unknown = unknown or failure.startswith("timed out") or not usage
+                unknown = unknown or lost
                 if text is not None:
                     break
                 notes.append(f"attempt {attempt + 1} failed: {failure}")
@@ -352,9 +350,13 @@ class Codex:
             # a cancel in a backoff, or anything raised in a later attempt, after an attempt came back:
             # that attempt's usage still lands on `calls` (lion1 ADR-0009/C5)
             if answered:
-                self.calls.append(
-                    {**self._envelope(usage_total, notes, t0, attempt + 1), "error": _cause(e)}
-                )
+                envelope = {
+                    **self._envelope(usage_total, notes, t0, attempt + 1),
+                    "error": _cause(e),
+                }
+                if unknown or attempt >= answered:  # the attempt it ended in was never read
+                    envelope["usage_unknown"] = True
+                self.calls.append(envelope)
             raise
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -764,8 +766,6 @@ class CodexSession(Codex):
                 unknown = unknown or lost
                 usage_total.update(usage)
                 notes += seen
-                # its bill went unread: killed at its timeout, or ended with no totals, replied or not
-                unknown = unknown or failure.startswith("timed out") or not totals
                 if server is not None:
                     offered = {tool["name"] for tool in server.tools}
                     turned = _refused(raw.get("stream", ""), server.name, offered)
@@ -801,9 +801,13 @@ class CodexSession(Codex):
             if resumed:
                 self._keep(run, _NO_THREAD)
             if answered:
-                self.calls.append(
-                    {**self._envelope(usage_total, notes, t0, attempt + 1), "error": _cause(e)}
-                )
+                envelope = {
+                    **self._envelope(usage_total, notes, t0, attempt + 1),
+                    "error": _cause(e),
+                }
+                if unknown or attempt >= answered:  # the attempt it ended in was never read
+                    envelope["usage_unknown"] = True
+                self.calls.append(envelope)
             raise
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -1003,21 +1007,30 @@ def _cause(e: BaseException) -> str:
     return "cancelled" if isinstance(e, CancelledError) else _clipped(f"{type(e).__name__}: {e}")
 
 
+def _counts(totals: dict) -> dict[str, int]:
+    """The totals that are counts: whole numbers, none below zero."""
+    return {
+        k: v for k, v in totals.items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    }
+
+
 def _share(totals: dict, prev: dict | None) -> tuple[dict, bool]:
     """What one attempt used, and whether any of it could not be told. A new thread's totals are its
     own. A resumed thread's are running totals, read against the totals of the call it resumed
     (`prev`): a total missing on either side, or below the one before, leaves that figure out, never
     negative. The input and its cached part are told together or not at all, since the fresh input
-    is their difference."""
-    own = {k: v for k, v in totals.items() if isinstance(v, int) and not isinstance(v, bool)}
-    usage, known = own, own.keys()
-    if prev is not None and own:  # a stream that printed no totals (a failed attempt) told nothing
-        before = {k: v for k, v in prev.items() if isinstance(v, int) and not isinstance(v, bool)}
-        usage = {k: now - before[k] for k, now in own.items() if k in before and now >= before[k]}
-        known = own.keys() | before.keys()
-    pair = {"input_tokens", "cached_input_tokens"}
-    if "input_tokens" not in usage or not pair & known <= usage.keys():
-        usage = {k: v for k, v in usage.items() if k not in pair}
+    is their difference, and a cached part above its input tells neither. An attempt that did not
+    print the input, its cached part and the output has not told what it used."""
+    usage = _counts(totals)
+    known = usage.keys() | {"input_tokens", "cached_input_tokens", "output_tokens"}
+    if prev is not None:
+        before = _counts(prev)
+        known |= before.keys()
+        usage = {k: now - before[k] for k, now in usage.items() if k in before and now >= before[k]}
+    # an input left out reads as below any cached part, a cached part left out as above any input
+    if usage.get("input_tokens", -1) < usage.get("cached_input_tokens", float("inf")):
+        usage.pop("input_tokens", None)
+        usage.pop("cached_input_tokens", None)
     return usage, usage.keys() != known
 
 

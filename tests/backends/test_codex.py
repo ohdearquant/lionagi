@@ -113,6 +113,8 @@ if "EMPTY" in prompt and n == 1:
     ev(type="turn.started")
     ev(type="turn.completed", usage={**usage, "output_tokens": 900, "reasoning_output_tokens": 900})
     sys.exit(0)
+if "TOTALS=" in prompt:  # an answer, and the totals the prompt names
+    usage = json.loads(prompt.split("TOTALS=", 1)[1].splitlines()[0])
 if "NOTOTALS" in prompt:  # an answer, and no totals printed for it
     ev(type="turn.started")
     ev(type="item.completed", item={"type": "agent_message", "text": "an answer"})
@@ -503,7 +505,10 @@ def test_a_failed_calls_stream_stderr_and_error_on_calls_keep_their_head_and_tai
     from lionagi.backends import claude_code
 
     usage = json.dumps(
-        {"type": "turn.completed", "usage": {"input_tokens": 120, "output_tokens": 9}}
+        {
+            "type": "turn.completed",
+            "usage": {"input_tokens": 120, "cached_input_tokens": 0, "output_tokens": 9},
+        }
     )
     script = tmp_path / "fake_codex.py"
     script.write_text(
@@ -662,6 +667,50 @@ def test_an_answer_that_printed_no_totals_marks_the_calls_usage_unknown(fake_cli
     assert asyncio.run(backend([Message("user", "NOTOTALS")])) == "an answer"
     # it answered, and what it used went unread: unknown, never zero
     assert backend.calls[-1]["usage_unknown"] is True
+
+
+@pytest.mark.parametrize(
+    ("totals", "told"),
+    [
+        ({"input_tokens": 120, "output_tokens": 9}, (0, 0, 9)),
+        ({"cached_input_tokens": 100, "output_tokens": 9}, (0, 0, 9)),
+        ({"input_tokens": 100, "cached_input_tokens": 120, "output_tokens": 9}, (0, 0, 9)),
+        ({"input_tokens": "120", "cached_input_tokens": 100, "output_tokens": 9}, (0, 0, 9)),
+        ({"input_tokens": 120, "cached_input_tokens": -1, "output_tokens": 9}, (0, 0, 9)),
+        ({"input_tokens": 120, "cached_input_tokens": 100}, (20, 100, 0)),
+        ({"input_tokens": 120, "cached_input_tokens": 100, "output_tokens": True}, (20, 100, 0)),
+    ],
+)
+def test_totals_told_in_part_mark_the_calls_usage_unknown(fake_cli, totals, told):
+    """The fresh input is the input less its cached part: with either missing or wrong neither is
+    told, so no count is negative and none that stands for something unread passes as known."""
+    backend = Codex(cli=fake_cli)
+    text = asyncio.run(backend([Message("user", f"TOTALS={json.dumps(totals)}")]))
+    (call,) = backend.calls
+    usage = call["usage"]
+    figures = ("input_tokens", "cache_read_input_tokens", "output_tokens")
+    assert tuple(usage[k] for k in figures) == told
+    assert call["usage_unknown"] is True
+    assert text.prompt_tokens == (120 if told[0] else None)
+
+
+def test_a_call_that_ends_inside_a_later_attempt_marks_its_usage_unknown(fake_cli, monkeypatch):
+    backend = Codex(cli=fake_cli)
+    totals = {"input_tokens": 120, "cached_input_tokens": 100, "output_tokens": 9}
+    came_back = [(None, totals, "no message", [], {}, None)]
+
+    async def attempt(*args, **kwargs):
+        if came_back:
+            return came_back.pop()
+        raise RuntimeError("the attempt broke")
+
+    monkeypatch.setattr(asyncio, "sleep", _nosleep)
+    monkeypatch.setattr(backend, "_attempt", attempt)
+    with pytest.raises(RuntimeError, match="the attempt broke"):
+        asyncio.run(backend([Message("user", "hi")]))
+    (call,) = backend.calls
+    assert call["attempts"] == 2 and call["usage"]["output_tokens"] == 9
+    assert call["usage_unknown"] is True  # the second attempt went out and was never read
 
 
 def test_an_empty_answer_is_retried_and_both_attempts_usage_is_counted(fake_cli):
@@ -823,8 +872,12 @@ def test_a_timeout_after_the_cli_exited_still_stops_what_it_left_holding_the_pip
         raise AssertionError(f"the CLI's child {child} outlived the timed-out attempt")
 
 
+@pytest.mark.parametrize(
+    ("prompt", "output", "why"),
+    [("EMPTY", 900, "no message"), ("FLAKY429", 0, "exited 1")],
+)
 def test_a_call_cancelled_in_its_backoff_keeps_the_bill_of_the_attempt_that_came_back(
-    fake_cli, monkeypatch
+    fake_cli, monkeypatch, prompt, output, why
 ):
     # the envelope was built only on success or error: a cancel in the sleep after a billed empty
     # answer dropped that attempt's usage from `calls`
@@ -840,7 +893,7 @@ def test_a_call_cancelled_in_its_backoff_keeps_the_bill_of_the_attempt_that_came
         await asyncio.Event().wait()
 
     async def main():
-        task = asyncio.create_task(backend([Message("user", "EMPTY")]))
+        task = asyncio.create_task(backend([Message("user", prompt)]))
         await backing_off.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -850,9 +903,10 @@ def test_a_call_cancelled_in_its_backoff_keeps_the_bill_of_the_attempt_that_came
     asyncio.run(asyncio.wait_for(main(), 15))
     (call,) = backend.calls
     assert call["error"] == "cancelled" and call["attempts"] == 1
-    assert call["usage"]["output_tokens"] == 900 and call["notes"][-1].startswith(
-        "attempt 1 failed: no message"
-    )
+    assert call["usage"]["output_tokens"] == output
+    assert call["notes"][-1].startswith(f"attempt 1 failed: {why}")
+    # the empty answer printed its totals; the refused one printed none, and says so when cancelled
+    assert call.get("usage_unknown", False) is (output == 0)
 
 
 @pytest.mark.parametrize(

@@ -89,6 +89,8 @@ if "LOWER" in prompt:  # a thread whose totals came back below the call before
     printed["input_tokens"] = 7
 if "NOINPUT" in prompt:
     del printed["input_tokens"]
+if "NOCACHED" in prompt:
+    del printed["cached_input_tokens"]
 if "MUTEONCE" in prompt and not os.path.exists(os.path.join(here, "muted")):
     open(os.path.join(here, "muted"), "w").close()  # one turn that is billed and says nothing
     ev(type="turn.completed", usage=printed)
@@ -371,6 +373,32 @@ def test_a_total_below_the_call_before_or_missing_leaves_the_share_unknown(cli, 
     assert call["usage"]["input_tokens"] == 0 and call["usage"]["cache_read_input_tokens"] == 0
     assert call["usage"]["output_tokens"] == 5  # the totals that did go up are still told
     assert s.plan([*view[1:], Message("user", f"[_in2] {marker}", name="_in2")]).tokens is None
+
+
+def test_a_new_threads_input_without_its_cached_part_is_not_told(cli):
+    s = CodexSession(cli=cli)
+    reply = asyncio.run(s([SYSTEM, Message("user", "[_in0] NOCACHED", name="_in0")]))
+    (call,) = s.calls
+    assert call["usage_unknown"] is True and reply.prompt_tokens is None
+    assert call["usage"]["input_tokens"] == 0 and call["usage"]["output_tokens"] == 5
+
+
+def test_a_session_call_that_ends_inside_a_later_attempt_marks_its_usage_unknown(cli, monkeypatch):
+    s = CodexSession(cli=cli)
+    totals = {"input_tokens": 120, "cached_input_tokens": 100, "output_tokens": 9}
+    came_back = [(None, totals, "no message", [], {}, None)]
+
+    async def attempt(*args, **kwargs):
+        if came_back:
+            return came_back.pop()
+        raise RuntimeError("the attempt broke")
+
+    monkeypatch.setattr(s, "_attempt", attempt)
+    with pytest.raises(RuntimeError, match="the attempt broke"):
+        asyncio.run(s([SYSTEM, Message("user", "[_in0] hello", name="_in0")]))
+    (call,) = s.calls
+    assert call["attempts"] == 2 and call["usage"]["output_tokens"] == 9
+    assert call["usage_unknown"] is True
 
 
 def test_a_call_of_two_billed_attempts_names_the_answering_attempts_count_beside_their_sum(
