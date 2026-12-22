@@ -310,16 +310,18 @@ async def test_frozen_witness_is_in_result_and_logs_once_without_marker(
 
 @pytest.mark.asyncio
 async def test_witness_capture_runs_off_the_event_loop(monkeypatch):
-    loop = asyncio.get_running_loop()
     loop_thread = threading.get_ident()
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)
-    seen, gaps = {}, []
-    ticking, stop = asyncio.Event(), asyncio.Event()
+    seen = {}
+    capturing, loop_ran = threading.Event(), threading.Event()
 
     def capture(_proc, _spawned):
         seen["thread"] = threading.get_ident()
-        time.sleep(0.3)  # stands in for a walk over a large process table
+        capturing.set()
+        # stands in for a walk over a large process table: over only once the loop has run, which
+        # it cannot while a capture holds it
+        seen["loop_ran"] = loop_ran.wait(10.0)
         return ((4242, 1.0),)
 
     async def group(_proc, *, witnesses, **_kwargs):
@@ -327,24 +329,18 @@ async def test_witness_capture_runs_off_the_event_loop(monkeypatch):
         return cli._ChildGroupCleanup.CONFIRMED_EMPTY
 
     async def tick():
-        last = loop.time()
-        ticking.set()
-        while not stop.is_set():
+        while not capturing.is_set():
             await asyncio.sleep(0.005)
-            now = loop.time()
-            gaps.append(now - last)
-            last = now
+        loop_ran.set()
 
     monkeypatch.setattr(cli, "_witnesses_for_spawn", capture)
     monkeypatch.setattr(cli, "end_child_group", group)
     ticker = asyncio.create_task(tick())
     try:
-        await ticking.wait()
         result = await cli._bounded_cli_cleanup(proc, spawned)
     finally:
-        stop.set()
-        await ticker
-    assert max(gaps) < 0.15, f"event loop stalled for {max(gaps):.3f}s during witness capture"
+        ticker.cancel()
+    assert seen["loop_ran"], "the event loop did not run during the witness capture"
     assert seen["thread"] != loop_thread
     assert seen["witnesses"] == result.witnesses == ((4242, 1.0),)
     assert result.outcome is cli._ChildGroupCleanup.CONFIRMED_EMPTY

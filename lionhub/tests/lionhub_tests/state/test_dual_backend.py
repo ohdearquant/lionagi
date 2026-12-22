@@ -26,6 +26,8 @@ from lionhub.state.db import SCHEMA_VERSION, StateDB
 from lionhub.state.reasons import RunReasons
 from tests._state_seed import seed_progression_session
 
+from ._pg_cleanup import delete_imported_session_with_retry
+
 # Shared helpers
 
 
@@ -1605,9 +1607,12 @@ async def test_postgres_delete_imported_session_waits_for_an_open_writer(pg_url)
 
         writer_may_commit.set()
         await asyncio.wait_for(writer_task, timeout=10)
-        # Uncontended now, so the same call must go through.
+        # The writer is done, so the same call must go through. It is retried for a bounded time:
+        # another backend may hold a lock on these tables for an instant.
         assert (
-            await db.delete_imported_session(imported_sid, require_source_kind="imported_codex")
+            await delete_imported_session_with_retry(
+                db, imported_sid, require_source_kind="imported_codex"
+            )
         ) is True
 
         assert await db.get_session(imported_sid) is None

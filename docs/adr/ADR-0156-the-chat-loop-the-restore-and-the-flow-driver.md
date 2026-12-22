@@ -11,6 +11,37 @@
   `lionagi.runtime`; depends on [ADR-0149](ADR-0149-the-run.md),
   [ADR-0150](ADR-0150-the-bounds.md) and [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
 
+## Amendment 2 (2026-12-22): a step is told when the list a fanout reads is not one
+
+Under Amendment 1 a flow stopped at the fanout step when the field its `each` names held no list. The
+model that wrote the field was never told, though its run had ended in success. The likely case is a
+plan of one item: `OUT{items: [a, b]}` hands on the list of the two aliases' values, and
+`OUT{items: [a]}` the one alias's value, so a plan that works with two items failed with one.
+
+The driver now knows from the flow, before a step runs, which fields of its output a later `each` names,
+and sets the run's accept gate ([ADR-0150](ADR-0150-the-bounds.md)) to hold each of them to a list of at
+most `items`. A field that is missing, that holds no list, or whose list is over the count is refused.
+The model is told which and, for the first two, how to write the list, and its run goes on. Text is still
+not a list, whatever it spells, one value is not read as a list of one, and a list over the count is
+still never cut. `OUT{}` means what it meant everywhere else.
+
+**Where the flow now stops.** A step that does not write the list within its run's `max_refusals`, by
+default three in a row, ends `refused`, and the flow stops at that step. The flow's row closes `stopped`
+as before, but names the step that wrote the output, with the outcome `refused` and what the output was
+refused for. It used to name the fanout step, with no outcome and the text `each <name> is not a list` or
+`each <name> has <n> items, over the flow's <items>`. A caller that matched on either text reads the
+refused step instead. Any other step whose run ends refused now carries its reason in the same place.
+
+**What sets the gate.** It is derived from the flow alone, by the `each` of its later steps. A list
+handed on by another route gets no gate: a step whose text a later template reads, or a caller that runs
+a planner itself and passes its list as a variable, is not told. A variable's list is checked as
+Amendment 1 has it, before anything is written.
+
+Two forms of `each` that can never hold a list now refuse the flow before anything is written, naming the
+form to use: the whole output of a step without `each`, which is a table of fields, and a field of a
+fanout's output, which is a list. Both used to stop the flow at the fanout step, after the earlier steps
+had run.
+
 ## Amendment 1 (2026-12-22): a fanout over a list a step wrote, and the most items it may have
 
 D5 lets `each` name an earlier step's `.output`. A run's output is a table of named fields, so an
@@ -22,7 +53,8 @@ it on.
 literal and one name deep, the name an identifier as a step's is: no index, no wildcard, no
 expression. Any other path refuses the flow before anything is written, as a name that resolves to
 nothing does. An output with no such field, or whose field holds no list, stops the flow at the fanout
-step, as D5 has it for an output that is not a list. Text is not a list, whatever it spells: a step
+step, as D5 has it for an output that is not a list (**Amendment 2** refuses it at the step that writes
+it, and says so to the model). Text is not a list, whatever it spells: a step
 that hands on one alias hands on its text, so a planner writes its list as a literal,
 `OUT{items: ["a", "b"]}`.
 
@@ -36,6 +68,7 @@ the flow would then close in success over part of its work:
   list's length and the count;
 - an earlier step's list over the count stops the flow at the fanout step, before any of its runs
   opens. The flow's row closes `stopped`, naming the step, the list's length and the count.
+  (**Amendment 2**: the list is refused at the step that writes it.)
 
 An empty list runs nothing and the flow goes on, the step's output an empty list.
 
@@ -144,7 +177,9 @@ kind is off the lists it is given, naming the value.
 ### D5: A flow is a file read at each call, and every step is a run of its own
 
 **Amended by Amendment 1:** `each` may name one field of an earlier step's output, and the flow holds
-`items`, the most items a fanout may have.
+`items`, the most items a fanout may have. **Amended by Amendment 2:** a step whose output holds no list
+where a later `each` reads one is told so in its own run, and an `each` that can never hold a list
+refuses the flow.
 
 The flow file is `flows.toml` in the directory the caller names. `[flow.<name>]` holds `output` (the
 step whose output is the flow's, by default the last), `parallel` (a fanout's width, a whole number

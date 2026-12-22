@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lionagi.runtime import Actor, Profile, RunRequest
+from lionagi.runtime import Actor, Profile, Refused, RunRequest
 from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import RunStore
@@ -46,7 +46,7 @@ class Step:
     profile: str
     say: str
     each: str | None = (
-        None  # what holds the list it fans out over: a variable, `<step>.output` or a field of that
+        None  # what holds the list it fans out over: a variable, a fanout's `.output`, or a field of a step's
     )
 
 
@@ -150,12 +150,14 @@ def _refs(step: Step) -> list[str]:
 def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
     """What each step reads, its row's `inputs_from`, checked whole before any row is written (ADR-0156 D5): a
     name in braces is a variable given at submission, an earlier step's `.text` or `.output`, or a fanout
-    step's `item`; `each` is a variable holding a JSON list, an earlier step's `.output` or one named
-    field of it, `<step>.output.<field>`. A name that resolves to nothing refuses the flow, naming the
-    step and the name, as does a variable's list of over `flow.items`."""
+    step's `item`; `each` is a variable holding a JSON list, an earlier fanout's `.output`, or one named
+    field of an ordinary step's, `<step>.output.<field>`. A name that resolves to nothing refuses the
+    flow, naming the step and the name, as does an `each` that can hold no list and a variable's list of
+    over `flow.items`."""
     if "item" in variables:
         raise FlowError("the variable `item` is a fanout step's own item; give it another name")
     earlier: list[str] = []
+    fanouts: set[str] = set()
     reads: list[tuple[str, ...]] = []
     for step in flow.steps:
         named: set[str] = set()
@@ -182,6 +184,16 @@ def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
                 and whole == "output"
                 and (not deeper or _NAME.fullmatch(field))
             ):
+                if not deeper and source not in fanouts:
+                    raise FlowError(
+                        f"step {step.name}: each {step.each} is never a list: the output of a step without "
+                        f"`each` is a table of fields; name the one that holds the list, {step.each}.<field>"
+                    )
+                if deeper and source in fanouts:
+                    raise FlowError(
+                        f"step {step.name}: each {step.each} is never a list: a fanout's output is the list "
+                        f"of its runs' outputs and has no fields; name it whole, {source}.output"
+                    )
                 named.add(source)
             elif not dot and step.each in variables:
                 try:
@@ -193,7 +205,10 @@ def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
                         f"step {step.name}: each {step.each}: the variable holds no JSON list"
                     )
                 if len(items) > flow.items:
-                    raise FlowError(f"step {step.name}: {_over(step, items, flow)}")
+                    raise FlowError(
+                        f"step {step.name}: each {step.each} has {len(items)} items, over the flow's "
+                        f"{flow.items}"
+                    )
             else:
                 raise FlowError(
                     f"step {step.name}: each {step.each} names nothing: no variable given, no earlier "
@@ -201,24 +216,46 @@ def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
                 )
         reads.append(tuple(s for s in earlier if s in named))
         earlier.append(step.name)
+        if step.each is not None:
+            fanouts.add(step.name)
     return reads
 
 
-def _listed(each: str, variables: dict[str, str], done: dict[str, tuple[Any, Any]]) -> Any:
-    """What `each` names, a list or not: a variable's JSON, a step's output, or one field of it, None when
-    the output has no such field."""
+def _listed(each: str, variables: dict[str, str], done: dict[str, tuple[Any, Any]]) -> list[Any]:
+    """The list `each` names, within the flow's count: a variable's JSON, a fanout's outputs, or one field
+    of a step's. `read` held the variable to it, and `_lists` the field."""
     source, dot, part = each.partition(".")
     if not dot:
         return json.loads(variables[each])
     output = done[source][1]
     _, deeper, field = part.partition(".")
-    if not deeper:
-        return output
-    return output.get(field) if isinstance(output, dict) else None
+    return output[field] if deeper else output
 
 
-def _over(step: Step, items: list[Any], flow: Flow) -> str:
-    return f"each {step.each} has {len(items)} items, over the flow's {flow.items}"
+def _lists(step: Step, flow: Flow) -> Callable[[Any, Any], str | None] | None:
+    """The accept gate on `step`'s output, from the flow alone (ADR-0156 Amendment 2): each field a later
+    `each` names holds a list of at most `flow.items`. None when no later step reads one."""
+    parts = [s.each.split(".") for s in flow.steps if s.each is not None]
+    fields = list(dict.fromkeys(p[2] for p in parts if len(p) == 3 and p[0] == step.name))
+    if not fields:
+        return None
+
+    def lists(run: Any, output: Any) -> str | None:
+        for field in fields:
+            if not isinstance(value := output.get(field), list):
+                return (
+                    f"{field} {'is not a list' if field in output else 'is missing'}, and a later step "
+                    f'runs once for each item of it. Write it as a list: OUT{{{field}: ["a", "b"]}}, or '
+                    f'OUT{{{field}: ["a"]}} for one item'
+                )
+            if len(value) > flow.items:
+                return (
+                    f"{field} has {len(value)} items, over the flow's {flow.items}, and a later step "
+                    "runs once for each"
+                )
+        return None
+
+    return lists
 
 
 def _shown(value: Any) -> str:
@@ -257,10 +294,12 @@ async def _one(
     text: str,
     row: dict[str, Any],
     opened: Callable[[str, str], None],
+    accept: Callable[[Any, Any], str | None] | None = None,
 ) -> _Item:
     """One run under the step's profile, its step row written with its run row (ADR-0156 D5). A run that
     raises is closed by the actor as `stopped`; it is this step's failure, never the flow's crash. So is
-    an error after the run ended (its box's end): the item keeps the run's outcome beside the error."""
+    an error after the run ended (its box's end): the item keeps the run's outcome beside the error. A run
+    that ended refused carries what its output was refused for."""
     run = None
     error = None
     try:
@@ -269,7 +308,9 @@ async def _one(
                 "run.started", lambda ev: opened(f"step {row['name']}", ev.payload["run"])
             )
             try:
-                request = RunRequest(inputs=(text,), trigger=(row["flow_run_id"],), step=row)
+                request = RunRequest(
+                    inputs=(text,), trigger=(row["flow_run_id"],), step=row, accept=accept
+                )
                 run = await actor.run(profile, request, backend)
             finally:
                 off()
@@ -277,6 +318,8 @@ async def _one(
         error = f"{type(e).__name__}: {e}"
     if run is None:
         return _Item(row["name"], "stopped", None, None, error)
+    if error is None and isinstance(run.outcome, Refused):
+        error = run.outcome.why
     outcome = type(run.outcome).__name__.lower() if run.outcome is not None else "stopped"
     return _Item(row["name"], outcome, _last_text(run), run.output, error)
 
@@ -292,8 +335,9 @@ async def run_flow(
 ) -> Ended:
     """Run `flow` (ADR-0156 D5): `read` refuses before any row; then the flow's run row; then each step,
     `opened` told each id as its run opens, a fanout's items `flow.parallel` at once. The first step that
-    ends other than in success stops the flow, and no later step opens; so does a fanout over an output
-    that is no list or holds over `flow.items`, before any of its runs opens."""
+    ends other than in success stops the flow, and no later step opens. A step whose output a later `each`
+    reads a field of is told when that field is no list, or one over `flow.items`, and may write it
+    again; past its run's `max_refusals` it ends refused, and the flow stops there (Amendment 2)."""
     reads = read(flow, variables)
     # a whole UUID4, as a run's id is: the store keys the flow's row by it
     flow_id = uuid.uuid4().hex
@@ -321,20 +365,17 @@ async def run_flow(
             if step.each is None:
                 items = [
                     await _one(
-                        cast, step, render(step.say, variables, done), row(step.name, idx), opened
+                        cast,
+                        step,
+                        render(step.say, variables, done),
+                        row(step.name, idx),
+                        opened,
+                        _lists(step, flow),
                     )
                 ]
                 idx += 1
             else:
                 values = _listed(step.each, variables, done)
-                if not isinstance(values, list):
-                    failed = step.name
-                    output = {"failed": step.name, "error": f"each {step.each} is not a list"}
-                    break
-                if len(values) > flow.items:  # a list the model wrote: none of its runs opens
-                    failed = step.name
-                    output = {"failed": step.name, "error": _over(step, values, flow)}
-                    break
                 width = asyncio.Semaphore(flow.parallel)
 
                 async def item(
