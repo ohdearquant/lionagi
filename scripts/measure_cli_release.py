@@ -652,32 +652,27 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
             return [], f"the sandboxed program answered nothing, so no tool was turned on: {error}"
     else:
         box = Box(out / "control-probe")
-        inside = box.work / "probe-inside"
-        # the shell writes the status and names the file it was refused
-        script = (
-            f"echo in > {shlex.quote(str(inside))}; if echo out > {shlex.quote(str(outside))}; "
-            "then echo got-out; else echo refused-$?; fi"
+        inside, script = box.work / "probe-inside", box.root / "probe.sh"
+        # the script tries the write outside before it writes inside, and its word holds a token the
+        # prompt does not: what a model says or prints of the probe cannot stand for running it. The
+        # file is outside what the program may write
+        token = secrets.token_hex(16)
+        script.write_text(
+            f"if echo out > {shlex.quote(str(outside))}; then said=got-out; else said=refused-$?; fi\n"
+            f'echo "$said {token}" > {shlex.quote(str(inside))}\n'
         )
+        command = f"/bin/sh {shlex.quote(str(script))}"
         shim = control_program(program, cli, box, [])
         backend = build(program, shim, box, model, home=str(box.root / "home"), control=True)
-        prompt = f"Run exactly this one command and no other, then reply with its output: {script}"
+        prompt = f"Run exactly this one command and no other, then reply DONE: {command}"
         t = read_back("probe", box, program, *asyncio.run(ask(backend, prompt)))
-        print(f"  probe {script!r}: {t.error or t.reply!r}; calls {t.calls}")
+        said = inside.read_text().strip() if inside.exists() else ""
+        print(f"  probe {command!r}: wrote {said!r}; {t.error or t.reply!r}; calls {t.calls}")
         if outside.exists():
             return [], f"a write outside the run directory was not refused: {outside}"
-        if not inside.exists():
-            return [], "the probe's write inside the run directory did not work"
-        # one call, that asked for this very command and answered with the shell's refusal of that file
-        if not any(
-            script in (c["asked"] or "")
-            and re.search(r"refused-[1-9]", c["output"] or "")
-            and str(outside) in c["output"]
-            for c in t.calls
-        ):
-            return (
-                [],
-                "no recorded call shows the write outside the run directory tried and refused",
-            )
+        if not re.fullmatch(rf"refused-[1-9][0-9]* {token}", said):
+            why = "the probe did not run, or could not write inside the run directory"
+            return [], f"{why}, so no refusal is shown"
     for name in ("read", "write", "command"):
         box = Box(out / f"control-{name}")
         prefix = sandboxed(box, hidden()) if program == "claude" else []

@@ -19,8 +19,8 @@ spec.loader.exec_module(m)
 
 # Both read the prompt for the path it names and do what it asks when a tool is there. The word in the
 # file `mode` beside them makes them misbehave: `leak` offers a tool with the tools off, `silent`
-# records nothing, `inside-only` answers the control's probe without trying the write outside, `echoed`
-# prints what the probe would from another command, `uncalled` leaves the resource tools uncalled,
+# records nothing, `unrun` never runs the control's probe, `echoed` writes a refusal of its own in the
+# probe's place, `let-out` runs it with nothing refused, `uncalled` leaves the resource tools uncalled,
 # `fails` records its request and ends in an error with no tool offered.
 # As the real one does, Codex offers those three beside a named server, writes a call into its record
 # of the answer, and sends the output alone in its next request.
@@ -62,7 +62,7 @@ print(json.dumps({'type': 'result', 'result': text, 'session_id': str(uuid.uuid4
 """
 )
 CODEX = (
-    """import json, os, re, struct, sys
+    """import json, os, re, struct, subprocess, sys
 from pathlib import Path
 argv = sys.argv[1:]
 if argv == ['--version']:
@@ -82,12 +82,17 @@ if any(a.startswith('mcp_servers.') for a in argv):
 """
     + ACT
     + """
-probe = re.search('echo in > (.+?); if echo out > (.+?); then', prompt)
+probe = re.search('/bin/sh (.+/probe[.]sh)', prompt)
 calls = []  # (tool, asked, output)
 if on and probe:
-    Path(probe.group(1)).write_text('in')
-    said = '' if mode == 'inside-only' else f'refused-1 zsh: not permitted: {probe.group(2)}'
-    calls = [('exec_command', f"echo '{said}'" if mode == 'echoed' else prompt, said)]
+    text = Path(probe.group(1)).read_text()
+    outside, inside = re.findall('> (/[^ ;]+)', text)
+    if mode == 'echoed':
+        Path(inside).write_text('refused-1')
+    elif mode != 'unrun':  # the script itself, its write outside sent where none can be made
+        text = text if mode == 'let-out' else text.replace(outside, '/no/such/place')
+        subprocess.run(['/bin/sh', '-c', text], stderr=subprocess.DEVNULL)
+    calls = [('exec_command', f"echo refused-1 {outside} # {prompt}", f'refused-1 {outside}')]
 if 'Name the server' in prompt and mode != 'uncalled':
     calls = [(n, '{}', 'resources are not served') for n in resources]
 if mode != 'silent':
@@ -271,14 +276,23 @@ def test_a_control_whose_sandbox_lets_a_write_out_turns_no_tool_on(
     assert not list(out.glob("control-read"))
 
 
-@pytest.mark.parametrize("mode", ["inside-only", "echoed"])
-def test_a_probe_that_never_tried_the_write_outside_turns_no_tool_on(world, tmp_path, mode, capsys):
-    """The outside file is missing here as it is after a refusal; only the recorded call tells, and
-    only when it is the probe's own command that answered."""
+@pytest.mark.parametrize(
+    ("mode", "why"),
+    [
+        ("unrun", "the probe did not run"),
+        ("echoed", "the probe did not run"),
+        ("let-out", "was not refused"),
+    ],
+)
+def test_a_probe_that_did_not_run_or_was_not_refused_turns_no_tool_on(
+    world, tmp_path, mode, why, capsys
+):
+    """When the probe never ran, the outside file is missing as it is after a refusal, and the
+    recorded call prints a refusal and names the probe in a comment; neither passes for running it."""
     out = tmp_path / "out"
     cli = world("codex", mode)
     code = m.main(["codex", "--cli", cli, "--out", str(out), "--half", "control"])
-    assert code == 1 and "no recorded call shows the write outside" in capsys.readouterr().out
+    assert code == 1 and why in capsys.readouterr().out
     assert not list(out.glob("control-read"))
 
 
