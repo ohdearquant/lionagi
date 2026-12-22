@@ -33,8 +33,9 @@ class _Stream:
         if self.case == "idle":
             yield "partial"
         if self.case == "progress":
-            for _ in range(300):
-                await asyncio.sleep(0.01)
+            for i in range(300):
+                if i > 1:  # two at once: progress is seen however slowly the machine gets on
+                    await asyncio.sleep(0.01)
                 self.chunks += 1
                 yield "secret"
         else:
