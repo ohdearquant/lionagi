@@ -5,6 +5,7 @@ line's process group ended when it ends, when its deadline passes, or when the c
 import asyncio
 import os
 import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -15,6 +16,7 @@ from lionagi.backends import claude_code
 from lionagi.handlers import builtin
 from lionagi.handlers import shell as shell_mod
 from lionagi.handlers.shell import Bash, bash_handler
+from lionagi.ln._proc import group_member_pids
 from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 
@@ -123,6 +125,63 @@ def test_a_cancelled_call_ends_everything_the_line_started(tmp_path):
     asyncio.run(go())
     assert time.monotonic() - started < 10
     assert gone(int((tmp_path / "child.pid").read_text()))
+
+
+# Run in a process of its own: a loop that cannot close would take the test runner with it. The
+# pipes are held for `hold` seconds, so the cancel lands while the shell is being started.
+_CANCELLED_START = """
+import asyncio, subprocess, sys
+from pathlib import Path
+from lionagi.handlers.shell import Bash, bash_handler
+
+root, hold = Path(sys.argv[1]), float(sys.argv[2])
+pids = []
+
+class Popen(subprocess.Popen):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        pids.append(self.pid)
+
+async def main():
+    loop = asyncio.get_running_loop()
+    connect, held = loop.connect_read_pipe, asyncio.Event()
+
+    async def slow(*args):
+        held.set()
+        await asyncio.sleep(hold)
+        return await connect(*args)
+
+    loop.connect_read_pipe = slow
+    subprocess.Popen = Popen
+    line = Bash(command="touch ran; sleep 30 & wait")
+    call = asyncio.ensure_future(bash_handler(root).fn(line, None))
+    await asyncio.wait_for(held.wait(), 30)
+    await asyncio.sleep(0.3)
+    call.cancel()
+    await asyncio.gather(call, return_exceptions=True)
+    assert call.cancelled()
+
+asyncio.run(main())
+print(pids[-1])
+"""
+
+
+@pytest.mark.parametrize("hold", ["1", "3600"])
+def test_a_call_cancelled_while_the_shell_starts_never_runs_its_line(tmp_path, hold):
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run(  # a loop that never closes ends here as TimeoutExpired
+        [sys.executable, "-c", _CANCELLED_START, str(tmp_path), hold],
+        capture_output=True,
+        text=True,
+        timeout=50,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    pgid, stop = int(done.stdout), time.monotonic() + 10
+    while (members := group_member_pids(pgid)) != ([], True):
+        assert time.monotonic() < stop, f"left in the shell's group: {members}"
+        time.sleep(0.05)
+    assert not (tmp_path / "ran").exists()
 
 
 def test_output_held_by_a_process_outside_the_group_is_cut_and_said(tmp_path, monkeypatch):

@@ -731,7 +731,7 @@ async def spawn_and_wait(
         group_launch.close()
         raise
     group_launch.started()
-    # Read while the launcher, whose environment always reads, still holds the pid.
+    # Read while the launcher, whose environment carries the marker, still holds the pid.
     leader_created = observe_process_group_leader(
         getattr(proc, "pid", None),
         expected_marker=group_marker,
