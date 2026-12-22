@@ -597,6 +597,14 @@ scheduled command, the bash tool's command, an external hook and both
 terminal-notice commands. It adds about 10 ms to each spawn: the launcher is
 a second Python interpreter started before the command.
 
+A provider CLI, a declared secret lookup and a terminal notice sent from the
+event loop are started with `GroupLaunch.spawn()`. The launcher runs the
+command only once it is released, which happens after the start has returned,
+so a start abandoned before that closes the launch: the launcher and its
+sentinel end and the command never runs. `spawn()` also bounds how long asyncio
+can wait for that child. In Python 3.11 and 3.12 the wait has no end when the
+loop closes before the child's pipes are connected.
+
 The sentinel signals nothing. When the call is over, whether the command
 finished or was ended, the lifeline is closed and the sentinel leaves the
 group by itself. A process the command started in the background on purpose
