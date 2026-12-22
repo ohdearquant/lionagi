@@ -1116,6 +1116,11 @@ in that zone), and the next plan reports `UNCHANGED`.
   the verifier discards the ZIP and reports the database error. An interrupted
   commit can leave a verified ZIP in place, so a ZIP alone cannot establish deletion.
   Age-based prune events list the archive IDs of committed deletions.
+- **PostgreSQL session prune with no archive directory.** A chunk that meets a
+  retryable lock conflict rolls back and is tried again, three attempts in
+  all, waiting between them with no transaction open. Session and
+  schedule-run chunks of one pass share a ten second budget for these waits.
+  The third failure raises `PruneArchiveRetryExhaustedError`.
 - **PostgreSQL delivery lock timing.** Session pruning logs the consumer
   lock. Schedule-run pruning logs a separate entry for each granted lock on
   `terminal_consumers` and `terminal_deliveries`. Each entry reports the
