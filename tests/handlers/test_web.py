@@ -4,6 +4,7 @@ the two commands driven through a real Actor. One live test per provider runs on
 is set."""
 
 import asyncio
+import concurrent.futures
 import contextlib
 import http.client
 import http.server
@@ -2221,6 +2222,30 @@ def test_a_web_call_cancelled_before_a_thread_takes_it_never_runs():
     assert ran == []
 
 
+def test_a_call_a_thread_takes_as_its_wait_ends_never_runs(monkeypatch):
+    # the thread has the call when the wait gives up on it, so there is nothing left to cancel
+    ran: list[tuple] = []
+
+    class TakenLate:
+        def submit(self, fn, *args):
+            call = concurrent.futures.Future()
+            call.set_running_or_notify_cancel()
+
+            def run() -> None:
+                try:
+                    call.set_result(fn(*args))
+                except Exception as e:
+                    call.set_exception(e)
+
+            threading.Timer(0.2, run).start()
+            return call
+
+    monkeypatch.setattr(w, "_pool", TakenLate)
+    with pytest.raises(WebError, match="late: timed out after 0.1s waiting for one"):
+        asyncio.run(w._off_loop("late", 0.1, lambda *a: ran.append(a)))
+    assert ran == []
+
+
 def test_a_call_a_thread_has_taken_is_waited_for_past_its_deadline():
     # the request keeps its own deadline and says how it ended; the wait for a thread is over
     release = threading.Event()
@@ -2230,8 +2255,8 @@ def test_a_call_a_thread_has_taken_is_waited_for_past_its_deadline():
         return "its own answer"
 
     async def main() -> str:
-        asyncio.get_running_loop().call_later(0.2, release.set)
-        return await w._off_loop("slow", 0.05, slow)
+        asyncio.get_running_loop().call_later(0.8, release.set)
+        return await w._off_loop("slow", 0.5, slow)
 
     assert asyncio.run(main()) == "its own answer"
 

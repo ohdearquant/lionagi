@@ -135,11 +135,25 @@ def _pool() -> concurrent.futures.ThreadPoolExecutor:
     return concurrent.futures.ThreadPoolExecutor(_CALLS_MAX, thread_name_prefix="lionagi-web")
 
 
+def _waited(name: str, timeout: float) -> WebError:
+    return WebError(f"{name}: timed out after {timeout:g}s waiting for one of the web threads")
+
+
+def _taken(
+    name: str, timeout: float, began: float, fn: Callable[..., Any], args: tuple[Any, ...]
+) -> Any:
+    """`fn` on the web thread that took the call, unless its deadline has passed: a thread may take it
+    after the wait has ended and before `_off_loop` cancels it."""
+    if time.monotonic() - began >= timeout:
+        raise _waited(name, timeout)
+    return fn(*args, timeout, began)
+
+
 async def _off_loop(name: str, timeout: float, fn: Callable[..., Any], *args: Any) -> Any:
     """`fn(*args, timeout, began)` on one of the web calls' own threads, where `began` is now, so the
     wait for a thread is part of `timeout`. A call no thread has taken by then ends as timed out and
     never runs, and neither does one cancelled while it waits; `fn` keeps the deadline once it runs."""
-    call = _pool().submit(fn, *args, timeout, time.monotonic())
+    call = _pool().submit(_taken, name, timeout, time.monotonic(), fn, args)
     answer = asyncio.wrap_future(call)
     try:
         await asyncio.wait({answer}, timeout=timeout)
@@ -147,7 +161,7 @@ async def _off_loop(name: str, timeout: float, fn: Callable[..., Any], *args: An
         answer.cancel()
         raise
     if call.cancel():  # false once a thread has taken it
-        raise WebError(f"{name}: timed out after {timeout:g}s waiting for one of the web threads")
+        raise _waited(name, timeout)
     return await answer
 
 
