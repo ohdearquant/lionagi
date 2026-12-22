@@ -1830,7 +1830,8 @@ def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
 ):
     """With no `env` the child is handed `_ENV_KEPT` of this process's environment and nothing else:
     no provider key, and nothing that says another Claude Code started it. An `env` given is the
-    child's whole environment."""
+    child's whole environment. Over either go the switches that turn off the advisor and tool search,
+    which no `env` can turn on again."""
     monkeypatch.setattr(claude_code, "_version", _VERSION)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "from-the-host")
     monkeypatch.setenv("CLAUDECODE", "1")
@@ -1841,12 +1842,22 @@ def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
     assert script != RECORDS
     cli = _program(tmp_path / "p", script=script)
     asyncio.run(ClaudeCode(cli=cli)([IN0]))
-    asyncio.run(ClaudeCode(cli=cli, env={"HOME": "/h", "ANTHROPIC_API_KEY": "given"})([IN0]))
-    kept, given = (seen["env"] for seen in _argvs(tmp_path / "p"))
+    env = {
+        "HOME": "/h",
+        "ANTHROPIC_API_KEY": "given",
+        "ENABLE_TOOL_SEARCH": "true",
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "0",
+    }
+    asyncio.run(ClaudeCode(cli=cli, env=env)([IN0]))
+    asyncio.run(ClaudeCodeSession(cli=cli, env=env)([SYSTEM, IN0, SYS1]))
+    kept, given, session = (seen["env"] for seen in _argvs(tmp_path / "p"))
+    off = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1", "ENABLE_TOOL_SEARCH": "false"}
+    assert all(off.items() <= child.items() for child in (kept, given, session))
+    assert env["ENABLE_TOOL_SEARCH"] == "true"  # the caller's own is not written to
     assert "ANTHROPIC_API_KEY" not in kept and "CLAUDECODE" not in kept
     assert kept["HOME"] == str(tmp_path / "home")
     # what the platform's own start-up adds is named with leading underscores
-    assert {k for k in kept if not k.startswith("__")} <= set(claude_code._ENV_KEPT)
+    assert {k for k in kept if not k.startswith("__")} <= {*claude_code._ENV_KEPT, *off}
     assert given["ANTHROPIC_API_KEY"] == "given" and given["HOME"] == "/h"
     assert "CLAUDECODE" not in given
 
