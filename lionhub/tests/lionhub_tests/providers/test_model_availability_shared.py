@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -131,6 +132,30 @@ def test_run_starts_in_separate_processes_list_once(codex, lionagi_home):
         "unavailable",
     ]
     assert sum("earlier by another run's check" in reason for _, reason in answers) == 2
+
+
+@pytest.mark.parametrize(("refusals", "shared"), [(1, True), (1000, False)])
+def test_a_lock_another_process_is_creating_is_opened_again(
+    codex, lionagi_home, monkeypatch, refusals, shared
+):
+    # macOS answers ENOENT to a process that creates the lock while another one does.
+    _cli, home = codex
+    real, refused = os.open, []
+
+    def beaten_to_it(path, flags, *args, **kwargs):
+        if str(path).endswith(".lock") and flags & os.O_CREAT and len(refused) < refusals:
+            refused.append(path)
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", beaten_to_it)
+    answer = asyncio.run(check_model_availability("codex", "gpt-listed", env=_env(home)))
+
+    assert answer.availability == "available"
+    assert _calls(home) == 1
+    # The answer is shared once the lock is had; a lock that never opens leaves the check on its own.
+    assert _record(lionagi_home, home).exists() is shared
+    assert len(refused) == (refusals if shared else availability._LOCK_OPENS)
 
 
 def test_a_shared_refusal_names_the_model_and_the_age_of_the_list(codex):
