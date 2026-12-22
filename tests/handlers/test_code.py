@@ -21,7 +21,7 @@ from lionagi.runtime.actor import DEFAULT_HANDLERS, Handler
 
 c = importlib.import_module("lionagi.handlers.code")
 
-CODE = tuple(name for name in BUILTIN if name != "bash")  # the tools over the tree
+CODE = BUILTIN  # the tools over the tree
 
 
 @pytest.fixture(params=["rg", "grep"])
