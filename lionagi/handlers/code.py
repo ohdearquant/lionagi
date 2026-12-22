@@ -115,8 +115,9 @@ class LocalTree:
     that leaves the directory: a `..`, an absolute path elsewhere, or a link that points out,
     whenever the link was made. The check and the open are two steps, so a link swapped in between
     them by another process is not caught: the directory is trusted not to be changed under a call
-    by anything but these tools. An error names a file by the path the caller gave, never by where
-    the directory sits on the host.
+    by anything but these tools. With a command tool registered on the same root, the tree is a
+    convention for the file tools, not a boundary. An error names a file by the path the caller gave,
+    never by where the directory sits on the host.
 
     `search` runs `rg` where it is installed, which skips what the tree's own `.gitignore` and
     `.ignore` files name and reads no ignore file above the tree or the user's global one, else
@@ -401,6 +402,8 @@ def _edited(before: str, old: str, new: str) -> str:
     at = flat.index(old)
     first, stop = flat.count("\n", 0, at), flat.count("\n", 0, at + len(old))
     end = at + len(new)  # where the replacement ends, in `after`
+    # Whole lines replaced by whole lines, or by nothing, leave the line under them as it was.
+    # Anything else changes the line the occurrence ends in, so that line is rewritten too.
     if not (old.endswith("\n") and (end == 0 or after[end - 1] == "\n")):
         stop += 1  # the occurrence ends inside this line, or the replacement joins it
     lines = _physical(before)

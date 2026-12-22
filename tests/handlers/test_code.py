@@ -21,6 +21,8 @@ from lionagi.runtime.actor import DEFAULT_HANDLERS, Handler
 
 c = importlib.import_module("lionagi.handlers.code")
 
+CODE = BUILTIN  # the tools over the tree
+
 
 @pytest.fixture(params=["rg", "grep"])
 def engine(request) -> str:
@@ -53,9 +55,9 @@ def sample(root: Path) -> None:
 
 
 def results(store, tree, *turns: str) -> dict:
-    """The results of a scripted run with every built-in tool over `tree`, by alias."""
+    """The results of a scripted run with every tool over `tree`, by alias."""
     actor = Actor("c", store=store)
-    names = builtin(actor, tree, enable=BUILTIN) | {h.name for h in DEFAULT_HANDLERS}
+    names = builtin(actor, tree, enable=CODE) | {h.name for h in DEFAULT_HANDLERS}
     profile = Profile(name="c", specs=frozenset(names), system="x")
     run = asyncio.run(
         actor.run(profile, RunRequest(inputs=("go",), max_turns=len(turns)), scripted(*turns))
@@ -65,8 +67,8 @@ def results(store, tree, *turns: str) -> dict:
 
 def test_every_tool_is_named_for_its_spec_and_only_edit_writes(tmp_path, store):
     actor = Actor("c", store=store)
-    assert builtin(actor, tmp_path, enable=BUILTIN) == frozenset(BUILTIN)
-    assert {name: actor.handlers[name].effect for name in BUILTIN} == {
+    assert builtin(actor, tmp_path, enable=CODE) == frozenset(CODE)
+    assert {name: actor.handlers[name].effect for name in CODE} == {
         "read_lines": "read",
         "search": "read",
         "edit": "write",

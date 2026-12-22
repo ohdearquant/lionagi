@@ -177,6 +177,10 @@
       "layer": "adapter",
       "owner": "handlers"
     },
+    "lionagi.handlers.shell": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
     "lionagi.hooks": {
       "layer": "adapter",
       "owner": "hooks"
