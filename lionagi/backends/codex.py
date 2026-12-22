@@ -71,6 +71,12 @@ the run's record through `Actor.call`. A call to one of the turn's tools that th
 it reached the server, or a connection the server refused, fails the call; a resource request the
 server declined does not. An attempt whose model called a tool is never retried: its handlers have
 run, and a second attempt would answer without knowing.
+
+The flags name the turn's server and do not make it the only one: `--ignore-user-config` leaves out the
+user's file, and the CLI still reads the machine's, a managed and a trusted project's configuration,
+each of which can name servers of its own (read in the 0.177.1 source). So before each attempt the CLI
+is asked for its servers (`codex mcp list`) under the attempt's settings, and an attempt that would
+have any but the turn's, or whose list cannot be read, fails the call with no prompt sent (`_others`).
 """
 
 from __future__ import annotations
@@ -146,8 +152,8 @@ DISABLED = (  # codex features that let the model act; `codex features list` nam
 # the CLI releases on which a model, asked through this backend as built, could act only through the
 # run's handlers: as a chat it listed no tool and could run none (lion1 ADR-0009 A2, S19); acting, it
 # had the turn's tools and the CLI's three resource tools, which reached only the turn's server and
-# were declined there. No control with the CLI's own tools left on is recorded, so 0.177.1 is still to
-# be measured as ADR-0157 Amendment 4 has it, and no release is added before it passes or is taken out.
+# were declined there. 0.177.1 was measured by use on 2026-12-22 (`scripts/measure_cli_release.py`,
+# lionagi ADR-0157 Amendments 4 and 7): its own tools took effect in the control and none did here.
 # On any other release the claim is unmeasured and the backend refuses
 MEASURED: tuple[str, ...] = ("0.177.1",)
 # what a chat needs of the CLI's catalogue entry for a model: its name, its window, how it reasons,
@@ -202,6 +208,11 @@ SCRATCH_AGENTS_MD = (  # beside the shared home's AGENTS.md, which says to read 
     "there are no guidance files to read.\n"
 )
 _NOTES = 20  # the most notes a call's envelope keeps
+_LIST = (
+    "mcp",
+    "list",
+    "--json",
+)  # the CLI's servers, each with whether it is on and how it is reached
 
 
 class CodexError(RuntimeError):
@@ -326,13 +337,19 @@ class Codex:
             notes.append(self._release_note)
         # this call's own directory: its retries reuse it, and it goes once the child is joined
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
+        sent = 0  # attempts that were started
         answered = 0  # attempts that came back, billed whether or not they answered
         unknown = False  # an attempt's totals were missing, in part or whole: `_share`
+        text, raw, usage = None, {}, {}
         try:
             (scratch / "AGENTS.md").write_text(SCRATCH_AGENTS_MD)
             (scratch / "instructions.md").write_text(INSTRUCTIONS)
             (scratch / "models.json").write_text(catalog)
             for attempt in range(self.retries + 1):
+                error = await self._others(self.argv(scratch), scratch)
+                if error is not None:
+                    break
+                sent += 1
                 text, totals, failure, seen, raw, _ = await self._attempt(prompt, scratch)
                 answered += 1
                 usage, lost = _share(totals, None)
@@ -355,16 +372,16 @@ class Codex:
             # that attempt's usage still lands on `calls` (lion1 ADR-0009/C5)
             if answered:
                 envelope = {
-                    **self._envelope(usage_total, notes, t0, attempt + 1),
+                    **self._envelope(usage_total, notes, t0, sent),
                     "error": _cause(e),
                 }
-                if unknown or attempt >= answered:  # the attempt it ended in was never read
+                if unknown or sent > answered:  # the attempt it ended in was never read
                     envelope["usage_unknown"] = True
                 self.calls.append(envelope)
             raise
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        envelope = self._envelope(usage_total, notes, t0, attempt + 1)
+        envelope = self._envelope(usage_total, notes, t0, sent)
         if unknown:
             envelope["usage_unknown"] = True
         if error is not None:
@@ -468,17 +485,90 @@ class Codex:
             self._stamp = stamp
         return self._chat_catalog
 
-    async def _ask(self, *args: str) -> tuple[int | None, str, str]:
-        """`codex <args>` with nothing on its stdin, within `_CATALOG_S`: its exit code and what it
-        printed."""
+    async def _others(
+        self,
+        argv: list[str],
+        scratch: Path,
+        cwd: Path | None = None,
+        server: ToolServer | None = None,
+    ) -> str | None:
+        """Why the turn `argv` starts may not go out: the CLI's own list of its servers names one beside
+        the turn's `server`, does not hold that one as it was handed over, or cannot be read. None when
+        the turn's server is the only one, or there is none and the turn was handed none.
+
+        The CLI lists them in the turn's directory under the turn's settings. Its list command has no
+        `--ignore-user-config`, so it is asked from a home of its own that holds the login and no
+        configuration, as `exec` with that flag reads the real one; the login stays, since a managed
+        configuration is fetched with it. It passes over `--disable`, so each feature goes by its
+        configuration key. The list prints each server's environment as it stands, secrets with it,
+        so nothing of it but the servers' names is ever repeated."""
+        cwd, env = cwd or scratch, self._env()
+        home = Path(tempfile.mkdtemp(prefix="home-", dir=scratch))
+        login = cwd / _codex_home(env) / "auth.json"
+        if login.exists():
+            (home / "auth.json").symlink_to(login)
+        env["CODEX_HOME"] = str(home)
+        settings: list[str] = []
+        for flag, value in zip(argv, argv[1:], strict=False):
+            if flag == "-c":
+                settings += ["-c", value]
+            elif flag == "--disable":
+                settings += ["-c", f"features.{value}=false"]
+        try:
+            code, out, err = await self._ask(*_LIST, settings=settings, cwd=cwd, env=env)
+            if code != 0:
+                raise ValueError(f"exit {code}: {_clipped(err.strip())}")
+            on = {}
+            for entry in json.loads(out):
+                name, enabled, transport = entry["name"], entry["enabled"], entry["transport"]
+                if not (
+                    isinstance(name, str)
+                    and isinstance(enabled, bool)
+                    and isinstance(transport, dict)
+                ):
+                    raise TypeError("an entry of another shape")
+                if enabled:
+                    on[name] = transport
+        except (CodexError, ValueError, KeyError, TypeError, RecursionError) as e:
+            return (
+                "codex's list of its MCP servers could not be read, so nothing was sent: "
+                f"{type(e).__name__}: {e}"
+            )
+        if server is not None:
+            handed, own = server.bridge(secret_file=True), on.pop(server.name, None)
+            if own is None or any(own.get(k) != handed[k] for k in ("command", "args", "env")):
+                return (
+                    f"codex does not list the turn's server {server.name!r} as it was handed over, so "
+                    "nothing was sent: another configuration on this machine sets or disables it"
+                )
+        if on:
+            return (
+                f"codex would also give the model the MCP server(s) {', '.join(map(repr, sorted(on)))}, "
+                "so nothing was sent: the only tools it may have are the turn's. The user's own "
+                "configuration is not read, so the machine's, a managed or a trusted project's names "
+                "them (codex does not say which); take them out of it or disable them there"
+            )
+        return None
+
+    async def _ask(
+        self,
+        *args: str,
+        settings: list[str] | None = None,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> tuple[int | None, str, str]:
+        """`codex <args>`, after `settings`, with nothing on its stdin, within `_CATALOG_S`: its exit
+        code and what it printed. An error names `args` alone."""
         try:
             proc = await asyncio.create_subprocess_exec(
                 self._file or self.cli,
+                *(settings or ()),
                 *args,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=self._env(),
+                cwd=None if cwd is None else str(cwd),
+                env=self._env() if env is None else env,
                 start_new_session=True,
             )
         except OSError as e:
@@ -728,6 +818,7 @@ class CodexSession(Codex):
         if step.kind == "full":
             self.restarts += 1
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
+        sent = 0  # attempts that were started
         answered = 0  # attempts that came back, billed whether or not they answered
         resumed = False  # an attempt went out on the thread held; the CLI may have kept its prompt
         unknown = False  # an attempt's share could not be read off the thread's totals
@@ -750,13 +841,17 @@ class CodexSession(Codex):
                     except (OSError, ToolServerError) as e:
                         error = f"the turn's tool server could not open: {type(e).__name__}: {e}"
                         break
-                resumed = resumed or step.base is not None
                 argv = self._thread_argv(
                     scratch,
                     step.base.id if step.base is not None else None,
                     _served(server) if server is not None else None,
                 )
                 try:
+                    error = await self._others(argv, scratch, cwd, server)
+                    if error is not None:  # nothing went out: the thread held is as it was
+                        break
+                    resumed = resumed or step.base is not None
+                    sent += 1
                     text, totals, failure, seen, raw, thread = await self._attempt(
                         step.prompt.encode(), scratch, argv, cwd
                     )
@@ -804,10 +899,10 @@ class CodexSession(Codex):
                 self._keep(run, _NO_THREAD)
             if answered:
                 envelope = {
-                    **self._envelope(usage_total, notes, t0, attempt + 1),
+                    **self._envelope(usage_total, notes, t0, sent),
                     "error": _cause(e),
                 }
-                if unknown or attempt >= answered:  # the attempt it ended in was never read
+                if unknown or sent > answered:  # the attempt it ended in was never read
                     envelope["usage_unknown"] = True
                 self.calls.append(envelope)
             raise
@@ -815,7 +910,7 @@ class CodexSession(Codex):
             shutil.rmtree(scratch, ignore_errors=True)
         chars = (step.base.chars if step.base is not None else 0) + len(step.prompt)
         envelope = {
-            **self._envelope(usage_total, notes, t0, attempt + 1),
+            **self._envelope(usage_total, notes, t0, sent),
             "thread_id": thread,
             "step": step.kind,  # what the answering attempt did: a retry can start over
             "prompt_chars": chars,
@@ -940,10 +1035,10 @@ class CodexSession(Codex):
         CODEX_HOME of the child's environment, else `.codex` in its HOME."""
         if thread is None or not _THREAD.fullmatch(thread):
             return {}, None
-        env = self._env()
-        home = Path(env.get("CODEX_HOME") or Path(env.get("HOME") or Path.home()) / ".codex")
         try:
-            (path,) = (home / "sessions").glob(f"*/*/*/rollout-*-{thread}.jsonl")
+            (path,) = (_codex_home(self._env()) / "sessions").glob(
+                f"*/*/*/rollout-*-{thread}.jsonl"
+            )
             with path.open("rb") as f:
                 f.seek(max(0, path.stat().st_size - _TAIL))
                 lines = f.read().decode(errors="replace").split("\n")
@@ -1002,6 +1097,11 @@ _NO_THREAD = {
     "_last": None,
     "_point": None,
 }  # nothing to go on from
+
+
+def _codex_home(env: dict[str, str]) -> Path:
+    """The home a CLI started in `env` reads its login from and keeps its sessions in."""
+    return Path(env.get("CODEX_HOME") or Path(env.get("HOME") or Path.home()) / ".codex")
 
 
 def _cause(e: BaseException) -> str:

@@ -373,8 +373,9 @@ class _ArchiveChangedError(Exception):
 
 
 _ARCHIVE_ATTEMPTS = 3
-# Seconds a run chunk waits before its second and third attempt after a lock conflict. The
-# failed attempt has rolled back by then, so nothing is locked while it waits. One chunk waits
+# Seconds a run chunk, or a session chunk with no archive, waits before its second and third
+# attempt after a lock conflict. The failed attempt has rolled back by then, so nothing is
+# locked while it waits. One chunk waits
 # at most their sum, and one pass at most _ARCHIVE_RETRY_PASS_WAIT_SECONDS in all; once that is
 # spent, a chunk retries without waiting.
 _ARCHIVE_RETRY_WAITS = (0.25, 1.0)
@@ -384,9 +385,31 @@ _ARCHIVE_RETRY_PASS_WAIT_SECONDS = 10.0
 # a writer that holds a link to one run of a chunk and waits on another: that cycle is broken by
 # PostgreSQL's deadlock detector, and the chunk retries when the prune is the one it cancels.
 _LOCK_BY_ID = ' ORDER BY id COLLATE "C" FOR UPDATE'
-# SQLSTATEs that certify a rolled-back transaction a run chunk may retry: lock not available,
+# SQLSTATEs that certify a rolled-back transaction a chunk may retry: lock not available,
 # deadlock detected, serialization failure.
 _RETRYABLE_SQLSTATES = frozenset({"55P03", "40P01", "40001"})
+
+
+@dataclass
+class _RetryWaits:
+    """The waits one pass takes between a chunk's attempts, within the pass's budget."""
+
+    spent: float = 0.0
+
+    async def take(self, attempt: int, *, kind: str, candidates: int) -> None:
+        wait = min(_ARCHIVE_RETRY_WAITS[attempt - 1], _ARCHIVE_RETRY_PASS_WAIT_SECONDS - self.spent)
+        _log.info(
+            "PostgreSQL %s prune retry: candidates=%d attempt=%d wait=%.2fs",
+            kind,
+            candidates,
+            attempt,
+            max(wait, 0.0),
+        )
+        if wait > 0:
+            self.spent += wait
+            await asyncio.sleep(wait)
+
+
 _SESSION_PREIMAGES = ("artifacts", "plays", "team_messages", "dispatch_outbox")
 
 
@@ -834,24 +857,36 @@ async def _commit_session_chunk(
     kind: str = "prune",
     deferred_direct_ids: set[str],
     deferred_progression_ids: set[str],
+    retry_waits: _RetryWaits,
 ) -> tuple[int, int, str]:
     archive_id = archive_chunk_id(cutoff=cutoff, chunk_index=chunk_index, kind=kind)
     if db.dialect != "postgresql" or archive_destination is None:
-        async with AsyncExitStack() as after_transaction, db.transaction() as conn:
-            deleted, retained = await _prune_session_chunk(
-                conn,
-                session_ids,
-                sess_ph=sess_ph,
-                retention_sql=retention_sql,
-                retention_params=retention_params,
-                archive_destination=archive_destination,
-                archive_id=archive_id,
-                deferred_direct_ids=deferred_direct_ids,
-                deferred_progression_ids=deferred_progression_ids,
-                after_transaction=after_transaction,
-            )
-
-        return deleted, retained, archive_id
+        for attempt in range(1, _ARCHIVE_ATTEMPTS + 1):
+            try:
+                async with AsyncExitStack() as after_transaction, db.transaction() as conn:
+                    deleted, retained = await _prune_session_chunk(
+                        conn,
+                        session_ids,
+                        sess_ph=sess_ph,
+                        retention_sql=retention_sql,
+                        retention_params=retention_params,
+                        archive_destination=archive_destination,
+                        archive_id=archive_id,
+                        deferred_direct_ids=deferred_direct_ids,
+                        deferred_progression_ids=deferred_progression_ids,
+                        after_transaction=after_transaction,
+                    )
+                return deleted, retained, archive_id
+            except DBAPIError as exc:
+                # Only PostgreSQL gives these states, and with it there is no archive here: the
+                # chunk rolled back whole and left nothing behind.
+                if getattr(exc.orig, "sqlstate", None) not in _RETRYABLE_SQLSTATES:
+                    raise
+                if attempt == _ARCHIVE_ATTEMPTS:
+                    raise PruneArchiveRetryExhaustedError(
+                        f"Could not lock session chunk {chunk_index} after {attempt} attempts"
+                    ) from exc
+            await retry_waits.take(attempt, kind="session", candidates=len(session_ids))
 
     for attempt in range(1, _ARCHIVE_ATTEMPTS + 1):
         async with db.read_snapshot() as conn:
@@ -911,7 +946,7 @@ async def _commit_session_chunk(
             retryable = True
             if isinstance(exc, DBAPIError):
                 sqlstate = getattr(exc.orig, "sqlstate", None) or ""
-                retryable = sqlstate in {"55P03", "40P01", "40001"}
+                retryable = sqlstate in _RETRYABLE_SQLSTATES
                 # A pre-delete data exception rejects this ZIP but retains its diagnostic.
                 if not retryable and not (checking_archive and sqlstate.startswith("22")):
                     raise
@@ -1111,6 +1146,7 @@ async def prune_terminal_sessions_by_id(session_ids: Sequence[str]) -> int:
     retained_for_delivery = 0
     deferred_direct_ids: set[str] = set()
     deferred_progression_ids: set[str] = set()
+    retry_waits = _RetryWaits()
 
     chunks = [ids[i : i + PRUNE_CHUNK_ROWS] for i in range(0, len(ids), PRUNE_CHUNK_ROWS)]
 
@@ -1129,6 +1165,7 @@ async def prune_terminal_sessions_by_id(session_ids: Sequence[str]) -> int:
                     kind="session-explicit",
                     deferred_direct_ids=deferred_direct_ids,
                     deferred_progression_ids=deferred_progression_ids,
+                    retry_waits=retry_waits,
                 )
             except _DeliveryReadError:
                 # The failed chunk rolled back. Its warning distinguishes
@@ -1192,6 +1229,7 @@ async def prune_old_data(
     sessions_retained_for_delivery = 0
     deferred_direct_ids: set[str] = set()
     deferred_progression_ids: set[str] = set()
+    retry_waits = _RetryWaits()
     runs_pruned = 0
     runs_retained_for_delivery = 0
     sessions_unverified = runs_unverified = 0
@@ -1223,6 +1261,7 @@ async def prune_old_data(
                     chunk_index=chunk_index,
                     deferred_direct_ids=deferred_direct_ids,
                     deferred_progression_ids=deferred_progression_ids,
+                    retry_waits=retry_waits,
                 )
             except _DeliveryReadError as exc:
                 sessions_unverified += exc.count
@@ -1247,7 +1286,6 @@ async def prune_old_data(
         # independently committed chunks (ADR-R3 shape, applied to runs).
         run_retention_sql, run_retention_params = _run_retention_predicate(cutoff)
         chunk_index = -1
-        retry_waited = 0.0
         async for chunk_ids in _candidate_chunks(
             db,
             table="schedule_runs",
@@ -1283,19 +1321,7 @@ async def prune_old_data(
                         raise PruneArchiveRetryExhaustedError(
                             f"Could not lock run chunk {chunk_index} after {attempt} attempts"
                         ) from exc
-                    wait = min(
-                        _ARCHIVE_RETRY_WAITS[attempt - 1],
-                        _ARCHIVE_RETRY_PASS_WAIT_SECONDS - retry_waited,
-                    )
-                    _log.info(
-                        "PostgreSQL run prune retry: candidates=%d attempt=%d wait=%.2fs",
-                        len(chunk_ids),
-                        attempt,
-                        max(wait, 0.0),
-                    )
-                    if wait > 0:
-                        retry_waited += wait
-                        await asyncio.sleep(wait)
+                    await retry_waits.take(attempt, kind="run", candidates=len(chunk_ids))
                     continue
                 else:
                     runs_pruned += chunk_pruned

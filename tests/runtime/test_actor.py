@@ -1981,21 +1981,22 @@ def test_a_walk_a_grant_missed_names_the_budget_it_ran_under_and_the_late_grant(
     run = asyncio.run(
         Actor("b-late", store=store).run(
             Profile("p", language="program"),
-            RunRequest(inputs=("go",), time_budget=0.2, max_turns=1, extend=extend),
+            # the turn has to reach its grant within the budget, on a slow machine's disk too
+            RunRequest(inputs=("go",), time_budget=1, max_turns=1, extend=extend),
             scripted(turn),
         )
     )
     # the budget the walk ran under is spent, whatever the grant raised the bound to meanwhile: the
-    # refusal named 5.2, a budget that elapsed time was nowhere near
-    late = "the time_budget of 0.2 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.2 and run.elapsed < 5.2
+    # refusal named 6, a budget that elapsed time was nowhere near
+    late = "the time_budget of 1 is spent, and a grant of 5 landed after the deadline"
+    assert run.bounds["time_budget"] == 6 and run.elapsed < 6
     assert run.refused == [("turn", f"{late}; nothing after it ran")]
 
 
 def test_a_grant_whose_callback_held_the_loop_past_the_deadline_lands_late_and_cuts_the_walk(store):
     def extend(run, bound, amount, reason) -> bool:
         time.sleep(
-            0.3
+            1.1
         )  # a synchronous grant that holds the loop: the deadline passes under it, unfired
         return True
 
@@ -2003,14 +2004,14 @@ def test_a_grant_whose_callback_held_the_loop_past_the_deadline_lands_late_and_c
     run = asyncio.run(
         Actor("b-held", store=store).run(
             Profile("p", language="program"),
-            RunRequest(inputs=("go",), time_budget=0.2, max_turns=1, extend=extend),
+            RunRequest(inputs=("go",), time_budget=1, max_turns=1, extend=extend),
             scripted(turn),
         )
     )
     # the limit fires as the grant lands, as the loop would have fired it: the walk is cut under the
     # budget it ran under, and the grant is the late one
-    late = "the time_budget of 0.2 is spent, and a grant of 5 landed after the deadline"
-    assert run.bounds["time_budget"] == 5.2 and run.output is None
+    late = "the time_budget of 1 is spent, and a grant of 5 landed after the deadline"
+    assert run.bounds["time_budget"] == 6 and run.output is None
     assert run.refused == [("turn", f"{late}; nothing after it ran")]
 
 

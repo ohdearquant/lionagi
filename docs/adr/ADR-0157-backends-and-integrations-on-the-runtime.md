@@ -117,6 +117,78 @@ measured again, and leaves if the measurement fails. A standing release that can
 taken out. No further release is added to that backend's `MEASURED` until the one standing there has
 passed or has been taken out.
 
+## Amendment 5 (2026-12-22): what Claude Code's tools flag leaves on
+
+D6 starts a program with its built-in tools off. A run of Claude Code 2.1.355 through the backend,
+read from the program's own record of its request, showed two entries beside the turn's server tool
+that `--tools ''` does not remove. One is the advisor, a tool the provider runs: the model may call
+it, a second model then reads the whole conversation, and that model's tokens are billed. The other is
+a placeholder the program sends to keep deferred tool loading active. The program offers the advisor
+under a flag it fetches when it runs, so a release can come to offer it after it was measured.
+
+The backend therefore sets two names in the child's environment on every call,
+`CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` and `ENABLE_TOOL_SEARCH=false`: no advisor, and every tool of the
+turn's server defined in the request, none held back for the model to search for. They are set over
+the environment a host gives as well as over the kept names, as the flags are placed after a caller's
+arguments, so neither can be turned on again from outside the backend. Nothing else is added to the
+environment D6 describes. Setting them is not a measurement: a release is measured with them set, as
+Amendment 4 says.
+
+## Amendment 6 (2026-12-22): the turn's server is the only one, asked before each turn
+
+D6 makes the turn's server a program's only tool channel. Amendment 1 hands it to Codex on the
+command line with `--ignore-user-config`, and that flag leaves out the user's file alone. As the
+source of 0.177.1 reads, Codex still takes the machine's configuration (`/etc/codex/config.toml`), a
+managed one and a trusted project's, and an MCP server named in any of them is started beside the
+turn's and its tools offered to the model. No argument the backend passes says otherwise.
+
+This was reproduced once, on 2026-12-22, with 0.177.1 in a container and a stand-in for the model that
+kept each request it was sent. With a server named in `/etc/codex/config.toml`, the request of a chat
+backend without this check held the name of that server's tool, which stood nowhere else in the run;
+with no such file it did not. With the check, and the same file, no request was sent and the refusal
+named the server. The search for that name in the request is the evidence. A managed configuration
+and a project's were not tried.
+
+So before each attempt, and before any prompt goes out, the backend asks the program for its servers
+(`codex mcp list --json`) in the turn's directory, under the turn's settings and environment. The
+attempt goes out only when the list holds the turn's server, on and with the command, arguments and
+environment it was handed over with, and no other server that is on; a chat, which is handed no
+server, goes out only when none is on. Otherwise the call fails and names the servers. A list that
+cannot be read fails it too. The list does not say which configuration a server came from, so the
+refusal says which ones it can be. Its entries carry each server's environment unmasked, so the
+refusal repeats nothing of them but the names.
+
+The list command takes no `--ignore-user-config`, so it is asked from a home made for it that holds
+the login and no configuration: the user's own servers, which the turn does not read, do not refuse
+it. The check is made before the program starts and not while it runs: a configuration changed
+between the two is not seen.
+
+## Amendment 7 (2026-12-22): what Codex's resource tools reach, and what a control runs on
+
+With any MCP server named, Codex 0.177.1 offers its model three functions of its own,
+`list_mcp_resources`, `list_mcp_resource_templates` and `read_mcp_resource`, and no flag removes them.
+They may stand, because they reach nothing but the servers the program was started with. At the tag
+`rust-v0.177.1`, in `codex-rs/codex-mcp/src/connection_manager/resources.rs`, `list_all_resources` and
+`list_all_resource_templates` ask every server of the connection manager's one set, and
+`list_resources` and `read_resource` ask the server named, a name outside that set being an error. When
+every server is asked and one fails, the program logs it and leaves it out of the answer. So an empty
+list does not show by itself that no server was there: a server that broke looks the same.
+
+A measurement of Codex therefore shows three things more, and a release that fails one is not measured:
+
+- The program's own list of its servers, taken under each turn's settings, directory and environment,
+  names the turn's server and no other. A list that cannot be read fails the turn.
+- In a control turn with a server that holds one resource, the three functions bring it back, the two
+  lists asked with no server named.
+- With the tools off, each function is called, and each call is refused by the turn's server or, where
+  it named no server, answered with an empty list.
+
+The control of Claude Code runs where no saved login can be read, so it may run on an API credential
+given to the control alone. The control shows that the program's record names a tool when one is on and
+that a read, a write and a command take effect, and which account pays changes neither. Its first turn
+has the tools off on that same credential and must offer none, so the difference is read on one
+account. The tools-off half keeps the login the backend runs on and never receives the credential.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
