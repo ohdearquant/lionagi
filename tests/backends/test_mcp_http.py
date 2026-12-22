@@ -338,6 +338,37 @@ def test_no_error_repeats_a_header_the_server_sent_back(monkeypatch, pad):
         assert "[header] and [header]" in error
 
 
+class Body:
+    """A response whose body arrives in exactly these pieces."""
+
+    def __init__(self, *pieces: bytes, status: int = 200) -> None:
+        self.pieces, self.status_code, self.is_redirect = pieces, status, False
+
+    async def aiter_raw(self):
+        for piece in self.pieces:
+            yield piece
+
+
+def test_a_line_end_cut_in_two_ends_one_line():
+    client = MCPHTTPClient("far", "https://example.com/mcp")
+    body = Body(b'data: {"a":\r', b"\ndata: 1}\r", b"\n\r", b"\n")
+
+    async def main():
+        return [each async for each in client._events("tools/call", body)]
+
+    assert asyncio.run(main()) == [b'{"a":\n1}']
+
+
+def test_a_header_cut_where_the_reading_of_a_refusal_stops_is_not_shown_in_part():
+    """What was taken out before it leaves room for it within the length an error shows."""
+    value = f"Bearer {TOKEN}"
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"Authorization": value})
+    sent = f"{value} ".encode() * 200
+    stop = next(n for n in range(2048 + len(value), len(sent)) if sent[:n].endswith(b"tok-3f"))
+    refused = asyncio.run(client._refused("tools/list", Body(sent[:stop], sent[stop:], status=401)))
+    assert "[header]" in str(refused) and "tok-" not in str(refused)
+
+
 def test_a_tools_failure_and_a_servers_error_are_told_apart(monkeypatch):
     server = Server()
 
@@ -509,6 +540,7 @@ def test_an_answer_that_is_no_message_refuses_the_start(monkeypatch, first, why)
         "http://127.0.0.1.example.com/mcp",
         "https://user:tok-3f9a77c1@example.com/mcp",
         "ftp://127.0.0.1/mcp",
+        " http://127.0.0.1/mcp",  # the two readings of an address differ on this one
         "/mcp",
         "",
         None,
