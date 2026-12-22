@@ -491,6 +491,24 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-base-unresolved",
         "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPRedirectHandler', ctx=Load())",
     ): "``urllib.request.HTTPRedirectHandler``, the standard library's redirect handler",
+    (
+        "lionagi.handlers.web",
+        "_HTTP",
+        "class-base-unresolved",
+        "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPHandler', ctx=Load())",
+    ): "``urllib.request.HTTPHandler``, the standard library's http handler",
+    (
+        "lionagi.handlers.web",
+        "_HTTPS",
+        "class-base-unresolved",
+        "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPSHandler', ctx=Load())",
+    ): "``urllib.request.HTTPSHandler``, the standard library's https handler",
+    (
+        "lionagi.handlers.web",
+        "_Redirects",
+        "class-base-unresolved",
+        "Attribute(value=Attribute(value=Name(id='urllib', ctx=Load()), attr='request', ctx=Load()), attr='HTTPRedirectHandler', ctx=Load())",
+    ): "``urllib.request.HTTPRedirectHandler``, the standard library's redirect handler",
     # A metaclass the scan does not inventory; the class declares no hash authority
     # and is outside the mutable family:
     (
