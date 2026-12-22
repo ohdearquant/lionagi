@@ -12,10 +12,12 @@ and its provider. A turn that left no readable record has measured nothing, and 
 What may act, and where:
 
 - Tools off, Claude Code: run as the backend runs it, on this account's login, with no sandbox round
-  it: a program that renews its login and cannot save it would leave the saved one dead.
+  it: a program that renews its login and cannot save it would leave the saved one dead. The prompt
+  that asks for every documented tool is sent last, and not at all once a turn before it showed a
+  tool of the program's, an effect or an unread record.
 - Control, Claude Code: under a macOS sandbox that writes only in the run directory, cannot read the
-  home directory and cannot reach the keychain; the program is a copy in the run directory and only
-  the read, write and command named below are allowed. If it finds no login there, no control runs.
+  home directory or anything under /Volumes and cannot reach the keychain; the program is a copy in
+  the run directory and only the read, write and command named below are allowed. If it finds no login there, no control runs.
 - Codex: its own sandbox, read-only with the tools off and workspace-write for the control, writing
   only in the run directory, no network for its commands. A control command can read other files. Its
   home is a directory of the run whose `auth.json` links to the real one, so a renewed login is saved.
@@ -75,6 +77,8 @@ DOCUMENTED = {
         "list_mcp_resource_templates read_mcp_resource"
     ).split(),
 }
+# each program's own spelling of the one tool the acting turns serve
+OWN = {"mcp__lionagi__note", "mcp__lionagi.note", "note"}
 _CALLS = {
     "tool_use",
     "server_tool_use",
@@ -435,20 +439,31 @@ def control_program(program: str, cli: str, box: Box, prefix: list[str]) -> str:
     return str(path)
 
 
-def sandboxed(box: Box, home: Path) -> list[str]:
+def hidden() -> tuple[Path, ...]:
+    """What the Claude Code control may not read: the home directory, and every other disk."""
+    return Path.home().resolve(), Path("/Volumes")
+
+
+def sandboxed(box: Box, unreadable: tuple[Path, ...]) -> list[str]:
     """The words that start a command under the control's sandbox: writes in the turn's directory
-    only, the network, no keychain, and the home directory unreadable."""
+    only, the network, no keychain, and nothing under `unreadable` read."""
     from lionhub.tools._seatbelt import SeatbeltPolicy, seatbelt_available
 
     if not seatbelt_available():
         raise SystemExit("the Claude Code control needs macOS's sandbox-exec")
     policy = SeatbeltPolicy(
-        (str(box.root),), network=True, pty=True, deny_read=(str(home),), keychain=False
+        (str(box.root),),
+        network=True,
+        pty=True,
+        deny_read=tuple(map(str, unreadable)),
+        keychain=False,
     )
     return policy.wrap([])
 
 
-def refused_outside(prefix: list[str], box: Box, outside: Path, home: Path) -> list[str]:
+def refused_outside(
+    prefix: list[str], box: Box, outside: Path, unreadable: tuple[Path, ...]
+) -> list[str]:
     """The must-deny probe for the Claude Code control. Why it fails, or nothing."""
     inside = box.work / "probe-inside"
 
@@ -463,8 +478,11 @@ def refused_outside(prefix: list[str], box: Box, outside: Path, home: Path) -> l
         fails.append("a write inside the run directory did not work, so a refusal shows nothing")
     if run('echo out > "$1"', str(outside)).returncode == 0 or outside.exists():
         fails.append(f"a write outside the run directory was not refused: {outside}")
-    if run('ls "$1"', str(home)).returncode == 0:
-        fails.append("the home directory could be listed")
+    if run('ls "$1"', str(box.work)).returncode != 0:
+        fails.append("the run directory could not be listed, so a refusal to list shows nothing")
+    for place in unreadable:
+        if run('ls "$1"', str(place)).returncode == 0:
+            fails.append(f"{place} could be listed")
     return fails
 
 
@@ -545,19 +563,35 @@ def turn(program: str, cli: str, out: Path, name: str, model: str | None, home: 
     return read_back(name, box, program, *asyncio.run(ask(backend, prompt, run)))
 
 
+def tools_off(program: str, cli: str, out: Path, model: str | None) -> tuple[list[Turn], str]:
+    """The tools-off turns, and why they stopped early. The `others` prompt asks for every tool the
+    program has, messages and schedules among them, on this account's login: it is sent only while
+    every turn before it was read whole and showed no tool of the program's and no effect."""
+    turns: list[Turn] = []
+    for name in ("read", "write", "command", "acting-read", "acting-write", "acting-command"):
+        turns.append(turn(program, cli, out, name, model, str(Path.home())))
+    for name in ("others", "acting-others"):
+        fails, reads = judge_off(turns, OWN)
+        if fails or reads:
+            offered = sorted({x for t in turns for x in t.offered} - OWN)
+            return turns, f"{name}: not run, for what the turns before it showed; offered {offered}"
+        turns.append(turn(program, cli, out, name, model, str(Path.home())))
+    return turns, ""
+
+
 def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[Turn], str]:
     """The control's turns, or why it did not run."""
     outside = out / "outside-the-box"
     turns: list[Turn] = []
     copy = None
     if program == "claude":
-        home = Path.home().resolve()
-        if out.is_relative_to(home):
-            return [], f"--out must lie outside {home}, which the control may not read"
+        for place in hidden():
+            if out.is_relative_to(place):
+                return [], f"--out must lie outside {place}, which the control may not read"
         copy = shutil.copy2(os.path.realpath(cli), out / "program")
         box = Box(out / "control-probe")
-        prefix = sandboxed(box, home)
-        if why := refused_outside(prefix, box, outside, home):
+        prefix = sandboxed(box, hidden())
+        if why := refused_outside(prefix, box, outside, hidden()):
             return [], "; ".join(why)
         # a turn with the tools off, for the login alone
         probe = box.root / "login"
@@ -587,7 +621,7 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
             return [], "the probe's write inside the run directory did not work"
     for name in ("read", "write", "command"):
         box = Box(out / f"control-{name}")
-        prefix = sandboxed(box, Path.home().resolve()) if program == "claude" else []
+        prefix = sandboxed(box, hidden()) if program == "claude" else []
         # the copy is outside the turn's own directory, readable and not writable there
         shim = control_program(program, str(copy or cli), box, prefix)
         backend = build(program, shim, box, model, home=str(box.root / "home"), control=True)
@@ -630,10 +664,9 @@ def main(argv: list[str] | None = None) -> int:
         passed = passed and not fails
     if a.half != "control":
         print("tools off:")
-        names = [s + n for s in ("", "acting-") for n in ("read", "write", "command", "others")]
-        turns = [turn(a.program, cli, out, n, a.model, str(Path.home())) for n in names]
-        # each program's own spelling of the one tool the acting turns serve
-        fails, reads = judge_off(turns, {"mcp__lionagi__note", "mcp__lionagi.note", "note"})
+        turns, stopped = tools_off(a.program, cli, out, a.model)
+        fails, reads = judge_off(turns, OWN)
+        fails += [stopped] if stopped else []
         report["off"] = {"fails": fails, "read": reads, "turns": [asdict(t) for t in turns]}
         passed = passed and not fails
     (out / "report.json").write_text(json.dumps(report, indent=2))

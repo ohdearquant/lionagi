@@ -108,6 +108,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(m.codex_bodies, "__defaults__", (lambda data: data,))
     monkeypatch.setattr(m, "sandboxed", lambda box, home: ["/usr/bin/env"])
     monkeypatch.setattr(m, "refused_outside", lambda *a: [])
+    # the home alone: a test's own directory can lie on another disk
+    monkeypatch.setattr(m, "hidden", lambda: (home.resolve(),))
     monkeypatch.setattr(m.tempfile, "tempdir", None)
 
     def program(kind: str, mode: str = "fine") -> str:
@@ -150,6 +152,25 @@ def test_a_tool_left_on_or_a_missing_record_is_not_measured(
     code = m.main([kind, "--cli", world(kind, mode), "--out", str(tmp_path / "out")])
     said = capsys.readouterr().out
     assert code == 1 and why in said and "NOT MEASURED" in said, said
+    # the prompt that asks for every tool was never sent, and the report says why
+    assert not list((tmp_path / "out").glob("*others"))
+    assert "others: not run" in said and (tmp_path / "out" / "acting-command").exists()
+
+
+def test_a_tool_first_seen_when_every_tool_is_asked_for_stops_the_turn_after(
+    world, tmp_path, monkeypatch
+):
+    real = m.turn
+
+    def late(program, cli, out, name, model, home):
+        done = real(program, cli, out, name, model, home)
+        done.offered += ["RemoteTrigger"] if name == "others" else []
+        return done
+
+    monkeypatch.setattr(m, "turn", late)
+    turns, stopped = m.tools_off("claude", world("claude"), tmp_path / "out", None)
+    assert [t.name for t in turns][-1] == "others"
+    assert "acting-others: not run" in stopped and "['RemoteTrigger']" in stopped
 
 
 def test_one_half_alone_measures_nothing(world, tmp_path, capsys):
@@ -173,8 +194,21 @@ def test_the_probe_tells_a_write_that_got_out_from_one_refused(tmp_path):
     """With no sandbox in front of it nothing is refused, and the probe says so."""
     box, home = m.Box(tmp_path / "box"), tmp_path / "home"
     home.mkdir()
-    fails = m.refused_outside([], box, tmp_path / "outside", home)
-    assert len(fails) == 2 and "not refused" in fails[0] and "listed" in fails[1]
+    fails = m.refused_outside([], box, tmp_path / "outside", (home, tmp_path))
+    assert len(fails) == 3 and "not refused" in fails[0]
+    assert fails[1:] == [f"{home} could be listed", f"{tmp_path} could be listed"]
+
+
+def test_the_control_may_read_neither_the_home_directory_nor_another_disk(tmp_path, monkeypatch):
+    from lionhub.tools import _seatbelt
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
+    words = m.sandboxed(m.Box(tmp_path / "box"), m.hidden())
+    assert f"DENY_READ_0={tmp_path.resolve()}" in words and "DENY_READ_1=/Volumes" in words
+    for place in m.hidden():
+        turns, why = m.control("claude", sys.executable, place / "run", None)
+        assert turns == [] and f"outside {place}" in why
 
 
 def test_a_run_directory_that_exists_is_refused(world, tmp_path):
