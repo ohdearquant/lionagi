@@ -34,13 +34,29 @@ if argv == ['--version']:
 if argv[:2] == ['debug', 'models']:
     print(json.dumps({'models': [{'slug': 'gpt-6-luna'}]}))
     sys.exit(0)
-sys.stdin.read()
-n = len(list(here.glob('attempt-*.json'))) + 1
 config = {}
 for i, a in enumerate(argv):
     if a == '-c':
         key, value = argv[i + 1].split('=', 1)
         config[key] = tomllib.loads('v = ' + value)['v']
+if argv[-3:] == ['mcp', 'list', '--json']:  # the servers it was handed, as the file `machine` changes them
+    listed = {}
+    for key, value in config.items():
+        if key.startswith('mcp_servers.'):
+            _, server, what = key.split('.')
+            listed.setdefault(server, {'type': 'stdio', 'command': None, 'args': [], 'env': None})
+            if what in ('command', 'args', 'env'):
+                listed[server][what] = value
+    machine = json.loads((here / 'machine').read_text()) if (here / 'machine').exists() else {}
+    rows = [{'name': k, 'enabled': True, 'transport': v} for k, v in listed.items()]
+    for row in rows:
+        row['enabled'] = machine.get('enabled', True)
+        row['transport'].update(machine.get('transport', {}))
+    rows += [{'name': k, 'enabled': True, 'transport': {}} for k in machine.get('more', [])]
+    print(json.dumps(rows))
+    sys.exit(0)
+sys.stdin.read()
+n = len(list(here.glob('attempt-*.json'))) + 1
 (here / f'attempt-{n}.json').write_text(json.dumps({'argv': argv, 'config': config}))
 (here / f'env-{n}.json').write_text(json.dumps(sorted(os.environ)))
 mode = (here / 'mode').read_text().strip() if (here / 'mode').exists() else 'act'
@@ -354,6 +370,34 @@ def test_an_acting_session_refuses_a_call_it_cannot_offer_tools_for_before_anyth
         with pytest.raises(CodexError, match=why):
             asyncio.run(s(view))
     assert _numbered(tmp_path, "attempt") == [] and s.calls == [] and s.restarts == 0
+
+
+@pytest.mark.parametrize(
+    ("machine", "why"),
+    [
+        ({"more": ["wiki"]}, r"MCP server\(s\) 'wiki', so nothing was sent"),
+        ({"enabled": False}, "does not list the turn's server 'lionagi' as it was handed over"),
+        ({"transport": {"command": "other"}}, "as it was handed over"),
+        ({"transport": {"args": ["other"]}}, "as it was handed over"),
+        ({"transport": {"env": {"MORE": "a-server-secret"}}}, "as it was handed over"),
+    ],
+)
+def test_a_turn_whose_server_would_not_be_alone_or_as_handed_over_is_not_sent(
+    tmp_path, machine, why
+):
+    """Another configuration on the machine adds a server, puts the turn's out, or changes it: the call
+    fails with no prompt sent, no handler run and the turn's server closed, and the session goes on
+    once the machine is put right."""
+    w = _world()
+    s = CodexSession(cli=_program(tmp_path), actor=w.actor)
+    (tmp_path / "machine").write_text(json.dumps(machine))
+    with pytest.raises(CodexError, match=why) as e:
+        asyncio.run(s(_on([SYSTEM, IN0, SYS1], w.run.id)))
+    assert "a-server-secret" not in str(e.value)
+    assert _numbered(tmp_path, "attempt") == [] and w.ran == []
+    assert s.calls[0]["attempts"] == 0 and "usage_unknown" not in s.calls[0]
+    (tmp_path / "machine").unlink()
+    assert asyncio.run(s(_on([SYSTEM, IN0, SYS1], w.run.id))) == "done" and w.ran == ["hello"]
 
 
 @pytest.mark.parametrize("name", ["", "tools.x", "a b", 'q"'])

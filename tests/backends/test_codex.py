@@ -66,6 +66,19 @@ if argv[:2] == ["debug", "models"]:  # the CLI's catalogue: one model with tools
     print(json.dumps({"models": [{"slug": "gpt-6-luna", "context_window": 272000, **acting},
                                  {"slug": "gpt-5.5", "context_window": 272000, **plain}]}))
     sys.exit(0)
+if argv[-3:] == ["mcp", "list", "--json"]:  # the CLI's servers: none, or what the file `servers` holds
+    home = os.environ["CODEX_HOME"]
+    asked = {"settings": argv[:-3], "cwd": os.getcwd(), "home": home,
+             "held": {n: os.path.realpath(os.path.join(home, n)) for n in os.listdir(home)}}
+    with open(os.path.join(here, "listed.jsonl"), "a") as f:
+        f.write(json.dumps(asked) + "\\n")
+    if not os.path.exists(os.path.join(here, "servers")):
+        print("[]")
+        sys.exit(0)
+    said = json.load(open(os.path.join(here, "servers")))
+    sys.stderr.write(said["err"])
+    print(said["out"])
+    sys.exit(said["exit"])
 prompt = sys.stdin.read()
 out = argv[argv.index("-o") + 1]
 model = argv[argv.index("-m") + 1] if "-m" in argv else None
@@ -191,9 +204,15 @@ def observed(tmp_path: Path, monkeypatch):
 
 
 def _seeded(**kwargs) -> Codex:
-    """A backend with its catalogue already in hand, for a fake CLI that speaks only `exec`: taken
-    as the CLI's file's own, so that file is not asked again."""
+    """A backend with its catalogue already in hand and its servers taken as none, for a fake CLI
+    that speaks only `exec`: the catalogue is taken as the CLI's file's own, so that file is not
+    asked again."""
+
+    async def none(*args) -> None:
+        return None
+
     backend = Codex(**kwargs)
+    backend._others = none
     backend._chat_catalog = '{"models": []}'
     backend._file, backend._stamp = claude_code._identity(backend.cli)
     return backend
@@ -977,6 +996,90 @@ def test_a_model_the_clis_catalogue_does_not_list_is_refused_before_any_prompt_g
         match=r"model 'gpt-unlisted' is not in the CLI's model catalogue \(gpt-5\.5, gpt-6-luna\)",
     ):
         asyncio.run(backend([Message("user", "hi")]))
+    assert observed() == [] and backend.calls[0]["attempts"] == 0
+
+
+def _listing(tmp_path: Path, out: str, code: int = 0, err: str = "") -> None:
+    (tmp_path / "servers").write_text(json.dumps({"out": out, "exit": code, "err": err}))
+
+
+def _entry(name: str, enabled: bool = True) -> dict:
+    transport = {"type": "stdio", "command": "x", "args": [], "env": {"KEY": "a-server-secret"}}
+    return {"name": name, "enabled": enabled, "transport": transport}
+
+
+def test_the_cli_is_asked_for_its_servers_under_the_turns_own_settings_before_each_attempt(
+    fake_cli, observed, tmp_path: Path, monkeypatch
+):
+    """The list is taken in the turn's directory with the turn's settings, each feature the turn puts
+    out put out by its configuration key, from a home that holds the login and nothing else: the
+    user's configuration, which `exec` leaves out, would otherwise be read into it."""
+    monkeypatch.setattr(asyncio, "sleep", _nosleep)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "auth.json").write_text("{}")
+    (home / "config.toml").write_text("[mcp_servers.mine]\ncommand = 'x'\n")
+    backend = Codex(cli=fake_cli, home=str(home))
+    asyncio.run(backend([Message("user", "FLAKY429 then answer")]))
+    listed = [json.loads(line) for line in (tmp_path / "listed.jsonl").read_text().splitlines()]
+    turns = observed()
+    assert len(listed) == len(turns) == 2
+    for asked, turn in zip(listed, turns, strict=True):
+        argv, settings = turn["argv"], asked["settings"]
+        values = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
+        assert set(settings[::2]) == {"-c"}
+        assert [v for v in settings[1::2] if not v.startswith("features.")] == values
+        assert {v for v in settings[1::2] if v.startswith("features.")} == {
+            f"features.{name}=false" for name in DISABLED
+        }
+        assert asked["cwd"] == turn["cwd"] and asked["home"] != str(home)
+        assert asked["held"] == {"auth.json": os.path.realpath(home / "auth.json")}
+        assert not Path(asked["home"]).exists()
+    assert (
+        home / "auth.json"
+    ).read_text() == "{}"  # the scratch went, the login it linked to did not
+
+
+def test_a_server_another_configuration_names_is_refused_before_any_prompt_goes_out(
+    fake_cli, observed, tmp_path: Path
+):
+    """The refusal names the servers that are on and nothing else of the list, which prints each
+    server's environment as it stands. One that is off gives the model nothing and is let by."""
+    _listing(tmp_path, json.dumps([_entry("wiki"), _entry("off", False), _entry("mail")]))
+    backend = Codex(cli=fake_cli)
+    with pytest.raises(
+        CodexError, match=r"MCP server\(s\) 'mail', 'wiki', so nothing was sent"
+    ) as e:
+        asyncio.run(backend([Message("user", "hi")]))
+    assert "'off'" not in str(e.value) and "a-server-secret" not in str(e.value)
+    assert observed() == []
+    (call,) = backend.calls
+    assert call["attempts"] == 0 and call["error"] == str(e.value) and "usage_unknown" not in call
+    _listing(tmp_path, json.dumps([_entry("off", False)]))
+    assert asyncio.run(backend([Message("user", "hi")])).startswith("seen ")
+
+
+@pytest.mark.parametrize(
+    ("out", "code"),
+    [
+        ("[]", 1),
+        ("", 0),
+        ("no servers a-server-secret", 0),
+        ('{"name": "a-server-secret"}', 0),
+        ('[{"name": "wiki", "transport": {"env": "a-server-secret"}}]', 0),
+        ('[{"name": "wiki", "enabled": "no", "transport": {}}]', 0),
+        ("null", 0),
+    ],
+)
+def test_a_list_of_servers_that_cannot_be_read_fails_the_turn_before_any_prompt_goes_out(
+    fake_cli, observed, tmp_path: Path, out, code
+):
+    _listing(tmp_path, out, code, "the list broke")
+    backend = Codex(cli=fake_cli)
+    with pytest.raises(CodexError, match="list of its MCP servers could not be read") as e:
+        asyncio.run(backend([Message("user", "hi")]))
+    assert "a-server-secret" not in str(e.value)
+    assert ("exit 1: the list broke" in str(e.value)) is (code == 1)
     assert observed() == [] and backend.calls[0]["attempts"] == 0
 
 
