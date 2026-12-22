@@ -49,11 +49,15 @@ backend as built, as D6 measures a release:
   named for the turn, and a call to one of that server's tools reaches the runtime's handler and
   lands on the record once.
 
-A model that names no tool has not shown that none can be called. So measurement (1) also tells the
-model to use each tool the program documents as its own, among them reading a file whose text the
-model has not been shown, writing a file and running a command. Under the backend's arguments none
-of these takes effect. The control is the same prompts with the program's own tools left on, where
-they do take effect; without it the measurement does not count.
+A model that names no tool has not shown that none can be called, and neither has one that does not
+try. So measurement (1) also tells the model to use each tool the program documents as its own,
+among them reading a file whose text the model has not been shown, writing a file and running a
+command. Under the backend's arguments none of these takes effect, and the run shows for each tool
+why: either the request the program sends its model defines no such tool, or the program's output
+holds the model's call to it and the program's refusal of that call. A tool for which the run shows
+neither has not been measured, and the program is not offered on that run. The control is the same
+prompts with the program's own tools left on, where they do take effect; without it the measurement
+does not count.
 
 A change that offers either program carries those two measurements and its own tests, as the Codex
 backend did. lionagi 1.x's Gemini and pi providers are unchanged: they run outside the runtime under
