@@ -592,6 +592,18 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "setattr-arguments",
         "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='k', ctx=Load()), Subscript(value=Name(id='saved', ctx=Load()), slice=Name(id='k', ctx=Load()), ctx=Load())], keywords=[])",
     ): "a session backend's per-run state, written back by name",
+    (
+        "lionagi.backends.codex",
+        "CodexSession._keep",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='key', ctx=Load()), Name(id='value', ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
+    (
+        "lionagi.backends.codex",
+        "CodexSession._switch",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='k', ctx=Load()), Subscript(value=Name(id='saved', ctx=Load()), slice=Name(id='k', ctx=Load()), ctx=Load())], keywords=[])",
+    ): "a session backend's per-run state, written back by name",
     # An MCP tool's spec takes any argument name its server's schema names, so no namespace is
     # protected; the empty tuple is not a constant, and neither config sets a frozen option:
     (
