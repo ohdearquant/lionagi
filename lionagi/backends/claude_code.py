@@ -16,19 +16,23 @@ against 3.9k without. Without the third the account's claude.ai-connected MCP se
 request even under `--tools ''`, and a model given any tool can emit a tool call (measured: Sonnet
 invented a `grep` tool it was never given). The program's pre-tool hook is not used: with its
 built-in tools off, every tool call reaches the turn's server and is checked where the handler runs.
+The flags leave two things on, which `_SWITCHES` turns off in the child's environment: the advisor, a
+second model the first may hand the whole conversation to, and tool search, which holds tools back from
+the request until the model searches for them (ADR-0157 Amendment 5).
 
 Before any prompt goes out a backend reads the program's release and refuses one `MEASURED` does not
 name. It reads the file the program's path names with every link followed, starts that file and no
 other, and reads the release again whenever the path comes to name another file or the file there is
 replaced (an updater repoints the link), so no call starts a release that was not read, short of a
 file replaced between that look at its identity and the start: a window the check does not close.
-A release is measured by asking the model for its tools through a backend built with `unmeasured=True`, which
-notes the release on every call, then added to `MEASURED`.
+A release is measured through a backend built with `unmeasured=True`, which notes the release on every
+call, then added to `MEASURED`: the model is asked for its tools and told to use each of the program's
+own, with a control that leaves them on (ADR-0157 Amendment 4).
 
 The child's environment is the one the backend is given, and with none a short list of this
 process's (`_ENV_KEPT`: its home, user, path, shell, temporary directory, locale and time zone): a
 provider key in this process would otherwise be used ahead of the program's own login, and the
-parent's other variables would reach the program (ADR-0157 D6, ADR-0142).
+parent's other variables would reach the program (ADR-0157 D6, ADR-0142). `_SWITCHES` is set over either.
 
 A call that asks its program to start and fails lands on `calls` as a failed envelope before the
 error is raised: the CLI's own result envelope when it printed one (a refused turn carries its cost),
@@ -67,7 +71,10 @@ __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 # refused before any prompt, so each upgrade stops the backend until its release is measured
 # (lion1 ADR-0009 S22, S23). 2.1.353 was also measured with no environment given (2026-12-21):
 # started under `_ENV_KEPT` alone with the fixed flags, it found its login through the home
-# directory with no provider key and answered one turn
+# directory with no provider key and answered one turn. What the model was offered is all that was
+# measured: it was not told to use the program's own tools, and no control left them on, so 2.1.353 is
+# still to be measured as ADR-0157 Amendment 4 has it, and no release is added before it passes or is
+# taken out
 MEASURED: tuple[str, ...] = ("2.1.353",)
 
 
@@ -434,7 +441,7 @@ class ClaudeCodeSession:
         if step.kind in ("start", "full") and count is not None:
             state["base"] = (count, chars)
         self._keep(run, state)
-        return Reply(text, prompt_tokens=count, cost=call["total_cost_usd"])
+        return Reply(text, prompt_tokens=count, cost=call.get("total_cost_usd"))
 
     def plan(
         self, view: list[Message], *, forced: bool = False, run: str | None = None
@@ -717,7 +724,7 @@ async def _exec(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=str(cwd) if cwd else None,
-            env=_child_env(env),
+            env={**_child_env(env), **_SWITCHES},  # last, as the flags are
             start_new_session=True,  # the CLI's whole process group: a kill ends its children too
         )
     except OSError as e:
@@ -749,9 +756,15 @@ async def _exec(
         )
         detail = err.decode(errors="replace").strip()
         if not detail:
+            # the result's text is the reason when there is any: a usage limit is told there, under a
+            # stop_reason that says nothing of it
             stop = envelope.get("stop_reason") if envelope else None
+            said = data.get("result") if envelope else None
+            said = said.strip() if isinstance(said, str) else ""
             detail = (
-                f"stop_reason {stop}, no text" if stop else out.decode(errors="replace").strip()
+                f"stop_reason {stop}, {said or 'no text'}"
+                if stop
+                else out.decode(errors="replace").strip()
             )
         raise ClaudeCodeError(f"claude exited {proc.returncode}: {detail}", envelope)
     try:
@@ -834,6 +847,8 @@ _DIAGNOSTIC_CHARS = (
     4096  # the most characters of a call's error, stream, stderr or note `calls` keeps
 )
 _RELEASE_S = 60.0  # how long the program has to print its release
+# set for every call over whatever environment the child is given: what `--tools ''` leaves on, off
+_SWITCHES = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1", "ENABLE_TOOL_SEARCH": "false"}
 # what a child is given of this process's environment when the backend is given none: its home, user,
 # path, shell, temporary directory, locale and time zone, and no credential (ADR-0157 D6, ADR-0142)
 _ENV_KEPT = (

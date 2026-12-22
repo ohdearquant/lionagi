@@ -41,7 +41,9 @@ async def _wait_until_gone(
 @pytest.mark.asyncio
 @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX process groups")
 @pytest.mark.slow_timing
-async def test_deadline_reaps_cli_group_when_worker_swallows_cancel() -> None:
+async def test_deadline_reaps_cli_group_when_worker_swallows_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A task can abandon its generator, but its run-owned group still dies."""
 
     ready = asyncio.Event()
@@ -85,6 +87,16 @@ async def test_deadline_reaps_cli_group_when_worker_swallows_cancel() -> None:
             await ready.wait()
             await asyncio.sleep(60)
 
+    watchdog = EngineRun._deadline_watchdog
+
+    async def watchdog_once_ready(run: EngineRun) -> None:
+        # The case is the deadline passing on a live group, so the deadline waits for the
+        # group: a slow runner can take longer than deadline_s to start two interpreters.
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(ready.wait(), 30)
+        await watchdog(run)
+
+    monkeypatch.setattr(EngineRun, "_deadline_watchdog", watchdog_once_ready)
     engine = _DeadlineEngine(deadline_s=1.0, cancel_timeout_s=0.05)
     try:
         result = await engine.run()
