@@ -4,6 +4,7 @@ the two commands driven through a real Actor. One live test per provider runs on
 is set."""
 
 import asyncio
+import concurrent.futures
 import contextlib
 import http.client
 import http.server
@@ -98,6 +99,17 @@ class Wire:
         if isinstance(answer, BaseException):
             raise answer
         return answer
+
+
+@pytest.fixture(autouse=True)
+def no_lookup_left_behind():
+    """A lookup outlives the request that stopped waiting for it, and holds a place in the module's
+    table until it ends. Each test lets the ones it started end."""
+    yield
+    for thread in threading.enumerate():
+        if thread.name == "lionagi-web-resolve":
+            thread.join(2)
+    assert w._LOOKUPS == {}
 
 
 @pytest.fixture
@@ -2089,17 +2101,21 @@ def test_a_redirect_to_another_scheme_is_refused_before_it_is_followed(monkeypat
 
 
 def test_the_first_check_runs_under_the_request_deadline(dialed, monkeypatch):
+    release = threading.Event()
     asked: list[str] = []
 
     def slow_once(host, *a, **k):
         asked.append(host)
         if len(asked) == 1:
-            time.sleep(0.6)  # the check's resolution outlasts the whole request
+            release.wait(5)  # the check's resolution outlasts the whole request
         return PUBLIC
 
     monkeypatch.setattr(w.socket, "getaddrinfo", slow_once)
-    with pytest.raises(WebError, match="timed out after 0.3s"):
-        w._fetch("https://pages.example/", 100, timeout=0.3)
+    try:
+        with pytest.raises(WebError, match="timed out after 0.3s"):
+            w._fetch("https://pages.example/", 100, timeout=0.3)
+    finally:
+        release.set()
     assert dialed.made == []  # nothing is dialed once the deadline has passed
 
 
@@ -2133,7 +2149,6 @@ def test_lookups_waiting_on_the_resolver_are_shared_by_name_and_capped(dialed, m
 
     monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
     monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
-    monkeypatch.setattr(w, "_LOOKUPS", {})  # an earlier test's lookup may still be running
     try:
         for _ in range(2):  # the second request waits on the lookup the first one started
             with pytest.raises(WebError, match="timed out after 0.3s"):
@@ -2145,81 +2160,185 @@ def test_lookups_waiting_on_the_resolver_are_shared_by_name_and_capped(dialed, m
         release.set()
 
 
-def test_web_calls_run_on_a_bounded_pool_of_their_own():
-    # calls that stall hold the web handlers' threads, never the event loop's default pool
-    release = threading.Event()
-    lock = threading.Lock()
-    running, peak, names = [0], [0], set()
+@contextlib.asynccontextmanager
+async def every_web_thread_held():
+    """All of the pool's threads taken by calls that end when the block does; yields their names."""
+    release, taken, names = threading.Event(), threading.Semaphore(0), []
 
-    def held() -> None:
-        with lock:
-            running[0] += 1
-            peak[0] = max(peak[0], running[0])
-            names.add(threading.current_thread().name)
-        release.wait(5)
-        with lock:
-            running[0] -= 1
+    def held(*_) -> None:
+        names.append(threading.current_thread().name)
+        taken.release()
+        release.wait(10)
 
-    async def main() -> None:
-        calls = [asyncio.ensure_future(w._off_loop(held)) for _ in range(w._CALLS_MAX + 4)]
-        await asyncio.sleep(0.5)
-        try:
-            assert peak[0] == w._CALLS_MAX
-        finally:
-            release.set()
+    calls = [asyncio.ensure_future(w._off_loop("held", 10, held)) for _ in range(w._CALLS_MAX)]
+    try:
+        for _ in calls:
+            assert await asyncio.to_thread(taken.acquire, timeout=5)
+        yield names
+    finally:
+        release.set()
         await asyncio.gather(*calls)
 
-    asyncio.run(main())
-    assert names and all(name.startswith("lionagi-web") for name in names)
+
+async def nothing_left_in_the_pool() -> None:
+    """Returns once each of the pool's threads has met the others here, so a call queued before this
+    one has run to its end if it was ever going to run."""
+    met = threading.Barrier(w._CALLS_MAX)
+    await asyncio.gather(
+        *(w._off_loop("met", 10, lambda *_: met.wait(5)) for _ in range(w._CALLS_MAX))
+    )
 
 
-def test_a_web_call_cancelled_before_a_thread_takes_it_never_runs():
-    release = threading.Event()
-    ran: list[int] = []
+def test_web_calls_run_on_a_bounded_pool_of_their_own_and_a_wait_for_it_ends_at_the_deadline():
+    # calls that stall hold the web handlers' threads, never the event loop's default pool, and a call
+    # queued behind them ends at its own deadline, not some time after a thread comes free
+    ran: list[tuple] = []
 
     async def main() -> None:
-        busy = [asyncio.ensure_future(w._off_loop(release.wait, 5)) for _ in range(w._CALLS_MAX)]
-        await asyncio.sleep(0.2)
-        late = asyncio.ensure_future(w._off_loop(ran.append, 1))
-        await asyncio.sleep(0.2)
-        late.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await late  # the cancel has reached the pool's queue once the call has ended
-        release.set()
-        await asyncio.gather(*busy)
-        await asyncio.sleep(0.2)
+        async with every_web_thread_held() as names:
+            assert len(set(names)) == w._CALLS_MAX
+            assert all(name.startswith("lionagi-web_") for name in names)
+            with pytest.raises(WebError, match="late: timed out after 0.1s waiting for one"):
+                await w._off_loop("late", 0.1, lambda *a: ran.append(a))
+        await nothing_left_in_the_pool()
 
     asyncio.run(main())
     assert ran == []
 
 
+def test_a_web_call_cancelled_before_a_thread_takes_it_never_runs():
+    ran: list[tuple] = []
+
+    async def main() -> None:
+        async with every_web_thread_held():
+            late = asyncio.ensure_future(w._off_loop("late", 10, lambda *a: ran.append(a)))
+            await asyncio.sleep(0)  # it is in the pool's queue once it has run to its first wait
+            late.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await late
+        await nothing_left_in_the_pool()
+
+    asyncio.run(main())
+    assert ran == []
+
+
+def test_a_call_a_thread_takes_as_its_wait_ends_never_runs(monkeypatch):
+    # the thread has the call when the wait gives up on it, so there is nothing left to cancel
+    ran: list[tuple] = []
+
+    class TakenLate:
+        def submit(self, fn, *args):
+            call = concurrent.futures.Future()
+            call.set_running_or_notify_cancel()
+
+            def run() -> None:
+                try:
+                    call.set_result(fn(*args))
+                except Exception as e:
+                    call.set_exception(e)
+
+            threading.Timer(0.2, run).start()
+            return call
+
+    monkeypatch.setattr(w, "_pool", TakenLate)
+    with pytest.raises(WebError, match="late: timed out after 0.1s waiting for one"):
+        asyncio.run(w._off_loop("late", 0.1, lambda *a: ran.append(a)))
+    assert ran == []
+
+
+def test_a_call_a_thread_has_taken_is_waited_for_past_its_deadline():
+    # the request keeps its own deadline and says how it ended; the wait for a thread is over
+    release = threading.Event()
+
+    def slow(*_) -> str:
+        release.wait(5)
+        return "its own answer"
+
+    async def main() -> str:
+        asyncio.get_running_loop().call_later(0.8, release.set)
+        return await w._off_loop("slow", 0.5, slow)
+
+    assert asyncio.run(main()) == "its own answer"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda began: w._send("x", urllib.request.Request("https://x.example/"), 10, began),
+        lambda began: w._json("x", urllib.request.Request("https://x.example/"), 10, began),
+        lambda began: w._fetch("https://x.example/", 100, 10, began),
+    ],
+    ids=["send", "json", "fetch"],
+)
+def test_the_time_a_call_waited_for_a_thread_is_gone_from_its_request(
+    call, public_dns, monkeypatch
+):
+    left: list[float] = []
+
+    def opened(*_, **__):
+        left.append(w._left(None))
+        raise TimeoutError
+
+    monkeypatch.setattr(w, "_urlopen", opened)
+    with pytest.raises(WebError, match="timed out after 10s"):
+        call(time.monotonic() - 7)
+    assert 0 < left[0] <= 3
+
+
+def test_a_clock_begun_earlier_shuts_its_sockets_that_much_sooner():
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        ours.settimeout(5)
+        with w._Clock(60, time.monotonic() - 59.8) as clock:
+            clock.watch(ours)
+            assert ours.recv(1) == b""  # shut by the clock; the socket's own timeout would raise
+        assert clock.expired
+
+
+def test_a_request_whose_wait_used_its_whole_deadline_dials_nothing(dialed, public_dns):
+    with pytest.raises(WebError, match="timed out after 10s"):
+        w._fetch("https://pages.example/", 100, 10, time.monotonic() - 10)
+    assert dialed.made == []
+
+
 @pytest.mark.parametrize("make, body", PROVIDERS)
 def test_a_search_runs_on_the_web_calls_own_threads(make, body, monkeypatch):
     threads: list[str] = []
+    given: list[tuple] = []
 
-    def answered(name, req, timeout=w.TIMEOUT):
+    def answered(name, req, timeout, began):
         threads.append(threading.current_thread().name)
+        given.append((timeout, began))
         return body
 
     monkeypatch.setattr(w, "_json", answered)
-    run(make().search(WebSearch(query="x")))
+    provider, asked = make(), time.monotonic()
+    provider.timeout = 7.5
+    run(provider.search(WebSearch(query="x")))
     assert len(threads) == 1 and threads[0].startswith("lionagi-web_"), threads
+    ((timeout, began),) = given
+    assert timeout == 7.5 and asked <= began <= time.monotonic()
 
 
 def test_a_fetch_runs_on_the_web_calls_own_threads(store, monkeypatch):
     threads: list[str] = []
+    given: list[tuple] = []
 
-    def fetched(url, max_chars, timeout=w.TIMEOUT):
+    def fetched(url, max_chars, timeout, began):
         threads.append(threading.current_thread().name)
+        given.append((timeout, began))
         return "text"
 
     monkeypatch.setattr(w, "_fetch", fetched)
     actor = Actor("f", store=store)
     web(actor, fetch=True)
+    asked = time.monotonic()
     assert (
         run(actor.handlers["web_fetch"].fn(WebFetch(url="https://pages.example/"), None)) == "text"
     )
     assert len(threads) == 1 and threads[0].startswith("lionagi-web_"), threads
+    ((timeout, began),) = given
+    assert timeout == w.TIMEOUT and asked <= began <= time.monotonic()
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="the platform has no fork")
@@ -2235,8 +2354,9 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
 
     monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
     monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
-    monkeypatch.setattr(w, "_LOOKUPS", {})  # an earlier test's lookup may still be running
-    asyncio.run(w._off_loop(int))  # one web call: the pool holds an idle thread
+    asyncio.run(
+        w._off_loop("idle", 5, lambda *_: None)
+    )  # one web call: the pool holds an idle thread
 
     def held() -> None:
         with w._Clock(5), contextlib.suppress(TimeoutError):
@@ -2268,7 +2388,7 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
             try:
                 w.socket.getaddrinfo = lambda *a, **k: PUBLIC
                 name = asyncio.run(
-                    asyncio.wait_for(w._off_loop(lambda: threading.current_thread().name), 3)
+                    w._off_loop("child", 3, lambda *_: threading.current_thread().name)
                 )
                 with w._Clock(3):
                     again = w._resolve("held.example", 443) == PUBLIC
