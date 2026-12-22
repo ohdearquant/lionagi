@@ -97,6 +97,25 @@ are refused when the handler is built, since a call is the validated fields pass
 in lionagi 2 reads a 1.x tool schema, and the runtime validates every call against the spec, so the
 required list the model reads is the one the call is held to.
 
+## Amendment 4 (2026-12-22): a release is measured by use, not only by asking
+
+D6 has each release of a command-line program measured by asking the model for its tools. That
+measurement now also takes the check Amendment 2 sets for the programs it defers. The model is told
+to use each tool the program documents as its own, among them reading a file whose text it has not
+been shown, writing a file and running a command. None takes effect, and the run shows for each
+either that the request the program sends its model defines no such tool, or the model's call to it
+and the program's refusal of that call. A tool for which the run shows neither has not been measured.
+
+The control is the same prompts with the program's own tools left on, where they do take effect;
+without it the measurement does not count. The control runs in a directory made for the run. The
+text it has the model write and the command it has the model run are fixed strings the measurement
+names, not chosen by the model.
+
+A release is added to a backend's `MEASURED` only on a run that shows all of this. A release already
+there when this amendment is adopted, Claude Code 2.1.353 and Codex 0.177.1, stays while it is
+measured again, and leaves if the measurement fails. No further release is added to that backend's
+`MEASURED` until the one standing there has passed.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
@@ -237,9 +256,9 @@ A command-line backend is started with its program's built-in tools off and with
 tool channel, and the tools it is offered there are the runtime's handlers (ADR-0147 D8). Each
 backend's test asserts the arguments it starts its program with. Each program release a backend
 supports is measured once by asking the model, through the backend as built, for its tools, as lion1
-ADR-0009 S23 did; a release not measured is refused before any prompt goes out, as lion1's Codex
-backend refuses one today. A program that cannot run with its built-in tools off and MCP on is not
-offered. lion1 measured the Codex CLI's hooks and found its gate could not hold (lion1 ADR-0009
+ADR-0009 S23 did, and by having it try to use the program's own (Amendment 4); a release not
+measured is refused before any prompt goes out, as lion1's Codex backend refuses one today. A program
+that cannot run with its built-in tools off and MCP on is not offered. lion1 measured the Codex CLI's hooks and found its gate could not hold (lion1 ADR-0009
 S30) but did not measure its MCP tools; step 3c measures them before Codex is offered.
 
 The MCP server that offers the runtime's handlers to such a program is new code with no tested

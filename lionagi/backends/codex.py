@@ -146,7 +146,9 @@ DISABLED = (  # codex features that let the model act; `codex features list` nam
 # the CLI releases on which a model, asked through this backend as built, could act only through the
 # run's handlers: as a chat it listed no tool and could run none (lion1 ADR-0009 A2, S19); acting, it
 # had the turn's tools and the CLI's three resource tools, which reached only the turn's server and
-# were declined there. On any other release the claim is unmeasured and the backend refuses
+# were declined there. No control with the CLI's own tools left on is recorded, so 0.177.1 is still to
+# be measured as ADR-0157 Amendment 4 has it, and no release is added before it passes. On any other
+# release the claim is unmeasured and the backend refuses
 MEASURED: tuple[str, ...] = ("0.177.1",)
 # what a chat needs of the CLI's catalogue entry for a model: its name, its window, how it reasons,
 # how its request is shaped. Nothing else of an entry is handed back, so a field that gives a model
