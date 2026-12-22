@@ -28,6 +28,10 @@ if argv == ["--version"]:
 if argv[:2] == ["debug", "models"]:
     print(json.dumps({"models": [{"slug": "gpt-6-luna", "tool_mode": "code_mode_only"}]}))
     sys.exit(0)
+if argv[-3:] == ["mcp", "list", "--json"]:
+    servers = os.path.join(here, "servers")
+    print(open(servers).read() if os.path.exists(servers) else "[]")
+    sys.exit(0)
 assert argv[0] == "exec", argv
 resumed = argv[1] == "resume"
 prompt = sys.stdin.read()
@@ -258,6 +262,24 @@ def test_the_first_call_starts_a_thread_and_each_later_one_resumes_it_with_only_
     del s
     gc.collect()
     assert not Path(a["cwd"]).exists()
+
+
+def test_a_turn_refused_for_another_server_leaves_the_thread_to_be_gone_on_from(
+    cli, observed, tmp_path: Path
+):
+    """Nothing went out, so the thread holds what it held: the next call resumes it."""
+    s = CodexSession(cli=cli)
+    m = _chat()
+    one = [SYSTEM, m["in0"], m["s1"]]
+    first = asyncio.run(s(one))
+    two = [*one, _turn(first, "_t2"), m["r3"], m["s4"]]
+    (tmp_path / "servers").write_text('[{"name": "wiki", "enabled": true, "transport": {}}]')
+    with pytest.raises(CodexError, match="'wiki', so nothing was sent"):
+        asyncio.run(s(two))
+    assert len(observed()) == 1 and s.calls[1]["attempts"] == 0
+    (tmp_path / "servers").unlink()
+    assert asyncio.run(s(two)) == "reply 2 of thread 01"
+    assert observed()[1]["resumed"] and s.restarts == 0
 
 
 def test_a_view_with_no_system_message_runs_under_the_chat_framing(cli, observed):
