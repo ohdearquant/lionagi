@@ -337,12 +337,14 @@ def numbered(text: str, start: int = 1, end: int | None = None) -> tuple[str, in
     return body, start, end, total
 
 
-def reend(before: str, after: str) -> str:
+def reend(before: str, after: str, above: str = "") -> str:
     """`after`, matched and edited with `\\n` endings, with each line's ending as `before` had it.
 
     An unchanged line keeps its own ending, a changed line the ending of the line it replaced, and
-    a new line the ending of the line before it (the file's first line's, for a new first line). A
-    file with mixed endings stays mixed.
+    a new line the ending of the line before it. A new first line takes `above`, the ending of the
+    line over the text, or with none given the text's first ending. A file with mixed endings stays
+    mixed. Lines are paired by a diff, whose time can grow with the square of their number and which
+    may pair a line with an equal one that ends otherwise: an edit passes only the lines it touches.
     """
     old = _physical(before)
     bodies = [_unended(line) for line in old]
@@ -351,7 +353,7 @@ def reend(before: str, after: str) -> str:
     final = new[-1] == ""  # the text ends with a newline
     if final:
         new.pop()
-    default = ends[0] if ends and ends[0] else "\n"
+    default = above or (ends[0] if ends and ends[0] else "\n")
     out: list[str] = []
     last = default
     matcher = difflib.SequenceMatcher(None, bodies, new, autojunk=False)
@@ -387,6 +389,24 @@ def replace_once(text: str, old: str, new: str) -> str:
             f"`old` occurs {len(starts)} times; it must occur exactly once (widen it with a line around)"
         )
     return text[: starts[0]] + new + text[starts[0] + len(old) :]
+
+
+def _edited(before: str, old: str, new: str) -> str:
+    """`before` with its one occurrence of `old`, matched as `read_lines` shows the file, replaced.
+    Only the lines the occurrence touches are given endings anew; every other line is kept as is."""
+    flat = before.replace("\r\n", "\n")
+    after = replace_once(flat, old, new)
+    if flat == before:
+        return after
+    at = flat.index(old)
+    first, last = flat.count("\n", 0, at), flat.count("\n", 0, at + len(old))
+    lines = _physical(before)
+    head, touched, tail = lines[:first], lines[first : last + 1], lines[last + 1 :]
+    start = flat.rfind("\n", 0, at) + 1  # where the touched lines start, in `flat` and in `after`
+    rest = sum(len(_unended(line)) + line.endswith("\n") for line in tail)
+    above = head[-1][len(_unended(head[-1])) :] if head else ""
+    middle = reend("".join(touched), after[start : len(after) - rest], above)
+    return "".join([*head, middle, *tail])
 
 
 def _shown(text: str, what: str) -> str:
@@ -445,11 +465,8 @@ def _handlers(code: Tree) -> dict[str, Handler]:
             raise ValueError("`old` and `new` are the same text; the edit would change nothing")
         async with edits:
             before = await code.read(req.path)
-            # matched as read_lines shows it, written back with each line's own ending
-            crlf = "\r\n" in before
-            after = replace_once(before.replace("\r\n", "\n") if crlf else before, req.old, new)
-            written = await asyncio.to_thread(reend, before, after) if crlf else after
-            await code.write(req.path, written)
+            after = await asyncio.to_thread(_edited, before, req.old, new)
+            await code.write(req.path, after)
         return f"edited {req.path}: {before.count(chr(10))} -> {after.count(chr(10))} lines"
 
     made = (

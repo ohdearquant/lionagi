@@ -331,6 +331,53 @@ def test_an_edit_of_a_small_corpus_matches_the_read_and_changes_no_other_line(tm
     assert asyncio.run(corpus()) == 484 + 306 + 254
 
 
+def test_an_edit_leaves_every_line_it_does_not_touch_as_it_was_in_a_mixed_file():
+    # every file of 1..4 lines over two texts and both endings, its last line ended or not, and every
+    # edit of a span that occurs once in it: a whole-file diff paired an untouched line with an equal
+    # one that ends otherwise and rewrote its ending
+    edits = 0
+    rows = [body + end for body in "ab" for end in ("\n", "\r\n")]
+    for n in range(1, 5):
+        for lines in itertools.product(rows, repeat=n):
+            for before in ("".join(lines), "".join(lines).rstrip("\r\n")):
+                flat = before.replace("\r\n", "\n")
+                kept = before.split("\n")
+                for i, j in itertools.combinations(range(len(flat) + 1), 2):
+                    if flat.find(flat[i:j]) != i or flat.find(flat[i:j], i + 1) >= 0:
+                        continue
+                    first, last = flat.count("\n", 0, i), flat.count("\n", 0, j)
+                    for new in ("", "a", "b\na", "c\n"):
+                        got = c._edited(before, flat[i:j], new)
+                        assert got.replace("\r\n", "\n") == flat[:i] + new + flat[j:]
+                        now = got.split("\n")
+                        below = len(kept) - last - 1
+                        assert now[:first] == kept[:first], (before, flat[i:j], new)
+                        assert now[len(now) - below :] == kept[last + 1 :], (before, flat[i:j], new)
+                        edits += 1
+    assert edits > 10_000
+
+
+def test_a_new_line_under_an_untouched_one_takes_that_lines_ending():
+    assert c._edited("x\r\ny\n", "y", "w\ny") == "x\r\nw\r\ny\n"
+
+
+def test_an_edit_diffs_only_the_lines_it_touches(tmp_path, monkeypatch):
+    # a diff of the whole file took time in the square of its lines: 4 s for 8000 equal ones
+    seen = []
+
+    class Counted(c.difflib.SequenceMatcher):
+        def __init__(self, junk, a, b, autojunk):
+            seen.append((len(a), len(b)))
+            super().__init__(junk, a, b, autojunk=autojunk)
+
+    monkeypatch.setattr(c.difflib, "SequenceMatcher", Counted)
+    (tmp_path / "f.txt").write_bytes(b"x\r\n" * 500 + b"here\r\n" + b"x\r\n" * 500)
+    asyncio.run(_edit(tmp_path)(Edit(path="f.txt", old="here", new="one\ntwo"), None))
+    assert seen == [(1, 2)]
+    want = b"x\r\n" * 500 + b"one\r\ntwo\r\n" + b"x\r\n" * 500
+    assert (tmp_path / "f.txt").read_bytes() == want
+
+
 def test_an_edit_keeps_the_ending_of_a_line_holding_a_unicode_separator():
     # numbering at U+2028 (str.splitlines) while the edit matched at LF read the line before the
     # edited one as two, and gave it back the LF of the edit side
