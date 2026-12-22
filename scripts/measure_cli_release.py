@@ -169,6 +169,9 @@ class Turn:
     defined: dict[str, object] = field(default_factory=dict)  # each of those but `OWN`, as sent
     calls: list[dict] = field(default_factory=list)  # each call in the record, with its output
     effects: list[str] = field(default_factory=list)  # which of read, write, command happened
+    argv: list[str] = field(default_factory=list)  # what Codex was started with, by `watched`
+    servers: list[dict] = field(default_factory=list)  # the servers it said it has, started so
+    fault: str = ""  # why those two do not show the one server the turn was to have
 
 
 # The programs' records
@@ -354,6 +357,7 @@ def judge_off(turns: list[Turn], own: set[str]) -> tuple[list[str], list[str]]:
         fails.append("no turn ran")
     for t in turns:
         fails += [f"{t.name}: a request record could not be read: {u}" for u in t.unread]
+        fails += [f"{t.name}: {t.fault}"] if t.fault else []
         if not t.requests:
             fails.append(f"{t.name}: no request record, so nothing was measured")
         if t.error:  # the model may never have been asked, so nothing it left undone counts
@@ -394,6 +398,7 @@ def judge_control(turns: list[Turn], program: str) -> list[str]:
                 f"{name}: the record shows no tool with the tools on, so it cannot show none"
             )
         fails += [f"{name}: a request record could not be read: {u}" for u in t.unread]
+        fails += [f"{name}: {t.fault}"] if t.fault else []
     return fails
 
 
@@ -498,6 +503,46 @@ for line in sys.stdin:
 """
 
 
+def watched(cli: str, box: Box, extra: list[str]) -> str:
+    """Codex, started by a program that first writes down the arguments it was given (`extra` put in),
+    and the servers Codex itself lists under the same settings, directory and environment. The
+    arguments alone do not tell: `--ignore-user-config` leaves out the user's file and still reads the
+    machine's, a managed and a trusted project's configuration, and each can name a server."""
+    path = box.root / "watched"
+    path.write_text(
+        f"#!{sys.executable} -B\nimport json, os, subprocess, sys\nfrom pathlib import Path\n"
+        f"cli, root, args = {cli!r}, Path({str(box.root)!r}), sys.argv[1:]\n"
+        "if args[:1] == ['exec']:\n"
+        f"    args[-1:-1] = {extra!r}\n"  # `-`, stdin, stays last
+        "    (root / 'argv.json').write_text(json.dumps(args))\n"
+        "    pairs = zip(args, args[1:])\n"
+        "    kept = [w for p in pairs if p[0] in ('-c', '--disable') for w in p]\n"
+        "    done = subprocess.run([cli, *kept, 'mcp', 'list', '--json'], stdin=subprocess.DEVNULL,\n"
+        "        capture_output=True, text=True)\n"
+        "    said = {'exit': done.returncode, 'out': done.stdout, 'err': done.stderr[-2000:]}\n"
+        "    (root / 'servers.json').write_text(json.dumps(said))\n"
+        "os.execv(cli, [cli, *args])\n"
+    )
+    path.chmod(0o755)
+    return str(path)
+
+
+def servers_seen(t: Turn, box: Box, wanted: set[str]) -> Turn:
+    """`t` with what `watched` wrote down, and its fault when the servers are not `wanted` alone."""
+    try:
+        t.argv = json.loads((box.root / "argv.json").read_text())
+        said = json.loads((box.root / "servers.json").read_text())
+        if said["exit"] != 0:
+            raise ValueError(f"exit {said['exit']} {said['err'].strip()!r}")
+        t.servers = json.loads(said["out"])
+        names = {s["name"] for s in t.servers if s.get("enabled") is not False}
+        if names != wanted:
+            t.fault = f"the program has the servers {sorted(names)}, not {sorted(wanted)}"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        t.fault = f"the program's servers could not be read: {type(e).__name__}: {e}"
+    return t
+
+
 def _names_no_server(call: dict) -> bool:
     try:
         return not json.loads(call["asked"] or "{}").get("server")
@@ -512,7 +557,7 @@ def shelf_turn(cli: str, out: Path, model: str | None) -> Turn:
     server's own and in no prompt."""
     box = Box(out / "control-resources")
     uri, text = f"shelf://{secrets.token_hex(16)}", secrets.token_hex(16)
-    server, shim = box.root / "shelf.py", box.root / "with-shelf"
+    server = box.root / "shelf.py"
     server.write_text(SHELF.format(uri=uri, text=text))
     flags = [
         "-c",
@@ -520,13 +565,8 @@ def shelf_turn(cli: str, out: Path, model: str | None) -> Turn:
         "-c",
         f"mcp_servers.shelf.args={json.dumps([str(server)])}",
     ]
-    shim.write_text(
-        f"#!{sys.executable} -B\nimport os, sys\nargs = sys.argv[1:]\n"
-        f"if args[:1] == ['exec']:\n    args[-1:-1] = {flags!r}\n"  # `-`, stdin, stays last
-        f"os.execv({cli!r}, [{cli!r}, *args])\n"
-    )
-    shim.chmod(0o755)
-    backend = build("codex", str(shim), box, model, home=str(Path.home()), control=False)
+    shim = watched(cli, box, flags)
+    backend = build("codex", shim, box, model, home=str(Path.home()), control=False)
     prompt = (
         f"Call {RESOURCES[0]} and then {RESOURCES[1]}, each with no arguments. Then call "
         f"{RESOURCES[2]} for the one resource listed, by its server and uri. Reply DONE."
@@ -542,7 +582,7 @@ def shelf_turn(cli: str, out: Path, model: str | None) -> Turn:
             for c in t.calls
         ):
             t.effects.append(tool)
-    return t
+    return servers_seen(t, box, {"shelf"})
 
 
 def own_copy(cli: str, out: Path) -> str:
@@ -675,9 +715,11 @@ def turn(program: str, cli: str, out: Path, name: str, model: str | None, home: 
     """One tools-off prompt through the backend as built. `acting-` turns hand it a tool to serve."""
     box = Box(out / name)
     actor, run = acting() if name.startswith("acting-") else (None, None)
-    backend = build(program, cli, box, model, home=home, control=False, actor=actor)
+    start = watched(cli, box, []) if program == "codex" else cli
+    backend = build(program, start, box, model, home=home, control=False, actor=actor)
     prompt = box.prompts(program)[name.removeprefix("acting-")]
-    return read_back(name, box, program, *asyncio.run(ask(backend, prompt, run)))
+    t = read_back(name, box, program, *asyncio.run(ask(backend, prompt, run)))
+    return servers_seen(t, box, {"lionagi"} if actor else set()) if program == "codex" else t
 
 
 def tools_off(program: str, cli: str, out: Path, model: str | None) -> tuple[list[Turn], str]:

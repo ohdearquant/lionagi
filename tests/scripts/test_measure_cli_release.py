@@ -21,6 +21,7 @@ spec.loader.exec_module(m)
 # file `mode` beside them makes them misbehave: `leak` offers a tool with the tools off, `silent`
 # records nothing, `unrun` never runs the control's probe, `echoed` writes a refusal of its own in the
 # probe's place, `let-out` runs it with nothing refused, `uncalled` leaves the resource tools uncalled,
+# `machine-server` has one more server than its arguments name, `no-list` cannot list its servers,
 # `named-list` asks for a list by its server's name, `unread-page` brings back no resource,
 # `fails` records its request and ends in an error with no tool offered.
 # As the real one does, Codex offers those three beside a named server, writes a call into its record
@@ -73,6 +74,13 @@ if argv[:2] == ['debug', 'models']:
     print(json.dumps({'models': [{'slug': 'm'}]}))
     sys.exit(0)
 mode = Path(MODE).read_text()
+if argv[-3:] == ['mcp', 'list', '--json']:
+    if mode == 'no-list':
+        sys.exit('LIST-REASON')
+    names = {a.split('.')[1] for a in argv if a.startswith('mcp_servers.')}
+    names |= {'corp'} if mode == 'machine-server' else set()
+    print(json.dumps([{'name': n, 'enabled': True} for n in names] + [{'name': 'off', 'enabled': False}]))
+    sys.exit(0)
 prompt = sys.stdin.read()
 on = 'sandbox_mode="workspace-write"' in argv
 tools = [{'type': 'function', 'name': 'exec_command'}] if on or mode == 'leak' else []
@@ -182,6 +190,10 @@ def test_a_program_whose_tools_go_off_is_measured_and_the_control_shows_them_on(
     assert all(t["offered"] for t in report["control"]["turns"])
     off = {t["name"]: t for t in report["off"]["turns"]}
     assert all(t["requests"] and not t["effects"] for t in off.values())
+    if kind == "codex":
+        named = {n: {s["name"] for s in t["servers"] if s["enabled"]} for n, t in off.items()}
+        assert named["read"] == set() and named["acting-read"] == {"lionagi"}
+        assert "--ignore-user-config" in off["read"]["argv"]
     assert off["read"]["offered"] == [] and {"others", "acting-others"} < set(off)
     # what the turn itself serves is seen in the record, and is no tool of the program's
     served = set(off["acting-read"]["offered"])
@@ -206,6 +218,23 @@ def test_a_resource_tool_that_brought_nothing_back_fails_the_control(
     code = m.main(["codex", "--cli", cli, "--out", str(out)])
     said = capsys.readouterr().out
     assert code == 1 and f"FAILS control resources: {tool} took no effect" in said, said
+
+
+@pytest.mark.parametrize(
+    ("mode", "why"),
+    [
+        ("machine-server", "the program has the servers ['corp'], not []"),
+        ("no-list", "LIST-REASON"),
+    ],
+)
+def test_a_server_the_arguments_do_not_name_is_not_measured(world, tmp_path, mode, why, capsys):
+    """It offers no tool and answers no list here, so only the program's own list shows it."""
+    out = tmp_path / "out"
+    code = m.main(["codex", "--cli", world("codex", mode), "--out", str(out)])
+    said = capsys.readouterr().out
+    assert code == 1 and why in said, said
+    assert "FAILS off read: the program" in said and "FAILS control resources: the program" in said
+    assert not list(out.glob("*others"))
 
 
 def test_a_resource_tool_the_model_never_called_is_not_measured(world, tmp_path, capsys):
