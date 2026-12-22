@@ -236,6 +236,31 @@ def test_one_half_alone_measures_nothing(world, tmp_path, capsys):
     assert code == 1 and "NOT MEASURED" in capsys.readouterr().out
 
 
+def test_a_program_in_an_application_is_copied_with_all_of_it(tmp_path):
+    inside = tmp_path / "v" / "claude.app" / "Contents"
+    (inside / "MacOS").mkdir(parents=True)
+    (inside / "Info.plist").write_text("plist")
+    (inside / "MacOS" / "claude").write_text("#!/bin/sh\n")
+    (tmp_path / "claude").symlink_to(inside / "MacOS" / "claude")
+    (tmp_path / "plain").write_text("#!/bin/sh\n")
+    out = tmp_path / "out"
+    out.mkdir()
+    copy = m.own_copy(str(tmp_path / "claude"), out)
+    assert copy == str(out / "claude.app" / "Contents" / "MacOS" / "claude")
+    assert Path(copy).is_file() and (out / "claude.app" / "Contents" / "Info.plist").is_file()
+    assert m.own_copy(str(tmp_path / "plain"), out) == str(out / "program")
+
+
+def test_a_copy_that_does_not_start_is_said_to_and_nothing_else_runs(
+    world, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(m, "own_copy", lambda cli, out: "/usr/bin/false")
+    out = tmp_path / "out"
+    code = m.main(["claude", "--cli", world("claude"), "--out", str(out), "--half", "control"])
+    assert code == 1 and "copy does not start, with no sandbox round it" in capsys.readouterr().out
+    assert not list(out.glob("control-*"))
+
+
 def test_a_control_whose_sandbox_lets_a_write_out_turns_no_tool_on(
     world, tmp_path, monkeypatch, capsys
 ):

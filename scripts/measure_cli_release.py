@@ -463,6 +463,17 @@ def control_program(program: str, cli: str, box: Box, prefix: list[str]) -> str:
     return str(path)
 
 
+def own_copy(cli: str, out: Path) -> str:
+    """The program copied into the run directory. One that lives in a macOS application is copied with
+    the whole application: its executable alone is killed when it starts."""
+    path = Path(os.path.realpath(cli))
+    app = next((p for p in path.parents if p.suffix == ".app"), None)
+    if app is None:
+        return str(shutil.copy2(path, out / "program"))
+    shutil.copytree(app, out / app.name, symlinks=True)
+    return str(out / app.name / path.relative_to(app))
+
+
 def hidden() -> tuple[Path, ...]:
     """What the Claude Code control may not read: the home directory, and every other disk."""
     return Path.home().resolve(), Path("/Volumes")
@@ -617,7 +628,11 @@ def control(program: str, cli: str, out: Path, model: str | None) -> tuple[list[
         for place in hidden():
             if out.is_relative_to(place):
                 return [], f"--out must lie outside {place}, which the control may not read"
-        copy = shutil.copy2(os.path.realpath(cli), out / "program")
+        copy = own_copy(cli, out)
+        done = subprocess.run([copy, "--version"], capture_output=True, text=True, check=False)  # noqa: S603
+        if done.returncode != 0:
+            why = f"exit {done.returncode} {done.stderr.strip()!r}"
+            return [], f"the program's copy does not start, with no sandbox round it: {why}"
         box = Box(out / "control-probe")
         prefix = sandboxed(box, hidden())
         if why := refused_outside(prefix, box, outside, hidden()):
