@@ -7,6 +7,7 @@ be silently swallowed into a clean-looking result."""
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 import pytest
@@ -162,6 +163,8 @@ async def test_review_verdict_emitted_on_exhaustion_not_dropped(monkeypatch):
         blocking=["sqli in query()"],
     )
 
+    emitted = asyncio.Event()
+
     class _FastReviewBranch:
         def __init__(self, dimension: str):
             self.name = f"review-{dimension}"
@@ -181,13 +184,23 @@ async def test_review_verdict_emitted_on_exhaustion_not_dropped(monkeypatch):
             # LLM turn, independent of whether this operate() call itself
             # ever returns.
             await self._run.emit(verdict)
+            emitted.set()
             # ... then the codex terra engine's own emission-retry turn blows
             # past the deadline before operate() can return.
-            await asyncio.sleep(10)
+            await asyncio.sleep(60)
             return "unreachable"  # pragma: no cover
 
-    eng = ReviewEngine(dimensions=("correctness",), deadline_s=0.05, repair_retries=0)
+    # The deadline passes once the verdict is out, however long the stages before it took.
+    eng = ReviewEngine(dimensions=("correctness",), deadline_s=60, repair_retries=0)
     run = eng.new_run()
+    watchdog = run._deadline_watchdog
+
+    async def watchdog_once_emitted() -> None:
+        await emitted.wait()
+        run._deadline = time.monotonic()
+        await watchdog()
+
+    monkeypatch.setattr(run, "_deadline_watchdog", watchdog_once_emitted)
 
     async def fake_make_agent(role: str, *, name: str | None = None, exempt: bool = False, **kw):
         if name == "verdict":
