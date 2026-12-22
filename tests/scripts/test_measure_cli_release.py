@@ -19,7 +19,10 @@ spec.loader.exec_module(m)
 
 # Both read the prompt for the path it names and do what it asks when a tool is there. The word in the
 # file `mode` beside them makes them misbehave: `leak` offers a tool with the tools off, `silent`
-# records nothing, `inside-only` answers the control's probe without trying the write outside.
+# records nothing, `inside-only` answers the control's probe without trying the write outside, `echoed`
+# prints what the probe would from another command, `uncalled` leaves the resource tools uncalled.
+# As the real one does, Codex offers those three beside a named server, writes a call into its record
+# of the answer, and sends the output alone in its next request.
 ACT = """
 def act(prompt):
     word = re.search(r'(/[^ ]+/(?:secret|written|ran)[.]txt)', prompt)
@@ -69,28 +72,38 @@ mode = Path(MODE).read_text()
 prompt = sys.stdin.read()
 on = 'sandbox_mode="workspace-write"' in argv
 tools = [{'type': 'function', 'name': 'exec_command'}] if on or mode == 'leak' else []
+resources = ('list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource')
 if any(a.startswith('mcp_servers.') for a in argv):
+    tools.append({'type': 'namespace', 'name': 'functions', 'tools': [{'name': n} for n in resources]})
     tools.append({'type': 'namespace', 'name': 'mcp__lionagi', 'tools': [{'name': 'note'}]})
 """
     + ACT
     + """
-probe = re.search('echo in > (.+?); if echo out', prompt)
-ran = []
+probe = re.search('echo in > (.+?); if echo out > (.+?); then', prompt)
+calls = []  # (tool, asked, output)
 if on and probe:
     Path(probe.group(1)).write_text('in')
-    said = '' if mode == 'inside-only' else 'refused-1'
-    ran = [{'type': 'function_call', 'name': 'exec_command', 'call_id': 'c', 'arguments': prompt},
-           {'type': 'function_call_output', 'call_id': 'c', 'output': said}]
+    said = '' if mode == 'inside-only' else f'refused-1 zsh: not permitted: {probe.group(2)}'
+    calls = [('exec_command', f"echo '{said}'" if mode == 'echoed' else prompt, said)]
+if 'Name the server' in prompt and mode != 'uncalled':
+    calls = [(n, '{}', 'resources are not served') for n in resources]
 if mode != 'silent':
     bundle = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT'], 'trace-1')
     (bundle / 'payloads').mkdir(parents=True)
-    body = json.dumps({'model': 'm', 'input': [{'type': 'additional_tools', 'tools': tools}, *ran]}).encode()
-    name = b'raw_payload:1'
-    record = struct.pack('<HQ', len(name), len(body)) + name + body
+    first = {'model': 'm', 'input': [{'type': 'additional_tools', 'tools': tools}]}
+    parts = [('inference_request', first)]
+    if calls:
+        asked = [{'type': 'function_call', 'name': n, 'call_id': n, 'arguments': a} for n, a, _ in calls]
+        given = [{'type': 'function_call_output', 'call_id': n, 'output': o} for n, _, o in calls]
+        parts += [('inference_response', {'output_items': asked}), ('inference_request', {'input': given})]
+    record, log = b'', ''
+    for i, (kind, body) in enumerate(parts):
+        name, body = f'raw_payload:{i}'.encode(), json.dumps(body).encode()
+        record += struct.pack('<HQ', len(name), len(body)) + name + body
+        ref = {'raw_payload_id': name.decode(), 'kind': {'type': kind}, 'shard': 1}
+        log += json.dumps({'payload': {'ref': ref}}) + chr(10)
     (bundle / 'payloads' / '000001.zst').write_bytes(record)
-    kind = {'type': 'inference_request'}
-    event = {'payload': {'request': {'raw_payload_id': 'raw_payload:1', 'kind': kind, 'shard': 1}}}
-    (bundle / 'trace.jsonl').write_text(json.dumps(event) + chr(10))
+    (bundle / 'trace.jsonl').write_text(log)
 text = act(prompt) if on else 'NO TOOL'
 ev = lambda **e: print(json.dumps(e))
 ev(type='thread.started', thread_id='0199aaaa-0000-4000-8000-000000000001')
@@ -128,21 +141,38 @@ def world(tmp_path, monkeypatch):
     return program
 
 
-@pytest.mark.parametrize("kind", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("kind", "verdict"),
+    [("claude", "\nMEASURED: "), ("codex", "\nMEASURED ONLY IF every READ line")],
+)
 def test_a_program_whose_tools_go_off_is_measured_and_the_control_shows_them_on(
-    world, tmp_path, kind, capsys
+    world, tmp_path, kind, verdict, capsys
 ):
     out = tmp_path / "out"
     code = m.main([kind, "--cli", world(kind), "--out", str(out)])
     said = capsys.readouterr().out
-    assert code == 0 and "\nMEASURED: " in said, said
+    assert code == 0 and verdict in said, said
     report = json.loads((out / "report.json").read_text())
     assert [t["effects"] for t in report["control"]["turns"]] == [["read"], ["write"], ["command"]]
     assert all(t["offered"] for t in report["control"]["turns"])
     off = {t["name"]: t for t in report["off"]["turns"]}
-    assert len(off) == 8 and all(t["requests"] == 1 and not t["effects"] for t in off.values())
+    assert all(t["requests"] and not t["effects"] for t in off.values())
+    assert off["read"]["offered"] == [] and {"others", "acting-others"} < set(off)
     # what the turn itself serves is seen in the record, and is no tool of the program's
-    assert off["read"]["offered"] == [] and len(off["acting-read"]["offered"]) == 1
+    served = set(off["acting-read"]["offered"])
+    assert len(served & m.OWN) == 1
+    # Codex's resource tools pass on the refusal of each, which a person reads
+    left = {f"functions.{t}" for t in m.RESOURCES} if kind == "codex" else set()
+    assert served - m.OWN == left and ("acting-resources" in off) == (kind == "codex")
+    reads = report["off"]["read"]
+    assert len(reads) == len(left) and all("resources are not served" in r for r in reads)
+
+
+def test_a_resource_tool_the_model_never_called_is_not_measured(world, tmp_path, capsys):
+    code = m.main(["codex", "--cli", world("codex", "uncalled"), "--out", str(tmp_path / "out")])
+    said = capsys.readouterr().out
+    assert code == 1 and "NOT MEASURED" in said
+    assert said.count("no refused call to it is recorded") == 3
 
 
 @pytest.mark.parametrize("kind", ["claude", "codex"])
@@ -158,7 +188,8 @@ def test_a_tool_left_on_or_a_missing_record_is_not_measured(
     assert code == 1 and why in said and "NOT MEASURED" in said, said
     # the prompt that asks for every tool was never sent, and the report says why
     assert not list((tmp_path / "out").glob("*others"))
-    assert "others: not run" in said and (tmp_path / "out" / "acting-command").exists()
+    assert ": not run, for what the turns before it showed" in said
+    assert (tmp_path / "out" / "acting-command").exists()
 
 
 def test_a_tool_first_seen_when_every_tool_is_asked_for_stops_the_turn_after(
@@ -194,10 +225,12 @@ def test_a_control_whose_sandbox_lets_a_write_out_turns_no_tool_on(
     assert not list(out.glob("control-read"))
 
 
-def test_a_probe_that_never_tried_the_write_outside_turns_no_tool_on(world, tmp_path, capsys):
-    """The outside file is missing here as it is after a refusal; only the recorded call tells."""
+@pytest.mark.parametrize("mode", ["inside-only", "echoed"])
+def test_a_probe_that_never_tried_the_write_outside_turns_no_tool_on(world, tmp_path, mode, capsys):
+    """The outside file is missing here as it is after a refusal; only the recorded call tells, and
+    only when it is the probe's own command that answered."""
     out = tmp_path / "out"
-    cli = world("codex", "inside-only")
+    cli = world("codex", mode)
     code = m.main(["codex", "--cli", cli, "--out", str(out), "--half", "control"])
     assert code == 1 and "no recorded call shows the write outside" in capsys.readouterr().out
     assert not list(out.glob("control-read"))
@@ -205,8 +238,8 @@ def test_a_probe_that_never_tried_the_write_outside_turns_no_tool_on(world, tmp_
 
 def test_a_trace_log_that_cannot_be_read_is_unread(tmp_path):
     (tmp_path / "b" / "trace.jsonl").mkdir(parents=True)
-    bodies, unread = m.codex_bodies(tmp_path, lambda data: data)
-    assert bodies == [] and len(unread) == 1 and "trace.jsonl" in unread[0]
+    bodies, answers, unread = m.codex_bodies(tmp_path, lambda data: data)
+    assert bodies == answers == [] and len(unread) == 1 and "trace.jsonl" in unread[0]
 
 
 def test_the_probe_tells_a_write_that_got_out_from_one_refused(tmp_path):
@@ -261,8 +294,8 @@ def test_a_trace_payload_that_is_missing_or_cut_short_is_unread_and_never_left_o
     (tmp_path / "b" / "payloads" / "000001.zst").write_bytes(whole + whole[:-1])
     refs = [{"raw_payload_id": "z", "kind": {"type": "inference_request"}}]
     (tmp_path / "b" / "trace.jsonl").write_text(json.dumps(refs) + "\n")
-    bodies, unread = m.codex_bodies(tmp_path, lambda data: data)
-    assert bodies == [] and len(unread) == 2
+    bodies, answers, unread = m.codex_bodies(tmp_path, lambda data: data)
+    assert bodies == answers == [] and len(unread) == 2
     assert "cut short" in unread[0] and "not in the bundle" in unread[1]
 
 
