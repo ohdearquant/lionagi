@@ -117,6 +117,23 @@ measured again, and leaves if the measurement fails. A standing release that can
 taken out. No further release is added to that backend's `MEASURED` until the one standing there has
 passed or has been taken out.
 
+## Amendment 5 (2026-12-22): what Claude Code's tools flag leaves on
+
+D6 starts a program with its built-in tools off. A run of Claude Code 2.1.355 through the backend,
+read from the program's own record of its request, showed two entries beside the turn's server tool
+that `--tools ''` does not remove. One is the advisor, a tool the provider runs: the model may call
+it, a second model then reads the whole conversation, and that model's tokens are billed. The other is
+a placeholder the program sends to keep deferred tool loading active. The program offers the advisor
+under a flag it fetches when it runs, so a release can come to offer it after it was measured.
+
+The backend therefore sets two names in the child's environment on every call,
+`CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` and `ENABLE_TOOL_SEARCH=false`: no advisor, and every tool of the
+turn's server defined in the request, none held back for the model to search for. They are set over
+the environment a host gives as well as over the kept names, as the flags are placed after a caller's
+arguments, so neither can be turned on again from outside the backend. Nothing else is added to the
+environment D6 describes. Setting them is not a measurement: a release is measured with them set, as
+Amendment 4 says.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
