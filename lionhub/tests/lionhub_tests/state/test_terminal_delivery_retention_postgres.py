@@ -463,7 +463,7 @@ async def test_postgresql_session_archive_reports_unsettled_writer(pg_url, monke
 @pytest.mark.asyncio(loop_scope="function")
 @pytest.mark.parametrize("archive", [False, True])
 async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(
-    pg_url, monkeypatch, tmp_path, archive
+    pg_url, monkeypatch, tmp_path, archive, patient_prune
 ):
     """The ACK ledger lock makes the debt check see an ACK that commits while prune waits."""
     async with _fresh_store(pg_url, monkeypatch) as (store_url, raw_url):
@@ -509,7 +509,7 @@ async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(
     ],
 )
 async def test_postgresql_prune_waits_for_an_uncommitted_registration(
-    pg_url, monkeypatch, tmp_path, entry, caplog
+    pg_url, monkeypatch, tmp_path, entry, caplog, patient_prune
 ):
     """The consumer lock makes the debt check see a consumer registered while prune waits."""
     from lionhub.serve.cli.state import _prune
@@ -561,6 +561,8 @@ async def test_postgresql_prune_waits_for_an_uncommitted_registration(
                 work = db_maintenance.prune_terminal_sessions_by_id(["late-consumer"])
             async with _pruning(work) as prune:
                 await _wait_for_blocked(probe, writer, "terminal_consumers", "ShareLock", prune)
+                # Past the prune's own 250 ms lock timeout, as a slow runner would be.
+                await asyncio.sleep(0.3)
                 await tx.commit()
                 result = await asyncio.wait_for(prune, 5)
                 if entry == "cli":

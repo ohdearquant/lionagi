@@ -198,7 +198,7 @@ async def test_retired_consumer_releases_run_and_linked_session_retention(
 @pytest.mark.parametrize("entry", ["cli", "age", "explicit"])
 @pytest.mark.parametrize("enrolling", [False, True], ids=["transition", "enrollment"])
 async def test_linked_terminal_writer_committing_during_prune_retains_its_session(
-    prune_store, entry, monkeypatch, enrolling
+    prune_store, entry, monkeypatch, enrolling, patient_prune
 ):
     from contextlib import asynccontextmanager
 
