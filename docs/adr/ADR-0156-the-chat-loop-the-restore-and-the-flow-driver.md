@@ -11,6 +11,37 @@
   `lionagi.runtime`; depends on [ADR-0149](ADR-0149-the-run.md),
   [ADR-0150](ADR-0150-the-bounds.md) and [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
 
+## Amendment 1 (2026-12-22): a fanout over a list a step wrote, and the most items it may have
+
+D5 lets `each` name an earlier step's `.output`. A run's output is a table of named fields, so an
+ordinary step's `.output` is never a list, and only an earlier fanout's, the list of its runs' outputs,
+could be fanned out over. A step that writes a list for a later one to fan out over had no way to hand
+it on.
+
+`each` may now also name one field of an earlier step's output, as `plan.output.items`. The path is
+literal and one name deep, the name an identifier as a step's is: no index, no wildcard, no
+expression. Any other path refuses the flow before anything is written, as a name that resolves to
+nothing does. An output with no such field, or whose field holds no list, stops the flow at the fanout
+step, as D5 has it for an output that is not a list. Text is not a list, whatever it spells: a step
+that hands on one alias hands on its text, so a planner writes its list as a literal,
+`OUT{items: ["a", "b"]}`.
+
+This makes a list the model wrote reachable, so a flow also holds `items`: the most items any fanout of
+it may have, a whole number from 1 to 64, by default 64. 64 is the ceiling
+[ADR-0110](ADR-0110-deterministic-manifest-fanout.md) gives a manifest's legs, for the same reason. A
+flow may lower it; a higher count refuses the flow. A list over the count is never cut to fit, since
+the flow would then close in success over part of its work:
+
+- a variable's list over the count refuses the flow before anything is written, naming the step, the
+  list's length and the count;
+- an earlier step's list over the count stops the flow at the fanout step, before any of its runs
+  opens. The flow's row closes `stopped`, naming the step, the list's length and the count.
+
+An empty list runs nothing and the flow goes on, the step's output an empty list.
+
+The count bounds one step. Runs across steps and flows, and a day's cost, stay the host's admission
+control. The consequence below that nothing bounds a fanout's length is withdrawn.
+
 ## Context
 
 Three parts of the runtime moved into lionagi without a record of their own: the loop that keeps one
@@ -112,6 +143,9 @@ kind is off the lists it is given, naming the value.
 
 ### D5: A flow is a file read at each call, and every step is a run of its own
 
+**Amended by Amendment 1:** `each` may name one field of an earlier step's output, and the flow holds
+`items`, the most items a fanout may have.
+
 The flow file is `flows.toml` in the directory the caller names. `[flow.<name>]` holds `output` (the
 step whose output is the flow's, by default the last), `parallel` (a fanout's width, a whole number
 of 1 or more, by default 4) and its `step` array. Each step holds `name`, `profile` and `say`, and
@@ -171,9 +205,9 @@ goes on in its place.
   folds what it is handed, and the host or an adapter hands it.
 - A fanout's width bounds one step. Nothing bounds runs across flows, or against a day's cost; that
   is the host's admission control.
-- Nothing bounds a fanout's length either: `each` may name an earlier step's output, a list the
-  model wrote, and the step opens one run per item however many there are. A host that runs flows
-  over model-made lists bounds the count before it admits them.
+- Withdrawn by Amendment 1, which bounds it: nothing bounds a fanout's length either: `each` may name
+  an earlier step's output, a list the model wrote, and the step opens one run per item however many
+  there are. A host that runs flows over model-made lists bounds the count before it admits them.
 - Nothing bounds a chain: a run that continues another replays the whole chain. A fold point, after
   which a continuation starts fresh, is not decided here.
 - The moved modules' comments cite this repository's records: lion1's 0001 to 0008 by their numbers
