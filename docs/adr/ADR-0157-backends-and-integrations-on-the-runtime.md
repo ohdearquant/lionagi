@@ -134,6 +134,35 @@ arguments, so neither can be turned on again from outside the backend. Nothing e
 environment D6 describes. Setting them is not a measurement: a release is measured with them set, as
 Amendment 4 says.
 
+## Amendment 6 (2026-12-22): the turn's server is the only one, asked before each turn
+
+D6 makes the turn's server a program's only tool channel. Amendment 1 hands it to Codex on the
+command line with `--ignore-user-config`, and that flag leaves out the user's file alone. As the
+source of 0.177.1 reads, Codex still takes the machine's configuration (`/etc/codex/config.toml`), a
+managed one and a trusted project's, and an MCP server named in any of them is started beside the
+turn's and its tools offered to the model. No argument the backend passes says otherwise.
+
+This was reproduced once, on 2026-12-22, with 0.177.1 in a container and a stand-in for the model that
+kept each request it was sent. With a server named in `/etc/codex/config.toml`, the request of a chat
+backend without this check held the name of that server's tool, which stood nowhere else in the run;
+with no such file it did not. With the check, and the same file, no request was sent and the refusal
+named the server. The search for that name in the request is the evidence. A managed configuration
+and a project's were not tried.
+
+So before each attempt, and before any prompt goes out, the backend asks the program for its servers
+(`codex mcp list --json`) in the turn's directory, under the turn's settings and environment. The
+attempt goes out only when the list holds the turn's server, on and with the command, arguments and
+environment it was handed over with, and no other server that is on; a chat, which is handed no
+server, goes out only when none is on. Otherwise the call fails and names the servers. A list that
+cannot be read fails it too. The list does not say which configuration a server came from, so the
+refusal says which ones it can be. Its entries carry each server's environment unmasked, so the
+refusal repeats nothing of them but the names.
+
+The list command takes no `--ignore-user-config`, so it is asked from a home made for it that holds
+the login and no configuration: the user's own servers, which the turn does not read, do not refuse
+it. The check is made before the program starts and not while it runs: a configuration changed
+between the two is not seen.
+
 ## Amendment 7 (2026-12-22): what Codex's resource tools reach, and what a control runs on
 
 With any MCP server named, Codex 0.177.1 offers its model three functions of its own,

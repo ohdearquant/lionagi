@@ -71,10 +71,9 @@ __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 # refused before any prompt, so each upgrade stops the backend until its release is measured
 # (lion1 ADR-0009 S22, S23). 2.1.353 was also measured with no environment given (2026-12-21):
 # started under `_ENV_KEPT` alone with the fixed flags, it found its login through the home
-# directory with no provider key and answered one turn. What the model was offered is all that was
-# measured: it was not told to use the program's own tools, and no control left them on, so 2.1.353 is
-# still to be measured as ADR-0157 Amendment 4 has it, and no release is added before it passes or is
-# taken out
+# directory with no provider key and answered one turn. It was measured by use on 2026-12-22
+# (`scripts/measure_cli_release.py`, ADR-0157 Amendments 4 and 7): its own tools took effect in the
+# control, which ran on an API credential, and with them off none was offered and none took effect
 MEASURED: tuple[str, ...] = ("2.1.353",)
 
 

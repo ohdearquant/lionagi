@@ -24,7 +24,9 @@ spec.loader.exec_module(m)
 # `machine-server` has one more server than its arguments name, `no-list` cannot list its servers,
 # `named-list` asks for a list by its server's name, `unread-page` brings back no resource,
 # `fails` records its request and ends in an error with no tool offered, `tells` repeats its credential
-# in its answer and writes it down. Claude Code's notes, at each start, where it runs for and every
+# in its answer and writes it down. The backend asks for the list too, before each turn, and refuses the
+# turn on a wrong one; `machine-server` and `no-list` answer it well and the script's own question, the
+# one that passes `--disable`, wrong, as a configuration changed between the two would. Claude Code's notes, at each start, where it runs for and every
 # name in its environment that holds the credential.
 # As the real one does, Codex offers those three beside a named server, writes a call into its record
 # of the answer, and sends the output alone in its next request.
@@ -76,7 +78,7 @@ print(json.dumps({'type': 'result', 'result': text, 'session_id': str(uuid.uuid4
 """
 )
 CODEX = (
-    """import json, os, re, struct, subprocess, sys
+    """import json, os, re, struct, subprocess, sys, tomllib
 from pathlib import Path
 argv = sys.argv[1:]
 if argv == ['--version']:
@@ -87,11 +89,16 @@ if argv[:2] == ['debug', 'models']:
     sys.exit(0)
 mode = Path(MODE).read_text()
 if argv[-3:] == ['mcp', 'list', '--json']:
-    if mode == 'no-list':
+    if mode == 'no-list' and '--disable' in argv:
         sys.exit('LIST-REASON')
-    names = {a.split('.')[1] for a in argv if a.startswith('mcp_servers.')}
-    names |= {'corp'} if mode == 'machine-server' else set()
-    print(json.dumps([{'name': n, 'enabled': True} for n in names] + [{'name': 'off', 'enabled': False}]))
+    rows = {}
+    for a in argv:
+        if a.startswith('mcp_servers.'):
+            (_, name, what), value = a.split('=', 1)[0].split('.'), a.split('=', 1)[1]
+            rows.setdefault(name, {})[what] = tomllib.loads('v = ' + value)['v']
+    rows |= {'corp': {}} if mode == 'machine-server' and '--disable' in argv else {}
+    rows = [{'name': n, 'enabled': True, 'transport': t} for n, t in rows.items()]
+    print(json.dumps([*rows, {'name': 'off', 'enabled': False, 'transport': {}}]))
     sys.exit(0)
 prompt = sys.stdin.read()
 on = 'sandbox_mode="workspace-write"' in argv
