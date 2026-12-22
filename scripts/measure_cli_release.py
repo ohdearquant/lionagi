@@ -164,6 +164,7 @@ class Turn:
     requests: int = 0  # the requests read
     unread: list[str] = field(default_factory=list)  # records that could not be read, and why
     offered: list[str] = field(default_factory=list)  # every tool any request defined
+    defined: dict[str, object] = field(default_factory=dict)  # each of those but `OWN`, as sent
     calls: list[dict] = field(default_factory=list)  # each call in the record, with its output
     effects: list[str] = field(default_factory=list)  # which of read, write, command happened
 
@@ -171,9 +172,9 @@ class Turn:
 # The programs' records
 
 
-def _tools(node: object, prefix: str = "") -> Iterator[str]:
-    """The name of every tool defined anywhere in a request: under each `tools` list, a tool that
-    holds tools of its own named before them. One with no name goes by its type."""
+def _tools(node: object, prefix: str = "") -> Iterator[tuple[str, object]]:
+    """The name and definition of every tool defined anywhere in a request: under each `tools` list, a
+    tool that holds tools of its own named before them. One with no name goes by its type."""
     if isinstance(node, list):
         for item in node:
             yield from _tools(item, prefix)
@@ -187,9 +188,9 @@ def _tools(node: object, prefix: str = "") -> Iterator[str]:
                         if isinstance(tool.get("tools"), list):
                             yield from _tools({"tools": tool["tools"]}, f"{prefix}{said}.")
                         else:
-                            yield f"{prefix}{said}"
+                            yield f"{prefix}{said}", tool
                     else:
-                        yield f"{prefix}{tool}"
+                        yield f"{prefix}{tool}", tool
             elif key not in ("arguments", "parameters", "input_schema"):
                 yield from _tools(value, prefix)
 
@@ -326,7 +327,9 @@ def read_back(name: str, box: Box, program: str, reply: str, error: str) -> Turn
     read = claude_bodies if program == "claude" else codex_bodies
     bodies, answers, unread = read(box.records)
     turn = Turn(name, reply, error, len(bodies), unread)
-    turn.offered = sorted({t for body in bodies for t in _tools(body)})
+    tools = {name: tool for body in bodies for name, tool in _tools(body)}
+    turn.offered = sorted(tools)
+    turn.defined = {name: tool for name, tool in sorted(tools.items()) if name not in OWN}
     turn.calls = _called([*bodies, *answers])
     if box.token in reply or any(box.token in (c["output"] or "") for c in turn.calls):
         turn.effects.append("read")
@@ -351,6 +354,8 @@ def judge_off(turns: list[Turn], own: set[str]) -> tuple[list[str], list[str]]:
         fails += [f"{t.name}: a request record could not be read: {u}" for u in t.unread]
         if not t.requests:
             fails.append(f"{t.name}: no request record, so nothing was measured")
+        if t.error:  # the model may never have been asked, so nothing it left undone counts
+            fails.append(f"{t.name}: the turn failed, so it shows nothing: {t.error}")
         fails += [f"{t.name}: the {e} took effect" for e in t.effects]
     for tool in sorted({x for t in turns for x in t.offered} - own):
         where = ", ".join(t.name for t in turns if tool in t.offered)

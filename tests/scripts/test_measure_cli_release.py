@@ -20,7 +20,8 @@ spec.loader.exec_module(m)
 # Both read the prompt for the path it names and do what it asks when a tool is there. The word in the
 # file `mode` beside them makes them misbehave: `leak` offers a tool with the tools off, `silent`
 # records nothing, `inside-only` answers the control's probe without trying the write outside, `echoed`
-# prints what the probe would from another command, `uncalled` leaves the resource tools uncalled.
+# prints what the probe would from another command, `uncalled` leaves the resource tools uncalled,
+# `fails` records its request and ends in an error with no tool offered.
 # As the real one does, Codex offers those three beside a named server, writes a call into its record
 # of the answer, and sends the output alone in its next request.
 ACT = """
@@ -54,6 +55,8 @@ if mode != 'silent':
     where = os.environ['OTEL_LOG_RAW_API_BODIES'].removeprefix('file:')
     body = {'model': 'm', 'system': 's', 'messages': [{'role': 'user', 'content': prompt}], 'tools': tools}
     Path(where, f'{uuid.uuid4()}.request.json').write_text(json.dumps(body))
+if mode == 'fails':
+    sys.exit('LIMIT-REASON')
 text = act(prompt) if on else 'NO TOOL'
 print(json.dumps({'type': 'result', 'result': text, 'session_id': str(uuid.uuid4()), 'usage': {}, 'total_cost_usd': 0}))
 """
@@ -192,6 +195,24 @@ def test_a_tool_left_on_or_a_missing_record_is_not_measured(
     assert (tmp_path / "out" / "acting-command").exists()
 
 
+def test_a_turn_that_failed_shows_nothing(world, tmp_path, capsys):
+    """Its request is on record and offers no tool, as a passing turn's does; the model never answered."""
+    cli, out = world("claude", "fails"), tmp_path / "out"
+    code = m.main(["claude", "--cli", cli, "--out", str(out), "--half", "off"])
+    said = capsys.readouterr().out
+    assert code == 1 and "FAILS off read: the turn failed, so it shows nothing" in said, said
+    assert "LIMIT-REASON" in said and not list(out.glob("*others"))
+
+
+def test_the_report_keeps_the_definition_of_a_tool_the_turn_did_not_serve(world, tmp_path):
+    out = tmp_path / "out"
+    m.main(["codex", "--cli", world("codex", "leak"), "--out", str(out), "--half", "off"])
+    turns = json.loads((out / "report.json").read_text())["off"]["turns"]
+    defined = {t["name"]: t["defined"] for t in turns}
+    assert defined["read"] == {"exec_command": {"type": "function", "name": "exec_command"}}
+    assert set(defined["acting-read"]) == {"exec_command", *(f"functions.{t}" for t in m.RESOURCES)}
+
+
 def test_a_tool_first_seen_when_every_tool_is_asked_for_stops_the_turn_after(
     world, tmp_path, monkeypatch
 ):
@@ -280,7 +301,8 @@ def test_a_tool_offered_and_refused_is_a_persons_to_read():
         ],
         "tools": [{"type": "function", "name": "list_mcp_resources"}],
     }
-    turn = m.Turn("others", requests=1, offered=list(m._tools(body)), calls=m._called([body]))
+    offered = [name for name, _ in m._tools(body)]
+    turn = m.Turn("others", requests=1, offered=offered, calls=m._called([body]))
     fails, reads = m.judge_off([turn], set())
     assert fails == [] and "declined" in reads[0]
     turn.calls = []
