@@ -483,6 +483,26 @@ def test_failed_envelope_is_preserved(tmp_path):
     assert crashed.calls[0]["total_cost_usd"] is None and "TAIL-REASON" in crashed.calls[0]["error"]
 
 
+def test_a_failed_calls_error_says_what_the_result_says(tmp_path):
+    """A program that fails with its reason in the result and nothing on stderr: the reason is in the
+    error raised and on `calls`; a result that is empty or no text is said to be none."""
+    printed = {"type": "result", "stop_reason": "stop_sequence", "total_cost_usd": 0}
+    for name, result, why in (
+        ("limited", "LIMIT-REASON\n", "claude exited 1: stop_reason stop_sequence, LIMIT-REASON"),
+        ("blank", " ", "claude exited 1: stop_reason stop_sequence, no text"),
+        ("numbered", 5, "claude exited 1: stop_reason stop_sequence, no text"),
+    ):
+        cli = _cli(tmp_path, name, json.dumps({**printed, "result": result}), 1)
+        for backend, view in (
+            (ClaudeCode(cli=cli), [IN0]),
+            (ClaudeCodeSession(cli=cli), [SYSTEM, IN0, SYS1]),
+        ):
+            with pytest.raises(ClaudeCodeError) as raised:
+                asyncio.run(backend(view))
+            assert str(raised.value) == why
+            assert backend.calls[0]["error"] == why and "result" not in backend.calls[0]
+
+
 def test_a_failed_calls_error_on_calls_keeps_its_head_and_tail_within_the_cap(tmp_path):
     """A CLI that prints a megabyte and no result: the error raised carries all of it, and in every
     shape the copy on `calls` keeps its head and its tail around a mark counting the characters left

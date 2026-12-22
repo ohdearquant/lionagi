@@ -753,9 +753,15 @@ async def _exec(
         )
         detail = err.decode(errors="replace").strip()
         if not detail:
+            # the result's text is the reason when there is any: a usage limit is told there, under a
+            # stop_reason that says nothing of it
             stop = envelope.get("stop_reason") if envelope else None
+            said = data.get("result") if envelope else None
+            said = said.strip() if isinstance(said, str) else ""
             detail = (
-                f"stop_reason {stop}, no text" if stop else out.decode(errors="replace").strip()
+                f"stop_reason {stop}, {said or 'no text'}"
+                if stop
+                else out.decode(errors="replace").strip()
             )
         raise ClaudeCodeError(f"claude exited {proc.returncode}: {detail}", envelope)
     try:
