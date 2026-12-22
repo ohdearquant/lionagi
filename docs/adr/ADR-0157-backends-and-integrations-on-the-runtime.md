@@ -142,6 +142,13 @@ source of 0.177.1 reads, Codex still takes the machine's configuration (`/etc/co
 managed one and a trusted project's, and an MCP server named in any of them is started beside the
 turn's and its tools offered to the model. No argument the backend passes says otherwise.
 
+This was reproduced once, on 2026-12-22, with 0.177.1 in a container and a stand-in for the model that
+kept each request it was sent. With a server named in `/etc/codex/config.toml`, the request of a chat
+backend without this check held the name of that server's tool, which stood nowhere else in the run;
+with no such file it did not. With the check, and the same file, no request was sent and the refusal
+named the server. The search for that name in the request is the evidence. A managed configuration
+and a project's were not tried.
+
 So before each attempt, and before any prompt goes out, the backend asks the program for its servers
 (`codex mcp list --json`) in the turn's directory, under the turn's settings and environment. The
 attempt goes out only when the list holds the turn's server, on and with the command, arguments and
