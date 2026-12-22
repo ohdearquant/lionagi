@@ -169,7 +169,19 @@
       "layer": "adapter",
       "owner": "handlers"
     },
+    "lionagi.handlers.builtin": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.code": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
     "lionagi.handlers.function": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.shell": {
       "layer": "adapter",
       "owner": "handlers"
     },

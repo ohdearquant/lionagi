@@ -577,8 +577,10 @@ such as `/bin/sleep`. A group left holding only such descendants would have
 no readable member, so nothing would be signalled. The spawn therefore goes
 through a small launcher (`lionagi/ln/_group_launcher.py`, described by
 `GroupLaunch`): it forks a sentinel into the new group, closes its own copy
-of a lifeline pipe, and execs the CLI in its own pid. The returned pid,
-start time and exit status are the CLI's, and the CLI holds neither pipe.
+of a lifeline pipe, waits until the spawner has bound its pid to the spawn,
+and execs the CLI in its own pid. The returned pid,
+start time and exit status are the CLI's, and the CLI holds none of the
+launcher's pipes.
 The sentinel inherits the marker and keeps its standard streams on
 `/dev/null`, so it never delays stdout EOF. It stays readable for as long
 as the group lives, so teardown can still end the group, sentinel included.
@@ -594,6 +596,14 @@ The same launcher starts a declared secret lookup, a flow's command step, a
 scheduled command, the bash tool's command, an external hook and both
 terminal-notice commands. It adds about 10 ms to each spawn: the launcher is
 a second Python interpreter started before the command.
+
+A provider CLI, a declared secret lookup and a terminal notice sent from the
+event loop are started with `GroupLaunch.spawn()`. The launcher runs the
+command only once it is released, which happens after the start has returned,
+so a start abandoned before that closes the launch: the launcher and its
+sentinel end and the command never runs. `spawn()` also bounds how long asyncio
+can wait for that child. In Python 3.11 and 3.12 the wait has no end when the
+loop closes before the child's pipes are connected.
 
 The sentinel signals nothing. When the call is over, whether the command
 finished or was ended, the lifeline is closed and the sentinel leaves the

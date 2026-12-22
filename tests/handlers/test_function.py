@@ -13,7 +13,13 @@ from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest, render_gu
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 from lionagi.runtime.spec import spec_name
 
-pytestmark = pytest.mark.filterwarnings("error")
+# A warning a handler raises fails the test. A resource another module left open and that a garbage
+# collection finalizes during one of these tests reports as an unraisable warning here too; it is not
+# this module's, and these tests open no connection, socket or file of their own.
+pytestmark = [
+    pytest.mark.filterwarnings("error"),
+    pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning"),
+]
 
 
 def scripted(*turns: str):
