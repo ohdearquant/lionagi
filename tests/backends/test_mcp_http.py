@@ -117,16 +117,21 @@ def answer(message: dict, result: Any) -> dict:
 async def _listens(server: Server, start):
     """What `start` listens with, answered by `server`. Every connection is gone when this is left: one
     still open when the loop ends would be reported in whichever test runs when it is collected."""
-    held: dict[Any, asyncio.StreamWriter] = {}
+    held: set[Any] = set()  # each connection's task
+    busy: set[Any] = set()  # those the server has not finished with
     over = False
 
     async def accept(reader, writer):
-        if over:
-            writer.transport.abort()
-            return
-        held[asyncio.current_task()] = writer
-        with contextlib.suppress(asyncio.CancelledError):
-            await server(reader, writer)
+        task = asyncio.current_task()
+        held.add(task)
+        if not over:
+            busy.add(task)
+            with contextlib.suppress(asyncio.CancelledError):
+                await server(reader, writer)
+            busy.discard(task)
+        writer.close()
+        with contextlib.suppress(ConnectionError):
+            await writer.wait_closed()
 
     listening = await start(accept)
     try:
@@ -134,12 +139,10 @@ async def _listens(server: Server, start):
     finally:
         over = True
         listening.close()
-        for task, writer in held.items():
+        for task in busy:
             task.cancel()
-            writer.transport.abort()
-        await asyncio.gather(*held, return_exceptions=True)
+        await asyncio.gather(*held)
         await listening.wait_closed()
-        await asyncio.sleep(0)
 
 
 def _go(server: Server, main, monkeypatch, **kw: Any) -> Any:
