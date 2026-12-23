@@ -31,6 +31,9 @@ _OURS = frozenset({
     "accept", "accept-encoding", "connection", "content-length", "content-type", "host",
     "mcp-protocol-version", "mcp-session-id", "transfer-encoding",
 })  # fmt: skip
+_DIGITS = (
+    string.ascii_uppercase + string.ascii_lowercase + string.digits + "+/"
+)  # base64's, in order
 _CODED = string.ascii_letters + string.digits + "+/-_=%"  # what base64 or hex is written in
 _MAYBE = "the call may have run, and it is not sent again"
 # a failure before any of the request was sent; after any other, the server may have it
@@ -62,8 +65,9 @@ class MCPHTTPClient(MCPConnection):
 
     `headers` go with every request to that address, and are where a credential belongs: no error of
     this client's and no printed form of it holds a value given there, as it was sent or
-    percent-encoded, escaped, in base64 or in hex. `timeout` bounds the start and
-    each listing, every page of it together; `call_timeout`, when given, each tool call.
+    percent-encoded, escaped, in base64 or in hex. One of fewer than three characters is looked for in
+    base64 or hex only where it stands alone. `timeout` bounds the start and each listing, every page
+    of it together; `call_timeout`, when given, each tool call.
 
     A call is sent once. One whose connection fails after the server may have it fails, saying it may
     have run; the next call opens a connection of its own. A server that no longer knows the session
@@ -386,8 +390,8 @@ def _shown(values: Iterable[str]) -> tuple[re.Pattern[str], re.Pattern[str], int
     forms = {form for part in parts for form in (part, repr(part)[1:-1], json.dumps(part)[1:-1])}
     longest = max(map(len, forms), default=0) * len(r"\u0000")
     raws = [part.encode() for part in parts]
-    within = _any(code for raw in raws for code in _codes(raw)).pattern
-    alone = _any(code for raw in raws for code in _alone(raw)).pattern
+    within = "|".join(code for raw in raws if len(raw) > 2 for code in _within(raw)) or "(?!)"
+    alone = _any(code for raw in raws if len(raw) < 3 for code in _alone(raw)).pattern
     coded = re.compile(rf"{within}|(?<![A-Za-z0-9])(?:0x)?(?:{alone})(?![A-Za-z0-9])")
     return _any(forms), coded, longest
 
@@ -399,21 +403,38 @@ def _any(forms: Iterable[str]) -> re.Pattern[str]:
     return re.compile("|".join("".join(map(_spelled, form)) for form in ordered) or "(?!)")
 
 
-def _codes(raw: bytes) -> Iterator[str]:
-    """`raw` in hex, and in either alphabet of base64 wherever in a longer text it may stand: only the
-    groups of three bytes it fills there, so that no neighbour decides a character. Fewer than eight
-    characters are left out, as ordinary text could hold them; `_alone` has those."""
-    codes = [raw.hex(), raw.hex().upper()]
-    for start in range(3):
-        whole = raw[start:]
-        code = base64.b64encode(whole[: len(whole) // 3 * 3]).decode()
-        codes += [code, code.replace("+", "-").replace("/", "_")]
-    return (code for code in codes if len(code) >= 8)
+def _within(raw: bytes) -> Iterator[str]:
+    """Patterns of `raw` in hex, and in either alphabet of base64 wherever in a longer text it may stand.
+    Each character of base64 holds six bits, so one at either end of `raw` may hold bits of a
+    neighbour's too: it is matched by those that are `raw`'s."""
+    yield _any((raw.hex(), raw.hex().upper())).pattern
+    for before in range(3):
+        after = -(before + len(raw)) % 3
+        least, most = (
+            base64.b64encode(other * before + raw + other * after).decode()
+            for other in (b"\x00", b"\xff")
+        )
+        yield "".join(map(_between, least, most))
+
+
+def _between(least: str, most: str) -> str:
+    """A pattern of the base64 characters that agree with these two in every bit the two share; nothing
+    when they share none."""
+    low = _DIGITS.index(least)
+    free = low ^ _DIGITS.index(most)
+    if free == 63:
+        return ""
+    chars = [char for at, char in enumerate(_DIGITS) if at & ~free == low]
+    plain = "".join(char for char in chars if char.isalnum())
+    ways = [_spelled(way) for char in chars if char in "+/" for way in (char, "-_"[char == "/"])]
+    if plain:
+        ways.append(_spelled(plain) if len(plain) == 1 else f"[{plain}]")
+    return f"(?:{'|'.join(ways)})"
 
 
 def _alone(raw: bytes) -> Iterator[str]:
-    """`raw` of any length in hex, and in either alphabet of base64 with and without its padding, to be
-    matched only where no letter or digit stands beside it: a short one is known by standing alone."""
+    """`raw` in hex, and in either alphabet of base64 with and without its padding, for one so short that
+    ordinary words hold its codes: it is known only by having no letter or digit beside it."""
     yield raw.hex()
     yield raw.hex().upper()
     for code in (base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode()):

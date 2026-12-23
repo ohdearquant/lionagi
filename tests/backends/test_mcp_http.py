@@ -113,13 +113,41 @@ def answer(message: dict, result: Any) -> dict:
     return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
 
+@contextlib.asynccontextmanager
+async def _listens(server: Server, start):
+    """What `start` listens with, answered by `server`. Every connection is gone when this is left: one
+    still open when the loop ends would be reported in whichever test runs when it is collected."""
+    held: dict[Any, asyncio.StreamWriter] = {}
+    over = False
+
+    async def accept(reader, writer):
+        if over:
+            writer.transport.abort()
+            return
+        held[asyncio.current_task()] = writer
+        with contextlib.suppress(asyncio.CancelledError):
+            await server(reader, writer)
+
+    listening = await start(accept)
+    try:
+        yield listening
+    finally:
+        over = True
+        listening.close()
+        for task, writer in held.items():
+            task.cancel()
+            writer.transport.abort()
+        await asyncio.gather(*held, return_exceptions=True)
+        await listening.wait_closed()
+        await asyncio.sleep(0)
+
+
 def _go(server: Server, main, monkeypatch, **kw: Any) -> Any:
     """Run `main(client)` with a client of `server`, not yet started."""
 
     async def whole():
         with tempfile.TemporaryDirectory(prefix="mh-") as directory:
             path = os.path.join(directory, "s")
-            listening = await asyncio.start_unix_server(server, path=path)
 
             def connects(url, timeout):
                 return httpx.AsyncClient(
@@ -132,11 +160,11 @@ def _go(server: Server, main, monkeypatch, **kw: Any) -> Any:
             monkeypatch.setattr(mcp_http, "_open", connects)
             kw.setdefault("headers", {"Authorization": f"Bearer {TOKEN}"})
             client = MCPHTTPClient("far", "http://127.0.0.1:1/mcp", **kw)
-            try:
-                return await main(client)
-            finally:
-                await client.close()
-                listening.close()
+            async with _listens(server, lambda accept: asyncio.start_unix_server(accept, path)):
+                try:
+                    return await main(client)
+                finally:
+                    await client.close()
 
     return asyncio.run(asyncio.wait_for(whole(), 30))
 
@@ -474,9 +502,37 @@ def test_a_short_header_standing_alone_in_base64_or_hex_is_taken_out(value):
             assert client._without(f"no: {shown}, '{shown}'") == "no: [header], '[header]'"
 
 
-def test_a_short_headers_base64_within_a_word_is_left():
+@pytest.mark.parametrize("lead", ["", "x", "xy"])
+@pytest.mark.parametrize("value", ["abc", "~?~", "s3cr", "Q7+/z", "Bearer secret"])
+def test_a_short_header_in_base64_or_hex_is_taken_out_wherever_it_stands(value, lead):
+    """In the code of a longer text, and with letters right beside the code."""
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": value})
+    for tail in ("", "x", "xy"):
+        raw = f"{lead}{value.rpartition(' ')[2]}{tail}".encode()
+        standard = base64.b64encode(raw).decode()
+        for code in (
+            standard,
+            base64.urlsafe_b64encode(raw).decode(),
+            quote(standard, safe=""),
+            raw.hex(),
+            raw.hex().upper(),
+        ):
+            for shown in (code, f"x{code}", f"{code.rstrip('=')}x"):
+                assert client._without(f"no: {shown}, '{shown}'") == "no: [header], '[header]'"
+
+
+@pytest.mark.parametrize("lead", ["", "x", "xy"])
+@pytest.mark.parametrize("other", ["abb", "cbc", "aBc"])
+def test_the_base64_and_hex_of_another_value_are_left(other, lead):
     client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": "abc"})
-    for text in ("no: xYWJj 1616263", "no: YWJjx 6162631"):
+    raw = f"{lead}{other}".encode()
+    text = f"no: {base64.b64encode(raw).decode()} {raw.hex()}"
+    assert client._without(text) == text
+
+
+def test_the_base64_of_two_characters_within_a_word_is_left():
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": "ab"})
+    for text in ("no: xYWI 16162", "no: YWIx 61621"):
         assert client._without(text) == text
 
 
@@ -756,16 +812,16 @@ def test_a_loopback_server_is_reached_past_a_proxy_the_environment_names(monkeyp
         monkeypatch.delenv(name, raising=False)
     server = Server()
 
-    async def main():
+    async def start(accept):
         try:
-            listening = await asyncio.start_server(server, "127.0.0.1", 0)
+            return await asyncio.start_server(accept, "127.0.0.1", 0)
         except PermissionError:
             pytest.skip("no loopback port may be bound here")
-        port = listening.sockets[0].getsockname()[1]
-        try:
+
+    async def main():
+        async with _listens(server, start) as listening:
+            port = listening.sockets[0].getsockname()[1]
             async with MCPHTTPClient("far", f"http://127.0.0.1:{port}/mcp") as client:
                 return await client.call("echo", {"text": "x"})
-        finally:
-            listening.close()
 
     assert asyncio.run(asyncio.wait_for(main(), 30)) == "x"
