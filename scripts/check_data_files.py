@@ -60,12 +60,10 @@ def _resolve_base(requested: str | None) -> str:
     if len(parents) >= 3:
         return os.fsdecode(parents[1])
 
-    for ref in ("origin/dev/lionagi", "origin/main"):
-        try:
-            return _git("merge-base", "HEAD", ref).decode("ascii").strip()
-        except GitError:
-            continue
-    raise GitError("cannot resolve a base; tried origin/dev/lionagi and origin/main")
+    try:
+        return _git("merge-base", "HEAD", "origin/main").decode("ascii").strip()
+    except GitError as exc:
+        raise GitError("cannot resolve a base; tried origin/main") from exc
 
 
 def _check(base: str) -> int:
