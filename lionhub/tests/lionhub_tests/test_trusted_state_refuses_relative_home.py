@@ -126,7 +126,11 @@ CONSUMERS: dict[str, tuple[str, Callable[..., object], Callable[[Path, object], 
     "child-sandbox-home-credentials": (
         "lionagi's own .env",
         lambda mp: _home_credentials(),
-        lambda home, got: [Path(os.path.expanduser(p)) for p in got] == [home / ".env"],
+        # the usual home's own is named beside it, whichever home is in use
+        lambda home, got: (
+            [Path(os.path.expanduser(p)) for p in got]
+            == [home / ".env", Path.home() / ".lionagi" / ".env"]
+        ),
     ),
 }
 
