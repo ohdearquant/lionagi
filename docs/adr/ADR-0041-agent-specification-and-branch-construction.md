@@ -6,11 +6,53 @@
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
-  Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted
+  Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted;
+  Amendment 19 (2026-12-23) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 19 (2026-12-23) — the gemini-cli policy never opens the keychain
+
+**Status: Accepted (2026-12-23).**
+
+This amendment replaces the exception Amendment 4 makes in its "No keychain service" decision, from
+"`child_sandbox.agy_keychain` in the global settings" to the end of that bullet, and the two
+sentences of Amendment 9 that describe the same setting. The rest of both amendments stands.
+
+The exception let one confined process reach `com.apple.SecurityServer`, and with it any keychain
+item whose access list admits `/usr/bin/security`. It existed because Antigravity CLI 1.5.19 and
+1.5.20 read their sign-in from the login keychain. Antigravity CLI 1.6.1 does not need it: with the
+setting off, it completed a one-turn probe and a 24-minute review run, both under this policy. 1.6.1
+is the version measured, not a known minimum.
+
+Decision:
+
+- **No policy opens the keychain.** `SeatbeltPolicy` has no switch for the keychain service, and the
+  gemini-cli policy leaves out no unreadable entry for `~/Library/Keychains`. A `deny_read` entry for
+  that folder holds for this policy as it does for every other.
+- **The setting is accepted and does nothing.** `child_sandbox.agy_keychain` must still be true or
+  false, and is still refused in an `extends` file or a `profiles` entry. When it is true, the launch
+  goes ahead under the same policy and logs one warning, which names the settings file read, says the
+  setting does nothing, and says to install Antigravity CLI 1.6.1 or newer.
+- **`agy_keychain_allowed` is deprecated.** It returns False and emits a `DeprecationWarning`. It and
+  the setting are removed together, no sooner than the first minor release after the one that ships
+  the warning.
+- **A failed sign-in offers no switch.** Under the sandbox the error says that an Antigravity CLI
+  that keeps its sign-in in the login keychain cannot read it there, and to install a newer one.
+
+A person whose Antigravity CLI reads its sign-in from the login keychain upgrades it, or runs it
+themselves outside lionagi, where this policy does not apply.
+
+Required checks:
+
+- With the setting on, the policy text is the one built with it off, and a `deny_read` entry for the
+  login keychain folder or a file in it stays denied.
+- A launch with the setting on logs one warning naming the settings file, and one with it off logs
+  none.
+- `agy_keychain_allowed` returns False with the setting on, and warns.
+- The sign-in error under the sandbox names no setting, with the setting on or off.
 
 ## Amendment 18 (2026-12-12) — Environment grants for individual stdio MCP servers
 
@@ -846,7 +888,8 @@ Decision:
     denies the keychain service unless the global setting `child_sandbox.agy_keychain` is true
     (`lionhub/src/lionhub/agent/child_sandbox.py::agy_keychain_allowed`), and that setting opens
     it to the agy policy alone. Turning it on lets a confined agy sign in; it does not lift this
-    refusal, which rests on the missing tool record.
+    refusal, which rests on the missing tool record. (Amendment 19 ends this: the setting does
+    nothing, and no policy opens the service.)
 
   Open: under these rules a caller whose leg profile runs on codex or gemini-cli can launch no leg
   at all, since none runs on the caller's machine either. That narrows the usual verbs for those
@@ -1414,8 +1457,8 @@ Decision:
   `/usr/bin/security` reads the folder's metadata before it asks the service, so with the folder
   denied the lookup alone does not sign the CLI in (measured with Antigravity CLI 1.5.20). An agent
   profile's `deny_read` entry for the folder still holds. No other policy takes either.
-  Antigravity CLI 1.6.1 completes a turn with the setting off, so a launch with it on logs a
-  warning that names what it exposes.
+  Antigravity CLI 1.6.1 completes a turn with the setting off. Amendment 19 replaces this
+  exception: the setting does nothing, and no policy opens the service.
 - **The gemini-cli policy.** On a host with the sandbox, lionagi runs the whole CLI process under
   a policy built by `SeatbeltPolicy.for_workspace`, and leaves the CLI's own `--sandbox` flag out,
   since macOS refuses a second sandbox inside the first. Writes go under the working directory,
