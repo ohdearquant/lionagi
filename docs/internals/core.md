@@ -427,7 +427,10 @@ models.
 
 ## `models/`
 
-**`_build_model.py`** — `build_model_type` is deliberately **uncached**:
+**`_build_model.py`** — `build_model_type` turns `FieldModel`s into fields and
+validators and hands them to the constructor of the same name in
+`adapters/spec_adapters/_pydantic_model.py`. That constructor imports nothing from
+`lionagi.models`, so the spec adapter works without it, and is deliberately **uncached**:
 `FieldInfo` and validator inputs can be mutable. The Operative-construction
 cache one layer up (`adapters/spec_adapters/pydantic_field.py`) caches only
 immutable schemas, keyed by the actual base-class **object identity** plus

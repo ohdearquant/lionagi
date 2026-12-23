@@ -105,6 +105,10 @@
       "layer": "adapter",
       "owner": "data_adapters"
     },
+    "lionagi.adapters.spec_adapters._pydantic_model": {
+      "layer": "adapter",
+      "owner": "data_adapters"
+    },
     "lionagi.adapters.spec_adapters.pydantic_field": {
       "layer": "adapter",
       "owner": "data_adapters"

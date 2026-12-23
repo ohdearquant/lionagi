@@ -512,12 +512,12 @@ class TestEdgeCases:
         assert tuple(renamed_model.model_fields) == ("renamed",)
 
     def test_model_cache_constructs_one_class_under_concurrency(self, monkeypatch):
-        from lionagi.models import _build_model
+        from lionagi.adapters.spec_adapters import _pydantic_model
 
         class CacheBase(BaseModel):
             pass
 
-        original = _build_model.build_model_type
+        original = _pydantic_model.build_model_type
         build_calls = []
 
         def slow_build(*args, **kwargs):
@@ -525,7 +525,7 @@ class TestEdgeCases:
             time.sleep(0.05)
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(_build_model, "build_model_type", slow_build)
+        monkeypatch.setattr(_pydantic_model, "build_model_type", slow_build)
         fields = Operable((Spec(int, name="value"),))
         barrier = Barrier(2)
 
