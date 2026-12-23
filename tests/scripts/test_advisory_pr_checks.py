@@ -302,7 +302,7 @@ def _values(node: object, key: str) -> list[object]:
 
 
 def _yaml_files() -> list[Path]:
-    # The nightly job stages its setup action under .github, along with other
+    # The release job stages its setup action under .github, along with other
     # files from the sparse checkout. Read workflow and action definitions.
     root = WORKFLOWS.parent
     return sorted(

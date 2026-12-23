@@ -330,10 +330,10 @@ jobs:
         #   - every other pull request runs the two ends, 3.11 and 3.14.
         #   - pushes to main and develop, and manual runs unless they ask for
         #     `endpoints`, run the full supported set.
-        # A failure exclusive to 3.12 or 3.13 in a pull request into
-        # dev/lionagi is therefore found by the pull request that takes
-        # dev/lionagi into main, or by the nightly dev/lionagi matrix; the
-        # release workflow runs the full set before it publishes. Every leg waits for a runner from the account's shared
+        # A failure exclusive to 3.12 or 3.13 in a pull request into another
+        # branch is therefore found by the pull request that takes that branch
+        # into main; the release workflow runs the full set before it
+        # publishes. Every leg waits for a runner from the account's shared
         # concurrency, and the full set on each pull request held that queue
         # for hours on a busy day. If `changes` fails or is skipped its outputs
         # are empty, which selects the two ends on a pull request.
