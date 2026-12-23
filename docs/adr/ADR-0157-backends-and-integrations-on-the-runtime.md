@@ -202,7 +202,14 @@ and runs a command-line backend as that actor's model. D6 then holds as written:
 tools are off, its only tools are those handlers, and each call is checked, sent once and recorded.
 The program is handed the turn's server and never the workspace's: not its address, and not the
 credential the host holds for it. A backend whose release is measured under D6 may be used, Codex
-included. This takes the place of ADR-0041 Amendment 9, which put the same requirement into the 1.x
+included.
+
+What this bounds is the model's actions, not the program's process. The program is trusted code that
+runs on the host as the host's user, with that user's files and network, and nothing the model asks
+for reaches those through it while its own tools are off. Isolating the process itself is the host's,
+as D6 says of one process of a user from another, and this record does not claim it.
+
+This takes the place of ADR-0041 Amendment 9, which put the same requirement into the 1.x
 daemon and is withdrawn. The application that starts such an agent, who may start one, and which
 workspace a caller has are the host's (ADR-0147 D5) and are not part of lionagi 2.
 
@@ -232,8 +239,10 @@ speaks MCP's Streamable HTTP transport, under these rules:
   client does not open another session under a running agent, whose earlier calls the new one would
   not know.
 - **Limits.** The bounds on a message's size, a listing, and the time a start, a listing and a call may
-  take are the ones the client has over standard streams. A call given up on is cancelled at the
-  server, and the wait for the server to take that notice is bounded.
+  take are the ones the client has over standard streams. When a call is given up on, the client asks
+  the server to cancel it and waits a bounded time for that notice to be taken. The notice may not
+  arrive, and a server may not stop a call it has begun, so such a call may still run to its end. It
+  is not sent again, and the session and later calls go on.
 
 Each rule has its own test against a stand-in server. The older transport, with one address for events
 and another for messages, is not spoken.
