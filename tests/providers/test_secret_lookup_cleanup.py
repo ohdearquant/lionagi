@@ -160,6 +160,10 @@ def install_fake(monkeypatch):
     )
 
     def install(proc):
+        if proc.stdout.overflow or proc.initial_failure:
+            # the read itself ends these: a loaded machine must not reach the deadline first
+            monkeypatch.setattr(secret_lookup, "_LOOKUP_TIMEOUT_SECONDS", _REACHED)
+
         async def spawn(*args, **kwargs):
             # No leader start time, as when the child cannot be bound to the spawn.
             return proc, None

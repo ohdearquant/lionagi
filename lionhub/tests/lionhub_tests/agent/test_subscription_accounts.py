@@ -9,6 +9,7 @@ reaches it, and the replacement asserts the exact command it was given."""
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -504,6 +505,15 @@ def test_a_full_table_beside_a_token_file_still_names_its_env_file(logins, tmp_p
         f'[claude_code.alpha]\ndotenv = {{ file = "{env_file}", var = "T" }}\nmax_concurrent = 2\n',
     )
     assert str(env_file) in accounts.credential_paths()
+
+
+def test_a_relative_home_in_use_adds_no_relative_path_to_the_deny_list(logins, monkeypatch):
+    monkeypatch.setattr("lionhub.orchestration.spawn.global_profile_codex_homes", lambda: ())
+    monkeypatch.setenv(accounts.LOGINS_DIR_ENV, str(logins))
+    monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", Path("one-run"))
+    listed = accounts.credential_paths()
+    assert str(logins) in listed
+    assert not [path for path in listed if "one-run" in path]
 
 
 def test_a_table_beside_a_token_file_with_more_than_a_cap_is_still_defined_twice(logins):

@@ -107,7 +107,8 @@ def _agy_keychain_sign_in() -> str:
     return (
         "agy reads its sign-in from the macOS login keychain through /usr/bin/security, and the "
         "sandbox lionagi runs it in keeps the keychain service out of its reach, so signing in "
-        "again does not help. To let it in, set `child_sandbox: {agy_keychain: true}` in "
+        "again does not help. agy 1.6.1 signs in without that service, so install a newer agy "
+        "first. To let it in, set `child_sandbox: {agy_keychain: true}` in "
         f"{user_settings_path(check=False)}; agy can then read ~/Library/Keychains, even where "
         "child_sandbox.deny_read names it, and any command agy runs can ask /usr/bin/security "
         "for any keychain item whose access list admits that tool."
@@ -173,8 +174,8 @@ def _confined_agy_argv(
     global settings set ``child_sandbox.agy_keychain``.
     The agent profile's ``deny_read`` entries are unreadable to it as well. The keychain service
     stays out of reach, and the login keychain folder as unreadable as the settings make it, unless
-    the global settings set ``child_sandbox.agy_keychain`` (``agy_keychain_allowed``), since agy
-    reads its sign-in from the login keychain.
+    the global settings set ``child_sandbox.agy_keychain`` (``agy_keychain_allowed``), since some
+    agy versions read their sign-in from the login keychain; a launch with it set logs a warning.
     ``read_only`` (the agent profile's key, ADR-0041 Amendment 15) takes the working directory out
     of the writable roots, so the run writes only under the temporary directory and
     ``_AGY_STATE_DIRS``; the include directories are not writable roots either.
@@ -242,6 +243,13 @@ def _confined_agy_argv(
     if output_dir:
         state.append(Path(_output_dir_root(output_dir)))
     keychain = agy_keychain_allowed()
+    if keychain:
+        log.warning(
+            "child_sandbox.agy_keychain is on in %s: any command this gemini-cli run starts can "
+            "ask /usr/bin/security for any keychain item whose access list admits that tool. agy "
+            "1.6.1 signs in with it off; turn it off unless your agy cannot.",
+            user_settings_path(check=False),
+        )
     keychain_dir = Path(os.path.expanduser(_AGY_KEYCHAIN_DIR))
     deny_read = [
         p
