@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from lionagi.backends import claude_code
 from lionagi.backends.claude_code import ClaudeCode, ClaudeCodeError, ClaudeCodeSession
-from lionagi.runtime import Actor, Kind, Message, Profile, Run, RunRequest
+from lionagi.runtime import Actor, Kind, Message, Profile, Run, RunRequest, _child
 
 RELEASE = "9.9.9"
 _VERSION = claude_code._version  # the real read of the program's release, for the cases about it
@@ -388,14 +388,14 @@ def test_cancelling_a_call_stops_the_child(tmp_path, monkeypatch):
     cli.write_text("#!/bin/sh\nsleep 30\n")
     cli.chmod(0o755)
     procs = []
-    real = asyncio.create_subprocess_exec
+    real = _child.start
 
     async def capturing(*args, **kwargs):
         proc = await real(*args, **kwargs)
         procs.append(proc)
         return proc
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", capturing)
+    monkeypatch.setattr(_child, "start", capturing)
 
     async def main():
         task = asyncio.create_task(claude_code._exec(str(cli), [], "hi", model=None, timeout=30))
@@ -1266,18 +1266,17 @@ def test_a_failure_of_one_run_while_another_is_current_starts_only_its_own_sessi
     )
 
 
-def test_a_timeout_after_the_cli_exited_still_stops_what_it_left_holding_the_pipes(tmp_path):
-    # the group was killed only while the CLI ran; its exited leader's child still held stdout, the
-    # kill was skipped and the drain waited on that child with no deadline
+def test_what_the_cli_left_holding_its_pipes_is_stopped_as_the_cli_exits(tmp_path):
+    # the child it left holds stdout: the call must neither wait for that child nor leave it running
     cli = tmp_path / "claude"
     cli.write_text(
         f"#!/bin/sh\ncat > /dev/null\nsleep 30 &\necho $! > {tmp_path / 'child'}\nexit 0\n"
     )
     cli.chmod(0o755)
     t0 = time.monotonic()
-    with pytest.raises(ClaudeCodeError, match="timed out|did not answer"):
+    with pytest.raises(ClaudeCodeError, match="unparseable"):
         asyncio.run(
-            asyncio.wait_for(claude_code._exec(str(cli), [], "hi", model=None, timeout=0.5), 15)
+            asyncio.wait_for(claude_code._exec(str(cli), [], "hi", model=None, timeout=20), 25)
         )
     assert time.monotonic() - t0 < 10
     child = int((tmp_path / "child").read_text())
@@ -1288,7 +1287,7 @@ def test_a_timeout_after_the_cli_exited_still_stops_what_it_left_holding_the_pip
             break
         time.sleep(0.01)
     else:
-        raise AssertionError(f"the CLI's child {child} outlived the timed-out call")
+        raise AssertionError(f"the CLI's child {child} outlived the call")
 
 
 def _forking(*texts: str):

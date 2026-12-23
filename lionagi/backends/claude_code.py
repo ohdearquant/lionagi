@@ -48,13 +48,11 @@ touched.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import math
 import os
 import re
 import shutil
-import signal
 import time
 import uuid
 from collections import Counter
@@ -62,6 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
+from lionagi.runtime import _child
 from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
 
 __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
@@ -587,26 +586,12 @@ async def _version(cli: str, env: dict[str, str] | None) -> tuple[int | None, st
     did not end in time, and what it printed. The child is stopped on a timeout or a cancel, as a
     call's is; one that cannot start printed nothing."""
     try:
-        proc = await asyncio.create_subprocess_exec(
-            cli,
-            "--version",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=_child_env(env),
-            start_new_session=True,
-        )
+        proc = await _child.start(cli, "--version", env=_child_env(env))
     except OSError as e:
         return None, f"it could not start: {e.strerror or e}"
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), _RELEASE_S)
-    except (TimeoutError, asyncio.CancelledError) as e:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        await proc.wait()
-        await proc.communicate()
-        if isinstance(e, asyncio.CancelledError):
-            raise
+        out, err = await proc.communicate(None, _RELEASE_S)
+    except TimeoutError:
         return None, f"nothing within {_RELEASE_S}s"
     return proc.returncode, (out + err).decode(errors="replace")
 
@@ -717,30 +702,17 @@ async def _exec(
     # or name them again after them
     argv += ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await _child.start(
             *argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=str(cwd) if cwd else None,
+            stdin=True,
+            cwd=cwd or None,
             env={**_child_env(env), **_SWITCHES},  # last, as the flags are
-            start_new_session=True,  # the CLI's whole process group: a kill ends its children too
         )
     except OSError as e:
         raise ClaudeCodeError(f"claude could not start: {type(e).__name__}: {e}") from None
     try:
-        out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=timeout)
-    except (TimeoutError, asyncio.CancelledError) as e:
-        # the child is this backend's to stop: a cancelled task must not leave it running, nor a
-        # grandchild holding the pipes open past the loop's end. The group, whether or not its leader
-        # has exited: a child the leader left behind can hold the pipes open, and the drain below
-        # would wait on it with no deadline
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        await proc.wait()
-        await proc.communicate()  # drains and closes the pipes the cancelled read left open
-        if isinstance(e, asyncio.CancelledError):
-            raise
+        out, err = await proc.communicate(prompt.encode(), timeout)
+    except TimeoutError:
         raise ClaudeCodeError(f"claude did not answer within {timeout}s") from None
     if proc.returncode != 0:
         # the CLI reports some failures as a JSON result on stdout with nothing on stderr: a turn the

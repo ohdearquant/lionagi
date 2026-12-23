@@ -3,6 +3,7 @@ result returned with each stream bounded, the child given the kept environment n
 line's process group ended when it ends, when its deadline passes, or when the call is cancelled."""
 
 import asyncio
+import gc
 import os
 import shlex
 import subprocess
@@ -16,7 +17,6 @@ from lionagi.backends import claude_code
 from lionagi.handlers import builtin
 from lionagi.handlers import shell as shell_mod
 from lionagi.handlers.shell import Bash, bash_handler
-from lionagi.ln._proc import group_member_pids
 from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 
@@ -128,7 +128,8 @@ def test_a_cancelled_call_ends_everything_the_line_started(tmp_path):
 
 
 # Run in a process of its own: a loop that cannot close would take the test runner with it. The
-# pipes are held for `hold` seconds, so the cancel lands while the shell is being started.
+# pipes are held for `hold` seconds, so the cancel lands while the shell is being started. It prints
+# how many programs were started by then: the cancelled call, and one that is left to run.
 _CANCELLED_START = """
 import asyncio, subprocess, sys
 from pathlib import Path
@@ -160,9 +161,12 @@ async def main():
     call.cancel()
     await asyncio.gather(call, return_exceptions=True)
     assert call.cancelled()
+    loop.connect_read_pipe = connect
+    before = len(pids)
+    await bash_handler(root).fn(Bash(command="true"), None)
+    print(before, len(pids))
 
 asyncio.run(main())
-print(pids[-1])
 """
 
 
@@ -177,11 +181,29 @@ def test_a_call_cancelled_while_the_shell_starts_never_runs_its_line(tmp_path, h
         env=env,
     )
     assert done.returncode == 0, done.stderr
-    pgid, stop = int(done.stdout), time.monotonic() + 10
-    while (members := group_member_pids(pgid)) != ([], True):
-        assert time.monotonic() < stop, f"left in the shell's group: {members}"
-        time.sleep(0.05)
+    assert done.stdout.split() == ["0", "1"]
     assert not (tmp_path / "ran").exists()
+
+
+def test_a_line_whose_output_is_still_held_leaves_no_pipe_open_here(tmp_path, monkeypatch):
+    monkeypatch.setattr(shell_mod, "_DRAIN_S", 0.2)
+    holds = (
+        "import os, time; os.setsid(); open('ready', 'w').write(str(os.getpid())); time.sleep(30)"
+    )
+    line = f'{shlex.quote(sys.executable)} -c "{holds}" & while [ ! -s ready ]; do sleep 0.05; done'
+
+    async def main():
+        gc.collect()  # else what an earlier test left may be closed during the count
+        before = len(os.listdir("/dev/fd"))
+        got = await bash_handler(tmp_path).fn(Bash(command=line), None)
+        await asyncio.sleep(0.05)
+        return got, before, len(os.listdir("/dev/fd"))
+
+    try:
+        got, before, after = asyncio.run(main())
+        assert shell_mod._CUT in got["stderr"] and before == after
+    finally:
+        os.kill(int((tmp_path / "ready").read_text()), 9)
 
 
 def test_output_held_by_a_process_outside_the_group_is_cut_and_said(tmp_path, monkeypatch):

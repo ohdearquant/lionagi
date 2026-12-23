@@ -15,7 +15,7 @@ import pytest
 from lionagi.backends import claude_code
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import CHAT, DISABLED, INSTRUCTIONS, KEPT, Codex, CodexError
-from lionagi.runtime import Actor, Message, Profile, RunRequest
+from lionagi.runtime import Actor, Message, Profile, RunRequest, _child
 
 
 @pytest.fixture(autouse=True)
@@ -444,14 +444,14 @@ def test_codex_cancellation_joins_before_cleanup(tmp_path: Path, monkeypatch):
     cli.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {seen}\nexec sleep 30\n")
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
     procs = []
-    real = asyncio.create_subprocess_exec
+    real = _child.start
 
     async def capturing(*args, **kwargs):
         proc = await real(*args, **kwargs)
         procs.append(proc)
         return proc
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", capturing)
+    monkeypatch.setattr(_child, "start", capturing)
     at_cleanup = []
     real_rmtree = codex_mod.shutil.rmtree
 
@@ -839,14 +839,14 @@ def test_cancelling_an_attempt_stops_the_child_and_its_children(tmp_path: Path, 
     cli.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {tmp_path / 'grandchild'}\nwait\n")
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
     procs = []
-    real = asyncio.create_subprocess_exec
+    real = _child.start
 
     async def capturing(*args, **kwargs):
         proc = await real(*args, **kwargs)
         procs.append(proc)
         return proc
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", capturing)
+    monkeypatch.setattr(_child, "start", capturing)
     backend = Codex(model="m", cli=str(cli), timeout=30)
 
     async def main():
@@ -887,20 +887,18 @@ def test_an_answer_carrying_a_unicode_line_separator_is_read_from_the_event_stre
     assert asyncio.run(Codex(cli=fake_cli)([Message("user", "SEPTEXT")])) == "left\u2028right"
 
 
-def test_a_timeout_after_the_cli_exited_still_stops_what_it_left_holding_the_pipes(tmp_path):
-    # the group was killed only while the leader ran; a leader that had exited with its child still
-    # holding stdout skipped the kill, and the drain then waited on that child with no deadline
+def test_what_the_cli_left_holding_its_pipes_is_stopped_as_the_cli_exits(tmp_path):
+    # the child it left holds stdout: the call must neither wait for that child nor leave it running
     cli = tmp_path / "codex"
     cli.write_text(
         f"#!/bin/sh\ncat > /dev/null\nsleep 30 &\necho $! > {tmp_path / 'child'}\nexit 0\n"
     )
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
-    backend = _seeded(cli=str(cli), timeout=0.5, retries=0)
+    backend = _seeded(cli=str(cli), timeout=20, retries=0)
     t0 = time.monotonic()
-    with pytest.raises(CodexError, match="timed out"):
-        asyncio.run(asyncio.wait_for(backend([Message("user", "hi")]), 15))
+    with pytest.raises(CodexError, match="no message"):
+        asyncio.run(asyncio.wait_for(backend([Message("user", "hi")]), 25))
     assert time.monotonic() - t0 < 10
-    assert backend.calls[-1]["usage_unknown"] is True  # killed mid-turn: what it used went unread
     child = int((tmp_path / "child").read_text())
     for _ in range(200):
         try:
@@ -909,7 +907,7 @@ def test_a_timeout_after_the_cli_exited_still_stops_what_it_left_holding_the_pip
             break
         time.sleep(0.01)
     else:
-        raise AssertionError(f"the CLI's child {child} outlived the timed-out attempt")
+        raise AssertionError(f"the CLI's child {child} outlived the call")
 
 
 @pytest.mark.parametrize(

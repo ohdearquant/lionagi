@@ -16,7 +16,6 @@ import json
 import keyword
 import os
 import re
-import signal
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from importlib import metadata
@@ -24,6 +23,7 @@ from typing import Any, ClassVar, Literal, Self, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
+from lionagi.runtime import _child
 from lionagi.runtime.actor import Actor, Handler
 
 __all__ = (
@@ -244,7 +244,7 @@ class MCPClient(MCPConnection):
         self.args = tuple(args)
         self.env = dict(env or {})
         self.cwd = cwd
-        self.proc: asyncio.subprocess.Process | None = None
+        self.proc: _child.Child | None = None
         self._waiting: dict[int, asyncio.Future[Any]] = {}
         self._writing = asyncio.Lock()
         self._stderr = bytearray()
@@ -252,22 +252,17 @@ class MCPClient(MCPConnection):
 
     async def start(self) -> Self:
         env = {k: os.environ[k] for k in _PASSED if k in os.environ}
-        loop = asyncio.get_running_loop()
         try:
-            transport, protocol = await loop.subprocess_exec(
-                lambda: _Streams(_LIMIT, loop),
+            self.proc = await _child.start(
                 self.command,
                 *self.args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+                stdin=True,
                 env={**env, **self.env},
                 cwd=self.cwd,
-                start_new_session=True,
+                limit=_LIMIT,
             )
         except OSError as e:
             raise MCPError(f"server {self.name!r} could not be started: {e}") from e
-        self.proc = asyncio.subprocess.Process(transport, protocol, loop)
         exited = asyncio.create_task(self.proc.wait())
         drained = asyncio.create_task(self._drain())
         self._tasks = (asyncio.create_task(self._read(exited, drained)), drained, exited)
@@ -336,7 +331,7 @@ class MCPClient(MCPConnection):
         except TimeoutError:
             self._gone = f"server {self.name!r} stopped reading its input, so it was stopped"
             if self.proc is not None and self.proc.returncode is None:
-                _stop(self.proc, kill=False)  # it would not see its input close: no wait for that
+                self.proc.stop(kill=False)  # it would not see its input close: no wait for that
             await self.close()
 
     async def close(self) -> None:
@@ -351,7 +346,7 @@ class MCPClient(MCPConnection):
                     proc.stdin.close()
                 for kill in (None, False, True):  # its input closed, then terminate, then kill
                     if kill is not None:
-                        _stop(proc, kill=kill)
+                        proc.stop(kill=kill)
                     try:
                         await asyncio.wait_for(proc.wait(), None if kill else _GRACE)
                         break
@@ -359,7 +354,8 @@ class MCPClient(MCPConnection):
                         continue
         finally:
             if proc is not None:
-                _stop(proc, kill=True)  # a wait that was cancelled leaves the server running
+                proc.stop(kill=True)  # a wait that was cancelled leaves the server running
+                proc.close()
             for task in self._tasks:
                 task.cancel()
             for task in self._tasks:
@@ -386,7 +382,7 @@ class MCPClient(MCPConnection):
         request of the server's is answered, a notification is let go. However the reading ends,
         every request still waiting fails, so none waits for an answer nothing will read. `last` is
         what tells why it ended: the server's exit, and the end of its standard error."""
-        assert self.proc is not None and self.proc.stdout is not None
+        assert self.proc is not None
         why = "closed its output"
         try:
             try:
@@ -445,7 +441,7 @@ class MCPClient(MCPConnection):
 
     async def _drain(self) -> None:
         """Read the server's standard error, so a full pipe never stalls it, keeping the tail."""
-        assert self.proc is not None and self.proc.stderr is not None
+        assert self.proc is not None
         while chunk := await self.proc.stderr.read(4096):
             self._stderr += chunk
             del self._stderr[:-_KEPT]
@@ -474,47 +470,12 @@ class MCPClient(MCPConnection):
         except TimeoutError:
             self._gone = f"server {self.name!r} stopped reading its input, so it was stopped"
             if self.proc is not None and self.proc.returncode is None:
-                _stop(self.proc, kill=False)  # not `close`: that waits for this reading to end
+                self.proc.stop(kill=False)  # not `close`: that waits for this reading to end
 
     def _fail(self, why: str | None) -> None:
         for waiting in self._waiting.values():
             if not waiting.done():
                 waiting.set_exception(MCPError(why or f"server {self.name!r} is gone"))
-
-
-class _Streams(asyncio.subprocess.SubprocessStreamProtocol):
-    """A server's streams, as `asyncio.create_subprocess_exec` makes them, that also end what the
-    server left in its process group as its exit is seen.
-
-    The group is signalled here and not later: its number is the server's only while a process is in
-    it, and once the group is empty the system may give the number to another. Nor does this wait on
-    `Process.wait`, which on some versions of Python returns only once the pipes have closed too,
-    and a process left behind can hold them open."""
-
-    def connection_made(self, transport: Any) -> None:
-        self._group = transport.get_pid()
-        super().connection_made(transport)
-
-    def process_exited(self) -> None:
-        if hasattr(os, "killpg"):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(self._group, signal.SIGKILL)
-        super().process_exited()
-
-
-def _stop(proc: asyncio.subprocess.Process, *, kill: bool) -> None:
-    """Terminate, or kill, the server's process group, which it leads, so a process it started goes
-    too. Where there are no process groups (Windows) the server alone is stopped, and terminating
-    it there is already killing it. A server that has exited is not signalled (see `_Streams`)."""
-    if proc.returncode is not None:
-        return
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        if hasattr(os, "killpg"):
-            os.killpg(proc.pid, signal.SIGKILL if kill else signal.SIGTERM)
-        elif kill:
-            proc.kill()
-        else:
-            proc.terminate()
 
 
 def _content(content: Any) -> str:
