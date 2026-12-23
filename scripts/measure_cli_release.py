@@ -626,7 +626,6 @@ def sandboxed(box: Box, unreadable: tuple[Path, ...]) -> list[str]:
         network=True,
         pty=True,
         deny_read=tuple(map(str, unreadable)),
-        keychain=False,
     )
     return policy.wrap([])
 
