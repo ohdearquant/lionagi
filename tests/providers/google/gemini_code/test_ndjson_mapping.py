@@ -25,7 +25,6 @@ from lionagi._provider_errors import (
     ProviderTeardownError,
     classify_provider_error,
 )
-from lionagi._settings import user_settings_path
 from lionagi.service.token_budget import lookup_context_window
 from lionhub.providers.google.gemini_code import (
     GeminiCodeRequest,
@@ -163,39 +162,36 @@ async def test_empty_success_emits_no_text_or_result_chunk():
 _SIGN_IN_FAILED = "authentication failed or timed out"
 
 
+_KEYCHAIN_SETTINGS = pytest.mark.parametrize(
+    "settings", [{}, {"child_sandbox": {"agy_keychain": True}}], ids=["unset", "agy_keychain"]
+)
+
+
 @pytest.mark.asyncio
-async def test_a_failed_sign_in_under_the_sandbox_names_the_keychain_setting(monkeypatch):
-    """agy reads its sign-in from the macOS keychain, which the sandbox leaves out unless the
-    global settings set agy_keychain, so signing in again does not cure the failure: the error is
-    one line naming the setting and what it exposes, and it is not retryable."""
+@_KEYCHAIN_SETTINGS
+async def test_a_failed_sign_in_under_the_sandbox_says_to_install_a_newer_agy(
+    monkeypatch, settings
+):
+    """An agy that keeps its sign-in in the macOS keychain cannot read it under the sandbox, whatever
+    the settings say: the error is one line that names no setting, and it is not retryable."""
     monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
     chunks = await _run_chunks([_success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)])
     errors = [c for c in chunks if c.type == "error"]
     assert len(errors) == 1
     content = errors[0].content
     assert content.startswith(f"agy returned status=ERROR: {_SIGN_IN_FAILED}. ")
     assert "\n" not in content
-    assert (
-        f"`child_sandbox: {{agy_keychain: true}}` in {user_settings_path(check=False)}" in content
-    )
-    assert "any keychain item whose access list admits that tool" in content
+    assert "install a newer agy (1.6.1 signs in without the keychain)" in content
+    assert "child_sandbox" not in content
     cause = classify_provider_error(content)
     assert type(cause) is ProviderAuthError
     assert cause.retryable is False
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("sandbox", "settings"),
-    [(True, {"child_sandbox": {"agy_keychain": True}}), (False, {})],
-    ids=["keychain-allowed", "no-sandbox"],
-)
-async def test_a_failed_sign_in_names_no_setting_when_the_sandbox_is_not_the_cause(
-    monkeypatch, sandbox, settings
-):
-    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: sandbox)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
+async def test_a_failed_sign_in_says_nothing_of_the_keychain_without_the_sandbox(monkeypatch):
+    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: False)
     chunks = await _run_chunks([_success_obj(status="ERROR", response="", error=_SIGN_IN_FAILED)])
     errors = [c for c in chunks if c.type == "error"]
     assert len(errors) == 1
@@ -206,14 +202,10 @@ async def test_a_failed_sign_in_names_no_setting_when_the_sandbox_is_not_the_cau
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("settings", "hinted"),
-    [({}, True), ({"child_sandbox": {"agy_keychain": True}}, False)],
-    ids=["keychain-off", "keychain-allowed"],
-)
-async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, settings, hinted):
+@_KEYCHAIN_SETTINGS
+async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, settings):
     """A run reports the error the provider call raises, not the streamed chunk, so the hint
-    rides on the raised error as well, and the error stays a sign-in failure either way."""
+    rides on the raised error as well, and the error stays a sign-in failure."""
     from lionhub.providers.google.gemini_code import GeminiCLIEndpoint
 
     monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
@@ -230,7 +222,7 @@ async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, set
     assert info.value.retryable is False
     text = str(info.value)
     assert text.startswith(_SIGN_IN_FAILED)
-    assert ("`child_sandbox: {agy_keychain: true}`" in text) is hinted
+    assert "install a newer agy" in text and "child_sandbox" not in text
     assert "\n" not in text
 
 
