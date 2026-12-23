@@ -5,36 +5,15 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 from typing_extensions import Self, override
 
 from lionagi.ln import is_union_type
 
 from .._errors import ValidationError
-from ..ln._lazy_init import LazyInit
 from ..ln.types import MaybeSentinel, Meta, ModelConfig, Params, Spec, Undefined, Unset
 from ..ln.types._annotation import _materialize_annotation
-
-# Cache of valid Pydantic Field parameters
-_lazy_field_params = LazyInit()
-_PYDANTIC_FIELD_PARAMS: set[str] = set()
-
-
-def _init_pydantic_field_params() -> None:
-    global _PYDANTIC_FIELD_PARAMS
-    import inspect
-
-    from pydantic import Field as PydanticField
-
-    _PYDANTIC_FIELD_PARAMS = set(inspect.signature(PydanticField).parameters.keys())
-    _PYDANTIC_FIELD_PARAMS.discard("kwargs")
-
-
-def _get_pydantic_field_params() -> set[str]:
-    _lazy_field_params.ensure(_init_pydantic_field_params)
-    return _PYDANTIC_FIELD_PARAMS
-
 
 METADATA_LIMIT = int(os.environ.get("LIONAGI_FIELD_META_LIMIT", "10"))
 
@@ -222,43 +201,10 @@ class FieldModel(Params):
 
     def create_field(self) -> Any:
         """Create a Pydantic FieldInfo from this template."""
-        from pydantic import Field as PydanticField
+        from lionagi.adapters.spec_adapters._pydantic_model import build_field
 
-        pydantic_field_params = _get_pydantic_field_params()
-        field_kwargs = {}
-
-        if not self._is_sentinel(self.metadata):
-            for meta in self.metadata:
-                if meta.key == "default":
-                    if callable(meta.value):
-                        field_kwargs["default_factory"] = meta.value
-                    else:
-                        field_kwargs["default"] = meta.value
-                elif meta.key == "validator":
-                    continue
-                elif meta.key in pydantic_field_params:
-                    field_kwargs[meta.key] = meta.value
-                elif meta.key in {"nullable", "listable"}:
-                    pass
-                else:
-                    # Skip type objects -- unserializable in JSON schema
-                    if isinstance(meta.value, type):
-                        continue
-                    if "json_schema_extra" not in field_kwargs:
-                        field_kwargs["json_schema_extra"] = {}
-                    field_kwargs["json_schema_extra"][meta.key] = meta.value
-
-        if (
-            self.is_nullable
-            and "default" not in field_kwargs
-            and "default_factory" not in field_kwargs
-        ):
-            field_kwargs["default"] = None
-
-        field_info = PydanticField(**field_kwargs)
-        field_info.annotation = self.annotation
-
-        return field_info
+        metadata = () if self._is_sentinel(self.metadata) else self.metadata
+        return build_field(metadata, self.annotation, nullable=self.is_nullable)
 
     # ---- materialization -------------------------------------------------- #
 
@@ -355,37 +301,31 @@ class FieldModel(Params):
             base_type_name = getattr(self.base_type, "__name__", str(self.base_type))
         return f"FieldModel({base_type_name}{attr_str})"
 
+    def _effective_validator(self) -> Any:
+        """Return the last declared validator entry, the one a built model uses."""
+        metadata = () if self._is_sentinel(self.metadata) else self.metadata
+        return next((m.value for m in reversed(metadata) if m.key == "validator"), None)
+
     @property
     def field_validator(self) -> dict[str, Any] | None:
         if not self.has_validator():
             return None
 
-        from pydantic import field_validator
+        from lionagi.adapters.spec_adapters._pydantic_model import build_validators
 
-        validators = {}
         field_name = self.extract_metadata("name") or "field"
-
-        if not self._is_sentinel(self.metadata):
-            for meta in self.metadata:
-                if meta.key == "validator":
-                    validator_name = f"{field_name}_validator"
-                    validators[validator_name] = field_validator(field_name)(meta.value)
-
-        return validators if validators else None
+        return build_validators(field_name, self._effective_validator()) or None
 
     @property
     def annotation(self) -> type[Any]:
         if self._is_sentinel(self.base_type):
             return Any
-        t_ = cast(type[Any], self.base_type)
-        if self.is_listable:
-            # Avoid double-wrapping if base_type is already list[X]
-            origin = getattr(t_, "__origin__", None)
-            if origin is not list:
-                t_ = list[t_]
-        if self.is_nullable:
-            t_ = t_ | None
-        return t_
+
+        from lionagi.adapters.spec_adapters._pydantic_model import field_annotation
+
+        return field_annotation(
+            self.base_type, listable=self.is_listable, nullable=self.is_nullable
+        )
 
     def to_spec(self) -> Spec:
         # Metadata is forwarded as a Meta tuple, not **kwargs — see
