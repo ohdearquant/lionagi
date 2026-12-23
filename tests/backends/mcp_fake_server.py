@@ -4,6 +4,7 @@ behaves; each message it receives is appended, one JSON line, to the file `FAKE_
 import json
 import os
 import signal
+import subprocess
 import sys
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "normal"
@@ -116,6 +117,11 @@ def call(ident, params):
 def main():
     if MODE == "stubborn":
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if (
+        MODE == "leaves"
+    ):  # a process of its own that outlives it, holding the named pipe `LEFT` and its output open
+        with open(os.environ["LEFT"], "wb") as held:
+            subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, pass_fds=[held.fileno()])
     while line := sys.stdin.readline():
         message = json.loads(line)
         log(message)

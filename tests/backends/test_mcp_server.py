@@ -643,7 +643,8 @@ async def _bridged(env: dict[str, str], *messages: dict) -> tuple[list[dict], in
     )
     for message in messages:
         proc.stdin.write(json.dumps(message).encode() + b"\n")
-    await proc.stdin.drain()
+    with contextlib.suppress(ConnectionError):  # one that refuses its settings may have ended
+        await proc.stdin.drain()
     asked = sum(1 for m in messages if "id" in m)
     answers = []
     for _ in range(asked):

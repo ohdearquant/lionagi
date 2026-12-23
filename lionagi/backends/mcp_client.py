@@ -49,6 +49,7 @@ _TOOL = re.compile(r"[A-Za-z0-9_-]+")  # a tool's own name, as providers take it
 _LONGEST = 64  # the longest tool name a provider takes (ADR-0112 D6)
 _KEPT = 8192  # how much of a server's standard error is kept to explain its end
 _GRACE = 2.0  # how long a server has to exit, once its input closes and again once it is told to
+_LAST = 0.5  # how long the calls waiting on a server whose output ended wait to be told why
 _TOOLS = 1024  # the most tools a server may advertise
 # what a server is started with beside the environment its configuration names: what a program needs
 # to run, and none of the parent's keys or tokens
@@ -222,8 +223,10 @@ class MCPClient(MCPConnection):
     The server is started with `env` and the few variables a program needs to run (`PATH`, `HOME`,
     the locale and the like), never the rest of this process's environment, and in a session of its
     own, so a signal meant for this process does not reach it. `timeout` bounds the start and each
-    listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it closes its input, then
-    terminates and at last kills its process group, and waits for it."""
+    listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it
+    closes its input, then terminates and at last kills its process group, and waits for it. When
+    the server exits, stopped or of its own accord, any process it started and left in its group is
+    killed."""
 
     def __init__(
         self,
@@ -245,12 +248,14 @@ class MCPClient(MCPConnection):
         self._waiting: dict[int, asyncio.Future[Any]] = {}
         self._writing = asyncio.Lock()
         self._stderr = bytearray()
-        self._tasks: list[asyncio.Task[None]] = []
+        self._tasks: tuple[asyncio.Task[Any], ...] = ()
 
     async def start(self) -> Self:
         env = {k: os.environ[k] for k in _PASSED if k in os.environ}
+        loop = asyncio.get_running_loop()
         try:
-            self.proc = await asyncio.create_subprocess_exec(
+            transport, protocol = await loop.subprocess_exec(
+                lambda: _Streams(_LIMIT, loop),
                 self.command,
                 *self.args,
                 stdin=asyncio.subprocess.PIPE,
@@ -258,12 +263,14 @@ class MCPClient(MCPConnection):
                 stderr=asyncio.subprocess.PIPE,
                 env={**env, **self.env},
                 cwd=self.cwd,
-                limit=_LIMIT,
                 start_new_session=True,
             )
         except OSError as e:
             raise MCPError(f"server {self.name!r} could not be started: {e}") from e
-        self._tasks = [asyncio.create_task(self._read()), asyncio.create_task(self._drain())]
+        self.proc = asyncio.subprocess.Process(transport, protocol, loop)
+        exited = asyncio.create_task(self.proc.wait())
+        drained = asyncio.create_task(self._drain())
+        self._tasks = (asyncio.create_task(self._read(exited, drained)), drained, exited)
         try:
             await self._greet()
         except BaseException:
@@ -351,6 +358,8 @@ class MCPClient(MCPConnection):
                     except TimeoutError:
                         continue
         finally:
+            if proc is not None:
+                _stop(proc, kill=True)  # a wait that was cancelled leaves the server running
             for task in self._tasks:
                 task.cancel()
             for task in self._tasks:
@@ -372,10 +381,11 @@ class MCPClient(MCPConnection):
             except (ConnectionError, RuntimeError) as e:
                 raise MCPError(f"server {self.name!r} stopped reading: {e}") from e
 
-    async def _read(self) -> None:
+    async def _read(self, *last: asyncio.Task[Any]) -> None:
         """Read the server's messages until its output ends: an answer settles its request, a
         request of the server's is answered, a notification is let go. However the reading ends,
-        every request still waiting fails, so none waits for an answer nothing will read."""
+        every request still waiting fails, so none waits for an answer nothing will read. `last` is
+        what tells why it ended: the server's exit, and the end of its standard error."""
         assert self.proc is not None and self.proc.stdout is not None
         why = "closed its output"
         try:
@@ -384,12 +394,9 @@ class MCPClient(MCPConnection):
             except Exception as e:  # a fault of this reader's own: the server is no longer heard
                 why = f"could not be read: {type(e).__name__}: {e}"
             # the reading ended: wait a moment for the exit and the last of standard error, to say
-            # why
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self.proc.wait(), _GRACE)
+            # why. A server that closed its output and runs on keeps the calls no longer than that
             with contextlib.suppress(asyncio.CancelledError):
-                # waits on the standard-error reader, and leaves it running when the time is up
-                await asyncio.wait({self._tasks[1]}, timeout=_GRACE)
+                await asyncio.wait(last, timeout=_LAST)  # one not done by then runs on
             code = self.proc.returncode
             tail = self._stderr.decode(errors="replace").strip()
             self._gone = self._gone or (
@@ -475,10 +482,32 @@ class MCPClient(MCPConnection):
                 waiting.set_exception(MCPError(why or f"server {self.name!r} is gone"))
 
 
+class _Streams(asyncio.subprocess.SubprocessStreamProtocol):
+    """A server's streams, as `asyncio.create_subprocess_exec` makes them, that also end what the
+    server left in its process group as its exit is seen.
+
+    The group is signalled here and not later: its number is the server's only while a process is in
+    it, and once the group is empty the system may give the number to another. Nor does this wait on
+    `Process.wait`, which on some versions of Python returns only once the pipes have closed too,
+    and a process left behind can hold them open."""
+
+    def connection_made(self, transport: Any) -> None:
+        self._group = transport.get_pid()
+        super().connection_made(transport)
+
+    def process_exited(self) -> None:
+        if hasattr(os, "killpg"):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(self._group, signal.SIGKILL)
+        super().process_exited()
+
+
 def _stop(proc: asyncio.subprocess.Process, *, kill: bool) -> None:
     """Terminate, or kill, the server's process group, which it leads, so a process it started goes
     too. Where there are no process groups (Windows) the server alone is stopped, and terminating
-    it there is already killing it."""
+    it there is already killing it. A server that has exited is not signalled (see `_Streams`)."""
+    if proc.returncode is not None:
+        return
     with contextlib.suppress(ProcessLookupError, PermissionError):
         if hasattr(os, "killpg"):
             os.killpg(proc.pid, signal.SIGKILL if kill else signal.SIGTERM)
@@ -522,7 +551,12 @@ def _version() -> str:
 class MCPTool(BaseModel):
     """The base of each MCP tool's spec. A spec checks the arguments' top level against the tool's
     schema, which is what the model is shown and what a provider's tool calling is sent; the server
-    checks the rest."""
+    checks the rest.
+
+    A value is read as the type its property declares, as every handler's arguments are: text that
+    says a number, which is how a model's own text reaches a call, goes to the server as the number.
+    One that does not say a value of that type is refused, so none is sent of a type the property
+    does not take."""
 
     # a key the schema does not name goes to the server, which says whether it takes it
     model_config = ConfigDict(extra="allow", protected_namespaces=())
