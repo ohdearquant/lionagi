@@ -457,6 +457,29 @@ def test_a_header_in_base64_or_hex_is_taken_out_with_what_it_stands_in(value, le
         assert client._without(f"no: {shown} is old, {shown}") == "no: [header] is old, [header]"
 
 
+@pytest.mark.parametrize("value", ["Q", "jz", "abc", "~?~?", "Bearer s3"])
+def test_a_short_header_standing_alone_in_base64_or_hex_is_taken_out(value):
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": value})
+    for raw in (value.encode(), value.rpartition(" ")[2].encode()):
+        standard = base64.b64encode(raw).decode()
+        for shown in (
+            standard,
+            standard.rstrip("="),
+            base64.urlsafe_b64encode(raw).decode(),
+            quote(standard, safe=""),
+            raw.hex(),
+            raw.hex().upper(),
+            f"0x{raw.hex()}",
+        ):
+            assert client._without(f"no: {shown}, '{shown}'") == "no: [header], '[header]'"
+
+
+def test_a_short_headers_base64_within_a_word_is_left():
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": "abc"})
+    for text in ("no: xYWJj 1616263", "no: YWJjx 6162631"):
+        assert client._without(text) == text
+
+
 def test_a_long_message_is_cleaned_in_little_time():
     client = MCPHTTPClient(
         "far", "https://example.com/mcp", headers={"Authorization": f"Bearer {ODD}", "X-Key": TOKEN}

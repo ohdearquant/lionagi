@@ -40,7 +40,7 @@ runs:
     - name: Give pytest one worker per logical CPU
       shell: bash
       run: echo "PYTEST_XDIST_AUTO_NUM_WORKERS=$(nproc)" >> "$GITHUB_ENV"
-    # A nightly run can test a different revision from the one providing this action.
+    # A release run can test a different revision from the one providing this action.
     - name: Check the test checkout for worker-local PostgreSQL databases
       id: postgres-fixture
       shell: bash

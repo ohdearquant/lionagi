@@ -287,15 +287,16 @@ class MCPHTTPClient(MCPConnection):
     def _without(self, text: str) -> str:
         """`text` with every header value given taken out: a server or a library may repeat what it
         was sent. One found in base64 or hex goes with the whole run of characters it stands in,
-        since those beside it hold its first and last bytes."""
-        text = self._hidden.sub("[header]", text)
+        since those beside it hold its first and last bytes. Those are looked for first: a short value
+        may be among the characters of its own encoding."""
         parts, at = [], 0
         while found := self._coded.search(text, at):
-            parts += [text[at : found.start()].rstrip(_CODED), "[header]"]
+            parts.append(text[at : found.start()].rstrip(_CODED))
             at = found.end()
             while at < len(text) and text[at] in _CODED:
                 at += 1
-        return "".join(parts) + text[at:]
+        parts.append(text[at:])
+        return "[header]".join(self._hidden.sub("[header]", part) for part in parts)
 
     async def _send(self, message: dict[str, Any]) -> None:
         """Send a message that has no answer."""
@@ -384,7 +385,11 @@ def _shown(values: Iterable[str]) -> tuple[re.Pattern[str], re.Pattern[str], int
     parts = {part for value in values for part in (value, value.rpartition(" ")[2])}
     forms = {form for part in parts for form in (part, repr(part)[1:-1], json.dumps(part)[1:-1])}
     longest = max(map(len, forms), default=0) * len(r"\u0000")
-    return _any(forms), _any(code for part in parts for code in _codes(part.encode())), longest
+    raws = [part.encode() for part in parts]
+    within = _any(code for raw in raws for code in _codes(raw)).pattern
+    alone = _any(code for raw in raws for code in _alone(raw)).pattern
+    coded = re.compile(rf"{within}|(?<![A-Za-z0-9])(?:0x)?(?:{alone})(?![A-Za-z0-9])")
+    return _any(forms), coded, longest
 
 
 def _any(forms: Iterable[str]) -> re.Pattern[str]:
@@ -397,13 +402,23 @@ def _any(forms: Iterable[str]) -> re.Pattern[str]:
 def _codes(raw: bytes) -> Iterator[str]:
     """`raw` in hex, and in either alphabet of base64 wherever in a longer text it may stand: only the
     groups of three bytes it fills there, so that no neighbour decides a character. Fewer than eight
-    characters are left out, as ordinary text could hold them."""
+    characters are left out, as ordinary text could hold them; `_alone` has those."""
     codes = [raw.hex(), raw.hex().upper()]
     for start in range(3):
         whole = raw[start:]
         code = base64.b64encode(whole[: len(whole) // 3 * 3]).decode()
         codes += [code, code.replace("+", "-").replace("/", "_")]
     return (code for code in codes if len(code) >= 8)
+
+
+def _alone(raw: bytes) -> Iterator[str]:
+    """`raw` of any length in hex, and in either alphabet of base64 with and without its padding, to be
+    matched only where no letter or digit stands beside it: a short one is known by standing alone."""
+    yield raw.hex()
+    yield raw.hex().upper()
+    for code in (base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode()):
+        yield code
+        yield code.rstrip("=")
 
 
 def _spelled(char: str) -> str:
