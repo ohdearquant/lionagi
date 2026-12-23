@@ -200,24 +200,54 @@ def logins_dir(environ: Mapping[str, str] | None = None) -> Path:
 
     source = os.environ if environ is None else environ
     raw = source.get(LOGINS_DIR_ENV)
-    if not raw:
-        home = checked_lionagi_home("the accounts directory")
-        home_env = home / ".env"
-        if home_env.is_file():
-            from dotenv import dotenv_values
+    if raw:
+        return _named_logins_dir(raw)
+    home = checked_lionagi_home("the accounts directory")
+    return _env_file_logins_dir(home) or home / "logins"
 
-            try:
-                raw = dotenv_values(home_env, interpolate=False).get(LOGINS_DIR_ENV)
-            except (OSError, UnicodeError) as exc:
-                raise SubscriptionAccountError(
-                    f"{LOGINS_DIR_ENV}: cannot read {str(home_env)!r} ({type(exc).__name__})."
-                ) from None
-        if not raw:
-            return home / "logins"
+
+def _named_logins_dir(raw: str) -> Path:
     path = Path(raw).expanduser()
     if not path.is_absolute():
         raise SubscriptionAccountError(f"{LOGINS_DIR_ENV}: {raw!r} is not an absolute path.")
     return path
+
+
+def _env_file_logins_dir(home: Path) -> Path | None:
+    """The accounts directory the ``.env`` of the lionagi home ``home`` names, if it names one."""
+    home_env = home / ".env"
+    if not home_env.is_file():
+        return None
+    from dotenv import dotenv_values
+
+    try:
+        raw = dotenv_values(home_env, interpolate=False).get(LOGINS_DIR_ENV)
+    except (OSError, UnicodeError) as exc:
+        raise SubscriptionAccountError(
+            f"{LOGINS_DIR_ENV}: cannot read {str(home_env)!r} ({type(exc).__name__})."
+        ) from None
+    return _named_logins_dir(raw) if raw else None
+
+
+def _usual_lionagi_home() -> Path:
+    """``~/.lionagi``, the lionagi home when ``LIONAGI_HOME`` names no other. A run that uses
+    another home leaves the credentials kept in this one where they are, so the child sandbox
+    denies them whichever home the run uses."""
+    return Path.home() / ".lionagi"
+
+
+def _logins_dirs(environ: Mapping[str, str] | None) -> tuple[Path, ...]:
+    """Every accounts directory that may hold sign-ins: the one in use, then those of the lionagi
+    home in use and of the usual one, each both under the home and where its ``.env`` names it."""
+    from lionagi import _paths
+
+    found = [logins_dir(environ)]
+    for home in (Path(_paths.LIONAGI_HOME), _usual_lionagi_home()):
+        # A relative home in use is refused by `logins_dir` unless the environment names the
+        # directory; it is no place this process reads a sign-in from then.
+        if home.is_absolute():
+            found += [home / "logins", *filter(None, [_env_file_logins_dir(home)])]
+    return tuple(dict.fromkeys(found))
 
 
 def _read_accounts_file(directory: Path) -> dict:
@@ -302,9 +332,11 @@ def _codex_account_homes(accounts_file: Path, rows: dict) -> list[str]:
 
 
 def credential_paths(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    """Every file or directory the accounts directory or a global profile names a sign-in in.
+    """Every file or directory an accounts directory or a global profile names a sign-in in.
 
-    That is the directory itself, which holds the token files and ``accounts.toml``, each
+    The accounts directories are the one in use and, when the environment moves it or the
+    lionagi home, also those of the home in use and of ``~/.lionagi`` (``_logins_dirs``). For
+    each that is the directory itself, which holds the token files and ``accounts.toml``, each
     ``.env`` file a Claude Code row reads, each Codex home a ``[codex.<name>]`` row lists and
     each ``codex_home`` a profile under ``~/.lionagi/agents`` names, every home as a whole:
     besides its ``auth.json``, a home's ``config.toml`` can hold provider keys and MCP server
@@ -313,10 +345,23 @@ def credential_paths(environ: Mapping[str, str] | None = None) -> tuple[str, ...
     listed. No secret is read. The child sandbox denies a child reading any of these.
 
     Raises:
-        SubscriptionAccountError: the directory setting, the accounts file or one of its rows,
+        SubscriptionAccountError: a directory setting, an accounts file or one of its rows,
             or a global profile, cannot be read.
     """
-    directory = logins_dir(environ)
+    paths = [path for directory in _logins_dirs(environ) for path in _sign_ins_in(directory)]
+    # A role's profile may name a Codex home directly; only the global profiles are honoured.
+    from lionhub.orchestration.spawn import global_profile_codex_homes
+
+    paths += global_profile_codex_homes()
+    # A deny entry may not carry a `..` segment, and `..` after a link would name another
+    # directory than the one a reader reaches, so each path is listed in both spellings: the
+    # directory setting and the `.env` files are written by hand as freely as a home.
+    spelled = [form for path in paths for form in (os.path.normpath(path), os.path.realpath(path))]
+    return tuple(dict.fromkeys(spelled))
+
+
+def _sign_ins_in(directory: Path) -> list[str]:
+    """The accounts directory ``directory`` and every sign-in its files and rows name."""
     accounts_file = directory / ACCOUNTS_FILE
     data = _read_accounts_file(directory)
     paths = [str(directory)]
@@ -337,15 +382,7 @@ def credential_paths(environ: Mapping[str, str] | None = None) -> tuple[str, ...
         if account.source == "dotenv":
             paths.append(account.location[0])
     paths.extend(_codex_account_homes(accounts_file, data.get("codex", {})))
-    # A role's profile may name a Codex home directly; only the global profiles are honoured.
-    from lionhub.orchestration.spawn import global_profile_codex_homes
-
-    paths += global_profile_codex_homes()
-    # A deny entry may not carry a `..` segment, and `..` after a link would name another
-    # directory than the one a reader reaches, so each path is listed in both spellings: the
-    # directory setting and the `.env` files are written by hand as freely as a home.
-    spelled = [form for path in paths for form in (os.path.normpath(path), os.path.realpath(path))]
-    return tuple(dict.fromkeys(spelled))
+    return paths
 
 
 def resolve_account(

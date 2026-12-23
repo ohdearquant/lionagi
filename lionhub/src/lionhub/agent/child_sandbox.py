@@ -713,20 +713,19 @@ def _directory_links_to_deny(
 
 
 def _lionagi_home_credentials() -> tuple[str, ...]:
-    """Credential files lionagi itself reads from ``LIONAGI_HOME``: its user-wide ``.env``."""
+    """Credential files lionagi itself reads from its home: the user-wide ``.env`` under
+    ``LIONAGI_HOME``, and the one under ``~/.lionagi`` when the run uses another home."""
     from lionagi._paths import checked_lionagi_home
+    from lionhub.agent.subscription_accounts import _usual_lionagi_home
 
-    env = checked_lionagi_home("lionagi's own .env") / ".env"
-    try:
-        # Written the way a user writes it in ``allow_read`` when it sits under the home.
-        return (f"~/{env.relative_to(Path.home()).as_posix()}",)
-    except ValueError:
-        return (str(env),)
+    homes = (checked_lionagi_home("lionagi's own .env"), _usual_lionagi_home())
+    # Written the way a user writes it in ``allow_read`` when it sits under the home.
+    return tuple(dict.fromkeys(_home_relative(str(home / ".env")) for home in homes))
 
 
 def _subscription_account_credentials() -> tuple[str, ...]:
-    """The sign-ins the subscription accounts directory keeps or names: its token files, the
-    ``.env`` files its rows read and its Codex homes, each whole
+    """The sign-ins the subscription accounts directories keep or name: their token files, the
+    ``.env`` files their rows read and their Codex homes, each whole
     (``lionhub.agent.subscription_accounts.credential_paths``).
 
     Each is named as written and by every link it passes through to the path it resolves to,
@@ -754,19 +753,18 @@ def _subscription_account_credentials() -> tuple[str, ...]:
 
 def _daemon_socket_directory() -> tuple[str, ...]:
     """The private directory holding the Studio daemon's same-user reconnect socket
-    (``lionhub.serve.daemon.reconnect.default_socket_path``), beside the daemon's store.
+    (``lionhub.serve.daemon.reconnect.default_socket_path``), beside the daemon's store, and the
+    one under ``~/.lionagi``, where a daemon started with the usual home keeps its own.
 
     A connection there is answered with a pairing code and the daemon's key for this start, so
     no child may reach it. The directory holds nothing else, and naming it whole covers the
     socket however often the daemon recreates it."""
+    from lionhub.agent.subscription_accounts import _usual_lionagi_home
     from lionhub.serve.daemon.reconnect import default_socket_path
 
-    directory = default_socket_path().parent
-    try:
-        # Written the way a user writes it in ``allow_read`` when it sits under the home.
-        return (f"~/{directory.relative_to(Path.home()).as_posix()}",)
-    except ValueError:
-        return (str(directory),)
+    sockets = (default_socket_path(), default_socket_path(_usual_lionagi_home()))
+    # Written the way a user writes it in ``allow_read`` when it sits under the home.
+    return tuple(dict.fromkeys(_home_relative(str(path.parent)) for path in sockets))
 
 
 def _daemon_token_file() -> tuple[str, ...]:
@@ -795,7 +793,9 @@ def credential_deny_read() -> tuple[str, ...]:
 
     ``DEFAULT_DENY_READ``, lionagi's own ``.env`` under ``LIONAGI_HOME``, every sign-in the
     subscription accounts directory keeps or names, the directory of the Studio daemon's
-    reconnect socket, and the file the Studio daemon reads its bearer from when one is named. The Claude Code policy starts from it, and the Seatbelt policies lionagi
+    reconnect socket, and the file the Studio daemon reads its bearer from when one is named. The
+    ``.env``, the sign-ins and the socket directory of ``~/.lionagi`` are listed too when the run
+    uses another home or accounts directory. The Claude Code policy starts from it, and the Seatbelt policies lionagi
     builds itself (the API write set, the gemini-cli process) take it whole through
     ``configured_deny_read``, so no list can drop an entry the others deny.
 

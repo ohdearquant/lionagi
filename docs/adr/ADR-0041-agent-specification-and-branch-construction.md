@@ -1414,6 +1414,8 @@ Decision:
   `/usr/bin/security` reads the folder's metadata before it asks the service, so with the folder
   denied the lookup alone does not sign the CLI in (measured with Antigravity CLI 1.5.20). An agent
   profile's `deny_read` entry for the folder still holds. No other policy takes either.
+  Antigravity CLI 1.6.1 completes a turn with the setting off, so a launch with it on logs a
+  warning that names what it exposes.
 - **The gemini-cli policy.** On a host with the sandbox, lionagi runs the whole CLI process under
   a policy built by `SeatbeltPolicy.for_workspace`, and leaves the CLI's own `--sandbox` flag out,
   since macOS refuses a second sandbox inside the first. Writes go under the working directory,

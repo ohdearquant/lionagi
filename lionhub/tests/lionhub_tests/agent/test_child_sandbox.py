@@ -2112,7 +2112,8 @@ def test_every_sign_in_the_accounts_directory_names_is_denied(monkeypatch, tmp_p
     deny = resolve_child_sandbox(None, {}).deny_read
 
     assert {str(logins), str(tokens), str(gone)} <= set(deny)
-    assert "~/.lionagi/logins" not in deny
+    # Moving the directory leaves the usual one, and any sign-in still in it, on the disk.
+    assert "~/.lionagi/logins" in deny
 
 
 def test_a_sign_in_under_the_home_is_named_the_way_allow_read_names_it(isolated_home):
