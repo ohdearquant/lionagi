@@ -749,13 +749,17 @@ def test_a_stop_ends_the_run_before_the_turn_it_names():
     assert run.resolve("a2") == "two"
 
 
-def test_a_time_budget_ends_the_run_as_exhausted_by_time_and_the_header_shows_the_clock():
+def test_a_time_budget_ends_the_run_as_exhausted_by_time_and_the_header_shows_the_clock(
+    monkeypatch,
+):
     from lionagi.runtime import Exhausted
 
     actor = _echo_actor("t14")
+    now = [0.0]  # a stepped clock: only a call moves it, however busy the machine is
+    monkeypatch.setattr(actor_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
     async def slow(messages: list[Message]) -> str:
-        await asyncio.sleep(0.05)
+        now[0] += 0.05
         return '<lact a1>echo(text="one")</lact>'
 
     req = RunRequest(inputs=("go",), max_turns=5, time_budget=0.03)
