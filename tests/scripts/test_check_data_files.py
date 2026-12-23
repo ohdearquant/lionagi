@@ -226,10 +226,9 @@ def test_same_head_base_reports_empty_comparison(repository):
     assert "Changed paths: 0" in result.stdout
 
 
-@pytest.mark.parametrize("ref", ["refs/remotes/origin/dev/lionagi", "refs/remotes/origin/main"])
-def test_default_non_merge_base_uses_available_remote(repository, ref):
+def test_default_non_merge_base_uses_the_remote_main(repository):
     repo, env, base = repository
-    _git(repo, env, "update-ref", ref, base)
+    _git(repo, env, "update-ref", "refs/remotes/origin/main", base)
     _write(repo, "tests/added.jsonl", b"row\n")
     _commit(repo, env)
     result = _run(repo, env)
@@ -242,7 +241,6 @@ def test_default_non_merge_without_remote_base_fails_closed(repository):
     repo, env, _ = repository
     result = _run(repo, env)
     assert result.returncode == 2
-    assert "origin/dev/lionagi" in result.stderr
     assert "origin/main" in result.stderr
 
 
@@ -363,12 +361,11 @@ def test_default_merge_uses_first_parent_without_subprocess(monkeypatch):
     assert check_data_files._resolve_base(None) == "first-parent"
 
 
-@pytest.mark.parametrize("ref", ["origin/dev/lionagi", "origin/main"])
-def test_default_non_merge_falls_back_to_available_ref_without_subprocess(monkeypatch, ref):
+def test_default_non_merge_falls_back_to_the_remote_main_without_subprocess(monkeypatch):
     def git(*args):
         if args[0] == "rev-list":
             return b"head parent\n"
-        if args == ("merge-base", "HEAD", ref):
+        if args == ("merge-base", "HEAD", "origin/main"):
             return b"resolved\n"
         raise check_data_files.GitError("missing ref")
 
@@ -383,7 +380,7 @@ def test_default_without_resolvable_base_names_attempts_without_subprocess(monke
         raise check_data_files.GitError("missing ref")
 
     monkeypatch.setattr(check_data_files, "_git", git)
-    with pytest.raises(check_data_files.GitError, match="origin/dev/lionagi.*origin/main"):
+    with pytest.raises(check_data_files.GitError, match="tried origin/main"):
         check_data_files._resolve_base(None)
 
 
