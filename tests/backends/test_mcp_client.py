@@ -403,6 +403,34 @@ def test_a_servers_group_is_signalled_as_it_exits_and_never_after(tmp_path, monk
     assert signalled == seen == [(pid, signal.SIGKILL)]
 
 
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs process groups")
+def test_a_stop_leaves_no_pipe_open_to_a_process_that_left_the_servers_group(tmp_path):
+    holds = (
+        "import os, time; os.setsid(); open('ready', 'w').write(str(os.getpid())); time.sleep(30)"
+    )
+    line = '"$0" -c "$1" & while [ ! -s ready ]; do sleep 0.05; done; exec "$0" "$2" normal'
+
+    async def main():
+        gc.collect()  # else what an earlier test left may be closed during the count
+        before = len(os.listdir("/dev/fd"))
+        async with MCPClient(
+            "fake",
+            "sh",
+            ["-c", line, sys.executable, holds, str(SERVER)],
+            env={"FAKE_LOG": str(tmp_path / "log")},
+            cwd=tmp_path,
+        ):
+            during = len(os.listdir("/dev/fd"))
+        await asyncio.sleep(0.05)
+        return before, during, len(os.listdir("/dev/fd"))
+
+    try:
+        before, during, after = _go(main)
+        assert during > before == after
+    finally:
+        os.kill(int((tmp_path / "ready").read_text()), signal.SIGKILL)
+
+
 def test_a_stop_that_is_cancelled_still_ends_the_server(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_client, "_GRACE", 30.0)
     client = _client(tmp_path / "log", "stubborn")
@@ -433,7 +461,7 @@ def test_a_server_that_closes_its_output_and_runs_on_fails_a_waiting_call_at_onc
             assert client.proc.returncode is None
             return took
         finally:
-            client.proc.kill()
+            client.proc.stop(kill=True)
             await client.close()
 
     assert _go(main) < 3  # half a second, and room for a busy machine
@@ -585,7 +613,7 @@ def test_a_request_failed_while_its_sending_waits_leaves_no_failure_unread(
             if end == "cancelled":
                 call.cancel()
             elif end == "server killed":
-                client.proc.kill()
+                client.proc.stop(kill=True)
             with pytest.raises(asyncio.CancelledError if end == "cancelled" else MCPError):
                 await call
 

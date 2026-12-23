@@ -82,12 +82,10 @@ have any but the turn's, or whose list cannot be read, fails the call with no pr
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import os
 import re
 import shutil
-import signal
 import tempfile
 import time
 import weakref
@@ -114,6 +112,7 @@ from lionagi.backends.claude_code import (
     _transcript,
 )
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
+from lionagi.runtime import _child
 from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
 
 __all__ = (
@@ -558,21 +557,17 @@ class Codex:
         """`codex <args>`, after `settings`, with nothing on its stdin, within `_CATALOG_S`: its exit
         code and what it printed. An error names `args` alone."""
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await _child.start(
                 self._file or self.cli,
                 *(settings or ()),
                 *args,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=None if cwd is None else str(cwd),
+                cwd=cwd,
                 env=self._env() if env is None else env,
-                start_new_session=True,
             )
         except OSError as e:
             raise CodexError(f"codex {' '.join(args)} could not be started: {e}") from None
         try:
-            out, err = await _joined(proc, None, _CATALOG_S)
+            out, err = await proc.communicate(None, _CATALOG_S)
         except TimeoutError:
             raise CodexError(
                 f"codex {' '.join(args)} did not answer within {_CATALOG_S:.0f}s"
@@ -588,19 +583,13 @@ class Codex:
         last = scratch / "last.txt"
         last.unlink(missing_ok=True)
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *(argv or self.argv(scratch)),
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(cwd or scratch),
-                env=self._env(),
-                start_new_session=True,  # the CLI's whole process group: a kill ends its children too
+            proc = await _child.start(
+                *(argv or self.argv(scratch)), stdin=True, cwd=cwd or scratch, env=self._env()
             )
         except OSError as e:  # nothing went out
             return None, {}, f"{_UNSTARTED}: {e}", [], {}, None
         try:
-            out, err = await _joined(proc, prompt, self.timeout)
+            out, err = await proc.communicate(prompt, self.timeout)
         except TimeoutError:
             return None, {}, f"timed out after {self.timeout:.0f}s", [], {}, None
         raw = {"stream": out.decode(errors="replace"), "stderr": err.decode(errors="replace")}
@@ -1197,22 +1186,3 @@ def _refused(stream: str, server: str, tools: set[str]) -> list[str]:
             error = item.get("error")
             said.append(str(error.get("message") if isinstance(error, dict) else error)[:300])
     return said
-
-
-async def _joined(
-    proc: asyncio.subprocess.Process, data: bytes | None, timeout: float
-) -> tuple[bytes, bytes]:
-    """What the child printed, given `data` on its stdin. On a timeout or a cancel its whole group
-    is killed and reaped before the exception goes on."""
-    try:
-        return await asyncio.wait_for(proc.communicate(data), timeout=timeout)
-    except (TimeoutError, asyncio.CancelledError):
-        # the child is this backend's to stop: a cancelled task must not leave it running, nor
-        # a grandchild holding the pipes open past the loop's end
-        # the group, whether or not its leader has exited: a child the leader left behind can
-        # hold the pipes open, and the drain below would wait on it with no deadline
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        await proc.wait()
-        await proc.communicate()  # drains and closes the pipes the cancelled read left open
-        raise
