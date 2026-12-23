@@ -25,6 +25,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -205,7 +206,7 @@ _LINUX_BACKEND_PROGRAMS: tuple[str, ...] = ("bwrap", "socat")
 
 # ``enabled``, ``agy_keychain`` and ``single_tenant_uid`` are read from the global settings block
 # only: an ``extends`` file holds the layer keys, and a ``profiles`` entry holds ``allow_read``,
-# so either refuses them.
+# so either refuses them. ``agy_keychain`` does nothing and is accepted until it is removed.
 _ROOT_KEYS = frozenset(
     {
         "enabled",
@@ -1526,32 +1527,22 @@ def _agy_keychain_value(block: dict) -> bool:
     return value
 
 
-def agy_keychain_allowed(settings: dict | None = None) -> bool:
-    """Whether the confined Antigravity CLI may reach the macOS keychain service and read the
-    login keychain folder.
-
-    ``child_sandbox.agy_keychain`` in the global settings, off by default. agy keeps its
-    sign-in in the login keychain and reads it through ``/usr/bin/security``, which asks the
-    keychain service (``com.apple.SecurityServer``), so without the service a confined run cannot
-    sign in. With it, any command agy runs can ask ``/usr/bin/security`` for any keychain item
-    whose access list admits that tool, whatever the unreadable list says, since the service
-    reads the keychain file and the command does not. The tool reads the metadata of
-    ``~/Library/Keychains`` before it asks the service, so the gemini-cli policy also leaves that
-    folder readable, a ``deny_read`` entry of these settings that names it or a file in it
-    included; an agent profile's ``deny_read`` entry for it still holds. Every other sandbox
-    policy stays without the service and keeps the folder as the settings make it.
-
-    Only the global settings block is read, as for ``enabled``: the project layer is never read,
-    and an ``extends`` file or a ``profiles`` entry that carries the key is refused.
-
-    Raises:
-        ConfigurationError: the value is not true or false, or the global settings file cannot
-            be read.
-    """
-    if settings is None:
-        settings = _global_settings()
-    raw = (settings or {}).get("child_sandbox")
+def _agy_keychain_set() -> bool:
+    """Whether the global settings still set ``child_sandbox.agy_keychain``, which does nothing."""
+    raw = (_global_settings() or {}).get("child_sandbox")
     return _agy_keychain_value(_mapping("block", {} if raw is None else raw))
+
+
+def agy_keychain_allowed(settings: dict | None = None) -> bool:
+    """Deprecated: always False, whatever ``settings`` say. No sandbox policy opens the macOS
+    keychain service, and ``child_sandbox.agy_keychain`` does nothing (ADR-0041 Amendment 19)."""
+    warnings.warn(
+        "agy_keychain_allowed is deprecated and will be removed in a future minor release. It "
+        "returns False: child_sandbox.agy_keychain does nothing.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return False
 
 
 def _single_tenant_uid_value(block: dict) -> bool:

@@ -25,6 +25,7 @@ import lionhub.agent.child_sandbox as child_sandbox
 import lionhub.providers.google.gemini_code as gemini_code
 import lionhub.tools._seatbelt as seatbelt
 from lionagi._errors import ConfigurationError
+from lionagi.settings import user_settings_path
 from lionhub.providers.google.gemini_code import GeminiCodeRequest, _confined_agy_command
 from lionhub.tools._seatbelt import SANDBOX_EXEC, SeatbeltPolicy, seatbelt_available
 
@@ -67,46 +68,6 @@ def test_the_command_is_wrapped_in_the_sandbox(monkeypatch, tmp_path, _home):
     assert "/dev/ttys" in profile
 
 
-def test_the_keychain_service_is_out_of_the_agy_policy_by_default(monkeypatch, tmp_path):
-    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-    work = tmp_path / "work"
-    work.mkdir()
-    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
-    assert "com.apple.SecurityServer" not in _profile(argv)
-
-
-def test_agy_keychain_gives_the_keychain_service_to_the_agy_policy_alone(monkeypatch, tmp_path):
-    # agy reads its sign-in from the login keychain through /usr/bin/security, which asks the
-    # keychain service; the setting restores that lookup for agy and for no other policy.
-    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(
-        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": True}}
-    )
-    work = tmp_path / "work"
-    work.mkdir()
-    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
-    assert '(global-name "com.apple.SecurityServer")' in _profile(argv)
-    other = SeatbeltPolicy.for_workspace(work, network=True, pty=True, per_leg_uv_cache=True)
-    assert "com.apple.SecurityServer" not in other.profile()
-
-
-@pytest.mark.parametrize("allowed", [True, False])
-def test_a_launch_that_can_reach_the_keychain_says_what_it_exposes(
-    monkeypatch, tmp_path, caplog, allowed
-):
-    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(
-        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": allowed}}
-    )
-    work = tmp_path / "work"
-    work.mkdir()
-    with caplog.at_level("WARNING"):
-        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
-    warned = [m for m in caplog.messages if "agy_keychain" in m and "any keychain item" in m]
-    assert len(warned) == allowed
-
-
 def _denied(argv):
     """The paths a wrapped argv denies reading, resolved."""
     return {os.path.realpath(v) for k, v in _params(argv).items() if k.startswith("DENY_READ_")}
@@ -115,41 +76,48 @@ def _denied(argv):
 _KEYCHAIN_READS = ["~/Library/Keychains", "~/Library/Keychains/login.keychain-db", "~/Library/Mail"]
 
 
-def test_agy_keychain_leaves_the_login_keychain_folder_readable_to_agy(
-    monkeypatch, tmp_path, _home
-):
-    # /usr/bin/security reads the folder's metadata before it asks the keychain service, so a
-    # settings entry denying the folder would keep agy signed out with the service allowed.
-    block = {"agy_keychain": True, "deny_read": _KEYCHAIN_READS}
+@pytest.mark.parametrize("profile_reads", [[], ["~/Library/Keychains"]])
+def test_agy_keychain_changes_nothing_in_the_policy(monkeypatch, tmp_path, _home, profile_reads):
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
-    work = tmp_path / "work"
-    work.mkdir()
-    denied = _denied(_confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work)))
-    folder = os.path.realpath(_home / "Library" / "Keychains")
-    assert not [p for p in denied if p == folder or p.startswith(folder + os.sep)]
-    assert os.path.realpath(_home / "Library" / "Mail") in denied
-    assert os.path.realpath(_home / ".ssh") in denied
-
-
-@pytest.mark.parametrize(
-    ("block", "profile_reads"),
-    [
-        ({"deny_read": _KEYCHAIN_READS}, []),
-        ({"agy_keychain": True}, ["~/Library/Keychains"]),
-    ],
-    ids=["setting-off", "profile-entry"],
-)
-def test_the_login_keychain_folder_stays_unreadable_where_the_setting_does_not_reach(
-    monkeypatch, tmp_path, _home, block, profile_reads
-):
-    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
     work = tmp_path / "work"
     work.mkdir()
     request = GeminiCodeRequest(prompt="hi", repo=work, profile_deny_read=profile_reads)
-    denied = _denied(_confined_agy_command(AGY, request))
-    assert os.path.realpath(_home / "Library" / "Keychains") in denied
+    built = []
+    for block in ({}, {"agy_keychain": False}, {"agy_keychain": True}):
+        settings = {"child_sandbox": {**block, "deny_read": _KEYCHAIN_READS}}
+        monkeypatch.setattr(child_sandbox, "_global_settings", lambda settings=settings: settings)
+        argv = _confined_agy_command(AGY, request)
+        built.append((_profile(argv), _denied(argv)))
+    assert built[0] == built[1] == built[2]
+    policy, denied = built[0]
+    assert "com.apple.SecurityServer" not in policy
+    for path in _KEYCHAIN_READS:
+        assert os.path.realpath(Path(path).expanduser()) in denied
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_launch_with_agy_keychain_on_says_it_does_nothing(monkeypatch, tmp_path, caplog, on):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": on}}
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    with caplog.at_level("WARNING"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
+    said = [m for m in caplog.messages if "agy_keychain" in m]
+    assert len(said) == on
+    for text in said:
+        assert f"is on in {user_settings_path(check=False)} and does nothing" in text
+        assert "Install agy 1.6.1 or newer" in text
+
+
+def test_agy_keychain_allowed_is_deprecated_and_false(monkeypatch):
+    settings = {"child_sandbox": {"agy_keychain": True}}
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
+    for given in (None, settings):
+        with pytest.warns(DeprecationWarning, match="agy_keychain_allowed is deprecated"):
+            assert child_sandbox.agy_keychain_allowed(given) is False
 
 
 @pytest.mark.parametrize(
@@ -184,8 +152,6 @@ def test_agy_keychain_must_be_true_or_false(monkeypatch, tmp_path):
     )
     with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
         _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
-    with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
-        child_sandbox.agy_keychain_allowed()
 
 
 def test_the_state_directory_is_created_before_it_is_resolved(monkeypatch, tmp_path, _home):
