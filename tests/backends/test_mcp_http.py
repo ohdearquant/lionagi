@@ -506,7 +506,7 @@ def test_a_short_header_standing_alone_in_base64_or_hex_is_taken_out(value):
 
 
 @pytest.mark.parametrize("lead", ["", "x", "xy"])
-@pytest.mark.parametrize("value", ["abc", "~?~", "s3cr", "Q7+/z", "Bearer secret"])
+@pytest.mark.parametrize("value", ["7", "ab", "abc", "~?~", "s3cr", "Q7+/z", "Bearer s3"])
 def test_a_short_header_in_base64_or_hex_is_taken_out_wherever_it_stands(value, lead):
     """In the code of a longer text, and with letters right beside the code."""
     client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": value})
@@ -533,10 +533,11 @@ def test_the_base64_and_hex_of_another_value_are_left(other, lead):
     assert client._without(text) == text
 
 
-def test_the_base64_of_two_characters_within_a_word_is_left():
-    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": "ab"})
-    for text in ("no: xYWI 16162", "no: YWIx 61621"):
-        assert client._without(text) == text
+@pytest.mark.parametrize("value", ["7", "ab", "v2", "blue"])
+def test_a_short_header_leaves_the_words_of_an_error_that_do_not_hold_it(value):
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": value})
+    text = "the argument 'path' must name a file in the workspace, and MyConfig.json (line 1350) is not"
+    assert client._without(text) == text
 
 
 def test_a_long_message_is_cleaned_in_little_time():
