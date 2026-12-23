@@ -1,9 +1,10 @@
 """The tools of an MCP server as the runtime's handlers (lionagi ADR-0157 D9, ADR-0112).
 
 A server is started as a child process and spoken to over its standard streams, one JSON-RPC message
-a line (MCP's stdio transport). Each tool it advertises becomes a `Handler` registered under
-`mcp__{server}__{tool}`, whose spec is built from the tool's input schema; a call sends the server
-its own name for the tool. A server's tools register whole or not at all.
+a line (MCP's stdio transport); `mcp_http` speaks to one at an address. Each tool it advertises
+becomes a `Handler` registered under `mcp__{server}__{tool}`, whose spec is built from the tool's
+input schema; a call sends the server its own name for the tool. A server's tools register whole or
+not at all.
 """
 
 from __future__ import annotations
@@ -16,9 +17,10 @@ import keyword
 import os
 import re
 import signal
+from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from importlib import metadata
-from typing import Any, ClassVar, Literal, Union
+from typing import Any, ClassVar, Literal, Self, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
@@ -26,6 +28,7 @@ from lionagi.runtime.actor import Actor, Handler
 
 __all__ = (
     "MCPClient",
+    "MCPConnection",
     "MCPError",
     "MCPToolError",
     "PROTOCOL_VERSION",
@@ -89,91 +92,64 @@ def _check_server(server: str) -> None:
         )
 
 
-class MCPClient:
-    """One MCP server, started as `command *args` and spoken to over its standard streams; `async
-    with` starts and stops it.
+class MCPConnection(ABC):
+    """One MCP server, however it is reached: what is asked of it is the same over either transport,
+    and each transport says how a message goes out and how its answer comes back."""
 
-    The server is started with `env` and the few variables a program needs to run (`PATH`, `HOME`,
-    the locale and the like), never the rest of this process's environment, and in a session of its
-    own, so a signal meant for this process does not reach it. `timeout` bounds the start and each
-    listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it closes its input, then
-    terminates and at last kills its process group, and waits for it."""
-
-    def __init__(
-        self,
-        name: str,
-        command: str,
-        args: Iterable[str] = (),
-        *,
-        env: Mapping[str, str] | None = None,
-        cwd: str | os.PathLike[str] | None = None,
-        timeout: float = 30.0,
-        call_timeout: float | None = None,
-    ) -> None:
+    def __init__(self, name: str, *, timeout: float, call_timeout: float | None) -> None:
         _check_server(name)
         self.name = name
-        self.command = command
-        self.args = tuple(args)
-        self.env = dict(env or {})
-        self.cwd = cwd
         self.timeout = timeout
         self.call_timeout = call_timeout
         self.server: dict[str, Any] = {}  # what the server said of itself when it started
-        self.proc: asyncio.subprocess.Process | None = None
         self._ids = itertools.count(1)
-        self._waiting: dict[int, asyncio.Future[Any]] = {}
-        self._writing = asyncio.Lock()
-        self._stderr = bytearray()
-        self._tasks: list[asyncio.Task[None]] = []
         self._gone: str | None = None  # why the server can no longer be spoken to
 
-    async def __aenter__(self) -> MCPClient:
+    async def __aenter__(self) -> Self:
         return await self.start()
 
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
-    async def start(self) -> MCPClient:
-        env = {k: os.environ[k] for k in _PASSED if k in os.environ}
-        try:
-            self.proc = await asyncio.create_subprocess_exec(
-                self.command,
-                *self.args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env={**env, **self.env},
-                cwd=self.cwd,
-                limit=_LIMIT,
-                start_new_session=True,
+    @abstractmethod
+    async def start(self) -> Self: ...
+
+    @abstractmethod
+    async def request(
+        self, method: str, params: Any = None, timeout: float | None = None
+    ) -> Any: ...
+
+    @abstractmethod
+    async def close(self) -> None: ...
+
+    @abstractmethod
+    async def _send(self, message: dict[str, Any]) -> None: ...
+
+    def _without(self, text: str) -> str:
+        """`text`, which holds what the server said, as an error may show it: a transport that sends
+        the server a credential takes it out."""
+        return text
+
+    async def _greet(self) -> None:
+        """Open the conversation: refused when the server answers in a revision this client does not
+        speak."""
+        hello = {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "lionagi", "version": _version()},
+        }
+        answer = await self.request("initialize", hello, self.timeout)
+        version = answer.get("protocolVersion") if isinstance(answer, dict) else None
+        if not isinstance(version, str):
+            raise MCPError(f"server {self.name!r} answered initialize without a protocol version")
+        if version not in _SPOKEN:
+            raise MCPError(
+                f"server {self.name!r} answered initialize with protocol version "
+                f"{self._without(version)[:64]!r}, which this client does not speak (it asked for "
+                f"{PROTOCOL_VERSION})"
             )
-        except OSError as e:
-            raise MCPError(f"server {self.name!r} could not be started: {e}") from e
-        self._tasks = [asyncio.create_task(self._read()), asyncio.create_task(self._drain())]
-        try:
-            hello = {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "lionagi", "version": _version()},
-            }
-            answer = await self.request("initialize", hello, self.timeout)
-            version = answer.get("protocolVersion") if isinstance(answer, dict) else None
-            if not isinstance(version, str):
-                raise MCPError(
-                    f"server {self.name!r} answered initialize without a protocol version"
-                )
-            if version not in _SPOKEN:
-                raise MCPError(
-                    f"server {self.name!r} answered initialize with protocol version "
-                    f"{version[:64]!r}, which this client does not speak (it asked for "
-                    f"{PROTOCOL_VERSION})"
-                )
-            self.server = answer
-            await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        except BaseException:
-            await self.close()
-            raise
-        return self
+        self.server = answer
+        await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     async def tools(self) -> list[dict[str, Any]]:
         """Every tool the server advertises, across its pages. `timeout` bounds the listing whole,
@@ -230,13 +206,70 @@ class MCPClient:
             "tools/call", {"name": tool, "arguments": dict(arguments)}, self.call_timeout
         )
         if not isinstance(answer, dict):
-            raise MCPError(f"server {self.name!r} answered {tool!r} with no result")
+            raise MCPError(self._without(f"server {self.name!r} answered {tool!r} with no result"))
         content = _content(answer.get("content"))
         if answer.get("isError"):
-            raise MCPToolError(content)
+            raise MCPToolError(self._without(content))
         if "structuredContent" in answer:
             return answer["structuredContent"]
         return content
+
+
+class MCPClient(MCPConnection):
+    """One MCP server, started as `command *args` and spoken to over its standard streams; `async
+    with` starts and stops it.
+
+    The server is started with `env` and the few variables a program needs to run (`PATH`, `HOME`,
+    the locale and the like), never the rest of this process's environment, and in a session of its
+    own, so a signal meant for this process does not reach it. `timeout` bounds the start and each
+    listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it closes its input, then
+    terminates and at last kills its process group, and waits for it."""
+
+    def __init__(
+        self,
+        name: str,
+        command: str,
+        args: Iterable[str] = (),
+        *,
+        env: Mapping[str, str] | None = None,
+        cwd: str | os.PathLike[str] | None = None,
+        timeout: float = 30.0,
+        call_timeout: float | None = None,
+    ) -> None:
+        super().__init__(name, timeout=timeout, call_timeout=call_timeout)
+        self.command = command
+        self.args = tuple(args)
+        self.env = dict(env or {})
+        self.cwd = cwd
+        self.proc: asyncio.subprocess.Process | None = None
+        self._waiting: dict[int, asyncio.Future[Any]] = {}
+        self._writing = asyncio.Lock()
+        self._stderr = bytearray()
+        self._tasks: list[asyncio.Task[None]] = []
+
+    async def start(self) -> Self:
+        env = {k: os.environ[k] for k in _PASSED if k in os.environ}
+        try:
+            self.proc = await asyncio.create_subprocess_exec(
+                self.command,
+                *self.args,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env={**env, **self.env},
+                cwd=self.cwd,
+                limit=_LIMIT,
+                start_new_session=True,
+            )
+        except OSError as e:
+            raise MCPError(f"server {self.name!r} could not be started: {e}") from e
+        self._tasks = [asyncio.create_task(self._read()), asyncio.create_task(self._drain())]
+        try:
+            await self._greet()
+        except BaseException:
+            await self.close()
+            raise
+        return self
 
     async def request(self, method: str, params: Any = None, timeout: float | None = None) -> Any:
         """One request and its answer's result. `timeout` bounds the sending and the answer together,
@@ -601,7 +634,7 @@ def _spec(server: str, name: str, tool: Mapping[str, Any]) -> type[MCPTool]:
     return spec
 
 
-def _caller(client: MCPClient, tool: str) -> Any:
+def _caller(client: MCPConnection, tool: str) -> Any:
     async def call(request: BaseModel, context: Any) -> Any:
         arguments = request.model_dump(mode="json", by_alias=True, exclude_unset=True)
         return await client.call(tool, arguments)
@@ -609,7 +642,7 @@ def _caller(client: MCPClient, tool: str) -> Any:
     return call
 
 
-async def handlers(client: MCPClient, *, requires: Iterable[str] = ()) -> list[Handler]:
+async def handlers(client: MCPConnection, *, requires: Iterable[str] = ()) -> list[Handler]:
     """A handler for each tool the server advertises, or `MCPError` and none (ADR-0112 D3): a tool
     whose name or schema cannot be taken, or two tools said under one name, refuse the server whole.
 
@@ -623,29 +656,41 @@ async def handlers(client: MCPClient, *, requires: Iterable[str] = ()) -> list[H
     needs = frozenset(requires)  # once: an iterator would be spent on the first tool
     found: dict[str, str] = {}
     built = []
-    for tool in await client.tools():
-        if not isinstance(tool, Mapping) or not isinstance(tool.get("name"), str):
-            raise MCPError(f"server {client.name!r} advertised a tool with no name")
-        name = qualified_name(client.name, tool["name"])
-        if name in found:
-            raise MCPError(
-                f"server {client.name!r}: tools {found[name]!r} and {tool['name']!r} would both be "
-                f"called {name!r}"
-            )
-        found[name] = tool["name"]
-        built.append(Handler(_spec(client.name, name, tool), _caller(client, tool["name"]), needs))
+    listed = await client.tools()
+    try:
+        for tool in listed:
+            if not isinstance(tool, Mapping) or not isinstance(tool.get("name"), str):
+                raise MCPError(f"server {client.name!r} advertised a tool with no name")
+            name = qualified_name(client.name, tool["name"])
+            if name in found:
+                raise MCPError(
+                    f"server {client.name!r}: tools {found[name]!r} and {tool['name']!r} would both "
+                    f"be called {name!r}"
+                )
+            found[name] = tool["name"]
+            spec = _spec(client.name, name, tool)
+            built.append(Handler(spec, _caller(client, tool["name"]), needs))
+    except MCPError as e:  # it names the tool, and may quote its schema
+        said = client._without(str(e))
+        if said == str(e):
+            raise
+        raise MCPError(said) from None
     return built
 
 
-async def register(actor: Actor, client: MCPClient, *, requires: Iterable[str] = ()) -> list[str]:
+async def register(
+    actor: Actor, client: MCPConnection, *, requires: Iterable[str] = ()
+) -> list[str]:
     """Register every tool of the server on `actor`, or none: a name `actor` already holds refuses
     the server whole. Returns the names registered, in the server's order."""
     built = await handlers(client, requires=requires)
     held = sorted(h.name for h in built if h.name in actor.operable)
     if held:
         raise MCPError(
-            f"server {client.name!r}: {held} are already registered on {actor.name}; "
-            "nothing of the server was registered"
+            client._without(
+                f"server {client.name!r}: {held} are already registered on {actor.name}; "
+                "nothing of the server was registered"
+            )
         )
     for handler in built:
         actor.register(handler)

@@ -45,7 +45,10 @@
       "__all__ = (\"native_calls_text\", \"normalize\", \"tool_calls_text\")"
     ],
     "lionagi/backends/mcp_client.py": [
-      "__all__ = (\n    \"MCPClient\",\n    \"MCPError\",\n    \"MCPToolError\",\n    \"PROTOCOL_VERSION\",\n    \"handlers\",\n    \"qualified_name\",\n    \"register\",\n)"
+      "__all__ = (\n    \"MCPClient\",\n    \"MCPConnection\",\n    \"MCPError\",\n    \"MCPToolError\",\n    \"PROTOCOL_VERSION\",\n    \"handlers\",\n    \"qualified_name\",\n    \"register\",\n)"
+    ],
+    "lionagi/backends/mcp_http.py": [
+      "__all__ = (\"MCPHTTPClient\",)"
     ],
     "lionagi/backends/mcp_server.py": [
       "__all__ = (\"BRIDGE\", \"PROTOCOL_VERSIONS\", \"ToolServer\", \"ToolServerError\")"
@@ -95,12 +98,16 @@
     ],
     "lionagi/backends/mcp_client.py": [
       "MCPClient",
+      "MCPConnection",
       "MCPError",
       "MCPTool",
       "MCPToolError",
       "handlers",
       "qualified_name",
       "register"
+    ],
+    "lionagi/backends/mcp_http.py": [
+      "MCPHTTPClient"
     ],
     "lionagi/backends/mcp_server.py": [
       "ToolServer",
