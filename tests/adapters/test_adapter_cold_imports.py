@@ -77,6 +77,22 @@ def test_each_step_runs_without_the_legacy_models(body, blocked):
     assert result.stdout.strip() == "cold-ok"
 
 
+@pytest.mark.parametrize(
+    "module",
+    [
+        "lionagi.models",
+        "lionagi.models._build_model",
+        "lionagi.models.field_model",
+        "lionagi.adapters.spec_adapters._pydantic_model",
+    ],
+)
+def test_either_side_can_be_imported_first(module):
+    # The legacy models import the adapter package, so a cycle would fail in one order only.
+    result = _run(f"import {module}", ())
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "cold-ok"
+
+
 def test_the_block_sees_an_import_that_the_caller_catches():
     body = "try:\n    import lionagi.models\nexcept ImportError:\n    pass\n"
     result = _run(body, _LEGACY)
