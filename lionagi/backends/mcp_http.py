@@ -9,10 +9,12 @@ messages is never opened, since this client offers a server nothing.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator, Iterable, Mapping
+import string
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any, Self
 
 import httpx
@@ -29,6 +31,7 @@ _OURS = frozenset({
     "accept", "accept-encoding", "connection", "content-length", "content-type", "host",
     "mcp-protocol-version", "mcp-session-id", "transfer-encoding",
 })  # fmt: skip
+_CODED = string.ascii_letters + string.digits + "+/-_=%"  # what base64 or hex is written in
 _MAYBE = "the call may have run, and it is not sent again"
 # a failure before any of the request was sent; after any other, the server may have it
 _UNSENT = (
@@ -58,7 +61,8 @@ class MCPHTTPClient(MCPConnection):
     ends the session with it.
 
     `headers` go with every request to that address, and are where a credential belongs: no error of
-    this client's and no printed form of it holds a value given there. `timeout` bounds the start and
+    this client's and no printed form of it holds a value given there, as it was sent or
+    percent-encoded, escaped, in base64 or in hex. `timeout` bounds the start and
     each listing, every page of it together; `call_timeout`, when given, each tool call.
 
     A call is sent once. One whose connection fails after the server may have it fails, saying it may
@@ -93,7 +97,8 @@ class MCPHTTPClient(MCPConnection):
                     f"server {name!r}: the value of header {header!r} is not printable ASCII "
                     "with no space at either end"
                 )
-        self._hidden, self._longest = _shown(self._headers.values())  # what no error shows
+        # what no error shows, and the most characters one of them takes
+        self._hidden, self._coded, self._longest = _shown(self._headers.values())
         self._http: httpx.AsyncClient | None = None
         self._session: str | None = None
         self._asks: set[asyncio.Task[Any]] = set()  # the requests waiting on the server
@@ -281,8 +286,16 @@ class MCPHTTPClient(MCPConnection):
 
     def _without(self, text: str) -> str:
         """`text` with every header value given taken out: a server or a library may repeat what it
-        was sent."""
-        return self._hidden.sub("[header]", text) if self._hidden else text
+        was sent. One found in base64 or hex goes with the whole run of characters it stands in,
+        since those beside it hold its first and last bytes."""
+        text = self._hidden.sub("[header]", text)
+        parts, at = [], 0
+        while found := self._coded.search(text, at):
+            parts += [text[at : found.start()].rstrip(_CODED), "[header]"]
+            at = found.end()
+            while at < len(text) and text[at] in _CODED:
+                at += 1
+        return "".join(parts) + text[at:]
 
     async def _send(self, message: dict[str, Any]) -> None:
         """Send a message that has no answer."""
@@ -363,19 +376,34 @@ class MCPHTTPClient(MCPConnection):
                 raise self._failed(method, f"sent a message over {_LIMIT} bytes")
 
 
-def _shown(values: Iterable[str]) -> tuple[re.Pattern[str] | None, int]:
-    """What matches one of `values` as an error could show it, and the most characters that takes; None
-    when there are none. A value is matched whole or without its scheme (the token of
+def _shown(values: Iterable[str]) -> tuple[re.Pattern[str], re.Pattern[str], int]:
+    """What matches one of `values` as an error could show it, what matches one in base64 or hex, and
+    the most characters either takes. A value is matched whole or without its scheme (the token of
     `Bearer <token>`), as it stands or quoted by Python or JSON, with any of its characters spelled as
-    `_spelled` says. Another encoding of the whole, such as base64, is not recognised."""
+    `_spelled` says. One encoded twice over, or split, is not recognised."""
     parts = {part for value in values for part in (value, value.rpartition(" ")[2])}
     forms = {form for part in parts for form in (part, repr(part)[1:-1], json.dumps(part)[1:-1])}
-    if not forms:
-        return None, 0
-    # longest first, so that a value which begins with another is matched whole
-    ordered = sorted(forms, key=len, reverse=True)
-    pattern = "|".join("".join(map(_spelled, form)) for form in ordered)
-    return re.compile(pattern), len(ordered[0]) * len(r"\u0000")
+    longest = max(map(len, forms), default=0) * len(r"\u0000")
+    return _any(forms), _any(code for part in parts for code in _codes(part.encode())), longest
+
+
+def _any(forms: Iterable[str]) -> re.Pattern[str]:
+    """Matches any of `forms`, the longest first, so that one which begins with another is matched
+    whole; nothing when there are none."""
+    ordered = sorted(set(forms), key=len, reverse=True)
+    return re.compile("|".join("".join(map(_spelled, form)) for form in ordered) or "(?!)")
+
+
+def _codes(raw: bytes) -> Iterator[str]:
+    """`raw` in hex, and in either alphabet of base64 wherever in a longer text it may stand: only the
+    groups of three bytes it fills there, so that no neighbour decides a character. Fewer than eight
+    characters are left out, as ordinary text could hold them."""
+    codes = [raw.hex(), raw.hex().upper()]
+    for start in range(3):
+        whole = raw[start:]
+        code = base64.b64encode(whole[: len(whole) // 3 * 3]).decode()
+        codes += [code, code.replace("+", "-").replace("/", "_")]
+    return (code for code in codes if len(code) >= 8)
 
 
 def _spelled(char: str) -> str:

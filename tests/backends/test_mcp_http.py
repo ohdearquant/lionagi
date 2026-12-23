@@ -8,6 +8,7 @@ skipped where none may be had.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import os
@@ -437,6 +438,34 @@ def test_an_encoded_header_is_taken_out_of_a_refusal_and_of_a_tools_error(shown)
         assert str(refused).endswith(": no: [header] is old")
         with pytest.raises(MCPError, match=r": no: \[header\] \(1\)$"):
             client._result({"error": {"code": 1, "message": f"no: {text}"}})
+
+
+@pytest.mark.parametrize("lead", ["", "a", "ab"])
+@pytest.mark.parametrize("value", ["Bearer secret", f"Bearer {ODD}", "Bearer ~~~???>>>~~~"])
+def test_a_header_in_base64_or_hex_is_taken_out_with_what_it_stands_in(value, lead):
+    """Alone, or behind other text, which moves where its base64 begins."""
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"Authorization": value})
+    raw = f"{lead}{value};".encode()
+    standard = base64.b64encode(raw).decode()
+    for shown in (
+        standard,
+        base64.urlsafe_b64encode(raw).decode(),
+        quote(standard, safe=""),
+        raw.hex(),
+        raw.hex().upper(),
+    ):
+        assert client._without(f"no: {shown} is old, {shown}") == "no: [header] is old, [header]"
+
+
+def test_a_long_message_is_cleaned_in_little_time():
+    client = MCPHTTPClient(
+        "far", "https://example.com/mcp", headers={"Authorization": f"Bearer {ODD}", "X-Key": TOKEN}
+    )
+    coded = base64.b64encode(TOKEN.encode()).decode()
+    begun = time.process_time()
+    for text in ("a" * 500_000, "%" * 500_000, f"{coded} " * 10_000, coded * 10_000):
+        assert TOKEN not in client._without(text) and coded not in client._without(text)
+    assert time.process_time() - begun < 30
 
 
 @pytest.mark.parametrize("char", ["%", "\\", "%25", "\\u005c", "/", "a"])
