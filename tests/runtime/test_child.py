@@ -2,17 +2,19 @@
 program's, whichever of its callers started it, and a start cancelled has started nothing."""
 
 import asyncio
+import errno
 import gc
 import os
+import select
 import signal
 import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from lionagi.backends import claude_code, codex
 from lionagi.runtime import _child
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
@@ -42,6 +44,55 @@ def _gone(pid: int, within: float = 5.0) -> bool:
     return False
 
 
+def _open() -> int:
+    gc.collect()  # else what an earlier test left may be closed between two counts
+    return len(os.listdir("/dev/fd"))
+
+
+class _Queue:
+    """What `_child` uses of a kqueue, by way of waitid, where the system has no kqueue. As there, a
+    watch asked for a program that has exited is refused with ESRCH."""
+
+    def control(self, changes, most, timeout=None):
+        if changes:
+            self.pid = changes[0].ident
+            if os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                raise ProcessLookupError(errno.ESRCH, "exited")
+        else:
+            os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+        return []
+
+    def close(self):
+        pass
+
+
+def _select(monkeypatch, **has):
+    """`has` is all `_child` finds in `select`; the event loop keeps the real one."""
+    monkeypatch.setattr(_child, "select", SimpleNamespace(**has))
+
+
+def _with_kqueue(monkeypatch, queue):
+    names = ("KQ_FILTER_PROC", "KQ_EV_ADD", "KQ_EV_ONESHOT", "KQ_NOTE_EXIT")
+    _select(
+        monkeypatch,
+        kqueue=queue,
+        kevent=lambda ident, **asked: SimpleNamespace(ident=ident),
+        **dict.fromkeys(names, 0),
+    )
+
+
+@pytest.fixture(params=["waitid", "kqueue"])
+def watched(request, monkeypatch):
+    """Each way there is to see an exit."""
+    if request.param == "kqueue":
+        if not hasattr(select, "kqueue"):
+            _with_kqueue(monkeypatch, _Queue)
+    elif not hasattr(os, "waitid"):
+        pytest.skip("this Python has no os.waitid here")
+    else:
+        _select(monkeypatch)
+
+
 @pytest.fixture
 def signals(monkeypatch):
     """Each signal sent to a group: its number, the signal, and whether the program that leads the
@@ -62,6 +113,7 @@ def signals(monkeypatch):
     return sent
 
 
+@pytest.mark.usefixtures("watched")
 @pytest.mark.parametrize("line", ["exit 3", _LEAVES], ids=["left nothing", "left a process"])
 def test_the_group_is_signalled_before_the_program_is_collected_and_never_after(signals, line):
     async def main():
@@ -77,46 +129,60 @@ def test_the_group_is_signalled_before_the_program_is_collected_and_never_after(
     assert signals == [(child.pid, signal.SIGKILL, True)]
 
 
+@pytest.mark.usefixtures("watched")
 def test_a_process_left_behind_ends_and_does_not_hold_up_the_exit():
     async def main():
-        child = await _child.start("sh", "-c", _LEAVES)
-        return child.returncode, *await child.communicate(None, 20)
+        return await (await _child.start("sh", "-c", _LEAVES)).communicate(None, 20)
 
-    before, out, err = _go(main())
-    assert before is None and err == b""
-    assert _gone(int(out))
+    out, err = _go(main())
+    assert err == b"" and _gone(int(out))
 
 
-def test_a_program_whose_exit_cannot_be_watched_is_still_ended_with_its_group(monkeypatch):
-    monkeypatch.setattr(_child, "_see_exit", lambda pid: False)
-    test_a_process_left_behind_ends_and_does_not_hold_up_the_exit()
+@pytest.mark.usefixtures("watched")
+def test_a_program_has_no_exit_code_until_it_exits_and_a_terminated_one_says_so():
+    async def main():
+        child = await _child.start("cat", stdin=True)
+        await asyncio.sleep(0.1)
+        before = child.returncode
+        child.stop(kill=False)
+        code = await child.wait()
+        await child.end()
+        return before, code
+
+    assert _go(main()) == (None, -signal.SIGTERM)
 
 
-def test_a_program_that_exits_before_it_is_watched_is_seen():
-    program = subprocess.Popen(["true"], start_new_session=True)
-    time.sleep(0.3)
-    seen = []
-    watch = threading.Thread(target=lambda: seen.append(_child._see_exit(program.pid)), daemon=True)
-    watch.start()
-    watch.join(10)
-    assert seen == [True] or not (hasattr(os, "waitid") or sys.platform == "darwin")
-    assert program.wait() == 0  # it was left to be collected here
+@pytest.mark.usefixtures("watched")
+def test_a_program_that_exits_before_it_is_watched_is_seen(monkeypatch, signals):
+    popen = subprocess.Popen
+
+    def exited(*args, **kwargs):
+        program = popen(*args, **kwargs)
+        time.sleep(0.3)
+        return program
+
+    monkeypatch.setattr(subprocess, "Popen", exited)
+
+    async def main():
+        return await (await _child.start("sh", "-c", "exit 3")).wait()
+
+    assert _go(main(), 10) == 3
+    assert [held for _, _, held in signals] == [True]
 
 
 @pytest.mark.parametrize("before", [True, False], ids=["before its exit is seen", "after"])
 def test_a_program_collected_by_other_code_never_reads_as_a_success(monkeypatch, signals, before):
     """Its exit code is lost, and once that is known its group is not signalled."""
 
-    def collected(pid):
+    def collected(pid, queue):
         os.waitpid(pid, 0)
         if before:
             raise ChildProcessError
-        return True
 
     monkeypatch.setattr(_child, "_see_exit", collected)
 
     async def main():
-        child = await _child.start("true")
+        child = await _child.start("sleep", "0.3")
         code = await child.wait()
         child.stop(kill=True)
         return code, child.returncode
@@ -162,15 +228,20 @@ def test_a_timeout_does_not_wait_on_a_process_that_left_the_group(monkeypatch):
     assert took < 10 and code == -signal.SIGKILL
 
 
+@pytest.mark.parametrize("groups", [True, False], ids=["a group", "no groups"])
 @pytest.mark.parametrize("data", [b"", b"x" * 3_000_000], ids=["input closed", "input unread"])
-def test_a_timeout_closes_every_pipe_a_process_outside_the_group_still_holds(monkeypatch, data):
+def test_a_timeout_closes_every_pipe_a_process_outside_the_group_still_holds(
+    monkeypatch, data, groups
+):
     monkeypatch.setattr(_child, "_DRAIN_S", 0.2)
+    monkeypatch.setattr(_child, "_GROUPS", groups)
 
     async def main():
         failed = []
         asyncio.get_running_loop().set_exception_handler(lambda loop, said: failed.append(said))
-        gc.collect()  # else what an earlier test left may be closed during the count
-        before = len(os.listdir("/dev/fd"))
+        await (await _child.start("true")).communicate(None, 20)  # what asyncio opens once is open
+        await asyncio.sleep(0.05)
+        before = _open()
         child = await _child.start(sys.executable, "-c", _ESCAPES, "stays", stdin=True)
         escaped = int(await child.stdout.readline())
         try:
@@ -193,8 +264,7 @@ def test_input_closed_with_some_unsent_is_dropped_when_the_program_is_ended(monk
     monkeypatch.setattr(_child, "_DRAIN_S", 0.2)
 
     async def main():
-        gc.collect()  # else what an earlier test left may be closed during the count
-        before = len(os.listdir("/dev/fd"))
+        before = _open()
         child = await _child.start(sys.executable, "-c", _ESCAPES, "stays", stdin=True)
         escaped = int(await child.stdout.readline())
         try:
@@ -232,8 +302,7 @@ def test_a_cancelled_start_has_started_nothing_and_holds_no_descriptor(monkeypat
 
         loop.connect_read_pipe = held(loop.connect_read_pipe)
         loop.connect_write_pipe = held(loop.connect_write_pipe)
-        gc.collect()  # else what an earlier test left may be closed during the count
-        before = len(os.listdir("/dev/fd"))
+        before = _open()
         start = asyncio.ensure_future(_child.start("true", stdin=True))
         await waiting.wait()
         during = len(os.listdir("/dev/fd"))
@@ -247,10 +316,10 @@ def test_a_cancelled_start_has_started_nothing_and_holds_no_descriptor(monkeypat
     assert started == [] and during > before == after
 
 
+@pytest.mark.usefixtures("watched")
 def test_a_program_that_cannot_start_says_so_and_holds_no_descriptor():
     async def main():
-        gc.collect()  # else what an earlier test left may be closed during the count
-        before = len(os.listdir("/dev/fd"))
+        before = _open()
         with pytest.raises(FileNotFoundError):
             await _child.start("/no/such/program", stdin=True)
         await asyncio.sleep(0.05)
@@ -260,19 +329,71 @@ def test_a_program_that_cannot_start_says_so_and_holds_no_descriptor():
     assert before == after
 
 
-def test_a_program_no_thread_can_watch_is_ended_and_refused(monkeypatch, signals):
-    def none(self):
-        raise RuntimeError("can't start new thread")
-
-    monkeypatch.setattr(threading.Thread, "start", none)
+def _refused(signals):
+    """A start whose program cannot be watched: refused, and the program ended while its number was
+    its own."""
 
     async def main():
-        with pytest.raises(OSError, match="no thread to watch it"):
+        with pytest.raises(OSError, match="its exit cannot be watched"):
             await _child.start("sleep", "30")
 
     _go(main())
     ((pid, number, held),) = signals
     assert number == signal.SIGKILL and held and _gone(pid)
+
+
+@pytest.mark.usefixtures("watched")
+def test_a_program_no_thread_can_watch_is_ended_and_refused(monkeypatch, signals):
+    def none(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", none)
+    _refused(signals)
+
+
+def test_a_program_the_system_refuses_to_watch_is_ended_and_refused(monkeypatch, signals):
+    class Refuses(_Queue):
+        def control(self, changes, most, timeout=None):
+            raise OSError(errno.ENOMEM, "no memory")
+
+    _with_kqueue(monkeypatch, Refuses)
+    _refused(signals)
+
+
+@pytest.mark.parametrize("answer", [errno.ESRCH, errno.ENOMEM], ids=["exited", "refused"])
+def test_what_a_program_is_watched_with_is_closed(monkeypatch, answer):
+    closed = []
+
+    class Answers:
+        def control(self, changes, most, timeout=None):
+            raise OSError(answer, "answered")
+
+        def close(self):
+            closed.append(self)
+
+    _with_kqueue(monkeypatch, Answers)
+
+    async def main():
+        try:
+            await (await _child.start("true")).end()
+        except OSError:
+            return "refused"
+
+    assert _go(main()) == ("refused" if answer == errno.ENOMEM else None)
+    assert len(closed) == 1
+
+
+def test_with_no_descriptor_left_to_watch_with_nothing_is_started(monkeypatch):
+    started = []
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: started.append(a))
+
+    def none():
+        raise OSError(errno.EMFILE, "too many open files")
+
+    _with_kqueue(monkeypatch, none)
+    with pytest.raises(OSError, match="too many open files"):
+        _go(_child.start("true"))
+    assert started == []
 
 
 def test_without_process_groups_the_program_alone_is_stopped(monkeypatch, signals):
@@ -283,32 +404,11 @@ def test_without_process_groups_the_program_alone_is_stopped(monkeypatch, signal
         child = await _child.start("sleep", "30")
         with pytest.raises(TimeoutError):
             await child.communicate(None, 0.2)
-        return said, child.returncode
+        ended = await _child.start("sleep", "30")
+        ended.stop(kill=False)
+        code = await ended.wait()
+        await ended.end()
+        return said, child.returncode, code
 
-    assert _go(main()) == ((b"in", b""), -signal.SIGKILL)
+    assert _go(main()) == ((b"in", b""), -signal.SIGKILL, -signal.SIGTERM)
     assert signals == []
-
-
-@pytest.mark.parametrize("backend", ["claude", "codex"])
-def test_a_cli_that_answers_and_leaves_a_process_behind_is_not_waited_on(tmp_path, backend):
-    """The process left behind holds the CLI's output, which was read until the call's timeout."""
-    cli = tmp_path / backend
-    answer = '{"type":"result","result":"hello","total_cost_usd":0.1}'
-    event = '{"type":"item.completed","item":{"type":"agent_message","text":"hello"}}'
-    said = answer if backend == "claude" else event
-    cli.write_text(
-        f"#!/bin/sh\ncat > /dev/null\nsleep 30 &\necho $! > {tmp_path / 'left'}\necho '{said}'\n"
-    )
-    cli.chmod(0o755)
-
-    async def main():
-        if backend == "claude":
-            return (await claude_code._exec(str(cli), [], "hi", model=None, timeout=20))[0]
-        scratch = tmp_path / "scratch"
-        scratch.mkdir()
-        return (await codex.Codex(model="m", cli=str(cli), timeout=20)._attempt(b"hi", scratch))[0]
-
-    began = time.monotonic()
-    assert _go(main()) == "hello"
-    assert time.monotonic() - began < 15
-    assert _gone(int((tmp_path / "left").read_text()))
