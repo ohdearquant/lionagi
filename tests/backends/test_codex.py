@@ -974,8 +974,14 @@ def test_an_answer_file_that_is_not_utf8_is_read_with_its_bad_bytes_replaced(fak
     assert asyncio.run(Codex(cli=fake_cli)([Message("user", "BADBYTES")])) == "ok \ufffd"
 
 
-def test_a_program_that_cannot_be_started_fails_the_call_as_the_backends_error(tmp_path: Path):
-    cli = tmp_path / "codex"
+@pytest.mark.parametrize(
+    "folder", ["plain", "run-503", "timeout"]
+)  # two read like a server's failure
+def test_a_program_that_cannot_be_started_fails_the_call_as_the_backends_error(
+    tmp_path: Path, folder
+):
+    (tmp_path / folder).mkdir()
+    cli = tmp_path / folder / "codex"
     cli.write_text("#!/bin/sh\nexit 0\n")  # no execute bit
     backend = Codex(cli=str(cli))
     with pytest.raises(CodexError, match=r"^codex --version could not be started: "):

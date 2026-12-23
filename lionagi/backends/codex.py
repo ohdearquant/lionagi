@@ -132,6 +132,7 @@ __all__ = (
 TRANSIENT = ("429", "500", "502", "503", "504", "timed out", "timeout", "overloaded")
 # never retried, whatever else the message says ("401 Unauthorized: request timeout" is an auth failure)
 AUTH = re.compile(r"\b40[13]\b|unauthori[sz]ed|forbidden", re.IGNORECASE)
+_UNSTARTED = "could not be started"  # how a failure to start the CLI begins
 DISABLED = (  # codex features that let the model act; `codex features list` names them
     "plugins",  # the plugin catalog and their skills would ride into every prompt
     "hooks",
@@ -359,10 +360,7 @@ class Codex:
                 if text is not None:
                     break
                 notes.append(f"attempt {attempt + 1} failed: {failure}")
-                if attempt < self.retries and (
-                    failure.startswith("no message")
-                    or (not AUTH.search(failure) and any(t in failure for t in TRANSIENT))
-                ):
+                if attempt < self.retries and _transient(failure):
                     await asyncio.sleep(2.0 * 2**attempt)
                     continue
                 error = f"codex {failure}"
@@ -600,7 +598,7 @@ class Codex:
                 start_new_session=True,  # the CLI's whole process group: a kill ends its children too
             )
         except OSError as e:  # nothing went out
-            return None, {}, f"could not be started: {e}", [], {}, None
+            return None, {}, f"{_UNSTARTED}: {e}", [], {}, None
         try:
             out, err = await _joined(proc, prompt, self.timeout)
         except TimeoutError:
@@ -882,10 +880,7 @@ class CodexSession(Codex):
                 if (
                     attempt < self.retries
                     and (server is None or not server.called)
-                    and (
-                        failure.startswith("no message")
-                        or (not AUTH.search(failure) and any(t in failure for t in TRANSIENT))
-                    )
+                    and _transient(failure)
                 ):
                     await asyncio.sleep(2.0 * 2**attempt)
                     continue
@@ -1114,6 +1109,16 @@ def _counts(totals: dict) -> dict[str, int]:
     return {
         k: v for k, v in totals.items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0
     }
+
+
+def _transient(failure: str) -> bool:
+    """Whether an attempt that ended in `failure` is worth another. One whose program could not be
+    started is not, and its text names the program's path, which may hold any of `TRANSIENT`."""
+    if failure.startswith("no message"):
+        return True
+    if failure.startswith(_UNSTARTED) or AUTH.search(failure):
+        return False
+    return any(t in failure for t in TRANSIENT)
 
 
 def _share(totals: dict, prev: dict | None) -> tuple[dict, bool]:
