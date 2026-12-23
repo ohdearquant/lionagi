@@ -2,7 +2,7 @@
 
 - **Status**: Accepted, amended 2026-10-17, 2026-10-25, 2026-10-27, 2026-11-20 and 2026-11-21 (see
   Amendments 1 to 5); Amendment 6 (2026-11-22) accepted 2026-11-23; Amendment 7 (2026-11-23)
-  Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Proposed;
+  Proposed; Amendment 8 (2026-11-23) accepted 2026-11-27; Amendment 9 (2026-11-27) Withdrawn;
   Amendment 10 (2026-11-29) Proposed; Amendment 11 (2026-12-01) Accepted; Amendment 12 (2026-12-03)
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
@@ -603,8 +603,8 @@ submit verbs write, and those verbs are fenced from starting a remote leg
 machine; a job record written for a leg started from the command line would record a submit that
 never happened.
 
-This amendment covers the worktree mode only. Amendment 9's computer mode is unchanged, and none of
-the routes or launch fields below is offered there.
+This amendment covers the worktree mode, the only one a leg host has: Amendment 9's computer mode is
+withdrawn.
 
 Decision:
 
@@ -696,8 +696,7 @@ Decision:
     an output.
   - `GET /api/leg-blobs/{sha256}` serves a stored digest to the bearer, and `li remote run
     --output PATH` fetches and verifies each one. In worktree mode one bearer launches every leg,
-    so serving any digest adds no reach. In computer mode each digest would need to be scoped to the
-    caller that stored or collected it; that is out of scope here.
+    so serving any digest adds no reach.
 - **D5, the caller's record.** `li remote run` allocates a local run, whose `run.json` carries
   kind `remote`, the remote's name, the repository, head, account, agent and remote invocation id,
   and whose artifacts directory receives the fetched outputs. It opens an invocations row in the
@@ -768,8 +767,9 @@ Limits: Amendment 3's limits apply to the child as they do to the parent.
 
 ## Amendment 9 (2026-11-27) — a leg host whose legs reach only their caller's computer
 
-**Status: Proposed.** Three questions stay open until answered, and this amendment is not
-accepted before then: whether codex and gemini-cli profiles may launch no leg on a computer host
+**Status: Withdrawn (2026-12-22).** The computer mode below was never built and will not be: ADR-0157
+Amendment 8 meets the same requirement on the lionagi 2 runtime. The two tool probes of D2 were built
+and stay. The text is kept as it was proposed, with three questions open: whether codex and gemini-cli profiles may launch no leg on a computer host
 until their provider passes a tools record (D2); whether flow and fanout may be refused there
 until every model child goes through one builder (D6); and whether a leg's model process may run
 on the host under the host's own account, acting only through its caller's computer's verbs, or

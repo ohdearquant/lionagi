@@ -1,4 +1,4 @@
-"""The nightly development matrix stays separate from required CI."""
+"""The shared Python test setup: who calls it, what it provisions, and how the suite step is bounded."""
 
 from __future__ import annotations
 
@@ -17,8 +17,6 @@ SETUP = ".github/actions/setup-python-tests"
 # The PostgreSQL fixture module, and where a checkout from before the state tests moved keeps it.
 PG_FIXTURE = Path("lionhub/tests/lionhub_tests/state/conftest.py")
 PRE_MOVE_PG_FIXTURE = Path("tests/state/conftest.py")
-PLAN_SHA = "${{ needs.plan.outputs.sha }}"
-WORKFLOW_SHA = "${{ github.workflow_sha }}"
 MATRIX_VERSION = "${{ matrix.python-version }}"
 POSTGRES_FIXTURE_GUARD = "steps.postgres-fixture.outputs.supported == 'true'"
 # The required workflow runs the suite one shard per job (scripts/test_shards.py).
@@ -29,114 +27,18 @@ def _workflow(name):
     return yaml.safe_load((GITHUB / "workflows" / name).read_text())
 
 
-def _triggers(workflow):
-    return workflow.get("on", workflow.get(True))
-
-
-def _checkouts(job):
-    return [
-        step["with"]
-        for step in job["steps"]
-        if step.get("uses", "").startswith("actions/checkout@")
-    ]
-
-
-def test_nightly_has_only_schedule_and_dispatch_and_stays_out_of_required_ci():
-    nightly = _workflow("dev-full-matrix.yml")
-    required = _workflow("ci.yml")
-    assert _triggers(nightly) == {"schedule": [{"cron": "23 7 * * *"}], "workflow_dispatch": None}
-    assert set(_triggers(required)) == {"push", "pull_request", "workflow_dispatch"}
-    assert "ci-gate" not in nightly["jobs"]
-    assert not any(
-        "dev-full-matrix.yml" in job.get("uses", "") for job in required["jobs"].values()
-    )
-    assert "test" in required["jobs"]["ci-gate"]["needs"]
-
-
-def test_nightly_runs_each_supported_python_at_the_resolved_dev_sha():
-    jobs = _workflow("dev-full-matrix.yml")["jobs"]
-    plan = jobs["plan"]
-    test = jobs["test"]
-    assert _checkouts(plan) == [{"ref": WORKFLOW_SHA, "persist-credentials": False}]
-    assert plan["outputs"]["sha"] == "${{ steps.plan.outputs.sha }}"
-    assert plan["outputs"]["run"] == "${{ steps.plan.outputs.run }}"
-    assert test["needs"] == "plan"
-    assert test["if"] == "needs.plan.outputs.run == 'true'"
-    assert test["strategy"] == {
-        "fail-fast": False,
-        "matrix": {"python-version": ["3.11", "3.12", "3.13", "3.14"]},
-    }
-    assert test["env"]["UV_PYTHON"] == MATRIX_VERSION
-    assert _checkouts(test) == [
-        {"ref": PLAN_SHA, "persist-credentials": False},
-        {
-            "ref": WORKFLOW_SHA,
-            "path": ".github/.workflow-source",
-            "sparse-checkout": SETUP,
-            "persist-credentials": False,
-        },
-    ]
-
-
-def test_only_a_successful_schedule_can_certify_or_carry_forward_a_dev_sha():
-    jobs = _workflow("dev-full-matrix.yml")["jobs"]
-    certificate = jobs["certify"]
-    assert certificate["name"] == f"Full dev matrix passed {PLAN_SHA}"
-    assert certificate["needs"] == ["plan", "test"]
-    # A changed head needs successful tests. A skip renews only the exact SHA
-    # the planner already verified against a successful scheduled run.
-    assert " ".join(certificate["if"].split()) == (
-        "${{ !cancelled() && github.event_name == 'schedule' && needs.plan.result == 'success' && "
-        "((needs.plan.outputs.run == 'true' && needs.test.result == 'success') || "
-        "(needs.plan.outputs.run == 'false' && needs.test.result == 'skipped')) }}"
-    )
-    assert certificate["steps"][0]["env"] == {
-        "DEV_SHA": PLAN_SHA,
-        "DID_RUN": "${{ needs.plan.outputs.run }}",
-    }
-
-
-def test_the_only_issue_writer_runs_after_scheduled_failure_on_the_workflow_source():
-    workflow = _workflow("dev-full-matrix.yml")
-    jobs = workflow["jobs"]
-    assert workflow["permissions"] == {}
-    assert jobs["plan"]["permissions"] == {"actions": "read", "contents": "read"}
-    assert jobs["test"]["permissions"] == {"contents": "read"}
-    assert jobs["certify"].get("permissions", {}) == {}
-    report = jobs["report"]
-    assert report["permissions"] == {"actions": "read", "contents": "read", "issues": "write"}
-    assert report["needs"] == ["plan", "test", "certify"]
-    assert " ".join(report["if"].split()) == (
-        "${{ !cancelled() && github.event_name == 'schedule' && "
-        "(needs.plan.result == 'failure' || needs.test.result == 'failure' || "
-        "needs.certify.result == 'failure') }}"
-    )
-    assert _checkouts(report) == [{"ref": WORKFLOW_SHA, "persist-credentials": False}]
-    step = next(step for step in report["steps"] if "run" in step)
-    assert step["env"] == {"GH_TOKEN": "${{ github.token }}", "TESTED_SHA": PLAN_SHA}
-
-
-def test_nightly_and_required_tests_share_setup_and_keep_timed_suite_steps():
-    nightly = _workflow("dev-full-matrix.yml")["jobs"]["test"]
+def test_required_tests_use_the_shared_setup_and_keep_timed_suite_steps():
     required = _workflow("ci.yml")["jobs"]["test"]
-    for job, uses, command in [
-        (nightly, f"./.github/.workflow-source/{SETUP}", "scripts/ci.sh test-python"),
-        (required, f"./{SETUP}", REQUIRED_SUITE),
-    ]:
-        setup = next(step for step in job["steps"] if step.get("uses") == uses)
-        suite = next(step for step in job["steps"] if step.get("run") == command)
-        assert setup["with"] == {"python-version": MATRIX_VERSION}
-        assert job["runs-on"] == "ubuntu-24.04"
-        assert job["steps"].index(setup) < job["steps"].index(suite)
-        assert suite["timeout-minutes"] == 45
-        assert suite["timeout-minutes"] < job["timeout-minutes"]
-        assert suite["env"]["MAXFAIL"] == 0
+    setup = next(step for step in required["steps"] if step.get("uses") == f"./{SETUP}")
+    suite = next(step for step in required["steps"] if step.get("run") == REQUIRED_SUITE)
+    assert setup["with"] == {"python-version": MATRIX_VERSION}
+    assert required["runs-on"] == "ubuntu-24.04"
+    assert required["steps"].index(setup) < required["steps"].index(suite)
+    assert suite["timeout-minutes"] == 45
+    assert suite["timeout-minutes"] < required["timeout-minutes"]
+    assert suite["env"]["MAXFAIL"] == 0
     assert required["env"]["TEST_SHARD"] == "${{ matrix.shard }}"
-    required_plain = next(step for step in required["steps"] if step.get("run") == REQUIRED_SUITE)
-    assert (
-        required_plain["if"]
-        == "matrix.python-version != '3.11' || github.event_name == 'pull_request'"
-    )
+    assert suite["if"] == "matrix.python-version != '3.11' || github.event_name == 'pull_request'"
     coverage = next(
         step
         for step in required["steps"]
@@ -149,13 +51,10 @@ def test_nightly_and_required_tests_share_setup_and_keep_timed_suite_steps():
     assert coverage["timeout-minutes"] < required["timeout-minutes"]
 
 
-def test_only_required_python_tests_use_the_uv_actions_cache():
+def test_the_uv_cache_belongs_to_the_required_tests_and_not_to_the_shared_setup():
     action = yaml.safe_load((GITHUB / SETUP.removeprefix(".github/") / "action.yml").read_text())
-    nightly = _workflow("dev-full-matrix.yml")
-    nightly_steps = [step for job in nightly["jobs"].values() for step in job.get("steps", [])]
     assert all(
-        not step.get("uses", "").startswith("actions/cache")
-        for step in [*action["runs"]["steps"], *nightly_steps]
+        not step.get("uses", "").startswith("actions/cache") for step in action["runs"]["steps"]
     )
 
     steps = _workflow("ci.yml")["jobs"]["test"]["steps"]
@@ -231,7 +130,6 @@ def test_all_shared_python_setup_callers_provision_local_postgres():
     ]
     assert sorted(_postgres_setup_problems(workflows, broken)) == [
         "ci.yml:test lacks guarded local PostgreSQL provisioning",
-        "dev-full-matrix.yml:test lacks guarded local PostgreSQL provisioning",
         "release.yml:test lacks guarded local PostgreSQL provisioning",
     ]
 
@@ -240,7 +138,6 @@ def test_all_shared_python_setup_callers_provision_local_postgres():
     del provision["if"]
     assert sorted(_postgres_setup_problems(workflows, unguarded)) == [
         "ci.yml:test lacks guarded local PostgreSQL provisioning",
-        "dev-full-matrix.yml:test lacks guarded local PostgreSQL provisioning",
         "release.yml:test lacks guarded local PostgreSQL provisioning",
     ]
 
