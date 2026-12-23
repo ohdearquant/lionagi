@@ -11,6 +11,7 @@ import asyncio
 import gc
 import json
 import logging
+import os
 import sys
 import time
 import uuid
@@ -144,6 +145,31 @@ def test_a_tools_spec_is_its_schema_and_checks_its_top_level(tmp_path):
     assert request.model_dump(mode="json", by_alias=True, exclude_unset=True) == given
 
 
+def test_an_argument_is_sent_as_the_type_its_property_declares_or_refused(tmp_path):
+    """Text that says a number is how a model's own text reaches a call."""
+    log = tmp_path / "log"
+    actor = Actor(f"mcp-{uuid.uuid4().hex[:8]}")
+    turn = '<lvar n>2</lvar><lact r>mcp__fake__echo(text="ab", times=*n)</lact>'
+
+    async def main():
+        async with _client(log) as client:
+            await register(actor, client)
+            echo = _by_name(await handlers(client))["mcp__fake__echo"].spec
+
+            async def backend(messages):
+                return turn
+
+            await actor.run(Profile("p"), RunRequest(inputs=("go",), max_turns=1), backend)
+            return echo
+
+    echo = _go(main)
+    (sent,) = [m for m in _log(log) if m.get("method") == "tools/call"]
+    assert sent["params"]["arguments"] == {"text": "ab", "times": 2}
+    for wrong in ({"text": "a", "times": "two"}, {"text": "a", "times": 2.5}, {"text": 2}):
+        with pytest.raises(ValidationError):
+            echo.model_validate(wrong)
+
+
 def test_a_key_the_schema_requires_without_describing_it_is_required_all_the_same():
     tool = {
         "name": "t",
@@ -271,7 +297,11 @@ def test_server_and_tool_names_are_checked_where_they_are_given():
         qualified_name("fs", "t" * 56)
 
 
-def test_a_server_that_exits_mid_call_fails_the_call_with_its_code_and_what_it_said(tmp_path):
+def test_a_server_that_exits_mid_call_fails_the_call_with_its_code_and_what_it_said(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(mcp_client, "_LAST", 30.0)  # a loaded machine may be slow to see the exit
+
     async def main():
         async with _client(tmp_path / "log") as client:
             with pytest.raises(MCPError) as died:
@@ -312,6 +342,87 @@ def test_stopping_kills_a_server_that_outlives_its_input_and_terminate(tmp_path)
     took = _go(main)
     assert client.proc.returncode == -9  # neither its input closing nor SIGTERM ended it
     assert took < 10
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes and process groups")
+@pytest.mark.parametrize("exits", ["as it is stopped", "before it is stopped"])
+def test_stopping_ends_what_a_server_that_exited_left_behind(tmp_path, exits):
+    left = tmp_path / "left"
+    os.mkfifo(left)
+    env = {"LEFT": str(left)}
+    client = MCPClient("fake", sys.executable, [str(SERVER), "leaves"], env=env)
+    held = os.open(left, os.O_RDONLY | os.O_NONBLOCK)
+
+    def ended() -> bool:
+        try:
+            return os.read(held, 1) == b""  # nobody has the pipe open any more
+        except BlockingIOError:
+            return False
+
+    async def main():
+        async with client:
+            if exits == "before it is stopped":
+                with pytest.raises(MCPError):
+                    await client.call("die", {})
+                await _until(lambda: client._left is not None)
+            assert not ended()
+        await _until(ended)
+
+    try:
+        _go(main)
+    finally:
+        os.close(held)
+
+
+def test_a_group_that_ended_with_its_server_is_not_signalled_later(tmp_path, monkeypatch):
+    """Its number may belong to another process's group by then."""
+    signalled = []
+    monkeypatch.setattr(mcp_client, "_stop", lambda proc, *, kill: signalled.append(kill))
+
+    async def main():
+        async with _client(tmp_path / "log") as client:
+            with pytest.raises(MCPError):
+                await client.call("die", {})
+            await _until(lambda: client._left is not None)
+
+    _go(main)
+    assert signalled == []
+
+
+def test_a_stop_that_is_cancelled_still_ends_the_server(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_client, "_GRACE", 30.0)
+    client = _client(tmp_path / "log", "stubborn")
+
+    async def main():
+        await client.start()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(client.close(), 0.2)
+        return await asyncio.wait_for(client.proc.wait(), 10)
+
+    assert _go(main) == -9
+
+
+def test_a_server_that_closes_its_output_and_runs_on_fails_a_waiting_call_at_once(
+    tmp_path, monkeypatch
+):
+    """Within the moment given to its exit and its last words, not the time given to a stop."""
+    monkeypatch.setattr(mcp_client, "_GRACE", 20.0)
+    client = _client(tmp_path / "log", "hushed")
+
+    async def main():
+        try:
+            await client.start()
+            started = time.monotonic()
+            with pytest.raises(MCPError, match="closed its output"):
+                await client.call("slow", {})
+            took = time.monotonic() - started
+            assert client.proc.returncode is None
+            return took
+        finally:
+            client.proc.kill()
+            await client.close()
+
+    assert _go(main) < 10
 
 
 def test_the_server_sees_only_the_environment_it_is_given_and_what_a_program_needs(

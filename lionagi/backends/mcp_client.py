@@ -49,6 +49,7 @@ _TOOL = re.compile(r"[A-Za-z0-9_-]+")  # a tool's own name, as providers take it
 _LONGEST = 64  # the longest tool name a provider takes (ADR-0112 D6)
 _KEPT = 8192  # how much of a server's standard error is kept to explain its end
 _GRACE = 2.0  # how long a server has to exit, once its input closes and again once it is told to
+_LAST = 0.5  # how long the calls waiting on a server whose output ended wait to be told why
 _TOOLS = 1024  # the most tools a server may advertise
 # what a server is started with beside the environment its configuration names: what a program needs
 # to run, and none of the parent's keys or tokens
@@ -222,8 +223,10 @@ class MCPClient(MCPConnection):
     The server is started with `env` and the few variables a program needs to run (`PATH`, `HOME`,
     the locale and the like), never the rest of this process's environment, and in a session of its
     own, so a signal meant for this process does not reach it. `timeout` bounds the start and each
-    listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it closes its input, then
-    terminates and at last kills its process group, and waits for it."""
+    listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it
+    closes its input, then terminates and at last kills its process group, and waits for it. A
+    process the server started and left in its group is killed then too, when the server itself has
+    already exited."""
 
     def __init__(
         self,
@@ -246,6 +249,7 @@ class MCPClient(MCPConnection):
         self._writing = asyncio.Lock()
         self._stderr = bytearray()
         self._tasks: list[asyncio.Task[None]] = []
+        self._left: bool | None = None  # whether the server's exit left others in its group
 
     async def start(self) -> Self:
         env = {k: os.environ[k] for k in _PASSED if k in os.environ}
@@ -263,7 +267,9 @@ class MCPClient(MCPConnection):
             )
         except OSError as e:
             raise MCPError(f"server {self.name!r} could not be started: {e}") from e
-        self._tasks = [asyncio.create_task(self._read()), asyncio.create_task(self._drain())]
+        self._tasks = [
+            asyncio.create_task(each) for each in (self._read(), self._drain(), self._watch())
+        ]
         try:
             await self._greet()
         except BaseException:
@@ -338,6 +344,8 @@ class MCPClient(MCPConnection):
         if self._gone is None:
             self._gone = f"server {self.name!r} was stopped"
         proc = self.proc
+        # a group that was empty when its leader exited is gone, and its number may be another's now
+        gone = proc is None or (proc.returncode is not None and self._left is False)
         try:
             if proc is not None and proc.returncode is None:
                 if proc.stdin is not None and not proc.stdin.is_closing():
@@ -351,6 +359,9 @@ class MCPClient(MCPConnection):
                     except TimeoutError:
                         continue
         finally:
+            if proc is not None and not gone:
+                _stop(proc, kill=True)  # whatever is left of the group, however the wait ended
+                self._left = False
             for task in self._tasks:
                 task.cancel()
             for task in self._tasks:
@@ -384,12 +395,10 @@ class MCPClient(MCPConnection):
             except Exception as e:  # a fault of this reader's own: the server is no longer heard
                 why = f"could not be read: {type(e).__name__}: {e}"
             # the reading ended: wait a moment for the exit and the last of standard error, to say
-            # why
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self.proc.wait(), _GRACE)
+            # why. A server that closed its output and runs on keeps the calls no longer than that
             with contextlib.suppress(asyncio.CancelledError):
-                # waits on the standard-error reader, and leaves it running when the time is up
-                await asyncio.wait({self._tasks[1]}, timeout=_GRACE)
+                # waits on the two readers, and leaves them running when the time is up
+                await asyncio.wait(self._tasks[1:], timeout=_LAST)
             code = self.proc.returncode
             tail = self._stderr.decode(errors="replace").strip()
             self._gone = self._gone or (
@@ -442,6 +451,17 @@ class MCPClient(MCPConnection):
         while chunk := await self.proc.stderr.read(4096):
             self._stderr += chunk
             del self._stderr[:-_KEPT]
+
+    async def _watch(self) -> None:
+        """See the server exit, and whether a process it started is left in its group. Looked at once:
+        the group's number is this server's only for as long as something is in it."""
+        assert self.proc is not None
+        await self.proc.wait()
+        self._left = False
+        if hasattr(os, "killpg"):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(self.proc.pid, 0)
+                self._left = True
 
     async def _answer(self, message: dict[str, Any]) -> None:
         """A request of the server's: a ping is answered, and anything else is refused, since this
@@ -522,7 +542,12 @@ def _version() -> str:
 class MCPTool(BaseModel):
     """The base of each MCP tool's spec. A spec checks the arguments' top level against the tool's
     schema, which is what the model is shown and what a provider's tool calling is sent; the server
-    checks the rest."""
+    checks the rest.
+
+    A value is read as the type its property declares, as every handler's arguments are: text that
+    says a number, which is how a model's own text reaches a call, goes to the server as the number.
+    One that does not say a value of that type is refused, so none is sent of a type the property
+    does not take."""
 
     # a key the schema does not name goes to the server, which says whether it takes it
     model_config = ConfigDict(extra="allow", protected_namespaces=())
