@@ -119,10 +119,9 @@ def main():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if (
         MODE == "leaves"
-    ):  # a process of its own that holds the named pipe `LEFT` open and outlives it
+    ):  # a process of its own that outlives it, holding the named pipe `LEFT` and its output open
         with open(os.environ["LEFT"], "wb") as held:
-            quiet = subprocess.DEVNULL
-            subprocess.Popen(["sleep", "60"], stdin=quiet, stdout=held, stderr=quiet)
+            subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, pass_fds=[held.fileno()])
     while line := sys.stdin.readline():
         message = json.loads(line)
         log(message)

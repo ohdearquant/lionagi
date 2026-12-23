@@ -224,9 +224,9 @@ class MCPClient(MCPConnection):
     the locale and the like), never the rest of this process's environment, and in a session of its
     own, so a signal meant for this process does not reach it. `timeout` bounds the start and each
     listing, every page of it together; `call_timeout`, when given, each tool call. Stopping it
-    closes its input, then terminates and at last kills its process group, and waits for it. A
-    process the server started and left in its group is killed then too, when the server itself has
-    already exited."""
+    closes its input, then terminates and at last kills its process group, and waits for it. When
+    the server exits, stopped or of its own accord, any process it started and left in its group is
+    killed."""
 
     def __init__(
         self,
@@ -248,13 +248,14 @@ class MCPClient(MCPConnection):
         self._waiting: dict[int, asyncio.Future[Any]] = {}
         self._writing = asyncio.Lock()
         self._stderr = bytearray()
-        self._tasks: list[asyncio.Task[None]] = []
-        self._left: bool | None = None  # whether the server's exit left others in its group
+        self._tasks: tuple[asyncio.Task[Any], ...] = ()
 
     async def start(self) -> Self:
         env = {k: os.environ[k] for k in _PASSED if k in os.environ}
+        loop = asyncio.get_running_loop()
         try:
-            self.proc = await asyncio.create_subprocess_exec(
+            transport, protocol = await loop.subprocess_exec(
+                lambda: _Streams(_LIMIT, loop),
                 self.command,
                 *self.args,
                 stdin=asyncio.subprocess.PIPE,
@@ -262,14 +263,14 @@ class MCPClient(MCPConnection):
                 stderr=asyncio.subprocess.PIPE,
                 env={**env, **self.env},
                 cwd=self.cwd,
-                limit=_LIMIT,
                 start_new_session=True,
             )
         except OSError as e:
             raise MCPError(f"server {self.name!r} could not be started: {e}") from e
-        self._tasks = [
-            asyncio.create_task(each) for each in (self._read(), self._drain(), self._watch())
-        ]
+        self.proc = asyncio.subprocess.Process(transport, protocol, loop)
+        exited = asyncio.create_task(self.proc.wait())
+        drained = asyncio.create_task(self._drain())
+        self._tasks = (asyncio.create_task(self._read(exited, drained)), drained, exited)
         try:
             await self._greet()
         except BaseException:
@@ -344,8 +345,6 @@ class MCPClient(MCPConnection):
         if self._gone is None:
             self._gone = f"server {self.name!r} was stopped"
         proc = self.proc
-        # a group that was empty when its leader exited is gone, and its number may be another's now
-        gone = proc is None or (proc.returncode is not None and self._left is False)
         try:
             if proc is not None and proc.returncode is None:
                 if proc.stdin is not None and not proc.stdin.is_closing():
@@ -359,9 +358,8 @@ class MCPClient(MCPConnection):
                     except TimeoutError:
                         continue
         finally:
-            if proc is not None and not gone:
-                _stop(proc, kill=True)  # whatever is left of the group, however the wait ended
-                self._left = False
+            if proc is not None:
+                _stop(proc, kill=True)  # a wait that was cancelled leaves the server running
             for task in self._tasks:
                 task.cancel()
             for task in self._tasks:
@@ -383,10 +381,11 @@ class MCPClient(MCPConnection):
             except (ConnectionError, RuntimeError) as e:
                 raise MCPError(f"server {self.name!r} stopped reading: {e}") from e
 
-    async def _read(self) -> None:
+    async def _read(self, *last: asyncio.Task[Any]) -> None:
         """Read the server's messages until its output ends: an answer settles its request, a
         request of the server's is answered, a notification is let go. However the reading ends,
-        every request still waiting fails, so none waits for an answer nothing will read."""
+        every request still waiting fails, so none waits for an answer nothing will read. `last` is
+        what tells why it ended: the server's exit, and the end of its standard error."""
         assert self.proc is not None and self.proc.stdout is not None
         why = "closed its output"
         try:
@@ -397,8 +396,7 @@ class MCPClient(MCPConnection):
             # the reading ended: wait a moment for the exit and the last of standard error, to say
             # why. A server that closed its output and runs on keeps the calls no longer than that
             with contextlib.suppress(asyncio.CancelledError):
-                # waits on the two readers, and leaves them running when the time is up
-                await asyncio.wait(self._tasks[1:], timeout=_LAST)
+                await asyncio.wait(last, timeout=_LAST)  # one not done by then runs on
             code = self.proc.returncode
             tail = self._stderr.decode(errors="replace").strip()
             self._gone = self._gone or (
@@ -452,17 +450,6 @@ class MCPClient(MCPConnection):
             self._stderr += chunk
             del self._stderr[:-_KEPT]
 
-    async def _watch(self) -> None:
-        """See the server exit, and whether a process it started is left in its group. Looked at once:
-        the group's number is this server's only for as long as something is in it."""
-        assert self.proc is not None
-        await self.proc.wait()
-        self._left = False
-        if hasattr(os, "killpg"):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(self.proc.pid, 0)
-                self._left = True
-
     async def _answer(self, message: dict[str, Any]) -> None:
         """A request of the server's: a ping is answered, and anything else is refused, since this
         client offers the server nothing (its capabilities are empty).
@@ -495,10 +482,32 @@ class MCPClient(MCPConnection):
                 waiting.set_exception(MCPError(why or f"server {self.name!r} is gone"))
 
 
+class _Streams(asyncio.subprocess.SubprocessStreamProtocol):
+    """A server's streams, as `asyncio.create_subprocess_exec` makes them, that also end what the
+    server left in its process group as its exit is seen.
+
+    The group is signalled here and not later: its number is the server's only while a process is in
+    it, and once the group is empty the system may give the number to another. Nor does this wait on
+    `Process.wait`, which on some versions of Python returns only once the pipes have closed too,
+    and a process left behind can hold them open."""
+
+    def connection_made(self, transport: Any) -> None:
+        self._group = transport.get_pid()
+        super().connection_made(transport)
+
+    def process_exited(self) -> None:
+        if hasattr(os, "killpg"):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(self._group, signal.SIGKILL)
+        super().process_exited()
+
+
 def _stop(proc: asyncio.subprocess.Process, *, kill: bool) -> None:
     """Terminate, or kill, the server's process group, which it leads, so a process it started goes
     too. Where there are no process groups (Windows) the server alone is stopped, and terminating
-    it there is already killing it."""
+    it there is already killing it. A server that has exited is not signalled (see `_Streams`)."""
+    if proc.returncode is not None:
+        return
     with contextlib.suppress(ProcessLookupError, PermissionError):
         if hasattr(os, "killpg"):
             os.killpg(proc.pid, signal.SIGKILL if kill else signal.SIGTERM)

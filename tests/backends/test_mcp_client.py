@@ -12,6 +12,7 @@ import gc
 import json
 import logging
 import os
+import signal
 import sys
 import time
 import uuid
@@ -346,7 +347,9 @@ def test_stopping_kills_a_server_that_outlives_its_input_and_terminate(tmp_path)
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes and process groups")
 @pytest.mark.parametrize("exits", ["as it is stopped", "before it is stopped"])
-def test_stopping_ends_what_a_server_that_exited_left_behind(tmp_path, exits):
+def test_what_a_server_left_behind_ends_when_the_server_exits(tmp_path, exits):
+    """It holds the server's output open too, so neither the end of that output nor the call
+    waiting on it is seen until it ends."""
     left = tmp_path / "left"
     os.mkfifo(left)
     env = {"LEFT": str(left)}
@@ -361,11 +364,11 @@ def test_stopping_ends_what_a_server_that_exited_left_behind(tmp_path, exits):
 
     async def main():
         async with client:
-            if exits == "before it is stopped":
-                with pytest.raises(MCPError):
-                    await client.call("die", {})
-                await _until(lambda: client._left is not None)
             assert not ended()
+            if exits == "before it is stopped":
+                with pytest.raises(MCPError, match="exited with code 3"):
+                    await client.call("die", {})
+                await _until(ended)
         await _until(ended)
 
     try:
@@ -374,19 +377,30 @@ def test_stopping_ends_what_a_server_that_exited_left_behind(tmp_path, exits):
         os.close(held)
 
 
-def test_a_group_that_ended_with_its_server_is_not_signalled_later(tmp_path, monkeypatch):
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs process groups")
+def test_a_servers_group_is_signalled_as_it_exits_and_never_after(tmp_path, monkeypatch):
     """Its number may belong to another process's group by then."""
     signalled = []
-    monkeypatch.setattr(mcp_client, "_stop", lambda proc, *, kill: signalled.append(kill))
+    killpg = os.killpg
+
+    def signals(group, number):
+        signalled.append((group, number))
+        killpg(group, number)
+
+    monkeypatch.setattr(os, "killpg", signals)
 
     async def main():
         async with _client(tmp_path / "log") as client:
             with pytest.raises(MCPError):
                 await client.call("die", {})
-            await _until(lambda: client._left is not None)
+            await _until(lambda: client.proc.returncode is not None)
+            await asyncio.sleep(0)
+            seen = list(signalled)
+        await client.close()
+        return client.proc.pid, seen
 
-    _go(main)
-    assert signalled == []
+    pid, seen = _go(main)
+    assert signalled == seen == [(pid, signal.SIGKILL)]
 
 
 def test_a_stop_that_is_cancelled_still_ends_the_server(tmp_path, monkeypatch):
@@ -422,7 +436,7 @@ def test_a_server_that_closes_its_output_and_runs_on_fails_a_waiting_call_at_onc
             client.proc.kill()
             await client.close()
 
-    assert _go(main) < 10
+    assert _go(main) < 3  # half a second, and room for a busy machine
 
 
 def test_the_server_sees_only_the_environment_it_is_given_and_what_a_program_needs(
