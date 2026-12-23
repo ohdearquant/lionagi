@@ -189,6 +189,68 @@ that a read, a write and a command take effect, and which account pays changes n
 has the tools off on that same credential and must offer none, so the difference is read on one
 account. The tools-off half keeps the login the backend runs on and never receives the credential.
 
+## Amendment 8 (2026-12-22): an agent whose tools are another machine's, and a server at an address
+
+The requirement: an agent started for a caller works in that caller's remote workspace and nowhere
+else. The workspace is reached through one MCP server, the model program runs on a host apart from it,
+and every action of the agent happens in the workspace, under the workspace's own grants, and is on
+the run's record.
+
+The runtime already has the shape, and this record adds no second one. An application on the host
+connects the MCP client (D9) to the workspace's server, registers its tools as an actor's handlers,
+and runs a command-line backend as that actor's model. D6 then holds as written: the program's own
+tools are off, its only tools are those handlers, and each call is checked, sent once and recorded.
+The program is handed the turn's server and never the workspace's: not its address, and not the
+credential the host holds for it. A backend whose release is measured under D6 may be used, Codex
+included.
+
+What this bounds is the model's actions, not the program's process. The program is trusted code that
+runs on the host as the host's user, with that user's files and network, and nothing the model asks
+for reaches those through it while its own tools are off. Isolating the process itself is the host's,
+as D6 says of one process of a user from another, and this record does not claim it.
+
+This takes the place of ADR-0041 Amendment 9, which put the same requirement into the 1.x
+daemon and is withdrawn. The application that starts such an agent, who may start one, and which
+workspace a caller has are the host's (ADR-0147 D5) and are not part of lionagi 2.
+
+What was missing is a server at an address. The MCP client of step 3c starts its server as a child
+process, and a workspace's server is already running and is reached over HTTP. So the client also
+speaks MCP's Streamable HTTP transport, under these rules:
+
+- **The address** is https, or http to a loopback address, and carries no user or password; any other
+  is refused before anything is sent. A redirect is refused and never followed, since following one
+  would hand the credential to an address nobody named. A loopback address is never reached through a
+  proxy.
+- **The credential** is a header. The application gives the address and the credential together, as one
+  pair for one server, and the client never takes an address from a server's answer, a tool result or
+  the workspace's content. The credential goes to that address and appears in no error, record or
+  printed form of the client. The client cannot tell whether the two belong together, so an application
+  that learns the address from anywhere but its own configuration checks, before it connects, that the
+  credential was issued for that address.
+- **A request is one POST**, answered with one JSON message or with an event stream that ends with the
+  answer. A request of the server's own that arrives on that stream is answered as it is over standard
+  streams: a ping is, and anything else is refused. The separate stream a client may hold open for a
+  server's own messages is not opened, because this client offers a server nothing to ask for.
+- **A call is sent once.** When the connection fails after a call may have reached the server, the call
+  fails and says that it may have run. It is not sent again, since the client cannot tell a read from
+  a write. The next call opens a connection of its own, so one failed connection does not end the run.
+- **The session** the server names is sent with every later request and ended when the client closes. A
+  server that answers that it no longer knows the session fails that call and every later one; the
+  client does not open another session under a running agent, whose earlier calls the new one would
+  not know.
+- **Limits.** The bounds on a message's size, a listing, and the time a start, a listing and a call may
+  take are the ones the client has over standard streams. When a call is given up on, the client asks
+  the server to cancel it and waits a bounded time for that notice to be taken. The notice may not
+  arrive, and a server may not stop a call it has begun, so such a call may still run to its end. It
+  is not sent again, and the session and later calls go on.
+
+Each rule has its own test against a stand-in server. The older transport, with one address for events
+and another for messages, is not spoken.
+
+The alternative was a small program that speaks standard streams on one side and HTTP on the other,
+set in front of the server by each application. It would need every rule above, outside the package
+that tests them, and a second process holding the credential.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
