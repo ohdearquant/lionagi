@@ -349,6 +349,7 @@ async def test_a_resumed_leg_links_its_session_to_its_own_invocation(temp_db_pat
         first_invocation = await db.get_invocation("first-inv")
         assert first_invocation["session_count"] == 0
         assert await db.list_sessions_for_invocation("first-inv") == []
+        await teardown_agent_persist(second, status="completed")
 
 
 @pytest.mark.asyncio
@@ -395,3 +396,4 @@ async def test_a_resume_whose_session_is_pruned_mid_setup_still_records_itself(
 
     async with StateDB() as db:
         assert await db.get_session(second["session_id"]) is not None
+    await teardown_agent_persist(second, status="completed")

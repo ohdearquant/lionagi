@@ -2035,6 +2035,7 @@ async def test_dispatch_wait_agent_session_still_running_returns_exit_running(
     _interrupt_dispatch_on_tick(monkeypatch, tick=2)
 
     exit_code = _dispatch_wait([session_id], interval=0.05, follow=False)
+    await ctx["db"].close()
 
     assert exit_code == EXIT_RUNNING
 
@@ -2359,6 +2360,7 @@ async def test_dispatch_wait_max_wait_bounds_a_stuck_session(temp_db_path: Path)
     started = time.monotonic()
     exit_code = _dispatch_wait([session_id], interval=0.05, follow=False, max_wait=0.3)
     elapsed = time.monotonic() - started
+    await ctx["db"].close()
 
     assert exit_code == EXIT_RUNNING
     assert elapsed < 3.0, "max_wait must bound the loop instead of hanging"
@@ -2386,6 +2388,7 @@ async def test_dispatch_wait_default_max_wait_bounds_a_stuck_session_without_cal
     started = time.monotonic()
     exit_code = _dispatch_wait([session_id], interval=0.05, follow=False)
     elapsed = time.monotonic() - started
+    await ctx["db"].close()
 
     assert exit_code == EXIT_RUNNING
     assert elapsed < 3.0, "the default bound must stop the loop instead of hanging"

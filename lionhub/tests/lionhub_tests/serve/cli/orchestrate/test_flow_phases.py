@@ -2574,6 +2574,7 @@ async def test_execute_dag_segment_writer_merges_into_real_statedb(
     from lionhub.serve.cli.orchestrate._orchestration import (
         OrchestrationEnv,
         start_live_persist,
+        stop_live_persist,
     )
     from lionhub.state.db import StateDB
 
@@ -2655,6 +2656,8 @@ async def test_execute_dag_segment_writer_merges_into_real_statedb(
         if "segments" in meta:
             break
         await asyncio.sleep(0.02)
+
+    await stop_live_persist(env, status="completed")
 
     assert meta.get("segments"), "the live segment writer never reached node_metadata"
     statuses = {seg["op_id"]: seg["status"] for seg in meta["segments"]}
