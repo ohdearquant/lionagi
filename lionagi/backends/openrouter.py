@@ -33,7 +33,9 @@ import urllib.parse
 import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from asyncio import timeout as _bounded
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, fields
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -174,6 +176,10 @@ class ChatCompletions:
             )
         self.tools = tuple(self.tools)
         self._schemas, self._names = _tool_schemas(self.tools)
+        self._check_protocol()
+
+    def _check_protocol(self) -> None:
+        """Refuses a setting the protocol this backend speaks has no field for."""
         if self.limit_field not in ("max_tokens", "max_completion_tokens"):
             raise ValueError(
                 f"limit_field is max_tokens or max_completion_tokens, not {self.limit_field!r}"
@@ -185,15 +191,7 @@ class ChatCompletions:
     def body(self, messages: list[Message]) -> dict:
         body: dict = {
             "model": self.model,
-            # only the head is a system message; a SYSTEM notification mid-conversation goes as user,
-            # which every OpenAI-compatible provider accepts
-            "messages": [
-                {
-                    "role": _role(m) if i == 0 else ("user" if m.role == "system" else _role(m)),
-                    "content": m.content,
-                }
-                for i, m in enumerate(messages)
-            ],
+            "messages": _roled(messages),
             self.limit_field: self.max_tokens,
         }
         if self.routing:
@@ -209,6 +207,15 @@ class ChatCompletions:
         if self._schemas:
             body["tools"] = self._schemas
         return body
+
+    def _send(
+        self, by: float | None, payload: bytes, key: str | None, timeout: float
+    ) -> dict | None:
+        """One request, on a worker thread: its answer as a chat completion, or None where the call's
+        deadline (`by`) passed before it was sent. A backend for another protocol sends its own request
+        here and has the answer read into this shape, so the retries, the deadline, the bill and the
+        redaction are one code for every such backend."""
+        return _post_by(by, payload, key, timeout, self.url, self.routing)
 
     async def __call__(self, messages: list[Message]) -> str:
         # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
@@ -289,13 +296,7 @@ class ChatCompletions:
                     posting = True
                     sent += 1
                     data = await asyncio.to_thread(
-                        _post_by,
-                        _sends_by(limit),
-                        payload,
-                        key,
-                        _left(limit, self.timeout),
-                        self.url,
-                        self.routing,
+                        self._send, _sends_by(limit), payload, key, _left(limit, self.timeout)
                     )
                 except OpenRouterError as e:
                     posting = False
@@ -571,6 +572,28 @@ def _role(m: Message) -> str:
     return m.role if m.role in ("system", "user", "assistant") else "user"
 
 
+def _roled(messages: list[Message]) -> list[dict]:
+    """The view as the protocol's messages. Only the head is a system message; a SYSTEM notification
+    mid-conversation goes as user, which every OpenAI-compatible provider accepts."""
+    return [
+        {
+            "role": _role(m) if i == 0 else ("user" if m.role == "system" else _role(m)),
+            "content": m.content,
+        }
+        for i, m in enumerate(messages)
+    ]
+
+
+def _refuse_set(backend: ChatCompletions, names: tuple[str, ...]) -> None:
+    """Refuses any field in *names* that holds something other than its default: a setting the backend's
+    protocol does not take is an error when it is built, never left out of the request unsaid."""
+    given = [
+        f.name for f in fields(backend) if f.name in names and getattr(backend, f.name) != f.default
+    ]
+    if given:
+        raise ValueError(f"{type(backend).__name__} does not take {', '.join(given)}")
+
+
 def _post_by(
     by: float | None,
     payload: bytes,
@@ -578,24 +601,36 @@ def _post_by(
     timeout: float,
     url: str = URL,
     attribution: bool = True,
+    **wire: Any,
 ) -> dict | None:
     """`_post` on a worker thread, unless the call's deadline (`by`, on `time.monotonic`) passed while
     the request waited for that worker: then nothing is sent and None comes back (lionagi ADR-0029 D2)."""
     if by is not None and time.monotonic() >= by:
         return None
-    return _post(payload, key, timeout, url, attribution)
+    return _post(payload, key, timeout, url, attribution, **wire)
 
 
 def _post(
-    payload: bytes, key: str | None, timeout: float, url: str = URL, attribution: bool = True
+    payload: bytes,
+    key: str | None,
+    timeout: float,
+    url: str = URL,
+    attribution: bool = True,
+    *,
+    header: str | None = None,
+    read: Callable[[object], dict | None] | None = None,
 ) -> dict:
     """One request. The provider's text in an error or an answer is redacted of the key, as the Messages
     backend redacts it (lion1 ADR-0009 S32), and an answer in a shape `__call__` cannot read is a failed attempt.
-    With no key there is nothing to redact, and no Authorization header is sent."""
+    With no key there is nothing to redact, and no Authorization header is sent. `header` names the
+    header the key rides alone, where it is not `Authorization` as a bearer token; `read` turns another
+    protocol's answer into a chat completion, or gives None for one it cannot read."""
     _endpoint(url)
     windows = _windows(key) if key else {}
     headers = {"Content-Type": "application/json"}
-    if key:
+    if key and header:
+        headers[header] = key
+    elif key:
         headers["Authorization"] = f"Bearer {key}"
     if attribution:
         headers["HTTP-Referer"] = "https://github.com/ohdearquant/lionagi"
@@ -646,6 +681,8 @@ def _post(
         data = json.loads(raw)
     except (ValueError, RecursionError):
         data = None  # not JSON, an integer past the parser's digit limit, or nested past its depth
+    if read is not None:
+        data = read(data)
     if _readable(data):
         try:
             data, redacted = _scrubbed(data, key, windows) if key else (data, False)

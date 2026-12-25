@@ -496,9 +496,10 @@ def _scrubbed(value: object, key: str, windows: dict[int, frozenset[str]]) -> tu
     return value, False
 
 
-# the request fields the input estimate counts, and the smallest count the provider's own count of the
-# same request calibrates the estimate from: a fixed per-request overhead weighs most on a small one
-_COUNTED = ("system", "messages", "tools")
+# the request fields the input estimate counts, by each protocol's own names for them, and the smallest
+# count the provider's own count of the same request calibrates the estimate from: a fixed per-request
+# overhead weighs most on a small one
+_COUNTED = ("system", "systemInstruction", "messages", "input", "contents", "tools")
 _CALIBRATION_FLOOR = 4_000
 # the most provider tokens per token counted here that a provider's report raises the estimate to:
 # `o200k_base` spends a few bytes of ordinary text on a token and no tokenizer counts more than a token

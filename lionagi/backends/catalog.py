@@ -23,6 +23,8 @@ from typing import Any
 
 from .anthropic import Anthropic
 from .credentials import Environment
+from .gemini import Gemini
+from .openai_responses import OpenAIResponses
 from .openrouter import ChatCompletions, OpenRouter
 
 __all__ = (
@@ -250,6 +252,42 @@ _ANTHROPIC_MODELS = {
 }
 
 
+# input tokens each OpenAI model accepts, carried from lionagi 1.x's table for that provider
+_OPENAI_MODELS = {
+    "gpt-6.1-sol": Model(context_window=1050000),
+    "gpt-6.1-terra": Model(context_window=1050000),
+    "gpt-6-astra": Model(context_window=1050000),
+    "gpt-6-sol": Model(context_window=1050000),
+    "gpt-6-luna": Model(context_window=1050000),
+    "gpt-5.5": Model(context_window=1000000),
+    "gpt-5.4-mini": Model(context_window=1000000),
+    "gpt-5.4": Model(context_window=1048576),
+    "gpt-5": Model(context_window=1000000),
+    "gpt-4.1-mini": Model(context_window=1000000),
+    "gpt-4.1-nano": Model(context_window=1000000),
+    "gpt-4.1": Model(context_window=1000000),
+    "gpt-4o-mini": Model(context_window=128000),
+    "gpt-4o": Model(context_window=128000),
+    "gpt-4-turbo": Model(context_window=128000),
+    "gpt-4": Model(context_window=128000),
+    "o4-mini": Model(context_window=200000),
+    "o3-mini": Model(context_window=200000),
+    "o3": Model(context_window=200000),
+    "o1-pro": Model(context_window=200000),
+    "o1-mini": Model(context_window=128000),
+    "o1": Model(context_window=200000),
+}
+
+
+# input tokens each Gemini model accepts, carried from lionagi 1.x's table for that provider
+_GEMINI_MODELS = {
+    "gemini-3.8-flash": Model(context_window=1048576),
+    "gemini-2.5-flash": Model(context_window=1048576),
+    "gemini-2.5-pro": Model(context_window=1048576),
+    "gemini-2.0-flash": Model(context_window=1048576),
+}
+
+
 def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[..., ChatCompletions]:
     """The OpenAI-compatible backend for one server: its endpoint, the variable its key is read from
     (None for a server that takes no key), and any setting it needs beyond the defaults."""
@@ -257,8 +295,9 @@ def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[...
     return partial(ChatCompletions, url=url, routing=False, credentials=credentials, **settings)
 
 
-# the backends offered (ADR-0157 D7, D9): Anthropic's Messages endpoint, and one chat-completions
-# server per provider, each at the endpoint and key variable lionagi 1.x used for it
+# the backends offered (ADR-0157 D7, D9): Anthropic's Messages endpoint, OpenAI's Responses endpoint,
+# Google's Gemini endpoint, and one chat-completions server per other provider, at the endpoint and key
+# variable lionagi 1.x used for it
 CATALOG = Catalog(
     providers=(
         Provider(key="openrouter", factory=OpenRouter, models=_OPENROUTER_MODELS),
@@ -272,6 +311,8 @@ CATALOG = Catalog(
                 limit_field="max_completion_tokens",
             ),
         ),
+        Provider(key="openai_responses", factory=OpenAIResponses, models=_OPENAI_MODELS),
+        Provider(key="gemini", aliases=("gemini-api",), factory=Gemini, models=_GEMINI_MODELS),
         Provider(
             key="deepseek",
             factory=_compatible("https://api.deepseek.com/v1/chat/completions", "DEEPSEEK_API_KEY"),

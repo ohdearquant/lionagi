@@ -1,0 +1,128 @@
+"""The OpenAI Responses backend (lionagi ADR-0157 D9): the view in as input items, text out.
+
+The call itself, its retries, its deadline, its bill and the redaction of the key, is the
+chat-completions backend's. What is here is the request in the Responses protocol and the reader that
+turns its answer into the shape that backend reads.
+
+Every request carries the whole view and asks for no stored copy (`store` is false): the runtime keeps
+the conversation, and no later request names an earlier response.
+
+Native tool calling is not offered here: ADR-0157 D3 offers it on a backend only once it has been
+measured on the models that backend lists. A call the model makes unasked is read as the
+chat-completions backend reads one.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from lionagi.runtime.actor import Message
+
+from .credentials import CredentialProvider, Environment
+from .openrouter import ChatCompletions, _post_by, _refuse_set, _roled
+
+__all__ = ("URL", "OpenAIResponses")
+
+URL = "https://api.openai.com/v1/responses"
+
+# what the envelope keeps of the response beside its answer and its counts; the rest repeats the request
+_KEPT = ("id", "model", "status", "incomplete_details", "service_tier", "created_at")
+# the failures the response names in words that a second attempt can pass, as the HTTP status each is
+_AS_STATUS = {"server_error": 500, "rate_limit_exceeded": 429}
+
+
+@dataclass
+class OpenAIResponses(ChatCompletions):
+    """One model behind OpenAI's Responses endpoint. `reasoning` is the protocol's own table, such as
+    `{"effort": "low"}`. The protocol has no stop sequences, so `stop` is refused; the key is read for
+    OpenAI's own address, so `url` is not a setting."""
+
+    credentials: CredentialProvider | None = Environment("OPENAI_API_KEY")
+    url: str = URL
+    routing: bool = False
+
+    def _check_protocol(self) -> None:
+        _refuse_set(self, ("provider", "stop", "url", "routing", "limit_field", "tools"))
+
+    def body(self, messages: list[Message]) -> dict:
+        body: dict = {
+            "model": self.model,
+            "input": _roled(messages),
+            "max_output_tokens": self.max_tokens,
+            "store": False,
+        }
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        if self.reasoning is not None:
+            body["reasoning"] = self.reasoning
+        return body
+
+    def _send(
+        self, by: float | None, payload: bytes, key: str | None, timeout: float
+    ) -> dict | None:
+        return _post_by(by, payload, key, timeout, URL, False, read=_completion)
+
+
+def _completion(data: object) -> dict | None:
+    """A response as a chat completion, or None where its output is in no shape read here. The text is
+    every message's, in order, each on its own line; reasoning and any other item is passed over."""
+    if not isinstance(data, dict):
+        return None
+    out: dict = {k: data[k] for k in _KEPT if data.get(k) is not None}
+    usage = data.get("usage")
+    if usage is not None:
+        if not isinstance(usage, dict):
+            return None
+        out["usage"] = {
+            "prompt_tokens": usage.get("input_tokens"),
+            "prompt_tokens_details": usage.get("input_tokens_details"),
+            "completion_tokens": usage.get("output_tokens"),
+            "completion_tokens_details": usage.get("output_tokens_details"),
+            "total_tokens": usage.get("total_tokens"),
+        }
+    error = data.get("error")
+    if error:
+        code = error.get("code") if isinstance(error, dict) else None
+        if isinstance(code, str) and code in _AS_STATUS:
+            error = {"code": _AS_STATUS[code], "message": f"{code}: {error.get('message')}"}
+        out["error"] = error
+        return out
+    items = data.get("output")
+    if items is None:
+        items = []
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return None
+    said: list[str] = []
+    declined: list[str] = []
+    calls: list[dict] = []
+    for item in items:
+        kind = item.get("type")
+        if kind == "function_call":
+            function = {"name": item.get("name"), "arguments": item.get("arguments")}
+            calls.append({"id": item.get("call_id"), "type": "function", "function": function})
+        elif kind == "message":
+            parts = item.get("content") or []
+            if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
+                return None
+            texts = [p.get("text") for p in parts if p.get("type") == "output_text"]
+            if not all(isinstance(t, str) for t in texts):
+                return None
+            said.append("".join(texts))
+            declined += [str(p.get("refusal")) for p in parts if p.get("type") == "refusal"]
+    message: dict = {"content": "\n".join(t for t in said if t) or None}
+    if declined:
+        message["refusal"] = "\n".join(declined)
+    if calls:
+        message["tool_calls"] = calls
+    status = data.get("status")
+    details = data.get("incomplete_details")
+    reason = details.get("reason") if isinstance(details, dict) else None
+    native = reason or status
+    if reason == "max_output_tokens":
+        finish = "length"
+    elif status == "completed":
+        finish = "tool_calls" if calls else "stop"
+    else:
+        finish = native
+    out["choices"] = [{"message": message, "finish_reason": finish, "native_finish_reason": native}]
+    return out
