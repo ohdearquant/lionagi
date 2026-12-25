@@ -3737,11 +3737,11 @@ def _provider_env_keys(providers: Any) -> set[str]:
     }
 
 
-def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[str]:
-    """The variables a codex child may read its key from: ``OPENAI_API_KEY``, every ``CODEX_*``
-    name, and the ``env_key`` of every model provider the user config or this run's ``-c``
-    overrides define. A profile file's providers arrive as overrides. The selected provider is
-    not resolved: a key one of these names is the operator's own, wherever it is defined.
+def _codex_home_auth_env(env: Mapping[str, str]) -> frozenset[str]:
+    """The variables a codex child may read its key from, before any ``-c`` override:
+    ``OPENAI_API_KEY``, every ``CODEX_*`` name, and the ``env_key`` of every model provider the
+    user config defines. The selected provider is not resolved: a key one of these names is the
+    operator's own, wherever it is defined.
 
     *env* is the child's environment after the secret fill, so a ``CODEX_HOME`` the lookup
     supplies is kept and its config is the one read."""
@@ -3753,10 +3753,16 @@ def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[s
         # An unreadable config is codex's own refusal to make; this child keeps no key it names.
         config = {}
     names |= _provider_env_keys(config.get("model_providers"))
+    return frozenset(names)
+
+
+def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[str]:
+    """``_codex_home_auth_env`` and the ``env_key`` of every model provider this run's ``-c``
+    overrides define. A profile file's providers arrive as overrides."""
     # The overrides as codex's loader builds them, so a later override that replaces a
     # provider table also drops the env_key the earlier one named.
-    names |= _provider_env_keys(_command_line_layer(plain).get("model_providers"))
-    return frozenset(names)
+    overrides = _command_line_layer(plain).get("model_providers")
+    return _codex_home_auth_env(env) | _provider_env_keys(overrides)
 
 
 # TODO: migrate create_subprocess_exec + wait_for to anyio

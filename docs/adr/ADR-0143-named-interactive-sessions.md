@@ -145,7 +145,8 @@ gets no screen for it in this record.
 ### D8: Credentials and hooks
 
 The row records the account's name and never its credential. The credential reaches the program
-only in its environment, as it reaches a child agent. The variables that carry an agent's own
+only in its environment, as it reaches a child agent. As for a child agent, that environment holds
+no other credential, no Studio credential and no state-store setting. The variables that carry an agent's own
 admission are removed from that environment, so an agent started from inside the session is
 admitted on its own account and not taken for the session. Hooks the provider is configured with
 run as they do in a session started by hand; lionagi gives them no path of its own.

@@ -145,6 +145,25 @@ def _withhold_credentials(
     return withheld
 
 
+def _withhold_from_child(
+    env: dict[str, str],
+    auth_env: frozenset[str] | Callable[[Mapping[str, str]], frozenset[str]] | None,
+    declared: Iterable[str] = (),
+) -> dict[str, str]:
+    """Remove from *env*, in place, what no child agent is handed; return what was removed.
+
+    Those are the state-store settings, the Studio credentials, and every credential that is not
+    one of the provider's own login names. *auth_env* is those names, or a function that reads
+    them from *env*; None skips the credential removal. *declared* is the secret lookup's names.
+    """
+    withheld = _pop_state_store_settings(env)
+    withheld.update(_withhold_studio_credentials(env))
+    if auth_env is not None:
+        names = auth_env(env) if callable(auth_env) else auth_env
+        withheld.update(_withhold_credentials(env, frozenset(names), declared))
+    return withheld
+
+
 def spawned_pgid(pid: int) -> int:
     """The process group of a just-spawned child.
 
@@ -1709,16 +1728,12 @@ async def ndjson_from_cli(
     # One mapping for both the child and the redactor: with env=None the child
     # reads os.environ at exec, later than any snapshot taken here.
     spawn_env, spawn_marker = prepare_process_group_env(child_env)
-    withheld = _pop_state_store_settings(spawn_env)
-    withheld.update(_withhold_studio_credentials(spawn_env))
     # A child keeps its own provider's login and no other credential the launcher holds: the
     # commands it runs inherit what it holds. A name the secret lookup declares reaches the child
     # only when it is one of those login names, whatever it is called and whether it was filled
     # or inherited; the lookup declares where a value comes from, not which child may hold it.
     # ``auth_env=None`` skips the removal; no provider passes it.
-    if auth_env is not None:
-        names = auth_env(spawn_env) if callable(auth_env) else auth_env
-        withheld.update(_withhold_credentials(spawn_env, frozenset(names), declared))
+    withheld = _withhold_from_child(spawn_env, auth_env, declared)
     # Every agent lionagi starts carries a depth, so a lionagi it runs refuses to start
     # another (refuse_nested_agent). Set over whatever the environment held: only a
     # LIONAGI_SEAT_PROFILES profile `li agent` launched here is handed 0 (child_agent_depth).
