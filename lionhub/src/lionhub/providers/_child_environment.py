@@ -10,6 +10,7 @@ preview and a launch read the same answer.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -129,6 +130,41 @@ _CODEX_NAMES = frozenset({"CODEX_HOME"})
 _CODEX_LOGIN_ORDER = ("CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
 
 
+#: Carries, inside a child's environment while it is being built, which names were copied from the
+#: launching process. The spawn takes it out, so no child is handed it.
+_INHERITED_NAMES_ENV = "LIONAGI_CHILD_ENV_INHERITED"
+
+
+def with_child_values(
+    env: Mapping[str, str] | None, values: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """A copy of *env* with *values* set over it, keeping the record of what was inherited.
+
+    With *env* None the copy is of this process's environment, and every name in it is recorded as
+    inherited. A name in *values* was chosen for this child, so it leaves the record. A mapping that
+    came without a record gets none: a caller built it, and the list does not apply to it.
+    """
+    built = dict(os.environ if env is None else env)
+    record = built.pop(_INHERITED_NAMES_ENV, None)
+    # A record found in this process's own environment is not one lionagi made for this child.
+    names = frozenset(built) if env is None else _recorded(record)
+    chosen = {k: v for k, v in (values or {}).items() if k != _INHERITED_NAMES_ENV}
+    built.update(chosen)
+    if names is not None:
+        # No variable name holds "=", so it separates them.
+        built[_INHERITED_NAMES_ENV] = "=".join(sorted(names - chosen.keys()))
+    return built
+
+
+def take_inherited_names(env: dict[str, str]) -> frozenset[str] | None:
+    """Remove the record from *env* and return the names in it, None when there is no record."""
+    return _recorded(env.pop(_INHERITED_NAMES_ENV, None))
+
+
+def _recorded(record: str | None) -> frozenset[str] | None:
+    return None if record is None else frozenset(filter(None, record.split("=")))
+
+
 @dataclass(frozen=True)
 class LaunchStop:
     """Why a launch must not start: the variables, and a sentence. Never a value."""
@@ -167,8 +203,13 @@ def _is_set(source: Mapping[str, str], name: str) -> bool:
     return bool(source.get(name, "").strip())
 
 
-def _is_on(source: Mapping[str, str], switch: str) -> bool:
-    return source.get(switch, "").strip().lower() not in ("", "0", "false")
+def _switch(source: Mapping[str, str], name: str) -> bool | None:
+    """Whether a Claude Code on/off variable is on, None for a value its documentation gives no
+    meaning (https://code.claude.com/docs/en/env-vars). An empty value is off."""
+    value = source.get(name, "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    return False if value in ("", "0", "false", "no", "off") else None
 
 
 def select_claude_code_login(
@@ -199,14 +240,20 @@ def select_claude_code_login(
         selected = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
         return Login(selected, everything - selected, _CLAUDE_NAMES, stops)
 
-    uncovered = [name for name in _CLAUDE_UNCOVERED_SWITCHES if _is_on(source, name)]
+    switches = (*_CLAUDE_BACKENDS, *_CLAUDE_UNCOVERED_SWITCHES)
+    unclear = tuple(name for name in switches if _switch(source, name) is None)
+    if unclear:
+        stop = LaunchStop(unclear, "its value is neither on nor off (use 1 or 0)")
+        return Login(frozenset(), everything, _CLAUDE_NAMES, (stop,))
+
+    uncovered = [name for name in _CLAUDE_UNCOVERED_SWITCHES if _switch(source, name)]
     uncovered += [name for name in _CLAUDE_UNCOVERED_CREDENTIALS if _is_set(source, name)]
     refused = tuple(name for name in uncovered if name not in passed)
     if refused:
         stop = LaunchStop(refused, "it selects a login that is not on the list")
         return Login(frozenset(), everything, _CLAUDE_NAMES, (stop,))
 
-    backends = [switch for switch in _CLAUDE_BACKENDS if _is_on(source, switch)]
+    backends = [switch for switch in _CLAUDE_BACKENDS if _switch(source, switch)]
     choices = [*uncovered, *backends]
     if uncovered:
         # Named in pass, so it is the login; any other one that is set makes the choice unclear.
@@ -299,7 +346,11 @@ def select_antigravity_login(source: Mapping[str, str], *, api_key: bool = False
     if api_key:
         selected = frozenset({"GEMINI_API_KEY"})
         return Login(selected, everything - selected, frozenset({"GOOGLE_GEMINI_BASE_URL"}))
-    if _is_on(source, "AGY_ADC_AUTH"):
+    adc = source.get("AGY_ADC_AUTH", "").strip()
+    if adc not in ("", "true"):  # its documentation gives no other value a meaning
+        stop = LaunchStop(("AGY_ADC_AUTH",), "its value is not true (unset it to turn it off)")
+        return Login(frozenset(), everything, stops=(stop,))
+    if adc:
         selected = frozenset({"AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS"})
         names = frozenset({"GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION"})
         return Login(selected, everything - selected, names)

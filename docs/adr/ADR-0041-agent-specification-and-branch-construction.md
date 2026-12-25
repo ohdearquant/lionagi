@@ -61,13 +61,19 @@ Decision:
     `ANTHROPIC_IDENTITY_TOKEN_FILE`). With none, the login the program stored. In an interactive
     session the program asks before it uses an API key, so lionagi cannot tell which login will be
     used: an API key set beside a later one in this order refuses the launch and names both variables.
-    The order is the one in <https://code.claude.com/docs/en/authentication>.
+    That applies when the API key is the selected login, so when nothing ahead of it is set.
+    The order is the one in <https://code.claude.com/docs/en/authentication>. A cloud switch is on
+    for `1`, `true`, `yes` or `on` and off for `0`, `false`, `no`, `off` or an empty value, in any
+    casing (<https://code.claude.com/docs/en/env-vars>). Any other value stops the launch.
   - Codex: when the selected model provider names an `env_key`, that name only. Otherwise the first
     that is set of `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`, or the login in `CODEX_HOME`. An
     interactive session with both variables set refuses the launch and names them.
     `OPENAI_API_KEY` passes only as an `env_key`. No `CODEX_` prefix passes.
-  - Gemini CLI and Antigravity CLI: the names of the selected mode, which is an API key, Vertex AI or
-    application default credentials.
+  - Antigravity CLI: the names of the selected mode, which is an API key or application default
+    credentials. `AGY_ADC_AUTH` selects the second with the value `true`, the only one its page gives.
+    Any other value but an empty one stops the launch. lionagi starts no Gemini CLI: its `gemini-cli`
+    provider runs Antigravity CLI. The Gemini CLI row below is a record of what that program reads,
+    and no launch uses it.
   - Pi: the one name its provider maps to.
   - A named account passes its own login and no other.
 - **A login choice the list does not cover stops the launch.** Dropping one would sign the child in as
@@ -199,7 +205,7 @@ The list:
 | `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_FOUNDRY_RESOURCE`, `ANTHROPIC_FOUNDRY_BASE_URL`, and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`, else `ANTHROPIC_FOUNDRY_API_KEY` | Claude Code, only when that switch is on | <https://code.claude.com/docs/en/microsoft-foundry> |
 | `CODEX_HOME` | Codex | <https://github.com/openai/codex/tree/rust-v0.180.0> |
 | `GEMINI_CLI_HOME`, `GEMINI_MODEL`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT_ID`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_GENAI_API_VERSION`, `GITHUB_SHA`, `SURFACE` | Gemini CLI | <https://github.com/google-gemini/gemini-cli/tree/v0.74.0> |
-| `AGY_ADC_AUTH`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_GEMINI_BASE_URL` | Antigravity CLI: the first three in application default credentials mode, the last in API key mode, which its own settings file selects with `modelProvider`. `AGY_ADC_AUTH` is a switch whose name reads as a credential, so the removal makes an exception for it. | <https://antigravity.google/docs/cli/installation> |
+| `AGY_ADC_AUTH`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_GEMINI_BASE_URL` | Antigravity CLI: the first four in application default credentials mode, the last in API key mode, which its own settings file selects with `modelProvider`. `AGY_ADC_AUTH` is a switch whose name reads as a credential, so the removal makes an exception for it. `GOOGLE_APPLICATION_CREDENTIALS` is the first place application default credentials are looked for; the Antigravity page does not name it, so it passes in that mode rather than leave the child on another identity unsaid. | <https://antigravity.google/docs/cli/installation>, <https://docs.cloud.google.com/docs/authentication/application-default-credentials> |
 | `LIONAGI_HOME`, `LIONAGI_LOGINS_DIR`, `LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_DIR_TRUST_GATE`, `LIONAGI_HOOKS_DISPATCHING`, `LIONAGI_MAX_SUBAGENTS` and its per-engine and heavy forms, `LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS` | lionagi: where its files are, which job a process belongs to, and the limits a child must not lose | this repository |
 
 lionagi sets the agent depth and the process-group marker on every child after the list is applied,

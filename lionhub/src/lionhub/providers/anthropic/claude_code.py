@@ -35,6 +35,7 @@ from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._child_environment import with_child_values
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
     _cli_field_options,
@@ -868,13 +869,13 @@ class ClaudeCodeRequest(BaseModel):
         child_env = self.env
         scratch = self._scratch_root()
         if scratch is not None:
-            base = dict(os.environ) if child_env is None else dict(child_env)
-            child_env = {**base, **dict.fromkeys(_SCRATCH_TEMP_VARIABLES, scratch)}
+            child_env = with_child_values(
+                child_env, dict.fromkeys(_SCRATCH_TEMP_VARIABLES, scratch)
+            )
         if self.profile_read_roots is not None:
             temp = self._read_temp_root()
             if temp is not None:
-                base = dict(os.environ) if child_env is None else dict(child_env)
-                child_env = {**base, "CLAUDE_CODE_TMPDIR": temp}
+                child_env = with_child_values(child_env, {"CLAUDE_CODE_TMPDIR": temp})
         return child_env
 
     def _with_carried_deny(self, existing: Any) -> str:

@@ -401,7 +401,9 @@
       "select_antigravity_login",
       "select_claude_code_login",
       "select_codex_login",
-      "select_pi_login"
+      "select_pi_login",
+      "take_inherited_names",
+      "with_child_values"
     ],
     "lionhub/src/lionhub/providers/_cli_subprocess.py": [
       "CLIExitError",

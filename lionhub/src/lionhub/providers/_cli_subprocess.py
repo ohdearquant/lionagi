@@ -67,6 +67,7 @@ from lionagi.service.accounts._secret_resolution import (
     fill_declared_secrets_and_names,
 )
 from lionhub._request_refusals import _cli_preparation_error_type
+from lionhub.providers._child_environment import _switch, take_inherited_names
 from lionhub.providers._subagent_admission import (
     ACCOUNT_CAP_ENV,
     ACCOUNT_ENV,
@@ -115,7 +116,8 @@ def claude_code_auth_env(env: Mapping[str, str] | None) -> frozenset[str]:
     source = os.environ if env is None else env
     names = set(CLAUDE_CODE_AUTH_ENV)
     for switch, backend in _CLAUDE_CODE_BACKEND_AUTH_ENV.items():
-        if source.get(switch, "").strip().lower() not in ("", "0", "false"):
+        # A value with no documented meaning counts as on, so a login is not dropped unsaid.
+        if _switch(source, switch) is not False:
             names |= backend
     return frozenset(names)
 
@@ -1705,6 +1707,7 @@ async def ndjson_from_cli(
         env = dict(os.environ)
     if env is not None:
         env = env_as_the_spawn_encodes_it(env)
+        take_inherited_names(env)
     # The account pool is read from an environment the caller built for this child, never
     # from this process's own: a name inherited from a shell is no account the caller chose.
     # Read before any slot is waited for, so a malformed one refuses at once.

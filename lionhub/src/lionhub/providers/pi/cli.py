@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
 from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +28,7 @@ from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._child_environment import with_child_values
 from lionhub.providers._cli_subprocess import (
     _INHERIT_STDIN,
     _cli_field_options,
@@ -372,7 +372,7 @@ async def _ndjson_from_cli(request: PiCodeRequest):
         )
     _refuse_while_the_child_sandbox_is_enabled()
     # An account name the launching process inherited is no account of this agent's.
-    env = without_account_names({**os.environ, **request.env()}) if request.env() else None
+    env = without_account_names(with_child_values(None, request.env())) if request.env() else None
     cmd = [PI_CLI, *request.as_cmd_args()]
     # Old Pi subprocess did not set stdin; pass _INHERIT_STDIN to preserve that.
     async with contextlib.aclosing(

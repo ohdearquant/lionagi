@@ -199,6 +199,7 @@ def plan_launch(
         SubscriptionAccountError,
         resolve_leg_account,
     )
+    from lionhub.providers._child_environment import take_inherited_names, with_child_values
     from lionhub.providers._cli_subprocess import (
         _withhold_from_child,
         claude_code_auth_env,
@@ -211,7 +212,7 @@ def plan_launch(
     )
     from lionhub.providers.openai.codex import _codex_home_auth_env
 
-    source = dict(os.environ if parent_env is None else parent_env)
+    source = with_child_values(parent_env)
     try:
         leg = resolve_leg_account(
             provider, account=account, codex_home=codex_home, parent_env=source
@@ -224,6 +225,7 @@ def plan_launch(
     except SubagentAdmissionRefusedError as exc:
         raise InteractiveSessionError("invalid_input", str(exc)) from None
     env = without_account_names(env)
+    take_inherited_names(env)
     try:
         lookup = resolve_secret_lookup_config().lookup
     except SettingsLocationError as exc:

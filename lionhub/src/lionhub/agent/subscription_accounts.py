@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lionagi._errors import ConfigurationError
+from lionhub.providers._child_environment import with_child_values
 from lionhub.providers._subagent_admission import (
     ACCOUNT_CAP_ENV,
     ACCOUNT_ENV,
@@ -564,11 +565,10 @@ def codex_home_child_env(home: str, parent_env: Mapping[str, str] | None = None)
 
     The variables by which Codex would sign in from the environment are removed, so the
     home's own sign-in decides the account."""
-    source = os.environ if parent_env is None else parent_env
+    source = with_child_values(parent_env)
     dropped = (*_CODEX_OUTRANKING_ENV, ACCOUNT_ENV, ACCOUNT_CAP_ENV)
     env = {k: v for k, v in source.items() if k not in dropped}
-    env["CODEX_HOME"] = home
-    return env
+    return with_child_values(env, {"CODEX_HOME": home})
 
 
 def account_child_env(
@@ -584,8 +584,7 @@ def account_child_env(
     the spawn removes both before the child starts); any such names the parent environment
     held are dropped, so a child counts against no account but its own.
     """
-    source = os.environ if parent_env is None else parent_env
-    source = without_account_names(source)
+    source = without_account_names(with_child_values(parent_env))
     if account.provider == "codex":
         home = validate_codex_home(account.location[0], where=f"account {account.name!r} home")
         env = codex_home_child_env(home, source)
@@ -594,7 +593,7 @@ def account_child_env(
         token = _read_token(account)
         outranking = {name.upper() for name in _CLAUDE_OUTRANKING_ENV}
         env = {k: v for k, v in source.items() if k.upper() not in outranking}
-        env[_CLAUDE_TOKEN_ENV] = token
+        env = with_child_values(env, {_CLAUDE_TOKEN_ENV: token})
         skip = frozenset(_CLAUDE_OUTRANKING_ENV)
     if account.max_concurrent is not None:
         env[ACCOUNT_ENV] = f"{account.provider}.{account.name}"
