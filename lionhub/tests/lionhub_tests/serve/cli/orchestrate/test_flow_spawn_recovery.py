@@ -164,6 +164,65 @@ async def test_untimed_splice_is_guarded_at_every_write(replay, legacy):
     assert again["plan"][0]["node_id"] != saved["plan"][0]["node_id"]
 
 
+async def test_a_child_is_saved_only_after_its_slow_parent(replay, monkeypatch):
+    record = checkpoint.CheckpointWriter.record
+    child_ended = asyncio.Event()
+    held = []
+
+    async def slow(writer, agent_id, **fields):
+        if agent_id == "alpha":
+            await child_ended.wait()
+            # Give a child's save that does not wait every chance to be written first.
+            for _ in range(50):
+                await asyncio.sleep(0)
+            held.append([dict(row) for row in writer.spawned])
+        await record(writer, agent_id, **fields)
+
+    def respond(node):
+        if len(replay.calls) == 1:
+            return EscalationRequest(reason="verify")
+        if len(replay.calls) == 3:
+            # The successor starts only once the retry has ended.
+            child_ended.set()
+        return "answer"
+
+    monkeypatch.setattr(checkpoint.CheckpointWriter, "record", slow)
+    saved = await replay(response=respond)
+    assert held == [[]]
+    _check_retry(saved, "completed")
+    shown = [frame for frame in replay.writes if frame["spawned"]]
+    assert shown and all(frame["ops"]["alpha"]["status"] == "completed" for frame in shown)
+
+
+async def test_a_deferred_operation_missing_from_the_graph_is_not_saved(replay, monkeypatch):
+    engine = core.ReactiveExecutor.execute
+    missed = []
+
+    async def execute(executor):
+        result = await engine(executor)
+        nodes = type(executor.graph.internal_nodes)
+        get = nodes.get
+
+        def lose(pile, key, *default):
+            if key in executor._admission.deferred and pile is executor.graph.internal_nodes:
+                missed.append(key)
+                return None
+            return get(pile, key, *default)
+
+        monkeypatch.setattr(nodes, "get", lose)
+        return result
+
+    def request(node):
+        replay.expired = True
+        return EscalationRequest(reason="more evidence")
+
+    monkeypatch.setattr(core.ReactiveExecutor, "execute", execute)
+    with pytest.raises(flow.FlowPlanError, match="Could not save a pending") as refused:
+        await replay(response=request, timed=True)
+    assert "missing deferred operation" in str(refused.value.__cause__)
+    assert missed and all(not frame["spawned"] for frame in replay.writes)
+
+
 async def test_pending_retry_fails_and_still_gates_its_successor(replay):
     def request(node):
         replay.expired = True
