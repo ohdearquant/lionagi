@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from lionagi._errors import ConfigurationError
 
@@ -128,6 +129,8 @@ _CLAUDE_BACKENDS = {
     ),
 }
 
+_SECOND_LOGIN = "child_env.pass does not add a second login to a child"
+
 _CODEX_NAMES = frozenset({"CODEX_HOME"})
 _CODEX_LOGIN_ORDER = ("CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
 
@@ -163,6 +166,19 @@ def take_inherited_names(env: dict[str, str]) -> frozenset[str] | None:
     return _recorded(env.pop(_INHERITED_NAMES_ENV, None))
 
 
+def chosen_names(env: Mapping[str, str] | None) -> frozenset[str]:
+    """The names a caller set for this child, in an *env* that still carries its record."""
+    record = None if env is None else _recorded(env.get(_INHERITED_NAMES_ENV))
+    if env is None or record is None:
+        return frozenset()
+    return frozenset(env) - record - {_INHERITED_NAMES_ENV}
+
+
+def list_applies(env: Mapping[str, str] | None) -> bool:
+    """Whether the list can apply to a child handed *env*: not to a mapping a caller built whole."""
+    return env is None or _INHERITED_NAMES_ENV in env
+
+
 def _recorded(record: str | None) -> frozenset[str] | None:
     return None if record is None else frozenset(filter(None, record.split("=")))
 
@@ -186,16 +202,26 @@ class Login:
     names: frozenset[str] = frozenset()
     """The provider's other names."""
     stops: tuple[LaunchStop, ...] = ()
+    carried: Mapping[str, str] = field(default_factory=dict, repr=False, hash=False)
+    """Values from the operator's own settings for the program, judged as inherited ones."""
+    added: Mapping[str, str] = field(default_factory=dict, repr=False, hash=False)
+    """Values lionagi sets on the child after the list."""
 
 
 @dataclass(frozen=True)
 class Inherited:
-    """What a child inherits, and what was left behind and why. ``env`` holds values."""
+    """What a child inherits, and what was left behind and why, both read-only. ``env`` holds
+    values."""
 
-    env: dict[str, str]
-    left_out: dict[str, str]
+    env: Mapping[str, str]
+    left_out: Mapping[str, str]
     """Each set name that does not pass, with the reason."""
     stops: tuple[LaunchStop, ...] = ()
+
+    def __post_init__(self) -> None:
+        # Copied, so the caller's own mapping cannot change the answer later.
+        object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
+        object.__setattr__(self, "left_out", MappingProxyType(dict(self.left_out)))
 
     def __repr__(self) -> str:
         return f"Inherited(names={sorted(self.env)!r}, stops={self.stops!r})"
@@ -388,13 +414,19 @@ def select_pi_login(key_name: str) -> Login:
 
 def refuse_stopped_launch(stops: Iterable[LaunchStop]) -> None:
     """Raise ``ConfigurationError`` naming the variables of every stop, never a value."""
-    reasons = [f"{', '.join(stop.names)}: {stop.reason}" for stop in stops]
-    if reasons:
+    stops = tuple(stops)
+    if stops:
+        hint = " Unset the variable, or see child_env.pass." if any(s.names for s in stops) else ""
         raise ConfigurationError(
             "child_env mode allow-list stops this launch. "
-            + "; ".join(reasons)
-            + ". Unset the variable, or see child_env.pass."
+            + "; ".join(map(stop_words, stops))
+            + "."
+            + hint
         )
+
+
+def stop_words(stop: LaunchStop) -> str:
+    return f"{', '.join(stop.names)}: {stop.reason}" if stop.names else stop.reason
 
 
 def _has_user_info(value: str) -> bool:
@@ -433,9 +465,7 @@ def inherit(
         elif name in login.alternatives:
             left_out[name] = "it is not the selected login"
             if name in passed and value.strip():
-                stops.append(
-                    LaunchStop((name,), "child_env.pass does not add a second login to a child")
-                )
+                stops.append(LaunchStop((name,), _SECOND_LOGIN))
         elif name in passed:
             env[name] = value
         elif name not in listed:

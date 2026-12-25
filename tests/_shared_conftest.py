@@ -196,6 +196,15 @@ def _keep_the_interpreter_default_sigpipe():
             signal.signal(signal.SIGPIPE, previous)
 
 
+@pytest.fixture(autouse=True)
+def _no_child_env_notice(monkeypatch):
+    """The child_env notice is logged by whichever launch comes first in the process, so any test
+    that reads the log could find it. A test of the notice turns it back on."""
+    module = sys.modules.get("lionhub.providers._cli_subprocess")
+    if module is not None:
+        monkeypatch.setattr(module, "_warned_of_the_list", True)
+
+
 # Hypothesis: coverage instrumentation (5-10x slowdown) makes the default
 # 200ms deadline trip on async property tests. Register a "ci" profile with
 # no deadline and load it whenever coverage is active or CI=true.

@@ -572,7 +572,10 @@ def codex_home_child_env(home: str, parent_env: Mapping[str, str] | None = None)
 
 
 def account_child_env(
-    account: SubscriptionAccount, parent_env: Mapping[str, str] | None = None
+    account: SubscriptionAccount,
+    parent_env: Mapping[str, str] | None = None,
+    *,
+    token: str | None = None,
 ) -> tuple[dict[str, str], frozenset[str]]:
     """The whole child environment for *account*, and the names the secret lookup must skip.
 
@@ -582,7 +585,8 @@ def account_child_env(
     Reads the credential now, so a source that cannot be read refuses here. An account with a
     ``max_concurrent`` also names itself and that cap for the spawn's admission (names only;
     the spawn removes both before the child starts); any such names the parent environment
-    held are dropped, so a child counts against no account but its own.
+    held are dropped, so a child counts against no account but its own. With *token* given, no
+    credential is read and that stands in for it, for a preview that starts nothing.
     """
     source = without_account_names(with_child_values(parent_env))
     if account.provider == "codex":
@@ -590,7 +594,7 @@ def account_child_env(
         env = codex_home_child_env(home, source)
         skip = frozenset(_CODEX_OUTRANKING_ENV)
     else:
-        token = _read_token(account)
+        token = _read_token(account) if token is None else token
         outranking = {name.upper() for name in _CLAUDE_OUTRANKING_ENV}
         env = {k: v for k, v in source.items() if k.upper() not in outranking}
         env = with_child_values(env, {_CLAUDE_TOKEN_ENV: token})

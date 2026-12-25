@@ -41,6 +41,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -123,6 +124,8 @@ class SessionLaunch:
     """How the child signs in, in names only: ``account``, ``home`` (a Codex home chosen as the
     login), ``stored`` (the login kept in the machine's own home) or ``env:NAME[,NAME]``. None
     when that is not known."""
+    options: tuple[str, ...] = ()
+    """Arguments every launch carries, a resume's too."""
 
     def argv(self, conversation: str, *, resume: bool) -> list[str]:
         """The command line: a new conversation with this id, or the recorded one resumed.
@@ -139,8 +142,8 @@ class SessionLaunch:
                 argv += ["--effort", self.effort]
             return argv
         if resume:
-            return [self.binary, "resume", conversation]
-        argv = [self.binary]
+            return [self.binary, "resume", *self.options, conversation]
+        argv = [self.binary, *self.options]
         if self.model:
             argv += ["-m", self.model]
         if self.effort:
@@ -239,6 +242,7 @@ def plan_launch(
     codex_home: str | None = None,
     login: str | None = None,
     parent_env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> SessionLaunch:
     """Resolve the program, the account and the child environment for one launch.
 
@@ -254,12 +258,17 @@ def plan_launch(
     from lionagi._errors import ConfigurationError
     from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
     from lionagi.settings import SettingsLocationError
+    from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
     from lionhub.agent.subscription_accounts import (
         SubscriptionAccountError,
         resolve_leg_account,
         validate_codex_home,
     )
-    from lionhub.providers._child_environment import take_inherited_names, with_child_values
+    from lionhub.providers._child_environment import (
+        chosen_names,
+        take_inherited_names,
+        with_child_values,
+    )
     from lionhub.providers._cli_subprocess import (
         _apply_child_env,
         _withhold_from_child,
@@ -271,8 +280,15 @@ def plan_launch(
         account_admission,
         without_account_names,
     )
-    from lionhub.providers.openai.codex import _codex_home_auth_env, _codex_session_login
+    from lionhub.providers.anthropic._child_env import ClaudeLaunch
+    from lionhub.providers.openai.codex import (
+        _codex_home_auth_env,
+        _codex_session_login,
+        _without_login_in_commands,
+    )
 
+    work = Path.cwd() if cwd is None else cwd
+    options: list[str] = []
     source = with_child_values(parent_env)
     recorded = None
     if codex_home is not None and login is not None:
@@ -293,6 +309,12 @@ def plan_launch(
     except SubagentAdmissionRefusedError as exc:
         raise InteractiveSessionError("invalid_input", str(exc)) from None
     env = without_account_names(env)
+    if provider == "claude_code":
+        select_login = ClaudeLaunch(
+            work, chosen_names(env), account=leg is not None, interactive=True
+        ).login
+    else:
+        select_login = partial(_codex_session_login, account=leg is not None)
     inherited = take_inherited_names(env)
     try:
         lookup = resolve_secret_lookup_config().lookup
@@ -300,12 +322,13 @@ def plan_launch(
         listed, auth_env = _apply_child_env(
             env,
             inherited,
-            None
-            if provider == "claude_code"
-            else lambda env: _codex_session_login(env, account=leg is not None),
+            select_login,
             claude_code_auth_env if provider == "claude_code" else _codex_home_auth_env,
             declared,
         )
+        if provider == "codex" and inherited is not None and resolve_child_env().mode == ALLOW_LIST:
+            logins = select_login(listed).selected
+            options = _without_login_in_commands(logins, [], work, listed)
     except (ConfigurationError, SettingsLocationError) as exc:
         raise InteractiveSessionError("invalid_input", str(exc)) from None
     env = dict(listed)
@@ -344,6 +367,7 @@ def plan_launch(
         account_cap=cap,
         codex_home=home,
         login=signs_in,
+        options=tuple(options),
     )
 
 
@@ -1008,6 +1032,7 @@ async def start_session(
         account=account if account is not None else loaded.account,
         codex_home=None if account is not None else loaded.codex_home,
         parent_env=parent_env,
+        cwd=work,
     )
     async with store() as db:
         if not await _present(db):
@@ -1134,6 +1159,7 @@ async def resume_session(
         codex_home=row.get("codex_home") if target is None else None,
         login=row.get("login") if target is None else None,
         parent_env=parent_env,
+        cwd=Path(cwd),
     )
     if row["provider"] == "codex" and launch.codex_home != row.get("codex_home"):
         raise InteractiveSessionError(

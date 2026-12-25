@@ -35,7 +35,7 @@ from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
-from lionhub.providers._child_environment import with_child_values
+from lionhub.providers._child_environment import chosen_names, list_applies, with_child_values
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
     _cli_field_options,
@@ -62,6 +62,8 @@ from lionhub.providers._subagent_admission import (
     refuse_heavy_confinement_at_light,
 )
 from lionhub.providers.model_spec import _clamp_claude_effort
+
+from ._child_env import ClaudeLaunch, setting_sources
 
 # CONTEXT_WINDOWS is defined in ._config and re-exported here.
 from ._config import CLAUDE_CODE_CONTEXT_WINDOWS as CONTEXT_WINDOWS  # noqa: F401
@@ -614,8 +616,17 @@ class ClaudeCodeRequest(BaseModel):
         """
         return self.input_format != "stream-json"
 
-    def as_cmd_args(self, mcp_servers_file: str | Path | None = None) -> list[str]:
+    def as_cmd_args(
+        self,
+        mcp_servers_file: str | Path | None = None,
+        *,
+        launch: ClaudeLaunch | None = None,
+        settings_file: Path | None = None,
+    ) -> list[str]:
         """Build argument list for the Claude Code CLI.
+
+        *launch* is told which settings files the child loads and its ``--settings`` value. With
+        *settings_file* the list names that file instead of the value, and the caller writes it.
 
         ``mcp_servers_file`` is where the caller wrote a non-empty ``mcp_servers`` set; the
         list then names that file. Without it the set is rendered inline, which puts every
@@ -697,6 +708,12 @@ class ClaudeCodeRequest(BaseModel):
         elif self.carried_deny:
             updates["settings"] = self._with_carried_deny(self.settings)
         source = self.model_copy(update=updates) if updates else self
+        if launch is not None:
+            launch.sources = setting_sources(source.setting_sources)
+            launch.settings = sandbox_settings or source.settings
+        if settings_file is not None:
+            source = source.model_copy(update={"settings": None})
+            sandbox_settings = str(settings_file)
         args.extend(source._build_declarative_args())
         if sandbox_settings is not None:
             args.extend(["--settings", sandbox_settings])
@@ -991,6 +1008,8 @@ def _mcp_server_secret_values(servers: Mapping[str, Any] | None) -> list[str]:
 
 
 async def _ndjson_from_cli(request: ClaudeCodeRequest):
+    from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
+
     # A non-empty server set travels in a private file that lives as long as the child.
     servers_dir: str | None = None
     servers_file: Path | None = None
@@ -999,7 +1018,11 @@ async def _ndjson_from_cli(request: ClaudeCodeRequest):
     # A child confined to the profile's roots with no scratch directory gets a temporary
     # directory of its own, private to this user and removed when the child ends.
     read_dir: str | None = None
+    # Under the child_env allow-list the settings travel in a private file too: ClaudeLaunch.
+    settings_dir: str | None = None
     try:
+        if resolve_child_env().mode == ALLOW_LIST and list_applies(request.env):
+            settings_dir = tempfile.mkdtemp(prefix="lionagi-claude-settings-")
         if (
             request.profile_read_roots is not None
             and not request.read_temp_dir
@@ -1007,7 +1030,10 @@ async def _ndjson_from_cli(request: ClaudeCodeRequest):
         ):
             read_dir = tempfile.mkdtemp(prefix="lionagi-claude-")
             request = request.model_copy(update={"read_temp_dir": read_dir})
-        async with contextlib.aclosing(_ndjson_from_cmd(request, servers_file)) as stream:
+        settings_file = None if settings_dir is None else Path(settings_dir) / "settings.json"
+        async with contextlib.aclosing(
+            _ndjson_from_cmd(request, servers_file, settings_file)
+        ) as stream:
             async for obj in stream:
                 yield obj
     finally:
@@ -1015,13 +1041,27 @@ async def _ndjson_from_cli(request: ClaudeCodeRequest):
             shutil.rmtree(servers_dir, ignore_errors=True)
         if read_dir is not None:
             shutil.rmtree(read_dir, ignore_errors=True)
+        if settings_dir is not None:
+            shutil.rmtree(settings_dir, ignore_errors=True)
 
 
 # TODO: migrate create_subprocess_exec + wait_for to anyio
-async def _ndjson_from_cmd(request: ClaudeCodeRequest, mcp_servers_file: Path | None):
+async def _ndjson_from_cmd(
+    request: ClaudeCodeRequest, mcp_servers_file: Path | None, settings_file: Path | None = None
+):
     workspace = request.cwd()
     workspace.mkdir(parents=True, exist_ok=True)
-    cmd = [resolve_claude_cli(), *request.as_cmd_args(mcp_servers_file=mcp_servers_file)]
+    child_env = request._launch_env()
+    launch = ClaudeLaunch(
+        cwd=workspace,
+        chosen=chosen_names(child_env),
+        # Set only for a named account, whose token is the login.
+        account={n.upper() for n in request.secret_fill_skip} >= {"ANTHROPIC_API_KEY"},
+    )
+    cmd = [
+        resolve_claude_cli(),
+        *request.as_cmd_args(mcp_servers_file, launch=launch, settings_file=settings_file),
+    ]
     flags = declarative_cli_flags(ClaudeCodeRequest) | {
         "-p",
         "--output-format",
@@ -1051,7 +1091,20 @@ async def _ndjson_from_cmd(request: ClaudeCodeRequest, mcp_servers_file: Path | 
     # nonzero with nothing on stderr; the exit alone would read as a crash, so the result it gave
     # rides the raised error, classified.
     refusal: dict | None = None
-    child_env = request._launch_env()
+    prepare: dict[str, Any] = {}
+    if settings_file is not None:
+
+        def write_settings(env: dict[str, str]) -> list[str]:
+            launch.write_settings(settings_file, env)
+            return cmd
+
+        prepare["_prepare_argv"] = write_settings
+
+    def secret_values():
+        # Read by the spawn once the login is selected, when the settings have been read.
+        yield from _mcp_server_secret_values(request.mcp_servers)
+        yield from launch.secret_values()
+
     try:
         # tail_repair recovers a malformed-but-repairable final JSON object instead of dropping it.
         async with contextlib.aclosing(
@@ -1066,7 +1119,9 @@ async def _ndjson_from_cmd(request: ClaudeCodeRequest, mcp_servers_file: Path | 
                 workload=request.workload,
                 secret_fill_skip=request.secret_fill_skip,
                 auth_env=claude_code_auth_env(request.env),
-                secret_values=_mcp_server_secret_values(request.mcp_servers),
+                select_login=launch.login,
+                secret_values=secret_values(),
+                **prepare,
             )
         ) as stream:
             async for obj in stream:

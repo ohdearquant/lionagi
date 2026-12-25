@@ -24,7 +24,7 @@ from collections.abc import (
 )
 from concurrent.futures import Future
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import partial
 from pathlib import Path
@@ -69,11 +69,15 @@ from lionagi.service.accounts._secret_resolution import (
 )
 from lionhub._request_refusals import _cli_preparation_error_type
 from lionhub.providers._child_environment import (
+    _SECOND_LOGIN,
+    Inherited,
+    LaunchStop,
     Login,
     _switch,
     inherit,
     refuse_stopped_launch,
     select_no_login,
+    stop_words,
     take_inherited_names,
     with_child_values,
 )
@@ -187,33 +191,112 @@ def _apply_child_env(
 ]:
     """*env* and *auth_env* as the user's ``child_env`` setting leaves them.
 
-    In ``inherit`` mode both come back unchanged. In ``allow-list`` mode the list decides which of
-    the *inherited* names stay; None says a caller built the whole mapping, which the list does not
-    filter. A name a caller chose keeps today's rule. A program with no *select_login* is refused,
-    since its login cannot be told from the others.
+    In ``inherit`` mode both come back unchanged, and the first launch the list would change is
+    logged. In ``allow-list`` mode the list decides which of the *inherited* names stay; None says a
+    caller built the whole mapping, which the list does not filter. A name a caller chose keeps
+    today's rule. A program with no *select_login* is refused, since its login cannot be told from
+    the others.
     """
     from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
 
     settings = resolve_child_env(declared=declared)
-    if settings.mode != ALLOW_LIST or inherited is None:
+    if inherited is None:
+        return env, auth_env
+    if settings.mode != ALLOW_LIST:
+        if select_login is not None:
+            _warn_of_the_list(env, inherited, select_login, auth_env, settings.passed, declared)
         return env, auth_env
     if select_login is None:
         raise ConfigurationError("child_env mode allow-list is not available for this program.")
     source = dict(os.environ if env is None else env)
-    login = select_login(source)
-    result = inherit(
-        {name: value for name, value in source.items() if name in inherited},
-        login,
-        passed=settings.passed,
-        declared=declared,
+    login, result = judge_child_env(
+        source, inherited, select_login, passed=settings.passed, declared=declared
     )
     refuse_stopped_launch(result.stops)
     # The lookup fills declared names, so what is neither inherited nor declared was chosen.
     secret = {name.upper() for name in declared}
     chosen = {name for name in source if name not in inherited and name.upper() not in secret}
     today = frozenset((auth_env(source) if callable(auth_env) else auth_env) or ())
-    child = {n: v for n, v in source.items() if n in result.env or n not in inherited}
+    child = {n: v for n, v in source.items() if n not in inherited and n not in login.carried}
+    child.update(result.env)
+    child.update(login.added)
     return child, login.selected | settings.passed | (today & chosen)
+
+
+def judge_child_env(
+    source: Mapping[str, str],
+    inherited: frozenset[str],
+    select_login: Callable[[Mapping[str, str]], Login],
+    *,
+    passed: frozenset[str],
+    declared: Iterable[str],
+) -> tuple[Login, Inherited]:
+    """The login a child handed *source* would use, and what the list keeps of the *inherited*
+    names. A launch, its warning and the preview all read this one answer."""
+    login = select_login(source)
+    kept = {name: value for name, value in source.items() if name in inherited}
+    result = inherit({**kept, **login.carried}, login, passed=passed, declared=declared)
+    # An account's environment is built without the other logins, whose names stay on the record.
+    second = tuple(
+        name
+        for name in sorted((inherited - source.keys()) & login.alternatives & passed)
+        if os.environ.get(name, "").strip()
+    )
+    if second:
+        result = replace(result, stops=(*result.stops, LaunchStop(second, _SECOND_LOGIN)))
+    left_out = {name: why for name, why in result.left_out.items() if name not in login.added}
+    return login, replace(result, left_out=left_out)
+
+
+def withheld_today(
+    source: Mapping[str, str],
+    auth_env: Iterable[str] | Callable[[Mapping[str, str]], Iterable[str]] | None,
+    declared: Iterable[str],
+) -> frozenset[str]:
+    """The names of *source* no child is handed in either mode."""
+    return frozenset(_withhold_from_child(dict(source), auth_env, declared))
+
+
+#: Set once this process has said what the list would change.
+_warned_of_the_list = False
+
+
+def _warn_of_the_list(
+    env: Mapping[str, str] | None,
+    inherited: frozenset[str],
+    select_login: Callable[[Mapping[str, str]], Login],
+    auth_env: Iterable[str] | Callable[[Mapping[str, str]], Iterable[str]] | None,
+    passed: frozenset[str],
+    declared: Iterable[str],
+) -> None:
+    """Log, once per process, that ``allow-list`` would change this launch. Names, never a value;
+    and the launch goes on whatever happens here."""
+    global _warned_of_the_list
+    if _warned_of_the_list:
+        return
+    source = dict(os.environ if env is None else env)
+    try:
+        _, result = judge_child_env(
+            source, inherited, select_login, passed=passed, declared=declared
+        )
+        lost = len(result.left_out.keys() - withheld_today(source, auth_env, declared))
+        stops = "; ".join(map(stop_words, result.stops))
+    except ConfigurationError as exc:
+        lost, stops = 0, str(exc)
+    except Exception as exc:  # noqa: BLE001 - a notice must not stop a launch
+        log.debug("the child_env notice was skipped (%s)", type(exc).__name__)
+        return
+    changes = [f"lose {lost} of the variables it inherits"] if lost else []
+    if stops:
+        changes.append(f"not start ({stops})")
+    if not changes:
+        return
+    _warned_of_the_list = True
+    log.warning(
+        "child_env: under mode allow-list, which a later release makes the default, this agent "
+        "would %s. `li doctor --child-env` names each variable.",
+        " and ".join(changes),
+    )
 
 
 def command_env(

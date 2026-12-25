@@ -38,12 +38,14 @@ Two parts of today's behaviour matter to the decisions below:
 
 Decision:
 
-- **One function builds the inherited part.** It takes a source environment, the provider and the
-  selected login, and returns the listed names that are set. Every place classed "child agent" in the
-  second table below calls it instead of copying the environment. Interactive sessions follow the
-  same rule. A mapping a Python caller passes as the child's whole environment is not filtered by the
-  list, and today's removal still applies to it. Variables a Python caller sets in `agent_env` are
-  added after the list, as they are now. An agent profile file has no key that sets a variable.
+- **The list is applied once, where the process is started.** Several steps add to a child's
+  environment before that: an account, `agent_env`, the secret lookup. Each builds on one helper, which
+  copies the environment and records, beside the copy, which names were inherited. The spawn applies the
+  list to the recorded names and takes the record out, so no child is handed it. A value set for this
+  one child is not on the record, so it stays, over a value from a settings file too. Interactive
+  sessions follow the same rule. A mapping a Python caller passes as the child's whole environment has
+  no record: the list does not filter it, and today's removal still applies to it. An agent profile
+  file has no key that sets a variable.
 - **A name enters the list with its source.** The first table is the list. Names are exact. A locale
   name is listed one by one, never by prefix. Upper and lower case spellings are separate entries.
 - **A provider's row passes to that provider's child only.** A row that names a provider's program in
@@ -131,11 +133,13 @@ Decision:
     The rules above then apply to them. The file is the one the child itself will load, from its own
     config directory, a named account's included. An address found in a named account's own settings
     belongs to that account and passes with its login. The stop for an address beside a named account is
-    for one from the launching environment.
+    for one from the launching environment. An `env` block in settings the launch itself passes with
+    `--settings` is read in the same way, over the user file.
   - A provider name in a project settings file has no effect. The launch logs one warning with the file
     and the variable, never the value.
   - The switch turns off the telemetry opt-out Claude Code applies by itself on a cloud backend. With
-    one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it. That
+    one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it. The
+    operator's own value passes whichever login is selected, so that opt-out is never lost. The
     variable also stops Claude Code from fetching feature flags, so a feature that needs one is not
     available in that child.
 - **A selected login that is missing stops the launch.** When a profile, an account or a provider
@@ -160,9 +164,12 @@ Decision:
   commands it runs by default only when `GITHUB_SHA` is set or `SURFACE` is `Github`. Dropping them
   would hand its login to commands in CI, which does not happen today.
 - **Codex is told not to hand its login to commands.** Codex 0.180.0 gives a command its whole
-  environment by default. lionagi adds the selected login's name to
-  `shell_environment_policy.exclude`, merged with the user's own entries. This is claimed as working
-  only after a check of a real command's environment.
+  environment by default. Under `allow-list` lionagi adds the selected login's name to
+  `shell_environment_policy.exclude`, for interactive sessions too. A `-c` value replaces the list a
+  config file sets, so the one lionagi passes also holds every entry of the launch's own overrides and
+  of the system, user and project config files. An entry too many hides a variable, and one too few
+  hands it over. A config file whose entries cannot be read stops the launch. This is claimed as
+  working only after a check of a real command's environment.
 - **Configuration.** `child_env` has two keys, `mode` (`inherit` or `allow-list`) and `pass`, a list of
   exact names. `pass` admits any name except a declared one, a second login as above, the Studio
   credentials and the state-store settings. It is read from the global settings file only. A project file that carries it is
@@ -218,21 +225,15 @@ under its own name, which lionagi writes into the entry of each khive server it 
 (`lionhub/src/lionhub/agent/khive_actor.py::attribute_khive_servers`). A Python caller that sets
 the variable in `agent_env` still passes it.
 
-Whole uses of the environment on main at `84409d1ed02736d956bd2533b55eee80b4fed1d7`. The table comes
-from an AST walk of 813 Python files under `lionagi`, `lionhub/src` and `apps/studio/backend/src`,
-which counts every load of `os.environ` that is not a lookup of one name. It found 70 uses.
+Whole uses of the environment, with the list applied. The table comes from an AST walk of the Python
+files under `lionagi`, `lionhub/src` and `apps/studio/backend/src`, which finds every function that
+loads `os.environ` other than to look up one name. It finds 41. The list the test compares with is in
+`tests/contracts/test_child_environment_sources.py::WHOLE_USES`.
 
 | Where | Class |
 | --- | --- |
-| `lionhub/src/lionhub/agent/factory.py::create_agent`, the two mappings handed to the endpoint | child agent |
-| `lionhub/src/lionhub/agent/interactive_sessions.py::plan_launch` | child agent |
-| `lionhub/src/lionhub/agent/subscription_accounts.py::codex_home_child_env` and `lionhub/src/lionhub/agent/subscription_accounts.py::account_child_env` | child agent |
-| `lionhub/src/lionhub/providers/_cli_subprocess.py::ndjson_from_cli` | child agent |
-| `lionhub/src/lionhub/providers/anthropic/claude_code.py::ClaudeCodeRequest._launch_env` | child agent |
-| `lionhub/src/lionhub/providers/pi/cli.py::_ndjson_from_cli` | child agent |
-| `lionhub/src/lionhub/providers/model_availability.py::_codex_availability` | child agent |
-| `lionhub/src/lionhub/providers/openai/codex_exec_capture.py::capture` | child agent |
-| `lionhub/src/lionhub/serve/cli/agent.py::_run_agent` | child agent |
+| `lionhub/src/lionhub/providers/_child_environment.py::with_child_values`, the helper that copies and records | child agent |
+| `lionhub/src/lionhub/providers/_cli_subprocess.py`: `ndjson_from_cli`, `_apply_child_env` and `_warn_of_the_list` | child agent |
 | `lionhub/src/lionhub/serve/daemon/leg_host.py::_codex_mcp_refusals` | child agent, already a named list |
 | `lionagi/service/accounts/_secret_resolution.py::_fill_from_resolution` | child agent, when it is handed no mapping |
 | `lionagi/ln/_proc.py::env_without_state_store_settings` and `lionagi/ln/_proc.py::prepare_process_group_env` | child agent, when they are handed no mapping |
@@ -247,18 +248,16 @@ which counts every load of `os.environ` that is not a lookup of one name. It fou
 | `lionhub/src/lionhub/providers/anthropic/accounts/_credentials.py::_resolve_account_key` | hook, the secret lookup command |
 | `lionhub/src/lionhub/tools/command_env_metadata.py::command_environment` | hook, coding commands under Amendment 17 |
 | `lionhub/src/lionhub/serve/daemon/leg_host.py::_git` | hook, already a named list |
-| `create_agent`'s effort check, `apply_forwarded_mcp_servers`, and the reads in `_subagent_admission.py`, `_codex_permissions.py`, `_codex_profile.py`, `codex.py`, `doctor.py`, `redact.py`, `kill.py`, `claude_code_auth_env`, `_read_api_account`, the account directory lookups and the test helper `subprocess_env` | not a spawn |
+| The other 21, which read the environment or search it | not a spawn |
 
 An own process keeps the whole environment, because it launches agents and applies the list itself.
 A hook runs a command the operator configured and keeps its existing policy.
 
-The walk does not see a spawn that passes no environment and so inherits all of it. The ones that
-start a provider's program are the version reads in
-`lionhub/src/lionhub/agent/child_sandbox.py::_cli_version`,
-`lionhub/src/lionhub/providers/openai/_codex_permissions.py::codex_binary_version` and
-`lionhub/src/lionhub/providers/anthropic/claude_read_probe.py::_binary_version`, and the listing in
-`lionhub/src/lionhub/agent/factory.py::_discover_ambient_codex_mcp_server_names` when it is handed no
-mapping. They take the list without a login, and the test above covers spawns of this kind too.
+The walk also finds every spawn that passes no environment and so inherits all of it. None may start a
+provider's program, and the same test holds the list of them. The version reads, the listing of a
+Codex home's MCP servers, the Codex availability check and the Codex capture all go through
+`lionhub/src/lionhub/providers/_cli_subprocess.py::command_env`, which applies the list. The version
+reads and the listing are handed no login.
 
 Required checks, at a real spawn of a stand-in program that starts a shell:
 
@@ -290,7 +289,9 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   neither is not affected. A version with no recorded result is treated as one that failed. The result
   is a probe record under `LIONAGI_HOME`, beside the other Claude Code probe records, named by the
   program's path, version and SHA-256. The probe command that runs the checks writes it, and the operator
-  runs that command again after each Claude Code update. A launch only reads the record.
+  runs that command again after each Claude Code update. A launch only reads the record. Until that
+  command exists no version has a recorded result, so every such launch stops under `allow-list`,
+  every interactive Claude Code session among them.
 - A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A

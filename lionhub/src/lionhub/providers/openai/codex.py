@@ -55,7 +55,7 @@ from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
-from lionhub.providers._child_environment import Login, select_codex_login
+from lionhub.providers._child_environment import Login, list_applies, select_codex_login
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
     Redacted,
@@ -85,6 +85,7 @@ from lionhub.providers._subagent_admission import (
     refuse_heavy_confinement_at_light,
 )
 
+from ._codex_command_env import EXCLUDE_KEY, command_env_exclusions
 from ._codex_permissions import (
     NETWORK_PROXY_FEATURE,
     PERMISSION_PROFILE,
@@ -3791,6 +3792,20 @@ def _codex_session_login(env: Mapping[str, str], *, account: bool) -> Login:
     return select_codex_login(env, env_key=_selected_env_key([], env), interactive=True)
 
 
+def _without_login_in_commands(
+    logins: Iterable[str],
+    overrides: list[dict[str, Any]],
+    cwd: Path,
+    env: Mapping[str, str],
+    *,
+    user_config: bool = True,
+) -> list[str]:
+    """The arguments that keep the login variables *env* holds from the commands codex runs."""
+    held = [name for name in logins if name in env]
+    entries = command_env_exclusions(held, overrides, cwd=cwd, env=env, user_config=user_config)
+    return ["-c", f"{EXCLUDE_KEY}={toml_override_value(entries)}"] if entries else []
+
+
 def _selected_env_key(
     layers: list[dict[str, Any]],
     env: Mapping[str, str],
@@ -3825,6 +3840,8 @@ async def _ndjson_from_cli(
     on_clean_exit: Callable[[str, str | None], None] | None = None,
     on_input_incomplete: Callable[[str], None] | None = None,
 ):
+    from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
+
     if CODEX_CLI is None:
         raise RuntimeError("Codex CLI not found. Install with: npm i -g @openai/codex")
     # model_copy(update=...) skips validation, so the request is reduced again here, where
@@ -3860,6 +3877,24 @@ async def _ndjson_from_cli(
         )
         cmd = [CODEX_CLI, *request._cmd_args(plain, cwd)]
         _refuse_oversized_command(cmd)
+    if resolve_child_env().mode == ALLOW_LIST and list_applies(plain.env):
+        render = prepare_argv or (lambda child_env: list(cmd))
+
+        def without_the_login(child_env):
+            argv = render(child_env)
+            login = _codex_login(request, plain, child_env)
+            # Before the closing `-- -` and after every other `-c`: codex keeps the last of a key.
+            argv[-2:-2] = _without_login_in_commands(
+                login.selected,
+                _command_line_layers(plain),
+                cwd,
+                child_env,
+                user_config=not plain.ignore_user_config,
+            )
+            _refuse_oversized_command(argv)
+            return argv
+
+        prepare_argv = without_the_login
     # Do NOT pass cwd here — Codex CLI already gets the workspace via -C <repo>;
     # setting both double-resolves to 'repo/repo'. See docs/internals/runtime.md.
     async with contextlib.aclosing(
