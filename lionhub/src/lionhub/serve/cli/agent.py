@@ -4553,6 +4553,7 @@ async def _run_agent(
                     # `ANTHROPIC_API_KEY` would be billed in place of the subscription. Only Claude
                     # Code's own login token is kept. The names come from the API model's key
                     # reference, read before the branch's model is replaced.
+                    from lionhub.providers._child_environment import with_child_values
                     from lionhub.providers._subagent_admission import without_account_names
                     from lionhub.tools.command_env import scrub_command_env
                     from lionhub.tools.command_env_metadata import configured_command_env_names
@@ -4562,7 +4563,7 @@ async def _run_agent(
                     env_failure: str | None = None
                     try:
                         api_key_reference = branch.chat_model.endpoint.config.api_key_env
-                        parent_env = dict(os.environ)
+                        parent_env = with_child_values(None)
                         # An account name this process inherited is no account of the child's.
                         child_env = without_account_names(
                             scrub_command_env(

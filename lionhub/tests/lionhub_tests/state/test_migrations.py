@@ -213,6 +213,7 @@ async def test_migration_columns_constant_is_importable():
         "approvals",  # who granted or denied
         "approval_evidence",  # who granted or denied, on the evidence row
         "schedule_result_heads",  # settled_at, when a head's completed result was found
+        "interactive_sessions",  # login, how the session signed in
     }
     assert set(MIGRATION_COLUMNS.keys()) == expected_tables
 

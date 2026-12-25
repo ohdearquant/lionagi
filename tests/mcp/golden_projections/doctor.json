@@ -4,6 +4,26 @@
     "additionalProperties": false,
     "description": "Environment preflight: install location + editability, Python/venv, the import chain `li --version` traverses, core dependency importability, Studio daemon reachability, ~/.lionagi writability, codex hook trust, and the codex sandbox probe record a codex launch would read.",
     "properties": {
+      "child_env": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "antigravity",
+              "claude_code",
+              "codex",
+              "pi"
+            ],
+            "type": "string"
+          },
+          {
+            "const": true
+          }
+        ],
+        "description": "Name the environment variables an agent of PROVIDER (antigravity, claude_code, codex, pi; default: all) would no longer be handed under child_env mode allow-list, and the launches that mode would stop. Starts no agent and shows no value. Runs instead of the ordinary environment checks.",
+        "x-bare-value": "all",
+        "x-flag": "--child-env"
+      },
       "json": {
         "default": false,
         "description": "Emit JSON instead of plain text.",

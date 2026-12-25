@@ -2,20 +2,29 @@
 # SPDX-License-Identifier: Apache-2.0
 """The list of variables a CLI child agent inherits, and the one login it is handed."""
 
+import ast
+import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
+import lionhub.providers
+from lionhub.agent.subscription_accounts import codex_home_child_env
 from lionhub.providers._child_environment import (
     _CLAUDE_BACKENDS,
     _COMMON_NAMES,
+    _INHERITED_NAMES_ENV,
     inherit,
     select_antigravity_login,
     select_claude_code_login,
     select_codex_login,
     select_pi_login,
+    take_inherited_names,
+    with_child_values,
 )
+from lionhub.providers._cli_subprocess import claude_code_auth_env, ndjson_from_cli
 
 
 def claude(source, *, passed=(), declared=(), **kwargs):
@@ -29,6 +38,43 @@ def codex(source, *, passed=(), declared=(), **kwargs):
 
 def stopped(result):
     return {name for stop in result.stops for name in stop.names}
+
+
+def test_the_record_holds_the_inherited_names_and_not_the_chosen_ones(monkeypatch):
+    for name in list(os.environ):
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("PLANTED", "x")
+    monkeypatch.setenv("TMPDIR", "launcher")
+    monkeypatch.setenv(_INHERITED_NAMES_ENV, "FORGED")
+    env = with_child_values(None, {"TMPDIR": "mine", _INHERITED_NAMES_ENV: "FORGED"})
+    env = with_child_values(env, {"CODEX_HOME": "h"})
+    assert take_inherited_names(env) == {"PLANTED"}
+    assert env == {"PLANTED": "x", "TMPDIR": "mine", "CODEX_HOME": "h"}
+    # Nothing inherited is an empty record, which is not the same as none.
+    assert take_inherited_names(with_child_values(None, dict(os.environ))) == set()
+
+
+def test_a_mapping_a_caller_built_gets_no_record():
+    env = with_child_values({"PLANTED": "x"}, {"TMPDIR": "mine"})
+    assert env == {"PLANTED": "x", "TMPDIR": "mine"}
+    assert take_inherited_names(env) is None
+
+
+def test_a_named_account_keeps_the_record(tmp_path, monkeypatch):
+    monkeypatch.setenv("PLANTED", "x")
+    monkeypatch.setenv("CODEX_HOME", "launcher")
+    names = take_inherited_names(codex_home_child_env(str(tmp_path)))
+    assert "PLANTED" in names and "CODEX_HOME" not in names
+
+
+@pytest.mark.asyncio
+async def test_the_child_is_not_handed_the_record():
+    code = "import json, os; print(json.dumps({'names': sorted(os.environ)}))"
+    env = with_child_values(None, {"CHOSEN": "1"})
+    seen = [item async for item in ndjson_from_cli([sys.executable, "-c", code], env=env)]
+    assert "CHOSEN" in seen[0]["names"]
+    assert _INHERITED_NAMES_ENV not in seen[0]["names"]
+    assert _INHERITED_NAMES_ENV in env
 
 
 def test_a_listed_name_passes_and_an_unlisted_one_does_not():
@@ -77,11 +123,15 @@ def test_the_names_are_the_ones_in_the_decision_record():
         select_claude_code_login({}),
         *(select_claude_code_login({switch: "1"}) for switch in _CLAUDE_BACKENDS),
         select_antigravity_login({}, api_key=True),
-        select_antigravity_login({"AGY_ADC_AUTH": "1"}),
+        select_antigravity_login({"AGY_ADC_AUTH": "true"}),
     ]
     listed = _COMMON_NAMES.union(*(login.names for login in logins))
     known = listed.union(*(login.selected | login.alternatives for login in logins))
     assert written - known == set()
+    # Its own row, since another provider's row may hold a name this one's lacks.
+    (row,) = (row for row in rows if row.startswith("| `AGY_ADC_AUTH`"))
+    handed = set().union(*(login.selected | login.names for login in logins[-2:]))
+    assert handed - {"GEMINI_API_KEY"} == set(re.findall(r"`(\w+)`", row.split("|")[1]))
     assert {n for n in listed - written if not n.startswith("LIONAGI_MAX_SUBAGENTS_")} == set()
 
 
@@ -158,6 +208,46 @@ def test_a_login_choice_the_list_does_not_cover_stops_the_launch():
     assert stopped(claude({descriptor: "3"})) == {descriptor}
 
 
+@pytest.mark.parametrize("value", ["1", "true", "YES", "on"])
+def test_a_documented_on_value_selects_the_backend(value):
+    source = {"CLAUDE_CODE_USE_BEDROCK": value, "AWS_ACCESS_KEY_ID": "a", "ANTHROPIC_API_KEY": "k"}
+    assert set(claude(source).env) == {"CLAUDE_CODE_USE_BEDROCK", "AWS_ACCESS_KEY_ID"}
+    assert "AWS_ACCESS_KEY_ID" in claude_code_auth_env(source)
+
+
+@pytest.mark.parametrize("value", ["", "0", "false", "No", "off"])
+def test_a_documented_off_value_selects_no_backend(value):
+    source = {"CLAUDE_CODE_USE_BEDROCK": value, "AWS_ACCESS_KEY_ID": "a", "ANTHROPIC_API_KEY": "k"}
+    result = claude(source)
+    assert set(result.env) == {"ANTHROPIC_API_KEY"} and not result.stops
+    assert "AWS_ACCESS_KEY_ID" not in claude_code_auth_env(source)
+
+
+@pytest.mark.parametrize("name", ["CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_MANTLE"])
+def test_a_switch_value_that_is_neither_on_nor_off_stops_the_launch(name):
+    assert stopped(claude({name: "enabled"}, passed=[name])) == {name}
+
+
+@pytest.mark.parametrize("value", ["0", "1", "enabled"])
+def test_an_antigravity_mode_value_with_no_documented_meaning_stops_the_launch(value):
+    source = {"AGY_ADC_AUTH": value}
+    assert stopped(inherit(source, select_antigravity_login(source))) == {"AGY_ADC_AUTH"}
+
+
+def test_every_engine_a_provider_spawns_has_its_limit_on_the_list():
+    root = Path(lionhub.providers.__file__).parent
+    engines = {
+        keyword.value.value
+        for path in root.rglob("*.py")
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "ndjson_from_cli"
+        for keyword in call.keywords
+        if keyword.arg == "engine"
+    }
+    assert {"claude", "codex", "gemini", "pi"} <= engines
+    assert {f"LIONAGI_MAX_SUBAGENTS_{engine.upper()}" for engine in engines} <= _COMMON_NAMES
+
+
 def test_two_backends_at_once_stop_the_launch():
     source = {"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "1"}
     assert stopped(claude(source)) == set(source)
@@ -190,7 +280,7 @@ def test_antigravity_is_handed_the_names_of_the_selected_mode():
 
     assert env(source, api_key=True) == key
     assert env(source) == adc
-    assert env({**source, "AGY_ADC_AUTH": "0"}) == {}
+    assert env({**source, "AGY_ADC_AUTH": ""}) == {}
 
 
 def test_pi_is_handed_its_own_key_only():
