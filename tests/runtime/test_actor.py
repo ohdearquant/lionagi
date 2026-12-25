@@ -2032,14 +2032,15 @@ def test_a_walk_a_grant_reached_in_time_names_the_raised_budget_when_it_runs_out
     run = asyncio.run(
         actor.run(
             Profile("p", language="program"),
-            RunRequest(inputs=("go",), time_budget=0.2, max_turns=1),
+            # the turn has to reach its grant within the budget, on a slow machine too
+            RunRequest(inputs=("go",), time_budget=1, max_turns=1),
             scripted(turn),
         )
     )
     # the grant moved the walk's deadline before it fired, so the budget the walk ran under is the raised
     # one and no grant came after the deadline
-    assert run.bounds["time_budget"] == 0.5
-    assert run.refused == [("turn", "the time_budget of 0.5 is spent; nothing after it ran")]
+    assert run.bounds["time_budget"] == 1.3
+    assert run.refused == [("turn", "the time_budget of 1.3 is spent; nothing after it ran")]
 
 
 def test_a_grant_of_time_moves_the_deadline_of_every_limit_a_run_has_registered():
