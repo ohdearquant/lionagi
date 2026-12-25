@@ -68,7 +68,9 @@ Decision:
 - **Where it applies.** Every command action, whether a schedule fired it, a queued task ran it or
   Studio launched it. All of them start in
   `lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait`, where today's two
-  removals are made, and the check sits beside them. Actions of the other kinds start `li`, and
+  removals are made. The check reads the environment those removals leave, and its entry is on the
+  run's record before the program starts. So a run that fails before its program starts has the entry
+  too, and no later change of the run's status drops it. Actions of the other kinds start `li`, and
   Amendment 20 covers the agents `li` starts. Hooks, terminal notifications and secret resolvers keep
   their policies.
 
@@ -98,6 +100,7 @@ see:
 | A listed name that is not set | Nothing arrives under it and nothing is reported | Same |
 | A list with `LIONAGI_STUDIO_AUTH_TOKEN` or a `LIONAGI_REMOTE_*` name | Refused when written, and not passed from a row that holds it | Same |
 | Two runs with the same undeclared names, then one with another | Three records; two log lines | Three records |
+| A run that fails before its program starts | Its record has the entry | Same |
 | Unreadable settings file | The run starts; its record gives the reason | The run fails with the reason; no process starts |
 | A chained command after a command with a list | Judged by its own list | Same |
 | A document that adds `GH_TOKEN` to a list | `apply --dry-run` prints the name and writes nothing; `apply` prints it and writes it | Same |
