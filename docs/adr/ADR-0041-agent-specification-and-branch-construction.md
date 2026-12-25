@@ -46,6 +46,10 @@ Decision:
   as they are now.
 - **A name enters the list with its source.** The first table is the list. Names are exact. A locale
   name is listed one by one, never by prefix. Upper and lower case spellings are separate entries.
+- **A provider's row passes to that provider's child only.** A row that names a provider's program in
+  "Read by" adds nothing to a child of another provider. A name two providers need is in both rows, as
+  `GOOGLE_CLOUD_PROJECT` is for Gemini CLI and for Claude Code on Vertex AI. A row that names no
+  provider passes to every child.
 - **A listed name can still be withheld.** The removal that exists today runs after the list, so a
   name that reads as a credential, or that the secret lookup declares, does not pass unless it
   belongs to the selected login.
@@ -72,6 +76,11 @@ Decision:
   `subscription_accounts.py` already knows outranks a subscription token and the list lacks. With a
   cloud backend selected, it also covers any set name with that cloud's prefix (`AWS_`, `AZURE_` or
   `GOOGLE_`) that would not pass, because the cloud's own library may choose its identity by it.
+  Beside Claude Code on Vertex AI, the names only Gemini CLI reads (`GOOGLE_API_KEY`,
+  `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GENAI_USE_GCA`, `GOOGLE_GENAI_API_VERSION`,
+  `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL`) are left out and do not stop the launch. They
+  are not part of the search for application default credentials that Claude Code signs in with
+  (<https://docs.cloud.google.com/docs/authentication/application-default-credentials>).
 - **`child_env.pass` never adds a second login.** A name in the child's own provider's login order is
   not admitted by `pass`: when it is set and is not the selected login, the launch stops and names it.
   The same name in `pass` still reaches a child of another provider, where it selects nothing. A login
@@ -115,9 +124,11 @@ Decision:
   ignored with one warning, as `child_sandbox` is, because a repository must not widen what an agent
   launched in it receives. A malformed value stops the launch.
 - **Two releases.** In the first, `inherit` is the default. A command prints, for a provider, which set
-  names would not pass and why, by name and never by value. A launch that would lose names logs one
-  line per process with the count and that command. In the next minor release `allow-list` is the
-  default. `inherit` stays available for one more minor release and will be removed in a future minor
+  names would not pass and why, by name and never by value. Beside them it prints which launches would
+  stop under `allow-list` and on which variable: ordinary, interactive, and with each named account. It
+  covers every rule here that stops a launch. A launch that would lose names, or would stop, still
+  starts, and logs one line per process with the count, the variable it would stop on and that
+  command. In the next minor release `allow-list` is the default. `inherit` stays available for one more minor release and will be removed in a future minor
   release. The reason for two steps is that a missing build variable can produce a build that
   succeeds with a different result.
 - **A new copy must be classed.** A test walks the source for every use of the whole environment and
@@ -145,16 +156,21 @@ The list:
 | `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL` | pip, by the package index rule | <https://pip.pypa.io/en/stable/topics/configuration/> |
 | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | Claude Code | <https://code.claude.com/docs/en/env-vars> |
 | `CLAUDE_CODE_USE_BEDROCK`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_PROFILE`, `ANTHROPIC_BEDROCK_BASE_URL`, and `AWS_BEARER_TOKEN_BEDROCK`, else `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` | Claude Code, only when that switch is on | <https://code.claude.com/docs/en/amazon-bedrock> |
-| `CLAUDE_CODE_USE_VERTEX`, `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`, `ANTHROPIC_VERTEX_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS` | Claude Code, only when that switch is on | <https://code.claude.com/docs/en/google-vertex-ai> |
+| `CLAUDE_CODE_USE_VERTEX`, `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`, `ANTHROPIC_VERTEX_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, `GOOGLE_CLOUD_QUOTA_PROJECT` | Claude Code, only when that switch is on. Its requests go to the project in `ANTHROPIC_VERTEX_PROJECT_ID` even when another project name is set, so passing those names does not redirect it. | <https://code.claude.com/docs/en/google-vertex-ai>, <https://docs.cloud.google.com/docs/quotas/set-quota-project> |
 | `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_FOUNDRY_RESOURCE`, `ANTHROPIC_FOUNDRY_BASE_URL`, and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`, else `ANTHROPIC_FOUNDRY_API_KEY` | Claude Code, only when that switch is on | <https://code.claude.com/docs/en/microsoft-foundry> |
 | `CODEX_HOME` | Codex | <https://github.com/openai/codex/tree/rust-v0.180.0> |
-| `GEMINI_CLI_HOME`, `GEMINI_MODEL`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GITHUB_SHA`, `SURFACE` | Gemini CLI | <https://github.com/google-gemini/gemini-cli/tree/v0.74.0> |
+| `GEMINI_CLI_HOME`, `GEMINI_MODEL`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT_ID`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_GENAI_API_VERSION`, `GITHUB_SHA`, `SURFACE` | Gemini CLI | <https://github.com/google-gemini/gemini-cli/tree/v0.74.0> |
 | `AGY_ADC_AUTH`, `GOOGLE_CLOUD_QUOTA_PROJECT` | Antigravity CLI, in application default credentials mode. `AGY_ADC_AUTH` is a switch whose name reads as a credential, so the removal makes an exception for it. | <https://antigravity.google/docs/cli/installation> |
-| `LIONAGI_HOME`, `LIONAGI_LOGINS_DIR`, `LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_DIR_TRUST_GATE`, `LIONAGI_HOOKS_DISPATCHING`, `LIONAGI_MAX_SUBAGENTS` and its per-engine and heavy forms, `LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS`, `KHIVE_ACTOR` | lionagi: where its files are, which job a process belongs to, and the limits a child must not lose | this repository |
+| `LIONAGI_HOME`, `LIONAGI_LOGINS_DIR`, `LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_DIR_TRUST_GATE`, `LIONAGI_HOOKS_DISPATCHING`, `LIONAGI_MAX_SUBAGENTS` and its per-engine and heavy forms, `LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS` | lionagi: where its files are, which job a process belongs to, and the limits a child must not lose | this repository |
 
 lionagi sets the agent depth and the process-group marker on every child after the list is applied,
 as it does now. The marker's name contains `TOKEN`, but it identifies a group for cleanup and grants
 nothing.
+
+`KHIVE_ACTOR` is not on the list. An inherited value names the launching process, and a child runs
+under its own name, which lionagi writes into the entry of each khive server it configures
+(`lionhub/src/lionhub/agent/khive_actor.py::attribute_khive_servers`). A profile that sets the
+variable still passes it.
 
 Whole uses of the environment on main at `9006bb0f638747cbc620ef3084f3d2f51f7b5480`. The table comes
 from an AST walk of 813 Python files under `lionagi`, `lionhub/src` and `apps/studio/backend/src`,
@@ -215,7 +231,13 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   package index value with one does not arrive and is named in the warning. Two proxy spellings with
   different values both arrive unchanged.
 - `child_env` in a project file changes nothing and logs one warning.
+- `GOOGLE_CLOUD_PROJECT` reaches a Claude Code child on Vertex AI and a Gemini CLI child, and no Codex
+  child. With `GOOGLE_API_KEY` also set, the Claude Code child on Vertex AI starts without it.
+- `KHIVE_ACTOR` set in the launching process does not arrive, and a khive server lionagi configures for
+  the child still runs under the child's name.
 - In `inherit` mode the child's environment is what it was before this change.
+- For each rule that stops a launch, the preview names that launch and its variable while `inherit` is
+  the mode, and the same launch stops on that variable under `allow-list`.
 - The preview, the warnings and the errors hold names and never a value.
 - Every `LIONAGI_` name the source reads is either listed or recorded as not passed.
 - Codex: a command run by the real program does not see the login name.
