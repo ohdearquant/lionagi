@@ -42,6 +42,14 @@ Decision:
 - **What no list can grant.** The state-store settings, the Studio token and `LIONAGI_REMOTE_*`. A
   list that holds one is refused when the schedule is written. At launch they are removed whatever
   the row says.
+- **Who can add a name.** Whoever can write the schedule: someone with write access to the state store,
+  or a caller the Studio's write routes accept. That person already chooses the program, among those
+  the daemon's `LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` permits, with its arguments and its folder.
+  Committing a document changes no schedule. Its `passEnv` counts once such a person applies it, and so
+  that a change to a committed file is not applied unseen, `li schedule apply` prints each name a
+  schedule's list gains or loses, for a new schedule too, and with `--dry-run` as well. An `apply` that
+  runs by itself from a repository lets everyone who can change that repository add a name, as it
+  already lets them change the command.
 - **The first release reports.** The command receives what it receives today. When that includes a
   credential it does not list, the names go to two places. The run's own record gets an entry
   `{"kind": "unlisted_credentials", "names": [...]}` in `status_evidence_refs` on every such run, and
@@ -76,6 +84,9 @@ Considered and not chosen:
   to list ordinary settings too, and a missing one is not a credential leak.
 - **Let the document set values.** A schedule document is a file people commit. It should not be a
   place to write a key.
+- **A daemon setting that caps which names a list may hold.** It would add a step and no boundary.
+  Whoever can write a schedule can already have the daemon's user run a permitted program with any
+  arguments, or an agent, and that user can read what the daemon holds.
 
 Tests, with made-up values in the daemon's environment and a stub program that prints the names it can
 see:
@@ -89,7 +100,8 @@ see:
 | Two runs with the same undeclared names, then one with another | Three records; two log lines | Three records |
 | Unreadable settings file | The run starts; its record gives the reason | The run fails with the reason; no process starts |
 | A chained command after a command with a list | Judged by its own list | Same |
-| A schedule set applied before this change | `plan` reports it unchanged | Same |
+| A document that adds `GH_TOKEN` to a list | `apply --dry-run` prints the name and writes nothing; `apply` prints it and writes it | Same |
+| A schedule set applied before this change | `apply --dry-run` reports it unchanged | Same |
 
 ## Amendment 20 (2026-12-24) — a child agent inherits a named list of variables
 
