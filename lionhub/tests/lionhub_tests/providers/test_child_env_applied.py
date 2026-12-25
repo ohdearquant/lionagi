@@ -57,6 +57,18 @@ async def test_the_list_decides_only_in_its_mode(settings):
 
 
 @pytest.mark.asyncio
+async def test_a_child_keeps_the_project_search_bound_and_not_the_seat_profiles(
+    settings, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("LIONAGI_PROJECT_SEARCH_ROOT", str(tmp_path))
+    monkeypatch.setenv("LIONAGI_SEAT_PROFILES", "someone")
+    settings("child_env: {mode: allow-list}")
+    seen = await child()
+    assert seen["LIONAGI_PROJECT_SEARCH_ROOT"] == str(tmp_path)
+    assert "LIONAGI_SEAT_PROFILES" not in seen
+
+
+@pytest.mark.asyncio
 async def test_a_passed_name_that_reads_as_a_credential_arrives(settings, monkeypatch):
     monkeypatch.setenv("PLANTED_TOKEN", "x")
     settings("child_env: {mode: allow-list, pass: [PLANTED_TOKEN]}")

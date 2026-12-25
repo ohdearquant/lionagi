@@ -71,7 +71,8 @@ Decision:
     that is set of `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`, or the login in `CODEX_HOME`. An
     interactive session with both variables set refuses the launch and names them.
     `OPENAI_API_KEY` passes only as an `env_key`. No `CODEX_` prefix passes. The provider is read from
-    the command line, the user config and the system config. A project's config is not read for it,
+    the command line, the user config and the system config, which is `/etc/codex/config.toml` on Unix
+    (<https://learn.chatgpt.com/docs/config-file/config-basic>). A project's config is not read for it,
     because Codex ignores `model_provider` and `model_providers` there
     (<https://learn.chatgpt.com/docs/config-file/config-advanced>).
   - Antigravity CLI: the names of the selected mode, which is an API key or application default
@@ -79,7 +80,9 @@ Decision:
     Any other value but an empty one stops the launch. lionagi starts no Gemini CLI: its `gemini-cli`
     provider runs Antigravity CLI. The Gemini CLI row below is a record of what that program reads,
     and no launch uses it.
-  - Pi: the one name its provider maps to.
+  - Pi: the one name its provider maps to. Pi also stores logins of its own in `auth.json`
+    (<https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/providers.md>), which
+    lionagi does not read, so the name may be unset.
   - A named account passes its own login and no other.
 - **A login choice the list does not cover stops the launch.** Dropping one would sign the child in as
   someone else without saying so. The error names the variable, and the operator unsets it or adds it
@@ -138,8 +141,8 @@ Decision:
     belongs to that account and passes with its login. The stop for an address beside a named account is
     for one from the launching environment. An `env` block in settings the launch itself passes with
     `--settings` is read in the same way, over the user file.
-  - A provider name in a project settings file has no effect. The launch logs one warning with the file
-    and the variable, never the value.
+  - A provider name in a project settings file has no effect. The launch is to log one warning with the
+    file and the variable, never the value. That warning is not built yet.
   - The switch turns off the telemetry opt-out Claude Code applies by itself on a cloud backend. With
     one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it. The
     operator's own value passes whichever login is selected, so that opt-out is never lost. The
@@ -148,7 +151,8 @@ Decision:
 - **A selected login that is missing stops the launch.** When a profile, an account or a provider
   configuration selects a login whose variable is unset after the secret lookup has run, the launch
   fails with a configuration error before any process starts. It never falls through to another
-  login.
+  login. Pi is the exception: its provider names a variable, but the login may be the one Pi stored, so
+  an unset variable does not stop the launch.
 - **A declared name passes only as the selected login.** Declaring a login name in `secrets.lookup` is
   how an operator has it filled for the child, so refusing that launch would remove the feature. This
   is today's behaviour, narrowed from any login the provider can read to the selected one. A declared
@@ -216,7 +220,7 @@ The list:
 | `CODEX_HOME` | Codex | <https://github.com/openai/codex/tree/rust-v0.180.0> |
 | `GEMINI_CLI_HOME`, `GEMINI_MODEL`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT_ID`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_GENAI_API_VERSION`, `GITHUB_SHA`, `SURFACE` | Gemini CLI | <https://github.com/google-gemini/gemini-cli/tree/v0.74.0> |
 | `AGY_ADC_AUTH`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_GEMINI_BASE_URL` | Antigravity CLI: the first four in application default credentials mode, the last in API key mode, which its own settings file selects with `modelProvider`. `AGY_ADC_AUTH` is a switch whose name reads as a credential, so the removal makes an exception for it. `GOOGLE_APPLICATION_CREDENTIALS` is the first place application default credentials are looked for; the Antigravity page does not name it, so it passes in that mode rather than leave the child on another identity unsaid. | <https://antigravity.google/docs/cli/installation>, <https://docs.cloud.google.com/docs/authentication/application-default-credentials> |
-| `LIONAGI_HOME`, `LIONAGI_LOGINS_DIR`, `LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_DIR_TRUST_GATE`, `LIONAGI_HOOKS_DISPATCHING`, `LIONAGI_MAX_SUBAGENTS` and its per-engine and heavy forms, `LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS` | lionagi: where its files are, which job a process belongs to, and the limits a child must not lose | this repository |
+| `LIONAGI_HOME`, `LIONAGI_LOGINS_DIR`, `LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_DIR_TRUST_GATE`, `LIONAGI_PROJECT_SEARCH_ROOT`, `LIONAGI_HOOKS_DISPATCHING`, `LIONAGI_MAX_SUBAGENTS` and its per-engine and heavy forms, `LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS` | lionagi: where its files are, which job a process belongs to, and the limits a child must not lose | this repository |
 
 lionagi sets the agent depth and the process-group marker on every child after the list is applied,
 as it does now. The marker's name contains `TOKEN`, but it identifies a group for cleanup and grants
@@ -274,8 +278,8 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
 - With a named account and a provider address set in the environment, no process starts, so the
   account's token is sent nowhere. Once the address is named in `child_env.pass`, both arrive.
 - An address in the launching environment, or in the operator's user settings, reaches the child. One in
-  a project settings file does not, and is named in the warning. A project profile file with an `env`
-  key changes no variable.
+  a project settings file does not, and is named in the warning once that is built. A project profile
+  file with an `env` key changes no variable.
 - Claude Code: the real program, given a made-up key, sends nothing to a local listener that the
   project settings file names, both when the file is there before launch and when it is written during
   the run. Both runs are repeated with that file, and then the project-local one, also setting the

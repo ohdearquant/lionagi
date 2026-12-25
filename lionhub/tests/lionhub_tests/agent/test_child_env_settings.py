@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+import traceback
 
 import pytest
+import yaml
 
 from lionagi._errors import ConfigurationError
 from lionhub.agent import _child_env_settings as child_env
@@ -83,9 +85,15 @@ def test_only_the_user_file_is_read_and_a_project_block_is_reported_once(
     assert "PROJECT_NAME" not in record.getMessage()
 
 
-def test_an_unreadable_user_file_is_refused(tmp_path, monkeypatch):
-    (tmp_path / "settings.yaml").write_text("child_env: [")
+def test_an_unreadable_user_file_is_refused_without_quoting_it(tmp_path, monkeypatch):
+    text = "child_env: {}\nkey: hidden-value: x\n"
+    (tmp_path / "settings.yaml").write_text(text)
+    with pytest.raises(yaml.YAMLError, match="hidden-value"):
+        yaml.safe_load(text)
     monkeypatch.setenv("LIONAGI_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ConfigurationError, match="child_env: cannot read"):
+    with pytest.raises(
+        ConfigurationError, match=r"child_env: cannot read .*Error at line 2\)"
+    ) as caught:
         resolve_child_env()
+    assert "hidden-value" not in "".join(traceback.format_exception(caught.value))
