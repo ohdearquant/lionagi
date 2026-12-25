@@ -48,7 +48,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from functools import lru_cache, partial
+from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -418,12 +418,6 @@ def write_record(
     return path
 
 
-@lru_cache(maxsize=8)
-def _identity(resolved: str, *stat: int) -> tuple[str | None, str | None]:
-    """The version and SHA-256 of a binary, read again once its file changes."""
-    return read_probe._binary_version(resolved), read_probe._sha256(resolved)
-
-
 def settings_record_problem(binary: str | None) -> str | None:
     """Why ``binary`` has no passing settings record, or None when it has one.
 
@@ -438,11 +432,8 @@ def settings_record_problem(binary: str | None) -> str | None:
         # Without any record the binary's bytes, some hundreds of megabytes, are not read.
         if not settings_record_dir().is_dir():
             return none
-        stat = os.stat(resolved)
-        # A program can set a file's modification time back, but not the time of its last change.
-        version, sha256 = _identity(
-            resolved, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-        )
+        # Read every time: a file's size and times can stay the same while its bytes change.
+        version, sha256 = read_probe._binary_version(resolved), read_probe._sha256(resolved)
         if version is None or sha256 is None:
             return f"the version or the bytes of {resolved} cannot be read"
         path = settings_record_path(resolved, version, sha256)
