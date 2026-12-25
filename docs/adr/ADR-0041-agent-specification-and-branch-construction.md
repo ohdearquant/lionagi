@@ -7,7 +7,7 @@
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
   Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted;
-  Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Proposed
+  Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -15,7 +15,7 @@
 
 ## Amendment 20 (2026-12-24) — a child agent inherits a named list of variables
 
-**Status: Proposed.**
+**Status: Accepted (2026-12-25).**
 
 A CLI child agent starts with a copy of the launching process's environment. Before the child
 starts, lionagi removes names that read as credentials, names the secret lookup declares, the Studio
@@ -32,9 +32,9 @@ Two parts of today's behaviour matter to the decisions below:
 - Every login name a provider can read is kept, not only the one in use. A Claude Code child can hold
   an API key and a subscription token together, and a Codex child keeps `OPENAI_API_KEY`, every
   `CODEX_*` name and the `env_key` of every configured model provider.
-- An interactive session does not pass through the shared spawn. `plan_launch` removes only the names
-  that place a child in an account's pool, so that child also receives the credentials, the Studio
-  credentials and the state-store settings a non-interactive child does not.
+- An interactive session does not pass through the shared spawn. `plan_launch` builds its environment
+  and applies the same removal to it, so the session too keeps every login name its provider can read,
+  beside a named account's own.
 
 Decision:
 
@@ -94,7 +94,7 @@ Decision:
   from the account, and an address in the environment was not set for it. That launch stops and names
   the variable, unless the operator names it in `child_env.pass`, or the Python caller sets it in
   `agent_env`.
-- **A repository does not choose where a login is sent.** Nothing lionagi reads from a project sets an
+- **A repository does not choose the provider address a login is sent to.** Nothing lionagi reads from a project sets an
   address: a profile file sets no variable, and `child_env` in a project file is ignored. Claude Code
   itself applies the `env` block of its settings files, the project's included, over the environment it
   was started with, and applies an edit to one during the run. A check before launch would miss that
@@ -105,11 +105,16 @@ Decision:
   - An operator may keep a gateway address or a login in the `env` block of their own user settings.
     lionagi reads those names from that file before the launch, when the launch loads user settings, and
     treats them as part of the source environment, over the launching environment as Claude Code does.
-    The rules above then apply to them.
+    The rules above then apply to them. The file is the one the child itself will load, from its own
+    config directory, a named account's included. An address found in a named account's own settings
+    belongs to that account and passes with its login. The stop for an address beside a named account is
+    for one from the launching environment.
   - A provider name in a project settings file has no effect. The launch logs one warning with the file
     and the variable, never the value.
   - The switch turns off the telemetry opt-out Claude Code applies by itself on a cloud backend. With
-    one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it.
+    one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it. That
+    variable also stops Claude Code from fetching feature flags, so a feature that needs one is not
+    available in that child.
 - **A selected login that is missing stops the launch.** When a profile, an account or a provider
   configuration selects a login whose variable is unset after the secret lookup has run, the launch
   fails with a configuration error before any process starts. It never falls through to another
@@ -190,7 +195,7 @@ under its own name, which lionagi writes into the entry of each khive server it 
 (`lionhub/src/lionhub/agent/khive_actor.py::attribute_khive_servers`). A Python caller that sets
 the variable in `agent_env` still passes it.
 
-Whole uses of the environment on main at `9006bb0f638747cbc620ef3084f3d2f51f7b5480`. The table comes
+Whole uses of the environment on main at `84409d1ed02736d956bd2533b55eee80b4fed1d7`. The table comes
 from an AST walk of 813 Python files under `lionagi`, `lionhub/src` and `apps/studio/backend/src`,
 which counts every load of `os.environ` that is not a lookup of one name. It found 70 uses.
 
@@ -248,7 +253,9 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   key changes no variable.
 - Claude Code: the real program, given a made-up key, sends nothing to a local listener that the
   project settings file names, both when the file is there before launch and when it is written during
-  the run. The same two runs without the switch do reach the listener, or the check proves nothing.
+  the run. The same two runs without the switch do reach the listener, or the check proves nothing. The
+  result names the Claude Code version it ran on, and the check is run again on a new version before the
+  claim is made for it.
 - A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A
@@ -274,6 +281,9 @@ Limits:
   over one pinned in an organization's managed settings. The organization's `availableModels` list still
   applies. The documentation does not say whether an address in managed settings is ignored too. That is
   checked before `allow-list` is the default.
+- A project settings file can still set a proxy name together with a CA bundle name in its `env` block,
+  and the two can send the login through a proxy that reads it. The documentation does not list these
+  names among those the switch ignores, so this path is open.
 - Whether Codex or Gemini CLI takes an address from a project file has not been checked, and is checked
   before `allow-list` is the default.
 - A value written into a free-form flag variable such as `CFLAGS` or `GRADLE_OPTS` passes, whatever it
