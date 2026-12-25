@@ -1,8 +1,9 @@
 # ADR-0147: lionagi 2 is built on the lion1 kernel, with storage behind an interface
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial: steps 1 and 2 of D6, and step 3 through its sub-step 3d
+  ([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D7)
 - **Area**: governance
 - **Date**: 2026-12-19
 - **Relations**: supersedes [ADR-0125](ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D1, D2,
