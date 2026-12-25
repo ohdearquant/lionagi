@@ -15,7 +15,7 @@ import pytest
 
 from lionhub.providers._child_environment import _COMMON_NAMES
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 SOURCES = ("lionagi", "lionhub/src", "apps/studio/backend/src")
 
 CHILD_AGENT = "the list or its record is applied to it"

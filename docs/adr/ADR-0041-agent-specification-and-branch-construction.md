@@ -231,7 +231,7 @@ the variable in `agent_env` still passes it.
 Whole uses of the environment, with the list applied. The table comes from an AST walk of the Python
 files under `lionagi`, `lionhub/src` and `apps/studio/backend/src`, which finds every function that
 loads `os.environ` other than to look up one name. It finds 41. The list the test compares with is in
-`tests/contracts/test_child_environment_sources.py::WHOLE_USES`.
+`lionhub/tests/lionhub_tests/providers/test_child_environment_sources.py::WHOLE_USES`.
 
 | Where | Class |
 | --- | --- |
