@@ -141,8 +141,8 @@ Decision:
     belongs to that account and passes with its login. The stop for an address beside a named account is
     for one from the launching environment. An `env` block in settings the launch itself passes with
     `--settings` is read in the same way, over the user file.
-  - A provider name in a project settings file has no effect. The launch is to log one warning with the
-    file and the variable, never the value. That warning is not built yet.
+  - A provider, proxy or certificate name in a project settings file has no effect. The launch logs one
+    warning with the file and the variables, never a value.
   - The switch turns off the telemetry opt-out Claude Code applies by itself on a cloud backend. With
     one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it. The
     operator's own value passes whichever login is selected, so that opt-out is never lost. The
@@ -278,7 +278,7 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
 - With a named account and a provider address set in the environment, no process starts, so the
   account's token is sent nowhere. Once the address is named in `child_env.pass`, both arrive.
 - An address in the launching environment, or in the operator's user settings, reaches the child. One in
-  a project settings file does not, and is named in the warning once that is built. A project profile
+  a project settings file does not, and is named in the warning. A project profile
   file with an `env` key changes no variable.
 - Claude Code: the real program, given a made-up key, sends nothing to a local listener that the
   project settings file names, both when the file is there before launch and when it is written during
@@ -288,17 +288,22 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   nothing.
 - Claude Code: the real program, started without a proxy, sends nothing to a local proxy that a project
   or project-local settings file names together with a CA bundle, before launch or during the run. With
-  an operator's own proxy set, its requests go there and not to the project's. The same runs without the
-  `--settings` block do reach the project's proxy, or the check proves nothing.
+  an operator's own proxy set, its requests go there and not to the project's. This is measured for
+  `HTTP_PROXY` with a plain HTTP address and for `HTTPS_PROXY` with an HTTPS address, each in both
+  spellings; the HTTPS address uses a certificate made for the check. The same runs without the
+  switch and the `--settings` block do reach the project's proxy, or the check proves nothing. Both are
+  left out because the switch alone may already keep the project's proxy out.
 - Claude Code: `allow-list` cannot be selected for it before both checks above have passed on the real
   program. On a version where either fails, an `allow-list` launch that loads project or project-local
   settings stops and says why, whether `allow-list` was chosen or is the default. A launch that loads
   neither is not affected. A version with no recorded result is treated as one that failed. The result
   is a probe record under `LIONAGI_HOME`, beside the other Claude Code probe records, named by the
-  program's path, version and SHA-256. The probe command that runs the checks writes it, and the operator
-  runs that command again after each Claude Code update. A launch only reads the record. Until that
-  command exists no version has a recorded result, so every such launch stops under `allow-list`,
-  every interactive Claude Code session among them.
+  program's path, version and SHA-256.
+  `python -m lionhub.providers.anthropic.claude_settings_probe` runs the checks and writes it, and the
+  operator runs that command again after each Claude Code update. A launch only reads the record, and a
+  child under `child_sandbox` may not edit it. The checks run the program with `-p`. An interactive
+  Claude Code session is not handed the `--settings` block and has no check of its own, so it stops
+  under `allow-list` whatever the record says.
 - A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A

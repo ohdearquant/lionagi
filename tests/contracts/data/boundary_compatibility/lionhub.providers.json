@@ -23,6 +23,10 @@
       "os.environ:\"TMPDIR\"",
       "os.environ:\"TMPDIR\""
     ],
+    "lionhub/src/lionhub/providers/anthropic/claude_settings_probe.py": [
+      "os.environ.get:\"PATH\"",
+      "os.environ.get:\"PATH\""
+    ],
     "lionhub/src/lionhub/providers/openai/codex_sandbox_probe.py": [
       "os.environ.get:\"HOME\"",
       "os.environ.get:\"PATH\"",
@@ -122,6 +126,9 @@
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_read_probe.py": [
       "__all__ = (\n    \"PLACEHOLDER_API_KEY\",\n    \"REQUIRED_ARMS\",\n    \"SHARED_ARMS\",\n    \"TMPDIR_PINS\",\n    \"TOOL_ARMS\",\n    \"MessagesStandIn\",\n    \"ProxyRecorder\",\n    \"denies_reads_by_default\",\n    \"launch_read_rules\",\n    \"main\",\n    \"probe\",\n    \"read_record_dir\",\n    \"read_record_path\",\n    \"require_passing_read_record\",\n    \"run_claude\",\n    \"tool_states\",\n    \"write_record\",\n)"
+    ],
+    "lionhub/src/lionhub/providers/anthropic/claude_settings_probe.py": [
+      "__all__ = (\n    \"PROBE_COMMAND\",\n    \"REQUIRED_ARMS\",\n    \"main\",\n    \"probe\",\n    \"settings_record_dir\",\n    \"settings_record_path\",\n    \"settings_record_problem\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [
       "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"SERVER_NAME\",\n    \"ToolListStandIn\",\n    \"main\",\n    \"parse_extra_flag\",\n    \"probe\",\n    \"tool_shape\",\n    \"tools_off_flags\",\n    \"tools_record_dir\",\n    \"tools_record_path\",\n    \"write_record\",\n)"
@@ -586,6 +593,14 @@
       "require_passing_read_record",
       "run_claude",
       "tool_states",
+      "write_record"
+    ],
+    "lionhub/src/lionhub/providers/anthropic/claude_settings_probe.py": [
+      "main",
+      "probe",
+      "settings_record_dir",
+      "settings_record_path",
+      "settings_record_problem",
       "write_record"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [
