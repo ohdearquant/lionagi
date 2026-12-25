@@ -193,8 +193,8 @@ def plan_launch(
     account sets for admission are taken out of the child's environment, and so is everything
     a non-interactive child agent is not handed (``_withhold_from_child``).
     """
-    from lionagi._settings import SettingsLocationError
     from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
+    from lionagi.settings import SettingsLocationError
     from lionhub.agent.subscription_accounts import (
         SubscriptionAccountError,
         resolve_leg_account,
