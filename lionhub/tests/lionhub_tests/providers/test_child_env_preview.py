@@ -13,9 +13,15 @@ import pytest
 
 from lionagi._errors import ConfigurationError
 from lionhub.agent import child_sandbox
+from lionhub.agent.interactive_sessions import InteractiveSessionError, plan_launch
+from lionhub.agent.subscription_accounts import account_child_env, list_accounts
 from lionhub.providers import _cli_subprocess
 from lionhub.providers._child_environment import select_codex_login
 from lionhub.providers._cli_subprocess import ndjson_from_cli
+from lionhub.providers.anthropic import claude_code as cc
+from lionhub.providers.google import gemini_code as agy
+from lionhub.providers.openai import codex
+from lionhub.providers.pi import cli as pi
 from lionhub.serve.cli.doctor import add_doctor_subparser, run_doctor
 
 _PRINT_ENV = "import json, os; print(json.dumps(dict(os.environ)))"
@@ -106,6 +112,127 @@ def test_a_configuration_that_hides_the_login_is_a_stop(box):
     (box.home / "codex" / "config.toml").write_text("model_provider = ")
     (stop,) = box.preview("codex")["ordinary"]["stops"]
     assert "which login codex would use" in stop["reason"]
+
+
+@pytest.fixture
+def start(box, tmp_path, monkeypatch):
+    """Start one kind of launch on a stand-in program: the environment it was handed."""
+    program = tmp_path / "stand-in"
+    program.write_text(f"#!{sys.executable}\n{_PRINT_ENV}\n")
+    program.chmod(0o700)
+    for module, name in (
+        (cc, "CLAUDE_CLI"),
+        (codex, "CODEX_CLI"),
+        (agy, "AGY_CLI"),
+        (pi, "PI_CLI"),
+    ):
+        monkeypatch.setattr(module, name, str(program))
+    # The macOS sandbox around it is another file's test, and does not run inside another sandbox.
+    monkeypatch.setattr(agy, "_confined_agy_command", lambda binary, _request: [binary])
+    work = tmp_path / "work"
+
+    async def run(provider, launch):
+        if launch == "interactive":
+            return plan_launch(provider, model=None, effort=None, account=None, cwd=work).env
+        fields = {}
+        if launch.startswith("account "):
+            (account,) = [a for a in list_accounts()[0] if f"account {a.name}" == launch]
+            fields["env"], fields["secret_fill_skip"] = account_child_env(account)
+        if provider == "claude_code":
+            request = cc.ClaudeCodeRequest(prompt="x", repo=work, setting_sources="user", **fields)
+            stream = cc._ndjson_from_cli(request)
+        elif provider == "codex":
+            stream = codex._ndjson_from_cli(codex.CodexCodeRequest(prompt="x", repo=work, **fields))
+        elif provider == "antigravity":
+            stream = agy._ndjson_from_cli(agy.GeminiCodeRequest(prompt="x", repo=work))
+        else:
+            stream = pi._ndjson_from_cli(pi.PiCodeRequest(prompt="x", repo=work, provider="google"))
+        return [seen async for seen in stream][0]
+
+    return run
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["antigravity", "claude_code", "codex", "pi"])
+async def test_every_program_is_handed_the_list(box, start, monkeypatch, provider):
+    monkeypatch.setenv("LANG", "C")
+    assert (await start(provider, "ordinary"))["PLANTED"] == "hidden-planted"
+    box.settings("child_env: {mode: allow-list}")
+    env = await start(provider, "ordinary")
+    assert env["LANG"] == "C" and "PLANTED" not in env
+    box.settings("child_env: {mode: allow-list, pass: [PLANTED]}")
+    assert (await start(provider, "ordinary"))["PLANTED"] == "hidden-planted"
+
+
+_OFF = {"enabled": False}
+_BEDROCK = {"CLAUDE_CODE_USE_BEDROCK": "1"}
+_API_KEY = {"ANTHROPIC_API_KEY": "hidden"}
+_ENV_KEY = 'model_provider = "mine"\nmodel_providers.mine.env_key = "MY_KEY"'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "launch", "env", "names"),
+    [
+        (
+            "claude_code",
+            "ordinary",
+            {"CLAUDE_CODE_USE_VERTEX": "hidden"},
+            ["CLAUDE_CODE_USE_VERTEX"],
+        ),
+        (
+            "claude_code",
+            "ordinary",
+            {**_BEDROCK, "CLAUDE_CODE_USE_VERTEX": "1"},
+            ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"],
+        ),
+        ("claude_code", "ordinary", {"CLAUDE_CODE_USE_MANTLE": "1"}, ["CLAUDE_CODE_USE_MANTLE"]),
+        ("claude_code", "ordinary", {**_BEDROCK, "AWS_ROLE_ARN": "hidden"}, ["AWS_ROLE_ARN"]),
+        (
+            "claude_code",
+            "ordinary",
+            {"ANTHROPIC_AUTH_TOKEN": "hidden", **_API_KEY},
+            ["ANTHROPIC_API_KEY"],
+        ),
+        (
+            "claude_code",
+            "interactive",
+            {**_API_KEY, "CLAUDE_CODE_OAUTH_TOKEN": "hidden"},
+            ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+        ),
+        ("claude_code", "account one", {"ANTHROPIC_BASE_URL": "hidden"}, ["ANTHROPIC_BASE_URL"]),
+        ("claude_code", "account one", _API_KEY, ["ANTHROPIC_API_KEY"]),
+        ("codex", "ordinary", {"CONFIG": _ENV_KEY}, ["MY_KEY"]),
+        ("codex", "ordinary", {"HTTPS_PROXY": "http://hidden@proxy"}, ["HTTPS_PROXY"]),
+        (
+            "codex",
+            "interactive",
+            {"CODEX_API_KEY": "hidden", "CODEX_ACCESS_TOKEN": "hidden"},
+            ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
+        ),
+        ("antigravity", "ordinary", {"AGY_ADC_AUTH": "hidden"}, ["AGY_ADC_AUTH"]),
+        ("pi", "ordinary, model provider google", {"ALL_PROXY": "http://hidden@p"}, ["ALL_PROXY"]),
+    ],
+)
+async def test_a_launch_stops_on_what_the_preview_named(
+    box, start, monkeypatch, provider, launch, env, names
+):
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})  # confined, the default
+    if "CONFIG" in env:
+        (box.home / "codex" / "config.toml").write_text(env["CONFIG"])
+    else:
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+    passed = "pass: [ANTHROPIC_API_KEY]" if launch != "interactive" else "pass: []"
+    box.settings(f"child_env: {{mode: inherit, {passed}}}")
+    named = [stop["names"] for stop in box.preview(provider)[launch]["stops"] if stop["names"]]
+    assert named == [names]
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": _OFF})
+    box.settings(f"child_env: {{mode: allow-list, {passed}}}")
+    with pytest.raises((ConfigurationError, InteractiveSessionError)) as caught:
+        await start(provider, launch)
+    said = str(caught.value)
+    assert f"stops this launch. {', '.join(names)}: " in said and "hidden" not in said
 
 
 async def _launch(select_login=select_codex_login):
