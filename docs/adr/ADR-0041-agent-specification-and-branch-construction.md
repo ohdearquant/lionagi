@@ -7,11 +7,326 @@
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
   Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted;
-  Amendment 19 (2026-12-23) Accepted
+  Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 20 (2026-12-24) — a child agent inherits a named list of variables
+
+**Status: Accepted (2026-12-25).**
+
+A CLI child agent starts with a copy of the launching process's environment. Before the child
+starts, lionagi removes names that read as credentials, names the secret lookup declares, the Studio
+credentials and the state-store settings, and keeps the names the child's provider can sign in with.
+A deny list misses what it does not know. A webhook address or an error-reporting address holds a
+secret under an ordinary name, and it reaches the agent and every command the agent runs (#4307).
+
+This amendment replaces the copy with a list of names. It covers ordinary launches. ADR-0142 stays a
+separate, opt-in isolation mode and is unchanged. Amendment 17's rule for coding commands is
+unchanged.
+
+Two parts of today's behaviour matter to the decisions below:
+
+- Every login name a provider can read is kept, not only the one in use. A Claude Code child can hold
+  an API key and a subscription token together, and a Codex child keeps `OPENAI_API_KEY`, every
+  `CODEX_*` name and the `env_key` of every configured model provider.
+- An interactive session does not pass through the shared spawn. `plan_launch` builds its environment
+  and applies the same removal to it, so the session too keeps every login name its provider can read,
+  beside a named account's own.
+
+Decision:
+
+- **One function builds the inherited part.** It takes a source environment, the provider and the
+  selected login, and returns the listed names that are set. Every place classed "child agent" in the
+  second table below calls it instead of copying the environment. Interactive sessions follow the
+  same rule. A mapping a Python caller passes as the child's whole environment is not filtered by the
+  list, and today's removal still applies to it. Variables a Python caller sets in `agent_env` are
+  added after the list, as they are now. An agent profile file has no key that sets a variable.
+- **A name enters the list with its source.** The first table is the list. Names are exact. A locale
+  name is listed one by one, never by prefix. Upper and lower case spellings are separate entries.
+- **A provider's row passes to that provider's child only.** A row that names a provider's program in
+  "Read by" adds nothing to a child of another provider. A name two providers need is in both rows, as
+  `GOOGLE_CLOUD_PROJECT` is for Gemini CLI and for Claude Code on Vertex AI. A row that names no
+  provider passes to every child.
+- **A listed name can still be withheld.** The removal that exists today runs after the list, so a
+  name that reads as a credential, or that the secret lookup declares, does not pass unless it
+  belongs to the selected login.
+- **Only the selected login passes.** lionagi follows the provider's own documented order, so the
+  child signs in as it would have with every name present, and the alternatives stay behind.
+  - Claude Code: a cloud switch selects that backend's names only. Without one, the first that is set
+    of `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_PROFILE` and
+    the federation names (`ANTHROPIC_FEDERATION_RULE_ID` with `ANTHROPIC_ORGANIZATION_ID`, and
+    `ANTHROPIC_IDENTITY_TOKEN_FILE`). With none, the login the program stored. In an interactive
+    session the program asks before it uses an API key, so lionagi cannot tell which login will be
+    used: an API key set beside a later one in this order refuses the launch and names both variables.
+    The order is the one in <https://code.claude.com/docs/en/authentication>.
+  - Codex: when the selected model provider names an `env_key`, that name only. Otherwise the first
+    that is set of `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`, or the login in `CODEX_HOME`. An
+    interactive session with both variables set refuses the launch and names them.
+    `OPENAI_API_KEY` passes only as an `env_key`. No `CODEX_` prefix passes.
+  - Gemini CLI and Antigravity CLI: the names of the selected mode, which is an API key, Vertex AI or
+    application default credentials.
+  - Pi: the one name its provider maps to.
+  - A named account passes its own login and no other.
+- **A login choice the list does not cover stops the launch.** Dropping one would sign the child in as
+  someone else without saying so. The error names the variable, and the operator unsets it or adds it
+  to `child_env.pass`. This covers a Claude Code backend switch or credential name that
+  `subscription_accounts.py` already knows outranks a subscription token and the list lacks. With a
+  cloud backend selected, it also covers any set name with that cloud's prefix (`AWS_`, `AZURE_` or
+  `GOOGLE_`) that would not pass, because the cloud's own library may choose its identity by it.
+  Beside Claude Code on Vertex AI, the names only Gemini CLI reads (`GOOGLE_API_KEY`,
+  `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GENAI_USE_GCA`, `GOOGLE_GENAI_API_VERSION`,
+  `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL`) are left out and do not stop the launch. They
+  are not part of the search for application default credentials that Claude Code signs in with
+  (<https://docs.cloud.google.com/docs/authentication/application-default-credentials>).
+- **`child_env.pass` never adds a second login.** A name in the child's own provider's login order is
+  not admitted by `pass`: when it is set and is not the selected login, the launch stops and names it.
+  The same name in `pass` still reaches a child of another provider, where it selects nothing. A login
+  choice the list does not cover, once named in `pass`, is the selected login, and any other login that
+  is set stops the launch. With a named account, the account is always the selected login, and `pass`
+  admits neither kind.
+- **An endpoint address belongs to the login set beside it.** `ANTHROPIC_BASE_URL` and the other
+  provider address names decide where the login is sent. An address and a login from the launching
+  environment, from the operator's own secret lookup or from the program's stored login are one
+  operator's choice, and gateways depend on that, so they pass together. A named account's login comes
+  from the account, and an address in the environment was not set for it. That launch stops and names
+  the variable, unless the operator names it in `child_env.pass`, or the Python caller sets it in
+  `agent_env`.
+- **A repository does not choose the provider address a login is sent to.** Nothing lionagi reads from a project sets an
+  address: a profile file sets no variable, and `child_env` in a project file is ignored. Claude Code
+  itself applies the `env` block of its settings files, the project's included, over the environment it
+  was started with, and applies an edit to one during the run. A check before launch would miss that
+  edit. So under `allow-list` lionagi sets `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` on every Claude Code
+  child. With it, Claude Code ignores the provider choice, address and login variables in settings
+  files (<https://code.claude.com/docs/en/env-vars>). This is claimed as working only after the check
+  of the real program below. A project settings file must not turn the switch off by naming it in its
+  own `env` block, so lionagi also sets it in the `env` block of the settings it passes with
+  `--settings`, merged with any the launch already passes. Those outrank the project, project-local and
+  user files (<https://code.claude.com/docs/en/settings>). Four things follow:
+  - A project file that sets a proxy and a CA bundle could send the login through a proxy that reads it.
+    Claude Code is documented to ignore proxy and TLS variables in repository settings when the app that
+    starts it manages the provider connection (<https://code.claude.com/docs/en/network-config>), but
+    that page does not name the switch. So the same `--settings` block also holds the names that page
+    lists: `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` in both spellings, `NODE_EXTRA_CA_CERTS`,
+    `NODE_TLS_REJECT_UNAUTHORIZED`, `CLAUDE_CODE_CERT_STORE`, `CLAUDE_CODE_CLIENT_CERT`,
+    `CLAUDE_CODE_CLIENT_KEY` and `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE`. Each has the value the child was
+    started with, from the launching environment or the operator's user settings. One with no value is
+    set empty, and `CLAUDE_CODE_CERT_STORE` to its documented default. A proxy value can carry a
+    password, so lionagi passes the block as a file only the user can read, never on the command line.
+  - An operator may keep a gateway address or a login in the `env` block of their own user settings.
+    lionagi reads those names from that file before the launch, when the launch loads user settings, and
+    treats them as part of the source environment, over the launching environment as Claude Code does.
+    The rules above then apply to them. The file is the one the child itself will load, from its own
+    config directory, a named account's included. An address found in a named account's own settings
+    belongs to that account and passes with its login. The stop for an address beside a named account is
+    for one from the launching environment.
+  - A provider name in a project settings file has no effect. The launch logs one warning with the file
+    and the variable, never the value.
+  - The switch turns off the telemetry opt-out Claude Code applies by itself on a cloud backend. With
+    one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it. That
+    variable also stops Claude Code from fetching feature flags, so a feature that needs one is not
+    available in that child.
+- **A selected login that is missing stops the launch.** When a profile, an account or a provider
+  configuration selects a login whose variable is unset after the secret lookup has run, the launch
+  fails with a configuration error before any process starts. It never falls through to another
+  login.
+- **A declared name passes only as the selected login.** Declaring a login name in `secrets.lookup` is
+  how an operator has it filled for the child, so refusing that launch would remove the feature. This
+  is today's behaviour, narrowed from any login the provider can read to the selected one. A declared
+  name never passes otherwise, and `child_env.pass` cannot add it.
+- **An address with a user name in it is a credential.** This applies to the proxy and package index
+  names, by value.
+  - A proxy value that carries a user name or password stops the launch, and the error names the
+    variable and not its value. Dropping it instead would send the child's traffic around the proxy
+    without saying so. Naming the variable in `child_env.pass` lets it through.
+  - A package index value that carries one is not passed. The preview and the launch warning name the
+    variable. An install then uses the default index, or fails, so the warning is needed.
+  - When the two spellings of a proxy name hold different values, both pass unchanged and each is
+    judged by its own value. Clients disagree on which spelling wins, so choosing one would change
+    the route for some of them.
+- **Gemini CLI keeps `GITHUB_SHA` and `SURFACE`.** Gemini CLI 0.74.0 removes credentials from the
+  commands it runs by default only when `GITHUB_SHA` is set or `SURFACE` is `Github`. Dropping them
+  would hand its login to commands in CI, which does not happen today.
+- **Codex is told not to hand its login to commands.** Codex 0.180.0 gives a command its whole
+  environment by default. lionagi adds the selected login's name to
+  `shell_environment_policy.exclude`, merged with the user's own entries. This is claimed as working
+  only after a check of a real command's environment.
+- **Configuration.** `child_env` has two keys, `mode` (`inherit` or `allow-list`) and `pass`, a list of
+  exact names. `pass` admits any name except a declared one, a second login as above, the Studio
+  credentials and the state-store settings. It is read from the global settings file only. A project file that carries it is
+  ignored with one warning, as `child_sandbox` is, because a repository must not widen what an agent
+  launched in it receives. A malformed value stops the launch.
+- **Two releases.** In the first, `inherit` is the default. A command prints, for a provider, which set
+  names would not pass and why, by name and never by value. Beside them it prints which launches would
+  stop under `allow-list` and on which variable: ordinary, interactive, and with each named account. It
+  covers every rule here that stops a launch. A launch that would lose names, or would stop, still
+  starts, and logs one line per process with the count, the variable it would stop on and that
+  command. In the next minor release `allow-list` is the default. `inherit` stays available for one more minor release and will be removed in a future minor
+  release. The reason for two steps is that a missing build variable can produce a build that
+  succeeds with a different result.
+- **A new copy must be classed.** A test walks the source for every use of the whole environment and
+  compares it, by file and function, with a list that carries one class for each. An unlisted use
+  fails, and so does a listed one that no longer exists.
+
+The list:
+
+| Names | Read by | Source |
+| --- | --- | --- |
+| `HOME`, `PATH`, `SHELL`, `TMPDIR`, `LOGNAME`, `TERM`, `TZ`, `USER` | POSIX programs; POSIX lists `USER` as in common use | <https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap08.html> |
+| `LANG`, `LC_ALL`, `LC_COLLATE`, `LC_CTYPE`, `LC_MESSAGES`, `LC_MONETARY`, `LC_NUMERIC`, `LC_TIME` | POSIX locale | <https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap08.html> |
+| `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS` | programs that follow the base directory specification | <https://specifications.freedesktop.org/basedir/latest/> |
+| `HTTPS_PROXY`, `https_proxy`, `http_proxy`, `ALL_PROXY`, `all_proxy`, `NO_PROXY`, `no_proxy`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `CURL_CA_BUNDLE` | curl | <https://curl.se/docs/manpage.html> |
+| `HTTP_PROXY`, `REQUESTS_CA_BUNDLE` | Requests | <https://requests.readthedocs.io/en/latest/user/advanced/> |
+| `NODE_EXTRA_CA_CERTS`, `NODE_USE_ENV_PROXY` | Node.js | <https://nodejs.org/api/cli.html> |
+| `CARGO_HOME`, `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET`, `CARGO_INCREMENTAL`, `CARGO_NET_OFFLINE`, `RUSTC`, `RUSTC_WRAPPER`, `RUSTFLAGS` | Cargo | <https://doc.rust-lang.org/cargo/reference/environment-variables.html> |
+| `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN` | rustup | <https://rust-lang.github.io/rustup/environment-variables.html> |
+| `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`, `CMAKE_BUILD_TYPE`, `CMAKE_GENERATOR`, `CMAKE_TOOLCHAIN_FILE`, `CMAKE_PREFIX_PATH`, `MACOSX_DEPLOYMENT_TARGET` | CMake | <https://cmake.org/cmake/help/latest/manual/cmake-env-variables.7.html> |
+| `DEVELOPER_DIR`, `SDKROOT`, `TOOLCHAINS` | xcrun | <https://keith.github.io/xcode-man-pages/xcrun.1.html> |
+| `GOPATH`, `GOROOT`, `GOOS`, `GOARCH`, `GOFLAGS`, `GOCACHE`, `GOMODCACHE`, `GOTOOLCHAIN`, `CGO_ENABLED`, `GOPROXY` | Go; `GOPROXY` by the package index rule | <https://pkg.go.dev/cmd/go#hdr-Environment_variables> |
+| `JAVA_HOME`, `JAVA_OPTS`, `GRADLE_USER_HOME`, `GRADLE_OPTS` | Gradle | <https://docs.gradle.org/current/userguide/build_environment.html> |
+| `PYTHONPATH`, `PYTHONUTF8`, `PYTHONIOENCODING` | Python | <https://docs.python.org/3/using/cmdline.html> |
+| `VIRTUAL_ENV`, `CONDA_PREFIX`, `UV_CACHE_DIR`, `UV_PROJECT_ENVIRONMENT`, `UV_PYTHON`, and by the package index rule `UV_DEFAULT_INDEX`, `UV_INDEX`, `UV_INDEX_URL`, `UV_EXTRA_INDEX_URL` | uv | <https://docs.astral.sh/uv/reference/environment/> |
+| `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL` | pip, by the package index rule | <https://pip.pypa.io/en/stable/topics/configuration/> |
+| `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | Claude Code | <https://code.claude.com/docs/en/env-vars> |
+| `CLAUDE_CODE_USE_BEDROCK`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_PROFILE`, `ANTHROPIC_BEDROCK_BASE_URL`, and `AWS_BEARER_TOKEN_BEDROCK`, else `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` | Claude Code, only when that switch is on | <https://code.claude.com/docs/en/amazon-bedrock> |
+| `CLAUDE_CODE_USE_VERTEX`, `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`, `ANTHROPIC_VERTEX_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, `GOOGLE_CLOUD_QUOTA_PROJECT` | Claude Code, only when that switch is on. Its requests go to the project in `ANTHROPIC_VERTEX_PROJECT_ID` even when another project name is set, so passing those names does not redirect it. | <https://code.claude.com/docs/en/google-vertex-ai>, <https://docs.cloud.google.com/docs/quotas/set-quota-project> |
+| `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_FOUNDRY_RESOURCE`, `ANTHROPIC_FOUNDRY_BASE_URL`, and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`, else `ANTHROPIC_FOUNDRY_API_KEY` | Claude Code, only when that switch is on | <https://code.claude.com/docs/en/microsoft-foundry> |
+| `CODEX_HOME` | Codex | <https://github.com/openai/codex/tree/rust-v0.180.0> |
+| `GEMINI_CLI_HOME`, `GEMINI_MODEL`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT_ID`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_GENAI_API_VERSION`, `GITHUB_SHA`, `SURFACE` | Gemini CLI | <https://github.com/google-gemini/gemini-cli/tree/v0.74.0> |
+| `AGY_ADC_AUTH`, `GOOGLE_CLOUD_QUOTA_PROJECT` | Antigravity CLI, in application default credentials mode. `AGY_ADC_AUTH` is a switch whose name reads as a credential, so the removal makes an exception for it. | <https://antigravity.google/docs/cli/installation> |
+| `LIONAGI_HOME`, `LIONAGI_LOGINS_DIR`, `LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_DIR_TRUST_GATE`, `LIONAGI_HOOKS_DISPATCHING`, `LIONAGI_MAX_SUBAGENTS` and its per-engine and heavy forms, `LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS` | lionagi: where its files are, which job a process belongs to, and the limits a child must not lose | this repository |
+
+lionagi sets the agent depth and the process-group marker on every child after the list is applied,
+as it does now. The marker's name contains `TOKEN`, but it identifies a group for cleanup and grants
+nothing. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` and `DISABLE_TELEMETRY` are set at the same point, by
+the rule above.
+
+`KHIVE_ACTOR` is not on the list. An inherited value names the launching process, and a child runs
+under its own name, which lionagi writes into the entry of each khive server it configures
+(`lionhub/src/lionhub/agent/khive_actor.py::attribute_khive_servers`). A Python caller that sets
+the variable in `agent_env` still passes it.
+
+Whole uses of the environment on main at `84409d1ed02736d956bd2533b55eee80b4fed1d7`. The table comes
+from an AST walk of 813 Python files under `lionagi`, `lionhub/src` and `apps/studio/backend/src`,
+which counts every load of `os.environ` that is not a lookup of one name. It found 70 uses.
+
+| Where | Class |
+| --- | --- |
+| `lionhub/src/lionhub/agent/factory.py::create_agent`, the two mappings handed to the endpoint | child agent |
+| `lionhub/src/lionhub/agent/interactive_sessions.py::plan_launch` | child agent |
+| `lionhub/src/lionhub/agent/subscription_accounts.py::codex_home_child_env` and `lionhub/src/lionhub/agent/subscription_accounts.py::account_child_env` | child agent |
+| `lionhub/src/lionhub/providers/_cli_subprocess.py::ndjson_from_cli` | child agent |
+| `lionhub/src/lionhub/providers/anthropic/claude_code.py::ClaudeCodeRequest._launch_env` | child agent |
+| `lionhub/src/lionhub/providers/pi/cli.py::_ndjson_from_cli` | child agent |
+| `lionhub/src/lionhub/providers/model_availability.py::_codex_availability` | child agent |
+| `lionhub/src/lionhub/providers/openai/codex_exec_capture.py::capture` | child agent |
+| `lionhub/src/lionhub/serve/cli/agent.py::_run_agent` | child agent |
+| `lionhub/src/lionhub/serve/daemon/leg_host.py::_codex_mcp_refusals` | child agent, already a named list |
+| `lionagi/service/accounts/_secret_resolution.py::_fill_from_resolution` | child agent, when it is handed no mapping |
+| `lionagi/ln/_proc.py::env_without_state_store_settings` and `lionagi/ln/_proc.py::prepare_process_group_env` | child agent, when they are handed no mapping |
+| `lionhub/src/lionhub/serve/mcp/jobs.py::submit`, `lionhub/src/lionhub/serve/mcp/dispatch.py::_run_machine` | own process |
+| `lionhub/src/lionhub/serve/cli/orchestrate/__init__.py::run_orchestrate` | own process |
+| `lionhub/src/lionhub/serve/daemon/services/run_resume_worker.py::run_worker` | own process |
+| `lionhub/src/lionhub/serve/daemon/services/launches.py::_spawn_detached` | own process, already a named list |
+| `lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait` | own process, or the operator's scheduled command |
+| `lionhub/src/lionhub/serve/cli/studio.py::_launch_vite_dev` | own process |
+| `lionhub/src/lionhub/hooks/external.py::_run_hook_process` | hook |
+| `lionhub/src/lionhub/serve/mcp/_notify_hook.py::_delivery_env` | hook |
+| `lionhub/src/lionhub/providers/anthropic/accounts/_credentials.py::_resolve_account_key` | hook, the secret lookup command |
+| `lionhub/src/lionhub/tools/command_env_metadata.py::command_environment` | hook, coding commands under Amendment 17 |
+| `lionhub/src/lionhub/serve/daemon/leg_host.py::_git` | hook, already a named list |
+| `create_agent`'s effort check, `apply_forwarded_mcp_servers`, and the reads in `_subagent_admission.py`, `_codex_permissions.py`, `_codex_profile.py`, `codex.py`, `doctor.py`, `redact.py`, `kill.py`, `claude_code_auth_env`, `_read_api_account`, the account directory lookups and the test helper `subprocess_env` | not a spawn |
+
+An own process keeps the whole environment, because it launches agents and applies the list itself.
+A hook runs a command the operator configured and keeps its existing policy.
+
+The walk does not see a spawn that passes no environment and so inherits all of it. The ones that
+start a provider's program are the version reads in
+`lionhub/src/lionhub/agent/child_sandbox.py::_cli_version`,
+`lionhub/src/lionhub/providers/openai/_codex_permissions.py::codex_binary_version` and
+`lionhub/src/lionhub/providers/anthropic/claude_read_probe.py::_binary_version`, and the listing in
+`lionhub/src/lionhub/agent/factory.py::_discover_ambient_codex_mcp_server_names` when it is handed no
+mapping. They take the list without a login, and the test above covers spawns of this kind too.
+
+Required checks, at a real spawn of a stand-in program that starts a shell:
+
+- A planted name that is not listed does not arrive, and a listed one does. Adding the planted name to
+  the list, or removing the listed one, fails the check. This runs through every place classed "child
+  agent", interactive sessions included.
+- With every login name of a provider set, only the selected one arrives. A selected login that is
+  unset starts no process, and neither does a set backend switch the list lacks.
+- With a named account, an API key set in the environment and named in `child_env.pass` starts no
+  process. Without an account, a second login of the same provider named there starts none either.
+- With a named account and a provider address set in the environment, no process starts, so the
+  account's token is sent nowhere. Once the address is named in `child_env.pass`, both arrive.
+- An address in the launching environment, or in the operator's user settings, reaches the child. One in
+  a project settings file does not, and is named in the warning. A project profile file with an `env`
+  key changes no variable.
+- Claude Code: the real program, given a made-up key, sends nothing to a local listener that the
+  project settings file names, both when the file is there before launch and when it is written during
+  the run. Both runs are repeated with that file, and then the project-local one, also setting the
+  switch to an empty value and to `0`, and still send nothing. An ordinary variable in the same `env`
+  block still arrives. The first two runs without the switch do reach the listener, or the check proves
+  nothing.
+- Claude Code: the real program, started without a proxy, sends nothing to a local proxy that a project
+  or project-local settings file names together with a CA bundle, before launch or during the run. With
+  an operator's own proxy set, its requests go there and not to the project's. The same runs without the
+  `--settings` block do reach the project's proxy, or the check proves nothing.
+- Claude Code: `allow-list` cannot be selected for it before both checks above have passed on the real
+  program. On a version where either fails, an `allow-list` launch that loads project or project-local
+  settings stops and says why, whether `allow-list` was chosen or is the default. A launch that loads
+  neither is not affected. A version with no recorded result is treated as one that failed. The result
+  is a probe record under `LIONAGI_HOME`, beside the other Claude Code probe records, named by the
+  program's path, version and SHA-256. The probe command that runs the checks writes it, and the operator
+  runs that command again after each Claude Code update. A launch only reads the record.
+- A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
+  without an entry in `child_env.pass`.
+- A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A
+  package index value with one does not arrive and is named in the warning. Two proxy spellings with
+  different values both arrive unchanged.
+- `child_env` in a project file changes nothing and logs one warning.
+- `GOOGLE_CLOUD_PROJECT` reaches a Claude Code child on Vertex AI and a Gemini CLI child, and no Codex
+  child. With `GOOGLE_API_KEY` also set, the Claude Code child on Vertex AI starts without it.
+- `KHIVE_ACTOR` set in the launching process does not arrive, and a khive server lionagi configures for
+  the child still runs under the child's name.
+- In `inherit` mode the child's environment is what it was before this change.
+- For each rule that stops a launch, the preview names that launch and its variable while `inherit` is
+  the mode, and the same launch stops on that variable under `allow-list`.
+- The preview, the warnings and the errors hold names and never a value.
+- Every `LIONAGI_` name the source reads is either listed or recorded as not passed.
+- Codex: a command run by the real program does not see the login name.
+
+Limits:
+
+- lionagi does not judge whether an address the operator set is a safe one. Whoever can set the
+  launching environment already chooses the program that runs and the login it is given.
+- `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` also makes Claude Code prefer the model it was launched with
+  over one pinned in an organization's managed settings. The organization's `availableModels` list still
+  applies. The documentation does not say whether an address in managed settings is ignored too. That is
+  checked before `allow-list` is the default.
+- Where a project's settings load, that project is trusted. The allow-list and the pinned names do not
+  protect against it. In a `-p` session Claude Code shows no trust prompt and runs the hooks committed
+  in the repository's `.claude/settings.json`, and a hook command has the user's full permissions
+  (<https://code.claude.com/docs/en/hooks>), inside whatever confinement the child has. A longer list
+  of names would not change that. A route or certificate variable that is not listed above could also
+  still be set there. A project that is not trusted is launched with the confined child
+  (`child_sandbox`), which does not load its settings.
+- Whether Codex or Gemini CLI takes an address from a project file has not been checked, and is checked
+  before `allow-list` is the default.
+- A value written into a free-form flag variable such as `CFLAGS` or `GRADLE_OPTS` passes, whatever it
+  holds.
+- A Claude Code settings file can add other variables in its `env` block after the child starts. lionagi
+  cannot remove one of them without dropping the whole settings source, which also holds the user's
+  permission rules. ADR-0142 D4 closes this in isolation mode.
+- Claude Code's own switch for its commands, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, is not turned on. On
+  Linux it also moves commands to another process namespace and turns off the sandbox's default
+  credential hiding, so it needs a measurement on each platform first. Gemini CLI outside the case
+  above and Antigravity CLI have no per-run switch known to be safe. Until then a login carried in
+  the environment can reach the commands those agents run.
+- This closes inheritance only. An agent can still read files the user can read, unless the child
+  sandbox denies them.
 
 ## Amendment 19 (2026-12-23) — the gemini-cli policy never opens the keychain
 
