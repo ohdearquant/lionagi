@@ -39,7 +39,7 @@ async def _create_legacy_row(row: dict) -> None:
 
 
 def _export_args(**overrides) -> types.SimpleNamespace:
-    base = {"legacy": False, "output": None, "report": None}
+    base = {"legacy": False, "check_live": False, "output": None, "report": None}
     base.update(overrides)
     return types.SimpleNamespace(**base)
 

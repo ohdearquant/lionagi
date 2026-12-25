@@ -134,6 +134,11 @@ Notes:
   member a working directory of its own, so the project is a fallback directory
   used only when that one is unusable, and it is passed as `--project` to the
   `agent` and `flow_yaml` commands a declaration spawns.
+- `li schedule export --check-live` reports each declared schedule whose stored
+  settings no longer match its declaration as `DRIFTED`, naming the settings and
+  not their values, and exits 2. A schedule disabled by hand is reported too.
+  `apply` does not repair such a schedule while the file is unchanged: it plans
+  `UNCHANGED`.
 
 ## Event-driven recipe: review every PR change
 

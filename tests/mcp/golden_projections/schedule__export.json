@@ -3,6 +3,12 @@
   "schema": {
     "additionalProperties": false,
     "properties": {
+      "check_live": {
+        "default": false,
+        "description": "Also compare each row's live columns with the spec stored for it. A row that would launch differently is reported DRIFTED with the names of the columns, never their values; one that cannot be compared is reported UNCHECKED. The document still holds the spec.",
+        "type": "boolean",
+        "x-flag": "--check-live"
+      },
       "legacy": {
         "default": false,
         "description": "Convert chain-free legacy rows (managed_by is null, i.e. rows predating the declaration layer) instead of declaration/cli-managed rows. A row with on_success/on_fail is reported BLOCKED and omitted.",
@@ -21,7 +27,16 @@
       }
     },
     "title": "schedule export",
-    "type": "object"
+    "type": "object",
+    "x-mutually-exclusive": [
+      {
+        "parameters": [
+          "legacy",
+          "check_live"
+        ],
+        "required": false
+      }
+    ]
   },
   "stage": "static"
 }

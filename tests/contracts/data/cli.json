@@ -2964,6 +2964,17 @@
             },
             {
               "option_strings": [
+                "--check-live"
+              ],
+              "dest": "check_live",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Also compare each row's live columns with the spec stored for it. A row that would launch differently is reported DRIFTED with the names of the columns, never their values; one that cannot be compared is reported UNCHECKED. The document still holds the spec."
+            },
+            {
+              "option_strings": [
                 "--output"
               ],
               "dest": "output",

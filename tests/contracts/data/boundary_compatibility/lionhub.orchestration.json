@@ -568,6 +568,7 @@
       "apply_schedule_set",
       "build_plan",
       "create_quick_schedule",
+      "live_column_differences",
       "parse_schedule_set",
       "resolve_member",
       "resolve_schedule_set",
