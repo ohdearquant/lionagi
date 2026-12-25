@@ -101,7 +101,10 @@ Decision:
   edit. So under `allow-list` lionagi sets `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` on every Claude Code
   child. With it, Claude Code ignores the provider choice, address and login variables in settings
   files (<https://code.claude.com/docs/en/env-vars>). This is claimed as working only after the check
-  of the real program below. Three things follow from the switch:
+  of the real program below. A project settings file must not turn the switch off by naming it in its
+  own `env` block, so lionagi also sets it in the `env` block of the settings it passes with
+  `--settings`, merged with any the launch already passes. Those outrank the project, project-local and
+  user files (<https://code.claude.com/docs/en/settings>). Three things follow from the switch:
   - An operator may keep a gateway address or a login in the `env` block of their own user settings.
     lionagi reads those names from that file before the launch, when the launch loads user settings, and
     treats them as part of the source environment, over the launching environment as Claude Code does.
@@ -253,7 +256,10 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   key changes no variable.
 - Claude Code: the real program, given a made-up key, sends nothing to a local listener that the
   project settings file names, both when the file is there before launch and when it is written during
-  the run. The same two runs without the switch do reach the listener, or the check proves nothing. The
+  the run. Both runs are repeated with that file, and then the project-local one, also setting the
+  switch to an empty value and to `0`, and still send nothing. An ordinary variable in the same `env`
+  block still arrives. The first two runs without the switch do reach the listener, or the check proves
+  nothing. If either file can turn the switch off, `allow-list` does not become the default. The
   result names the Claude Code version it ran on, and the check is run again on a new version before the
   claim is made for it.
 - A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
