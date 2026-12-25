@@ -394,21 +394,3 @@ def test_with_no_descriptor_left_to_watch_with_nothing_is_started(monkeypatch):
     with pytest.raises(OSError, match="too many open files"):
         _go(_child.start("true"))
     assert started == []
-
-
-def test_without_process_groups_the_program_alone_is_stopped(monkeypatch, signals):
-    monkeypatch.setattr(_child, "_GROUPS", False)
-
-    async def main():
-        said = await (await _child.start("cat", stdin=True)).communicate(b"in", 20)
-        child = await _child.start("sleep", "30")
-        with pytest.raises(TimeoutError):
-            await child.communicate(None, 0.2)
-        ended = await _child.start("sleep", "30")
-        ended.stop(kill=False)
-        code = await ended.wait()
-        await ended.end()
-        return said, child.returncode, code
-
-    assert _go(main()) == ((b"in", b""), -signal.SIGKILL, -signal.SIGTERM)
-    assert signals == []

@@ -8,6 +8,11 @@ starts the program itself: a thread sees the exit without collecting the program
 program left in its group, and only then collects it. After that the group is never signalled. A
 program whose exit cannot be watched is not left running: its start is refused.
 
+This holds only where the host leaves the program for this module to collect. A host that collects
+every child, or ignores SIGCHLD so that the system does, takes that away: the exit code reads 255
+whatever it was, and a process left in the group may live on (waitid) or the last signal may be sent
+once the number is free (kqueue).
+
 No other module of the runtime uses this one. It is here because the backends and the handlers both
 start programs, and the runtime is what both may import.
 
