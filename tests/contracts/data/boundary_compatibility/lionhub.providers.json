@@ -24,6 +24,7 @@
       "os.environ:\"TMPDIR\""
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_settings_probe.py": [
+      "os.environ.get:\"PATH\"",
       "os.environ.get:\"PATH\""
     ],
     "lionhub/src/lionhub/providers/openai/codex_sandbox_probe.py": [
