@@ -1,0 +1,324 @@
+# ADR-0158: Branch and Session over the runtime
+
+- **Status**: Proposed
+- **Kind**: Aspirational
+- **Implementation-status**: not-started
+- **Area**: session-branch
+- **Date**: 2026-12-25
+- **Relations**: decides step 4 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
+  D4; implements [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D4 and D5 for `chat`, and adds
+  rows to its D1; amends [ADR-0149](ADR-0149-the-run.md) D1, [ADR-0151](ADR-0151-the-language.md) C1
+  and C5, [ADR-0153](ADR-0153-the-notification.md) and the store protocol of ADR-0147 D2; narrows
+  [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D9's row for `iModel` and answers
+  its D3 on where native tool calling is chosen; depends on
+  [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
+  [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
+
+## Context
+
+ADR-0147 D4 keeps `Branch` and `Session` as the public API of lionagi 2, over the runtime: an
+operation is a run. ADR-0145 D4 already says what an independent `chat` is in 2.0.0: one Run per
+admission, one chat at a time on a Branch, and the next chat replays the Branch's conversation into a
+new Run. The runtime of step 2 and the backends of step 3 exist. This record decides what is still
+open between them, starting from three things measured at commit
+`992186dbdf94a56e838bca93660f787703e35e24` on Python 3.11, with stand-in models.
+
+**P1. A run tells the model more than a chat does.** The same question, system text and answer, asked
+through 1.x `Branch.chat` and through the runtime's chat loop with an actor that has no handler:
+
+| | messages sent | characters sent |
+|---|---:|---:|
+| `Branch.chat`, first question | 1 | 87 |
+| the runtime, first question | 3 | 2,886 |
+| `Branch.chat`, second question | 3 | 119 |
+| the runtime, second question | 6 | 3,053 |
+
+The difference is the guidance for the command language, the commands every actor has, a name in
+front of each input and one notification per turn. All of it is there so that a model can act. A
+`chat` runs no command, so its model would be told about abilities it does not have, and may write
+commands into an answer a person reads.
+
+**P2. A run keeps its whole record, and a Branch replays its whole conversation into each run.** 400
+chats on one conversation, 800 characters a message, through one actor with the in-memory store, hold
+206 MB. The same 400 chats on a 1.x Branch hold about 3 MB. The runtime holds 13 MB after 100 chats
+and 52 MB after 200, so what is held grows with the square of the number of chats. A SQLite store
+writes the same rows to disk. The runtime can replay without writing again, in a run that `continues`
+another, but ADR-0145 D4 keeps that edge for a continuation the caller asks for.
+
+**P3. An actor is never freed.** The runtime finds actors by name in a module's table, which keeps
+them alive: of 50 actors whose last reference was dropped, 50 were still alive after a collection. A
+program that makes a Branch per request would keep every one.
+
+Two more facts were read in the source at that commit. A run that an error or a cancellation ends has
+no outcome, and its row is written `stopped`, the word for a run its caller stopped, while 1.5.0
+already ends a chat's Run as `completed`, `failed`, `cancelled` or `timed_out`
+(`lionagi/_runs/chat.py::ChatRuns`). And a message of the runtime's view is text
+(`lionagi/runtime/actor.py::Message`), while `chat` takes images.
+
+## Decision
+
+### D1: the new layer is its own package, and the public names move to it in one change
+
+The layer is the package `lionagi.conversation`. It holds `Branch`, `Session` and `iModel` over the
+runtime, and imports the runtime, the backends, the handlers, and the parts of the core that 2.0
+keeps: the elements and collections, the message types and the utilities. It imports nothing of
+`lionagi.operations`, `lionagi.service` or `lionagi.session`, and a test holds that.
+
+Until the change that prepares the 2.0.0 candidate, `lionagi.Branch`, `lionagi.Session` and
+`lionagi.iModel` stay the 1.x classes, `import lionagi` loads neither the new package nor the runtime,
+and the hub runs on the 1.x classes unchanged. That change points the public names, and the module
+paths they are documented under, at the new classes, and removes the 1.x implementations with
+everything ADR-0145 D6 item 3 removes. The hub imports the 1.x `Branch` and `Session`, so it leaves
+the main line no later than that change (ADR-0147 D5).
+
+Step 4 lands in five parts, each its own change or series:
+
+| part | holds |
+|---|---|
+| 4a | the runtime amendments of D2, D4, D5 and D7, with their tests in `tests/runtime` |
+| 4b | `iModel` (D6), `Branch` with `chat` and `chat_and_record` (D3, D4) and the compatibility suite (D10) |
+| 4c | the rest of `Branch` (D8) |
+| 4d | `Session` (D8) |
+| 4e | the 1.x warnings of D9, on the 1.x release branch |
+
+### D2: a plain chat sends what 1.x sends
+
+A profile's language gains a third value beside `core` and `program`: `plain`, for a model that is
+told of no command. This amends ADR-0151 C1 and C5, and ADR-0153, for such a profile only. Under it:
+
+- The profile names no spec, and a request names no output. Either one is refused before the run
+  opens, so a command is never offered and silently dropped.
+- The head is the profile's own system text, and there is none when that is empty.
+- An `INPUT` is a user message and a `TEXT` an assistant message, each with its content as written: no
+  name, no label.
+- The turn writes no notification, on the record or to the model, and asks no section for text. The
+  bounds on turns, time and cost are checked where they are now. The context bound is not applied:
+  there is no notification to tell the model of it, and a request over the model's input ceiling is
+  refused by its backend (ADR-0157 D9, the row for ADR-0130).
+- The model's text is never parsed. LNDL in it, or the runtime's own frame, is text.
+- The first reply ends the run as `Success` with the text as its output, unless the request has `wait`,
+  which keeps the conversation open as it does now. A reply the provider cut at its output limit is
+  still the reply, and its entry says it was cut.
+- A replayed history holds `INPUT` and `TEXT` entries only. Any other kind is refused.
+
+`Branch.chat` runs under a plain profile, so the request it sends is the messages 1.x sends for the
+same call, in the same order with the same text: the system text in front of the first message, action
+results folded into the instruction after them, neighbouring answers merged. D10 tests this equality.
+What an operation that acts sends is step 5's to decide.
+
+### D3: the Branch's messages are the conversation; a run's record is compiled from them
+
+A Branch keeps its messages as 1.x does: a collection and an order that a caller may read, add to,
+edit, remove from or pass a part of as `progression`. A record is append-only, so it cannot be that
+collection. Each chat compiles the messages it is asked to show into the first entries of its run, a
+user message to an `INPUT` and an assistant message to a `TEXT`, and gives the instruction as the
+run's input. An entry's `meta` names the messages it was compiled from by id, so a reader can go from
+a run's record to the Branch's messages.
+
+The message types stay the public types of `lionagi.protocols.messages`. No backend sees them
+(ADR-0157 D9). `chat` adds no message to the Branch. `chat_and_record` adds the instruction and then
+the answer, once, after the run succeeded, through the path that tells the Branch's observers
+(ADR-0145 D4).
+
+### D4: one admission, one run, and an ending that says what happened
+
+ADR-0145 D4's order is kept as written: wait for the Branch, check the requested store, admit, create
+the Run, compile, execute, record, release the Branch. Three points of it need the runtime:
+
+- **The repository** of ADR-0145 D4 and D5 is the runtime's store protocol (ADR-0147 D2). A Branch
+  given no store has a private in-memory one. A Branch given a store checks it before the chat is
+  admitted, and a store that is missing or refuses is an error, never a fall back to memory.
+- **Compilation after creation.** `Actor.run` replays its history before it opens the run's row, so a
+  compile that failed would leave no Run. A request may instead carry `prepare`, called once after
+  the row is written, which returns the history and the inputs. Context providers run in it. What it
+  raises ends the run as any error does. This amends ADR-0149 D1.
+- **The ending.** The row of a run that an error ended reads `failed`, or `timed_out` when the error
+  is a `TimeoutError`, and that of a run whose task was cancelled reads `cancelled`. Each names the
+  error. `stopped` is left to a run its caller stopped. The run object still has no outcome in these
+  cases, so ADR-0149 C4's four values stand; what changes is the word in the store, for every run and
+  not only a chat's.
+
+A call made inside an admitted chat, on the same Branch and in the same context, borrows its run and
+does not wait for it. A chat cancelled while it waits its turn creates no Run.
+
+The Branch's actor is named `branch-` and the Branch's id, holds the handlers of the Branch's tools,
+and is made on the first chat, so a Branch that is only read or loaded loads no runtime.
+
+### D5: a run may replay entries by reference, and nothing global keeps an actor
+
+A run's row gains two fields, `replays` and `replayed`: the id of another run in the same store, and
+how many of the entries of that run's history open this one. The store writes only the entries after
+them, and `history` reads the others through the reference. The reference is about storage and says
+nothing about lineage. `continues` keeps its meaning, the edge of an explicit resume, and a run has one
+of the two or neither. The two fields are written with the run's first entries, in one write, and a
+store refuses a reference to a run it does not hold or to more entries than it has.
+
+A Branch passes the reference when the conversation it compiled begins with entries the previous run
+holds, up to the first one that differs. In the ordinary case that is all of them, and a chat writes
+its own input, its reply and the closing entry. An edited message, a removed one or a shorter
+`progression` shortens the shared part and changes no result. What a store holds then grows with the
+length of the conversation. Part 4a repeats P2's measurement, and its 400 chats must hold less than
+10 MB.
+
+The table that finds an actor by name holds weak references. An actor stays alive while something
+holds it, a run of it included, and an answer to an actor that is gone is dropped as an answer to an
+unknown name is today.
+
+The in-memory store finds a run's calls and steps by run. Today it reads every call it holds each time
+a model call opens.
+
+### D6: `iModel` stays as the way to name a model
+
+The documentation's examples name a model with `iModel(...)`, and no 1.x release warns that the name
+leaves. ADR-0157 D9 says the `iModel` facade is not carried. This record narrows that: the class that
+calls a provider, queues, limits and hooks is not carried, and the name is.
+
+In 2.0 an `iModel` is a description: provider, model, credentials and request options, resolved through
+the catalog of ADR-0157 when it is made, so a wrong name fails there. It makes the backend for a
+profile and keeps it, so a second chat uses the same one. `Branch(chat_model=...)` and `parse_model`
+take an `iModel`, a `"provider/model"` text, the dict an `iModel` serializes to, or any backend. Left
+out, it is the provider and model of the settings, as today.
+
+- The arguments `provider`, `model`, `api_key`, `base_url`, `endpoint` and `max_input_tokens` keep
+  their meaning. `api_key` is the key or the name of the environment variable holding it, and becomes a
+  credential provider (ADR-0157 D5). `base_url` for a server the catalog does not name needs
+  `openai_compatible=True` (ADR-0145 D1). A key is never serialized or shown.
+- Request options, given to `iModel` or to one `chat`, are the backend's own settings where it has one
+  of that name. Any other is sent as a field of the request, as 1.x does. Each HTTP backend gains
+  `extra` for this and refuses a name it writes itself, such as `messages`. A command-line backend has
+  no request body, so it refuses an option it does not know.
+- `concurrency_limit` is the most calls the model has in flight at once in the process. This is the cap
+  ADR-0157 D9's row on rate limiting names, which step 3 has not built.
+- `native_tools=True` chooses the provider's native tool calling, which is the choice ADR-0157 D3 left
+  to this record. The model makes its backend with the specs of the profile it is about to serve. It
+  is off unless asked for (ADR-0147 D8), and a plain chat has no specs, so it changes nothing there.
+
+**The 1.5.0 warning about provider names is replaced.** `iModel(provider="openai")` warns in 1.5.0 that
+2.0.0 stops selecting the endpoint, and advises `provider_catalog=` built from the hub's manifest, or
+an `Endpoint`. Both were right for a 2.0 made of the 1.x service layer. In lionagi 2 the catalog is the
+core's own, so the name resolves with no argument, and it holds neither the hub's manifest nor
+`Endpoint`. What ADR-0145 D1 removes stays removed: the hub is never searched for a provider, and a
+plugin adds none by itself. The next 1.x release says this in place of the present text, and warns a
+caller who passes `provider_catalog=` or an `Endpoint`.
+
+### D7: an input may hold images
+
+An `INPUT`'s content is text, or a sequence of text and image parts. An image part has an address or
+data and the detail asked for. `Message` carries the parts beside its text, and each backend writes
+them in its provider's form. A backend that cannot send an image refuses the call before any request
+and says so; it never drops one. The view's size counts a part by a fixed estimate per image. This is
+the one part of the runtime's message that a plain chat needs and an acting run may also use.
+
+### D8: where each public name lands
+
+The names were read from the 1.x classes. A test reads them again and fails if one is missing here.
+
+`Branch`, 47 names of its own:
+
+| part | names |
+|---|---|
+| 4b | `chat`, `chat_and_record`, `chat_model`, `parse_model`, `messages`, `msgs`, `progression`, `system`, `providers`, `last_context_report` |
+| 4c | `register_tools`, `tools`, `logs`, `dump_logs`, `adump_logs`, `emit_and_log`, `clone`, `aclone`, `to_dict`, `from_dict`, `to_df`, `memory`, `mdls`, `token_budget`, `attach_hook_bus`, `on_message_added`, `emit`, `authorize`, `capabilities`, `grant_capabilities`, `revoke_capabilities`, `drain_signals`, `control`, `poll_control` |
+| step 5 | `act`, `communicate`, `get_operation`, `interpret`, `operate`, `parse`, `ReAct`, `ReActStream`, `run` |
+| not carried (D9) | `acts`, `connect` |
+| pydantic's | `model_config`, `model_post_init` |
+
+`Session`, 32 names of its own:
+
+| part | names |
+|---|---|
+| 4d | `ainclude_branches`, `asplit`, `authorize`, `change_default_branch`, `clear_gate`, `collect`, `concat_messages`, `emit`, `gate`, `get_branch`, `hooks`, `include_branches`, `memory`, `new_branch`, `observe`, `observer`, `pop_message`, `receive`, `register_participant`, `remove_branch`, `route`, `send`, `split`, `sync`, `to_df` |
+| step 5 | `flow`, `flow_stream`, `operation`, `register_operation`, `run_operation` |
+| pydantic's | `model_config`, `model_post_init` |
+
+How the ones with a counterpart in the runtime are carried:
+
+- **Tools.** A function or a pydantic model given to `tools=` or `register_tools` becomes a handler of
+  the Branch's actor (ADR-0157 Amendment 3). `chat` offers none of them, as today.
+- **Logs.** `logs` holds one `Log` per model call with that call's envelope as its content.
+  `dump_logs` writes them where `log_config` says.
+- **Hooks and signals.** A hook bus attached to a Branch hears the points it hears today around a chat.
+  `emit`, `authorize` and the capabilities keep their rules, and `Session.observe`, `route` and `gate`
+  theirs. The runtime's bus stays the actor's own and is not the Session's.
+- **Cloning and loading.** A clone has its own actor, its own store and a copy of the messages, and
+  shares no run. `to_dict` writes the messages, the model descriptions and the metadata, and no run:
+  a store keeps those.
+
+### D9: what a 1.x program loses, and the warning each loss owes
+
+ADR-0145 D1 is a closed list, and its D3 asks for a warning in a released 1.x for each loss. These rows
+are added to that list. ADR-0157 D9 decided most of them without naming the warning. None of these
+warnings is in 1.5.0, so they ship in the next 1.x release, and the 2.0.0 candidate waits for that
+release.
+
+| Removed in 2.0.0 | Use instead |
+|---|---|
+| calling an `iModel` itself: `invoke`, `stream`, `create_event`, `create_api_calling` and the `APICalling` they return | `Branch.chat`, or the backend, which is a function from messages to a reply |
+| `iModel` arguments `hook_registry`, `exit_hook`, `streaming_process_func`, `queue_capacity`, `capacity_refresh_time`, `interval`, `limit_requests`, `limit_tokens` | the Branch's hook bus; the backend waits as a provider's limits ask; `concurrency_limit` |
+| `iModel(endpoint=<Endpoint>)` and `provider_catalog=` | nothing for a provider the core names; a backend given as `chat_model` for any other |
+| `iModel` for search and page reading: SearXNG, Brave, Tavily, Jina, Exa, Firecrawl, Perplexity search | the web tools of `lionagi.handlers` |
+| `iModel` for embeddings, audio, images and batches | none in 2.0.0; 1.x keeps them |
+| `iModel` for the Gemini command-line agent and pi | none in 2.0.0, until ADR-0157 Amendment 2's measurements pass |
+| `Branch.acts` and `ActionManager`; a `Tool` as a descriptor | `Branch.tools` and `register_tools`, with the function or model itself |
+| `Branch.connect` | `register_tools` with a function that makes the request |
+| the `APICalling` dict as a `Log`'s content | the call's envelope |
+
+### D10: what shows that a program still works
+
+1. **The requests are equal.** For conversations made at random from every message type, with and
+   without a system message, context, images, a response format and a partial `progression`, the
+   messages the new compile sends equal the ones 1.x compiles. When the 1.x compile is removed, a
+   recorded set of the same cases takes its place.
+2. **One suite, two classes.** The 1.x tests of `chat`, `chat_and_record`, messages, cloning and
+   serialization run against both classes from one body. A case that must differ names its row in D9
+   or in ADR-0145 D1.
+3. **ADR-0145 D4's own cases**: independent calls that overlap, a nested call, a cancellation while
+   waiting, a failed compile and a call after a finished one, counting runs created, terminal writes,
+   messages and observer notices separately.
+4. **The limits of D5**: the growth of the in-memory and the SQLite store over 400 chats, and a Branch
+   that is collected once it is dropped, its actor included.
+5. **A plain run** passes the conformance suite of ADR-0157 D4 on every backend: the same record, no
+   system message but the profile's own, and LNDL in a reply left as text.
+
+## Consequences
+
+- A program that only chats sends the same messages in 2.0 as in 1.x, and pays for no token it did not
+  pay for before.
+- The main line carries two `Branch` classes until the change of D1. The shared suite is what keeps a
+  1.x fix from being missed in the new one.
+- A Branch's runs are readable one by one, each with its calls, cost and ending, which 1.5.0 has only
+  as an id and a status.
+- Reading a long conversation's last run follows one reference per chat. A store may shorten the chain
+  by writing a run whole; nothing requires it.
+- A 1.x release has to ship before the 2.0.0 candidate, for its warnings alone.
+- A host's store adapter written before this record needs the two fields of D5 and the endings of D4.
+  No release has shipped the protocol.
+
+## Alternatives considered
+
+- **Send a chat what every run sends.** One rendering for everything, and no third language. It costs
+  about 2,800 characters on each request of every chat (P1), tells the model of commands a chat does
+  not run, and changes the prompt of every 1.x program, which ADR-0145 D1 does not list as a loss.
+- **Leave the runtime alone and rewrite the view in a wrapper around the backend.** The record would
+  then hold notifications the model never saw and miss how it was shown the rest, and the wrapper
+  would have to undo labels by reading text.
+- **Call the backend from the Branch, without a run.** It is the shortest path to equal requests, and a
+  second implementation of calls, bounds, cancellation and records beside the runtime's, which
+  ADR-0147 D4 rules out.
+- **Change the 1.x `Branch` in place, one operation at a time.** The 1.x tests would check each step
+  as it lands. The hub would run on every step, the model layer that 2.0 drops would need an adapter
+  into the runtime, and both would be thrown away. ADR-0147 rejected this path for the runtime for the
+  same reason.
+- **Make a record the Branch's conversation.** One place for the truth, but callers edit, remove and
+  reorder messages today, and a record that allows this is no account of what a run did.
+- **Let the next chat `continue` the last run.** It would store each entry once with no new field. It
+  is also the edge that says a caller resumed a run, and ADR-0145 D4 says an ordinary next chat
+  records none.
+- **Keep only the last few runs in memory.** It bounds what is held, but a SQLite store would still
+  write the square of the conversation, and a caller would lose runs without being told.
+- **Drop the name `iModel`, as ADR-0157 D9 reads.** It leaves one name fewer. Most 1.x programs would
+  have to change the line that names their model, for a class whose description 2.0 needs under some
+  name anyway.
+- **Put the system text in a system message.** Providers have a place for it, and 1.x puts it in the
+  first user message. It may answer better or worse; it is not the same request, so it is a change to
+  propose by itself, with a measurement.
