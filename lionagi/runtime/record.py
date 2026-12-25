@@ -90,6 +90,10 @@ class Record:
         self.run_id = run_id
         self._entries: list[Entry] = []
         self._aliases: dict[str, int] = {}
+        # kept as entries land, so a view is built without reading the whole record again: each entry
+        # as a view shows it whole, and the entries that carry a directive
+        self._whole: list[ViewEntry] = []
+        self._carriers: list[Entry] = []
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -109,6 +113,8 @@ class Record:
     def append(
         self, kind: Kind, content: Any, *, alias: str | None = None, turn: int = 0, **meta
     ) -> Entry:
+        """The entry, as it lands. A directive it carries is in `meta` here: the view reads none
+        written into an entry's `meta` later."""
         if alias is not None and alias.startswith(
             "_"
         ):  # the record's namespace, present and future names
@@ -127,6 +133,9 @@ class Record:
             seq=len(self._entries), kind=kind, content=content, alias=alias, turn=turn, meta=meta
         )
         self._entries.append(entry)
+        self._whole.append(ViewEntry(entry))
+        if "directive" in meta or "consumed" in meta:
+            self._carriers.append(entry)
         if alias is not None:
             self._aliases[alias] = entry.seq
         return entry
@@ -181,7 +190,7 @@ def directives(record: Record, consumed: Iterable[Directive] = ()) -> list[Direc
     entry stands over them (ADR-0155/D3); record order settles the rest. `consumed`: hides not on the
     record yet, the ones the notification being written will carry, folded as they will be."""
     out: list[tuple[int, int, Directive]] = [(d.at, 0, d) for d in consumed]
-    for e in record:
+    for e in record._carriers:
         if e.kind in (Kind.RESULT, Kind.SYSTEM):
             out += [(d.at, 0, d) for d in e.meta.get("consumed") or () if isinstance(d, Directive)]
             d = e.meta.get("directive")
@@ -206,11 +215,14 @@ def fold(
     fold event (the view past its budget, ADR-0154/C2) is a `hide` directive on the notification
     that announces it, so it happens once and replays like any other.
     """
+    found = directives(record, consumed)
+    if not found:
+        return list(record._whole)
     entries = record.entries
     hidden: set[int] = set()
     spans: list[tuple[str, set[int]]] = []  # each summary's text and the entries it still replaces
 
-    for d in directives(record, consumed):
+    for d in found:
         seqs = d.seqs
         if seqs is None:
             seqs = [e.seq for ref in d.refs if (e := record.get(ref)) is not None]
@@ -239,11 +251,11 @@ def fold(
             summaries.setdefault(min(members), []).append(text)
 
     view: list[ViewEntry] = []
-    for e in entries:
+    for e, whole in zip(entries, record._whole, strict=True):
         for text in summaries.get(e.seq, ()):
             view.append(ViewEntry(entry=e, summary=text))
         if e.seq not in hidden:
-            view.append(ViewEntry(entry=e))
+            view.append(whole)
         elif e.seq not in summarized:
             view.append(ViewEntry(entry=e, hidden=True))
     return view
