@@ -28,7 +28,7 @@ from lionagi.service.types.cli_session import CLISession
 from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
-from lionhub.providers._child_environment import with_child_values
+from lionhub.providers._child_environment import select_pi_login, with_child_values
 from lionhub.providers._cli_subprocess import (
     _INHERIT_STDIN,
     _cli_field_options,
@@ -384,6 +384,7 @@ async def _ndjson_from_cli(request: PiCodeRequest):
             engine="pi",
             workload=request.workload,
             auth_env=frozenset({request.auth_env_name()}),
+            select_login=lambda _env: select_pi_login(request.auth_env_name()),
         )
     ) as stream:
         async for obj in stream:

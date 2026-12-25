@@ -34,6 +34,7 @@ from typing import NotRequired as _NotRequired
 from typing import TypedDict as _TypedDict
 from urllib.parse import unquote
 
+from lionagi._errors import ConfigurationError
 from lionagi._provider_errors import ProviderTeardownError, _WorkerSpawnAdmissionError
 from lionagi.libs.path_safety import (
     _path_error_category,
@@ -67,7 +68,13 @@ from lionagi.service.accounts._secret_resolution import (
     fill_declared_secrets_and_names,
 )
 from lionhub._request_refusals import _cli_preparation_error_type
-from lionhub.providers._child_environment import _switch, take_inherited_names
+from lionhub.providers._child_environment import (
+    Login,
+    _switch,
+    inherit,
+    refuse_stopped_launch,
+    take_inherited_names,
+)
 from lionhub.providers._subagent_admission import (
     ACCOUNT_CAP_ENV,
     ACCOUNT_ENV,
@@ -164,6 +171,47 @@ def _withhold_from_child(
         names = auth_env(env) if callable(auth_env) else auth_env
         withheld.update(_withhold_credentials(env, frozenset(names), declared))
     return withheld
+
+
+def _apply_child_env(
+    env: Mapping[str, str] | None,
+    inherited: frozenset[str] | None,
+    select_login: Callable[[Mapping[str, str]], Login] | None,
+    auth_env: Iterable[str] | Callable[[Mapping[str, str]], Iterable[str]] | None,
+    declared: Iterable[str],
+) -> tuple[
+    Mapping[str, str] | None,
+    Iterable[str] | Callable[[Mapping[str, str]], Iterable[str]] | None,
+]:
+    """*env* and *auth_env* as the user's ``child_env`` setting leaves them.
+
+    In ``inherit`` mode both come back unchanged. In ``allow-list`` mode the list decides which of
+    the *inherited* names stay; None says a caller built the whole mapping, which the list does not
+    filter. A name a caller chose keeps today's rule. A program with no *select_login* is refused,
+    since its login cannot be told from the others.
+    """
+    from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
+
+    settings = resolve_child_env(declared=declared)
+    if settings.mode != ALLOW_LIST or inherited is None:
+        return env, auth_env
+    if select_login is None:
+        raise ConfigurationError("child_env mode allow-list is not available for this program.")
+    source = dict(os.environ if env is None else env)
+    login = select_login(source)
+    result = inherit(
+        {name: value for name, value in source.items() if name in inherited},
+        login,
+        passed=settings.passed,
+        declared=declared,
+    )
+    refuse_stopped_launch(result.stops)
+    # The lookup fills declared names, so what is neither inherited nor declared was chosen.
+    secret = {name.upper() for name in declared}
+    chosen = {name for name in source if name not in inherited and name.upper() not in secret}
+    today = frozenset((auth_env(source) if callable(auth_env) else auth_env) or ())
+    child = {n: v for n, v in source.items() if n in result.env or n not in inherited}
+    return child, login.selected | settings.passed | (today & chosen)
 
 
 def spawned_pgid(pid: int) -> int:
@@ -1659,6 +1707,7 @@ async def ndjson_from_cli(
     workload: str = DEFAULT_WORKLOAD,
     secret_fill_skip: frozenset[str] = frozenset(),
     auth_env: Iterable[str] | Callable[[Mapping[str, str]], Iterable[str]] | None = frozenset(),
+    select_login: Callable[[Mapping[str, str]], Login] | None = None,
     secret_values: Iterable[str] = (),
     on_clean_exit: Callable[[str, str | None], None] | None = None,
     on_input_incomplete: Callable[[str], None] | None = None,
@@ -1681,7 +1730,9 @@ async def ndjson_from_cli(
     login from; every other credential-named variable is removed from the child's environment,
     and so from every command the child runs. A callable ``auth_env`` is given the child's
     environment after the secret fill, for a provider whose login names depend on what that
-    environment holds. ``secret_values`` are literal values the caller knows to be secret and
+    environment holds. ``select_login`` returns the one login the provider would use, for the
+    user's ``child_env`` setting in ``allow-list`` mode (``_apply_child_env``).
+    ``secret_values`` are literal values the caller knows to be secret and
     that no environment mapping or named argument holds; they are removed from every message
     this function logs or raises. ``on_clean_exit``, when given, is called once the child has
     exited with status 0 and its output is read, with the child's stderr, credentials removed as
@@ -1703,11 +1754,14 @@ async def ndjson_from_cli(
     # encode error would hold the whole key or value, so the environment is read and
     # checked here, once, and that copy is what the fill and the spawn receive.
     caller_built_env = env is not None
+    inherited: frozenset[str] | None = frozenset(os.environ)
     if _prepare_argv is not None and env is None:
         env = dict(os.environ)
     if env is not None:
         env = env_as_the_spawn_encodes_it(env)
-        take_inherited_names(env)
+        recorded = take_inherited_names(env)
+        if caller_built_env:
+            inherited = recorded
     # The account pool is read from an environment the caller built for this child, never
     # from this process's own: a name inherited from a shell is no account the caller chose.
     # Read before any slot is waited for, so a malformed one refuses at once.
@@ -1728,6 +1782,7 @@ async def ndjson_from_cli(
         )
     else:
         child_env, declared = await fill_declared_secrets_and_names(env)
+    child_env, auth_env = _apply_child_env(child_env, inherited, select_login, auth_env, declared)
     # One mapping for both the child and the redactor: with env=None the child
     # reads os.environ at exec, later than any snapshot taken here.
     spawn_env, spawn_marker = prepare_process_group_env(child_env)

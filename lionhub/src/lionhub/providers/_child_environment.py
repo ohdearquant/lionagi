@@ -14,6 +14,8 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from lionagi._errors import ConfigurationError
+
 __all__ = (
     "Inherited",
     "LaunchStop",
@@ -360,6 +362,17 @@ def select_antigravity_login(source: Mapping[str, str], *, api_key: bool = False
 def select_pi_login(key_name: str) -> Login:
     """The login a Pi child would use: the one variable its provider's key is read from."""
     return Login(frozenset({key_name}))
+
+
+def refuse_stopped_launch(stops: Iterable[LaunchStop]) -> None:
+    """Raise ``ConfigurationError`` naming the variables of every stop, never a value."""
+    reasons = [f"{', '.join(stop.names)}: {stop.reason}" for stop in stops]
+    if reasons:
+        raise ConfigurationError(
+            "child_env mode allow-list stops this launch. "
+            + "; ".join(reasons)
+            + ". Unset the variable, or see child_env.pass."
+        )
 
 
 def _has_user_info(value: str) -> bool:
