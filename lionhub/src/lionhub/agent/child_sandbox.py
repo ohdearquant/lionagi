@@ -1643,14 +1643,18 @@ def _home_relative(path: str) -> str:
 
 
 def _probe_record_dir_entries() -> tuple[str, ...]:
-    """The codex probe record directory as ``deny_edit`` entries: the directory as written, then
-    every link its path passes through and where it resolves, the way every other deny entry
-    is placed, each written with ``~`` under the home directory."""
+    """The directories of the probe records a launch reads, codex's and then Claude Code's settings
+    one, as ``deny_edit`` entries: each as written, then every link its path passes through and
+    where it resolves, the way every other deny entry is placed, each written with ``~`` under the
+    home directory."""
+    from lionhub.providers._probe_record import _record_dir
     from lionhub.providers.openai._codex_permissions import probe_record_dir
 
     return tuple(
         dict.fromkeys(
-            _home_relative(path) for path in _written_and_resolved(str(probe_record_dir()))
+            _home_relative(path)
+            for directory in (probe_record_dir(), _record_dir("claude", "settings"))
+            for path in _written_and_resolved(str(directory))
         )
     )
 

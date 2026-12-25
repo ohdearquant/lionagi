@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import os
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -31,6 +32,8 @@ from lionhub.providers._child_environment import (
 )
 
 __all__ = ()
+
+logger = logging.getLogger(__name__)
 
 MANAGED_BY_HOST = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 _TELEMETRY = "DISABLE_TELEMETRY"
@@ -149,13 +152,12 @@ class ClaudeLaunch:
             view, account=self.account, interactive=self.interactive, passed=settled
         )
         stops = login.stops
-        if self.sources & {"project", "local"}:
+        if self.sources & {"project", "local"} and (why := self._unchecked()):
             stops += (
                 LaunchStop(
                     (),
-                    "this launch loads the project's Claude Code settings, and there is no record "
-                    "that they cannot redirect its login on this version; a launch confined by "
-                    "child_sandbox does not load them",
+                    f"this launch loads the project's Claude Code settings, and {why}; a launch "
+                    "confined by child_sandbox does not load them",
                 ),
             )
         added = {MANAGED_BY_HOST: "1"}
@@ -165,6 +167,35 @@ class ClaudeLaunch:
         elif login.selected & {*_CLAUDE_BACKENDS, *_CLAUDE_UNCOVERED_SWITCHES}:
             added[_TELEMETRY] = "1"
         return dataclasses.replace(login, stops=stops, carried=carried, added=added)
+
+    def _unchecked(self) -> str | None:
+        """Why nothing shows that a project's settings cannot redirect this launch's requests."""
+        from lionhub.providers.anthropic import claude_settings_probe as check
+        from lionhub.providers.anthropic.claude_code import resolve_claude_cli
+
+        if self.interactive:
+            # It is not handed the settings ``write_settings`` pins, and the check runs ``-p``.
+            return "an interactive session has no check that they cannot redirect its requests"
+        problem = check.settings_record_problem(resolve_claude_cli())
+        return None if problem is None else f"{problem}; `{check.PROBE_COMMAND}` makes the record"
+
+    def _warn_of_project_names(self) -> None:
+        """Name what a project's settings file sets and this child ignores, never the value."""
+        for source, name in (("project", "settings.json"), ("local", "settings.local.json")):
+            path = self.cwd / ".claude" / name
+            if source not in self.sources:
+                continue
+            try:
+                block = _env_block(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, RecursionError):
+                continue
+            ignored = sorted(block.keys() & {*_PROVIDER_NAMES, *_NETWORK_DEFAULTS, MANAGED_BY_HOST})
+            if ignored:
+                logger.warning(
+                    "%s sets %s; under the child_env allow-list a Claude Code child ignores that",
+                    path,
+                    ", ".join(ignored),
+                )
 
     def _settings_value(self) -> dict[str, Any]:
         from lionhub.agent.child_sandbox import _read_settings_value
@@ -177,6 +208,7 @@ class ClaudeLaunch:
         They outrank the project's files, so one of those cannot turn the switch off or choose the
         proxy. A proxy value or the passphrase can be a secret, so only this user can read *path*.
         """
+        self._warn_of_project_names()
         pinned = {MANAGED_BY_HOST: "1"}
         for name, unset in _NETWORK_DEFAULTS.items():
             pinned[name] = child_env.get(name, self.settings_env.get(name, "")) or unset
