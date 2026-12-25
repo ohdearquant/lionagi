@@ -325,6 +325,28 @@ def _no_child_sandbox_by_default(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
+def _close_the_scheduler_store():
+    """Close the store connection the process-wide scheduler keeps open.
+
+    Any schedule write opens it, and only a daemon shutdown closes it. Left open, its worker
+    thread outlives the test's event loop and can fail an unrelated test later on.
+    """
+    yield
+    engine = sys.modules.get("lionhub.orchestration.scheduler.engine")
+    service = getattr(getattr(engine, "scheduler", None), "_svc", None)
+    if getattr(service, "_db", None) is None:
+        return
+    import asyncio
+
+    # A loop of its own: asyncio.run would clear the thread's current loop for later tests.
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(service.close())
+    finally:
+        loop.close()
+
+
+@pytest.fixture(autouse=True)
 def _reset_plugin_registry():
     """Reset PluginRegistry's process-lifetime scan cache around every test.
 

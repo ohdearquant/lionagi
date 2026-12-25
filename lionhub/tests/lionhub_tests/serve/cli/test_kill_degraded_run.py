@@ -430,6 +430,8 @@ def _wire_agent(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(agent_mod, "resolve_persisted_effort", lambda *a, **kw: None)
 
     async def fake_teardown(ctx, *, status="completed", **_):
+        if ctx is not None:
+            await ctx["db"].close()
         return status
 
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", fake_teardown)

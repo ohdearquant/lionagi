@@ -168,6 +168,7 @@ def _operate_with_the_writer_held(monkeypatch, tmp_path, body):
         return "done"
 
     monkeypatch.setattr(agent_mod, "setup_agent_persist", setup)
+    monkeypatch.setattr(agent_mod, "teardown_agent_persist", _runs.teardown_agent_persist)
     monkeypatch.setattr(Branch, "operate", operate)
 
 
