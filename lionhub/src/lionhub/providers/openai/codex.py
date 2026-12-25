@@ -3767,7 +3767,6 @@ def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[s
     return _codex_home_auth_env(env) | _provider_env_keys(overrides)
 
 
-# TODO: migrate create_subprocess_exec + wait_for to anyio
 def _codex_login(request: CodexCodeRequest, plain: _PlainRequest, env: Mapping[str, str]) -> Login:
     """The one login this run would use, for the ``child_env`` allow-list.
 
@@ -3834,6 +3833,7 @@ def _selected_env_key(
     return key
 
 
+# TODO: migrate create_subprocess_exec + wait_for to anyio
 async def _ndjson_from_cli(
     request: CodexCodeRequest,
     *,
