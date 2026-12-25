@@ -21,6 +21,7 @@ import anyio
 import pytest
 
 from lionagi._errors import ConfigurationError
+from lionagi._errors import TimeoutError as LionTimeoutError
 from lionhub.agent._api_launch_policy import API_LAUNCH_SETTINGS
 from lionhub.orchestration.spawn import AgentProfile
 from lionhub.providers.anthropic.messages import AnthropicMessagesEndpoint
@@ -363,6 +364,35 @@ async def test_a_turn_past_the_timeout_ends_timed_out(leg):
     _, _, _, status, _ = await leg.run(_profile(api_tools="read"), timeout=1)
 
     assert status == "timed_out"
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_turn_is_saved_and_continued_once(leg, monkeypatch):
+    import lionhub.serve.cli.agent as agent_mod
+
+    loop_pass = agent_mod._api_loop_pass
+    prompts, saved = [], []
+
+    async def first_times_out(branch, instruction, *args, **kw):
+        prompts.append(instruction)
+        if len(prompts) == 1:
+            raise LionTimeoutError("the turn ran out of time")
+        return await loop_pass(branch, instruction, *args, **kw)
+
+    monkeypatch.setattr(agent_mod, "_api_loop_pass", first_times_out)
+    monkeypatch.setattr(
+        agent_mod, "save_last_branch_pointer", lambda run_id, branch_id: saved.append(branch_id)
+    )
+    leg.replies = [_last_round(), _answer("concluded")]
+
+    result, _, branch_id, status, _ = await leg.run(
+        _profile(api_tools="read"), timeout=600, resume_on_timeout=True
+    )
+
+    assert (result, status) == ("concluded", "completed")
+    assert len(prompts) == 2 and prompts[1].endswith("continue and conclude the task")
+    # The timed-out attempt and its continuation each leave the branch as the last one.
+    assert saved == [branch_id, branch_id]
 
 
 @pytest.mark.parametrize("value", ["coding", "Write", True, None, ["read"]])
