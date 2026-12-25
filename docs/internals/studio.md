@@ -757,6 +757,9 @@ allows ten conversations to use their full default byte allowance.
 The total and conversation limits account for registered rows. A refused
 total-budget write reports `attachment_storage_full`. The independent file
 sweep handles temporary and final files left behind by interrupted writes.
+A file it cannot remove is logged and tried again on the next pass, and the
+rest of the pass goes on. A setting that is not a positive integer refuses the
+upload with an error that names it.
 
 ## lionhub/src/lionhub/orchestration/schedule/declaration.py
 

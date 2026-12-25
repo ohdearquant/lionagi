@@ -83,7 +83,7 @@ async def _sweep_attachments() -> None:
         try:
             await _attachments().sweep()
         except Exception:  # noqa: BLE001 -- a failed sweep does not stop the daemon or the next sweep
-            _log.warning("Could not complete the Operator attachment sweep.")
+            _log.warning("Could not complete the Operator attachment sweep.", exc_info=True)
         await sleep(_ATTACHMENT_SWEEP_INTERVAL_SECONDS)
 
 
