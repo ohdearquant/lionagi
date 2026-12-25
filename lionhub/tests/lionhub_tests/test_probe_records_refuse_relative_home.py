@@ -16,7 +16,12 @@ import pytest
 
 from lionagi import _paths
 from lionagi._errors import ConfigurationError
-from lionhub.providers.anthropic import claude_deny_probe, claude_read_probe, claude_tools_probe
+from lionhub.providers.anthropic import (
+    claude_deny_probe,
+    claude_read_probe,
+    claude_settings_probe,
+    claude_tools_probe,
+)
 from lionhub.providers.openai import _codex_permissions, codex_read_probe, codex_tools_probe
 from lionhub.tools import seatbelt_link_probe, seatbelt_read_probe
 from lionhub.tools._seatbelt import SeatbeltPolicy
@@ -39,6 +44,10 @@ GATES: dict[str, tuple[str, Callable[[], object]]] = {
     "claude-read": (
         "the claude read probe records",
         lambda: claude_read_probe.read_record_path(*_BINARY),
+    ),
+    "claude-settings": (
+        "the claude settings probe records",
+        lambda: claude_settings_probe.settings_record_path(*_BINARY),
     ),
     "claude-tools": (
         "the claude tools probe records",

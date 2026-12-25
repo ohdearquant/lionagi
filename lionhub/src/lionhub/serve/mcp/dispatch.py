@@ -95,6 +95,7 @@ _PRELOAD_MODULES = (
     "lionagi.protocols.action.gate",
     "lionhub.providers.anthropic.accounts._router",
     "lionhub.providers.anthropic.claude_read_probe",
+    "lionhub.providers.anthropic.claude_settings_probe",
     "lionagi.service.accounts._scope",
     "lionhub.providers._chat_schemas",
     "lionhub.providers._child_env_preview",
