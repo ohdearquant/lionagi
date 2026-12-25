@@ -3773,29 +3773,50 @@ def _codex_login(request: CodexCodeRequest, plain: _PlainRequest, env: Mapping[s
     The selected model provider is resolved from the ``-c`` overrides over the user config in the
     child's own home, which a run that ignores that config does not read.
     """
-    from lionhub.providers.model_availability import _UNSET, _resolved_provider, _setting
-
     if {name.upper() for name in request.secret_fill_skip} >= {"CODEX_API_KEY"}:
         # Set only for a named account or home, whose stored sign-in is the login.
         return select_codex_login(env, account=True)
-    layers: list[Mapping[str, Any]] = list(_command_line_layers(plain))
+    layers = list(_command_line_layers(plain))
+    key = _selected_env_key(
+        layers, env, profile=plain.profile or None, user_config=not plain.ignore_user_config
+    )
+    return select_codex_login(env, env_key=None if request.oss else key)
+
+
+def _codex_session_login(env: Mapping[str, str], *, account: bool) -> Login:
+    """The one login an interactive codex session would use; *account* says it is the one stored
+    in a home chosen for it."""
+    if account:
+        return select_codex_login(env, account=True)
+    return select_codex_login(env, env_key=_selected_env_key([], env), interactive=True)
+
+
+def _selected_env_key(
+    layers: list[dict[str, Any]],
+    env: Mapping[str, str],
+    *,
+    profile: str | None = None,
+    user_config: bool = True,
+) -> str | None:
+    """The variable the selected model provider reads its key from; None when it names none."""
+    from lionhub.providers.model_availability import _UNSET, _resolved_provider, _setting
+
+    found: list[Mapping[str, Any]] = list(layers)
     try:
-        if not plain.ignore_user_config:
-            layers.append(_read_codex_config(codex_home_for_env(env) / "config.toml") or {})
-        provider = _resolved_provider(layers, plain.profile or None)
+        if user_config:
+            found.append(_read_codex_config(codex_home_for_env(env) / "config.toml") or {})
+        provider = _resolved_provider(found, profile)
     except ValueError as exc:
-        raise ConfigurationError(
-            f"child_env mode allow-list cannot tell which login codex would use: {exc}"
-        ) from None
-    key = _setting(layers, ("model_providers", provider, "env_key"))
-    if key is _UNSET or request.oss:
-        return select_codex_login(env)
+        raise ConfigurationError(f"cannot tell which login codex would use: {exc}") from None
+    key = _setting(found, ("model_providers", provider, "env_key"))
+    if key is _UNSET:
+        return None
     if not isinstance(key, str) or not key:
         raise ConfigurationError(
-            f"child_env mode allow-list: the env_key of codex model provider {provider!r} is not "
-            "a variable name."
+            f"cannot tell which login codex would use: the env_key of model provider {provider!r} "
+            "is not a variable name."
         )
-    return select_codex_login(env, env_key=key)
+    return key
 
 
 async def _ndjson_from_cli(

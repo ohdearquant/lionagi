@@ -354,6 +354,9 @@ interactive_sessions = Table(
     Column("exit_code", Integer),
     Column("accounts", Text, nullable=False, server_default=text("'[]'")),
     Column("updated_at", Float, nullable=False),
+    # How the session signed in, never a credential: account, home, stored or env:NAME[,NAME].
+    # NULL on a row written before the column, and where it could not be told.
+    Column("login", Text),
     CheckConstraint("provider IN ('claude_code','codex')", name="ck_interactive_sessions_provider"),
     CheckConstraint(
         "end_reason IS NULL OR end_reason IN ('exited','ended','found_dead','failed_to_start')",

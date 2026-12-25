@@ -272,6 +272,10 @@ MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
     ],
     # When a result_within head was found to have its completed result, so the deadline
     # pass reads it no more. NULL on rows written before the column and on unsettled heads.
+    "interactive_sessions": [
+        # How the session signed in, so a resume signs in the same way.
+        ("login", "TEXT"),
+    ],
     "schedule_result_heads": [
         ("settled_at", "REAL"),
     ],

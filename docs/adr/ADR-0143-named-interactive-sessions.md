@@ -47,6 +47,14 @@ without creating tables (a read-only open, or the compatibility open) and finds 
 that there are no interactive sessions: a list is empty and `show` answers not found, never an
 error.
 
+The row also holds `login`, how the session signed in and never a credential: `account`, `home` (a
+Codex home the profile chose), `stored` (the login kept in the machine's own Codex home) or
+`env:NAME[,NAME]`, the variables Codex could sign in with. It is a nullable column added after
+version 11 was released, and the version stays 11: a writable open adds it to a store that lacks it,
+and a build that does not know it neither reads nor writes it. It is null on a row written before
+it, on a row such a build writes, on a Claude Code session without an account, and where Codex's
+configuration could not be read.
+
 ### D2: Start
 
 `li session start NAME -a PROFILE [--account ACCOUNT] [--cwd DIR]` reads the provider, model,
@@ -112,6 +120,12 @@ shows a conversation behind it), when no conversation id was recorded, and when 
 exists. Its exit status is reported as a start's is. A Codex resume also refuses when the account's
 Codex home is not the one that wrote the conversation, because Codex finds a conversation only in
 the home that wrote it.
+
+Without an account, a Codex resume signs in as the row's `login` says. A session that signed in with
+a variable is handed that variable again, and the resume refuses and names it when it is not set. A
+login variable set since the start is not handed on. A resume also refuses when the Codex
+configuration now selects another login. A row with no recorded login resumes on the login stored in
+its Codex home, and a warning names the login variables left out.
 
 ### D6: End
 
@@ -185,6 +199,10 @@ run as they do in a session started by hand; lionagi gives them no path of its o
 - An end of a session whose program has exited records `exited` and signals nothing.
 - A resume of a session whose first launch never recorded its program as started refuses.
 - A program ended by a signal is recorded as -N and reported as 128 + N.
+- A Codex session started with a login variable is handed it again on resume; with the variable
+  unset, or with a configuration that now selects another login, the resume starts nothing. One
+  started on an account, on a chosen home or on the stored login is handed no login variable. A
+  store without the `login` column gains it at the next writable open.
 - A Codex resume across homes refuses, and a conversation another session has claimed is not
   taken again.
 - The machine channel refuses start and resume as unavailable, and the MCP catalog lists them as
