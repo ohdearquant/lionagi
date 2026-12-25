@@ -1,0 +1,336 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+"""Which variables of a launching environment a CLI child agent inherits.
+
+The names are the table in ADR-0041 Amendment 20, where each has its source. Everything here is a
+function of the mapping it is given: nothing reads this process's environment or a settings file,
+and nothing raises for a launch that must not start. The result carries the reasons instead, so a
+preview and a launch read the same answer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+__all__ = (
+    "Inherited",
+    "LaunchStop",
+    "Login",
+    "inherit",
+    "select_claude_code_login",
+    "select_codex_login",
+)
+
+_PROXY_NAMES = frozenset(
+    {"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"}
+)
+_INDEX_NAMES = frozenset(
+    "GOPROXY UV_DEFAULT_INDEX UV_INDEX UV_INDEX_URL UV_EXTRA_INDEX_URL PIP_INDEX_URL "
+    "PIP_EXTRA_INDEX_URL".split()
+)
+
+#: Rows that name no provider: every child is handed these.
+_COMMON_NAMES = (
+    frozenset(
+        "HOME PATH SHELL TMPDIR LOGNAME TERM TZ USER "
+        "LANG LC_ALL LC_COLLATE LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME "
+        "XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR "
+        "XDG_CONFIG_DIRS XDG_DATA_DIRS "
+        "NO_PROXY no_proxy SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE REQUESTS_CA_BUNDLE "
+        "NODE_EXTRA_CA_CERTS NODE_USE_ENV_PROXY "
+        "CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_TARGET CARGO_INCREMENTAL CARGO_NET_OFFLINE "
+        "RUSTC RUSTC_WRAPPER RUSTFLAGS RUSTUP_HOME RUSTUP_TOOLCHAIN "
+        "CC CXX CFLAGS CXXFLAGS LDFLAGS CMAKE_BUILD_TYPE CMAKE_GENERATOR CMAKE_TOOLCHAIN_FILE "
+        "CMAKE_PREFIX_PATH MACOSX_DEPLOYMENT_TARGET DEVELOPER_DIR SDKROOT TOOLCHAINS "
+        "GOPATH GOROOT GOOS GOARCH GOFLAGS GOCACHE GOMODCACHE GOTOOLCHAIN CGO_ENABLED "
+        "JAVA_HOME JAVA_OPTS GRADLE_USER_HOME GRADLE_OPTS "
+        "PYTHONPATH PYTHONUTF8 PYTHONIOENCODING "
+        "VIRTUAL_ENV CONDA_PREFIX UV_CACHE_DIR UV_PROJECT_ENVIRONMENT UV_PYTHON "
+        "LIONAGI_HOME LIONAGI_LOGINS_DIR LIONAGI_MCP_JOB_RUN_ID LIONAGI_DIR_TRUST_GATE "
+        "LIONAGI_HOOKS_DISPATCHING LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS".split()
+    )
+    | _PROXY_NAMES
+    | _INDEX_NAMES
+)
+
+_CLAUDE_NAMES = frozenset({"CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL"})
+#: The sign-in variables of Claude Code without a cloud backend, first match wins. A group signs
+#: in together.
+_CLAUDE_LOGIN_ORDER = (
+    ("ANTHROPIC_AUTH_TOKEN",),
+    ("ANTHROPIC_API_KEY",),
+    ("CLAUDE_CODE_OAUTH_TOKEN",),
+    ("ANTHROPIC_PROFILE",),
+    ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE"),
+)
+_CLAUDE_LOGIN_NAMES = frozenset(name for group in _CLAUDE_LOGIN_ORDER for name in group)
+#: Sign-in choices Claude Code reads that the list does not cover.
+_CLAUDE_UNCOVERED_SWITCHES = (
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_GATEWAY",
+    "CLAUDE_CODE_USE_MANTLE",
+)
+_CLAUDE_UNCOVERED_CREDENTIALS = (
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+    "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+)
+
+
+@dataclass(frozen=True)
+class _Backend:
+    names: frozenset[str]
+    logins: tuple[tuple[str, ...], ...]
+    """Alternative sign-ins, first match wins."""
+    prefix: str
+    """The cloud's own prefix: its library may choose an identity by any such name."""
+    ignored: frozenset[str] = frozenset()
+    """Names under the prefix that only another program reads."""
+
+
+_CLAUDE_BACKENDS = {
+    "CLAUDE_CODE_USE_BEDROCK": _Backend(
+        frozenset(
+            {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "ANTHROPIC_BEDROCK_BASE_URL"}
+        ),
+        (
+            ("AWS_BEARER_TOKEN_BEDROCK",),
+            ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"),
+        ),
+        "AWS_",
+    ),
+    "CLAUDE_CODE_USE_VERTEX": _Backend(
+        frozenset(
+            "CLOUD_ML_REGION ANTHROPIC_VERTEX_PROJECT_ID ANTHROPIC_VERTEX_BASE_URL "
+            "GOOGLE_CLOUD_PROJECT GCLOUD_PROJECT GOOGLE_CLOUD_QUOTA_PROJECT".split()
+        ),
+        (("GOOGLE_APPLICATION_CREDENTIALS",),),
+        "GOOGLE_",
+        frozenset(
+            "GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GOOGLE_GENAI_USE_GCA "
+            "GOOGLE_GENAI_API_VERSION GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL".split()
+        ),
+    ),
+    "CLAUDE_CODE_USE_FOUNDRY": _Backend(
+        frozenset({"ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL"}),
+        (("ANTHROPIC_FOUNDRY_AUTH_TOKEN",), ("ANTHROPIC_FOUNDRY_API_KEY",)),
+        "AZURE_",
+    ),
+}
+
+_CODEX_NAMES = frozenset({"CODEX_HOME"})
+_CODEX_LOGIN_ORDER = ("CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
+
+
+@dataclass(frozen=True)
+class LaunchStop:
+    """Why a launch must not start: the variables, and a sentence. Never a value."""
+
+    names: tuple[str, ...]
+    reason: str
+
+
+@dataclass(frozen=True)
+class Login:
+    """One provider's part of the list for one launch."""
+
+    selected: frozenset[str] = frozenset()
+    """The sign-in variables the child is handed; empty when it uses the login it stored."""
+    alternatives: frozenset[str] = frozenset()
+    """Every other variable this provider could sign in with."""
+    names: frozenset[str] = frozenset()
+    """The provider's other names."""
+    stops: tuple[LaunchStop, ...] = ()
+
+
+@dataclass(frozen=True)
+class Inherited:
+    """What a child inherits, and what was left behind and why. ``env`` holds values."""
+
+    env: dict[str, str]
+    left_out: dict[str, str]
+    """Each set name that does not pass, with the reason."""
+    stops: tuple[LaunchStop, ...] = ()
+
+    def __repr__(self) -> str:
+        return f"Inherited(names={sorted(self.env)!r}, stops={self.stops!r})"
+
+
+def _is_set(source: Mapping[str, str], name: str) -> bool:
+    return bool(source.get(name, "").strip())
+
+
+def _is_on(source: Mapping[str, str], switch: str) -> bool:
+    return source.get(switch, "").strip().lower() not in ("", "0", "false")
+
+
+def select_claude_code_login(
+    source: Mapping[str, str],
+    *,
+    account: bool = False,
+    interactive: bool = False,
+    passed: Iterable[str] = (),
+) -> Login:
+    """The login a Claude Code child would use, in the program's own order.
+
+    *account* says a named account's token is in *source* and is the login whatever else is set.
+    *passed* is the operator's ``child_env.pass``.
+    """
+    passed = frozenset(passed)
+    everything = _CLAUDE_LOGIN_NAMES.union(
+        _CLAUDE_BACKENDS, _CLAUDE_UNCOVERED_SWITCHES, _CLAUDE_UNCOVERED_CREDENTIALS
+    )
+    if account:
+        stops = ()
+        if _is_set(source, "ANTHROPIC_BASE_URL") and "ANTHROPIC_BASE_URL" not in passed:
+            stops = (
+                LaunchStop(
+                    ("ANTHROPIC_BASE_URL",),
+                    "the address was not set for the named account whose login would be sent to it",
+                ),
+            )
+        selected = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
+        return Login(selected, everything - selected, _CLAUDE_NAMES, stops)
+
+    uncovered = [name for name in _CLAUDE_UNCOVERED_SWITCHES if _is_on(source, name)]
+    uncovered += [name for name in _CLAUDE_UNCOVERED_CREDENTIALS if _is_set(source, name)]
+    refused = tuple(name for name in uncovered if name not in passed)
+    if refused:
+        stop = LaunchStop(refused, "it selects a login that is not on the list")
+        return Login(frozenset(), everything, _CLAUDE_NAMES, (stop,))
+
+    backends = [switch for switch in _CLAUDE_BACKENDS if _is_on(source, switch)]
+    choices = [*uncovered, *backends]
+    if uncovered:
+        # Named in pass, so it is the login; any other one that is set makes the choice unclear.
+        choices += [name for name in sorted(_CLAUDE_LOGIN_NAMES) if _is_set(source, name)]
+    if len(choices) > 1:
+        stop = LaunchStop(tuple(choices), "more than one login is selected")
+        return Login(frozenset(), everything, _CLAUDE_NAMES, (stop,))
+    if uncovered:
+        selected = frozenset(uncovered)
+        return Login(selected, everything - selected, _CLAUDE_NAMES)
+    if backends:
+        return _claude_backend_login(source, backends[0], everything, passed)
+
+    present = [
+        group for group in _CLAUDE_LOGIN_ORDER if any(_is_set(source, name) for name in group)
+    ]
+    selected = frozenset(present[0]) if present else frozenset()
+    stops = ()
+    if interactive and ("ANTHROPIC_API_KEY",) in present[:-1]:
+        later = present[present.index(("ANTHROPIC_API_KEY",)) + 1]
+        named = tuple(name for name in later if _is_set(source, name))
+        stops = (
+            LaunchStop(
+                ("ANTHROPIC_API_KEY", *named),
+                "an interactive session asks before it uses the API key, so either could be used",
+            ),
+        )
+    return Login(selected, everything - selected, _CLAUDE_NAMES, stops)
+
+
+def _claude_backend_login(
+    source: Mapping[str, str], switch: str, everything: frozenset[str], passed: frozenset[str]
+) -> Login:
+    backend = _CLAUDE_BACKENDS[switch]
+    group = next(
+        (group for group in backend.logins if any(_is_set(source, name) for name in group)), ()
+    )
+    selected = frozenset({switch, *group})
+    alternatives = everything.union(*backend.logins) - selected
+    names = _CLAUDE_NAMES | backend.names
+    unlisted = tuple(
+        sorted(
+            name
+            for name in source
+            if name.startswith(backend.prefix)
+            and _is_set(source, name)
+            and name not in selected | names | backend.ignored | passed
+        )
+    )
+    stops = ()
+    if unlisted:
+        stops = (LaunchStop(unlisted, "the cloud's own library may choose its identity by it"),)
+    return Login(selected, alternatives, names, stops)
+
+
+def select_codex_login(
+    source: Mapping[str, str],
+    *,
+    env_key: str | None = None,
+    account: bool = False,
+    interactive: bool = False,
+) -> Login:
+    """The login a Codex child would use.
+
+    *env_key* is the variable the selected model provider names, which is then the only login.
+    *account* says the login is the one stored in the child's ``CODEX_HOME``.
+    """
+    everything = frozenset({*_CODEX_LOGIN_ORDER, "OPENAI_API_KEY"})
+    if account:
+        return Login(frozenset(), everything, _CODEX_NAMES)
+    if env_key is not None:
+        return Login(frozenset({env_key}), everything - {env_key}, _CODEX_NAMES)
+    present = tuple(name for name in _CODEX_LOGIN_ORDER if _is_set(source, name))
+    selected = frozenset(present[:1])
+    stops = ()
+    if interactive and len(present) > 1:
+        stops = (LaunchStop(present, "an interactive session could use either"),)
+    return Login(selected, everything - selected, _CODEX_NAMES, stops)
+
+
+def _has_user_info(value: str) -> bool:
+    """Whether an address in *value* may carry a user name.
+
+    Any ``@`` counts. An address can be one of a list, follow a name (``name=address``) or lack a
+    scheme, and a URL parser misses the user name in some of those.
+    """
+    return "@" in value
+
+
+def inherit(
+    source: Mapping[str, str],
+    login: Login,
+    *,
+    passed: Iterable[str] = (),
+    declared: Iterable[str] = (),
+) -> Inherited:
+    """The listed variables of *source*, with *login*'s own and the operator's ``child_env.pass``.
+
+    *declared* is the secret lookup's names: one passes only as the selected login. An empty value
+    is kept, since a program can read it as a setting.
+    """
+    passed = frozenset(passed)
+    # The removal that runs after this compares names without regard to case; so does this.
+    secret = {name.upper() for name in declared}
+    listed = _COMMON_NAMES | login.names
+    env: dict[str, str] = {}
+    left_out: dict[str, str] = {}
+    stops = list(login.stops)
+    for name, value in source.items():
+        if name in login.selected:
+            env[name] = value
+        elif name.upper() in secret:
+            left_out[name] = "the secret lookup declares it, and it is not the selected login"
+        elif name in login.alternatives:
+            left_out[name] = "it is not the selected login"
+            if name in passed and value.strip():
+                stops.append(
+                    LaunchStop((name,), "child_env.pass does not add a second login to a child")
+                )
+        elif name in passed:
+            env[name] = value
+        elif name not in listed and not name.startswith("LIONAGI_MAX_SUBAGENTS"):
+            left_out[name] = "it is not on the list"
+        elif name in _PROXY_NAMES and _has_user_info(value):
+            left_out[name] = "its address carries a user name"
+            stops.append(LaunchStop((name,), "the proxy address carries a user name"))
+        elif name in _INDEX_NAMES and _has_user_info(value):
+            left_out[name] = "its address carries a user name"
+        else:
+            env[name] = value
+    return Inherited(env, left_out, tuple(stops))

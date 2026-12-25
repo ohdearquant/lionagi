@@ -1,0 +1,201 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+"""The list of variables a CLI child agent inherits, and the one login it is handed."""
+
+import pytest
+
+from lionhub.providers._child_environment import (
+    inherit,
+    select_claude_code_login,
+    select_codex_login,
+)
+
+
+def claude(source, *, passed=(), declared=(), **kwargs):
+    login = select_claude_code_login(source, passed=passed, **kwargs)
+    return inherit(source, login, passed=passed, declared=declared)
+
+
+def codex(source, *, passed=(), declared=(), **kwargs):
+    return inherit(source, select_codex_login(source, **kwargs), passed=passed, declared=declared)
+
+
+def stopped(result):
+    return {name for stop in result.stops for name in stop.names}
+
+
+def test_a_listed_name_passes_and_an_unlisted_one_does_not():
+    source = {"PATH": "/bin", "SENTRY_DSN": "x", "LC_ALL": "C", "LC_PLANTED": "x", "path": "x"}
+    result = claude(source)
+    assert result.env == {"PATH": "/bin", "LC_ALL": "C"}
+    assert set(result.left_out) == {"SENTRY_DSN", "LC_PLANTED", "path"}
+    assert not result.stops
+    assert claude(source, passed=["SENTRY_DSN"]).env["SENTRY_DSN"] == "x"
+
+
+def test_a_provider_name_reaches_that_provider_only():
+    source = {"CLAUDE_CONFIG_DIR": "c", "CODEX_HOME": "h", "GOOGLE_CLOUD_PROJECT": "p"}
+    assert set(claude(source).env) == {"CLAUDE_CONFIG_DIR"}
+    assert set(codex(source).env) == {"CODEX_HOME"}
+    vertex = {**source, "CLAUDE_CODE_USE_VERTEX": "1"}
+    assert "GOOGLE_CLOUD_PROJECT" in claude(vertex).env
+    assert "KHIVE_ACTOR" not in claude({"KHIVE_ACTOR": "a"}).env
+
+
+def test_the_subagent_limits_pass_in_every_form():
+    source = {"LIONAGI_MAX_SUBAGENTS": "4", "LIONAGI_MAX_SUBAGENTS_CODEX": "2", "LIONAGI_X": "1"}
+    assert set(claude(source).env) == {"LIONAGI_MAX_SUBAGENTS", "LIONAGI_MAX_SUBAGENTS_CODEX"}
+
+
+ORDER = [
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_FEDERATION_RULE_ID",
+]
+
+
+@pytest.mark.parametrize("first", range(len(ORDER)))
+def test_claude_code_is_handed_the_first_login_that_is_set(first):
+    result = claude(dict.fromkeys(ORDER[first:], "x"))
+    assert set(result.env) == {ORDER[first]}
+    assert not result.stops
+
+
+def test_an_empty_login_is_not_the_selected_one():
+    result = claude({"ANTHROPIC_API_KEY": " ", "CLAUDE_CODE_OAUTH_TOKEN": "x"})
+    assert set(result.env) == {"CLAUDE_CODE_OAUTH_TOKEN"}
+
+
+def test_an_interactive_session_stops_when_the_api_key_could_be_declined():
+    source = {"ANTHROPIC_API_KEY": "x", "CLAUDE_CODE_OAUTH_TOKEN": "y"}
+    assert not claude(source).stops
+    assert stopped(claude(source, interactive=True)) == set(source)
+    assert not claude({"ANTHROPIC_API_KEY": "x"}, interactive=True).stops
+    earlier = {"ANTHROPIC_AUTH_TOKEN": "x", "ANTHROPIC_API_KEY": "y"}
+    assert not claude(earlier, interactive=True).stops
+
+
+def test_a_cloud_backend_gets_its_own_names_only():
+    source = {
+        "CLAUDE_CODE_USE_BEDROCK": "1",
+        "AWS_REGION": "r",
+        "AWS_ACCESS_KEY_ID": "a",
+        "AWS_SECRET_ACCESS_KEY": "s",
+        "ANTHROPIC_API_KEY": "k",
+    }
+    result = claude(source)
+    assert set(result.env) == set(source) - {"ANTHROPIC_API_KEY"}
+    assert not result.stops
+    off = claude({**source, "CLAUDE_CODE_USE_BEDROCK": "0"})
+    assert set(off.env) == {"ANTHROPIC_API_KEY"}
+
+
+def test_an_unlisted_name_of_the_selected_cloud_stops_the_launch():
+    source = {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ROLE_ARN": "x"}
+    assert stopped(claude(source)) == {"AWS_ROLE_ARN"}
+    named = claude(source, passed=["AWS_ROLE_ARN"])
+    assert "AWS_ROLE_ARN" in named.env and not named.stops
+    assert not claude({"AWS_ROLE_ARN": "x"}).stops
+    foundry = {"CLAUDE_CODE_USE_FOUNDRY": "1", "AZURE_CLIENT_ID": "x"}
+    assert stopped(claude(foundry)) == {"AZURE_CLIENT_ID"}
+
+
+def test_a_gemini_name_beside_vertex_is_left_out_without_a_stop():
+    result = claude({"CLAUDE_CODE_USE_VERTEX": "1", "GOOGLE_API_KEY": "x"})
+    assert set(result.env) == {"CLAUDE_CODE_USE_VERTEX"}
+    assert not result.stops
+
+
+def test_a_login_choice_the_list_does_not_cover_stops_the_launch():
+    source = {"CLAUDE_CODE_USE_MANTLE": "1"}
+    assert stopped(claude(source)) == {"CLAUDE_CODE_USE_MANTLE"}
+    named = claude(source, passed=source)
+    assert named.env == source and not named.stops
+    both = {**source, "ANTHROPIC_API_KEY": "x"}
+    assert stopped(claude(both, passed=source)) == set(both)
+    descriptor = "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"
+    assert stopped(claude({descriptor: "3"})) == {descriptor}
+
+
+def test_two_backends_at_once_stop_the_launch():
+    source = {"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "1"}
+    assert stopped(claude(source)) == set(source)
+
+
+def test_pass_never_adds_a_second_login():
+    source = {"ANTHROPIC_AUTH_TOKEN": "x", "ANTHROPIC_API_KEY": "y"}
+    result = claude(source, passed=["ANTHROPIC_API_KEY"])
+    assert "ANTHROPIC_API_KEY" not in result.env
+    assert stopped(result) == {"ANTHROPIC_API_KEY"}
+    # It selects nothing for another provider.
+    other = codex(source, passed=["ANTHROPIC_API_KEY"])
+    assert set(other.env) == {"ANTHROPIC_API_KEY"} and not other.stops
+
+
+def test_a_named_account_is_the_only_login():
+    source = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_API_KEY": "k"}
+    result = claude(source, account=True)
+    assert set(result.env) == {"CLAUDE_CODE_OAUTH_TOKEN"} and not result.stops
+    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_MANTLE"):
+        named = claude({**source, name: "1"}, account=True, passed=[name])
+        assert name not in named.env and stopped(named) == {name}
+
+
+def test_an_address_beside_a_named_account_stops_unless_it_is_named():
+    source = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "https://gateway"}
+    assert claude(source).env == source
+    assert stopped(claude(source, account=True)) == {"ANTHROPIC_BASE_URL"}
+    named = claude(source, account=True, passed=["ANTHROPIC_BASE_URL"])
+    assert named.env == source and not named.stops
+
+
+def test_codex_is_handed_one_login():
+    source = {"CODEX_API_KEY": "a", "CODEX_ACCESS_TOKEN": "b", "OPENAI_API_KEY": "c", "MY_KEY": "d"}
+    assert set(codex(source).env) == {"CODEX_API_KEY"}
+    assert set(codex(source, env_key="MY_KEY").env) == {"MY_KEY"}
+    assert set(codex(source, env_key="OPENAI_API_KEY").env) == {"OPENAI_API_KEY"}
+    assert not codex(source, account=True).env
+    assert stopped(codex(source, interactive=True)) == {"CODEX_API_KEY", "CODEX_ACCESS_TOKEN"}
+    assert "CODEX_PLANTED" not in codex({"CODEX_PLANTED": "x"}).env
+
+
+def test_a_declared_name_passes_only_as_the_selected_login():
+    source = {"ANTHROPIC_API_KEY": "k", "Hook_Url": "u", "PATH": "/bin"}
+    declared = ["ANTHROPIC_API_KEY", "HOOK_URL"]
+    assert set(claude(source, declared=declared, passed=["Hook_Url"]).env) == {
+        "ANTHROPIC_API_KEY",
+        "PATH",
+    }
+    assert set(codex(source, declared=declared).env) == {"PATH"}
+
+
+@pytest.mark.parametrize("value", ["http://u:p@h:1", "u@h:1", "http://[bad@h"])
+def test_a_proxy_address_with_a_user_name_stops_the_launch(value):
+    result = claude({"HTTPS_PROXY": value, "https_proxy": "http://h:1"})
+    assert result.env == {"https_proxy": "http://h:1"}
+    assert stopped(result) == {"HTTPS_PROXY"}
+    named = claude({"HTTPS_PROXY": value}, passed=["HTTPS_PROXY"])
+    assert named.env == {"HTTPS_PROXY": value} and not named.stops
+
+
+@pytest.mark.parametrize(
+    "value", ["https://u:p@h/simple", "https://h/a https://u@h/b", "private=https://u:p@h/simple"]
+)
+def test_a_package_index_with_a_user_name_is_left_out(value):
+    result = claude({"UV_INDEX": value, "PIP_INDEX_URL": "https://h/simple"})
+    assert result.env == {"PIP_INDEX_URL": "https://h/simple"}
+    assert "UV_INDEX" in result.left_out and not result.stops
+
+
+def test_no_message_and_no_repr_holds_a_value():
+    source = {
+        "HTTPS_PROXY": "http://planted:planted@h",
+        "CLAUDE_CODE_OAUTH_TOKEN": "planted",
+        "SENTRY_DSN": "planted",
+        "ANTHROPIC_API_KEY": "planted",
+    }
+    result = claude(source, interactive=True)
+    assert result.stops and result.left_out
+    assert "planted" not in repr(result) + repr(result.left_out)

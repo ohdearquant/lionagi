@@ -39,6 +39,9 @@
     "lionhub/src/lionhub/providers/_chat_schemas.py": [
       "__all__ = (\"OpenAIChatCompletionsRequest\", \"uses_developer_messages\")"
     ],
+    "lionhub/src/lionhub/providers/_child_environment.py": [
+      "__all__ = (\n    \"Inherited\",\n    \"LaunchStop\",\n    \"Login\",\n    \"inherit\",\n    \"select_claude_code_login\",\n    \"select_codex_login\",\n)"
+    ],
     "lionhub/src/lionhub/providers/_empty_turn.py": [
       "__all__ = (\n    \"EMPTY_TURN_KEY\",\n    \"STDERR_TAIL_CHARS\",\n    \"empty_turn_chunk\",\n    \"empty_turn_error\",\n    \"is_empty_turn\",\n)"
     ],
@@ -389,6 +392,14 @@
       "UserMessage",
       "classify_openai_chat_model",
       "uses_developer_messages"
+    ],
+    "lionhub/src/lionhub/providers/_child_environment.py": [
+      "Inherited",
+      "LaunchStop",
+      "Login",
+      "inherit",
+      "select_claude_code_login",
+      "select_codex_login"
     ],
     "lionhub/src/lionhub/providers/_cli_subprocess.py": [
       "CLIExitError",
