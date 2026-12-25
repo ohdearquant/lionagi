@@ -42,9 +42,14 @@ Decision:
 - **What no list can grant.** The state-store settings, the Studio token and `LIONAGI_REMOTE_*`. A
   list that holds one is refused when the schedule is written. At launch they are removed whatever
   the row says.
-- **Who can add a name.** Whoever can write the schedule: someone with write access to the state store,
-  or a caller the Studio's write routes accept. That person already chooses the program, among those
-  the daemon's `LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` permits, with its arguments and its folder.
+- **Who can add a name.** Whoever writes the command, since the list is part of the same row or request
+  and nothing adds to it afterwards. For a schedule, that is someone with write access to the state
+  store, or a caller the Studio's write routes accept. For a Studio launch, it is the caller whose
+  request names the command, on a write route with the same check. No route takes a queued task, so
+  for one it is someone with write access to the state store. In all three, that person already
+  chooses the program with its arguments and its folder, among the programs the daemon's
+  `LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` permits, which is checked again each time a command line is
+  built. The names no list can grant, above, are refused or removed on all three.
   Committing a document changes no schedule. Its `passEnv` counts once such a person applies it, and so
   that a change to a committed file is not applied unseen, `li schedule apply` prints each name a
   schedule's list gains or loses, for a new schedule too, and with `--dry-run` as well. An `apply` that
