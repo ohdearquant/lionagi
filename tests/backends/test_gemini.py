@@ -172,7 +172,9 @@ def test_the_answer_is_its_text_without_its_thoughts(served):
         ({"candidatesTokenCount": 5, "totalTokenCount": 105}, 5, None),
         # a count of zero is left out: the total still holds the thoughts
         ({"thoughtsTokenCount": 20, "totalTokenCount": 120}, 20, 20),
+        # the total sums the prompt and the tool-use prompt apart: 100 + 7 leaves nothing written
         ({"totalTokenCount": 107, "toolUsePromptTokenCount": 7}, 0, None),
+        ({"totalTokenCount": 110, "toolUsePromptTokenCount": 7}, 3, None),
         # no total to read it from, or one that sums to less than the prompt: unknown
         ({"thoughtsTokenCount": 20}, None, 20),
         ({"totalTokenCount": 90}, None, None),
