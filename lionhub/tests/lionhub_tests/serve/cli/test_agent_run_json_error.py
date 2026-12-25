@@ -361,6 +361,7 @@ async def test_a_failed_run_with_no_decided_reason_and_no_exception_says_none_wa
     agent_mod, _real_teardown = _with_a_real_row(monkeypatch, tmp_path, operate_return="done")
 
     async def teardown(ctx, **kw):
+        await ctx["db"].close()
         return "failed"
 
     monkeypatch.setattr(agent_mod, "teardown_agent_persist", teardown)

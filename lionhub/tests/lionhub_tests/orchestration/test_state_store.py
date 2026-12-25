@@ -283,7 +283,12 @@ class TestOpenDb:
 def test_existing_store_path_does_not_raise(tmp_path, monkeypatch):
     """The accept arm: an existing file-backed store is left alone."""
     default = tmp_path / "state.db"
-    _run(StateDB(default).open())
+
+    async def create():
+        async with StateDB(default):
+            pass
+
+    _run(create())
     _configure(monkeypatch, default=default, url=None)
 
     require_file_store()  # must not raise
