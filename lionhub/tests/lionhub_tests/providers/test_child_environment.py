@@ -2,9 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The list of variables a CLI child agent inherits, and the one login it is handed."""
 
+import re
+from pathlib import Path
+
 import pytest
 
 from lionhub.providers._child_environment import (
+    _CLAUDE_BACKENDS,
+    _COMMON_NAMES,
     inherit,
     select_antigravity_login,
     select_claude_code_login,
@@ -44,9 +49,40 @@ def test_a_provider_name_reaches_that_provider_only():
     assert "KHIVE_ACTOR" not in claude({"KHIVE_ACTOR": "a"}).env
 
 
-def test_the_subagent_limits_pass_in_every_form():
-    source = {"LIONAGI_MAX_SUBAGENTS": "4", "LIONAGI_MAX_SUBAGENTS_CODEX": "2", "LIONAGI_X": "1"}
-    assert set(claude(source).env) == {"LIONAGI_MAX_SUBAGENTS", "LIONAGI_MAX_SUBAGENTS_CODEX"}
+def test_the_subagent_limits_pass_by_exact_name():
+    forms = ("", "_HEAVY", "_CLAUDE", "_CODEX", "_GEMINI", "_PI")
+    limits = {f"LIONAGI_MAX_SUBAGENTS{form}": "2" for form in forms}
+    source = {**limits, "LIONAGI_MAX_SUBAGENTS_PLANTED": "x", "LIONAGI_X": "1"}
+    assert claude(source).env == limits
+
+
+def test_the_names_are_the_ones_in_the_decision_record():
+    record = next(
+        path
+        for parent in Path(__file__).resolve().parents
+        if (path := parent / "docs/adr/ADR-0041-agent-specification-and-branch-construction.md")
+        and path.is_file()
+    )
+    text = record.read_text(encoding="utf-8")
+    table = text.split("\nThe list:\n", 1)[1].split("\n\nlionagi sets the agent depth", 1)[0]
+    # lionagi starts no Gemini CLI: its gemini-cli provider runs Antigravity CLI.
+    rows = [
+        row for row in table.splitlines() if row.startswith("| `") and "| Gemini CLI |" not in row
+    ]
+    written = {name for row in rows for name in re.findall(r"`(\w+)`", row.split("|")[1])}
+    assert {"PATH", "CODEX_HOME", "AGY_ADC_AUTH", "AWS_SESSION_TOKEN"} <= written
+
+    logins = [
+        select_codex_login({}),
+        select_claude_code_login({}),
+        *(select_claude_code_login({switch: "1"}) for switch in _CLAUDE_BACKENDS),
+        select_antigravity_login({}, api_key=True),
+        select_antigravity_login({"AGY_ADC_AUTH": "1"}),
+    ]
+    listed = _COMMON_NAMES.union(*(login.names for login in logins))
+    known = listed.union(*(login.selected | login.alternatives for login in logins))
+    assert written - known == set()
+    assert {n for n in listed - written if not n.startswith("LIONAGI_MAX_SUBAGENTS_")} == set()
 
 
 ORDER = [
@@ -77,6 +113,7 @@ def test_an_interactive_session_stops_when_the_api_key_could_be_declined():
     assert not claude({"ANTHROPIC_API_KEY": "x"}, interactive=True).stops
     earlier = {"ANTHROPIC_AUTH_TOKEN": "x", "ANTHROPIC_API_KEY": "y"}
     assert not claude(earlier, interactive=True).stops
+    assert not claude({**earlier, "CLAUDE_CODE_OAUTH_TOKEN": "z"}, interactive=True).stops
 
 
 def test_a_cloud_backend_gets_its_own_names_only():

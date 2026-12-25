@@ -50,7 +50,9 @@ _COMMON_NAMES = (
         "PYTHONPATH PYTHONUTF8 PYTHONIOENCODING "
         "VIRTUAL_ENV CONDA_PREFIX UV_CACHE_DIR UV_PROJECT_ENVIRONMENT UV_PYTHON "
         "LIONAGI_HOME LIONAGI_LOGINS_DIR LIONAGI_MCP_JOB_RUN_ID LIONAGI_DIR_TRUST_GATE "
-        "LIONAGI_HOOKS_DISPATCHING LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS".split()
+        "LIONAGI_HOOKS_DISPATCHING LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS "
+        "LIONAGI_MAX_SUBAGENTS LIONAGI_MAX_SUBAGENTS_HEAVY LIONAGI_MAX_SUBAGENTS_CLAUDE "
+        "LIONAGI_MAX_SUBAGENTS_CODEX LIONAGI_MAX_SUBAGENTS_GEMINI LIONAGI_MAX_SUBAGENTS_PI".split()
     )
     | _PROXY_NAMES
     | _INDEX_NAMES
@@ -223,9 +225,8 @@ def select_claude_code_login(
     ]
     selected = frozenset(present[0]) if present else frozenset()
     stops = ()
-    if interactive and ("ANTHROPIC_API_KEY",) in present[:-1]:
-        later = present[present.index(("ANTHROPIC_API_KEY",)) + 1]
-        named = tuple(name for name in later if _is_set(source, name))
+    if interactive and len(present) > 1 and present[0] == ("ANTHROPIC_API_KEY",):
+        named = tuple(name for name in present[1] if _is_set(source, name))
         stops = (
             LaunchStop(
                 ("ANTHROPIC_API_KEY", *named),
@@ -351,7 +352,7 @@ def inherit(
                 )
         elif name in passed:
             env[name] = value
-        elif name not in listed and not name.startswith("LIONAGI_MAX_SUBAGENTS"):
+        elif name not in listed:
             left_out[name] = "it is not on the list"
         elif name in _PROXY_NAMES and _has_user_info(value):
             left_out[name] = "its address carries a user name"
