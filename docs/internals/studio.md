@@ -1022,7 +1022,7 @@ declaration it adopted (`owner_key`, `managed_by`, `spec_version`,
 the zone the row was recorded firing in, confirmed only when the scheduler runs
 in that zone), and the next plan reports `UNCHANGED`.
 
-`--check-live` (`live_column_differences`) compares each managed row with the spec
+`--check-live` (`_live_column_differences`) compares each managed row with the spec
 stored for it. A plan cannot show this: it compares the declaration with the digest
 stored at the last write, so a row whose columns were changed since then still plans
 `UNCHANGED`. The expected columns are compiled again from the row's own
@@ -1031,7 +1031,8 @@ and a column no launch of the row reads is not compared. A row that differs is
 `DRIFTED`, with the names of the columns and never their values; a row with no
 usable stored resolution is `UNCHECKED`. Both exit 2, as a `BLOCKED` row does, and
 both rows stay in the document, which says what the spec says. A one-shot that has
-fired or was skipped is not a difference.
+fired, or was skipped once its instant passed, is not a difference; one whose instant
+is cleared while it is still ahead is.
 
 ## apps/studio/backend/src/lionagi_studio/services/playbooks.py
 

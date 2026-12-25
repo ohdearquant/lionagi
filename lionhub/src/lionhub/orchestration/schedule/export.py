@@ -35,8 +35,8 @@ from lionhub.orchestration.schedule.declaration import (
     ScheduleSetMetadata,
     Target,
     Trigger,
+    _live_column_differences,
     _resolve_playbook_target,
-    live_column_differences,
     resolve_member,
     row_cron_timezone,
 )
@@ -468,7 +468,7 @@ def convert_legacy_rows(
 def _live_check(row: dict[str, Any], member: ScheduleMember) -> tuple[str, str | None]:
     """The report status and message for a row compared with its stored spec."""
     try:
-        names = live_column_differences(row, member)
+        names = _live_column_differences(row, member)
     except ValueError as exc:
         return "UNCHECKED", str(exc)
     if names:

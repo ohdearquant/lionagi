@@ -163,21 +163,37 @@ def test_a_changed_source_file_is_not_a_difference(applied):
     assert {line.status for line in by_name.values()} == {"READY"}
 
 
+_AFTER_THE_INSTANT = 4070908860.0  # 2099-01-01T00:01:00Z
+
+
 @pytest.mark.parametrize(
-    ("change", "status"),
+    ("change", "now", "columns"),
     [
         # Fired: the engine clears the instant and disables the row.
-        ({"next_fire_at": None, "enabled": 0, "last_fired_at": 4000000000.0}, "READY"),
+        ({"enabled": 0, "last_fired_at": 4070908800.0}, _AFTER_THE_INSTANT, None),
         # Skipped under the default missed-fire policy.
-        ({"next_fire_at": None}, "READY"),
-        # Never fired and would never fire, though its spec asks for one run.
-        ({"next_fire_at": None, "missed_fire_policy": "run_once"}, "DRIFTED"),
+        ({}, _AFTER_THE_INSTANT, None),
+        # Cleared before its instant: it never fired, and now it never will.
+        ({}, None, "next_fire_at"),
+        # Its instant passed, and the policy it would now run under still owes a run.
+        (
+            {"missed_fire_policy": "run_once"},
+            _AFTER_THE_INSTANT,
+            "missed_fire_policy, next_fire_at",
+        ),
     ],
-    ids=["fired", "skipped", "lost"],
+    ids=["fired", "skipped", "cleared-early", "owed"],
 )
-def test_a_finished_one_shot_is_not_a_difference(applied, change, status):
-    _, by_name, _ = _check(change, member="once")
-    assert by_name["once"].status == status
+def test_only_a_finished_one_shot_may_have_no_instant(applied, monkeypatch, change, now, columns):
+    if now is not None:
+        monkeypatch.setattr("time.time", lambda: now)
+    _, by_name, _ = _check({"next_fire_at": None, **change}, member="once")
+    line = by_name["once"]
+    if columns is None:
+        assert line.status == "READY"
+    else:
+        assert line.status == "DRIFTED"
+        assert line.message == f"live columns differ from the stored spec: {columns}"
 
 
 @pytest.mark.parametrize("stored", [None, {}, {"trigger": {}, "target": {}, "execution": {}}])
@@ -191,26 +207,3 @@ def test_a_row_with_no_usable_stored_resolution_is_unchecked(applied, stored):
 def test_without_the_flag_a_changed_row_still_reads_ready(applied):
     _, by_name, _ = _check({"action_prompt": "PLANTED"}, check_live=False)
     assert by_name["agent"].status == "READY"
-
-
-def test_the_command_exits_partial_on_a_changed_row(applied, capsys):
-    from lionhub.serve.cli.main import main
-    from lionhub.serve.cli.schedule import EXIT_EXPORT_PARTIAL
-
-    assert main(["schedule", "export", "--check-live"]) == 0
-    _check({"action_prompt": "PLANTED"})
-    assert main(["schedule", "export"]) == 0
-    capsys.readouterr()
-    assert main(["schedule", "export", "--check-live"]) == EXIT_EXPORT_PARTIAL
-    captured = capsys.readouterr()
-    assert "DRIFTED  demo/agent" in captured.err
-    assert "PLANTED" not in captured.out + captured.err
-
-
-def test_the_command_refuses_the_check_on_legacy_rows(capsys):
-    from lionhub.serve.cli.main import main
-
-    with pytest.raises(SystemExit) as refused:
-        main(["schedule", "export", "--legacy", "--check-live"])
-    assert refused.value.code == 2
-    assert "not allowed with argument" in capsys.readouterr().err

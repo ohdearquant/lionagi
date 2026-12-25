@@ -1413,7 +1413,7 @@ async def _adopt_spec_differences(
     return differences
 
 
-def live_column_differences(row: dict[str, Any], member: ScheduleMember) -> list[str]:
+def _live_column_differences(row: dict[str, Any], member: ScheduleMember) -> list[str]:
     """The columns in which a managed row would launch differently from its stored spec.
 
     The columns are compiled again from the resolution stored with *member* at the last
@@ -1434,9 +1434,13 @@ def live_column_differences(row: dict[str, Any], member: ScheduleMember) -> list
     if (
         "next_fire_at" in expected
         and row.get("next_fire_at") is None
-        and (row.get("missed_fire_policy") == "skip" or row.get("last_fired_at") is not None)
+        and (
+            row.get("last_fired_at") is not None
+            or (row.get("missed_fire_policy") == "skip" and expected["next_fire_at"] <= time.time())
+        )
     ):
-        # A one-shot that fired or was skipped has no instant left, and may be disabled.
+        # A one-shot that fired, or was skipped once its instant passed, has no instant left
+        # and may be disabled. One cleared while its instant is still ahead has lost its run.
         del expected["next_fire_at"], expected["enabled"]
     if target["kind"] == "playbook" and "prompt" not in target and row.get("action_prompt") == "":
         # An older spec could not record an empty play input.
