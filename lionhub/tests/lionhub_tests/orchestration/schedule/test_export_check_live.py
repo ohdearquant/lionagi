@@ -175,14 +175,35 @@ _AFTER_THE_INSTANT = 4070908860.0  # 2099-01-01T00:01:00Z
         ({}, _AFTER_THE_INSTANT, None),
         # Cleared before its instant: it never fired, and now it never will.
         ({}, None, "next_fire_at"),
+        # The same, on a row that still says when it fired for an earlier instant.
+        ({"last_fired_at": 1000.0}, None, "next_fire_at"),
         # Its instant passed, and the policy it would now run under still owes a run.
         (
             {"missed_fire_policy": "run_once"},
             _AFTER_THE_INSTANT,
             "missed_fire_policy, next_fire_at",
         ),
+        (
+            {"missed_fire_policy": "run_once", "last_fired_at": 1000.0},
+            _AFTER_THE_INSTANT,
+            "missed_fire_policy, next_fire_at",
+        ),
+        # Under that policy, a run at the instant is the one it owed.
+        (
+            {"missed_fire_policy": "run_once", "enabled": 0, "last_fired_at": 4070908800.0},
+            _AFTER_THE_INSTANT,
+            "missed_fire_policy",
+        ),
     ],
-    ids=["fired", "skipped", "cleared-early", "owed"],
+    ids=[
+        "fired",
+        "skipped",
+        "cleared-early",
+        "cleared-early-fired-before",
+        "owed",
+        "owed-fired-before",
+        "paid",
+    ],
 )
 def test_only_a_finished_one_shot_may_have_no_instant(applied, monkeypatch, change, now, columns):
     if now is not None:

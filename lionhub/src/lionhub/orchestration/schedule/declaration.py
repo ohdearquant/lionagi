@@ -1431,16 +1431,18 @@ def _live_column_differences(row: dict[str, Any], member: ScheduleMember) -> lis
         expected["resolved_timezone"] = trigger.get("timezone")
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("the row stores no usable resolution to compare with") from exc
+    instant = expected.get("next_fire_at")
     if (
-        "next_fire_at" in expected
+        instant is not None
         and row.get("next_fire_at") is None
+        and instant <= time.time()
         and (
-            row.get("last_fired_at") is not None
-            or (row.get("missed_fire_policy") == "skip" and expected["next_fire_at"] <= time.time())
+            row.get("missed_fire_policy") == "skip" or (row.get("last_fired_at") or 0.0) >= instant
         )
     ):
-        # A one-shot that fired, or was skipped once its instant passed, has no instant left
-        # and may be disabled. One cleared while its instant is still ahead has lost its run.
+        # A one-shot whose instant has passed, fired then or skipped, has no instant left and may
+        # be disabled. One cleared while its instant is ahead has lost its run, whatever it fired
+        # before: a write that gives it a new instant keeps the old `last_fired_at`.
         del expected["next_fire_at"], expected["enabled"]
     if target["kind"] == "playbook" and "prompt" not in target and row.get("action_prompt") == "":
         # An older spec could not record an empty play input.
