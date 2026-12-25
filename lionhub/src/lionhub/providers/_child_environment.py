@@ -368,6 +368,19 @@ def select_antigravity_login(source: Mapping[str, str], *, api_key: bool = False
     return Login(frozenset(), everything)
 
 
+def select_no_login(source: Mapping[str, str]) -> Login:
+    """For a command that signs in to nothing, such as a version read: every login stays out."""
+    claude = _CLAUDE_LOGIN_NAMES.union(
+        _CLAUDE_BACKENDS, _CLAUDE_UNCOVERED_SWITCHES, _CLAUDE_UNCOVERED_CREDENTIALS
+    )
+    everything = claude.union(
+        _CODEX_LOGIN_ORDER,
+        {"OPENAI_API_KEY"},
+        *(group for backend in _CLAUDE_BACKENDS.values() for group in backend.logins),
+    )
+    return Login(frozenset(), everything, _CODEX_NAMES | {"CLAUDE_CONFIG_DIR"})
+
+
 def select_pi_login(key_name: str) -> Login:
     """The login a Pi child would use: the one variable its provider's key is read from."""
     return Login(frozenset({key_name}))

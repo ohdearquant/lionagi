@@ -1330,6 +1330,9 @@ def read_record_path(resolved: str, version: str, sha256: str) -> Path:
 
 def _binary_version(binary: str) -> str | None:
     """The first ``N.N.N`` ``binary --version`` prints, or None when it cannot be read."""
+    from lionhub.providers._cli_subprocess import command_env
+
+    env = command_env()
     try:
         proc = subprocess.run(  # noqa: S603 -- the binary being probed and a literal flag
             [binary, "--version"],
@@ -1339,6 +1342,7 @@ def _binary_version(binary: str) -> str | None:
             timeout=20,
             check=False,
             stdin=subprocess.DEVNULL,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None

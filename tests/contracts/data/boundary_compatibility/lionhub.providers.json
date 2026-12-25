@@ -402,6 +402,7 @@
       "select_antigravity_login",
       "select_claude_code_login",
       "select_codex_login",
+      "select_no_login",
       "select_pi_login",
       "take_inherited_names",
       "with_child_values"
@@ -413,6 +414,7 @@
       "build_declarative_cli_args",
       "claude_code_auth_env",
       "cli_fallback_bin_dirs",
+      "command_env",
       "declarative_cli_flags",
       "discover_cli",
       "end_child_group",

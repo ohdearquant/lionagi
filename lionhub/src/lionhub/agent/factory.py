@@ -2169,6 +2169,7 @@ def _discover_ambient_codex_mcp_server_names(env: Mapping[str, str] | None = Non
             return set(mcp_servers)
         return set()
 
+    from lionhub.providers._cli_subprocess import command_env
     from lionhub.providers.openai.codex import CODEX_CLI
 
     if CODEX_CLI is None:
@@ -2185,7 +2186,7 @@ def _discover_ambient_codex_mcp_server_names(env: Mapping[str, str] | None = Non
             # directories discover_cli searches after it: the child's environment may carry
             # no PATH at all, and the run still starts.
             [CODEX_CLI, "mcp", "list", "--json"],
-            env=None if env is None else dict(env),
+            env=command_env(env),
             capture_output=True,
             text=True,
             timeout=15,

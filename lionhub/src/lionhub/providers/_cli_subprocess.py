@@ -73,7 +73,9 @@ from lionhub.providers._child_environment import (
     _switch,
     inherit,
     refuse_stopped_launch,
+    select_no_login,
     take_inherited_names,
+    with_child_values,
 )
 from lionhub.providers._subagent_admission import (
     ACCOUNT_CAP_ENV,
@@ -212,6 +214,43 @@ def _apply_child_env(
     today = frozenset((auth_env(source) if callable(auth_env) else auth_env) or ())
     child = {n: v for n, v in source.items() if n in result.env or n not in inherited}
     return child, login.selected | settings.passed | (today & chosen)
+
+
+def command_env(
+    env: Mapping[str, str] | None = None,
+    select_login: Callable[[Mapping[str, str]], Login] | None = None,
+) -> dict[str, str]:
+    """The environment for a provider command that is not an agent run: a version read or a listing.
+
+    *env* is as for ``with_child_values``. In ``inherit`` mode it comes back whole. In ``allow-list``
+    mode the list applies, with the login *select_login* picks; without one the command is handed no
+    login, and nothing stops it, since the run it belongs to reports the same variable.
+    """
+    from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
+    from lionagi.settings import SettingsLocationError
+    from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
+
+    built = with_child_values(env)
+    inherited = take_inherited_names(built)
+    try:
+        lookup = resolve_secret_lookup_config().lookup
+    except SettingsLocationError as exc:
+        raise ConfigurationError(str(exc)) from None
+    declared = () if lookup is None else lookup.names
+    if select_login is not None:
+        listed, _ = _apply_child_env(built, inherited, select_login, None, declared)
+        return dict(listed or {})
+    settings = resolve_child_env(declared=declared)
+    if settings.mode != ALLOW_LIST or inherited is None:
+        return built
+    source = {name: value for name, value in built.items() if name in inherited}
+    login = select_no_login(source)
+    kept = inherit(source, login, passed=settings.passed, declared=declared).env
+    return {
+        name: value
+        for name, value in built.items()
+        if name in kept or (name not in inherited and name not in login.alternatives)
+    }
 
 
 def spawned_pgid(pid: int) -> int:
