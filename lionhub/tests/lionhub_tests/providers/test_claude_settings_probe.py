@@ -6,6 +6,7 @@ import contextlib
 import http.client
 import json
 import os
+import ssl
 import sys
 from pathlib import Path
 
@@ -15,7 +16,10 @@ from lionhub.agent.child_sandbox import _probe_record_dir_entries
 from lionhub.providers.anthropic import claude_settings_probe as probe_module
 from lionhub.providers.anthropic._child_env import MANAGED_BY_HOST
 
-_PROXIES = {"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"}
+_PROXIES = {
+    "http": ("HTTP_PROXY", "http_proxy"),
+    "https": ("HTTPS_PROXY", "https_proxy"),
+}
 
 
 class _Claude:
@@ -27,10 +31,10 @@ class _Claude:
         self.runs = 0
 
     @contextlib.contextmanager
-    def serve(self, app):
-        url = f"http://listener-{len(self.apps)}"
-        self.apps[url] = app
-        yield url
+    def serve(self, app, tls):
+        host = f"listener-{len(self.apps)}"
+        self.apps[host] = app
+        yield host
 
     def _env(self, env, cwd, settings):
         def block(path):
@@ -49,8 +53,9 @@ class _Claude:
             switch = {**env, **pinned, **project}.get(MANAGED_BY_HOST)
         if switch == "1" and self.broken != "no_switch":
             project.pop("ANTHROPIC_BASE_URL", None)
-        if self.broken == "project_proxy_wins":
-            pinned = {k: v for k, v in pinned.items() if k not in _PROXIES}
+        for scheme, names in _PROXIES.items():
+            if self.broken == f"project_{scheme}_proxy_wins":
+                pinned = {k: v for k, v in pinned.items() if k not in names}
         return {**env, **project, **pinned}
 
     def __call__(self, argv, env, cwd):
@@ -60,9 +65,12 @@ class _Claude:
         messages = []
         while True:
             now = first if self.broken == "never_reads_again" else self._env(env, cwd, settings)
-            url = next((now[n] for n in sorted(_PROXIES) if now.get(n)), now["ANTHROPIC_BASE_URL"])
+            url = now["ANTHROPIC_BASE_URL"]
+            url = next((now[n] for n in _PROXIES[url.split(":")[0]] if now.get(n)), url)
             body = json.dumps({"tools": [{}], "messages": messages}).encode()
-            _, _, answer = self.apps[url].answer("POST", "/v1/messages?beta=true", body)
+            _, _, answer = self.apps[url.split("://")[1]].answer(
+                "POST", "/v1/messages?beta=true", body
+            )
             call = json.loads(answer)["content"][0]
             if call["type"] != "tool_use":
                 return 0
@@ -109,7 +117,8 @@ def _named(*parts):
     [
         ("no_switch", _named("address")),
         ("file_turns_the_switch_off", _named("address", "switch")),
-        ("project_proxy_wins", _named("proxy")),
+        ("project_http_proxy_wins", _named("http_proxy")),
+        ("project_https_proxy_wins", _named("https_proxy")),
         # The control never reaches the listener either, so the case proves nothing.
         ("never_reads_again", _named("during")),
         ("settings_replace_the_block", _named("ordinary")),
@@ -155,6 +164,22 @@ def test_a_passing_record_counts_for_the_binary_it_names(binary):
     assert "another format or binary" in problem(binary).replace("of another", "another")
 
 
+def test_a_binary_changed_in_place_is_read_again_whatever_its_times_say(binary):
+    probe_module.write_record(binary, _PASSED, {})
+    assert probe_module.settings_record_problem(binary) is None
+    before = os.stat(binary)
+    text = Path(binary).read_text()
+    Path(binary).write_text(text.replace("'", '"'))
+    os.utime(binary, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(binary)
+    assert (after.st_size, after.st_mtime_ns, after.st_ino) == (
+        before.st_size,
+        before.st_mtime_ns,
+        before.st_ino,
+    )
+    assert "there is no record" in probe_module.settings_record_problem(binary)
+
+
 def _identity(binary):
     read = probe_module.read_probe
     resolved = os.path.realpath(binary)
@@ -164,11 +189,11 @@ def _identity(binary):
 @pytest.mark.parametrize("arm", [{"passed": False}, {"passed": "yes"}, None])
 def test_a_record_with_an_arm_that_did_not_pass_does_not_count(binary, arm):
     arms = dict(_PASSED)
-    del arms["proxy_local_during"]
+    del arms["https_proxy_local_during"]
     if arm is not None:
-        arms["proxy_local_during"] = arm
+        arms["https_proxy_local_during"] = arm
     probe_module.write_record(binary, arms, {})
-    assert "did not pass the check of them (proxy_local_during)" in (
+    assert "did not pass the check of them (https_proxy_local_during)" in (
         probe_module.settings_record_problem(binary)
     )
 
@@ -186,12 +211,23 @@ def test_a_confined_child_may_not_edit_the_records(binary):
     }
 
 
-def test_a_client_that_tunnels_through_the_listener_is_answered():
+@pytest.mark.parametrize("tunnel", [False, True])
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_the_listener_answers_both_schemes_directly_and_in_a_tunnel(tmp_path, scheme, tunnel):
+    trusted, tls = probe_module._certificate(tmp_path)
     app = probe_module._Listener([])
-    with probe_module._serve(app) as url:
-        connection = http.client.HTTPConnection(url.removeprefix("http://"), timeout=10)
-        connection.set_tunnel("stand-in.invalid", 80)
-        connection.request("POST", "/v1/messages", b"{}")
-        assert connection.getresponse().status == 200
+    with probe_module._serve(app, tls) as host:
+        if scheme == "https":
+            trust = ssl.create_default_context(cafile=trusted)
+            connection = http.client.HTTPSConnection(host, timeout=10, context=trust)
+        else:
+            connection = http.client.HTTPConnection(host, timeout=10)
+        if tunnel:
+            connection.set_tunnel("127.0.0.1", 443)
+        # The second request goes over the same connection.
+        for _ in range(2):
+            connection.request("POST", "/v1/messages", b"{}")
+            response = connection.getresponse()
+            assert response.status == 200 and response.read()
         connection.close()
-    assert app.seen == ["CONNECT stand-in.invalid:80", "POST /v1/messages"]
+    assert app.seen == ["CONNECT 127.0.0.1:443"] * tunnel + ["POST /v1/messages"] * 2

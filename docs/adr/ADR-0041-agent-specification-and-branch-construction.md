@@ -288,7 +288,9 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   nothing.
 - Claude Code: the real program, started without a proxy, sends nothing to a local proxy that a project
   or project-local settings file names together with a CA bundle, before launch or during the run. With
-  an operator's own proxy set, its requests go there and not to the project's. The same runs without the
+  an operator's own proxy set, its requests go there and not to the project's. This is measured for
+  `HTTP_PROXY` with a plain HTTP address and for `HTTPS_PROXY` with an HTTPS address, each in both
+  spellings; the HTTPS address uses a certificate made for the check. The same runs without the
   switch and the `--settings` block do reach the project's proxy, or the check proves nothing. Both are
   left out because the switch alone may already keep the project's proxy out.
 - Claude Code: `allow-list` cannot be selected for it before both checks above have passed on the real
