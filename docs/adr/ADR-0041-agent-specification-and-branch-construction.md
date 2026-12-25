@@ -277,8 +277,10 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
 - Claude Code: `allow-list` cannot be selected for it before both checks above have passed on the real
   program. On a version where either fails, an `allow-list` launch that loads project or project-local
   settings stops and says why, whether `allow-list` was chosen or is the default. A launch that loads
-  neither is not affected. The result names the Claude Code version it ran on, and the checks are run
-  again on a new version before the claim is made for it.
+  neither is not affected. A version with no recorded result is treated as one that failed. The result
+  is a probe record under `LIONAGI_HOME`, beside the other Claude Code probe records, named by the
+  program's path, version and SHA-256. The probe command that runs the checks writes it, and the operator
+  runs that command again after each Claude Code update. A launch only reads the record.
 - A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A
@@ -304,8 +306,13 @@ Limits:
   over one pinned in an organization's managed settings. The organization's `availableModels` list still
   applies. The documentation does not say whether an address in managed settings is ignored too. That is
   checked before `allow-list` is the default.
-- The network route is held by name. A variable that changes Claude Code's route or its trusted
-  certificates and is not in the list above could still be set by a project settings file.
+- Where a project's settings load, that project is trusted. The allow-list and the pinned names do not
+  protect against it. In a `-p` session Claude Code shows no trust prompt and runs the hooks committed
+  in the repository's `.claude/settings.json`, and a hook command has the user's full permissions
+  (<https://code.claude.com/docs/en/hooks>), inside whatever confinement the child has. A longer list
+  of names would not change that. A route or certificate variable that is not listed above could also
+  still be set there. A project that is not trusted is launched with the confined child
+  (`child_sandbox`), which does not load its settings.
 - Whether Codex or Gemini CLI takes an address from a project file has not been checked, and is checked
   before `allow-list` is the default.
 - A value written into a free-form flag variable such as `CFLAGS` or `GRADLE_OPTS` passes, whatever it
