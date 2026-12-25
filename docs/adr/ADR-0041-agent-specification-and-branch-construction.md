@@ -72,6 +72,18 @@ Decision:
   `subscription_accounts.py` already knows outranks a subscription token and the list lacks. With a
   cloud backend selected, it also covers any set name with that cloud's prefix (`AWS_`, `AZURE_` or
   `GOOGLE_`) that would not pass, because the cloud's own library may choose its identity by it.
+- **`child_env.pass` never adds a second login.** A name in the child's own provider's login order is
+  not admitted by `pass`: when it is set and is not the selected login, the launch stops and names it.
+  The same name in `pass` still reaches a child of another provider, where it selects nothing. A login
+  choice the list does not cover, once named in `pass`, is the selected login, and any other login that
+  is set stops the launch. With a named account, the account is always the selected login, and `pass`
+  admits neither kind.
+- **An endpoint address belongs to the login set beside it.** `ANTHROPIC_BASE_URL` and the other
+  provider address names decide where the login is sent. An address and a login from the launching
+  environment, from the operator's own secret lookup or from the program's stored login are one
+  operator's choice, and gateways depend on that, so they pass together. A named account's login comes
+  from the account, and an address in the environment was not set for it. That launch stops and names
+  the variable, unless the operator names it in `child_env.pass`, or a profile sets it.
 - **A selected login that is missing stops the launch.** When a profile, an account or a provider
   configuration selects a login whose variable is unset after the secret lookup has run, the launch
   fails with a configuration error before any process starts. It never falls through to another
@@ -98,8 +110,8 @@ Decision:
   `shell_environment_policy.exclude`, merged with the user's own entries. This is claimed as working
   only after a check of a real command's environment.
 - **Configuration.** `child_env` has two keys, `mode` (`inherit` or `allow-list`) and `pass`, a list of
-  exact names. `pass` admits any name except a declared one, the Studio credentials and the state-store
-  settings. It is read from the global settings file only. A project file that carries it is
+  exact names. `pass` admits any name except a declared one, a second login as above, the Studio
+  credentials and the state-store settings. It is read from the global settings file only. A project file that carries it is
   ignored with one warning, as `child_sandbox` is, because a repository must not widen what an agent
   launched in it receives. A malformed value stops the launch.
 - **Two releases.** In the first, `inherit` is the default. A command prints, for a provider, which set
@@ -193,6 +205,10 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   agent", interactive sessions included.
 - With every login name of a provider set, only the selected one arrives. A selected login that is
   unset starts no process, and neither does a set backend switch the list lacks.
+- With a named account, an API key set in the environment and named in `child_env.pass` starts no
+  process. Without an account, a second login of the same provider named there starts none either.
+- With a named account and a provider address set in the environment, no process starts, so the
+  account's token is sent nowhere. Once the address is named in `child_env.pass`, both arrive.
 - A profile's own variable arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A
@@ -206,6 +222,8 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
 
 Limits:
 
+- lionagi does not judge whether an endpoint address is a safe one. Whoever can set the launching
+  environment can already read the login in it.
 - A value written into a free-form flag variable such as `CFLAGS` or `GRADLE_OPTS` passes, whatever it
   holds.
 - A Claude Code settings file can add variables in its `env` block after the child starts. lionagi
