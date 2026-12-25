@@ -155,6 +155,7 @@ class _Rows(Protocol):
     def put_message(self, row: dict) -> None: ...
     def messages(self, session_id: str) -> list[dict]: ...
     def call(self, call_id: str) -> dict | None: ...
+    def last_call(self, session_id: str, turn: int) -> dict | None: ...
     def calls(self, session_id: str) -> list[dict]: ...
     def put_call(self, row: dict) -> None: ...
     def set_call(self, call_id: str, cols: dict) -> None: ...
@@ -309,8 +310,7 @@ class _TableStore:
 
         def write(t: _Rows) -> str:
             _held_run(t, run.id)
-            mine = [c for c in t.calls(run.id) if c["turn"] == turn]
-            last = mine[-1] if mine else None
+            last = t.last_call(run.id, turn)
             if last is not None and last["status"] == "open" and not _differs(last, fields):
                 return last["id"]
             attempt = (last["attempt"] if last is not None else 0) + 1
@@ -491,12 +491,17 @@ class _MemoryRows:
         held = self.s._calls.get(call_id)
         return dict(held) if held is not None else None
 
+    def last_call(self, session_id: str, turn: int) -> dict | None:
+        call_id = self.s._last_calls.get((session_id, turn))
+        return self.call(call_id) if call_id is not None else None
+
     def calls(self, session_id: str) -> list[dict]:
         mine = [c for c in self.s._calls.values() if c["session_id"] == session_id]
         return [dict(c) for c in sorted(mine, key=lambda c: (c["turn"], c["attempt"]))]
 
     def put_call(self, row: dict) -> None:
         self.s._calls[row["id"]] = dict(row)
+        self.s._last_calls[row["session_id"], row["turn"]] = row["id"]
 
     def set_call(self, call_id: str, cols: dict) -> None:
         self.s._calls[call_id].update(cols)
@@ -527,6 +532,9 @@ class MemoryStore(_TableStore):
         self._runs: dict[str, dict] = {}
         self._messages: dict[str, dict[int, dict]] = {}
         self._calls: dict[str, dict] = {}
+        self._last_calls: dict[
+            tuple[str, int], str
+        ] = {}  # a turn's newest call: attempts only go up
         self._steps: dict[str, dict[int, dict]] = {}
 
     async def _tx(self, fn: Callable[[_Rows], _T], *, write: bool) -> _T:
@@ -600,6 +608,13 @@ class _SqliteRows:
 
     def call(self, call_id: str) -> dict | None:
         return self._one("SELECT * FROM calls WHERE id = ?", call_id)
+
+    def last_call(self, session_id: str, turn: int) -> dict | None:
+        return self._one(
+            "SELECT * FROM calls WHERE session_id = ? AND turn = ? ORDER BY attempt DESC LIMIT 1",
+            session_id,
+            turn,
+        )
 
     def calls(self, session_id: str) -> list[dict]:
         return self._all(

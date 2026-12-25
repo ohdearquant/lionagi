@@ -140,6 +140,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol
@@ -435,31 +436,34 @@ class ProxyRecorder:
         return 403, "text/plain", b"refused by the read probe"
 
 
-def _handler(app: _App) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def _any(self) -> None:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length > 0 else b""
-            status, content_type, payload = app.answer(self.command, self.path, body)
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(payload)
+class _Handler(BaseHTTPRequestHandler):
+    """Answers every request on one connection from *app*."""
 
-        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_CONNECT = _any  # noqa: N815
+    def __init__(self, app: _App, *args: Any) -> None:
+        self._app = app
+        super().__init__(*args)  # serves the connection before it returns
 
-        def log_message(self, *args: object) -> None:
-            return None
+    def _any(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length > 0 else b""
+        status, content_type, payload = self._app.answer(self.command, self.path, body)
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
 
-    return Handler
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_CONNECT = _any  # noqa: N815
+
+    def log_message(self, *args: object) -> None:
+        return None
 
 
 @contextlib.contextmanager
 def _serve(app: _App) -> Iterator[str]:
     """Serve ``app`` on 127.0.0.1 for the length of the block; yield its base URL."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(app))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Handler, app))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

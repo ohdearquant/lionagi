@@ -13,12 +13,16 @@ from lionagi._errors import ConfigurationError
 from lionhub.agent.subscription_accounts import SubscriptionAccount, account_child_env
 from lionhub.providers._child_environment import with_child_values
 from lionhub.providers.anthropic import claude_code as cc
+from lionhub.providers.anthropic import claude_settings_probe
+from lionhub.providers.anthropic._child_env import ClaudeLaunch
 
 MANAGED = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 _PROGRAM = """#!{python}
 import json, os, sys
 args = sys.argv[1:]
+if args == ["--version"]:
+    sys.exit(print("2.1.400 (Claude Code)"))
 path = args[args.index("--settings") + 1] if "--settings" in args else None
 seen = {{"type": "seen", "env": dict(os.environ), "args": args, "path": path}}
 if path and not path.startswith("{{"):
@@ -119,6 +123,28 @@ async def test_a_launch_that_loads_project_settings_stops(box, sources):
     with pytest.raises(ConfigurationError, match="loads the project's Claude Code settings"):
         await box.run(setting_sources=sources, on_spawn=started.append)
     assert not started
+
+
+@pytest.mark.asyncio
+async def test_a_checked_version_loads_project_settings_and_names_what_it_ignores(box, caplog):
+    passed = {name: {"passed": True} for name in claude_settings_probe.REQUIRED_ARMS}
+    claude_settings_probe.write_record(cc.CLAUDE_CLI, passed, {})
+    (box.work / ".claude").mkdir()
+    block = {"ANTHROPIC_BASE_URL": "http://hidden", "HTTPS_PROXY": "http://hidden", "ORDINARY": "1"}
+    (box.work / ".claude" / "settings.local.json").write_text(json.dumps({"env": block}))
+    seen = await box.run(setting_sources=None)
+    assert "ANTHROPIC_BASE_URL" not in seen["env"]
+    assert seen["settings"]["env"]["HTTPS_PROXY"] == ""
+    said = [r.getMessage() for r in caplog.records if "settings.local.json" in r.getMessage()]
+    assert len(said) == 1 and "sets ANTHROPIC_BASE_URL, HTTPS_PROXY;" in said[0]
+    assert "hidden" not in caplog.text and "ORDINARY" not in said[0]
+    # A file the launch does not load is not named.
+    caplog.clear()
+    await box.run(setting_sources="user,project")
+    assert "settings.local.json" not in caplog.text
+    # The record says nothing of an interactive session.
+    session = ClaudeLaunch(box.work, interactive=True).login(os.environ)
+    assert any("interactive session has no check" in stop.reason for stop in session.stops)
 
 
 @pytest.mark.asyncio

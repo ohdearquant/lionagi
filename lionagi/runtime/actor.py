@@ -500,6 +500,14 @@ class Run:
         self.same_turns = 0  # consecutive turns byte-identical to the one before
         self.same_errors = 0  # consecutive turns ending in the same retry error
         self.viewed: set[int] = set()  # RESULT seqs in view at the last render
+        # what a turn's view shows of the entries, kept by seq: an entry is frozen and its content
+        # captured (ADR-0154/C1), so each is rendered once and a turn renders only what is new. An
+        # entry shown whole is its message; a hidden one keeps only its part of the placeholder
+        self.rendered: dict[int, Message] = {}
+        self.parts: dict[int, str] = {}
+        self.guidance: Message | None = (
+            None  # the system message: a run's profile and outputs are fixed
+        )
         self.view_est = 0  # the view the last notification measured, post-fold (tokens, estimated)
         self.anchor: tuple[int, int] | None = (
             None  # (prompt tokens a backend reported, the view_est sent)
@@ -997,37 +1005,36 @@ class Actor:
                         break
                 self._take_inbox(run)
                 text, folded = await self._notify(run)
-                notice = run.record.append(Kind.SYSTEM, text, turn=turn_no)
+                carried: dict[str, Any] = {}
                 if folded is not None:  # the fold event rides its own notification, at its seq
-                    notice.meta["directive"] = Directive(
-                        folded.op, folded.refs, folded.text, at=notice.seq, seqs=folded.seqs
-                    )
-                if turn_no == 1 and run.context_figure > run.bounds["context_budget"]:
-                    # over before any backend call: the job is the caller's error, not a run that ended
-                    raise JobError(
-                        f"the job's view is ~{run.context_figure} tokens before any call, over its "
-                        f"context_budget of {run.bounds['context_budget']}"
-                    )
+                    carried["directive"] = dataclasses.replace(folded, at=run.record.seq)
                 if (
                     run.intermediates
                 ):  # the hide of what a program consumed, dated at each consumption
-                    notice.meta["consumed"] = _consumed(run)
+                    carried["consumed"] = _consumed(run)
                     run.intermediates.clear()
                 if (
                     run.computed
                 ):  # the values a program computed, so a replayed record binds them again
-                    notice.meta["values"] = tuple((a, *run.values[a]) for a in run.computed)
+                    carried["values"] = tuple((a, *run.values[a]) for a in run.computed)
                     run.computed.clear()
                 if (
                     run.bound
                 ):  # the values it bound and nothing read yet: their expressions, for a replay
-                    notice.meta["bound"] = tuple(
+                    carried["bound"] = tuple(
                         (a, seq, expr.lineno, ast.unparse(expr))
                         for a in run.bound
                         if a in run.unread
                         for seq, expr in (run.unread[a],)
                     )
                     run.bound.clear()
+                run.record.append(Kind.SYSTEM, text, turn=turn_no, **carried)
+                if turn_no == 1 and run.context_figure > run.bounds["context_budget"]:
+                    # over before any backend call: the job is the caller's error, not a run that ended
+                    raise JobError(
+                        f"the job's view is ~{run.context_figure} tokens before any call, over its "
+                        f"context_budget of {run.bounds['context_budget']}"
+                    )
                 if stop is not None and stop():
                     # asked after the notification, not before it: the sections have just looked at
                     # the world, and what they saw (acceptance checks passing, a fix that has stood
@@ -1478,9 +1485,14 @@ class Actor:
                         "a result of this turn is addressable next turn",
                         reason="failed",
                     )
-                    directive = None
+                else:
+                    provenance["directive"] = dataclasses.replace(
+                        directive,
+                        at=run.record.seq,
+                        seqs=tuple(run.record.get(ref).seq for ref in directive.refs),
+                    )
             try:
-                entry = run.record.append(
+                run.record.append(
                     Kind.RESULT,
                     result,
                     alias=la.alias,
@@ -1493,11 +1505,6 @@ class Actor:
             ) as e:  # the alias was taken meanwhile; the call ran, its result has no name
                 told.append((la.alias, str(e)))
                 return
-            if directive is not None:
-                seqs = tuple(run.record.get(ref).seq for ref in directive.refs)
-                entry.meta["directive"] = Directive(
-                    directive.op, directive.refs, directive.text, at=entry.seq, seqs=seqs
-                )
             if result.ok:
                 run.settled.append(la.alias)
             else:
@@ -1846,7 +1853,7 @@ class Actor:
         # this notification will carry, so a show the program made after a consumption stands over it
         # here as it will on the record (ADR-0155/D3) and the figure counts what the backend receives
         view = self._fold(run, _consumed(run))
-        used = _tokens(_messages(view))
+        used = _tokens(_messages(run, view))
         context_line = len(lines)
         lines.append("")  # the context figure, written once the fold below has settled the view
         folded: Directive | None = None
@@ -1886,7 +1893,7 @@ class Actor:
             for e in old:
                 if remaining <= run.request.view_budget // 2:
                     break
-                size = _tokens([_message(ViewEntry(e))])
+                size = _tokens([_whole(run, e)])
                 remaining, keep, freed = remaining - size, keep - size, freed + size
                 names.append(e.name)
             folded = Directive("hide", tuple(names), seqs=tuple(e.seq for e in old[: len(names)]))
@@ -1925,7 +1932,7 @@ class Actor:
             if folded is not None:
                 post = self._fold(run, _consumed(run) + (dataclasses.replace(folded, at=r.seq),))
             plan = run.plan(
-                [dataclasses.replace(m, run=run.id) for m in _messages(post)],
+                _messages(run, post),
                 forced=folded is not None,
                 run=run.id,  # an inputless run's first view holds no message to carry it
             )
@@ -2002,7 +2009,12 @@ class Actor:
             lines.append("hooks failed (the commands ran; their results stand):")
             for alias, what in run.hook_errors:
                 lines.append(f"  {alias}: {what}")
-        inbound = [e for e in r.of_kind(Kind.INPUT) if e.turn == run.turn and e.meta.get("inbound")]
+        # this run's own only: a replayed entry keeps the turn it came in, a number this run reaches again
+        inbound = [
+            e
+            for e in r.entries[len(run.request.history) :]
+            if e.kind is Kind.INPUT and e.turn == run.turn and e.meta.get("inbound")
+        ]
         if inbound:
             lines.append("inbound:")
             for e in inbound:
@@ -2029,21 +2041,21 @@ class Actor:
     def _render(
         self, run: Run, subset: Operable, view: list[ViewEntry] | None = None
     ) -> list[Message]:
-        outputs = tuple(spec_name(s) for s in run.request.emits)
-        language = lndl.guidance if run.profile.language == "core" else program_guidance
-        parts = [
-            run.profile.system.strip(),
-            language(outputs, commands=subset),
-            "COMMANDS\n" + subset.guidance(),
-        ]
-        if run.request.emits:
-            parts.append(_output_guidance(run.request.emits))
-        messages = [Message("system", "\n\n".join(p for p in parts if p))]
+        if run.guidance is None:
+            outputs = tuple(spec_name(s) for s in run.request.emits)
+            language = lndl.guidance if run.profile.language == "core" else program_guidance
+            parts = [
+                run.profile.system.strip(),
+                language(outputs, commands=subset),
+                "COMMANDS\n" + subset.guidance(),
+            ]
+            if run.request.emits:
+                parts.append(_output_guidance(run.request.emits))
+            run.guidance = Message("system", "\n\n".join(p for p in parts if p), run=run.id)
         if view is None:
             view = self._fold(run)
-        messages.extend(_messages(view))
         run.viewed = _shown(view)
-        return [dataclasses.replace(m, run=run.id) for m in messages]
+        return [run.guidance, *_messages(run, view)]
 
     def _fold(self, run: Run, consumed: tuple[Directive, ...] = ()) -> list[ViewEntry]:
         return fold(run.record, protect_input=not run.request.fold_inputs, consumed=consumed)
@@ -2783,7 +2795,7 @@ def _shown(view: list[ViewEntry]) -> set[int]:
     }
 
 
-def _messages(view: list[ViewEntry]) -> list[Message]:
+def _messages(run: Run, view: list[ViewEntry]) -> list[Message]:
     """The view as messages; a run of hidden results is one placeholder line."""
     messages: list[Message] = []
     i = 0
@@ -2792,50 +2804,63 @@ def _messages(view: list[ViewEntry]) -> list[Message]:
             j = i
             while j < len(view) and view[j].hidden:
                 j += 1
-            messages.append(_placeholder([v.entry for v in view[i:j]]))
+            messages.append(_placeholder(run, [v.entry for v in view[i:j]]))
             i = j
+            continue
+        e, summary = view[i].entry, view[i].summary
+        if summary is None:
+            messages.append(_whole(run, e))
         else:
-            messages.append(_message(view[i]))
-            i += 1
+            text = f"[summary before {e.name}] {summary}"
+            messages.append(Message("user", text, name=e.name, run=run.id, folded=True))
+        i += 1
     return messages
 
 
-def _placeholder(entries: list[Entry]) -> Message:
+def _placeholder(run: Run, entries: list[Entry]) -> Message:
     """Hidden entries, named with their size, so the model knows what it can reopen."""
     parts = []
     for e in entries:
-        size = _tokens([_message(ViewEntry(e))])
-        if e.kind is Kind.RESULT:
-            res: Result = e.content
-            parts.append(f"{e.name} {e.alias} {res.spec} ~{size} tokens")
-        else:
-            parts.append(f"{e.name} {e.kind.name.lower()} ~{size} tokens")
+        part = run.parts.get(e.seq)
+        if part is None:
+            size = _tokens([_whole(run, e)])
+            what = f"{e.alias} {e.content.spec}" if e.kind is Kind.RESULT else e.kind.name.lower()
+            part = run.parts[e.seq] = f"{e.name} {what} ~{size} tokens"
+        run.rendered.pop(e.seq, None)  # its text is not kept while it is out of view
+        parts.append(part)
     return Message(
         "user",
         "[hidden; *name or context.show reopens: " + ", ".join(parts) + "]",
         name=entries[0].name,
+        run=run.id,
         folded=True,
     )
 
 
-def _message(v: ViewEntry) -> Message:
-    e = v.entry
-    if v.summary is not None:
-        return Message("user", f"[summary before {e.name}] {v.summary}", name=e.name, folded=True)
+def _whole(run: Run, e: Entry) -> Message:
+    """An entry as the view shows it whole, rendered the first time it is asked for."""
+    message = run.rendered.get(e.seq)
+    if message is None:
+        message = run.rendered[e.seq] = _message(run, e)
+    return message
+
+
+def _message(run: Run, e: Entry) -> Message:
     if e.kind is Kind.SYSTEM:
         # the runtime's own fold rides a notification; a session-keeping backend reads the mark
         fold_mark = "fold" if isinstance(e.meta.get("directive"), Directive) else None
-        return Message("system", e.content, name=e.name, spec=fold_mark)
+        return Message("system", e.content, name=e.name, spec=fold_mark, run=run.id)
     if e.kind is Kind.TEXT:
-        return Message("assistant", e.content, name=e.name)
+        return Message("assistant", e.content, name=e.name, run=run.id)
     if e.kind is Kind.RESULT:
         res: Result = e.content
         body = _text(res.value) if res.ok else f"error: {res.error}"
         # the command that landed; a failed one left the view as it was. A session-keeping backend reads
         # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
         spec = res.spec if res.ok else None
-        return Message("user", f"[{e.name} {e.alias} {res.spec}] {body}", name=e.name, spec=spec)
+        text = f"[{e.name} {e.alias} {res.spec}] {body}"
+        return Message("user", text, name=e.name, spec=spec, run=run.id)
     label = e.name
     if e.meta.get("inbound"):
         label += f" from {e.meta['origin']}"
-    return Message("user", f"[{label}] {_text(e.content)}", name=e.name)
+    return Message("user", f"[{label}] {_text(e.content)}", name=e.name, run=run.id)
