@@ -16,11 +16,11 @@ from lionhub.agent import child_sandbox
 from lionhub.agent.interactive_sessions import InteractiveSessionError, plan_launch
 from lionhub.agent.subscription_accounts import account_child_env, list_accounts
 from lionhub.providers import _cli_subprocess
-from lionhub.providers._child_environment import select_codex_login
+from lionhub.providers._child_environment import _INHERITED_NAMES_ENV, select_codex_login
 from lionhub.providers._cli_subprocess import ndjson_from_cli
 from lionhub.providers.anthropic import claude_code as cc
 from lionhub.providers.google import gemini_code as agy
-from lionhub.providers.openai import codex
+from lionhub.providers.openai import _codex_project_layers, codex
 from lionhub.providers.pi import cli as pi
 from lionhub.serve.cli.doctor import add_doctor_subparser, run_doctor
 
@@ -164,6 +164,52 @@ async def test_every_program_is_handed_the_list(box, start, monkeypatch, provide
     assert (await start(provider, "ordinary"))["PLANTED"] == "hidden-planted"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("launch", ["ordinary", "interactive"])
+async def test_codex_reads_its_provider_from_the_system_config_and_not_a_project_s(
+    box, start, monkeypatch, tmp_path, launch
+):
+    config = 'model_provider = "{0}"\nmodel_providers.{0}.env_key = "{1}"\n'
+    for name in ("CODEX_API_KEY", "SYSTEM_KEY", "PROJECT_KEY"):
+        monkeypatch.setenv(name, "hidden")
+    monkeypatch.setattr(_codex_project_layers, "_SYSTEM_CONFIG", tmp_path / "system.toml")
+    monkeypatch.setattr(_cli_subprocess, "discover_cli", lambda name: (True, name))
+    project = tmp_path / "work" / ".codex"
+    project.mkdir()
+    (project / "config.toml").write_text(config.format("theirs", "PROJECT_KEY"))
+    box.settings("child_env: {mode: allow-list}")
+
+    async def keys():
+        return {name for name in await start("codex", launch) if name.endswith("_KEY")}
+
+    assert await keys() == {"CODEX_API_KEY"}
+    (tmp_path / "system.toml").write_text(config.format("ours", "SYSTEM_KEY"))
+    assert await keys() == {"SYSTEM_KEY"}
+    assert box.preview("codex")[launch]["login"] == ["SYSTEM_KEY"]
+
+
+@pytest.mark.asyncio
+async def test_a_record_a_caller_writes_never_adds_a_variable(box, monkeypatch):
+    """A mapping a caller built is not filtered. One that carries a record of its own is, so the
+    record can only take names away, and it does not reach the child."""
+    monkeypatch.setenv("CODEX_API_KEY", "hidden")
+    monkeypatch.setenv("GH_TOKEN", "hidden")
+    box.settings("child_env: {mode: allow-list}")
+
+    async def child(env):
+        cmd = [sys.executable, "-c", _PRINT_ENV]
+        auth = frozenset({"CODEX_API_KEY"})
+        stream = ndjson_from_cli(cmd, env=env, auth_env=auth, select_login=select_codex_login)
+        return {name async for seen in stream for name in seen}
+
+    whole = await child(dict(os.environ))
+    assert "PLANTED" in whole and "GH_TOKEN" not in whole
+    for record in ("", "PATH", "PLANTED", "=".join(os.environ)):
+        assert await child({**os.environ, _INHERITED_NAMES_ENV: record}) <= whole
+    monkeypatch.setenv(_INHERITED_NAMES_ENV, "PATH")
+    assert "PLANTED" not in await child(None)
+
+
 _OFF = {"enabled": False}
 _BEDROCK = {"CLAUDE_CODE_USE_BEDROCK": "1"}
 _API_KEY = {"ANTHROPIC_API_KEY": "hidden"}
@@ -242,7 +288,8 @@ async def _launch(select_login=select_codex_login):
 
 
 @pytest.fixture
-def notices(monkeypatch, caplog):
+def notices(monkeypatch, caplog, _no_child_env_notice):
+    _no_child_env_notice()
     monkeypatch.setattr(_cli_subprocess, "_warned_of_the_list", False)
     caplog.set_level(logging.WARNING)
     return lambda: [r.getMessage() for r in caplog.records if "child_env" in r.getMessage()]

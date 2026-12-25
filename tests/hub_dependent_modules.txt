@@ -36,6 +36,7 @@ tests/apps_studio_server/test_session_status_filter.py
 tests/apps_studio_server/test_sessions_detail.py
 tests/apps_studio_server/test_terminal_admin_delivery.py
 tests/contracts/test_auto_registry.py
+tests/contracts/test_child_environment_sources.py
 tests/contracts/test_cli_catalog_compatibility.py
 tests/contracts/test_public_surfaces.py
 tests/dispatch/test_outbox.py

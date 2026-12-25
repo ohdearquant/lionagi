@@ -70,7 +70,10 @@ Decision:
   - Codex: when the selected model provider names an `env_key`, that name only. Otherwise the first
     that is set of `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`, or the login in `CODEX_HOME`. An
     interactive session with both variables set refuses the launch and names them.
-    `OPENAI_API_KEY` passes only as an `env_key`. No `CODEX_` prefix passes.
+    `OPENAI_API_KEY` passes only as an `env_key`. No `CODEX_` prefix passes. The provider is read from
+    the command line, the user config and the system config. A project's config is not read for it,
+    because Codex ignores `model_provider` and `model_providers` there
+    (<https://learn.chatgpt.com/docs/config-file/config-advanced>).
   - Antigravity CLI: the names of the selected mode, which is an API key or application default
     credentials. `AGY_ADC_AUTH` selects the second with the value `true`, the only one its page gives.
     Any other value but an empty one stops the launch. lionagi starts no Gemini CLI: its `gemini-cli`

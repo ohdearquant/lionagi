@@ -85,6 +85,7 @@ from lionhub.providers._subagent_admission import (
     refuse_heavy_confinement_at_light,
 )
 
+from . import _codex_project_layers
 from ._codex_command_env import EXCLUDE_KEY, command_env_exclusions
 from ._codex_permissions import (
     NETWORK_PROXY_FEATURE,
@@ -3812,13 +3813,18 @@ def _selected_env_key(
     profile: str | None = None,
     user_config: bool = True,
 ) -> str | None:
-    """The variable the selected model provider reads its key from; None when it names none."""
+    """The variable the selected model provider reads its key from; None when it names none.
+
+    A project's config file is not read: Codex ignores ``model_provider`` and ``model_providers``
+    there (https://learn.chatgpt.com/docs/config-file/config-advanced).
+    """
     from lionhub.providers.model_availability import _UNSET, _resolved_provider, _setting
 
     found: list[Mapping[str, Any]] = list(layers)
     try:
         if user_config:
             found.append(_read_codex_config(codex_home_for_env(env) / "config.toml") or {})
+        found.append(_read_codex_config(_codex_project_layers._SYSTEM_CONFIG) or {})
         provider = _resolved_provider(found, profile)
     except ValueError as exc:
         raise ConfigurationError(f"cannot tell which login codex would use: {exc}") from None

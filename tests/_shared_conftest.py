@@ -197,12 +197,18 @@ def _keep_the_interpreter_default_sigpipe():
 
 
 @pytest.fixture(autouse=True)
-def _no_child_env_notice(monkeypatch):
+def _no_child_env_notice():
     """The child_env notice is logged by whichever launch comes first in the process, so any test
-    that reads the log could find it. A test of the notice turns it back on."""
-    module = sys.modules.get("lionhub.providers._cli_subprocess")
-    if module is not None:
-        monkeypatch.setattr(module, "_warned_of_the_list", True)
+    that reads the log could find it. Yields a call that lets it through, for a test of the notice."""
+    import logging
+
+    def drop(record):
+        return not str(record.msg).startswith("child_env: under mode allow-list")
+
+    log = logging.getLogger("lionagi.providers._cli_subprocess")
+    log.addFilter(drop)
+    yield lambda: log.removeFilter(drop)
+    log.removeFilter(drop)
 
 
 # Hypothesis: coverage instrumentation (5-10x slowdown) makes the default
