@@ -40,9 +40,10 @@ commands into an answer a person reads.
 
 **P2. A run keeps its whole record, and a Branch replays its whole conversation into each run.** 400
 chats on one conversation, 800 characters a message, through one actor with the in-memory store, hold
-206 MB. The same 400 chats on a 1.x Branch hold about 3 MB. The runtime holds 13 MB after 100 chats
-and 52 MB after 200, so what is held grows with the square of the number of chats. A SQLite store
-writes the same rows to disk. The runtime can replay without writing again, in a run that `continues`
+206 MB. The runtime holds 13 MB after 100 chats and 52 MB after 200, so what is held grows with the
+square of the number of chats. A SQLite store writes the same rows to disk. The same 400 chats on a
+1.x Branch hold 3 MB without its logs and 45 MB with them: by default it keeps the last 50 calls, each
+with every message it sent. The runtime can replay without writing again, in a run that `continues`
 another, but ADR-0145 D4 keeps that edge for a continuation the caller asks for.
 
 **P3. An actor is never freed.** The runtime finds actors by name in a module's table, which keeps
@@ -160,6 +161,13 @@ its own input, its reply and the closing entry. An edited message, a removed one
 length of the conversation. Part 4a repeats P2's measurement, and its 400 chats must hold less than
 10 MB.
 
+Removing a run changes no other run's history. Each run that replays the removed one first takes over
+the entries it needs that the removed run wrote, and its reference moves to the run the removed one
+replayed, all in the write that removes it. A store that cannot do this in one write refuses to remove
+a run that another replays, and names the runs that do. A run that another `continues` is not removed
+while that one is held, because the edge says which run was resumed. The runtime's two stores remove
+nothing today, so this binds the first removal either gains, and a host's store from the start.
+
 The table that finds an actor by name holds weak references. An actor stays alive while something
 holds it, a run of it included, and an answer to an actor that is gone is dropped as an answer to an
 unknown name is today.
@@ -235,8 +243,11 @@ How the ones with a counterpart in the runtime are carried:
 
 - **Tools.** A function or a pydantic model given to `tools=` or `register_tools` becomes a handler of
   the Branch's actor (ADR-0157 Amendment 3). `chat` offers none of them, as today.
-- **Logs.** `logs` holds one `Log` per model call with that call's envelope as its content.
-  `dump_logs` writes them where `log_config` says.
+- **Logs.** `logs` holds one `Log` per model call. Its content is the call's envelope, which is what the
+  backend reports of the reply: the model, the usage, the cost and how the call ended, with the ids of
+  the run and the call. It holds none of the messages sent. Those are in the run's record, which the
+  ids lead to, so a log does not grow with the conversation. `log_config` keeps its meaning: the last
+  50 calls are kept unless it says otherwise, and `dump_logs` writes them where it says.
 - **Hooks and signals.** A hook bus attached to a Branch hears the points it hears today around a chat.
   `emit`, `authorize` and the capabilities keep their rules, and `Session.observe`, `route` and `gate`
   theirs. The runtime's bus stays the actor's own and is not the Session's.
@@ -261,7 +272,7 @@ release.
 | `iModel` for the Gemini command-line agent and pi | none in 2.0.0, until ADR-0157 Amendment 2's measurements pass |
 | `Branch.acts` and `ActionManager`; a `Tool` as a descriptor | `Branch.tools` and `register_tools`, with the function or model itself |
 | `Branch.connect` | `register_tools` with a function that makes the request |
-| the `APICalling` dict as a `Log`'s content | the call's envelope |
+| the `APICalling` dict as a `Log`'s content, with every message the call sent | the call's envelope; the messages are in the run's record, which a store given to the Branch keeps on disk |
 
 ### D10: what shows that a program still works
 
@@ -275,8 +286,10 @@ release.
 3. **ADR-0145 D4's own cases**: independent calls that overlap, a nested call, a cancellation while
    waiting, a failed compile and a call after a finished one, counting runs created, terminal writes,
    messages and observer notices separately.
-4. **The limits of D5**: the growth of the in-memory and the SQLite store over 400 chats, and a Branch
-   that is collected once it is dropped, its actor included.
+4. **The limits of D5 and D8**: the growth of the in-memory and the SQLite store over 400 chats; the
+   same growth with the Branch's logs kept without a limit, where no log holds a message that was sent;
+   and a Branch that is collected once it is dropped, its actor included. A store that can remove a run
+   is tested with later runs that replay it.
 5. **A plain run** passes the conformance suite of ADR-0157 D4 on every backend: the same record, no
    system message but the profile's own, and LNDL in a reply left as text.
 
