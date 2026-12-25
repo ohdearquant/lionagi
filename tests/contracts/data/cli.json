@@ -5047,6 +5047,23 @@
             },
             {
               "option_strings": [
+                "--child-env"
+              ],
+              "dest": "child_env",
+              "required": false,
+              "nargs": "?",
+              "default": null,
+              "choices": [
+                "all",
+                "antigravity",
+                "claude_code",
+                "codex",
+                "pi"
+              ],
+              "help": "Name the environment variables an agent of PROVIDER (antigravity, claude_code, codex, pi; default: all) would no longer be handed under child_env mode allow-list, and the launches that mode would stop. Starts no agent and shows no value. Runs instead of the ordinary environment checks."
+            },
+            {
+              "option_strings": [
                 "--probe-anthropic-account"
               ],
               "dest": "probe_anthropic_account",

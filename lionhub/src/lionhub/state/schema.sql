@@ -309,6 +309,8 @@ CREATE TABLE IF NOT EXISTS interactive_sessions (
   exit_code           INTEGER,
   accounts            TEXT NOT NULL DEFAULT '[]',
   updated_at          REAL NOT NULL,
+  -- account, home, stored or env:NAME[,NAME]; NULL when not recorded. Never a credential.
+  login               TEXT,
   CONSTRAINT ck_interactive_sessions_provider CHECK(provider IN ('claude_code','codex')),
   CONSTRAINT ck_interactive_sessions_end_reason
     CHECK(end_reason IS NULL OR end_reason IN ('exited','ended','found_dead','failed_to_start'))

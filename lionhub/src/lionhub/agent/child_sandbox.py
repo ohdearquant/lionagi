@@ -2033,8 +2033,11 @@ def _cli_version(binary: str) -> tuple[int, ...] | None:
     A binary that cannot be executed, exits non-zero, or prints no version at the start of a
     line reads as ``None``.
     """
+    from lionhub.providers._cli_subprocess import command_env
+
     if binary in _cli_versions:
         return _cli_versions[binary]
+    env = command_env()
     try:
         proc = subprocess.run(  # noqa: S603 -- the resolved CLI binary and a literal flag, no shell
             [binary, "--version"],
@@ -2043,6 +2046,7 @@ def _cli_version(binary: str) -> tuple[int, ...] | None:
             errors="replace",
             timeout=20,
             check=False,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None

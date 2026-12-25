@@ -172,6 +172,9 @@ def _codex_check_request(settings: Mapping[str, Any] | None) -> dict[str, Any]:
 async def _codex_availability(
     model: str, env: Mapping[str, str] | None, request: Mapping[str, Any] | None
 ) -> ModelAvailability:
+    from lionagi._errors import ConfigurationError
+    from lionhub.providers._child_environment import select_codex_login
+    from lionhub.providers._cli_subprocess import command_env
     from lionhub.providers.openai import codex as codex_module
     from lionhub.providers.openai._codex_profile import codex_home_for_env
 
@@ -181,7 +184,10 @@ async def _codex_availability(
     cli = codex_module.CODEX_CLI
     if not cli:
         return unknown("the codex CLI was not found")
-    child_env = dict(os.environ if env is None else env)
+    try:
+        child_env = command_env(env, select_codex_login)
+    except ConfigurationError as exc:
+        return unknown(f"the environment for the check could not be built ({exc})")
     try:
         home = codex_home_for_env(child_env)
     except Exception as exc:  # noqa: BLE001 - the run's own launch reports a bad home

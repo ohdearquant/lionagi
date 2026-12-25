@@ -638,12 +638,13 @@ async def create_agent(
                 extra[repo_kwarg] = spec.cwd
 
         if agent_env:
+            from lionhub.providers._child_environment import with_child_values
             from lionhub.providers._subagent_admission import without_account_names
 
             # The spawn reads an account and its cap from the environment it is handed; only a
             # named account's own environment may name one, so neither an inherited value nor
             # the overlay can put this agent into an account's pool.
-            extra["env"] = without_account_names({**os.environ, **agent_env})
+            extra["env"] = without_account_names(with_child_values(None, agent_env))
 
         chat_model = iModel(
             provider=provider,
@@ -706,7 +707,7 @@ async def create_agent(
                     home = _codex_home_setting(agent_env)
                     unplaced = chat_model.endpoint.adopt_runtime_state(
                         {
-                            "env": codex_home_child_env(home, {**os.environ, **agent_env}),
+                            "env": codex_home_child_env(home, with_child_values(None, agent_env)),
                             "secret_fill_skip": frozenset(_CODEX_OUTRANKING_ENV),
                         }
                     )
@@ -2168,6 +2169,7 @@ def _discover_ambient_codex_mcp_server_names(env: Mapping[str, str] | None = Non
             return set(mcp_servers)
         return set()
 
+    from lionhub.providers._cli_subprocess import command_env
     from lionhub.providers.openai.codex import CODEX_CLI
 
     if CODEX_CLI is None:
@@ -2184,7 +2186,7 @@ def _discover_ambient_codex_mcp_server_names(env: Mapping[str, str] | None = Non
             # directories discover_cli searches after it: the child's environment may carry
             # no PATH at all, and the run still starts.
             [CODEX_CLI, "mcp", "list", "--json"],
-            env=None if env is None else dict(env),
+            env=command_env(env),
             capture_output=True,
             text=True,
             timeout=15,

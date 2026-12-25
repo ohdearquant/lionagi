@@ -27,6 +27,9 @@
       "def __getattr__(name: str) -> object:\n    if name in _SUBMODULES:\n        import importlib\n\n        return importlib.import_module(f\"{__name__}.{name}\")\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
       "__all__ = (\n    \"AgentSpec\",\n    \"HooksMixin\",\n    \"PermissionPolicy\",\n    \"create_agent\",\n    \"load_settings\",\n    \"apply_hooks_from_settings\",\n)"
     ],
+    "lionhub/src/lionhub/agent/_child_env_settings.py": [
+      "__all__ = ()"
+    ],
     "lionhub/src/lionhub/agent/_email_in_headers.py": [
       "__all__ = (\n    \"ALLOWED_DOMAIN_RE\",\n    \"EMAIL_RE\",\n    \"HEADER_TOKEN_RE\",\n    \"X_HEADER_RE\",\n    \"SHORT_HEADER_FLAG_RE\",\n    \"find_leak\",\n    \"find_leak_with_allowed\",\n)"
     ],
@@ -89,6 +92,11 @@
     ]
   },
   "public_definitions": {
+    "lionhub/src/lionhub/agent/_child_env_settings.py": [
+      "ChildEnvSettings",
+      "resolve_child_env",
+      "warn_project_child_env"
+    ],
     "lionhub/src/lionhub/agent/_email_in_headers.py": [
       "find_leak",
       "find_leak_with_allowed"

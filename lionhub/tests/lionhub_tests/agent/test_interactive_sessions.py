@@ -277,14 +277,218 @@ def test_a_session_is_handed_its_own_login_and_no_other_credential(
             "work", terminal="/dev/ttys001", store=env.store, parent_env=parent
         )
         assert _run(again) == 0
-        if model.startswith("codex"):
-            # A resume names the recorded Codex home, whose stored login replaces these two.
-            kept = ["ACME_API_KEY"]
     child = env.launches()[-1]["env"]
     assert len(env.launches()) == (2 if resume else 1)
     assert {name: child.get(name) for name in kept} == {name: logins[name] for name in kept}
     assert child["EDITOR"] == "vi"
     assert not {*_WITHHELD_FROM_EVERY_CHILD, *withheld} & set(child)
+
+
+_CODEX_LOGINS = ("CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY")
+
+
+@pytest.fixture
+def codex(env, monkeypatch):
+    """A Codex profile whose sessions can be resumed, and no Codex login in the environment."""
+    for name in _CODEX_LOGINS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FAKE_THREAD", "01a00000-0000-7000-8000-000000000001")
+    env.profile("worker", model="codex/gpt-6")
+    env.resume = lambda **kw: _run(
+        sessions.resume_session("work", terminal="/dev/ttys001", store=env.store, **kw)
+    )
+    env.handed = lambda: {
+        name: value for name, value in env.launches()[-1]["env"].items() if name in _CODEX_LOGINS
+    }
+    return env
+
+
+def test_a_resume_without_the_variable_the_session_signed_in_with_starts_nothing(
+    codex, monkeypatch
+):
+    monkeypatch.setenv("CODEX_API_KEY", "stand-in-key")
+    assert _run(_start(codex)) == 0
+    assert _run(_rows(codex))[0]["login"] == "env:CODEX_API_KEY"
+    monkeypatch.delenv("CODEX_API_KEY")
+    with pytest.raises(InteractiveSessionError, match="CODEX_API_KEY") as caught:
+        codex.resume()
+    assert caught.value.kind == "conflict" and "stand-in-key" not in str(caught.value)
+    assert len(codex.launches()) == 1
+    monkeypatch.setenv("CODEX_API_KEY", "stand-in-key")
+    monkeypatch.setenv("CODEX_ACCESS_TOKEN", "set-since")
+    assert codex.resume() == 0
+    assert codex.handed() == {"CODEX_API_KEY": "stand-in-key"}
+
+
+def test_a_session_on_the_stored_login_is_not_moved_to_one_set_since(codex, monkeypatch):
+    assert _run(_start(codex)) == 0
+    assert _run(_rows(codex))[0]["login"] == "stored"
+    monkeypatch.setenv("CODEX_API_KEY", "set-since")
+    assert codex.resume() == 0
+    assert codex.handed() == {}
+
+
+@pytest.mark.parametrize("chosen", ["account", "home"])
+def test_a_session_on_a_chosen_login_is_handed_none_from_the_environment(
+    codex, monkeypatch, chosen
+):
+    home = str(codex.codex["two"])
+    (codex.logins / accounts.ACCOUNTS_FILE).write_text(f'[codex.spare]\nhome = "{home}"\n')
+    keys = {"account": "spare"} if chosen == "account" else {"codex_home": home}
+    codex.profile("worker", model="codex/gpt-6", **keys)
+    for name in _CODEX_LOGINS:
+        monkeypatch.setenv(name, "stand-in")
+    assert _run(_start(codex)) == 0
+    assert codex.handed() == {}
+    assert codex.resume() == 0
+    assert codex.handed() == {}
+    assert _run(_rows(codex))[0]["login"] == chosen
+
+
+def test_a_resume_whose_configuration_selects_another_login_is_refused(codex, monkeypatch):
+    monkeypatch.setenv("CODEX_API_KEY", "stand-in-1")
+    monkeypatch.setenv("ACME_API_KEY", "stand-in-2")
+    assert _run(_start(codex)) == 0
+    (codex.codex["one"] / "config.toml").write_text(
+        'model_provider = "acme"\n[model_providers.acme]\nname = "acme"\nenv_key = "ACME_API_KEY"\n'
+    )
+    with pytest.raises(InteractiveSessionError, match="CODEX_API_KEY.*ACME_API_KEY"):
+        codex.resume()
+    assert len(codex.launches()) == 1
+
+
+def test_a_session_with_no_recorded_login_resumes_on_the_stored_one_and_says_so(
+    codex, monkeypatch, caplog
+):
+    """A store written before the column has none; opening it for writing adds it."""
+    monkeypatch.setenv("CODEX_API_KEY", "stand-in-key")
+    assert _run(_start(codex)) == 0
+    with sqlite3.connect(codex.db_path) as conn:
+        conn.execute("ALTER TABLE interactive_sessions DROP COLUMN login")
+    with caplog.at_level(logging.WARNING, logger=sessions.__name__):
+        assert codex.resume() == 0
+    assert codex.handed() == {}
+    assert "CODEX_API_KEY" in caplog.text and "stand-in-key" not in caplog.text
+    assert _run(_rows(codex))[0]["login"] is None
+
+
+def test_the_store_holds_the_name_of_a_login_variable_and_never_its_value(codex, monkeypatch):
+    monkeypatch.setenv("CODEX_API_KEY", "canary-7f3a")
+    assert _run(_start(codex)) == 0
+    assert codex.resume() == 0
+    assert codex.handed() == {"CODEX_API_KEY": "canary-7f3a"}
+    with sqlite3.connect(codex.db_path) as conn:
+        stored = "\n".join(conn.iterdump())
+    assert "env:CODEX_API_KEY" in stored and "canary-7f3a" not in stored
+
+
+def _without_the_login_column(env):
+    """A store holding one session, as a build that does not know the column leaves it."""
+    pid, started = _dead_process()
+    _run(sessions_ensure_table(env))
+    _run(_insert(env, holder_pid=pid, holder_started=started, pid=pid, pid_started=started))
+    with sqlite3.connect(env.db_path) as conn:
+        conn.execute("ALTER TABLE interactive_sessions DROP COLUMN login")
+
+
+def _columns(env):
+    with sqlite3.connect(env.db_path) as conn:
+        return [r[1] for r in conn.execute("PRAGMA table_info(interactive_sessions)")]
+
+
+def test_writers_opening_at_once_add_the_login_column_once(env, monkeypatch):
+    """The first holds the write lock from its look at the columns until it has added one."""
+    _without_the_login_column(env)
+    reconcile, looked = StateDB._reconcile_columns, []
+
+    async def slow(self, conn):
+        looked.append("in")
+        await asyncio.sleep(0.2)
+        await reconcile(self, conn)
+        await asyncio.sleep(0.2)
+        looked.append("out")
+
+    monkeypatch.setattr(StateDB, "_reconcile_columns", slow)
+
+    async def read():
+        async with StateDB(env.db_path) as db:
+            return await sessions.list_sessions(db, include_ended=True)
+
+    async def both():
+        return await asyncio.gather(read(), read())
+
+    for (row,) in _run(both()):
+        assert row["name"] == "work" and row["login"] is None
+    assert looked == ["in", "out"] * 2
+    assert _columns(env).count("login") == 1
+
+
+@pytest.mark.parametrize("opened", ["readonly", "compatibility"])
+def test_an_open_that_applies_no_schema_reads_without_the_login_column(env, opened):
+    from lionhub.state.compat import CompatibilityProfile, read_closure
+
+    _without_the_login_column(env)
+    how = {"readonly": True}
+    if opened == "compatibility":
+        with sqlite3.connect(env.db_path) as conn:
+            conn.execute("UPDATE schema_meta SET value = 'manager' WHERE key = 'lineage'")
+            how = {
+                "compatibility": CompatibilityProfile(
+                    name="no-login-column",
+                    version=1,
+                    closure=read_closure(conn, ["interactive_sessions"]),
+                    writes={},
+                    operations={"probe"},
+                )
+            }
+
+    async def read():
+        async with StateDB(env.db_path, **how) as db:
+            return await sessions.get_session(db, "work", persist=False)
+
+    row = _run(read())
+    assert row["name"] == "work" and row.get("login") is None
+    assert "login" not in _columns(env)
+
+
+def _allow_list(env):
+    (env.agents.parent / "settings.yaml").write_text(
+        "child_env:\n  mode: allow-list\n  pass: [FAKE_RECORD, FAKE_THREAD]\n"
+    )
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["start", "resume"])
+def test_the_allow_list_applies_to_a_codex_session(codex, monkeypatch, resume):
+    _allow_list(codex)
+    monkeypatch.setenv("CODEX_API_KEY", "stand-in-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "not-its-login")
+    monkeypatch.setenv("SOME_SETTING", "unlisted")
+    assert _run(_start(codex)) == 0
+    if resume:
+        assert codex.resume() == 0
+    child = codex.launches()[-1]["env"]
+    assert 'shell_environment_policy.exclude=["CODEX_API_KEY"]' in codex.launches()[-1]["argv"]
+    assert codex.handed() == {"CODEX_API_KEY": "stand-in-key"}
+    assert child["CODEX_HOME"] == str(codex.codex["one"])
+    assert "PATH" in child and "SOME_SETTING" not in child
+
+
+def test_the_allow_list_stops_a_codex_session_with_two_logins(codex, monkeypatch):
+    _allow_list(codex)
+    monkeypatch.setenv("CODEX_API_KEY", "stand-in-1")
+    monkeypatch.setenv("CODEX_ACCESS_TOKEN", "stand-in-2")
+    with pytest.raises(InteractiveSessionError, match="could use either") as caught:
+        _run(_start(codex))
+    assert "stand-in" not in str(caught.value)
+    assert not (codex.tmp / "launches.jsonl").exists()
+
+
+def test_the_allow_list_refuses_a_claude_code_session(env):
+    _allow_list(env)
+    env.profile("worker", model="claude_code/sonnet")
+    with pytest.raises(InteractiveSessionError, match="loads the project's Claude Code settings"):
+        _run(_start(env))
+    assert not (env.tmp / "launches.jsonl").exists()
 
 
 def test_the_account_flag_overrides_the_profile(env):
