@@ -139,8 +139,11 @@ the Run, compile, execute, record, release the Branch. Three points of it need t
   cases, so ADR-0149 C4's four values stand; what changes is the word in the store, for every run and
   not only a chat's.
 
-A call made inside an admitted chat, on the same Branch and in the same context, borrows its run and
-does not wait for it. A chat cancelled while it waits its turn creates no Run.
+A call made inside an admitted chat, on the same Branch and in the same context, is part of that chat's
+run and does not wait for it. A model call it makes is kept as a step of the run, the relation a flow's
+steps have to the flow (ADR-0156 D5), so what it sent and what it cost are on record and no independent
+Run is created. The Branch is free for the next chat once every call made inside the admitted one has
+ended. A chat cancelled while it waits its turn creates no Run.
 
 The Branch's actor is named `branch-` and the Branch's id, holds the handlers of the Branch's tools,
 and is made on the first chat, so a Branch that is only read or loaded loads no runtime.
@@ -154,10 +157,14 @@ nothing about lineage. `continues` keeps its meaning, the edge of an explicit re
 of the two or neither. The two fields are written with the run's first entries, in one write, and a
 store refuses a reference to a run it does not hold or to more entries than it has.
 
-A Branch passes the reference when the conversation it compiled begins with entries the previous run
-holds, up to the first one that differs. In the ordinary case that is all of them, and a chat writes
-its own input, its reply and the closing entry. An edited message, a removed one or a shorter
-`progression` shortens the shared part and changes no result. What a store holds then grows with the
+A Branch passes the reference when the conversation it compiled begins with entries an earlier run
+holds, up to the first one that differs. That conversation is compiled from messages, so it holds
+`INPUT` and `TEXT` entries only, as D2 asks. The entry that closes a run comes from no message and is in
+no later run's history: what a later run shares is the earlier one's leading entries, its own history,
+its input and its reply. In the ordinary case they are the whole conversation compiled, and a chat
+writes its own input, its reply and its own closing entry. The Branch compares with its last few runs,
+so one chat shown another choice of messages does not end the sharing for the next. An edited message, a
+removed one or a shorter `progression` shortens the shared part and changes no result. What a store holds then grows with the
 length of the conversation. Part 4a repeats P2's measurement, and its 400 chats must hold less than
 10 MB.
 
@@ -182,8 +189,9 @@ leaves. ADR-0157 D9 says the `iModel` facade is not carried. This record narrows
 calls a provider, queues, limits and hooks is not carried, and the name is.
 
 In 2.0 an `iModel` is a description: provider, model, credentials and request options, resolved through
-the catalog of ADR-0157 when it is made, so a wrong name fails there. It makes the backend for a
-profile and keeps it, so a second chat uses the same one. `Branch(chat_model=...)` and `parse_model`
+the catalog of ADR-0157 when it is made, so a wrong name fails there. It makes a backend for each run,
+with a list of calls of its own, and keeps for the next what one learned: how the provider counts tokens
+and what a command-line agent's program is. `Branch(chat_model=...)` and `parse_model`
 take an `iModel`, a `"provider/model"` text, the dict an `iModel` serializes to, or any backend. Left
 out, it is the provider and model of the settings, as today.
 
@@ -275,6 +283,11 @@ release.
 | `iModel` for the Gemini command-line agent and pi | none in 2.0.0, until ADR-0157 Amendment 2's measurements pass |
 | `Branch.acts` and `ActionManager`; a `Tool` as a descriptor | `Branch.tools` and `register_tools`, with the function or model itself |
 | `Branch.connect` | `register_tools` with a function that makes the request |
+| `base_url` for Anthropic, Gemini or OpenAI's Responses endpoint | none in 2.0.0: their backends call the provider's own address. A server that speaks the OpenAI chat protocol is named with `openai_compatible=True` |
+| `iModel` arguments that configure a 1.x connection, such as `default_headers`, `client_kwargs`, `auth_type` and `content_type` | none; a backend given as `chat_model` makes its own requests |
+| `cache_control=True`, which keeps a reply and gives it again | none; a provider's own prompt cache is used as before |
+| `iModel.copy(share_session=True)` | none: each call of a command-line agent is given the whole conversation, so there is no session to share |
+| `include_token_usage_to_model=True` | none; the count changes the request at every call, so a provider's prompt cache never applies |
 | the `APICalling` dict as a `Log`'s content, with every message the call sent | the call's envelope; the messages are in the run's record, which a store given to the Branch keeps on disk |
 
 ### D10: what shows that a program still works

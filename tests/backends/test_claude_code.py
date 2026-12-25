@@ -162,7 +162,7 @@ def test_a_failed_context_directive_does_not_restart_the_session(monkeypatch, tm
 
     def hide(r):  # the hide's result entry and the spec its message carries
         e = next(e for e in r.record if e.kind is Kind.RESULT and e.alias == "h1")
-        return e, next(m.spec for m in _messages(fold(r.record)) if m.name == e.name)
+        return e, next(m.spec for m in _messages(r, fold(r.record)) if m.name == e.name)
 
     assert not hide(failed)[0].content.ok and hide(failed)[1] is None
     assert hide(landed)[0].content.ok and hide(landed)[1] == "context.hide"
