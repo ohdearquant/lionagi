@@ -42,8 +42,8 @@ Decision:
   selected login, and returns the listed names that are set. Every place classed "child agent" in the
   second table below calls it instead of copying the environment. Interactive sessions follow the
   same rule. A mapping a Python caller passes as the child's whole environment is not filtered by the
-  list, and today's removal still applies to it. Variables a profile sets are added after the list,
-  as they are now.
+  list, and today's removal still applies to it. Variables a Python caller sets in `agent_env` are
+  added after the list, as they are now. An agent profile file has no key that sets a variable.
 - **A name enters the list with its source.** The first table is the list. Names are exact. A locale
   name is listed one by one, never by prefix. Upper and lower case spellings are separate entries.
 - **A provider's row passes to that provider's child only.** A row that names a provider's program in
@@ -92,7 +92,15 @@ Decision:
   environment, from the operator's own secret lookup or from the program's stored login are one
   operator's choice, and gateways depend on that, so they pass together. A named account's login comes
   from the account, and an address in the environment was not set for it. That launch stops and names
-  the variable, unless the operator names it in `child_env.pass`, or a profile sets it.
+  the variable, unless the operator names it in `child_env.pass`, or the Python caller sets it in
+  `agent_env`.
+- **A repository does not choose where a login is sent.** Nothing lionagi reads from a project sets an
+  address: a profile file sets no variable, and `child_env` in a project file is ignored. Claude Code
+  itself reads `.claude/settings.json` in the working directory, whose `env` block can hold one. When
+  the launch loads project settings and that file, or a `.claude/settings.local.json` that git tracks,
+  sets a provider address name, the launch stops and names the file and the variable, never the value.
+  `child_env.pass` does not lift this. An operator who wants the address sets it in the environment or
+  in their own user settings.
 - **A selected login that is missing stops the launch.** When a profile, an account or a provider
   configuration selects a login whose variable is unset after the secret lookup has run, the launch
   fails with a configuration error before any process starts. It never falls through to another
@@ -169,8 +177,8 @@ nothing.
 
 `KHIVE_ACTOR` is not on the list. An inherited value names the launching process, and a child runs
 under its own name, which lionagi writes into the entry of each khive server it configures
-(`lionhub/src/lionhub/agent/khive_actor.py::attribute_khive_servers`). A profile that sets the
-variable still passes it.
+(`lionhub/src/lionhub/agent/khive_actor.py::attribute_khive_servers`). A Python caller that sets
+the variable in `agent_env` still passes it.
 
 Whole uses of the environment on main at `9006bb0f638747cbc620ef3084f3d2f51f7b5480`. The table comes
 from an AST walk of 813 Python files under `lionagi`, `lionhub/src` and `apps/studio/backend/src`,
@@ -225,7 +233,10 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   process. Without an account, a second login of the same provider named there starts none either.
 - With a named account and a provider address set in the environment, no process starts, so the
   account's token is sent nowhere. Once the address is named in `child_env.pass`, both arrive.
-- A profile's own variable arrives. A declared name under an ordinary spelling does not, with and
+- With a login set and `.claude/settings.json` in the working directory naming the address of a local
+  listener, no process starts and the listener receives nothing. The same address in the launching
+  environment reaches the child. A project profile file with an `env` key changes no variable.
+- A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A
   package index value with one does not arrive and is named in the warning. Two proxy spellings with
@@ -244,8 +255,11 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
 
 Limits:
 
-- lionagi does not judge whether an endpoint address is a safe one. Whoever can set the launching
-  environment can already read the login in it.
+- lionagi does not judge whether an address the operator set is a safe one. Whoever can set the
+  launching environment already chooses the program that runs and the login it is given.
+- The project settings file is read once, before the launch. Claude Code reloads it when it changes, so
+  an agent that may write it can add an address during the run. Whether Codex or Gemini CLI takes an
+  address from a project file has not been checked, and is checked before `allow-list` is the default.
 - A value written into a free-form flag variable such as `CFLAGS` or `GRADLE_OPTS` passes, whatever it
   holds.
 - A Claude Code settings file can add variables in its `env` block after the child starts. lionagi
