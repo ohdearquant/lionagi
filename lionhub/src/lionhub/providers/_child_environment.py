@@ -326,7 +326,10 @@ def select_codex_login(
     if account:
         return Login(frozenset(), everything, _CODEX_NAMES)
     if env_key is not None:
-        return Login(frozenset({env_key}), everything - {env_key}, _CODEX_NAMES)
+        stops = ()
+        if not _is_set(source, env_key):
+            stops = (LaunchStop((env_key,), "the selected model provider's key is not set"),)
+        return Login(frozenset({env_key}), everything - {env_key}, _CODEX_NAMES, stops)
     present = tuple(name for name in _CODEX_LOGIN_ORDER if _is_set(source, name))
     selected = frozenset(present[:1])
     stops = ()
@@ -347,7 +350,13 @@ def select_antigravity_login(source: Mapping[str, str], *, api_key: bool = False
     )
     if api_key:
         selected = frozenset({"GEMINI_API_KEY"})
-        return Login(selected, everything - selected, frozenset({"GOOGLE_GEMINI_BASE_URL"}))
+        names = frozenset({"GOOGLE_GEMINI_BASE_URL"})
+        stops = ()
+        if not _is_set(source, "GEMINI_API_KEY"):
+            stops = (
+                LaunchStop(("GEMINI_API_KEY",), "modelProvider selects it, and it is not set"),
+            )
+        return Login(selected, everything - selected, names, stops)
     adc = source.get("AGY_ADC_AUTH", "").strip()
     if adc not in ("", "true"):  # its documentation gives no other value a meaning
         stop = LaunchStop(("AGY_ADC_AUTH",), "its value is not true (unset it to turn it off)")

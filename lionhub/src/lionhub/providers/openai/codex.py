@@ -55,6 +55,7 @@ from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._child_environment import Login, select_codex_login
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
     Redacted,
@@ -3766,6 +3767,37 @@ def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[s
 
 
 # TODO: migrate create_subprocess_exec + wait_for to anyio
+def _codex_login(request: CodexCodeRequest, plain: _PlainRequest, env: Mapping[str, str]) -> Login:
+    """The one login this run would use, for the ``child_env`` allow-list.
+
+    The selected model provider is resolved from the ``-c`` overrides over the user config in the
+    child's own home, which a run that ignores that config does not read.
+    """
+    from lionhub.providers.model_availability import _UNSET, _resolved_provider, _setting
+
+    if {name.upper() for name in request.secret_fill_skip} >= {"CODEX_API_KEY"}:
+        # Set only for a named account or home, whose stored sign-in is the login.
+        return select_codex_login(env, account=True)
+    layers: list[Mapping[str, Any]] = list(_command_line_layers(plain))
+    try:
+        if not plain.ignore_user_config:
+            layers.append(_read_codex_config(codex_home_for_env(env) / "config.toml") or {})
+        provider = _resolved_provider(layers, plain.profile or None)
+    except ValueError as exc:
+        raise ConfigurationError(
+            f"child_env mode allow-list cannot tell which login codex would use: {exc}"
+        ) from None
+    key = _setting(layers, ("model_providers", provider, "env_key"))
+    if key is _UNSET or request.oss:
+        return select_codex_login(env)
+    if not isinstance(key, str) or not key:
+        raise ConfigurationError(
+            f"child_env mode allow-list: the env_key of codex model provider {provider!r} is not "
+            "a variable name."
+        )
+    return select_codex_login(env, env_key=key)
+
+
 async def _ndjson_from_cli(
     request: CodexCodeRequest,
     *,
@@ -3821,6 +3853,7 @@ async def _ndjson_from_cli(
             secret_fill_skip=request.secret_fill_skip,
             workload=plain.workload,
             auth_env=functools.partial(_codex_auth_env, plain),
+            select_login=functools.partial(_codex_login, request, plain),
             on_clean_exit=on_clean_exit,
             on_input_incomplete=on_input_incomplete,
             **({"_prepare_argv": prepare_argv} if prepare_argv is not None else {}),

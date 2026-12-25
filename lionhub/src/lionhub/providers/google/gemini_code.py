@@ -37,6 +37,7 @@ from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._child_environment import Login, select_antigravity_login
 from lionhub.providers._cli_runtime_fields import ChildEnvironment
 from lionhub.providers._cli_subprocess import (
     GEMINI_AUTH_ENV,
@@ -732,6 +733,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
                     env=leg.env if leg else None,
                     secret_fill_skip=leg.secret_fill_skip if leg else frozenset(),
                     auth_env=GEMINI_AUTH_ENV,
+                    select_login=_agy_login,
                     on_clean_exit=clean_exit,
                     _stdout_chunk=receive,
                 )
@@ -771,6 +773,28 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
     return unknown("what the CLI printed is not a complete, recognized model list")
 
 
+def _agy_login(env: Mapping[str, str]) -> Login:
+    """The one login the CLI would use, for the ``child_env`` allow-list.
+
+    The CLI reads ``GEMINI_API_KEY`` only when ``modelProvider`` in its own settings file is
+    ``gemini`` (https://antigravity.google/docs/cli/installation).
+    """
+    home = env.get("HOME") or str(Path.home())
+    path = Path(home) / ".gemini" / "antigravity-cli" / "settings.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        settings = {}
+    except (OSError, ValueError, RecursionError) as exc:
+        # Only the type: a parse error can quote the file.
+        raise ConfigurationError(
+            "child_env mode allow-list cannot tell which login Antigravity CLI would use: "
+            f"{path} could not be read ({type(exc).__name__})."
+        ) from None
+    provider = settings.get("modelProvider") if isinstance(settings, dict) else None
+    return select_antigravity_login(env, api_key=provider == "gemini")
+
+
 async def _ndjson_from_cli(request: GeminiCodeRequest):
     if AGY_CLI is None:
         raise RuntimeError(
@@ -789,6 +813,7 @@ async def _ndjson_from_cli(request: GeminiCodeRequest):
             workload=request.workload,
             env=request.env,
             auth_env=GEMINI_AUTH_ENV,
+            select_login=_agy_login,
         )
     ) as stream:
         async for obj in stream:
