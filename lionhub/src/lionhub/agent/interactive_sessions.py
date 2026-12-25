@@ -190,18 +190,26 @@ def plan_launch(
 
     The account is resolved as a leg's is (``resolve_leg_account``): a name that does not
     resolve refuses, with no fallback to the machine's own login. The two names a capped
-    account sets for admission are taken out of the child's environment.
+    account sets for admission are taken out of the child's environment, and so is everything
+    a non-interactive child agent is not handed (``_withhold_from_child``).
     """
+    from lionagi._settings import SettingsLocationError
+    from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
     from lionhub.agent.subscription_accounts import (
         SubscriptionAccountError,
         resolve_leg_account,
     )
-    from lionhub.providers._cli_subprocess import discover_cli
+    from lionhub.providers._cli_subprocess import (
+        _withhold_from_child,
+        claude_code_auth_env,
+        discover_cli,
+    )
     from lionhub.providers._subagent_admission import (
         SubagentAdmissionRefusedError,
         account_admission,
         without_account_names,
     )
+    from lionhub.providers.openai.codex import _codex_home_auth_env
 
     source = dict(os.environ if parent_env is None else parent_env)
     try:
@@ -216,6 +224,17 @@ def plan_launch(
     except SubagentAdmissionRefusedError as exc:
         raise InteractiveSessionError("invalid_input", str(exc)) from None
     env = without_account_names(env)
+    try:
+        lookup = resolve_secret_lookup_config().lookup
+    except SettingsLocationError as exc:
+        raise InteractiveSessionError("invalid_input", str(exc)) from None
+    # The lookup's names are withheld and never filled here: a session signs in as the terminal
+    # it was started from does, or on its account.
+    _withhold_from_child(
+        env,
+        claude_code_auth_env if provider == "claude_code" else _codex_home_auth_env,
+        () if lookup is None else lookup.names,
+    )
     home = None
     if provider == "codex":
         home = os.path.realpath(env.get("CODEX_HOME") or str(Path.home() / ".codex"))

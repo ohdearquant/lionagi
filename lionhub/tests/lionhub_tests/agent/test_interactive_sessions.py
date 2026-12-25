@@ -232,6 +232,61 @@ def test_the_child_does_not_inherit_the_admission_names(env, monkeypatch, accoun
     assert "LIONAGI_SUBAGENT_ACCOUNT_CAP" not in launch["env"]
 
 
+# Every value is a stand-in. DEPLOY_HOOK is a credential only because the settings declare it.
+_WITHHELD_FROM_EVERY_CHILD = {
+    "GH_TOKEN": "stand-in-1",
+    "SSH_AUTH_SOCK": "stand-in-2",
+    "DEPLOY_HOOK": "stand-in-3",
+    "LIONAGI_STATE_DB_URL": "sqlite+aiosqlite:///stand-in-4",
+    "LIONAGI_STATE_AUTO_MIGRATE": "1",
+    "LIONAGI_STUDIO_AUTH_TOKEN": "stand-in-5",
+    "LIONAGI_REMOTE_BOX_TOKEN": "stand-in-6",
+}
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["start", "resume"])
+@pytest.mark.parametrize(
+    ("model", "kept", "withheld"),
+    [
+        ("claude_code/sonnet", ["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY", "ACME_API_KEY"]),
+        (
+            "codex/gpt-6",
+            ["OPENAI_API_KEY", "CODEX_API_KEY", "ACME_API_KEY"],
+            ["ANTHROPIC_API_KEY"],
+        ),
+    ],
+    ids=["claude", "codex"],
+)
+def test_a_session_is_handed_its_own_login_and_no_other_credential(
+    env, monkeypatch, model, kept, withheld, resume
+):
+    """What a non-interactive child agent is not handed, a session is not handed either."""
+    (env.agents.parent / "settings.yaml").write_text(
+        "secrets:\n  lookup:\n    argv: [/nonexistent/lookup, '{name}']\n    names: [DEPLOY_HOOK]\n"
+    )
+    (env.codex["one"] / "config.toml").write_text(
+        '[model_providers.acme]\nname = "acme"\nenv_key = "ACME_API_KEY"\n'
+    )
+    monkeypatch.setenv("FAKE_THREAD", "01a00000-0000-7000-8000-000000000001")
+    env.profile("worker", model=model)
+    logins = {name: f"stand-in-{name}" for name in [*kept, *withheld]}
+    parent = {**os.environ, **_WITHHELD_FROM_EVERY_CHILD, **logins, "EDITOR": "vi"}
+    assert _run(_start(env, parent_env=parent)) == 0
+    if resume:
+        again = sessions.resume_session(
+            "work", terminal="/dev/ttys001", store=env.store, parent_env=parent
+        )
+        assert _run(again) == 0
+        if model.startswith("codex"):
+            # A resume names the recorded Codex home, whose stored login replaces these two.
+            kept = ["ACME_API_KEY"]
+    child = env.launches()[-1]["env"]
+    assert len(env.launches()) == (2 if resume else 1)
+    assert {name: child.get(name) for name in kept} == {name: logins[name] for name in kept}
+    assert child["EDITOR"] == "vi"
+    assert not {*_WITHHELD_FROM_EVERY_CHILD, *withheld} & set(child)
+
+
 def test_the_account_flag_overrides_the_profile(env):
     env.profile("worker", model="claude_code/sonnet", account="alpha")
     _run(_start(env, account="beta"))
