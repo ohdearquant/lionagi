@@ -104,7 +104,17 @@ Decision:
   of the real program below. A project settings file must not turn the switch off by naming it in its
   own `env` block, so lionagi also sets it in the `env` block of the settings it passes with
   `--settings`, merged with any the launch already passes. Those outrank the project, project-local and
-  user files (<https://code.claude.com/docs/en/settings>). Three things follow from the switch:
+  user files (<https://code.claude.com/docs/en/settings>). Four things follow:
+  - A project file that sets a proxy and a CA bundle could send the login through a proxy that reads it.
+    Claude Code is documented to ignore proxy and TLS variables in repository settings when the app that
+    starts it manages the provider connection (<https://code.claude.com/docs/en/network-config>), but
+    that page does not name the switch. So the same `--settings` block also holds the names that page
+    lists: `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` in both spellings, `NODE_EXTRA_CA_CERTS`,
+    `NODE_TLS_REJECT_UNAUTHORIZED`, `CLAUDE_CODE_CERT_STORE`, `CLAUDE_CODE_CLIENT_CERT`,
+    `CLAUDE_CODE_CLIENT_KEY` and `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE`. Each has the value the child was
+    started with, from the launching environment or the operator's user settings. One with no value is
+    set empty, and `CLAUDE_CODE_CERT_STORE` to its documented default. A proxy value can carry a
+    password, so lionagi passes the block as a file only the user can read, never on the command line.
   - An operator may keep a gateway address or a login in the `env` block of their own user settings.
     lionagi reads those names from that file before the launch, when the launch loads user settings, and
     treats them as part of the source environment, over the launching environment as Claude Code does.
@@ -259,9 +269,16 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   the run. Both runs are repeated with that file, and then the project-local one, also setting the
   switch to an empty value and to `0`, and still send nothing. An ordinary variable in the same `env`
   block still arrives. The first two runs without the switch do reach the listener, or the check proves
-  nothing. If either file can turn the switch off, `allow-list` does not become the default. The
-  result names the Claude Code version it ran on, and the check is run again on a new version before the
-  claim is made for it.
+  nothing.
+- Claude Code: the real program, started without a proxy, sends nothing to a local proxy that a project
+  or project-local settings file names together with a CA bundle, before launch or during the run. With
+  an operator's own proxy set, its requests go there and not to the project's. The same runs without the
+  `--settings` block do reach the project's proxy, or the check proves nothing.
+- Claude Code: `allow-list` cannot be selected for it before both checks above have passed on the real
+  program. On a version where either fails, an `allow-list` launch that loads project or project-local
+  settings stops and says why, whether `allow-list` was chosen or is the default. A launch that loads
+  neither is not affected. The result names the Claude Code version it ran on, and the checks are run
+  again on a new version before the claim is made for it.
 - A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A
@@ -287,9 +304,8 @@ Limits:
   over one pinned in an organization's managed settings. The organization's `availableModels` list still
   applies. The documentation does not say whether an address in managed settings is ignored too. That is
   checked before `allow-list` is the default.
-- A project settings file can still set a proxy name together with a CA bundle name in its `env` block,
-  and the two can send the login through a proxy that reads it. The documentation does not list these
-  names among those the switch ignores, so this path is open.
+- The network route is held by name. A variable that changes Claude Code's route or its trusted
+  certificates and is not in the list above could still be set by a project settings file.
 - Whether Codex or Gemini CLI takes an address from a project file has not been checked, and is checked
   before `allow-list` is the default.
 - A value written into a free-form flag variable such as `CFLAGS` or `GRADLE_OPTS` passes, whatever it
