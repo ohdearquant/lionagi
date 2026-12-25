@@ -96,11 +96,20 @@ Decision:
   `agent_env`.
 - **A repository does not choose where a login is sent.** Nothing lionagi reads from a project sets an
   address: a profile file sets no variable, and `child_env` in a project file is ignored. Claude Code
-  itself reads `.claude/settings.json` in the working directory, whose `env` block can hold one. When
-  the launch loads project settings and that file, or a `.claude/settings.local.json` that git tracks,
-  sets a provider address name, the launch stops and names the file and the variable, never the value.
-  `child_env.pass` does not lift this. An operator who wants the address sets it in the environment or
-  in their own user settings.
+  itself applies the `env` block of its settings files, the project's included, over the environment it
+  was started with, and applies an edit to one during the run. A check before launch would miss that
+  edit. So under `allow-list` lionagi sets `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` on every Claude Code
+  child. With it, Claude Code ignores the provider choice, address and login variables in settings
+  files (<https://code.claude.com/docs/en/env-vars>). This is claimed as working only after the check
+  of the real program below. Three things follow from the switch:
+  - An operator may keep a gateway address or a login in the `env` block of their own user settings.
+    lionagi reads those names from that file before the launch, when the launch loads user settings, and
+    treats them as part of the source environment, over the launching environment as Claude Code does.
+    The rules above then apply to them.
+  - A provider name in a project settings file has no effect. The launch logs one warning with the file
+    and the variable, never the value.
+  - The switch turns off the telemetry opt-out Claude Code applies by itself on a cloud backend. With
+    one selected, lionagi sets `DISABLE_TELEMETRY` on the child, unless the operator has set it.
 - **A selected login that is missing stops the launch.** When a profile, an account or a provider
   configuration selects a login whose variable is unset after the secret lookup has run, the launch
   fails with a configuration error before any process starts. It never falls through to another
@@ -173,7 +182,8 @@ The list:
 
 lionagi sets the agent depth and the process-group marker on every child after the list is applied,
 as it does now. The marker's name contains `TOKEN`, but it identifies a group for cleanup and grants
-nothing.
+nothing. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` and `DISABLE_TELEMETRY` are set at the same point, by
+the rule above.
 
 `KHIVE_ACTOR` is not on the list. An inherited value names the launching process, and a child runs
 under its own name, which lionagi writes into the entry of each khive server it configures
@@ -233,9 +243,12 @@ Required checks, at a real spawn of a stand-in program that starts a shell:
   process. Without an account, a second login of the same provider named there starts none either.
 - With a named account and a provider address set in the environment, no process starts, so the
   account's token is sent nowhere. Once the address is named in `child_env.pass`, both arrive.
-- With a login set and `.claude/settings.json` in the working directory naming the address of a local
-  listener, no process starts and the listener receives nothing. The same address in the launching
-  environment reaches the child. A project profile file with an `env` key changes no variable.
+- An address in the launching environment, or in the operator's user settings, reaches the child. One in
+  a project settings file does not, and is named in the warning. A project profile file with an `env`
+  key changes no variable.
+- Claude Code: the real program, given a made-up key, sends nothing to a local listener that the
+  project settings file names, both when the file is there before launch and when it is written during
+  the run. The same two runs without the switch do reach the listener, or the check proves nothing.
 - A variable set in `agent_env` arrives. A declared name under an ordinary spelling does not, with and
   without an entry in `child_env.pass`.
 - A proxy value with a user name starts no process, and passes once named in `child_env.pass`. A
@@ -257,12 +270,15 @@ Limits:
 
 - lionagi does not judge whether an address the operator set is a safe one. Whoever can set the
   launching environment already chooses the program that runs and the login it is given.
-- The project settings file is read once, before the launch. Claude Code reloads it when it changes, so
-  an agent that may write it can add an address during the run. Whether Codex or Gemini CLI takes an
-  address from a project file has not been checked, and is checked before `allow-list` is the default.
+- `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` also makes Claude Code prefer the model it was launched with
+  over one pinned in an organization's managed settings. The organization's `availableModels` list still
+  applies. The documentation does not say whether an address in managed settings is ignored too. That is
+  checked before `allow-list` is the default.
+- Whether Codex or Gemini CLI takes an address from a project file has not been checked, and is checked
+  before `allow-list` is the default.
 - A value written into a free-form flag variable such as `CFLAGS` or `GRADLE_OPTS` passes, whatever it
   holds.
-- A Claude Code settings file can add variables in its `env` block after the child starts. lionagi
+- A Claude Code settings file can add other variables in its `env` block after the child starts. lionagi
   cannot remove one of them without dropping the whole settings source, which also holds the user's
   permission rules. ADR-0142 D4 closes this in isolation mode.
 - Claude Code's own switch for its commands, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, is not turned on. On
