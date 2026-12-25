@@ -6,8 +6,10 @@ import pytest
 
 from lionhub.providers._child_environment import (
     inherit,
+    select_antigravity_login,
     select_claude_code_login,
     select_codex_login,
+    select_pi_login,
 )
 
 
@@ -122,6 +124,41 @@ def test_a_login_choice_the_list_does_not_cover_stops_the_launch():
 def test_two_backends_at_once_stop_the_launch():
     source = {"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "1"}
     assert stopped(claude(source)) == set(source)
+
+
+def test_a_bedrock_bearer_token_beside_an_access_key_stops_the_launch():
+    source = {
+        "CLAUDE_CODE_USE_BEDROCK": "1",
+        "AWS_BEARER_TOKEN_BEDROCK": "b",
+        "AWS_ACCESS_KEY_ID": "a",
+        "AWS_SECRET_ACCESS_KEY": "s",
+    }
+    result = claude(source)
+    assert set(result.env) == {"CLAUDE_CODE_USE_BEDROCK", "AWS_BEARER_TOKEN_BEDROCK"}
+    assert stopped(result) == {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
+
+
+def test_antigravity_is_handed_the_names_of_the_selected_mode():
+    key = {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": "u"}
+    adc = {
+        "AGY_ADC_AUTH": "true",
+        "GOOGLE_APPLICATION_CREDENTIALS": "f",
+        "GOOGLE_CLOUD_QUOTA_PROJECT": "p",
+        "GOOGLE_CLOUD_LOCATION": "l",
+    }
+    source = {**key, **adc, "GOOGLE_API_KEY": "g"}
+
+    def env(source, **kwargs):
+        return inherit(source, select_antigravity_login(source, **kwargs)).env
+
+    assert env(source, api_key=True) == key
+    assert env(source) == adc
+    assert env({**source, "AGY_ADC_AUTH": "0"}) == {}
+
+
+def test_pi_is_handed_its_own_key_only():
+    source = {"OPENAI_API_KEY": "o", "ANTHROPIC_API_KEY": "a"}
+    assert inherit(source, select_pi_login("OPENAI_API_KEY")).env == {"OPENAI_API_KEY": "o"}
 
 
 def test_pass_never_adds_a_second_login():

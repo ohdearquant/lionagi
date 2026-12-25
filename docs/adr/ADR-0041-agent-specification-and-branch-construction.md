@@ -75,7 +75,10 @@ Decision:
   to `child_env.pass`. This covers a Claude Code backend switch or credential name that
   `subscription_accounts.py` already knows outranks a subscription token and the list lacks. With a
   cloud backend selected, it also covers any set name with that cloud's prefix (`AWS_`, `AZURE_` or
-  `GOOGLE_`) that would not pass, because the cloud's own library may choose its identity by it.
+  `GOOGLE_`) that would not pass, because the cloud's own library may choose its identity by it. This
+  includes a login the list knows: with `AWS_BEARER_TOKEN_BEDROCK` selected, a set
+  `AWS_ACCESS_KEY_ID` stops the launch and is named. Two cloud switches on at once stop the launch,
+  which names both.
   Beside Claude Code on Vertex AI, the names only Gemini CLI reads (`GOOGLE_API_KEY`,
   `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GENAI_USE_GCA`, `GOOGLE_GENAI_API_VERSION`,
   `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL`) are left out and do not stop the launch. They
@@ -94,8 +97,9 @@ Decision:
   from the account, and an address in the environment was not set for it. That launch stops and names
   the variable, unless the operator names it in `child_env.pass`, or the Python caller sets it in
   `agent_env`.
-- **A repository does not choose the provider address a login is sent to.** Nothing lionagi reads from a project sets an
-  address: a profile file sets no variable, and `child_env` in a project file is ignored. Claude Code
+- **A repository's settings do not choose the provider address a login is sent to, as far as a
+  variable in a settings file can, and a project whose settings load is trusted (see Limits).**
+  Nothing lionagi reads from a project sets an address: a profile file sets no variable, and `child_env` in a project file is ignored. Claude Code
   itself applies the `env` block of its settings files, the project's included, over the environment it
   was started with, and applies an edit to one during the run. A check before launch would miss that
   edit. So under `allow-list` lionagi sets `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` on every Claude Code
@@ -195,7 +199,7 @@ The list:
 | `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_FOUNDRY_RESOURCE`, `ANTHROPIC_FOUNDRY_BASE_URL`, and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`, else `ANTHROPIC_FOUNDRY_API_KEY` | Claude Code, only when that switch is on | <https://code.claude.com/docs/en/microsoft-foundry> |
 | `CODEX_HOME` | Codex | <https://github.com/openai/codex/tree/rust-v0.180.0> |
 | `GEMINI_CLI_HOME`, `GEMINI_MODEL`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT_ID`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_GENAI_API_VERSION`, `GITHUB_SHA`, `SURFACE` | Gemini CLI | <https://github.com/google-gemini/gemini-cli/tree/v0.74.0> |
-| `AGY_ADC_AUTH`, `GOOGLE_CLOUD_QUOTA_PROJECT` | Antigravity CLI, in application default credentials mode. `AGY_ADC_AUTH` is a switch whose name reads as a credential, so the removal makes an exception for it. | <https://antigravity.google/docs/cli/installation> |
+| `AGY_ADC_AUTH`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_GEMINI_BASE_URL` | Antigravity CLI: the first three in application default credentials mode, the last in API key mode, which its own settings file selects with `modelProvider`. `AGY_ADC_AUTH` is a switch whose name reads as a credential, so the removal makes an exception for it. | <https://antigravity.google/docs/cli/installation> |
 | `LIONAGI_HOME`, `LIONAGI_LOGINS_DIR`, `LIONAGI_MCP_JOB_RUN_ID`, `LIONAGI_DIR_TRUST_GATE`, `LIONAGI_HOOKS_DISPATCHING`, `LIONAGI_MAX_SUBAGENTS` and its per-engine and heavy forms, `LIONAGI_SUBAGENT_ADMIT_WAIT_SECONDS` | lionagi: where its files are, which job a process belongs to, and the limits a child must not lose | this repository |
 
 lionagi sets the agent depth and the process-group marker on every child after the list is applied,

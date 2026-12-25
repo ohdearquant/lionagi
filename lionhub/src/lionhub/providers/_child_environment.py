@@ -18,8 +18,10 @@ __all__ = (
     "LaunchStop",
     "Login",
     "inherit",
+    "select_antigravity_login",
     "select_claude_code_login",
     "select_codex_login",
+    "select_pi_login",
 )
 
 _PROXY_NAMES = frozenset(
@@ -281,6 +283,31 @@ def select_codex_login(
     if interactive and len(present) > 1:
         stops = (LaunchStop(present, "an interactive session could use either"),)
     return Login(selected, everything - selected, _CODEX_NAMES, stops)
+
+
+def select_antigravity_login(source: Mapping[str, str], *, api_key: bool = False) -> Login:
+    """The login an Antigravity CLI child would use.
+
+    *api_key* says the program's own settings file sets ``modelProvider`` to ``gemini``: without
+    it the program does not read ``GEMINI_API_KEY``. Otherwise ``AGY_ADC_AUTH`` selects
+    application default credentials, and with neither the program uses the login it stored.
+    """
+    everything = frozenset(
+        {"GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS"}
+    )
+    if api_key:
+        selected = frozenset({"GEMINI_API_KEY"})
+        return Login(selected, everything - selected, frozenset({"GOOGLE_GEMINI_BASE_URL"}))
+    if _is_on(source, "AGY_ADC_AUTH"):
+        selected = frozenset({"AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS"})
+        names = frozenset({"GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION"})
+        return Login(selected, everything - selected, names)
+    return Login(frozenset(), everything)
+
+
+def select_pi_login(key_name: str) -> Login:
+    """The login a Pi child would use: the one variable its provider's key is read from."""
+    return Login(frozenset({key_name}))
 
 
 def _has_user_info(value: str) -> bool:
