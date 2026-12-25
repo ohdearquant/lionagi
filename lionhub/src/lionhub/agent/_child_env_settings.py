@@ -67,8 +67,13 @@ def resolve_child_env(
         warn_project_child_env()
         try:
             settings = load_settings(include_project=False)
-        except (OSError, ValueError, yaml.YAMLError, ConfigurationError) as exc:
-            raise _refusal(f"cannot read the user settings file: {exc}") from exc
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            # Only the type and the line: a parse error can quote the file.
+            mark = getattr(exc, "problem_mark", None)
+            line = f" at line {mark.line + 1}" if mark else ""
+            raise _refusal(
+                f"cannot read the user settings file ({type(exc).__name__}{line})"
+            ) from None
     raw = (settings or {}).get("child_env")
     if raw is None:
         return ChildEnvSettings()
