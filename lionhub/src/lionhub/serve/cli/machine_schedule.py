@@ -634,6 +634,9 @@ def _apply(argv: list[str]) -> dict[str, Any]:
             row["adopted_from"] = entry.adopted_from
         if entry.model_change is not None:
             row["model_change"] = {"from": entry.model_change[0], "to": entry.model_change[1]}
+        if entry.pass_env_change is not None:
+            gained, lost = entry.pass_env_change
+            row["pass_env_change"] = {"gained": gained, "lost": lost}
         rows.append(row)
     counts = _plan_counts([entry.action for entry in plan])
     errors = [

@@ -53,6 +53,7 @@ WHOLE_USES = {
     _AGENT + "factory.py::create_agent": NOT_A_SPAWN,
     _AGENT + "interactive_sessions.py::resume_session": NOT_A_SPAWN,
     _AGENT + "subscription_accounts.py::logins_dir": NOT_A_SPAWN,
+    "lionhub/src/lionhub/orchestration/scheduler/command_credentials.py::credential_entries": NOT_A_SPAWN,
     _PROVIDERS + "_cli_subprocess.py::claude_code_auth_env": NOT_A_SPAWN,
     _PROVIDERS + "_subagent_admission.py::admit_subagent": NOT_A_SPAWN,
     _PROVIDERS + "_subagent_admission.py::subagent_admission_status": NOT_A_SPAWN,

@@ -51,6 +51,7 @@ from .models import (
     TransitionRejectionReason,
     _chain_decision_selection,
     _is_chain_decision_ref,
+    _is_credential_entry,
 )
 from .policy import DEFAULT_REGISTRY, PolicyRegistry
 from .schedules import ScheduleLifecycleAdapter
@@ -186,7 +187,8 @@ def _json_list(evidence_refs: tuple) -> list:
     return [dict(e) for e in evidence_refs]
 
 
-def _stored_chain_decisions(evidence_refs: Any) -> tuple[dict, ...]:
+def _stored_refs(evidence_refs: Any, wanted: Callable[[object], bool]) -> tuple[dict, ...]:
+    """The entries of a row's evidence column that *wanted* picks out."""
     if isinstance(evidence_refs, str):
         try:
             evidence_refs = json.loads(evidence_refs)
@@ -194,7 +196,7 @@ def _stored_chain_decisions(evidence_refs: Any) -> tuple[dict, ...]:
             return ()
     if not isinstance(evidence_refs, list):
         return ()
-    return tuple(ref for ref in evidence_refs if _is_chain_decision_ref(ref))
+    return tuple(ref for ref in evidence_refs if wanted(ref))
 
 
 def _correlation_for(entity_type: str, entity_id: str) -> Correlation:
@@ -635,7 +637,7 @@ class SQLAlchemyLifecycleService:
         write_reason_columns: bool,
     ) -> TransitionCommand | None:
         """Preserve the stored decision or admit the scheduler's first terminal decision."""
-        stored = _stored_chain_decisions(row["status_evidence_refs"])
+        stored = _stored_refs(row["status_evidence_refs"], _is_chain_decision_ref)
         incoming = tuple(ref for ref in command.reason.evidence_refs if _is_chain_decision_ref(ref))
         if stored:
             if incoming:
@@ -780,7 +782,8 @@ class SQLAlchemyLifecycleService:
             # SELECT unique, but never let that guard disable the terminal-end
             # invariant itself.
             fetch_cols = list(dict.fromkeys(["status", "updated_at", *guard_cols]))
-            if is_schedule_run and "status_evidence_refs" not in fetch_cols:
+            keeps_credential_entry = command.entity_type in ("schedule_run", "invocation")
+            if keeps_credential_entry and "status_evidence_refs" not in fetch_cols:
                 fetch_cols.append("status_evidence_refs")
             if expected_runner_identity is not None and "node_metadata" not in fetch_cols:
                 fetch_cols.append("node_metadata")
@@ -1077,6 +1080,16 @@ class SQLAlchemyLifecycleService:
                         patch["duration_ms"] = max(0.0, (ended_at_value - started_at) * 1000)
                 if patch != dict(command.patch):
                     command = replace(command, patch=patch)
+
+            if keeps_credential_entry:
+                # What a command received is true of the whole run, and a status write replaces
+                # the row's evidence, so the entry is carried into every later one.
+                evidence = command.reason.evidence_refs
+                kept = _stored_refs(row["status_evidence_refs"], _is_credential_entry)
+                if kept and not any(_is_credential_entry(ref) for ref in evidence):
+                    command = replace(
+                        command, reason=replace(command.reason, evidence_refs=(*evidence, *kept))
+                    )
 
             history_write = await self._write(
                 conn,

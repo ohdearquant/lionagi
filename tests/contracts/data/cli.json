@@ -2771,6 +2771,17 @@
             },
             {
               "option_strings": [
+                "--action-pass-env"
+              ],
+              "dest": "action_pass_env",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Name of a credential variable the command needs from the daemon's environment, repeatable (command actions only). The name only, never a value. A run's record names the credentials of the daemon's environment that the command does not list; a later release removes those before it starts."
+            },
+            {
+              "option_strings": [
                 "--project"
               ],
               "dest": "project",
@@ -2855,7 +2866,7 @@
               "nargs": null,
               "default": null,
               "choices": null,
-              "help": "Chain action to fire when this run exits 0, as a JSON object (allowed keys: kind/action_kind, model, prompt, agent, playbook, on_success, on_fail). WARNING \u2014 shallow merge: the chain child is built as {**this_schedule, **on_success}, so any key you omit is INHERITED from this schedule, including on_success/on_fail themselves. A 2-level chain must set the inner level's own \"on_success\": null explicitly, or the chain keeps re-firing at each depth (capped, but rarely what you want). Example value: {\"prompt\": \"notify done\", \"on_success\": null}"
+              "help": "Chain action to fire when this run exits 0, as a JSON object (allowed keys: kind/action_kind, model, prompt, agent, playbook, pass_env, on_success, on_fail). WARNING \u2014 shallow merge: the chain child is built as {**this_schedule, **on_success}, so any key you omit is INHERITED from this schedule, including on_success/on_fail themselves; only pass_env is not. A 2-level chain must set the inner level's own \"on_success\": null explicitly, or the chain keeps re-firing at each depth (capped, but rarely what you want). Example value: {\"prompt\": \"notify done\", \"on_success\": null}"
             },
             {
               "option_strings": [

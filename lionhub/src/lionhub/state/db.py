@@ -1219,6 +1219,7 @@ class StateDB:
         status: str,
         actor_id: str,
         seed_chain_decision: bool = False,
+        evidence_refs: tuple[dict[str, Any], ...] = (),
     ) -> None:
         reason_code = _INITIAL_REASON_CODES.get((entity_type, status))
         if reason_code is None:
@@ -1226,7 +1227,6 @@ class StateDB:
             # declared lifecycle initial states and must not get a fabricated creation event.
             return
         policy = _lifecycle_policy.DEFAULT_REGISTRY.get(entity_type)
-        evidence_refs: tuple[dict[str, Any], ...] = ()
         if (
             seed_chain_decision
             and entity_type == "schedule_run"
@@ -5915,7 +5915,7 @@ class StateDB:
                 github_cursor, poll_interval_sec,
                 action_kind, action_model, action_prompt, action_agent,
                 action_playbook, action_flow_yaml, action_project, action_cwd,
-                action_extra_args, action_command, action_command_args,
+                action_extra_args, action_command, action_command_args, action_pass_env,
                 on_success, on_fail, last_fired_at, next_fire_at,
                 missed_fire_policy, overlap_policy, max_runs, budget_usd, budget_tokens,
                 rate_limit,
@@ -5930,7 +5930,7 @@ class StateDB:
                        :github_cursor, :poll_interval_sec,
                        :action_kind, :action_model, :action_prompt, :action_agent,
                        :action_playbook, :action_flow_yaml, :action_project, :action_cwd,
-                       :action_extra_args, :action_command, :action_command_args,
+                       :action_extra_args, :action_command, :action_command_args, :action_pass_env,
                        :on_success, :on_fail, :last_fired_at, :next_fire_at,
                        :missed_fire_policy, :overlap_policy, :max_runs, :budget_usd, :budget_tokens,
                        :rate_limit,
@@ -5944,6 +5944,7 @@ class StateDB:
             bindparam("github_filter", type_=JSON),
             bindparam("action_extra_args", type_=JSON),
             bindparam("action_command_args", type_=JSON),
+            bindparam("action_pass_env", type_=JSON),
             bindparam("on_success", type_=JSON),
             bindparam("on_fail", type_=JSON),
             bindparam("rate_limit", type_=JSON),
@@ -5975,6 +5976,7 @@ class StateDB:
             "action_extra_args": schedule.get("action_extra_args", []),
             "action_command": schedule.get("action_command"),
             "action_command_args": schedule.get("action_command_args", []),
+            "action_pass_env": schedule.get("action_pass_env"),
             "on_success": schedule.get("on_success"),
             "on_fail": schedule.get("on_fail"),
             "last_fired_at": schedule.get("last_fired_at"),
@@ -6306,6 +6308,7 @@ class StateDB:
             "action_extra_args",
             "action_command",
             "action_command_args",
+            "action_pass_env",
             "on_success",
             "on_fail",
             "last_fired_at",
@@ -6461,6 +6464,7 @@ class StateDB:
             "github_filter",
             "action_extra_args",
             "action_command_args",
+            "action_pass_env",
             "on_success",
             "on_fail",
             "rate_limit",
@@ -7483,6 +7487,7 @@ class StateDB:
                     entity_id=invocation["id"],
                     status=status,
                     actor_id="create_invocation",
+                    evidence_refs=tuple(invocation.get("status_evidence_refs") or ()),
                 )
 
     async def update_invocation(
@@ -9298,6 +9303,7 @@ class StateDB:
             "github_filter",
             "action_extra_args",
             "action_command_args",
+            "action_pass_env",
             "trigger_context",
             "action_args",
             "threshold_config",

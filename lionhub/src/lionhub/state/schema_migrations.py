@@ -144,6 +144,8 @@ MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         # 'command' action kind.
         ("action_command", "TEXT"),
         ("action_command_args", "JSON"),
+        # The credential variables a command lists by name; null when it lists none.
+        ("action_pass_env", "JSON"),
         # Declarative ScheduleSet layer: versioned identity, resolved
         # snapshot + digest, and set ownership. NULL on legacy/quick-create rows.
         ("spec_version", "TEXT"),
