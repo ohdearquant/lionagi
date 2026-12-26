@@ -576,6 +576,8 @@ def pinned_member(
         return "unknown", None
     marker_state, marker = process_marker(pid, marker_var)
     again, created_again = process_create_time(pid)
+    if again == "gone":
+        return "gone", None
     if again != "found" or created_again != created:
         return "unknown", None
     if not in_group:
@@ -728,6 +730,8 @@ def _pinned_group_identity(pid: int, pgid: int) -> tuple[str, tuple[int, float] 
     except OSError:
         return "unknown", None
     again, created_again = process_create_time(pid)
+    if again == "gone":
+        return "gone", None
     if again != "found" or created_again != created:
         return "unknown", None
     if not in_group:
