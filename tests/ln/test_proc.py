@@ -1169,6 +1169,34 @@ def test_group_witness_revalidation_rejects_a_reused_pid():
     probe.assert_called_once_with(7777, 7777)
 
 
+@pytest.mark.parametrize(
+    "second, state",
+    [(("gone", None), "gone"), (("unknown", None), "unknown"), (("found", 13.0), "unknown")],
+    ids=["ended", "unreadable", "reissued"],
+)
+@pytest.mark.parametrize("in_group", [True, False])
+def test_a_process_that_ends_while_it_is_looked_at_is_gone(monkeypatch, second, state, in_group):
+    """It leaves the scan complete. A pid that could not be read again, or that another process has by
+    then, does not."""
+    import psutil
+
+    import lionagi.ln._proc as proc_mod
+
+    monkeypatch.setattr(psutil, "pids", lambda: [4242])
+    monkeypatch.setattr(proc_mod.os, "getpgid", lambda pid: 7777 if in_group else 8888)
+    monkeypatch.setattr(proc_mod, "process_marker", lambda *a: ("found", None))
+
+    def reads():
+        monkeypatch.setattr(
+            proc_mod, "process_create_time", MagicMock(side_effect=[("found", 12.5), second])
+        )
+
+    reads()
+    assert proc_mod.pinned_member(4242, 7777, marker_var="MARKER") == (state, None)
+    reads()
+    assert proc_mod.group_member_pids(7777) == ([], state == "gone")
+
+
 def test_a_reaped_leader_anchors_nothing_when_the_group_scan_finds_no_member():
     """A freed PGID must not be signalled on a bare liveness probe.
 
