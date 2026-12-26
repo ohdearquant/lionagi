@@ -91,10 +91,11 @@ async def test_a_branch_calls_a_servers_tools(declare, tmp_path):
 
 
 async def test_a_run_calls_a_servers_tools(declare, tmp_path):
+    # `class` is a name the server gives an argument, and no name Python takes for one
     async with await load_mcp_tools(declare(fake="normal"), mcp_security=TRUSTED) as tools:
         calls = [
             'mcp__fake__echo(text="hi")',
-            'mcp__fake__read_file(path="a", model_x=1.5)',
+            'mcp__fake__read_file(path="a", class="b", "model_x"=1.5)',
             "mcp__fake__fail()",
         ]
         written = " ".join(f"<lact c{n}>{call}</lact>" for n, call in enumerate(calls))
@@ -105,7 +106,7 @@ async def test_a_run_calls_a_servers_tools(declare, tmp_path):
     assert [w in r for w, r in zip(("hi", "read a", "nope"), results, strict=True)] == [True] * 3
     assert [m["params"] for m in heard(tmp_path, method="tools/call")] == [
         {"name": "echo", "arguments": {"text": "hi"}},
-        {"name": "read-file", "arguments": {"path": "a", "model_x": 1.5}},
+        {"name": "read-file", "arguments": {"path": "a", "class": "b", "model_x": 1.5}},
         {"name": "fail", "arguments": {}},
     ]
 

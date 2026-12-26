@@ -108,6 +108,13 @@ breaks. A repair's note, naming what was supplied and inviting a rewrite, rides 
 notification's `not executed:` list under `turn`, though the repaired call ran
 ([ADR-0153/C2](ADR-0153-the-notification.md)).
 
+**Amended 2026-12-26: an argument has the name its Spec gives it.** A schema names its fields as it likes, and
+Python's grammar takes only some of those names before `=`: not `from`, `class` or `page-url`. A command with such
+a field could not be called, and a backend refused to offer it as a tool. An argument's name may now stand in
+quotes, `"page-url"="x"`, as the guidance has listed it all along, and a keyword or a name with a hyphen is read
+bare too. The call reads as it was written, so there is no repair and no note. This holds in the program form
+([ADR-0155](ADR-0155-the-program.md)), and a provider's native call (C4) is written back with such a name in quotes.
+
 A `<lact>` whose body is not call-shaped is kept as an `<lvar>` under its alias and the model is
 told. A call still unreadable names the heredoc route. Measured on the recorded unreadable messages:
 replay of 55, 5 left; live unreadable rate 5.5% before, 0.9% after, with 25 repairs named in the

@@ -209,6 +209,50 @@ them stays on lionagi<2." Importing `lionhub`, and running any other `li` comman
 imports `lionhub`, so its user would read the warning at each one and could do nothing about it. The release notes
 of 1.6.0 and of 2.0.0 say it to them.
 
+## Amendment 6 (2026-12-26): what of the runtime a Branch had left out
+
+**The tools lionagi ships.**
+
+D4 keeps a Branch's tools on the Branch, and `builtin` and `web` of `lionagi.handlers` put theirs on an actor only.
+So a Branch could not offer its model the file and web tools lionagi ships, though they are what D9 of ADR-0158
+names for a search provider made as an `iModel`.
+
+Both functions now take a Branch as well: `builtin(branch, "src", enable=["read", "search"])` and
+`web(branch, Brave(key))` put on it the tools they would put on an actor. They return the names, which `run` and
+`operate` take as `tools=`. The rules of ADR-0157 D9 and its Amendment 3 hold there too: a Branch has exactly the
+tools that are named, there is no default set and no wildcard, and `bash` comes only by its name.
+
+A name that another tool of the program holds is refused, and then nothing is registered. `builtin` did this on an
+actor and `web` did not: it took the name over. Now both refuse on both. A second call points the tools of the first
+at its own tree or provider, as before.
+
+Four things the runtime decides were lost between it and a Branch. D1 to D10 did not mean to leave them out, and a
+Branch now has them:
+
+- **What a handler says of its effect** (ADR-0152 C6). Every tool ran as one that writes, so three files read in one
+  turn were read one after the other. A `Handler` with `effect="read"` keeps it in `Branch.run`: the reads of a turn
+  are made together, and a write waits for the calls before it. The program is given the requests first and then the
+  responses as they land. `Turn.calls` has them in the order they were asked for. A function and an MCP server's
+  tool say nothing of it and are writes, as before.
+- **Privileges** (ADR-0148). A handler that requires one was refused on every Branch, and nothing could grant it.
+  `Branch(privileges=...)` names what the Branch may do. Its operations and runs have those and no other, a clone has
+  the same, and they are not saved with the Branch. A Branch that names none has none.
+- **The commands that move the view** (ADR-0154). A run that has shown its model more than about 60,000 tokens takes
+  the oldest results out and tells the model that `context.show` brings one back. That command was not offered, so what
+  was read early could not be read again. `run` with tools offers `context.hide`, `context.show` and
+  `context.summarize` beside the tools. They act on what the model is shown and on nothing else, so this does not
+  change what D5 says of tools. The run's record has them, and the messages of the Branch do not.
+- **The bounds of time and cost** (ADR-0150). `Branch.run` takes `time_budget`, in seconds, and `cost_budget` beside
+  `max_turns`. The error of a run that spent one has its name in `details["reason"]`.
+
+One defect is mended with them. A clone of a Branch, as a flow makes for each of its first operations, had a
+handler's name and schema and not its function: the call succeeded and its result was nothing. A tool taken from one
+Branch to another now does there what it did.
+
+The rest stays with the runtime's own `Actor.run`, on purpose: a program for a whole turn as the form of a reply
+(ADR-0155), the output a program accepts or refuses, and `run.more`, with which a model asks for more than its
+bounds. A Branch's bounds are the program's to raise.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,

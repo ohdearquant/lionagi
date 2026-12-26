@@ -10,7 +10,9 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from keyword import iskeyword
+from typing import Any
 
 from lionagi.runtime.lndl import _constructs
 
@@ -64,7 +66,7 @@ def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
     for pm in _DSML_PARAM.finditer(body):
         key, kind, raw = pm.group(1), pm.group(2), pm.group(3)
         if kind != "false":
-            args.append(f"{key}={raw!r}")
+            args.append(f"{_name(key)}={raw!r}")
             continue
         # string="false" marks the value as JSON, whose true, false and null Python's reader refuses:
         # it is read as JSON first and written as the Python literal of what JSON read. A value JSON
@@ -74,14 +76,14 @@ def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
         except (ValueError, RecursionError):
             pass
         else:
-            args.append(f"{key}={value!r}")
+            args.append(f"{_name(key)}={value!r}")
             continue
         try:
             ast.literal_eval(raw.strip())
         except (ValueError, SyntaxError, RecursionError):
-            args.append(f"{key}={raw!r}")
+            args.append(f"{_name(key)}={raw!r}")
         else:
-            args.append(f"{key}={raw.strip()}")
+            args.append(f"{_name(key)}={raw.strip()}")
     return f"<lact {_alias(m.group(0), seen)}>{name}({', '.join(args)})</lact>"
 
 
@@ -175,9 +177,7 @@ def tool_calls_text(calls: list[dict]) -> str:
         if not isinstance(args, dict):
             args = {"value": args}
         alias = _alias(json.dumps(call, sort_keys=True), seen)
-        parts.append(
-            f"<lact {alias}>{name}({', '.join(f'{k}={v!r}' for k, v in args.items())})</lact>"
-        )
+        parts.append(f"<lact {alias}>{name}({_written(args)})</lact>")
     return "\n".join(parts)
 
 
@@ -196,9 +196,16 @@ _UNOFFERED = "unoffered_tool"
 _UNREAD = "unread_arguments"
 
 
-def _keyword(key: object) -> bool:
-    """Whether *key* is written bare as `key=` and read back as that field."""
-    return isinstance(key, str) and key.isidentifier() and not iskeyword(key)
+def _written(args: dict[str, Any]) -> str:
+    """A call's arguments as the parser reads them back."""
+    return ", ".join(f"{_name(k)}={v!r}" for k, v in args.items())
+
+
+def _name(key: str) -> str:
+    """An argument's name, bare where Python reads it back as itself and else in quotes. Python reads a
+    name in its normal form, so another spelling of one would come back as another key."""
+    bare = key.isidentifier() and not iskeyword(key)
+    return key if bare and unicodedata.normalize("NFKC", key) == key else repr(key)
 
 
 def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) -> str:
@@ -213,8 +220,7 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
     the parser reads it as one, so the record names it as the provider did; otherwise, or when the id
     is used twice, in the calls or in the text, the alias is derived from the call. Arguments are written
     as Python literals, which the parser reads back as the same values, tag-shaped text inside a string
-    included. A call whose arguments are not a JSON object of keys written bare, or hold a number with
-    no literal, goes as `unread_arguments` with the command it named and the text it gave, which the
+    included. A call whose arguments are not a JSON object, or hold a number with no literal, goes as `unread_arguments` with the command it named and the text it gave, which the
     runtime refuses as unknown: the command never runs on fields guessed, nor on its defaults with the
     text dropped. Nothing the model chose is written where the parser would read it as markup, so one
     call is one command."""
@@ -237,10 +243,10 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
             args = None
         if name is None:
             name, written = _UNOFFERED, f"name={offered!r}, arguments={raw!r}"
-        elif not isinstance(args, dict) or not all(_keyword(k) for k in args):
+        elif not isinstance(args, dict):
             name, written = _UNREAD, f"name={name!r}, arguments={raw!r}"
         else:
-            written = ", ".join(f"{k}={v!r}" for k, v in args.items())
+            written = _written(args)
         ident = call.get("id")
         if (
             isinstance(ident, str)

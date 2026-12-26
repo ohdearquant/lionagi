@@ -1,5 +1,5 @@
 """The actor, its profiles, its handlers, and the turn loop (ADR-0148, ADR-0149, ADR-0152,
-ADR-0153, lion1 ADR-0010).
+ADR-0153, ADR-0160).
 
 An actor is one addressable principal: its handlers are its Operable, and it has the inbox and the
 privileges. A profile is how the model is configured when the actor runs. A run is
@@ -59,6 +59,7 @@ from .record import (
     Kind,
     Record,
     ViewEntry,
+    directives,
     fold,
     parts_of,
     parts_text,
@@ -494,7 +495,7 @@ class Handle:
 
 @dataclass(frozen=True)
 class Inbound:
-    """Something another actor queued here, or an answer coming back (lion1 ADR-0010/C1, lion1 ADR-0010/C3)."""
+    """Something another actor queued here, or an answer coming back (ADR-0160/C1, ADR-0160/C3)."""
 
     handle: Handle
     content: Any
@@ -953,7 +954,7 @@ class Actor:
         return self.operable.subset(sorted(names, key=list(self.operable).index))
 
     def queue(self, content: Any, context: Context) -> Handle:
-        """Hand something to this actor from inside a handler (lion1 ADR-0010/C1, lion1 ADR-0010/C2).
+        """Hand something to this actor from inside a handler (ADR-0160/C1, ADR-0160/C2).
 
         It lands as INPUT in this actor's next run, or in a run already going. A handler that returns
         the Handle is settled by the answer: its alias resolves to what the other actor emitted, and
@@ -2054,7 +2055,7 @@ class Actor:
             raise lndl.LNDLError(str(e)) from None
 
     def _deliver(self, run: Run, error: BaseException | None = None) -> None:
-        """An answered inbound goes back to its origin under the same handle (lion1 ADR-0010/C3)."""
+        """An answered inbound goes back to its origin under the same handle (ADR-0160/C3)."""
         done = error is None and isinstance(run.outcome, Success)
         how = (
             f"in error ({type(error).__name__}: {error})"
@@ -2125,17 +2126,26 @@ class Actor:
         if measured > run.request.view_budget:
             # one fold event, to about half the budget, oldest entries first (results; under
             # fold_inputs the inputs and replies of earlier exchanges too, the latest input stays); the
-            # results of the turn just run are new to the model and stay. It rides this notification
+            # results of the turn just run are new to the model and stay, and so does what that turn
+            # brought back with context.show. It rides this notification
             # as a directive, so it happens once and the view is append-only again until the next one,
             # and a session-keeping backend starts its session over from the folded view on it.
             latest = r.latest(Kind.SYSTEM)
             newest_input = r.latest(Kind.INPUT)
+            since = 0 if latest is None else latest.seq
+            back = {
+                seq
+                for d in directives(r)
+                if d.op == "show" and d.at > since
+                for seq in d.seqs or ()
+            }
             old = [
                 v.entry
                 for v in view
                 if not v.hidden
                 and v.summary is None
                 and (latest is None or v.entry.seq < latest.seq)
+                and v.entry.seq not in back
                 and (
                     v.entry.kind is Kind.RESULT
                     or (

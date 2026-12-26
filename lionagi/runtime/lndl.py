@@ -158,6 +158,7 @@ _IDENT = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 # model wrote with the same `__` start is refused, so no string, and no name it writes, is taken for one
 _PTR = "__ptr_"
 _DOC = "__doc_"
+_ARG = "__arg_"  # an argument's name; one the model wrote with this start is given another
 _WORDS = {
     "true": True,
     "false": False,
@@ -513,12 +514,67 @@ def _readings(source: str) -> Iterator[tuple[str, tuple[str, ...]]]:
             yield with_commas, (*names, "comma")
 
 
-def _parse_expr(text: str) -> ast.expr:
+# an argument's name and its `=`: in quotes, or bare, where a keyword and `page-url` are names too
+_ARG_NAME = re.compile(r"""\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\W\d][\w-]*)\s*=(?!=)""")
+
+
+def _lift_names(source: str) -> tuple[str, list[str]]:
+    """Each argument name Python's grammar takes none of, `class=` or `"page-url"=`, replaced by the
+    reader's name for it, `__arg_N`; the names beside. A name written `__arg_N` is replaced too, so it
+    is never taken for the reader's."""
+    names: list[str] = []
+    spans: list[tuple[int, int, str]] = []
+    opened: list[str] = []
+    for i, ch in _outside(source):
+        if ch in "([{":
+            opened.append(ch)
+        elif ch in ")]}" and opened:
+            opened.pop()
+        if ch not in "(," or opened[-1:] != ["("]:
+            continue
+        m = _ARG_NAME.match(source, i + 1)
+        if m is None:
+            continue
+        if m[1].isidentifier() and not iskeyword(m[1]) and not m[1].startswith(_ARG):
+            continue
+        spans.append((m.start(1), m.end(1), f"{_ARG}{len(names)}"))
+        names.append(ast.literal_eval(m[1]) if m[1][0] in "\"'" else m[1])
+    return _splice(source, spans), names
+
+
+def _python(text: str, mode: str) -> Any:
+    """`text` as Python's parser reads it, and when it does not, with the argument names its grammar
+    does not take read too: a tool's schema names its arguments as it likes."""
     with warnings.catch_warnings():
         # a `\s` in a regex argument is the model's: SyntaxWarning from 3.12, DeprecationWarning before
         warnings.simplefilter("ignore", SyntaxWarning)
         warnings.simplefilter("ignore", DeprecationWarning)
-        return ast.parse(text, mode="eval").body
+        try:
+            return ast.parse(text, mode=mode)
+        except SyntaxError:
+            lifted, names = _lift_names(text)
+            if not names:
+                raise
+            tree = ast.parse(lifted, mode=mode)
+    given = {f"{_ARG}{i}": name for i, name in enumerate(names)}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        seen = set()
+        for kw in node.keywords:
+            if kw.arg is None:
+                continue
+            kw.arg = given.get(kw.arg, kw.arg)
+            if kw.arg in seen:  # as Python says of a name it reads itself
+                raise SyntaxError(
+                    f"keyword argument repeated: {kw.arg}", (None, node.lineno, None, None)
+                )
+            seen.add(kw.arg)
+    return tree
+
+
+def _parse_expr(text: str) -> ast.expr:
+    return _python(text, "eval").body
 
 
 def parse_call(body: str) -> tuple[str, dict[str, Any]]:
@@ -1190,11 +1246,7 @@ def read(text: str) -> Script:
 
 def _parse(source: str) -> tuple[Node, ...]:
     try:
-        with warnings.catch_warnings():
-            # an invalid escape in a string: SyntaxWarning from 3.12, DeprecationWarning before
-            warnings.simplefilter("ignore", SyntaxWarning)
-            warnings.simplefilter("ignore", DeprecationWarning)
-            tree = ast.parse(_mark(source), mode="exec")
+        tree = _python(_mark(source), "exec")
     except SyntaxError as e:
         raise LNDLError(f"line {e.lineno}: {e.msg}; the program was not run") from None
     except ValueError as e:  # a NUL byte

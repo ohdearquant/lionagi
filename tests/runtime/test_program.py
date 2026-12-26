@@ -104,6 +104,16 @@ def _actor(name: str, calls: list) -> Actor:
     return actor
 
 
+def test_a_programs_command_names_its_arguments_as_their_schema_does():
+    script = read(fenced("a = f(class=1)", 'b = g("page-url"=*a, n=[DO h(from=2)])'))
+    first, second = script.body
+    assert [name for name, _ in first.args] == ["class"]
+    assert [name for name, _ in second.args] == ["page-url", "n"]
+    assert [kw.arg for kw in second.args[1][1].elts[0].keywords] == ["from"]
+    with pytest.raises(LNDLError, match="line 2: keyword argument repeated: x"):
+        read(fenced("a = f()", 'b = f(x=1, "x"=2)'))
+
+
 CATALOG = [{"title": "Dune Messiah"}, {"title": "Children of Dune"}, {"title": "Emma"}]
 HISTORY = (
     Entry(seq=0, kind=Kind.RESULT, content=Result("list_books", True, CATALOG), alias="catalog"),

@@ -38,6 +38,8 @@ from pydantic import BaseModel, Field
 
 from lionagi.runtime.actor import Actor, Context, Handler
 
+from ._host import ToolHost, register
+
 __all__ = (
     "WebError",
     "WebSearch",
@@ -1159,12 +1161,13 @@ def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT, began: float | No
 
 
 def web(
-    actor: Actor, search: SearchProvider | None = None, *, fetch: bool = False
+    actor: Actor | ToolHost, search: SearchProvider | None = None, *, fetch: bool = False
 ) -> frozenset[str]:
     """Register `web_search` over `search` when a provider is given, and `web_fetch` when `fetch` is
-    true; with neither, nothing is registered. Both read (effect "read"). The provider is built by the
-    host with its own key; nothing here reads one from the process environment. Returns the names
-    registered.
+    true; with neither, nothing is registered. `actor` may be a Branch. Both read (effect "read"). The
+    provider is built by the host with its own key; nothing here reads one from the process environment.
+    Returns the names registered, which a Branch's operations take as `tools=`. A name another tool holds
+    is refused with ValueError and nothing is registered; a second call re-points the tools of the first.
 
     A page fetch takes no proxy: the environment's and the system's proxy settings are not read for
     it, so every connection it opens dials an address it checked. A search provider's request goes
@@ -1178,7 +1181,7 @@ def web(
     waits for one. That wait counts against the call's deadline, and a call still waiting when it
     passes ends as timed out without running. A call the runtime cancels before a thread takes it
     never runs; one cancelled after leaves its thread running until the request's deadline ends it."""
-    names: list[str] = []
+    made: list[Handler] = []
     if search is not None:
         provider = search
 
@@ -1186,13 +1189,11 @@ def web(
             hits = await provider.search(req)
             return [h.model_dump() for h in hits] or "(no results)"
 
-        actor.register(Handler(WebSearch, web_search, effect="read"))
-        names.append("web_search")
+        made.append(Handler(WebSearch, web_search, effect="read"))
     if fetch:
 
         async def web_fetch(req: WebFetch, ctx: Context) -> str:
             return await _off_loop("web_fetch", TIMEOUT, _fetch, req.url, req.max_chars)
 
-        actor.register(Handler(WebFetch, web_fetch, effect="read"))
-        names.append("web_fetch")
-    return frozenset(names)
+        made.append(Handler(WebFetch, web_fetch, effect="read"))
+    return register(actor, made)

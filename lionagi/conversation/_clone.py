@@ -31,6 +31,7 @@ def cloned(branch: Branch, sender: Any = None) -> Branch:
     ids = {message.metadata["clone_from"]: str(message.id) for message in copies}
     made = Branch(user=branch.user, messages=copies, metadata={"clone_from": branch})
     made._models = branch._models.copy()
+    made._privileges = branch._privileges
     if tools := list(branch.tools.values()):
         made.register_tools(tools)
 
