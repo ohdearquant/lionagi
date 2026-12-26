@@ -13,7 +13,7 @@
       "__all__ = (\"Child\", \"start\")"
     ],
     "lionagi/runtime/actor.py": [
-      "__all__ = (\n    \"Role\",\n    \"Message\",\n    \"Reply\",\n    \"reported_cost\",\n    \"SessionPlan\",\n    \"Backend\",\n    \"Language\",\n    \"Profile\",\n    \"HandlerFn\",\n    \"BeforeFn\",\n    \"AfterFn\",\n    \"Effect\",\n    \"Handler\",\n    \"ProfileError\",\n    \"JobError\",\n    \"ReplyError\",\n    \"Reason\",\n    \"Result\",\n    \"Success\",\n    \"Continue\",\n    \"Spent\",\n    \"Exhausted\",\n    \"Refused\",\n    \"Stopped\",\n    \"Outcome\",\n    \"Ending\",\n    \"Prepared\",\n    \"RunRequest\",\n    \"Handle\",\n    \"Inbound\",\n    \"Run\",\n    \"Context\",\n    \"ContextHide\",\n    \"ContextShow\",\n    \"ContextSummarize\",\n    \"RunMore\",\n    \"DEFAULT_HANDLERS\",\n    \"Output\",\n    \"Actor\",\n)"
+      "__all__ = (\n    \"Role\",\n    \"Message\",\n    \"Reply\",\n    \"reported_cost\",\n    \"SessionPlan\",\n    \"Backend\",\n    \"Language\",\n    \"Profile\",\n    \"HandlerFn\",\n    \"BeforeFn\",\n    \"AfterFn\",\n    \"Effect\",\n    \"Handler\",\n    \"ProfileError\",\n    \"JobError\",\n    \"ReplyError\",\n    \"Reason\",\n    \"Result\",\n    \"Success\",\n    \"Continue\",\n    \"Spent\",\n    \"Exhausted\",\n    \"Refused\",\n    \"Stopped\",\n    \"Outcome\",\n    \"Ending\",\n    \"ending_of\",\n    \"error_text\",\n    \"Prepared\",\n    \"RunRequest\",\n    \"Handle\",\n    \"Inbound\",\n    \"Run\",\n    \"Context\",\n    \"ContextHide\",\n    \"ContextShow\",\n    \"ContextSummarize\",\n    \"RunMore\",\n    \"DEFAULT_HANDLERS\",\n    \"Output\",\n    \"Actor\",\n)"
     ],
     "lionagi/runtime/bus.py": [
       "__all__ = (\n    \"Event\",\n    \"Handler\",\n    \"Bus\",\n)"
@@ -78,6 +78,8 @@
       "SessionPlan",
       "Stopped",
       "Success",
+      "ending_of",
+      "error_text",
       "reported_cost"
     ],
     "lionagi/runtime/bus.py": [

@@ -57,7 +57,7 @@ __all__ = ("run",)
 _UNSAID = re.compile(r"[^A-Za-z0-9_.]")  # what a command's name does not hold
 _SPENT = {
     "turns": "it has had the turns it may take",
-    "idle": "one turn after the other held neither text nor a call",
+    "idle": "one turn after the other gave neither a call nor an answer",
     "context": "the conversation is over the tokens it may hold",
 }
 
@@ -206,7 +206,8 @@ class _Acting:
     def close(self) -> None:
         """The program wants no more. A command-line agent at work on its turn is ended with it."""
         self._feed.close()
-        self._run.interrupt()
+        if self._run is not None:  # one that has not begun asks `_stop` before it asks the model
+            self._run.interrupt()
 
     def _stop(self) -> bool:
         if self._error is not None:

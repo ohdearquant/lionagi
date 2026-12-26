@@ -3,30 +3,40 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import UUID
 
 from pydantic import Field, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._errors import ItemNotFoundError
+from lionagi.ln import is_coro_func
 from lionagi.protocols._concepts import Relational
 from lionagi.protocols.generic import ID, Pile, Progression
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.messages import RoledMessage, SenderRecipient, System
 
 from ._saved import made, stored
-from .branch import Branch
+from .branch import Branch, run_store
 
 if TYPE_CHECKING:
     from pandas import DataFrame
 
     from lionagi.hooks.bus import HookBus
+    from lionagi.ln import AlcallParams
+    from lionagi.operations.flow import (
+        DependencyAwareExecutor,
+        FlowEvent,
+        ReactiveExecutor,
+    )
+    from lionagi.operations.node import Operation
     from lionagi.protocols.action.lion_tool import LionTool
     from lionagi.protocols.action.tool import FuncTool
     from lionagi.protocols.generic import Flow
+    from lionagi.protocols.graph.graph import Graph
     from lionagi.protocols.memory import MemoryStore
     from lionagi.protocols.messages import Message
+    from lionagi.runtime.runstore import RunStore
     from lionagi.session.exchange import Exchange
     from lionagi.session.observer import SessionObserver
 
@@ -42,13 +52,16 @@ def _pile(branches: Iterable[Branch] = ()) -> Pile[Branch]:
 class Session(Node, Relational):
     """Branches that work together, one of them the default.
 
-    Every Branch in a Session has the Session's observers, its gate and its hook bus, and its memory unless
-    the Branch came with one. Messages go between them by `send`, `sync` and `receive`, which no model sees. A
-    Branch is in one Session at a time.
+    Every Branch in a Session has the Session's observers, its gate and its hook bus, and its memory and its
+    store of runs unless the Branch came with its own. Messages go between them by `send`, `sync` and
+    `receive`, which no model sees. A Branch is in one Session at a time.
 
     `branches` are the ones to begin with, and `default_branch` the one an operation uses when none is named:
-    the first of them when it is left out, and a new one when there is none.
+    the first of them when it is left out, and a new one when there is none. `store` keeps the record of every
+    flow, and of what the Branches do in it and beside it, in memory when none is given.
     """
+
+    _over_runtime: ClassVar[bool] = True  # which the flow 1.x shares asks the class
 
     branches: Pile[Branch] = Field(default_factory=_pile)
     default_branch: Branch | None = None
@@ -59,6 +72,8 @@ class Session(Node, Relational):
     _observer: SessionObserver | None = PrivateAttr(None)
     _hooks: HookBus | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
+    _store: RunStore | None = PrivateAttr(None)
+    _operations: dict[str, Callable[..., Awaitable[Any]]] = PrivateAttr(default_factory=dict)
 
     def __init__(
         self,
@@ -67,6 +82,7 @@ class Session(Node, Relational):
         default_branch: Branch | None = None,
         exchange: Exchange | None = None,
         memory: MemoryStore | None = None,
+        store: RunStore | None = None,
         **kwargs: Any,
     ) -> None:
         if branches is not None:
@@ -78,6 +94,7 @@ class Session(Node, Relational):
             exchange = Exchange()
         self._exchange = exchange
         self._memory = memory
+        self._store = run_store(store)
         held = list(self.branches)
         if default_branch is None:
             default_branch = held[0] if held else Branch()
@@ -97,6 +114,15 @@ class Session(Node, Relational):
 
             self._memory = InMemoryStore()
         return self._memory
+
+    @property
+    def store(self) -> RunStore:
+        """The record of the flows here, and of the Branches that came with no store of their own."""
+        if self._store is None:
+            from lionagi.runtime.runstore import MemoryStore
+
+            self._store = MemoryStore()
+        return self._store
 
     @property
     def observer(self) -> SessionObserver:
@@ -141,6 +167,8 @@ class Session(Node, Relational):
                 branch.attach_hook_bus(self._hooks)
             if branch._memory is None:
                 branch._memory = self.memory
+            branch._store_from = lambda: self.store
+            branch._operations = self._operations
             if not self.exchange.has(branch.id):
                 self.exchange.register(branch.id)
             if self.default_branch is None:
@@ -192,7 +220,8 @@ class Session(Node, Relational):
         return default
 
     def remove_branch(self, branch: ID.Ref) -> None:
-        """Lets a Branch go, with its messages, its logs and its memory. It may join another Session."""
+        """Lets a Branch go, with its messages, its logs, its memory and the store its runs are in. It may
+        join another Session."""
         uid = ID.get_id(branch)
         if uid not in self.branches:
             raise ItemNotFoundError(f"Branch {uid} does not exist.")
@@ -200,7 +229,8 @@ class Session(Node, Relational):
         self.branches.exclude(gone)
         self.exchange.unregister(gone.id)
         gone._owning_session_id = None
-        gone._observer = None
+        gone._observer = gone._store_from = None
+        gone._operations = {}
         gone.attach_hook_bus(None)
         if gone.user == self.id:
             gone.user = None
@@ -222,6 +252,143 @@ class Session(Node, Relational):
 
     def change_default_branch(self, branch: ID.Ref) -> None:
         self.default_branch = self.branches[branch]
+
+    # --- operations by name, and flows of them ------------------------------------------------
+
+    def register_operation(
+        self, operation: str, func: Callable[..., Awaitable[Any]], *, update: bool = False
+    ) -> None:
+        """Gives the Branches here an async function as an operation of that name. A name that is taken is
+        refused unless `update` is true."""
+        if operation in self._operations and not update:
+            raise ValueError(f"Operation '{operation}' is already registered.")
+        if not is_coro_func(func):
+            raise ValueError(f"Operation '{operation}' must be an async function.")
+        self._operations[operation] = func
+
+    def operation(self, name: str | None = None, *, update: bool = False) -> Callable[..., Any]:
+        """`register_operation` as a decorator, by the function's own name when none is given."""
+
+        def register(func: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+            self.register_operation(func.__name__ if name is None else name, func, update=update)
+            return func
+
+        return register
+
+    async def run_operation(
+        self, operation: str, *, branch: Branch | ID.Ref | None = None, **kwargs: Any
+    ) -> Any:
+        """One operation, by its name, on `branch` or the default one."""
+        call = self._named_or_default(branch).get_operation(operation)
+        if call is None:
+            raise ValueError(f"Unknown operation: {operation!r}")
+        return await call(**kwargs)
+
+    def _named_or_default(self, branch: Branch | ID.Ref | None) -> Branch:
+        branch = branch or self.default_branch
+        return self.branches[branch] if isinstance(branch, str | UUID) else branch
+
+    async def flow(
+        self,
+        graph: Graph,
+        *,
+        context: dict[str, Any] | None = None,
+        parallel: bool = True,
+        max_concurrent: int = 5,
+        verbose: bool = False,
+        default_branch: Branch | ID.Ref | None = None,
+        alcall_params: AlcallParams | None = None,
+        on_progress: Any = None,
+        reactive: bool = False,
+        spawn_type: type | None = None,
+        node_builder: Any = None,
+        max_spawn: int = 50,
+        executor_ref: dict[str, Any] | None = None,
+        on_branch_created: Callable[[Branch], None] | None = None,
+        spawn_branch_setup: Callable[[Operation, Branch], None] | None = None,
+        on_op_complete: Callable[[Operation], None] | None = None,
+        needs_all_success: bool = False,
+        merge_response_context: bool = True,
+        on_operation_starting: Callable[[Operation], Awaitable[None]] | None = None,
+        on_operation_ended: Callable[[Operation], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
+        """Runs the operations of a graph, each once those it depends on are over.
+
+        An operation that names a Branch runs there. One that depends on others runs on a clone of the flow's
+        Branch, `default_branch`, and so does each that depends on none when there are two or more of them and
+        they can run at the same time. Operations on one Branch run one at a time. The flow holds its Branch
+        until it is over: another call there waits.
+
+        The flow is a run in `store` and each operation a step of it. What a clone says is told to no
+        `on_turn`; its runs are in the store. The flow stops with a `StoreError` when a run cannot be recorded.
+        """
+        from lionagi.operations.flow import flow
+
+        return await flow(
+            session=self,
+            graph=graph,
+            branch=self._named_or_default(default_branch),
+            context=context,
+            parallel=parallel,
+            max_concurrent=max_concurrent,
+            verbose=verbose,
+            alcall_params=alcall_params,
+            on_progress=on_progress,
+            reactive=reactive,
+            spawn_type=spawn_type,
+            node_builder=node_builder,
+            max_spawn=max_spawn,
+            executor_ref=executor_ref,
+            on_branch_created=on_branch_created,
+            spawn_branch_setup=spawn_branch_setup,
+            on_op_complete=on_op_complete,
+            needs_all_success=needs_all_success,
+            merge_response_context=merge_response_context,
+            on_operation_starting=on_operation_starting,
+            on_operation_ended=on_operation_ended,
+        )
+
+    def flow_stream(
+        self,
+        graph: Graph,
+        *,
+        context: dict[str, Any] | None = None,
+        max_concurrent: int = 5,
+        verbose: bool = False,
+        default_branch: Branch | ID.Ref | None = None,
+        alcall_params: AlcallParams | None = None,
+        spawn_type: type | None = None,
+        node_builder: Any = None,
+        max_spawn: int = 50,
+    ) -> AsyncGenerator[FlowEvent, None]:
+        """`flow`, as an event for each operation when it is over. The flow does not wait for the program that
+        reads them. Closing this before the end cancels it."""
+        from lionagi.operations.flow import flow_stream
+
+        return flow_stream(
+            session=self,
+            graph=graph,
+            branch=self._named_or_default(default_branch),
+            context=context,
+            max_concurrent=max_concurrent,
+            verbose=verbose,
+            alcall_params=alcall_params,
+            spawn_type=spawn_type,
+            node_builder=node_builder,
+            max_spawn=max_spawn,
+        )
+
+    async def _run_flow(self, executor: DependencyAwareExecutor, branch: Branch) -> dict[str, Any]:
+        from ._flow import ran
+
+        return await ran(self, branch, executor)
+
+    def _stream_flow(
+        self, executor: ReactiveExecutor, branch: Branch
+    ) -> AsyncGenerator[FlowEvent, None]:
+        from ._flow import streaming
+
+        return streaming(self, branch, executor)
 
     # --- messages between them ----------------------------------------------------------------
 
@@ -305,8 +472,8 @@ class Session(Node, Relational):
     def from_dict(cls, data: Mapping[str, Any]) -> Session:
         """The Session `to_dict` wrote, by this version or by lionagi 1.x.
 
-        Each Branch is read as `Branch.from_dict` reads it. The observers, the gate, the hooks, the memory and
-        the messages between Branches are not stored.
+        Each Branch is read as `Branch.from_dict` reads it. The observers, the gate, the hooks, the memory,
+        the store, the registered operations and the messages between Branches are not stored.
         """
         known = stored(cls, data, _1X)
         if isinstance(held := known.get("branches"), Mapping):

@@ -49,8 +49,41 @@ def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
         - {*dir(Node), *Node.model_fields}
         for kind in (OldSession, Session)
     )
-    operations = {"flow", "flow_stream", "operation", "register_operation", "run_operation"}
-    assert (old - new, new - old) == (operations, set())
+    assert (old - new, new - old) == (set(), {"store"})
+
+
+def test_an_operation_is_registered_once_by_its_name(kinds):
+    session = kinds.Session()
+
+    @session.operation()
+    async def look(topic):
+        return f"saw {topic}"
+
+    @session.operation("clone")
+    async def other(topic):
+        return f"other {topic}"
+
+    with pytest.raises(ValueError, match="'look' is already registered"):
+        session.register_operation("look", other)
+    with pytest.raises(ValueError, match="'plain' must be an async function"):
+        session.register_operation("plain", lambda: None)
+    branch = kinds.Branch()
+    assert branch.get_operation("look") is None
+    session.include_branches(branch)
+    ask = session.run_operation
+    assert asyncio.run(ask("look", branch=branch, topic="it")) == "saw it"
+    session.register_operation("look", other, update=True)
+    assert asyncio.run(ask("look", branch=branch.id, topic="it")) == "other it"
+    assert asyncio.run(ask("look", topic="it")) == "other it"
+    assert asyncio.run(branch.get_operation("look")("it")) == "other it"
+    # a method of the Branch goes before a function of that name
+    assert branch.get_operation("communicate") == branch.communicate
+    assert branch.get_operation("clone") == branch.clone
+    assert branch.get_operation("other") is None
+    with pytest.raises(ValueError, match="Unknown operation: 'nothing'"):
+        asyncio.run(ask("nothing"))
+    session.remove_branch(branch)
+    assert branch.get_operation("look") is None or kinds.Session is OldSession
 
 
 # the Branches

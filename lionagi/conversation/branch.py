@@ -12,12 +12,14 @@ from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from contextlib import aclosing
 from contextvars import ContextVar
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
 
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.config import settings
+from lionagi.ln import is_coro_func
 from lionagi.protocols._concepts import Relational
 from lionagi.protocols.generic import (
     ID,
@@ -68,12 +70,26 @@ if TYPE_CHECKING:
     from ._turns import Turn
     from .model import iModel
 
-__all__ = ("Branch",)
+__all__ = ("Branch", "run_store")
 
 _RUNS_KEPT = 4  # earlier runs a chat looks for the beginning of its conversation in
 _1X = "lionagi.session.branch.Branch"  # the class a Branch saved by lionagi 1.x names
+# what `get_operation` finds here, each with a run of its own
+_OPERATIONS = frozenset(
+    "chat chat_and_record communicate parse interpret run act operate ReAct ReActStream".split()
+)
 # what a saved Branch holds beside its fields
 _SAVED = ("messages", "logs", "system", "log_config", "chat_model", "parse_model")
+
+
+def run_store(store: Any) -> RunStore | None:
+    """`store` as given, when it can keep runs."""
+    if store is not None:
+        from lionagi.runtime.runstore import RunStore
+
+        if not isinstance(store, RunStore):
+            raise TypeError(f"store keeps runs as a RunStore does, and {store!r} is none")
+    return store
 
 
 class Branch(Element, Relational):
@@ -83,7 +99,8 @@ class Branch(Element, Relational):
     a function from the messages to the model's reply. Left out, it is the model the settings name, and
     `parse_model` is the chat model unless one is given. `tools` are functions, pydantic models or `LionTool`s
     an operation may offer the model; a chat offers none. `store` keeps the record of every chat, and
-    `memory` what a program remembers beside the messages, each in memory when none is given.
+    `memory` what a program remembers beside the messages. A Branch that is given none shares its Session's,
+    or has its own in memory.
 
     `on_turn` is called with each finished `Turn` of the conversation the Branch records: what was asked,
     before the model is, and then the model's answer. It may be async. A call it raises in goes no further, so
@@ -108,6 +125,7 @@ class Branch(Element, Relational):
     _observer: Any = PrivateAttr(None)
     _hooks: HookBus | None = PrivateAttr(None)
     _owning_session_id: Any = PrivateAttr(None)
+    _operations: dict[str, Callable[..., Any]] = PrivateAttr(default_factory=dict)
     _signal_tasks: set[asyncio.Task[None]] = PrivateAttr(default_factory=set)
     _persist_message_update: Any = PrivateAttr(None)  # set by lionagi.hooks.persist
     _capabilities: Operable | None = PrivateAttr(None)
@@ -120,6 +138,7 @@ class Branch(Element, Relational):
     # what a chat runs on: the store of its runs, the actor that has them, made at the first chat, the
     # earlier runs whose entries a later one may replay, and whose turn it is
     _store: RunStore | None = PrivateAttr(None)
+    _store_from: Callable[[], RunStore] | None = PrivateAttr(None)  # the Session's, without one
     _actor: Actor | None = PrivateAttr(None)
     _earlier: deque[Held] = PrivateAttr(default_factory=lambda: deque(maxlen=_RUNS_KEPT))
     _turns: Slots = PrivateAttr(default_factory=lambda: Slots(1))
@@ -192,12 +211,7 @@ class Branch(Element, Relational):
             self._log_manager = DataLogger.from_config(log_config, logs=logs)
         else:
             self._log_manager = DataLogger(**settings.LOG_CONFIG, logs=logs)
-        if store is not None:
-            from lionagi.runtime.runstore import RunStore
-
-            if not isinstance(store, RunStore):
-                raise TypeError(f"store keeps runs as a RunStore does, and {store!r} is none")
-        self._store = store
+        self._store = run_store(store)
         if on_turn is not None and not callable(on_turn):
             raise TypeError(
                 f"on_turn is called with each finished turn, and {on_turn!r} is no function"
@@ -655,6 +669,25 @@ class Branch(Element, Relational):
             )
         return (asked, answer) if return_ins_res_message else answer.response
 
+    def get_operation(self, operation: str) -> Callable[..., Any] | None:
+        """The operation of that name: a method of this Branch, or else a function registered with its Session.
+        What such a function asks this Branch's model is part of one run, the operation's."""
+        call = getattr(self, operation, None)
+        if operation in _OPERATIONS:
+            return call
+        if call is None:
+            call = self._operations.get(operation)
+        return partial(self._registered, operation, call) if is_coro_func(call) else call
+
+    async def _registered(
+        self, name: str, call: Callable[..., Awaitable[Any]], /, *args: Any, **kwargs: Any
+    ) -> Any:
+        from ._operation import named_operation
+
+        return await named_operation(
+            self, name, kwargs or args or None, lambda: call(*args, **kwargs)
+        )
+
     async def chat_and_record(
         self, instruction: Instruction | JsonValue = None, **kwargs: Any
     ) -> str:
@@ -836,12 +869,19 @@ class Branch(Element, Relational):
         With `tools`, the names of tools the Branch has or True for all of them, the model may call those. It
         has one turn after the other, and the first that calls nothing is its answer. A turn is given as what
         it says, without the calls it makes, and each call as a request and then a response. A call is made
-        once the message after its request is asked for. The run raises when it ends without an answer, which
-        it does after `max_turns` turns, 100 when left out.
+        once the message after its request is asked for. The run raises when it ends without an answer: after
+        `max_turns` turns, 100 when left out, after three in a row that gave neither a call nor an answer, or
+        when the conversation is over the model's `max_input_tokens`, 200,000 when it names none. That count is
+        an estimate, so set the model's own limit where it differs.
 
         The Branch is held until the last message is given or this is closed, and a call made on it meanwhile
         is part of the run. Closing this ends the run, and what was given stays. Any other keyword is an
         option of the requests.
+
+        A command-line agent's turn counts in its model's `concurrency_limit` until it ends, and lends its place
+        to what the program asks that model as it handles a message, on this Branch or another. On Python 3.11 a
+        program that reads the messages through `asyncio.wait_for`, or hands them to a task it started before,
+        needs a limit of two or more to ask on another Branch.
         """
         from ._run import run
 

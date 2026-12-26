@@ -2,8 +2,10 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: partial: steps 1 and 2 of D6, and step 3 through its sub-step 3d
-  ([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D7)
+- **Implementation-status**: partial: steps 1 and 2 of D6, step 3 through its sub-step 3d
+  ([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D7), and of steps 4 and 5 what
+  [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) and
+  [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) say is in
 - **Area**: governance
 - **Date**: 2026-12-19
 - **Relations**: supersedes [ADR-0125](ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D1, D2,

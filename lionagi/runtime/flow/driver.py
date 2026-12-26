@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi.runtime import Actor, Profile, Refused, RunRequest
-from lionagi.runtime.actor import _ending, _named
+from lionagi.runtime.actor import ending_of, error_text
 from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import RunStore
@@ -317,7 +317,7 @@ async def _one(
             finally:
                 off()
     except Exception as e:
-        error, ending = f"{type(e).__name__}: {e}", _ending(e)
+        error, ending = f"{type(e).__name__}: {e}", ending_of(e)
     if run is None:
         return _Item(row["name"], ending, None, None, error)
     if error is None and isinstance(run.outcome, Refused):
@@ -418,7 +418,7 @@ async def run_flow(
             raise
         failed = failed or (step.name if step is not None else None)
         output = {"failed": failed, "error": type(e).__name__}
-        outcome, error = _ending(e), _named(e)
+        outcome, error = ending_of(e), error_text(e)
         pending = e
         if (
             not told

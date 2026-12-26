@@ -76,7 +76,8 @@ class Admission:
     open; a chat made inside the call is a step of that run and does not wait for the call it is part of.
     `work` is that run while an operation drives it, which is where a tool is called. `answered` are the
     model's turns that were recorded, until the program is told of them. `asking` is the place among its
-    model's calls that a turn under way holds, when the model may call tools in it.
+    model's calls that a turn under way holds, when the model may call tools in it: it lends that to the calls
+    it waits for.
 
     A chat's run takes no tool call. An operation made inside a chat, by a hook or a context provider, is a
     step of that chat with a run of its own, and has an admission of its own inside the chat's, `outer`."""
@@ -99,7 +100,7 @@ class Admission:
         self.run: str | None = None
         self.work: Run | None = None
         self.answered: deque[_turns.Turn] = deque()
-        self.asking: Any = None
+        self.asking: Slots | None = None
         self.calls = 0  # running now, on whatever thread
         self.steps = 0
         self._lock = threading.Lock()
@@ -138,6 +139,9 @@ class _Call:
 # the call, so a call counts only while it runs. Branches are compared, not their ids: one rebuilt from
 # another's saved form is another Branch
 _INSIDE: ContextVar[tuple[_Call, ...]] = ContextVar("lionagi_branch_calls", default=())
+# those whose items the program handles in the current context. A generator runs in the context of its reader,
+# so what the program does with an item sees this, and a task it starts then
+_HANDLING: ContextVar[tuple[_Call, ...]] = ContextVar("lionagi_branch_items", default=())
 
 
 @asynccontextmanager
@@ -185,12 +189,22 @@ def lent(admission: Admission) -> Iterator[None]:
     """While the program handles an item an operation gave it, a call on the Branch is part of that operation,
     whichever task makes it: the operation waits for the program, and the program may wait for the task. Such
     calls take turns among themselves."""
-    held, item = admission.branch._lent, (admission, Slots(1))
+    held, item, call = admission.branch._lent, (admission, Slots(1)), _Call(admission)
     held.append(item)
+    _HANDLING.set((*_HANDLING.get(), call))
     try:
         yield
-    finally:
+    finally:  # maybe in another context, that of whoever closes the generator
         held.remove(item)
+        call.running = False
+        _HANDLING.set(tuple(call for call in _HANDLING.get() if call.running))
+
+
+def _places(slots: Slots) -> Iterable[Slots]:
+    """The places among `slots` of the turns that wait for a call made here: one that a tool of the turn makes,
+    or the program as it handles an item of the turn's run."""
+    around = (call.admission.asking for call in (*_INSIDE.get(), *_HANDLING.get()) if call.running)
+    return (place for place in around if place is not None and place.whole is slots)
 
 
 @contextmanager
@@ -229,8 +243,8 @@ class Held:
 
 class Watched:
     """The backend of one run. It takes a place among its model's calls, and keeps what the backend reported
-    of the call and what the call raised. `admission` is that of a run whose model may call tools: a call to
-    the same model that one of those makes has the place of the turn it is made in, which waits for it."""
+    of the call and what the call raised. `admission` is that of a run whose model may call tools. Its turn
+    waits for them, and lends its place to one call at a time that they make to the same model."""
 
     def __init__(self, backend: Any, model: Any) -> None:
         self.backend = backend
@@ -240,34 +254,44 @@ class Watched:
         self.latency_ms: float | None = None
         self.envelope: dict[str, Any] = {}
         self.reply: Any = None
-        self._slots = getattr(model, "_slots", None) or nullcontext()
+        self._slots: Slots | None = getattr(model, "_slots", None)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.backend, name)
 
     async def __call__(self, messages: list[Message]) -> Any:
-        around = any(c.running and c.admission.asking is self._slots for c in _INSIDE.get())
-        async with nullcontext() if around else self._slots:
-            if self.admission is not None:
-                self.admission.asking = self._slots
-            self.called = True
-            started = time.monotonic()
-            before = len(self._reported())
+        slots, admission = self._slots, self.admission
+        if slots is None:
+            return await self._call(messages)
+        place = await slots.take(_places(slots))
+        if admission is None:
             try:
-                reply = self.backend(messages)
-                if inspect.isawaitable(reply):
-                    reply = await reply
-                self.reply = reply
-                return reply
-            except Exception as e:
-                self.error = e
-                raise
+                return await self._call(messages)
             finally:
-                if self.admission is not None:
-                    self.admission.asking = None
-                self.latency_ms = (time.monotonic() - started) * 1000
-                calls = self._reported()
-                self.envelope = dict(calls[-1]) if len(calls) > before else _said(self.reply)
+                place.release()
+        admission.asking = lent = place.lend()
+        try:
+            return await self._call(messages)
+        finally:
+            lent.end()
+
+    async def _call(self, messages: list[Message]) -> Any:
+        self.called = True
+        started = time.monotonic()
+        before = len(self._reported())
+        try:
+            reply = self.backend(messages)
+            if inspect.isawaitable(reply):
+                reply = await reply
+            self.reply = reply
+            return reply
+        except Exception as e:
+            self.error = e
+            raise
+        finally:
+            self.latency_ms = (time.monotonic() - started) * 1000
+            calls = self._reported()
+            self.envelope = dict(calls[-1]) if len(calls) > before else _said(self.reply)
 
     def _reported(self) -> list[dict[str, Any]]:
         calls = getattr(self.backend, "calls", None)
@@ -445,7 +469,10 @@ async def chat(
 
 def actor_of(branch: Branch) -> Actor:
     if branch._actor is None:
-        branch._actor = Actor(f"branch-{branch.id}", store=branch._store)
+        store = branch._store
+        if store is None and branch._store_from is not None:
+            store = branch._store_from()
+        branch._actor = Actor(f"branch-{branch.id}", store=store)
     return branch._actor
 
 

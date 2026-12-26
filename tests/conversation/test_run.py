@@ -8,11 +8,12 @@ import pytest
 
 from lionagi._errors import ExecutionError
 from lionagi.backends import claude_code, codex, openrouter
-from lionagi.conversation import Branch, Session, iModel
+from lionagi.conversation import Branch, Session, _chat, _run, iModel
+from lionagi.conversation._operation import Feed
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages import ActionRequest, ActionResponse, Instruction
-from lionagi.runtime.actor import Actor, JobError
+from lionagi.runtime.actor import Actor, JobError, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 from lionagi.session.signal import RunEnd, RunFailed, RunStart
@@ -100,6 +101,26 @@ async def test_closed_at_the_instruction_the_model_is_not_asked(tools):
     assert "Hello" in str(await store.messages(store.opened[0]))  # what was asked is on record
     program.answers = ["Hi"]
     assert await asyncio.wait_for(program.branch.chat("Again"), 5) == "Hi"
+
+
+@pytest.mark.parametrize("tools", [None, ["add"]])
+async def test_closed_before_the_first_message_nothing_has_begun(tools):
+    store = Kept()
+    program = New("Hi", store=store, tools=[add])
+    await program.branch.run("Hello", tools=tools).aclose()
+    assert program.sent == held(program.branch) == store.opened == []
+    assert await asyncio.wait_for(program.branch.chat("Again"), 5) == "Hi"
+
+
+async def test_an_acting_run_closed_before_it_begins_asks_nothing():
+    store = Kept()
+    program = New(store=store, tools=[add])
+    branch = program.branch
+    offered = _run._offered(branch, True)
+    acting = _run._Acting(branch, Feed(), offered, branch.chat_model, None, None)
+    acting.close()
+    await acting(branch.msgs.create_instruction(instruction="Hello"))
+    assert program.sent == [] and await store.outcomes() == ["stopped"]
 
 
 async def test_closed_at_the_answer_the_run_has_ended():
@@ -353,7 +374,8 @@ async def test_a_call_that_goes_to_no_tool_is_recorded_with_why(call, name, argu
     "answers, max_turns, why",
     [
         ([ADDS, ADDS.replace("a1", "a2")], 2, "no answer in 2 turns: it has had the turns"),
-        (["", " ", ""], None, "no answer in 3 turns: one turn after the other held neither"),
+        (["", " ", ""], None, "no answer in 3 turns: one turn after the other gave neither"),
+        ([Reply("See <add>", limited=True)] * 3, None, "gave neither a call nor an answer"),
     ],
 )
 async def test_a_run_that_ends_without_an_answer_raises(answers, max_turns, why):
@@ -598,14 +620,14 @@ class Agent:
     """A command-line agent, which calls the tools while its turn is under way. A backend asked for without
     an actor is one of a chat."""
 
-    def __init__(self, monkeypatch, *turns):
+    def __init__(self, monkeypatch, *turns, chat=lambda _: "because", limit=1):
         self.turns, self.actor, self.ended = list(turns), None, []
         self._input_scale = 1.5  # how much more its provider counts than was thought
-        self.model = iModel(model="claude_code/haiku", cli="/a", concurrency_limit=1)
+        self.model = iModel(model="claude_code/haiku", cli="/a", concurrency_limit=limit)
 
         def backend(model, options=None, *, specs=(), actor=None):
             self.actor = actor or self.actor
-            return (lambda _: "because") if actor is None else self
+            return chat if actor is None else self
 
         monkeypatch.setattr(iModel, "backend", backend)
 
@@ -694,6 +716,109 @@ async def test_a_call_to_the_model_of_the_turn_it_is_made_in_waits_for_no_place(
             if isinstance(message, ActionRequest):  # handled while the turn is under way
                 said.append(await branch.chat("Aside"))
     assert said == ["because"] and message.response == "becausebecause, so."
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize("own", [True, False], ids=["its-model", "another"])
+@pytest.mark.parametrize("outlive", [False, True])
+async def test_the_calls_a_tool_makes_at_once_stay_in_the_limit(monkeypatch, limit, own, outlive):
+    """The turn lends its place to one of them while it waits, and one that outlives the turn keeps it."""
+    under_way, most, others = 0, 0, []
+
+    async def chat(_):
+        nonlocal under_way, most
+        under_way += 1
+        most = max(most, under_way)
+        await settle()
+        under_way -= 1
+        return "because"
+
+    async def turn(agent):
+        return f"{await agent.use('ask')} answers"
+
+    async def ask() -> int:
+        model = agent.model if own else iModel("codex", cli="/a", concurrency_limit=limit)
+        chats = (Branch(chat_model=model).chat("why") for _ in range(5))
+        others.extend(asyncio.create_task(chat) for chat in chats)
+        await (asyncio.sleep(0) if outlive else asyncio.wait(others))
+        return len(others)
+
+    agent = Agent(monkeypatch, turn, chat=chat, limit=limit)
+    branch = Branch(chat_model=agent.model, tools=[ask])
+    seen = await asyncio.wait_for(everything(branch.run("Go", tools=True)), 5)
+    assert await asyncio.wait_for(asyncio.gather(*others), 5) == ["because"] * 5
+    assert seen[-1].response == "5 answers" and most == limit
+    assert agent.model._slots._taken == 0
+
+
+@pytest.mark.parametrize("apart", [False, True])
+async def test_the_program_asks_the_model_on_another_branch_as_it_handles_a_message(
+    monkeypatch, apart
+):
+    async def turn(agent):
+        return f"{await agent.use('add', a=1)}, so."
+
+    agent = Agent(monkeypatch, turn)
+    branch, other, said = (
+        Branch(chat_model=agent.model, tools=[add]),
+        Branch(chat_model=agent.model),
+        [],
+    )
+    async with asyncio.timeout(5):
+        async for message in branch.run("Go", tools=True):
+            if isinstance(message, ActionRequest):  # handled while the turn is under way
+                asked = other.chat("Aside")
+                said.append(await (asyncio.create_task(asked) if apart else asked))
+    assert said == ["because"] and message.response == "3, so."
+    assert _chat._HANDLING.get() == ()  # nothing of the run is kept
+
+
+async def test_a_run_made_for_a_message_of_another_lends_its_own_place(monkeypatch):
+    async def outer(agent):
+        return f"{await agent.use('add', a=1)}, so."
+
+    async def inner(agent):
+        return f"{await agent.use('ask')}, then."
+
+    async def ask() -> str:
+        return await Branch(chat_model=agent.model).chat("why")
+
+    agent = Agent(monkeypatch, outer, inner)
+    branch, said = Branch(chat_model=agent.model, tools=[add]), []
+    async with asyncio.timeout(5):
+        async for message in branch.run("Go", tools=True):
+            if isinstance(message, ActionRequest):
+                other = Branch(chat_model=agent.model, tools=[ask])
+                said = await everything(other.run("Aside", tools=True))
+    assert said[-1].response == "because, then." and message.response == "3, so."
+
+
+async def test_a_task_started_for_a_message_has_the_place_while_that_is_handled(monkeypatch):
+    order, later = [], asyncio.Event()
+
+    async def turn(agent):
+        await agent.use("add", a=1)
+        await settle()  # time for the other call to begin, if it had a place
+        order.append("the turn")
+        return "Done."
+
+    def chat(_):
+        order.append("the task")
+        return "because"
+
+    async def aside():
+        await later.wait()
+        return await Branch(chat_model=agent.model).chat("Aside")
+
+    agent = Agent(monkeypatch, turn, chat=chat)
+    async with asyncio.timeout(5):
+        async for message in Branch(chat_model=agent.model, tools=[add]).run("Go", tools=True):
+            if isinstance(message, ActionRequest):
+                task = asyncio.create_task(aside())
+            elif isinstance(message, ActionResponse):
+                later.set()
+        assert await task == "because"
+    assert order == ["the turn", "the task"]
 
 
 def test_a_command_line_model_acts_through_a_session_of_the_run():

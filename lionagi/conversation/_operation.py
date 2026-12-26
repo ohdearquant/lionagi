@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -18,10 +19,11 @@ from ._turns import over, words
 if TYPE_CHECKING:
     from .branch import Branch
 
-__all__ = ("Feed", "announced", "given", "operation", "streamed")
+__all__ = ("Feed", "announced", "given", "named_operation", "operation", "streamed")
 
 _logger = logging.getLogger(__name__)
 _END = object()
+_UNFIT = re.compile(r"[^A-Za-z0-9_.-]|\.(?=\.)")  # for a profile's name
 
 
 async def operation(
@@ -53,6 +55,13 @@ async def operation(
                 finally:  # the messages of a turn are on the Branch, whatever came after it
                     await over(branch, admission)
         return run.output
+
+
+def named_operation(
+    branch: Branch, name: str, asked: Any, call: Callable[[], Awaitable[Any]]
+) -> Coroutine[Any, Any, Any]:
+    """`operation` under a name a program chose."""
+    return operation(branch, _UNFIT.sub("_", name), asked, call)
 
 
 class Feed:
@@ -96,7 +105,8 @@ async def given(
     close: Callable[[], None] | None = None,
 ) -> AsyncGenerator[Any, None]:
     """The items of `feed`, each as it comes, while `work` runs in a task of its own. What is called on the
-    Branch as the program handles one is part of the work, which holds the Branch until it is over.
+    Branch as the program handles one is part of the work, which holds the Branch until it is over, when the
+    feed has its admission.
 
     Closing this before the end calls `close`, which tells the work to end, and without one the work is
     cancelled. Either way this returns once it has ended, and raises what it raised."""
@@ -104,7 +114,7 @@ async def given(
     task.add_done_callback(lambda _: feed.end())
     try:
         while (item := await feed.next()) is not _END:
-            with lent(feed.admission):
+            with nullcontext() if feed.admission is None else lent(feed.admission):
                 yield item
         await task
     except BaseException as left:
