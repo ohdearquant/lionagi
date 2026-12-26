@@ -3,6 +3,7 @@ stores, and under the settings the runtime's suite has always kept: a warning fa
 its property tests search as widely as the run asks."""
 
 import gc
+import sys
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,16 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.filterwarnings("error"))
             if shared:
                 item.add_marker(pytest.mark.filterwarnings(*_LEAKED))
+
+
+@pytest.fixture(autouse=True)
+def _default_recursion_limit():
+    """Some tests nest a value or a program too deeply for the interpreter's default limit. Another test in
+    the same process may have loaded a module that raises it for good, as jedi does, which IPython loads."""
+    was = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)
+    yield
+    sys.setrecursionlimit(was)
 
 
 @pytest.fixture(autouse=True)
