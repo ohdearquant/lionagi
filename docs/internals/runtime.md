@@ -967,8 +967,8 @@ propertyNames) deny by default for executor-signaling tools instead of admitting
   the inverse burden-of-proof from ordinary tools (`executor-identity-with-insufficient-
   schema`).
 - `_SYNTHETIC_MCP_WRAPPER_PARAMETERS` / `is_synthetic_mcp_wrapper_schema()` (in
-  `lionagi/service/connections/mcp_wrapper.py`) — `create_mcp_tool()` wraps every MCP tool in `async def mcp_callable(**kwargs)`. When a Tool
-  is built without an explicit `tool_schema` (e.g. constructed directly rather than via server
+  `lionagi/service/connections/mcp_wrapper.py`) — `create_mcp_tool()` wraps every MCP tool in
+  `async def mcp_callable(**kwargs)`. When a Tool is built without an explicit `tool_schema` (e.g. constructed directly rather than via server
   discovery), `function_to_schema()` reflects that wrapper into this exact deterministic
   shape. It carries NO information from the remote server — it's a fixed artifact of the
   wrapper's own signature/docstring — and must not be treated as remote descriptor metadata by
@@ -983,8 +983,8 @@ propertyNames) deny by default for executor-signaling tools instead of admitting
   control ONLY; does not change transport authorization (MCPSecurityConfig) or
   invocation-time permissions (PermissionPolicy) — those remain separate, independently
   enforced gates.
-- `MCPConnectionPool.load_config()` (in `mcp_wrapper.py`) — returns the server names declared in THIS file only. The
-  pool accumulates configs ACROSS loads (`_configs` is process-global class state), so callers
+- `MCPConnectionPool.load_config()` (in `mcp_wrapper.py`) — returns the server names declared in
+  THIS file only. The pool accumulates configs ACROSS loads (`_configs` is process-global class state), so callers
   meaning "the servers from the file I just loaded" must use this method's return value rather
   than enumerating `_configs` afterward, since it may contain servers from earlier, unrelated
   calls in the same process.
