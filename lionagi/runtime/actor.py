@@ -983,8 +983,9 @@ class Actor:
         *alias*, suffixed with the record's next seq while the record, a running command or a value
         holds that name. A cancel while it runs lands the command as cancelled and is raised on.
 
-        With `handler`, that is what runs under *name*, whatever this actor has there: a program that
-        keeps its commands itself registers none (ADR-0159 D4)."""
+        With `handler`, that is what runs under *name*, whatever this actor has there and whatever the
+        profile names: a program that keeps its commands itself registers none (ADR-0159 D4). The
+        profile bounds what a model may ask for, and nothing a model writes brings a handler."""
         if self.runs.get(run.id) is not run:
             raise ValueError(f"run {run.id} is not a live run of {self.name}")
         if alias.startswith("_"):

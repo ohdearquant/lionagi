@@ -385,6 +385,8 @@ async def test_act_call_that_names_no_function_raises_when_errors_are_not_suppre
 @pytest.mark.asyncio
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
 async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(strategy):
+    from pydantic import BaseModel, model_serializer
+
     ran: list = []
 
     def add(a: int) -> int:
@@ -412,6 +414,20 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
         for m in branch.messages
         if m.__class__.__name__ == "ActionResponse" and isinstance(m.output, dict)
     ]
+
+    class Given(BaseModel):
+        a: int
+        b: int = 2
+
+    class Unread(Given):
+        @model_serializer
+        def _never(self):
+            raise RuntimeError("not to be read")
+
+    only = ActionParam(**given, offered=frozenset({"add"}))
+    for arguments, kept in ((Given(a=1), {"a": 1}), (Unread(a=1), {}), ("a=1", {})):
+        (refused,) = await act(branch, {"function": "drop", "arguments": arguments}, only)
+        assert (refused.arguments, refused.output) == (kept, {"error": said})
 
     none = ActionParam(**given, offered=frozenset(), suppress_errors=False)
     with pytest.raises(ValueError, match="the tools are: none$"):

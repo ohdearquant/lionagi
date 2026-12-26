@@ -199,6 +199,32 @@ def test_a_call_may_bring_what_runs_it():
     assert seen == [("find", Find)] * 2 and actor.handlers == held
 
 
+def test_a_model_does_not_reach_what_the_program_brought():
+    actor = an_actor()
+    ran = []
+
+    def other(req, ctx):
+        ran.append(req.text)
+        return "brought"
+
+    async def model(messages):
+        (run,) = actor.runs.values()
+        if run.turn > 1:
+            return "OUT{}"
+        await actor.call(run, "theirs", {"text": "program"}, handler=Handler(Find, other))
+        return '<lact a1>theirs(text="model")</lact><lact a2>find(text="model")</lact>'
+
+    run = asyncio.run(
+        actor.run(Profile("p", specs=frozenset({"wait"})), RunRequest(inputs=("q",)), model)
+    )
+    assert ran == ["program"]
+    refused = {e.alias: e.content for e in run.record.of_kind(Kind.RESULT) if e.alias != "call"}
+    assert {a: (r.spec, r.reason) for a, r in refused.items()} == {
+        "a1": ("theirs", "unknown"),
+        "a2": ("find", "unknown"),
+    }
+
+
 def test_a_models_turn_in_the_body_is_a_step_of_the_run():
     actor = an_actor()
 

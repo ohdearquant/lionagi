@@ -45,6 +45,11 @@ async def _not_made(
     branch: "Branch", name: str | None, arguments: object, error: str, suppress_errors: bool
 ) -> ActionResponseModel:
     """Record a call that names nothing it may call, with an error for its result."""
+    if isinstance(arguments, BaseModel):
+        try:
+            arguments = arguments.model_dump(exclude_unset=True)
+        except Exception:  # what cannot be read is left out of the refusal
+            arguments = {}
     args = arguments if isinstance(arguments, dict) else {}
     branch._log_manager.log(
         {"error": error, "function": name, "arguments": args, "branch": str(branch.id)}

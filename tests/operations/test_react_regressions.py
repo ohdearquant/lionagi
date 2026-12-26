@@ -370,3 +370,46 @@ def test_react_leaves_the_response_kwargs_it_is_given_as_they_were():
     )
     assert made["resp_ctx"] == {"clear_messages": True, "response_format": Analysis}
     assert given == {"clear_messages": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("over_runtime", [False, True], ids=["1.x", "over the runtime"])
+async def test_react_runs_a_tool_it_left_out_on_the_1x_branch_alone(monkeypatch, over_runtime):
+    """A Branch of 1.x runs any tool it has when a model names it. Over the runtime a round is held
+    to the tools it offered."""
+    ran: list = []
+
+    def drop(a: int) -> int:
+        """Drops."""
+        ran.append(a)
+        return a
+
+    async def answers(branch, instruction, chat_param, *args, **kwargs):
+        data = {"analysis": "one", "extension_needed": False, "answer": "done"}
+        if "action_requests" in chat_param.response_format.model_fields:
+            offered.append(chat_param.tool_schemas["function"]["name"])  # one tool, one schema
+            asked = [
+                {"function": "drop", "arguments": {"a": 1}},
+                {"function": "multiply", "arguments": {"a": 2, "b": 3}},
+            ]
+            data |= {"action_required": True, "action_requests": asked}
+        fields = chat_param.response_format.model_fields
+        return chat_param.response_format(**{k: v for k, v in data.items() if k in fields})
+
+    offered: list = []
+    module = import_module("lionagi.operations.operate.operate")
+    monkeypatch.setattr(module, "_over_runtime", lambda branch: over_runtime)
+    communicate = import_module("lionagi.operations.communicate.communicate")
+    monkeypatch.setattr(communicate, "communicate", answers)
+    branch = Branch()
+    branch.register_tools([multiply, drop])
+    first, *_ = [
+        item async for item in branch.ReActStream({"instruction": "go"}, tools=["multiply"])
+    ]
+    dropped, multiplied = first.action_responses
+    assert offered[0] == "multiply" and multiplied.output == 6
+    if over_runtime:
+        said = "drop is not a tool this turn was offered; the tools are: multiply"
+        assert (ran, dropped.output) == ([], {"error": said})
+    else:
+        assert (ran, dropped.output) == ([1], 1)
