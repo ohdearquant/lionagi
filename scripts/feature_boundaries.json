@@ -761,6 +761,10 @@
       "layer": "sdk",
       "owner": "tools"
     },
+    "lionagi.protocols.action.mcp_config": {
+      "layer": "sdk",
+      "owner": "tools"
+    },
     "lionagi.protocols.action.tool": {
       "layer": "sdk",
       "owner": "tools"

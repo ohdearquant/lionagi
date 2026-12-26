@@ -228,10 +228,8 @@
     ],
     "lionagi/service/connections/mcp_wrapper.py": [
       "MCPConnectionPool",
-      "MCPSecurityConfig",
       "create_mcp_tool",
-      "is_synthetic_mcp_wrapper_schema",
-      "validate_mcp_tool_admission"
+      "is_synthetic_mcp_wrapper_schema"
     ],
     "lionagi/service/connections/provider_catalog.py": [
       "DependencyRequirement",

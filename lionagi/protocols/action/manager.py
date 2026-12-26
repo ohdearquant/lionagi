@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
-    from lionagi.service.connections.mcp_wrapper import MCPSecurityConfig
+    from lionagi.protocols.action.mcp_config import MCPSecurityConfig
 
 from lionagi.protocols._concepts import Manager
 from lionagi.protocols.generic.event import EventStatus
