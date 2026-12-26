@@ -2,8 +2,9 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: partial; `Actor.work` and `Actor.call(handler=...)` (D2, D4) are in, and the
-  operations reach a Branch through `Branch._turn` (D1)
+- **Implementation-status**: partial; `act`, `communicate`, `interpret`, `operate`, `parse`, `ReAct` and
+  `ReActStream` are on the `Branch` of `lionagi.conversation`, with `on_turn` (D1 to D4 and D6). An MCP
+  server's tools (D4), `run` (D5), the flow (D7) and the change of D9 are not
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -32,7 +33,8 @@ run of its own, a step of the chat's. It does not wait for the Branch, since the
 until the last is given or the iterator is closed. Closing it early cancels what is running and ends the row
 `cancelled`; for `run`, D5 stands. While the program handles an item, the operation waits for the program. A
 call the program makes on the Branch then, from whichever task, is part of the operation and runs at once. If
-it waited for the operation, neither would go on, and 1.x runs such a program today.
+it waited for the operation, neither would go on, and 1.x runs such a program today. Calls made in two tasks
+while one item is handled take turns among themselves, as independent calls on a Branch do.
 
 **The tools stay on the Branch (D4, ADR-0158 D8).** They are not registered on the actor. The Branch keeps
 them, under any name 1.x allows, and hands the actor what runs with each call:

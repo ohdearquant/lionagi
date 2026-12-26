@@ -10,8 +10,9 @@ from __future__ import annotations
 import inspect
 import threading
 import time
-from collections.abc import AsyncIterator, Iterable, Mapping
-from contextlib import asynccontextmanager, nullcontext
+from collections import deque
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -28,38 +29,48 @@ from lionagi.runtime.actor import Actor, Message, Prepared, Profile, ReplyError,
 from lionagi.runtime.record import Entry, Kind
 from lionagi.runtime.runstore import StoreError
 
+from . import _turns
 from ._compile import Compiled, compile_chat
 from ._notices import Notices
+from ._slots import Slots
 from .model import iModel
 
 if TYPE_CHECKING:
     from .branch import Branch
 
-__all__ = ("Admission", "Held", "admitted", "chat")
+__all__ = ("Admission", "Held", "actor_of", "admitted", "chat", "inside", "lent", "working")
 
 _PLAIN = Profile("chat", language="plain")
 
 
 class Admission:
     """One independent call on a Branch, with the calls made inside it. `run` is the call's run once that is
-    open; a chat made inside the call is a step of that run and does not wait for the call it is part of."""
+    open; a chat made inside the call is a step of that run and does not wait for the call it is part of.
+    `work` is that run while an operation drives it, which is where a tool is called. `answered` are the
+    model's turns that were recorded, until the program is told of them.
 
-    __slots__ = ("_lock", "branch", "calls", "run", "steps")
+    A chat's run takes no tool call. An operation made inside a chat, by a hook or a context provider, is a
+    step of that chat with a run of its own, and has an admission of its own inside the chat's, `outer`."""
 
-    def __init__(self, branch: Branch) -> None:
+    __slots__ = ("_lock", "answered", "branch", "calls", "outer", "run", "steps", "work")
+
+    def __init__(self, branch: Branch, outer: Admission | None = None) -> None:
         self.branch = branch
+        self.outer = outer
         self.run: str | None = None
+        self.work: Run | None = None
+        self.answered: deque[_turns.Turn] = deque()
         self.calls = 0  # running now, on whatever thread
         self.steps = 0
         self._lock = threading.Lock()
 
-    def step(self) -> dict[str, Any] | None:
+    def step(self, name: str) -> dict[str, Any] | None:
         """Where the next run stands in this one, or None when it is this one."""
         if self.run is None:
             return None
         with self._lock:
             idx, self.steps = self.steps, self.steps + 1
-        return {"flow_run_id": self.run, "idx": idx, "name": _PLAIN.name}
+        return {"flow_run_id": self.run, "idx": idx, "name": name}
 
     def enter(self) -> None:
         with self._lock:
@@ -92,23 +103,68 @@ _INSIDE: ContextVar[tuple[_Call, ...]] = ContextVar("lionagi_branch_calls", defa
 @asynccontextmanager
 async def admitted(branch: Branch) -> AsyncIterator[Admission]:
     """The admission this call is part of, or its own, which waits for the calls on the Branch before it. One
-    cancelled while it waits has opened no run."""
-    inside = _INSIDE.get()
-    admission = next(
-        (c.admission for c in inside if c.running and c.admission.branch is branch), None
-    )
+    the program makes while it handles an item waits for those it made then. One cancelled while it waits has
+    opened no run."""
+    admission, turns = inside(branch), nullcontext()
+    if admission is None and branch._lent:
+        admission, turns = branch._lent[-1]
     if admission is None:
         await branch._turns.take()
         admission = Admission(branch)
-    admission.enter()
-    call = _Call(admission)
-    token = _INSIDE.set((*inside, call))
+    held = admission.outer or admission  # the one that holds the Branch
+    held.enter()
     try:
-        yield admission
+        async with turns:
+            with _entered(admission):
+                yield admission
+    finally:
+        held.leave()
+
+
+def inside(branch: Branch) -> Admission | None:
+    """The admission the current context is in on `branch`, the innermost."""
+    for call in reversed(_INSIDE.get()):
+        if call.running and call.admission.branch is branch:
+            return call.admission
+    return None
+
+
+@contextmanager
+def _entered(admission: Admission) -> Iterator[None]:
+    call = _Call(admission)
+    token = _INSIDE.set((*_INSIDE.get(), call))
+    try:
+        yield
     finally:
         _INSIDE.reset(token)
         call.running = False
-        admission.leave()
+
+
+@contextmanager
+def lent(admission: Admission) -> Iterator[None]:
+    """While the program handles an item an operation gave it, a call on the Branch is part of that operation,
+    whichever task makes it: the operation waits for the program, and the program may wait for the task. Such
+    calls take turns among themselves."""
+    held, item = admission.branch._lent, (admission, Slots(1))
+    held.append(item)
+    try:
+        yield
+    finally:
+        held.remove(item)
+
+
+@contextmanager
+def working(admission: Admission, run: Run) -> Iterator[Admission]:
+    """The admission of the calls made while an operation drives `run`: `admission`, or one inside it when that
+    is a chat's."""
+    if admission.run is not None:
+        admission = Admission(admission.branch, admission.outer or admission)
+    admission.run, admission.work = run.id, run
+    try:
+        with _entered(admission):
+            yield admission
+    finally:  # one started in it may outlive it, and the run takes no more calls
+        admission.work = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,12 +263,17 @@ async def chat(
     progression: Iterable[Any] | None = None,
     model: Any = None,
     options: Mapping[str, Any] | None = None,
+    submitted: bool = True,
+    record: bool = False,
 ) -> AssistantResponse:
     """The model's answer to `instruction` after the messages of `progression`, or of the Branch's view.
 
-    Neither is added to the Branch. `options` are for this call, over the model's own.
+    `options` are for this call, over the model's own. `submitted` says the instruction is a person's or a
+    program's own words, which the hook bus is told once. With `record`, the instruction and the answer are
+    the Branch's next two messages once there is an answer, and `on_turn` is told of both.
     """
     async with admitted(branch) as admission:
+        alone = admission.run is None
         model = branch.chat_model if model is None else model
         if isinstance(model, iModel):
             backend = _Watched(model.backend(options), model)
@@ -229,7 +290,10 @@ async def chat(
             opened.append(run)
             if admission.run is None:
                 admission.run = run.id
-            await notices.submitted(instruction)
+            if submitted:
+                await notices.submitted(instruction)
+            if record:
+                await _turns.asked(branch, admission, instruction)
             blocks = await _blocks(branch, instruction)
             # before the compile, so a handler that curates the view shapes the request it precedes
             await notices.before()
@@ -240,9 +304,9 @@ async def chat(
                 ),
             )
 
-        request = RunRequest(prepare=prepare, step=admission.step())
+        request = RunRequest(prepare=prepare, step=admission.step(_PLAIN.name))
         try:
-            run = await _actor(branch).run(_PLAIN, request, backend)
+            run = await actor_of(branch).run(_PLAIN, request, backend)
         except BaseException as error:
             refused = error is backend.error or isinstance(error, ReplyError)
             if backend.called:
@@ -262,10 +326,17 @@ async def chat(
         await notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
         _log(branch, model, run, backend)
         branch._earlier.appendleft(_held(run))
-        return _answer(branch, run, backend.envelope)
+        answer = _answer(branch, run, backend)
+        if record:
+            await branch.msgs.a_add_message(instruction=instruction)
+            await branch.msgs.a_add_message(assistant_response=answer)
+            _turns.answered(branch, admission, answer, model)
+            if alone:  # else the operation it is part of tells, when the turn is over
+                await _turns.over(branch, admission)
+        return answer
 
 
-def _actor(branch: Branch) -> Actor:
+def actor_of(branch: Branch) -> Actor:
     if branch._actor is None:
         branch._actor = Actor(f"branch-{branch.id}", store=branch._store)
     return branch._actor
@@ -318,7 +389,7 @@ async def _replayed(branch: Branch, history: tuple[Entry, ...]) -> tuple[str | N
         if not count:
             break
         try:
-            await _actor(branch).store.result(held.run)
+            await actor_of(branch).store.result(held.run)
         except StoreError as e:
             if e.kind != "not_found":
                 raise
@@ -347,9 +418,11 @@ def _log(branch: Branch, model: Any, run: Run, backend: _Watched) -> None:
     )
 
 
-def _answer(branch: Branch, run: Run, envelope: dict[str, Any]) -> AssistantResponse:
-    text = run.output
+def _answer(branch: Branch, run: Run, backend: _Watched) -> AssistantResponse:
+    text, envelope = run.output, backend.envelope
     metadata: dict[str, Any] = {"model_response": envelope, "run": run.id}
+    if getattr(backend.reply, "limited", False):
+        metadata["stopped_at_output_limit"] = True
     if not text or text.isspace():
         metadata["reply_evidence"] = {
             "text_present": bool(text),

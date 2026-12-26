@@ -226,6 +226,12 @@ def test_prompt_caching_is_on_for_anthropic_unless_it_is_turned_off():
         ({"hook_registry": {}}, TypeError, "hook_registry is not an option .* attach a hook bus"),
         ({"limit_requests": 5}, TypeError, "concurrency_limit bounds the calls"),
         ({"provider_catalog": {}}, TypeError, "give the Branch a backend"),
+        (
+            {"liveness_timeout": 5},
+            TypeError,
+            "liveness_timeout is not .* the `timeout` of the model",
+        ),
+        ({"idle_timeout": 5}, TypeError, "idle_timeout is not .* the `timeout` of the model"),
         ({"default_headers": {"a": "b"}}, TypeError, "a setting of a 1.x connection"),
         ({"url": "https://x"}, TypeError, "url is not an option of a request"),
         ({"cache_control": True}, TypeError, "lionagi 2 keeps none"),

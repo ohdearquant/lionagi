@@ -54,6 +54,7 @@ _NOT_CARRIED = {
 }
 _BUS = "attach a hook bus to the Branch"
 _LIMITS = "the backend waits as the provider's limits ask, and concurrency_limit bounds the calls"
+_TIME = "a call has one time limit, the `timeout` of the model"
 _REMOVED = {
     "hook_registry": _BUS,
     "exit_hook": _BUS,
@@ -64,6 +65,8 @@ _REMOVED = {
     "limit_requests": _LIMITS,
     "limit_tokens": _LIMITS,
     "provider_catalog": "give the Branch a backend as its chat_model",
+    "liveness_timeout": _TIME,
+    "idle_timeout": _TIME,
     "retry_config": "the backend tries again by itself, as often as `retries` says",
     "circuit_breaker": "the backend tries again by itself, as often as `retries` says",
 }
