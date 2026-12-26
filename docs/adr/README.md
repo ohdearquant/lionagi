@@ -135,6 +135,8 @@ its area block.
   coordination boundary
 - [ADR-0018](ADR-0018-turn-scoped-branch-execution-state.md) — Turn-scoped Branch execution state
 - 0019-0020 — unused (intentional gaps)
+- [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) — Branch and Session over the runtime
+  (sequential number; see Numbering)
 
 ### operations (0021-0026)
 

@@ -240,6 +240,19 @@ def _held_run(t: _Rows, run_id: str) -> dict:
     return held
 
 
+def _holds(t: _Rows, run_id: str) -> int:
+    """How many entries a run's history has: up to the last it wrote or, with none of its own, what it
+    opened with, all of the run it continues or what it replays."""
+    named = set()
+    while (last := t.last_seq(run_id)) is None:
+        held = _held_run(t, run_id)
+        if held["continues"] is None or run_id in named:  # met twice: `history` refuses that chain
+            return held["replayed"] or 0
+        named.add(run_id)
+        run_id = held["continues"]
+    return last + 1
+
+
 def _link(t: _Rows, held: dict, run_id: str, replays: str, replayed: int, first: int) -> bool:
     """Whether the reference is still to be written on the run's row, refused when it cannot stand
     (ADR-0158 D5). `first`: the seq of the first entry the run writes itself."""
@@ -255,11 +268,7 @@ def _link(t: _Rows, held: dict, run_id: str, replays: str, replayed: int, first:
             f"run {run_id} replays {replayed} entries of run {replays} and its own begin at {first}",
             "invalid",
         )
-    # what a run holds: up to its last entry, or, with none of its own, what it replays itself
-    source = _held_run(t, replays)
-    last = t.last_seq(replays)
-    has = last + 1 if last is not None else source["replayed"] or 0
-    if replayed > has:
+    if replayed > (has := _holds(t, replays)):
         raise StoreError(
             f"run {run_id} replays {replayed} entries of run {replays}, which has {has}", "invalid"
         )

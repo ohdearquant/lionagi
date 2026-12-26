@@ -5,6 +5,7 @@ actors that keeps none alive."""
 import asyncio
 import gc
 import weakref
+from types import SimpleNamespace
 
 import pytest
 
@@ -264,6 +265,27 @@ def test_a_run_with_no_entry_of_its_own_holds_what_it_replays():
     given = Prepared(history=conversation("q", "a"), replays=one.id, replayed=2)
     run = asyncio.run(actor.run(PLAIN, RunRequest(prepare=lambda run: given), backend))
     assert run.output == "done"
+
+
+def test_a_run_that_continues_another_and_wrote_nothing_holds_that_ones_entries():
+    store = fresh_store()
+    one = ask(Actor("o", store=store), lambda run: Prepared(inputs=("q",)))  # q, a, how it ended
+    bare = SimpleNamespace(id="bare", actor=one.actor, profile=one.profile, bounds={})
+    asyncio.run(store.open(bare, continues=one.id))
+    assert asyncio.run(store.messages("bare")) == []
+    given = Prepared(history=conversation("q", "a"), inputs=("next",), replays="bare", replayed=2)
+    run = ask(Actor("other", store=store), lambda run: given, reply="b")
+    assert contents(asyncio.run(store.history(run.id)))[:4] == ["q", "a", "next", "b"]
+    over = Prepared(history=conversation("q", "a", "b", "c"), replays="bare", replayed=4)
+    with pytest.raises(StoreError, match="replays 4 entries of run bare, which has 3"):
+        ask(Actor("other", store=store), lambda run: over)
+    # two runs that continue each other hold nothing, and the question ends
+    for name, before in (("loop-a", "loop-b"), ("loop-b", "loop-a")):
+        looped = SimpleNamespace(id=name, actor=one.actor, profile=one.profile, bounds={})
+        asyncio.run(store.open(looped, continues=before))
+    given = Prepared(history=conversation("q"), replays="loop-a", replayed=1)
+    with pytest.raises(StoreError, match="which has 0"):
+        ask(Actor("other", store=store), lambda run: given)
 
 
 # --- the ending --------------------------------------------------------------------------------
