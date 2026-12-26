@@ -357,8 +357,7 @@ async def test_a_flow_inside_an_operation_of_a_flow():
 
     work = graph(one=calls("inner"), three=asks("three", "one", on=branch))
     flow = asyncio.create_task(session.flow(work))
-    while not gate.asked:
-        await settle()
+    await until_asked(gate)
     call = asyncio.create_task(branch.communicate("mine"))  # waits for the outer one
     await settle()
     gate.free.set()
@@ -388,8 +387,9 @@ async def test_a_flow_that_raises_ends_as_its_error_says(error, outcome):
 
 
 async def until_asked(gate):
-    while not gate.asked:
-        await settle()
+    async with asyncio.timeout(30):
+        while not gate.asked:
+            await settle()
 
 
 async def by_its_task(flow, gate):

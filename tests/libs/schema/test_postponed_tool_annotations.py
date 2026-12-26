@@ -201,8 +201,8 @@ class Item:
         ("Literal[b'a'] | int", {"anyOf": [TEXT, NUMBER]}),
         ("Union[int, Literal[b'a'], None]", {"anyOf": [NUMBER, TEXT, NULL]}),
         ("list[int | Literal[b'a']]", array({"anyOf": [NUMBER, TEXT]})),
-        ("list[Literal[b'a']]", array({})),
-        ("tuple[int, Literal[b'a']]", array({}, 2, "number, anything")),
+        ("list[Literal[b'a']]", array(TEXT)),
+        ("tuple[int, Literal[b'a']]", array({"anyOf": [NUMBER, TEXT]}, 2, "number, string")),
     ],
 )
 @pytest.mark.parametrize("postponed", [False, True])
