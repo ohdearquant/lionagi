@@ -16,7 +16,7 @@ import os
 import sys
 import threading
 import warnings
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -31,6 +31,7 @@ from lionagi.ln.concurrency import (
     CancelScope,
     CapacityLimiter,
     ConcurrencyEvent,
+    Lock,
     create_task_group,
     get_cancelled_exc_class,
     is_cancelled,
@@ -178,17 +179,30 @@ def _leaf_errors(error: BaseException) -> list[BaseException]:
     return [error]
 
 
+def _over_runtime(session: "Session") -> bool:
+    """Whether the Session is one of :mod:`lionagi.conversation`, which keeps a flow's record and places its
+    operations as lionagi 2.0.0 does (ADR-0159 D7)."""
+    return getattr(type(session), "_over_runtime", False) is True
+
+
+def _store_failure(error: BaseException | None) -> BaseException | None:
+    """The store's refusal (ADR-0128 D6), or the failure of a store that did not take what a run wrote, that
+    *error* is or carries. Either stops a flow."""
+    from lionagi._state_refusal import refusal_in, unrecorded_in  # noqa: PLC0415
+
+    refusal = refusal_in(error)
+    return refusal if refusal is not None else unrecorded_in(error)
+
+
 def _refusal(error: BaseException) -> BaseException | None:
-    """The store's refusal (ADR-0128 D6) that *error* carries through task-group wrapping.
+    """The store's refusal or failure that *error* carries through task-group wrapping.
 
     Only one failure is raised out of a flow, so every other one the group carries is logged
     here before that happens: a sibling left unlogged would leave the run's record naming one
     failure while others happened without a trace. Cancellations are the group's ordinary
     teardown noise and are not reported as errors.
     """
-    from lionagi._state_refusal import refusal_in  # noqa: PLC0415
-
-    refusal = refusal_in(error)
+    refusal = _store_failure(error)
     if refusal is None:
         return None
     for other in _leaf_errors(error):
@@ -347,6 +361,11 @@ class DependencyAwareExecutor:
         # _emit_best_effort() schedule through anyio (Trio-safe) instead of
         # the asyncio-only loop.create_task() fallback.
         self._tg: Any = None
+        # While a Session of lionagi.conversation runs this: its flow, which keeps the record, the
+        # operations whose results each operation was given, and the lock of each Branch in use.
+        self._flow: Any = None
+        self._given: dict[Any, list[str]] = {}
+        self._branch_locks: dict[Any, Lock] = {}
         # Set synchronously so a control poller can reach pause()/resume() the
         # instant execute() starts.
         if executor_ref is not None:
@@ -421,6 +440,20 @@ class DependencyAwareExecutor:
         excluded = self.skipped_operations | self._preterminal_failed_operations
         return [op_id for op_id in self.results if op_id not in excluded]
 
+    def _outline(self) -> dict[str, list[str]]:
+        """The operations that completed, failed and were skipped, by name: what a flow's record ends with."""
+        completed = set(self._completed_operation_ids()) - self.failed_operations
+        ended = (
+            ("completed", completed),
+            ("failed", self.failed_operations),
+            ("skipped", self.skipped_operations),
+        )
+        nodes = [n for n in self.graph.internal_nodes.values() if isinstance(n, Operation)]
+        return {
+            how: [str(self._display_name(node)[0]) for node in nodes if node.id in ids]
+            for how, ids in ended
+        }
+
     def _gate_result_fields(self) -> dict[str, Any]:
         """``gate_rejected_operations``: gates that rejected, failed or were cancelled.
         ``gate_short_circuited_operations``: nodes skipped
@@ -484,6 +517,7 @@ class DependencyAwareExecutor:
         """Pre-allocate branches to eliminate runtime locking."""
         self._refuse_inherit_context_off_primary_branch()
         operations_needing_branches = []
+        roots = []
         for node in self.graph.internal_nodes.values():
             if not isinstance(node, Operation):
                 continue
@@ -504,6 +538,12 @@ class DependencyAwareExecutor:
             predecessors = self._get_predecessors(node)
             if predecessors or node.metadata.get("inherit_context"):
                 operations_needing_branches.append(node)
+            else:
+                roots.append(node)
+
+        # Two or more that can run at the same time each get a clone (ADR-0145 Amendment 3).
+        if self._flow is not None and len(roots) > 1 and self.max_concurrent != 1:
+            operations_needing_branches[:0] = roots
 
         if not operations_needing_branches:
             return
@@ -545,6 +585,27 @@ class DependencyAwareExecutor:
         use. Delegates to Graph's own memoized accessor, invalidated by
         Graph's own mutators, so this always reflects current topology."""
         return self.graph.get_predecessors_cached(operation)
+
+    async def _branch_turn(self, operation: Operation) -> Lock | None:
+        """The turn of an operation on its Branch, which the caller gives back: the operations of a flow on
+        one Branch run one at a time (ADR-0145 Amendment 3). None in a 1.x flow, where they do not."""
+        if self._flow is None:
+            return None
+        branch = (
+            self.operation_branches.get(operation.id)
+            or self._default_branch
+            or self.session.default_branch
+        )
+        lock = self._branch_locks.setdefault(branch.id, Lock())
+        await lock.acquire()
+        return lock
+
+    def _step(self, operation: Operation, branch: Any) -> Any:
+        """The operation as a step of the flow's record, where the Session keeps one."""
+        if self._flow is None:
+            return contextlib.nullcontext()
+        name = str(self._display_name(operation)[0])
+        return self._flow.operation(branch, name, self._given.get(operation.id, []))
 
     def _placement_change_warning(self) -> str | None:
         """The ``FutureWarning`` text for a graph that lionagi 2.0.0 places differently, or None.
@@ -906,7 +967,7 @@ class DependencyAwareExecutor:
             self._finish_operation(operation)
             return
 
-        settle = True
+        settle, turn = True, None
         try:
             # A separate synthesis pass has only settled inputs. Resolve its gate veto
             # before deciding whether the deadline withheld an invocation (ADR-0069 A3).
@@ -963,6 +1024,7 @@ class DependencyAwareExecutor:
                 return
 
             await self._wait_for_dependencies(operation)
+            turn = await self._branch_turn(operation)
 
             # Soft pause at the operation boundary: ops already past this point
             # (inside the limiter) run to completion; nothing new starts while
@@ -1014,7 +1076,8 @@ class DependencyAwareExecutor:
                         return
                     await self._admission.invoke(operation)
                 else:
-                    await operation.invoke()
+                    async with self._step(operation, branch):
+                        await operation.invoke()
 
                 elapsed = _time.monotonic() - self._op_start_times.get(
                     operation.id, _time.monotonic()
@@ -1082,13 +1145,12 @@ class DependencyAwareExecutor:
                             elapsed,
                             operation.execution.error,
                         )
-                    from lionagi._state_refusal import refusal_in  # noqa: PLC0415
-
-                    refusal = refusal_in(operation.execution.error)
+                    refusal = _store_failure(operation.execution.error)
                     if refusal is not None:
-                        # A write the store refused in compatibility mode stops the flow rather
-                        # than failing one operation (ADR-0128 D6): nothing more is scheduled. The
-                        # operation's error can hold it inside a group beside another failure.
+                        # A write the store refused in compatibility mode, or did not take, stops the
+                        # flow rather than failing one operation (ADR-0128 D6, ADR-0159 D7): nothing
+                        # more is scheduled. The operation's error can hold it inside a group beside
+                        # another failure.
                         raise refusal
 
                 elif operation.execution.status == EventStatus.CANCELLED:
@@ -1113,9 +1175,7 @@ class DependencyAwareExecutor:
             raise
 
         except Exception as e:
-            from lionagi._state_refusal import refusal_in  # noqa: PLC0415
-
-            refusal = refusal_in(e)
+            refusal = _store_failure(e)
             if refusal is not None:
                 raise refusal  # noqa: B904 -- raised as found, keeping its own cause
             # Defensive net for unexpected flow-level errors; invoke() already handles FAILED status.
@@ -1138,6 +1198,8 @@ class DependencyAwareExecutor:
             # would release the operations that depend on it.
             if settle:
                 self._finish_operation(operation)
+            if turn is not None:
+                turn.release()
 
     async def _operation_ended(self, operation: Operation) -> None:
         """Await ``on_operation_ended`` for *operation*, once, before its dependents wake."""
@@ -1351,6 +1413,7 @@ class DependencyAwareExecutor:
         predecessors = self._get_predecessors(operation)
         if predecessors:
             pred_ctx = Note()
+            given = self._given[operation.id] = []
             replacements = self._escalation_replacement
             for pred in predecessors:
                 pred_id = pred.id
@@ -1371,6 +1434,7 @@ class DependencyAwareExecutor:
                     continue
 
                 if pred.id in self.results:
+                    given.append(str(self._display_name(pred)[0]))
                     result = self.results[pred.id]
                     if result is not None and not isinstance(result, str | int | float | bool):
                         result = to_dict(result, recursive=True)
@@ -2189,11 +2253,14 @@ async def flow(
     if on_progress is not None:
         executor.on_progress = on_progress
 
+    root = branch or session.default_branch
+    if _over_runtime(session):
+        return await session._run_flow(executor, root)
+
     placement = executor._placement_change_warning()
     if placement is not None:
         warnings.warn(placement, FutureWarning, stacklevel=_stacklevel_outside_flow_entry())
 
-    root = branch or session.default_branch
     if not _counts_calls(root):
         return await executor.execute()
     # One call on the Branch its root operations run on: the operations it dispatches there
@@ -2214,7 +2281,7 @@ async def flow_stream(
     spawn_type: type | None = None,
     node_builder: Any = None,
     max_spawn: int = 50,
-):
+) -> AsyncIterator[FlowEvent]:
     """Yield FlowEvents as each operation completes; self-expanding via SpawnRequests."""
     executor = ReactiveExecutor(
         session=session,
@@ -2228,10 +2295,15 @@ async def flow_stream(
         node_builder=node_builder,
         max_spawn=max_spawn,
     )
+    root = branch or session.default_branch
+    if _over_runtime(session):
+        async with contextlib.aclosing(session._stream_flow(executor, root)) as events:
+            async for event in events:
+                yield event
+        return
     placement = executor._placement_change_warning()
     if placement is not None:
         warnings.warn(placement, FutureWarning, stacklevel=_stacklevel_outside_flow_entry())
-    root = branch or session.default_branch
     if not _counts_calls(root):
         async for event in executor.execute_stream():
             yield event

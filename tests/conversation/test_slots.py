@@ -61,6 +61,74 @@ async def test_a_call_cancelled_as_its_place_arrives_passes_the_place_on():
         pass
 
 
+async def test_a_place_that_is_lent_goes_to_one_call_at_a_time():
+    slots = Slots(2)
+    held = await slots.take()  # by a call that waits for others, and lends them its place
+    lent = slots.lend()
+    first, second = await slots.take([lent]), await slots.take([lent])
+    assert (held, first, second) == (slots, lent, slots)
+    third, fourth, other = (
+        asyncio.create_task(slots.take(places)) for places in ([lent], [lent], [])
+    )
+    await asyncio.sleep(0.01)
+    assert not (third.done() or fourth.done() or other.done())
+    first.release()
+    assert await asyncio.wait_for(third, 1) is lent and not other.done()
+    second.release()  # whichever is free first, and those who wait have come in this order
+    assert await asyncio.wait_for(fourth, 1) is slots and not other.done()
+    fourth.result().release()
+    assert await asyncio.wait_for(other, 1) is slots
+
+
+async def test_a_call_that_outlives_the_one_that_lent_it_a_place_has_that_until_it_ends():
+    slots = Slots(1)
+    await slots.take()
+    lent = slots.lend()
+    first = await slots.take([lent])
+    second = asyncio.create_task(slots.take([lent]))
+    await asyncio.sleep(0)
+    lent.end()
+    await asyncio.sleep(0.01)
+    assert not second.done()
+    first.release()
+    assert await asyncio.wait_for(second, 1) is slots
+    second.result().release()
+    assert slots._taken == lent._taken == 0
+    assert await slots.take([lent]) is slots  # nothing is lent any more
+
+
+async def test_a_lent_place_is_lent_on():
+    slots = Slots(1)
+    first = (await slots.take()).lend()
+    second = (await slots.take([first])).lend()
+    assert await slots.take([first, second]) is second and second.whole is slots
+    for place in (second, first):
+        assert slots._taken == 1
+        place.end()
+    second.release()  # the last to go returns it for all three
+    assert slots._taken == first._taken == second._taken == 0
+
+
+@pytest.mark.parametrize("arrives", [False, True])
+async def test_a_call_that_waits_for_two_places_and_is_cancelled_has_neither(arrives):
+    slots = Slots(1)
+    await slots.take()
+    lent = slots.lend()
+    await slots.take([lent])
+    second = asyncio.create_task(slots.take([lent]))
+    await asyncio.sleep(0)
+    if arrives:
+        lent.release()  # its place is on the way
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    if not arrives:
+        lent.release()
+    slots.release()
+    async with asyncio.timeout(1), slots, lent:  # both came back, once
+        assert slots._taken == lent._taken == 1
+
+
 def test_the_limit_holds_across_event_loops():
     slots, inside, most, lock = Slots(2), 0, 0, threading.Lock()
 

@@ -1,6 +1,6 @@
 # ADR-0158: Branch and Session over the runtime
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: partial; parts 4a to 4d are in, so `lionagi.conversation` holds `Branch`,
   `Session` and `iModel`. The warnings of D9 (4e) and the change that moves the public names are not. P2's

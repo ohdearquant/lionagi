@@ -57,7 +57,7 @@ __all__ = ("run",)
 _UNSAID = re.compile(r"[^A-Za-z0-9_.]")  # what a command's name does not hold
 _SPENT = {
     "turns": "it has had the turns it may take",
-    "idle": "one turn after the other held neither text nor a call",
+    "idle": "one turn after the other gave neither a call nor an answer",
     "context": "the conversation is over the tokens it may hold",
 }
 
@@ -140,7 +140,7 @@ class _Acting:
         self._unmade: list[tuple[str, dict[str, Any], str]] = []  # what no tool was called for
         self._error: Exception | None = None  # what ends the run, though a model could go on
 
-        mine = actor_of(branch)
+        mine = actor_of(branch, runs=True)
         self._actor = Actor(f"{mine.name}-run", store=mine.store, bus=mine.bus)
         self._actor.sections.append(self._between)
         self._tools: dict[str, str] = {}  # a command's name to its tool's
@@ -206,7 +206,8 @@ class _Acting:
     def close(self) -> None:
         """The program wants no more. A command-line agent at work on its turn is ended with it."""
         self._feed.close()
-        self._run.interrupt()
+        if self._run is not None:  # one that has not begun asks `_stop` before it asks the model
+            self._run.interrupt()
 
     def _stop(self) -> bool:
         if self._error is not None:

@@ -201,6 +201,10 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._flow": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._models": {
       "layer": "sdk",
       "owner": "conversation"
