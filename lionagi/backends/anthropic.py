@@ -26,8 +26,10 @@ from asyncio import CancelledError  # by name: tests stand in for the module's `
 from asyncio import timeout as _bounded
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from lionagi.runtime.actor import Message, Reply
+from lionagi.runtime.record import Image
 
 from . import _transport
 from ._transport import (
@@ -36,6 +38,7 @@ from ._transport import (
     _calibrated,
     _ceiling,
     _deadline,
+    _extra,
     _input_estimate,
     _InputUncountedError,
     _left,
@@ -115,6 +118,8 @@ def priced(model: str) -> bool:
 
 @dataclass
 class Anthropic:
+    images: ClassVar[bool] = True  # a message's images are sent (lionagi ADR-0158 D7)
+
     model: str
     timeout: float = 300.0
     # a turn is a whole program, sized as the router's is (lion1 ADR-0009/D1)
@@ -127,9 +132,9 @@ class Anthropic:
     # and the model decides. The current models take adaptive thinking under an effort; a budget in
     # tokens is refused (measured 2026-10-09: `thinking.type.enabled` is a 400 on all three)
     effort: str | None = None
-    ttl: str = (
-        "5m"  # the cache life on every breakpoint: 5m, or 1h for calls spaced past five minutes
-    )
+    # the cache life on every breakpoint: 5m, or 1h for calls spaced past five minutes. None marks none,
+    # so nothing is written to the provider's cache
+    ttl: str | None = "5m"
     retries: int = (
         4  # on a transient failure (429, 5xx, a transport failure, an empty answer), with backoff
     )
@@ -140,6 +145,9 @@ class Anthropic:
     # wait between them. A call past it ends with its envelope landed and an error naming the deadline.
     # None bounds each request by `timeout` alone. Keyword-only, so no field moves from its place
     deadline: float | None = field(default=None, kw_only=True)
+    # request fields the backend has no setting for, sent as written, e.g. {"top_p": 0.9}; one it writes
+    # itself is refused (lionagi ADR-0158 D6)
+    extra: dict | None = field(default=None, kw_only=True)
     # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
     # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
     # its place
@@ -154,8 +162,13 @@ class Anthropic:
         _ceiling(self.max_input_tokens)
         _deadline(self.deadline)
         _retries(self.retries)
-        if self.ttl not in TTLS:
-            raise ValueError(f"ttl is one of {', '.join(TTLS)}, not {self.ttl!r}")
+        if self.ttl is not None and self.ttl not in TTLS:
+            raise ValueError(f"ttl is one of {', '.join(TTLS)}, or None, not {self.ttl!r}")
+        if self.extra is not None:
+            written = {"model", "max_tokens", "messages", "system", "temperature", "stop_sequences"}
+            # the two an effort is written as, which are the caller's to give when there is none
+            effort = set() if self.effort is None else {"thinking", "output_config"}
+            _extra(self.extra, written | effort)
 
     def body(self, messages: list[Message]) -> dict:
         """The request for the view: the head as `system` with a breakpoint, the rest as text blocks, the
@@ -167,24 +180,26 @@ class Anthropic:
             raise AnthropicError(
                 "the view has no message after the head; the endpoint takes at least one"
             )
-        mark = {"type": "ephemeral", "ttl": self.ttl}
+        mark = None if self.ttl is None else {"type": "ephemeral", "ttl": self.ttl}
         out: list[dict] = []
         pinned = False
         for i, m in enumerate(rest):
-            block: dict = {"type": "text", "text": m.content if m.content.strip() else _EMPTY}
+            blocks = [_part(p) for p in m.parts or (m.content if m.content.strip() else _EMPTY,)]
             last = i == len(rest) - 1
-            if last or (
-                not pinned and not m.folded and m.name is not None and m.name == self._tail
+            if mark and (
+                last
+                or (not pinned and not m.folded and m.name is not None and m.name == self._tail)
             ):
-                block["cache_control"] = dict(mark)
+                blocks[-1]["cache_control"] = dict(mark)
                 pinned = pinned or not last
             # only the head is system; a notification mid-conversation goes as user (lion1 ADR-0009/C1)
             out.append(
-                {"role": "assistant" if m.role == "assistant" else "user", "content": [block]}
+                {"role": "assistant" if m.role == "assistant" else "user", "content": blocks}
             )
         body: dict = {"model": self.model, "max_tokens": self.max_tokens, "messages": out}
         if head is not None:
-            body["system"] = [{"type": "text", "text": head.content, "cache_control": dict(mark)}]
+            text = {"type": "text", "text": head.content}
+            body["system"] = [{**text, "cache_control": dict(mark)} if mark else text]
         if self.temperature is not None:
             body["temperature"] = self.temperature
         if self.stop:
@@ -192,7 +207,7 @@ class Anthropic:
         if self.effort is not None:
             body["thinking"] = {"type": "adaptive"}
             body["output_config"] = {"effort": self.effort}
-        return body
+        return body | (self.extra or {})
 
     async def __call__(self, messages: list[Message]) -> str:
         # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
@@ -463,6 +478,16 @@ class Anthropic:
 COUNTS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 
 
+def _part(part: str | Image) -> dict:
+    """One block of a message. The protocol has no detail for an image, so an `Image`'s is not sent."""
+    if isinstance(part, str):
+        return {"type": "text", "text": part}
+    if part.data is None:
+        return {"type": "image", "source": {"type": "url", "url": part.url}}
+    media, data = part.data
+    return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
+
+
 def _n(u: dict, key: str) -> int | None:
     """A count as the provider reported it; None when it is absent, not a count or past any attempt's
     (`_COUNT_MAX`): an unknown is never read as zero."""
@@ -566,9 +591,9 @@ def _attempt_cost(u: dict) -> float | None:
     inp, read, write, out = counts
     base, p5, p1h, p_read, p_out = prices
     if "cache_creation" not in u:
-        if u.get("ttl") not in TTLS:
+        if write and u.get("ttl") not in TTLS:
             return None
-        w5, w1h = (write, 0) if u["ttl"] == "5m" else (0, write)
+        w5, w1h = (0, write) if u.get("ttl") == "1h" else (write, 0)
     else:
         # a split the response carries is read as it is: half of one, one not a count, or one not
         # summing to the write it splits certifies nothing, and the bill stays open

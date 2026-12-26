@@ -45,7 +45,7 @@ from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS, Catalog, Model
 from lionagi.backends.codex import Codex, CodexSession
 from lionagi.backends.credentials import Environment, Key
-from lionagi.runtime import Actor, Message, Profile, RunRequest
+from lionagi.runtime import Actor, Image, Message, Profile, RunRequest
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
 from lionagi.runtime.runstore import MemoryStore
@@ -68,6 +68,9 @@ class Backend:
     blank: Callable[
         [int], dict
     ]  # a finished answer with nothing in it, billed at this prompt count
+    cut: Callable[[dict], None]  # makes an answer one the provider stopped at the output limit
+    limit: tuple[str, ...]  # where the request's body carries the output limit
+    native: bool = False  # whether it takes tool schemas (ADR-0157 D3)
 
 
 def _router_answer(text: str, prompt: int | None) -> dict:
@@ -82,6 +85,72 @@ def _router_blank(prompt: int) -> dict:
         "choices": [{"message": {"content": None}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": prompt, "completion_tokens": 80, "cost": 0.002},
     }
+
+
+def _router_cut(body: dict) -> None:
+    body["choices"][0]["finish_reason"] = "length"
+
+
+def _responses_answer(text: str, prompt: int | None) -> dict:
+    body: dict = {
+        "id": "resp_1",
+        "object": "response",
+        "status": "completed",
+        "error": None,
+        "incomplete_details": None,
+        "model": "gpt-6-luna",
+        "output": [
+            {"type": "reasoning", "id": "rs_1", "summary": []},
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            },
+        ],
+    }
+    if prompt is not None:
+        body["usage"] = {
+            "input_tokens": prompt,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens": 3,
+            "output_tokens_details": {"reasoning_tokens": 1},
+            "total_tokens": prompt + 3,
+        }
+    return body
+
+
+def _responses_cut(body: dict) -> None:
+    body["status"] = "incomplete"
+    body["incomplete_details"] = {"reason": "max_output_tokens"}
+
+
+def _gemini_answer(text: str, prompt: int | None) -> dict:
+    body: dict = {
+        "candidates": [
+            {
+                "content": {"role": "model", "parts": [{"text": text}] if text else []},
+                "finishReason": "STOP",
+                "index": 0,
+            }
+        ],
+        "modelVersion": "gemini-3.8-flash",
+        "responseId": "r1",
+    }
+    if prompt is not None:
+        body["usageMetadata"] = {
+            "promptTokenCount": prompt,
+            "candidatesTokenCount": 3,
+            "totalTokenCount": prompt + 3,
+        }
+    return body
+
+
+def _gemini_cut(body: dict) -> None:
+    body["candidates"][0]["finishReason"] = "MAX_TOKENS"
+
+
+def _messages_cut(body: dict) -> None:
+    body["stop_reason"] = "max_tokens"
 
 
 def _messages_answer(text: str, prompt: int | None) -> dict:
@@ -116,6 +185,9 @@ BACKENDS = (
         public="sk-or-v1-",
         answer=_router_answer,
         blank=_router_blank,
+        cut=_router_cut,
+        limit=("max_tokens",),
+        native=True,
     ),
     Backend(
         # the same backend at another server, as the catalog builds it: no routing, its own key
@@ -128,6 +200,9 @@ BACKENDS = (
         public="sk-",
         answer=_router_answer,
         blank=_router_blank,
+        cut=_router_cut,
+        limit=("max_tokens",),
+        native=True,
     ),
     Backend(
         # its limit rides `max_completion_tokens`, the one field the request changes
@@ -140,6 +215,9 @@ BACKENDS = (
         public="sk-proj-",
         answer=_router_answer,
         blank=_router_blank,
+        cut=_router_cut,
+        limit=("max_completion_tokens",),
+        native=True,
     ),
     Backend(
         name="groq",
@@ -151,6 +229,9 @@ BACKENDS = (
         public="gsk_",
         answer=_router_answer,
         blank=_router_blank,
+        cut=_router_cut,
+        limit=("max_tokens",),
+        native=True,
     ),
     Backend(
         name="nvidia_nim",
@@ -162,6 +243,9 @@ BACKENDS = (
         public="nvapi-",
         answer=_router_answer,
         blank=_router_blank,
+        cut=_router_cut,
+        limit=("max_tokens",),
+        native=True,
     ),
     Backend(
         name="perplexity",
@@ -173,6 +257,9 @@ BACKENDS = (
         public="pplx-",
         answer=_router_answer,
         blank=_router_blank,
+        cut=_router_cut,
+        limit=("max_tokens",),
+        native=True,
     ),
     Backend(
         # the catalog sends a server on this machine no key (the case after these rows); one behind a
@@ -190,6 +277,36 @@ BACKENDS = (
         public="",
         answer=_router_answer,
         blank=_router_blank,
+        cut=_router_cut,
+        limit=("max_tokens",),
+        native=True,
+    ),
+    Backend(
+        # its own protocol, sent and read by its own module and called by the chat-completions one
+        name="openai_responses",
+        module=openrouter_mod,
+        make=lambda **kw: CATALOG.resolve("openai_responses", "m", **kw).backend,
+        error=OpenRouterError,
+        env="OPENAI_API_KEY",
+        key="sk-proj-made.up.responses.key.0123456789",
+        public="sk-proj-",
+        answer=_responses_answer,
+        blank=lambda prompt: _responses_answer("", prompt),
+        cut=_responses_cut,
+        limit=("max_output_tokens",),
+    ),
+    Backend(
+        name="gemini",
+        module=openrouter_mod,
+        make=lambda **kw: CATALOG.resolve("gemini", "m", **kw).backend,
+        error=OpenRouterError,
+        env="GEMINI_API_KEY",
+        key="AIza.made.up.gemini.key.0123456789",
+        public="AIza",
+        answer=_gemini_answer,
+        blank=lambda prompt: _gemini_answer("", prompt),
+        cut=_gemini_cut,
+        limit=("generationConfig", "maxOutputTokens"),
     ),
     Backend(
         name="anthropic",
@@ -206,6 +323,8 @@ BACKENDS = (
         public="sk-ant-api03-",
         answer=_messages_answer,
         blank=_messages_blank,
+        cut=_messages_cut,
+        limit=("max_tokens",),
     ),
 )
 
@@ -381,12 +500,10 @@ def test_the_prompt_count_is_the_answering_attempts_never_a_sum(monkeypatch, bac
 # the output limit
 
 
-def _stopped(b: Backend, text: str) -> dict:
-    body = b.answer(text, 30)
-    if "choices" in body:
-        body["choices"][0]["finish_reason"] = "length"
-    else:
-        body["stop_reason"] = "max_tokens"
+def _cut(b: Backend, text: str, prompt: int = 30) -> dict:
+    """An answer the provider cut at the output limit, in its own shape."""
+    body = b.answer(text, prompt)
+    b.cut(body)
     return body
 
 
@@ -394,7 +511,7 @@ def _stopped(b: Backend, text: str) -> dict:
 def test_a_reply_stopped_at_the_output_limit_says_so_and_a_finished_one_does_not(
     monkeypatch, backend, text
 ):
-    _serve(monkeypatch, backend, Ok(_stopped(backend, text)), Ok(backend.answer("done", 30)))
+    _serve(monkeypatch, backend, Ok(_cut(backend, text)), Ok(backend.answer("done", 30)))
     model = backend.make(retries=0)
     cut, finished = _call(model), _call(model)
     assert cut == text and cut.limited is True
@@ -872,7 +989,7 @@ class Drop(BaseModel):
     name: str
 
 
-NATIVE = tuple(b for b in BACKENDS if b.module is openrouter_mod)
+NATIVE = tuple(b for b in BACKENDS if b.native)
 
 
 @pytest.fixture(params=NATIVE, ids=lambda b: b.name)
@@ -1096,6 +1213,25 @@ def test_a_count_the_calibration_does_not_read_leaves_the_estimate_as_it_was(
     assert _call(model, text)
 
 
+def test_the_providers_count_of_a_request_with_an_image_leaves_the_estimate_as_it_was(
+    monkeypatch, backend
+):
+    text = "word " * 5000
+    counted = _counted(backend, text)
+    provider, _ = _serve(
+        monkeypatch,
+        backend,
+        Ok(backend.answer("<lvar v>x</lvar>", 2 * counted)),  # what the picture cost is in it
+        Ok(backend.answer("<lvar v>y</lvar>", counted)),
+    )
+    model = backend.make(retries=0, max_input_tokens=10 * counted)
+    picture = Image("data:image/png;base64,iVBORw0KGgo=")
+    assert asyncio.run(model([Message("user", text, parts=(text, picture))]))
+    assert "iVBORw0KGgo=" in provider.requests[0].data.decode()
+    model.max_input_tokens = counted  # admitted only at the scale it started at
+    assert _call(model, text)
+
+
 @pytest.mark.parametrize(
     "reported",
     [lambda c: 9 * c, lambda c: 10**12, lambda c: 10**400],
@@ -1144,10 +1280,17 @@ def test_a_tokenizer_that_cannot_load_refuses_the_request_unsent(monkeypatch, ba
     assert "could not be fetched" not in call["error"]  # the failure's class, never its text
 
 
-@pytest.mark.parametrize("field", ["system", "tools"])
-def test_the_system_and_the_tools_are_counted_with_the_messages(field):
+@pytest.mark.parametrize(
+    ("field", "extra"),
+    [
+        ("system", "rule " * 2000),
+        ("systemInstruction", {"parts": [{"text": "rule " * 2000}]}),
+        ("tools", [{"name": "t", "description": "rule " * 2000}]),
+    ],
+    ids=["system", "systemInstruction", "tools"],
+)
+def test_the_system_and_the_tools_are_counted_with_the_messages(field, extra):
     messages = [{"role": "user", "content": "word " * 2000}]
-    extra = "rule " * 2000 if field == "system" else [{"name": "t", "description": "rule " * 2000}]
     alone, _ = _transport._input_estimate({"messages": messages}, 1, 1.0)
     both, _ = _transport._input_estimate({"messages": messages, field: extra}, 1, 1.0)
     assert both >= alone + 2000
@@ -1168,16 +1311,6 @@ def test_a_ceiling_that_is_not_a_positive_int_is_refused_when_the_backend_is_bui
 
 # the output limit (lionagi ADR-0137): the model's own ceiling is the limit sent, and a turn cut at it
 # reads `length` on its envelope
-
-
-def _cut(b: Backend, text: str) -> dict:
-    """An answer the provider cut at the output limit, in its own shape."""
-    body = b.answer(text, 40)
-    if b.module is openrouter_mod:
-        body["choices"][0]["finish_reason"] = "length"
-    else:
-        body["stop_reason"] = "max_tokens"
-    return body
 
 
 def test_a_turn_cut_at_the_output_limit_reads_length_and_is_not_sampled_again(monkeypatch, backend):
@@ -1203,7 +1336,10 @@ def test_a_model_whose_ceiling_is_under_the_default_is_sent_its_own(monkeypatch,
     model = small.resolve(offered.key, "small-1", retries=0).backend
     assert _call(model) == "fine"
     (sent,) = provider.requests
-    # the Messages endpoint takes the limit as `max_tokens`; a chat-completions server names its own
-    assert json.loads(sent.data)[getattr(model, "limit_field", "max_tokens")] == 4096
+    # in the field the provider's protocol names for it
+    carried = json.loads(sent.data)
+    for name in row.limit:
+        carried = carried[name]
+    assert carried == 4096
     # and a model the table does not list is sent the default
     assert small.resolve(offered.key, "other").backend.max_tokens == DEFAULT_MAX_TOKENS

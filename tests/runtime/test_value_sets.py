@@ -41,7 +41,12 @@ async def _echo(req, ctx):
 # (the set's alias, what the error calls it, the values the set must hold, a maker taking one value)
 SETS = [
     (Role, "message role", ("system", "user", "assistant"), lambda v: Message(v, "hi")),
-    (Language, "profile language", ("core", "program"), lambda v: Profile("p", language=v)),
+    (
+        Language,
+        "profile language",
+        ("core", "program", "plain"),
+        lambda v: Profile("p", language=v),
+    ),
     (Effect, "handler effect", ("write", "read", "pure"), lambda v: Handler(Echo, _echo, effect=v)),
     (
         Reason,

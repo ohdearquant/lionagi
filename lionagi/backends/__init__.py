@@ -6,6 +6,8 @@ does everything else.
 
 from .anthropic import Anthropic, AnthropicError
 from .catalog import CATALOG, Catalog, CatalogError, Model, Provider, Resolved
+from .gemini import Gemini
+from .openai_responses import OpenAIResponses
 from .openrouter import ChatCompletions, ChatCompletionsError, OpenRouter, OpenRouterError
 
 __all__ = (
@@ -16,7 +18,9 @@ __all__ = (
     "CatalogError",
     "ChatCompletions",
     "ChatCompletionsError",
+    "Gemini",
     "Model",
+    "OpenAIResponses",
     "OpenRouter",
     "OpenRouterError",
     "Provider",

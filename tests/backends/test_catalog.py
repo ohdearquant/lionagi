@@ -24,7 +24,7 @@ def test_a_provider_and_model_resolve_to_that_providers_backend_for_the_model():
 def test_a_provider_the_catalog_does_not_hold_is_refused_naming_the_ones_it_does():
     for name in ("nope/some-model", "/some-model"):
         with pytest.raises(
-            CatalogError, match="in this catalog, which holds anthropic, deepseek, groq"
+            CatalogError, match="in this catalog, which holds anthropic, deepseek, gemini"
         ):
             CATALOG.resolve(name)
     with pytest.raises(CatalogError, match="which holds none"):
@@ -146,12 +146,14 @@ def test_a_fact_is_a_positive_token_count_or_unknown():
             Model(max_output=bad)
 
 
-def test_the_shipped_catalog_is_the_messages_endpoint_and_the_chat_completions_servers():
+def test_the_shipped_catalog_is_each_providers_own_endpoint_and_the_chat_completions_servers():
     keys = [p.key for p in CATALOG.providers]
     assert keys == [
         "openrouter",
         "anthropic",
         "openai",
+        "openai_responses",
+        "gemini",
         "deepseek",
         "groq",
         "nvidia_nim",

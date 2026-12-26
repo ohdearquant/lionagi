@@ -21,6 +21,7 @@ import re
 import time
 import unicodedata
 import uuid
+import weakref
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -49,7 +50,18 @@ from .lndl import (
 )
 from .lndl import check as check_script
 from .lndl import read as read_script
-from .record import Directive, Entry, Kind, Record, ViewEntry, fold
+from .record import (
+    IMAGE_TOKENS,
+    Directive,
+    Entry,
+    Image,
+    Kind,
+    Record,
+    ViewEntry,
+    fold,
+    parts_of,
+    parts_text,
+)
 from .spec import Operable, Spec, field_keys, render_guidance, spec_name
 
 __all__ = (
@@ -68,6 +80,7 @@ __all__ = (
     "Handler",
     "ProfileError",
     "JobError",
+    "ReplyError",
     "Reason",
     "Result",
     "Success",
@@ -77,6 +90,8 @@ __all__ = (
     "Refused",
     "Stopped",
     "Outcome",
+    "Ending",
+    "Prepared",
     "RunRequest",
     "Handle",
     "Inbound",
@@ -113,6 +128,9 @@ class Message:
     # a stand-in for entries the view no longer shows whole: a placeholder or a summary. A session that
     # still holds the entry under this name holds more than the view, which it may keep (lion1 ADR-0009/C4)
     folded: bool = False
+    # the whole input when it holds images, its texts and its images in their places (ADR-0158 D7);
+    # `content` is its texts alone. Empty for every other message
+    parts: tuple[str | Image, ...] = ()
 
     def __post_init__(self) -> None:
         if self.role not in _ROLES:
@@ -178,14 +196,15 @@ class SessionPlan:
 
 Backend = Callable[[list[Message]], "Awaitable[str] | str"]
 """A chat completion backend: the view in, the model's text out, a `Reply` when it knows the prompt's
-size (lion1 ADR-0009/C1, lion1 ADR-0009/C2)."""
+size (lion1 ADR-0009/C1, lion1 ADR-0009/C2). One that sends a message's images says so with an attribute
+`images = True`; any other is never handed a view that holds one (ADR-0158 D7)."""
 
 
 # --- agents and handlers -----------------------------------------------------------------------
 
-Language = Literal[
-    "core", "program"
-]  # core: the three constructs; program: one fenced program (ADR-0155/C6)
+# core: the three constructs; program: one fenced program (ADR-0155/C6); plain: the model is told of no
+# command and its text is never read for one, so a run is a chat (ADR-0158 D2)
+Language = Literal["core", "program", "plain"]
 _LANGUAGES = get_args(Language)
 
 
@@ -198,7 +217,8 @@ class Profile:
     subset of the actor's), and the role's prose."""
 
     name: str
-    specs: frozenset[str] | None = None  # None: the actor's whole Operable
+    # None: the actor's whole Operable; under `plain`, none of it
+    specs: frozenset[str] | None = None
     privileges: frozenset[str] = frozenset()
     system: str = ""  # the role's own prose, ahead of the generated guidance
     language: Language = "core"
@@ -214,6 +234,11 @@ class Profile:
         if self.language not in _LANGUAGES:
             raise ProfileError(
                 f"profile language {self.language!r} is not one of {', '.join(_LANGUAGES)}"
+            )
+        if self.language == "plain" and self.specs:
+            raise ProfileError(
+                f"profile {self.name!r} is plain, so its model is told of no command, and it names "
+                f"specs: {sorted(self.specs)}"
             )
         unknown = sorted(set(self.defaults) - set(_BOUNDS))
         if unknown:
@@ -266,7 +291,13 @@ class ProfileError(Exception):
 
 
 class JobError(Exception):
-    """A job the run refuses before any backend call: its view is over its `context_budget`."""
+    """A job the run refuses before a backend call: its view is over its `context_budget` before the first
+    one, or holds an image and the backend sends none."""
+
+
+class ReplyError(Exception):
+    """A plain chat's reply its backend would not hand on, with the backend's reason. An acting model is
+    told why and answers again; a plain chat has no place to tell it (ADR-0158 D2)."""
 
 
 # --- results and outcomes ----------------------------------------------------------------------
@@ -340,6 +371,23 @@ class Stopped:
 
 Outcome = Success | Continue | Exhausted | Refused | Stopped
 
+# how a run without an outcome ended (ADR-0158 D4): an error, a `TimeoutError`, or its task cancelled
+Ending = Literal["failed", "timed_out", "cancelled"]
+
+
+def _ending(error: BaseException) -> Ending:
+    """The word for a run this error ended. An interrupt or an exit is no failure of the run's: it is
+    cancelled, as the interrupt that reaches a task as its cancellation is."""
+    if not isinstance(error, Exception):
+        return "cancelled"
+    return "timed_out" if isinstance(error, TimeoutError) else "failed"
+
+
+def _named(error: BaseException) -> str:
+    text = str(error)
+    return f"{type(error).__name__}: {text}" if text else type(error).__name__
+
+
 _CALL_SHAPED = re.compile(
     r"^\s*([A-Za-z_][\w.]*)\s*\(.*\)\s*$", re.DOTALL
 )  # `name(...)` as a whole value
@@ -363,9 +411,27 @@ def _grant(run: Run, bound: str, amount: float, reason: str) -> bool:
     return True
 
 
+@dataclass(frozen=True, kw_only=True)
+class Prepared:
+    """The conversation a run opens with, as a request's `prepare` compiled it once the run's row was
+    written (ADR-0158 D4)."""
+
+    history: tuple[Entry, ...] = ()  # as `RunRequest.history`
+    inputs: tuple[str | tuple[str | Image, ...], ...] = ()  # as `RunRequest.inputs`
+    meta: dict[str, Any] = field(
+        default_factory=dict
+    )  # what the inputs' entries carry beside their text
+    # the first `replayed` entries of `history` are the ones run `replays` of the same store opens with, so
+    # the store reads them there and writes only what follows (ADR-0158 D5). It says where rows are, not
+    # that this run resumes that one: `RunRequest.continues` says that
+    replays: str | None = None
+    replayed: int = 0
+
+
 @dataclass(frozen=True, kw_only=True)  # every field by name: the bounds are many and read alike
 class RunRequest:
-    inputs: tuple[str, ...] = ()
+    # what the model is asked, each a text, or the texts and images of one input in their order
+    inputs: tuple[str | tuple[str | Image, ...], ...] = ()
     emits: tuple[
         Spec, ...
     ] = ()  # what OUT{} fills; empty: OUT{} ends the run with its dereferenced fields
@@ -399,6 +465,9 @@ class RunRequest:
     # a resumed conversation: entries of an earlier run, replayed onto this run's record before its
     # inputs, their aliases and values in reach again (a pointer to an old result or value resolves)
     history: tuple[Entry, ...] = ()
+    # in place of `inputs` and `history`: called once, after the run's row is written, so a conversation
+    # that cannot be compiled ends this run and is on its row (ADR-0158 D4)
+    prepare: Callable[[Run], Awaitable[Prepared] | Prepared] | None = None
     # for the store (ADR-0147 D2): what started this run, by id, and the run it resumes by replay
     trigger: tuple[str, ...] = ()
     continues: str | None = None
@@ -491,15 +560,28 @@ class Run:
             False  # hand the conversation back at the next turn boundary (a person's interrupt)
         )
         self.call: asyncio.Future | None = None  # the backend call in flight, what `interrupt` cuts
+        self.carried = 0  # entries of an earlier conversation the record opens with, by count
+        # the run of the store whose first `replayed` entries open this record, when one does (ADR-0158 D5)
+        self.replays: str | None = None
+        self.replayed = 0
         self.store_flushed = 0  # entries of the record the store holds, by count (ADR-0156 D3)
         self.store_unsure = False  # a flush failed part way: rows it sent may stand
         self.store_call_started = 0.0  # when the open call row's request went out
+        self.last_call: str | None = None  # the store's id of the call made last
         self.cut = (
             False  # `interrupt` cancelled the call: the turn ends with no message, not the run
         )
         self.same_turns = 0  # consecutive turns byte-identical to the one before
         self.same_errors = 0  # consecutive turns ending in the same retry error
         self.viewed: set[int] = set()  # RESULT seqs in view at the last render
+        # what a turn's view shows of the entries, kept by seq: an entry is frozen and its content
+        # captured (ADR-0154/C1), so each is rendered once and a turn renders only what is new. An
+        # entry shown whole is its message; a hidden one keeps only its part of the placeholder
+        self.rendered: dict[int, Message] = {}
+        self.parts: dict[int, str] = {}
+        self.guidance: Message | None = (
+            None  # the system message: a run's profile and outputs are fixed
+        )
         self.view_est = 0  # the view the last notification measured, post-fold (tokens, estimated)
         self.anchor: tuple[int, int] | None = (
             None  # (prompt tokens a backend reported, the view_est sent)
@@ -542,6 +624,9 @@ class Run:
         ] = []  # program values bound since the last notification, which carries them
         self.outcome: Outcome | None = None
         self.output: Any = None
+        # with no outcome: how the run ended, in the store's word, and the error that ended it (ADR-0158 D4)
+        self.ending: Ending | None = None
+        self.error: str | None = None
 
     def interrupt(self) -> bool:
         """A person's interrupt. A backend call in flight is cut now and the conversation is theirs
@@ -558,14 +643,16 @@ class Run:
         return time.monotonic() - self.started
 
     def resolve(self, name: str) -> Any:
-        """Dereference a pointer: an alias or a runtime name. KeyError when nothing has that name."""
+        """Dereference a pointer: an alias or a runtime name. An input that holds images is its text.
+        KeyError when nothing has that name."""
         if name in self.values:
             return self.values[name][1]
         entry = self.record.get(name)
         if entry is not None:
             if entry.kind is Kind.RESULT:
                 return entry.content.value if entry.content.ok else entry.content
-            return entry.content
+            parts = parts_of(entry.content)
+            return entry.content if parts is None else parts_text(parts)
         raise KeyError(name)
 
     def known(self, name: str) -> bool:
@@ -741,8 +828,9 @@ _OUT = Handler(Output, _out)
 
 # --- the actor ---------------------------------------------------------------------------------
 
-_ACTORS: dict[str, Actor] = {}
-"""Actors by name, so an answer can go back to whoever queued (one process, one registry)."""
+_ACTORS: weakref.WeakValueDictionary[str, Actor] = weakref.WeakValueDictionary()
+"""Actors by name, so an answer can go back to whoever queued (one process, one registry). The table keeps
+no actor alive: what holds an actor, a run of it included, does (ADR-0158 D5)."""
 
 
 class Actor:
@@ -848,6 +936,8 @@ class Actor:
         return profile
 
     def subset(self, profile: Profile) -> Operable:
+        if profile.language == "plain":  # told of no command, so none is its to run (ADR-0158 D2)
+            return self.operable.subset(())
         names = profile.specs if profile.specs is not None else self.operable.names()
         return self.operable.subset(sorted(names, key=list(self.operable).index))
 
@@ -916,50 +1006,21 @@ class Actor:
         stop: Callable[[], bool] | None = None,
     ) -> Run:
         self.check(profile)
-        for i, e in enumerate(request.history):
-            # the replay numbers entries as it appends them, and a value, a result pointer or a
-            # directive names its entry by seq: a gap or a reordered row would point them elsewhere
-            if e.seq != i:
-                raise ValueError(
-                    f"history entry {i} holds seq {e.seq}: a history replays whole and in order"
-                    " from seq 0, so a missing or reordered entry is refused"
-                )
+        plain = profile.language == "plain"
+        if plain and (request.emits or request.accept is not None):
+            raise ValueError(
+                f"profile {profile.name!r} is plain, so its model is told of no output, and the request "
+                "names one (`emits` or `accept`)"
+            )
+        if request.prepare is not None and (request.inputs or request.history):
+            raise ValueError(
+                "a request with `prepare` takes its inputs and its history from it, and names none itself"
+            )
         run = Run(self, profile, request)
         run.plan = getattr(backend, "plan", None)
         subset = self.subset(profile)
-        for e in request.history:
-            replayed = run.record.append(e.kind, e.content, alias=e.alias, turn=e.turn, **e.meta)
-            if (
-                e.kind is Kind.TEXT and profile.language == "core"
-            ):  # the values that turn declared, admitted
-                # against the record so far; a program's prose is scratch and its turn is folded, not rerun
-                if replayed.meta.get(
-                    "unread"
-                ):  # the live loop refused it: nothing of it was admitted
-                    continue
-                try:
-                    program = _read(str(e.content), refused=e.meta.get("refused"))
-                except lndl.LNDLError as err:
-                    # refused by today's reader and not by the one that ran it: what that reader
-                    # admitted rides the error, or nothing does and the turn was refused then too
-                    program = getattr(err, "program", None)
-                    if program is None:
-                        continue
-                _admit(run, program, replayed.seq)
-            if (
-                profile.language == "program"
-            ):  # the values a program computed, bound again as they were
-                for alias, seq, line, source in e.meta.get(
-                    "bound", ()
-                ):  # bound, and read by nothing yet
-                    expr = ast.parse(source, mode="eval").body
-                    ast.increment_lineno(expr, line - 1)
-                    run.unread[alias] = (seq, expr)
-                for alias, seq, value in e.meta.get("values", ()):
-                    run.values[alias] = (seq, value)
-                    run.unread.pop(alias, None)
-        for text in request.inputs:
-            run.record.append(Kind.INPUT, text)
+        if request.prepare is None:
+            self._replay(run, Prepared(history=request.history, inputs=request.inputs))
         self.runs[run.id] = (
             run  # live from here: a history that does not replay leaves no run behind
         )
@@ -977,6 +1038,11 @@ class Actor:
 
         call = None
         try:
+            if request.prepare is not None:
+                prepared = request.prepare(run)
+                if inspect.isawaitable(prepared):
+                    prepared = await prepared
+                self._replay(run, prepared)
             while True:
                 spent = _spent(run)  # the turn's first act: every bound, as resolved or raised
                 if spent is not None:
@@ -996,38 +1062,8 @@ class Actor:
                         run.outcome = Exhausted(run.turn, over)
                         break
                 self._take_inbox(run)
-                text, folded = await self._notify(run)
-                notice = run.record.append(Kind.SYSTEM, text, turn=turn_no)
-                if folded is not None:  # the fold event rides its own notification, at its seq
-                    notice.meta["directive"] = Directive(
-                        folded.op, folded.refs, folded.text, at=notice.seq, seqs=folded.seqs
-                    )
-                if turn_no == 1 and run.context_figure > run.bounds["context_budget"]:
-                    # over before any backend call: the job is the caller's error, not a run that ended
-                    raise JobError(
-                        f"the job's view is ~{run.context_figure} tokens before any call, over its "
-                        f"context_budget of {run.bounds['context_budget']}"
-                    )
-                if (
-                    run.intermediates
-                ):  # the hide of what a program consumed, dated at each consumption
-                    notice.meta["consumed"] = _consumed(run)
-                    run.intermediates.clear()
-                if (
-                    run.computed
-                ):  # the values a program computed, so a replayed record binds them again
-                    notice.meta["values"] = tuple((a, *run.values[a]) for a in run.computed)
-                    run.computed.clear()
-                if (
-                    run.bound
-                ):  # the values it bound and nothing read yet: their expressions, for a replay
-                    notice.meta["bound"] = tuple(
-                        (a, seq, expr.lineno, ast.unparse(expr))
-                        for a in run.bound
-                        if a in run.unread
-                        for seq, expr in (run.unread[a],)
-                    )
-                    run.bound.clear()
+                if not plain:  # a plain chat is shown its conversation and nothing else
+                    await self._tell(run)
                 if stop is not None and stop():
                     # asked after the notification, not before it: the sections have just looked at
                     # the world, and what they saw (acceptance checks passing, a fix that has stood
@@ -1040,10 +1076,17 @@ class Actor:
                 view = self._fold(run)
                 messages = self._render(run, subset, view)
                 call = None
+                if getattr(backend, "images", False) is not True and any(m.parts for m in messages):
+                    raise JobError(
+                        "the conversation holds an image, and this run's backend "
+                        f"({_model(backend)}) sends none: it was not called"
+                    )
                 await self.store.flush(
                     run
                 )  # every entry so far is a row before this call goes (C1)
-                call = await self.store.call_open(run, turn_no, _model(backend), view)
+                call = run.last_call = await self.store.call_open(
+                    run, turn_no, _model(backend), view
+                )
                 text = backend(messages)
                 if inspect.isawaitable(text):
                     run.call = asyncio.ensure_future(text)
@@ -1058,13 +1101,17 @@ class Actor:
                         if not run.cut or task.cancelling() > asked:
                             raise
                         run.cut = False
-                        run.record.append(
-                            Kind.SYSTEM,
-                            "the person cut this turn short: its call was abandoned, no message came of it",
-                            turn=turn_no,
-                        )
+                        if not plain:
+                            run.record.append(
+                                Kind.SYSTEM,
+                                "the person cut this turn short: its call was abandoned, no message came of it",
+                                turn=turn_no,
+                            )
                         await self.store.call_close(run, call, status="cut")
                         call = None
+                        if plain and request.wait is None:  # no other turn to go on with
+                            run.outcome = Stopped(turn_no)
+                            break
                         continue
                     finally:
                         run.call = None
@@ -1091,9 +1138,10 @@ class Actor:
                     beyond = reported - run.view_est
                     run.floor = beyond if run.floor is None else min(run.floor, beyond)
                 previous = run.record.latest(Kind.TEXT)
-                m = run.record.append(
-                    Kind.TEXT, text, turn=turn_no, **({"refused": refused} if refused else {})
-                )
+                said: dict[str, Any] = {"refused": refused} if refused else {}
+                if plain and limited:  # no notification says it, so the entry does
+                    said["limited"] = True
+                m = run.record.append(Kind.TEXT, text, turn=turn_no, **said)
                 run.same_turns = (
                     run.same_turns + 1 if previous is not None and previous.content == text else 0
                 )
@@ -1109,6 +1157,18 @@ class Actor:
                     error=refused,
                 )
                 call = None  # closed: a request that raises later is not this call
+                if (
+                    plain
+                ):  # the text is the reply, whatever it holds: nothing in it is read for a command
+                    if refused:
+                        raise ReplyError(refused)
+                    if not isinstance(text, str):
+                        raise TypeError(f"the backend answered a {type(text).__name__}, not text")
+                    if request.wait is None:
+                        run.output, run.outcome = text, Success(text)
+                        break
+                    run.replied, run.outcome = True, Continue()
+                    continue
                 try:
                     program = _read(text, run.profile.language, refused)
                     run.repairs.update(
@@ -1289,6 +1349,7 @@ class Actor:
             finally:
                 self.runs.pop(run.id, None)
                 self._deliver(run, error=e)
+            run.ending, run.error = "cancelled" if cancelled else _ending(e), _named(e)
             # the open call and the run close as what they are (C2, C5); a store that fails here does not
             # hide what ended the run
             try:
@@ -1315,6 +1376,98 @@ class Actor:
         return run
 
     # pieces of a turn
+
+    def _replay(self, run: Run, given: Prepared) -> None:
+        """The conversation a run opens with, onto its record: the history whole and in order, then the
+        inputs. Everything is checked before the first entry lands."""
+        language, count = run.profile.language, len(given.history)
+        for i, e in enumerate(given.history):
+            # the replay numbers entries as it appends them, and a value, a result pointer or a
+            # directive names its entry by seq: a gap or a reordered row would point them elsewhere
+            if e.seq != i:
+                raise ValueError(
+                    f"history entry {i} holds seq {e.seq}: a history replays whole and in order"
+                    " from seq 0, so a missing or reordered entry is refused"
+                )
+            if language == "plain" and e.kind not in (Kind.INPUT, Kind.TEXT):
+                raise ValueError(
+                    f"history entry {i} is a {e.kind.name}: a plain chat replays what was asked and "
+                    "answered, INPUT and TEXT"
+                )
+        if given.replays is None and given.replayed:
+            raise ValueError(f"{given.replayed} entries are replayed from a run that is not named")
+        if given.replays is not None:
+            if run.request.continues is not None:
+                raise ValueError(
+                    f"a run continues another ({run.request.continues}) or replays the entries of one "
+                    f"({given.replays}), never both"
+                )
+            if not 0 < given.replayed <= count:
+                raise ValueError(
+                    f"{given.replayed} entries replayed from run {given.replays}, of a history of {count}"
+                )
+        for e in given.history:
+            replayed = run.record.append(e.kind, e.content, alias=e.alias, turn=e.turn, **e.meta)
+            if (
+                e.kind is Kind.TEXT and language == "core"
+            ):  # the values that turn declared, admitted
+                # against the record so far; a program's prose is scratch and its turn is folded, not rerun
+                if replayed.meta.get(
+                    "unread"
+                ):  # the live loop refused it: nothing of it was admitted
+                    continue
+                try:
+                    program = _read(str(e.content), refused=e.meta.get("refused"))
+                except lndl.LNDLError as err:
+                    # refused by today's reader and not by the one that ran it: what that reader
+                    # admitted rides the error, or nothing does and the turn was refused then too
+                    program = getattr(err, "program", None)
+                    if program is None:
+                        continue
+                _admit(run, program, replayed.seq)
+            if language == "program":  # the values a program computed, bound again as they were
+                for alias, seq, line, source in e.meta.get(
+                    "bound", ()
+                ):  # bound, and read by nothing yet
+                    expr = ast.parse(source, mode="eval").body
+                    ast.increment_lineno(expr, line - 1)
+                    run.unread[alias] = (seq, expr)
+                for alias, seq, value in e.meta.get("values", ()):
+                    run.values[alias] = (seq, value)
+                    run.unread.pop(alias, None)
+        for text in given.inputs:
+            run.record.append(Kind.INPUT, text, **given.meta)
+        run.carried, run.replays, run.replayed = count, given.replays, given.replayed
+        # rows already: all of the run this one continues, or what it replays of another
+        run.store_flushed = count if run.request.continues is not None else given.replayed
+
+    async def _tell(self, run: Run) -> None:
+        """The turn's notification, onto the record with what the view and a replay read off it."""
+        text, folded = await self._notify(run)
+        carried: dict[str, Any] = {}
+        if folded is not None:  # the fold event rides its own notification, at its seq
+            carried["directive"] = dataclasses.replace(folded, at=run.record.seq)
+        if run.intermediates:  # the hide of what a program consumed, dated at each consumption
+            carried["consumed"] = _consumed(run)
+            run.intermediates.clear()
+        if run.computed:  # the values a program computed, so a replayed record binds them again
+            carried["values"] = tuple((a, *run.values[a]) for a in run.computed)
+            run.computed.clear()
+        if run.bound:  # the values it bound and nothing read yet: their expressions, for a replay
+            carried["bound"] = tuple(
+                (a, seq, expr.lineno, ast.unparse(expr))
+                for a in run.bound
+                if a in run.unread
+                for seq, expr in (run.unread[a],)
+            )
+            run.bound.clear()
+        run.record.append(Kind.SYSTEM, text, turn=run.turn, **carried)
+        if run.turn == 1 and run.context_figure > run.bounds["context_budget"]:
+            # over before any backend call: the job is the caller's error, not a run that ended
+            raise JobError(
+                f"the job's view is ~{run.context_figure} tokens before any call, over its "
+                f"context_budget of {run.bounds['context_budget']}"
+            )
 
     def _retry(self, run: Run, error: str) -> None:
         """The error the next notification carries; repeats are counted so the next turn differs."""
@@ -1478,9 +1631,14 @@ class Actor:
                         "a result of this turn is addressable next turn",
                         reason="failed",
                     )
-                    directive = None
+                else:
+                    provenance["directive"] = dataclasses.replace(
+                        directive,
+                        at=run.record.seq,
+                        seqs=tuple(run.record.get(ref).seq for ref in directive.refs),
+                    )
             try:
-                entry = run.record.append(
+                run.record.append(
                     Kind.RESULT,
                     result,
                     alias=la.alias,
@@ -1493,11 +1651,6 @@ class Actor:
             ) as e:  # the alias was taken meanwhile; the call ran, its result has no name
                 told.append((la.alias, str(e)))
                 return
-            if directive is not None:
-                seqs = tuple(run.record.get(ref).seq for ref in directive.refs)
-                entry.meta["directive"] = Directive(
-                    directive.op, directive.refs, directive.text, at=entry.seq, seqs=seqs
-                )
             if result.ok:
                 run.settled.append(la.alias)
             else:
@@ -1846,7 +1999,7 @@ class Actor:
         # this notification will carry, so a show the program made after a consumption stands over it
         # here as it will on the record (ADR-0155/D3) and the figure counts what the backend receives
         view = self._fold(run, _consumed(run))
-        used = _tokens(_messages(view))
+        used = _tokens(_messages(run, view))
         context_line = len(lines)
         lines.append("")  # the context figure, written once the fold below has settled the view
         folded: Directive | None = None
@@ -1886,7 +2039,7 @@ class Actor:
             for e in old:
                 if remaining <= run.request.view_budget // 2:
                     break
-                size = _tokens([_message(ViewEntry(e))])
+                size = _tokens([_whole(run, e)])
                 remaining, keep, freed = remaining - size, keep - size, freed + size
                 names.append(e.name)
             folded = Directive("hide", tuple(names), seqs=tuple(e.seq for e in old[: len(names)]))
@@ -1925,7 +2078,7 @@ class Actor:
             if folded is not None:
                 post = self._fold(run, _consumed(run) + (dataclasses.replace(folded, at=r.seq),))
             plan = run.plan(
-                [dataclasses.replace(m, run=run.id) for m in _messages(post)],
+                _messages(run, post),
                 forced=folded is not None,
                 run=run.id,  # an inputless run's first view holds no message to carry it
             )
@@ -2002,7 +2155,12 @@ class Actor:
             lines.append("hooks failed (the commands ran; their results stand):")
             for alias, what in run.hook_errors:
                 lines.append(f"  {alias}: {what}")
-        inbound = [e for e in r.of_kind(Kind.INPUT) if e.turn == run.turn and e.meta.get("inbound")]
+        # this run's own only: a replayed entry keeps the turn it came in, a number this run reaches again
+        inbound = [
+            e
+            for e in r.entries[run.carried :]
+            if e.kind is Kind.INPUT and e.turn == run.turn and e.meta.get("inbound")
+        ]
         if inbound:
             lines.append("inbound:")
             for e in inbound:
@@ -2029,21 +2187,25 @@ class Actor:
     def _render(
         self, run: Run, subset: Operable, view: list[ViewEntry] | None = None
     ) -> list[Message]:
-        outputs = tuple(spec_name(s) for s in run.request.emits)
-        language = lndl.guidance if run.profile.language == "core" else program_guidance
-        parts = [
-            run.profile.system.strip(),
-            language(outputs, commands=subset),
-            "COMMANDS\n" + subset.guidance(),
-        ]
-        if run.request.emits:
-            parts.append(_output_guidance(run.request.emits))
-        messages = [Message("system", "\n\n".join(p for p in parts if p))]
+        if run.profile.language == "plain":
+            head = run.profile.system
+            shown = _messages(run, self._fold(run) if view is None else view)
+            return [Message("system", head, run=run.id), *shown] if head.strip() else shown
+        if run.guidance is None:
+            outputs = tuple(spec_name(s) for s in run.request.emits)
+            language = lndl.guidance if run.profile.language == "core" else program_guidance
+            parts = [
+                run.profile.system.strip(),
+                language(outputs, commands=subset),
+                "COMMANDS\n" + subset.guidance(),
+            ]
+            if run.request.emits:
+                parts.append(_output_guidance(run.request.emits))
+            run.guidance = Message("system", "\n\n".join(p for p in parts if p), run=run.id)
         if view is None:
             view = self._fold(run)
-        messages.extend(_messages(view))
         run.viewed = _shown(view)
-        return [dataclasses.replace(m, run=run.id) for m in messages]
+        return [run.guidance, *_messages(run, view)]
 
     def _fold(self, run: Run, consumed: tuple[Directive, ...] = ()) -> list[ViewEntry]:
         return fold(run.record, protect_input=not run.request.fold_inputs, consumed=consumed)
@@ -2771,7 +2933,8 @@ def _typename(value: Any) -> str:
 
 
 def _tokens(messages: list[Message]) -> int:
-    return sum(len(m.content) for m in messages) // 4
+    images = sum(isinstance(p, Image) for m in messages for p in m.parts)
+    return sum(len(m.content) for m in messages) // 4 + images * IMAGE_TOKENS
 
 
 def _shown(view: list[ViewEntry]) -> set[int]:
@@ -2783,7 +2946,7 @@ def _shown(view: list[ViewEntry]) -> set[int]:
     }
 
 
-def _messages(view: list[ViewEntry]) -> list[Message]:
+def _messages(run: Run, view: list[ViewEntry]) -> list[Message]:
     """The view as messages; a run of hidden results is one placeholder line."""
     messages: list[Message] = []
     i = 0
@@ -2792,50 +2955,78 @@ def _messages(view: list[ViewEntry]) -> list[Message]:
             j = i
             while j < len(view) and view[j].hidden:
                 j += 1
-            messages.append(_placeholder([v.entry for v in view[i:j]]))
+            messages.append(_placeholder(run, [v.entry for v in view[i:j]]))
             i = j
+            continue
+        e, summary = view[i].entry, view[i].summary
+        if summary is None:
+            messages.append(_whole(run, e))
         else:
-            messages.append(_message(view[i]))
-            i += 1
+            text = f"[summary before {e.name}] {summary}"
+            messages.append(Message("user", text, name=e.name, run=run.id, folded=True))
+        i += 1
     return messages
 
 
-def _placeholder(entries: list[Entry]) -> Message:
+def _placeholder(run: Run, entries: list[Entry]) -> Message:
     """Hidden entries, named with their size, so the model knows what it can reopen."""
     parts = []
     for e in entries:
-        size = _tokens([_message(ViewEntry(e))])
-        if e.kind is Kind.RESULT:
-            res: Result = e.content
-            parts.append(f"{e.name} {e.alias} {res.spec} ~{size} tokens")
-        else:
-            parts.append(f"{e.name} {e.kind.name.lower()} ~{size} tokens")
+        part = run.parts.get(e.seq)
+        if part is None:
+            size = _tokens([_whole(run, e)])
+            what = f"{e.alias} {e.content.spec}" if e.kind is Kind.RESULT else e.kind.name.lower()
+            part = run.parts[e.seq] = f"{e.name} {what} ~{size} tokens"
+        run.rendered.pop(e.seq, None)  # its text is not kept while it is out of view
+        parts.append(part)
     return Message(
         "user",
         "[hidden; *name or context.show reopens: " + ", ".join(parts) + "]",
         name=entries[0].name,
+        run=run.id,
         folded=True,
     )
 
 
-def _message(v: ViewEntry) -> Message:
-    e = v.entry
-    if v.summary is not None:
-        return Message("user", f"[summary before {e.name}] {v.summary}", name=e.name, folded=True)
+def _whole(run: Run, e: Entry) -> Message:
+    """An entry as the view shows it whole, rendered the first time it is asked for."""
+    message = run.rendered.get(e.seq)
+    if message is None:
+        message = run.rendered[e.seq] = _message(run, e)
+    return message
+
+
+def _message(run: Run, e: Entry) -> Message:
+    if e.kind is Kind.INPUT:
+        return _asked(run, e)
     if e.kind is Kind.SYSTEM:
         # the runtime's own fold rides a notification; a session-keeping backend reads the mark
         fold_mark = "fold" if isinstance(e.meta.get("directive"), Directive) else None
-        return Message("system", e.content, name=e.name, spec=fold_mark)
+        return Message("system", e.content, name=e.name, spec=fold_mark, run=run.id)
     if e.kind is Kind.TEXT:
-        return Message("assistant", e.content, name=e.name)
-    if e.kind is Kind.RESULT:
-        res: Result = e.content
-        body = _text(res.value) if res.ok else f"error: {res.error}"
-        # the command that landed; a failed one left the view as it was. A session-keeping backend reads
-        # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
-        spec = res.spec if res.ok else None
-        return Message("user", f"[{e.name} {e.alias} {res.spec}] {body}", name=e.name, spec=spec)
-    label = e.name
-    if e.meta.get("inbound"):
-        label += f" from {e.meta['origin']}"
-    return Message("user", f"[{label}] {_text(e.content)}", name=e.name)
+        return Message("assistant", e.content, name=e.name, run=run.id)
+    res: Result = e.content
+    body = _text(res.value) if res.ok else f"error: {res.error}"
+    # the command that landed; a failed one left the view as it was. A session-keeping backend reads
+    # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
+    spec = res.spec if res.ok else None
+    text = f"[{e.name} {e.alias} {res.spec}] {body}"
+    return Message("user", text, name=e.name, spec=spec, run=run.id)
+
+
+def _asked(run: Run, e: Entry) -> Message:
+    """An input as the model is sent it: as written in a plain chat, and under its name in a run that
+    acts. Its images stay in their places among its texts."""
+    label = ""
+    if run.profile.language != "plain":
+        sender = f" from {e.meta['origin']}" if e.meta.get("inbound") else ""
+        label = f"[{e.name}{sender}] "
+    parts = parts_of(e.content)
+    if parts is None:
+        return Message("user", label + _text(e.content), name=e.name, run=run.id)
+    parts = tuple(p for p in parts if isinstance(p, Image) or p.strip())  # blank text is refused
+    if label and isinstance(parts[0], str):
+        parts = (label + parts[0], *parts[1:])
+    elif label:
+        parts = (label.rstrip(), *parts)
+    return Message("user", parts_text(parts), name=e.name, run=run.id, parts=parts)
