@@ -195,6 +195,36 @@ async def test_act_suppress_errors_false_reraises():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("depth", [0, 1, 2])
+async def test_a_write_the_store_did_not_take_is_raised_however_it_is_wrapped(depth):
+    from lionagi.runtime.runstore import StoreError
+
+    def lose(x: int) -> int:
+        error = StoreError("the disk is full", "invalid")
+        for _ in range(depth):
+            error = ExceptionGroup("several", [ValueError("other"), error])
+        raise error
+
+    branch = _make_branch_with_tool(lose)
+
+    with pytest.raises(ExceptionGroup if depth else StoreError):
+        await branch.act({"function": "lose", "arguments": {"x": 1}}, suppress_errors=True)
+    assert not branch.msgs.action_responses
+
+
+async def test_failures_that_are_not_the_store_s_are_answered_when_they_come_in_a_group():
+    import lionagi.runtime.runstore  # noqa: F401 -- there to be asked
+
+    def fail(x: int) -> int:
+        raise ExceptionGroup("several", [ValueError("one"), KeyError("two")])
+
+    branch = _make_branch_with_tool(fail)
+    await branch.act({"function": "fail", "arguments": {"x": 1}}, suppress_errors=True)
+
+    (answer,) = branch.msgs.action_responses
+    assert "several" in answer.content.output["error"]
+
+
 async def test_act_pre_hook_denial_surfaces_as_observable_error_not_silent_none():
     """A denied tool-pre hook must not read as a silent successful `None`
     result -- ActionManager.invoke() captures the denial as FAILED status

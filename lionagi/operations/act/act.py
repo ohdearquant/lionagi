@@ -45,7 +45,7 @@ async def _not_made(
     branch: "Branch", name: str | None, arguments: object, error: str, suppress_errors: bool
 ) -> ActionResponseModel:
     """Record a call that names nothing it may call, with an error for its result."""
-    if isinstance(arguments, BaseModel):
+    if name is not None and isinstance(arguments, BaseModel):  # no name: they are not read
         try:
             arguments = arguments.model_dump(exclude_unset=True)
         except Exception:  # what cannot be read is left out of the refusal

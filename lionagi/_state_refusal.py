@@ -67,7 +67,10 @@ def refusal_in(error: BaseException | None) -> StateCompatibilityRefused | None:
 
 
 def unrecorded(error: BaseException) -> bool:
-    """Whether a call failed because the store of its runs did not take what the call wrote. Only a Branch
-    of :mod:`lionagi.conversation` keeps runs in one, so nothing is loaded to ask."""
+    """Whether a call failed because the store of its runs did not take what the call wrote, on its own or
+    beside other failures in exception groups. Only a Branch of :mod:`lionagi.conversation` keeps runs in
+    one, so nothing is loaded to ask."""
+    if isinstance(error, BaseExceptionGroup):
+        return any(unrecorded(item) for item in error.exceptions)
     store = sys.modules.get("lionagi.runtime.runstore")
     return store is not None and isinstance(error, store.StoreError)
