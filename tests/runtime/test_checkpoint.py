@@ -19,6 +19,8 @@ from pydantic import (
 
 from lionagi.runtime.actor import Result
 from lionagi.runtime.checkpoint import (
+    _DEPTH,
+    _TOO_DEEP,
     KINDS,
     LAZY,
     WHYS,
@@ -27,6 +29,7 @@ from lionagi.runtime.checkpoint import (
     entry_of,
     jsonable,
     listed,
+    row_json,
     take,
 )
 from lionagi.runtime.record import Directive, Entry, Kind
@@ -319,3 +322,32 @@ def test_a_model_whose_dump_is_not_an_object_is_written_as_that_dump():
     )
     written = json.loads(json.dumps({v.name: v.value for v in c.vars}, default=jsonable))
     assert written == {"value.t": ["Dune", "sf"], "value.m": "Dune"}
+
+
+def test_a_value_json_cannot_write_for_its_depth_is_written_as_far_as_it_goes():
+    value = "leaf"
+    for _ in range(100_000):
+        value = [value]
+    back = json.loads(row_json({"name": "add", "deep": value}))
+    assert back["name"] == "add"
+    depth, at = 0, back["deep"]
+    while isinstance(at, list):
+        depth, (at,) = depth + 1, at
+    assert (depth, at) == (_DEPTH - 1, _TOO_DEEP)
+    while value != "leaf":  # freed a level at a time: its own end would nest as deep
+        (value,) = value
+
+
+def test_an_object_with_no_text_is_written_as_its_type():
+    class Odd:
+        def __str__(self):
+            raise RuntimeError("it has none")
+
+        __repr__ = __str__
+
+    held = [1]
+    held.append(held)
+    held.append(Odd())
+    assert jsonable(Odd()) == "<Odd>"
+    assert json.loads(row_json({"odd": Odd(), 1: 2})) == {"odd": "<Odd>", "1": 2}
+    assert json.loads(row_json(held)) == [1, "<list>", "<Odd>"]

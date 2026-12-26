@@ -74,7 +74,7 @@ async def test_react_still_runs_registered_tools_without_action_display(monkeypa
     async def observe_action(*args, **kwargs):
         bound = signature(original).bind(*args, **kwargs)
         bound.apply_defaults()
-        display_flags.append(list(bound.arguments.values())[-1])
+        display_flags.append(bound.arguments["verbose_action"])
         return await original(*args, **kwargs)
 
     monkeypatch.setattr(act_module, "_act", observe_action)

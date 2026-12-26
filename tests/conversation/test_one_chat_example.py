@@ -122,6 +122,13 @@ def test_an_error_does_not_show_the_key(ran):
     assert (code, out) == (1, "") and err.startswith("one_chat: ") and "is not a key" in err
 
 
+@pytest.mark.parametrize("answer", ["", " \n"])
+def test_an_empty_answer_is_none(ran, answer):
+    ran.answer = completion(answer)
+    code, out, err = ran(*SERVER, "one")
+    assert (code, out) == (1, "") and err.startswith("one_chat: ")
+
+
 @pytest.mark.parametrize(
     "held, mode, why",
     [

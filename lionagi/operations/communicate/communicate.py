@@ -106,12 +106,7 @@ async def communicate(
     if clear_messages:
         branch.msgs.clear_messages()
 
-    from ..chat.chat import chat
-
-    ins, res = await chat(branch, instruction, chat_param, return_ins_res_message=True)
-
-    await branch.msgs.a_add_message(instruction=ins)
-    await branch.msgs.a_add_message(assistant_response=res)
+    ins, res = await branch._turn(instruction, chat_param, record=True)
 
     if skip_validation:
         return res.response
@@ -131,7 +126,8 @@ async def communicate(
                 res.response,
                 parse_param,
                 return_res_message=True,
-                stopped_at_output_limit=read_output_limit_stop(res.model_response)[0],
+                stopped_at_output_limit=res.metadata.get("stopped_at_output_limit", False)
+                or read_output_limit_stop(res.model_response)[0],
             )
             if res2 and isinstance(res2, AssistantResponse):
                 res.metadata["original_text"] = res.response

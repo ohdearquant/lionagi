@@ -71,6 +71,9 @@ def main(given: list[str] | None = None) -> int:
     except Exception as e:
         print(f"one_chat: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
+    if not answer.strip():
+        print("one_chat: the model's answer is empty", file=sys.stderr)
+        return 1
     print(answer)
     return 0
 

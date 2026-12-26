@@ -46,8 +46,6 @@ async def interpret(
     an already-established turn pass their own ``turn_origin`` through instead.
     """
 
-    from ..chat.chat import chat
-
     instruction = (
         "You are given a user's raw instruction or question. Your task is to rewrite it into a clearer, "
         "more structured prompt for an LLM or system, making any implicit or missing details explicit. "
@@ -64,18 +62,10 @@ async def interpret(
         guidance=guidance,
         context=[f"User input: {text}"],
         imodel=intp_param.imodel,
-        imodel_kw={
-            **intp_param.imodel_kw,
-            "temperature": intp_param.imodel_kw.get("temperature", 0.1),
-        },
+        imodel_kw=intp_param.imodel_kw,
         turn_origin=turn_origin,
     )
 
-    result = await chat(
-        branch,
-        instruction=instruction,
-        chat_param=chat_param,
-        return_ins_res_message=False,
-    )
+    _, res = await branch._turn(instruction, chat_param, defaults={"temperature": 0.1})
 
-    return str(result)
+    return str(res.response)
