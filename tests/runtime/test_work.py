@@ -2,6 +2,7 @@
 and closed after it with how the body ended."""
 
 import asyncio
+import contextlib
 import json
 
 import pytest
@@ -275,7 +276,8 @@ def test_a_cancel_is_raised_on_as_it_arrived():
     assert isinstance(ran.__cause__, ValueError)
 
 
-def test_an_answer_another_actor_still_owes_is_not_waited_for():
+@pytest.mark.parametrize("error", [None, ValueError("no such place")])
+def test_an_answer_another_actor_still_owes_is_not_waited_for(error):
     actor, other = an_actor(), Actor("other", store=fresh_store())
 
     class Ask(BaseModel):
@@ -287,9 +289,12 @@ def test_an_answer_another_actor_still_owes_is_not_waited_for():
         return "asked"
 
     async def main():
-        async with actor.work(WORK, RunRequest()) as run:
-            await actor.call(run, "ask", {})
-            ((_, answer),) = run.asked.values()
+        with contextlib.suppress(ValueError):
+            async with actor.work(WORK, RunRequest()) as run:
+                await actor.call(run, "ask", {})
+                ((_, answer),) = run.asked.values()
+                if error is not None:
+                    raise error
         return answer
 
     assert asyncio.run(main()).cancelled()

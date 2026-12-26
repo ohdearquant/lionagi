@@ -158,6 +158,19 @@ def test_a_reply_the_backend_would_not_hand_on_ends_the_run_as_failed():
     assert run.outcome is None and actor.runs == {}
 
 
+def test_a_call_that_breaks_is_closed_as_failed():
+    actor, runs = Actor("plain", store=fresh_store()), []
+    actor.bus.subscribe("run.started", lambda ev: runs.append(ev.payload["run"]))
+
+    async def backend(messages):
+        raise ConnectionError("the line dropped")
+
+    with pytest.raises(ConnectionError, match="^the line dropped$"):
+        asyncio.run(actor.run(PLAIN, RunRequest(inputs=("q",)), backend))
+    (call,) = asyncio.run(actor.store.calls(runs[0]))
+    assert (call["status"], call["error"]) == ("failed", "ConnectionError: the line dropped")
+
+
 def test_a_backend_that_answers_no_text_ends_the_run():
     with pytest.raises(TypeError, match="the backend answered a dict, not text"):
         talk({"text": "four"}, inputs=("q",))
