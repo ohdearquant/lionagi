@@ -453,6 +453,13 @@ async def test_each_finished_turn_is_told_once_and_the_users_before_the_model_is
     assert (await store.history(order[0].run))[0].content == "as it is"
 
 
+@pytest.mark.parametrize("what", [0, False, [], {}])
+async def test_an_instruction_that_counts_as_nothing_in_python_is_recorded_all_the_same(what):
+    store = Kept()
+    await Branch(chat_model=lambda view: "an answer", store=store).communicate(what)
+    assert (await store.history(store.opened[0]))[0].content == json.dumps(what)
+
+
 async def test_a_turn_names_the_model_that_answered(monkeypatch):
     monkeypatch.setattr(iModel, "backend", lambda self, *_, **__: lambda view: "an answer")
     told = []

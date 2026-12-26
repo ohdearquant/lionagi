@@ -754,7 +754,7 @@ class Branch(Element, Relational):
             )
             return await communicate(self, **prepared)
 
-        asked = instruction or plain_content
+        asked = plain_content if instruction is None or instruction == "" else instruction
         return await operation(self, "communicate", asked, call, observed=True)
 
     async def parse(
