@@ -201,40 +201,17 @@ def test_an_option_of_an_agent_is_said_exactly_when_it_is_refused(provider, opti
     assert len(said) == gone
 
 
-def _no_hints(a, b=1):
-    """A tool."""
-
-
-def _positional(a, /):
-    """A tool."""
-
-
-def _many(*a):
-    """A tool."""
-
-
-def _named(**a):
-    """A tool."""
-
-
-def _hidden(_a: int):
-    """A tool."""
-
-
-def _config(model_config: int):
-    """A tool."""
-
-
-def _shadows(json: str, model_dump: int = 0):
-    """A tool."""
-
-
-def _unresolved(a: "Nowhere"):  # noqa: F821
-    """A tool."""
-
-
-def _no_schema(a: Branch.chat):
-    """A tool."""
+# functions that are tools, or cannot be
+def _no_hints(a, b=1): ...
+def _positional(a, /): ...
+def _many(*a): ...
+def _named(**a): ...
+def _hidden(_a: int): ...
+def _config(model_config: int): ...
+def _shadows(json: str, model_dump: int = 0): ...
+def _unresolved(a: "Nowhere"): ...  # noqa: F821
+def _no_schema(a: Branch.chat): ...
+def _or_nothing(a: int | None = None): ...
 
 
 class _Called:
@@ -248,10 +225,6 @@ class _Called:
     def method(self, a: int) -> int:
         """A tool."""
         return a
-
-
-def _or_nothing(a: int | None = None):
-    """A tool."""
 
 
 FUNCTIONS = {

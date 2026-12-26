@@ -186,23 +186,21 @@ REMOVED: dict[str, tuple[str, str]] = {
     ),
 }
 
-# ------------------------------------------------------------------ whose line it is
+# ------ whose line it is
 
 # what carries a call on between two frames and is nobody's use: the event loop, a context manager, an import,
 # the constructor of a pydantic model
-_CARRIERS = frozenset(
-    (
-        "_frozen_importlib",
-        "anyio",
-        "asyncio",
-        "concurrent",
-        "contextlib",
-        "functools",
-        "importlib",
-        "pydantic",
-        "pydantic_core",
-        "threading",
-    )
+_CARRIERS = (
+    "_frozen_importlib",
+    "anyio",
+    "asyncio",
+    "concurrent",
+    "contextlib",
+    "functools",
+    "importlib",
+    "pydantic",
+    "pydantic_core",
+    "threading",
 )
 # The packages that ship with 1.x beside this one, which are those the old names lead to.
 _HUB = frozenset(row.new.partition(".")[0] for row in MOVED) - {"lionagi"}
@@ -291,10 +289,7 @@ class OldAttribute:
     def __get__(self, instance: Any, owner: type | None = None) -> Any:
         if instance is None:
             return self
-        if self.name not in instance.__dict__:
-            raise AttributeError(
-                f"{type(instance).__name__!r} object has no attribute {self.name!r}"
-            )
+        self._held(instance)
         warn_removed("imodel-attribute", name=self.name)
         return instance.__dict__[self.name]
 
@@ -303,14 +298,22 @@ class OldAttribute:
         instance.__dict__[self.name] = value
 
     def __delete__(self, instance: Any) -> None:
+        self._held(instance)
+        warn_removed("imodel-attribute", name=self.name)
         del instance.__dict__[self.name]
+
+    def _held(self, instance: Any) -> None:
+        if self.name not in instance.__dict__:
+            raise AttributeError(
+                f"{type(instance).__name__!r} object has no attribute {self.name!r}"
+            )
 
 
 def _shown(names: Iterable[str]) -> str:
     return ", ".join(f"{name}=" for name in names)
 
 
-# ------------------------------------------------------------------ a model
+# ------ a model
 
 # the endpoints 2.0.0 has a backend for
 _KEPT = {
@@ -341,30 +344,28 @@ _MODEL_ARGUMENTS = {
 }
 _NOT_GIVEN = {"exit_hook": False, "capacity_refresh_time": 60}
 
+_CONNECTION = (
+    "allow_local_network",
+    "api_key_env",
+    "auth_type",
+    "client_kwargs",
+    "content_type",
+    "default_headers",
+    "endpoint_params",
+    "extra_headers",
+    "headers",
+    "idempotent_retries",
+    "kwargs",
+    "method",
+    "params",
+    "request_options",
+    "requires_tokens",
+    "serialize_by_alias",
+    "transport_type",
+)
 # options of a model, and of one call of it, by key
 _OPTIONS = {
-    **dict.fromkeys(
-        (
-            "allow_local_network",
-            "api_key_env",
-            "auth_type",
-            "client_kwargs",
-            "content_type",
-            "default_headers",
-            "endpoint_params",
-            "extra_headers",
-            "headers",
-            "idempotent_retries",
-            "kwargs",
-            "method",
-            "params",
-            "request_options",
-            "requires_tokens",
-            "serialize_by_alias",
-            "transport_type",
-        ),
-        "imodel-connection",
-    ),
+    **dict.fromkeys(_CONNECTION, "imodel-connection"),
     "context_window": "context-window",
     "retry_config": "imodel-retries",
     "circuit_breaker": "imodel-retries",
@@ -515,7 +516,7 @@ def _reachable(url: Any) -> bool:
         return False
 
 
-# ------------------------------------------------------------------ a call of an operation
+# ------ a call of an operation
 
 _ARGUMENTS = {
     "include_token_usage_to_model": "token-usage",
@@ -613,7 +614,7 @@ def check_observed(keys: Iterable[Any]) -> None:
         warn_removed("observe-call", skip=2)
 
 
-# ------------------------------------------------------------------ a tool
+# ------ a tool
 
 _KINDS = {
     inspect.Parameter.POSITIONAL_ONLY: "takes {name} by position only",

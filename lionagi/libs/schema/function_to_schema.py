@@ -128,13 +128,11 @@ def _read(annotation: Any) -> tuple[str | None, tuple[Any, ...]]:
     return name, get_args(annotation) or empty
 
 
-def _any_of(schemas: Iterable[dict[str, Any] | None]) -> dict[str, Any]:
-    """One of these. What could not be read is a string here too, as it is where it stands alone."""
+def _any_of(schemas: Iterable[dict[str, Any]]) -> dict[str, Any]:
     options: list[dict[str, Any]] = []
     for schema in schemas:
-        if schema == {}:
+        if not schema:
             return {}
-        schema = schema or {"type": "string"}
         options += [one for one in schema.get("anyOf", [schema]) if one not in options]
     return options[0] if len(options) == 1 else {"anyOf": options}
 
@@ -145,9 +143,9 @@ def _schema_of(annotation: Any) -> dict[str, Any] | None:
     if name == "Annotated" and args:
         return _schema_of(args[0])
     if name == "Union" and args:
-        return _any_of(_schema_of(arg) for arg in args)
+        return _any_of(_schema_within(arg) for arg in args)
     if name == "Optional" and args:
-        return _any_of([_schema_of(args[0]), {"type": "null"}])
+        return _any_of([_schema_within(args[0]), {"type": "null"}])
     if name == "Literal" and args:
         kinds = {py_json_msp.get(type(value).__name__) for value in args}
         if None in kinds:  # a value JSON does not have, such as bytes
@@ -157,17 +155,24 @@ def _schema_of(annotation: Any) -> dict[str, Any] | None:
     if name in ("tuple", "Tuple") and args and not _is_ellipsis(args[-1]):
         return _fixed_array(() if args == _NO_ITEMS else args)
     if name in ("list", "tuple", "List", "Tuple"):
-        return {"type": "array", "items": (_schema_of(args[0]) if args else None) or {}}
+        return {"type": "array", "items": _schema_within(args[0]) if args else {}}
     if name == "Any":
         return {}
     return {"type": py_json_msp.get(name, name)} if name else None
+
+
+def _schema_within(annotation: Any) -> dict[str, Any]:
+    """The schema of an annotation inside another. One that cannot be read is a string here too, as it is where it
+    stands alone."""
+    schema = _schema_of(annotation)
+    return {"type": "string"} if schema is None else schema
 
 
 def _fixed_array(places: tuple[Any, ...]) -> dict[str, Any]:
     """An array with one item for each place. What goes where is said in words: `prefixItems` would say it,
     but Gemini takes no such field, and every provider takes a description."""
     count = {"minItems": len(places), "maxItems": len(places)}
-    schemas = [_schema_of(place) or {} for place in places]
+    schemas = [_schema_within(place) for place in places]
     schema = {"type": "array", "items": _any_of(schemas) if schemas else {}, **count}
     said = [_in_words(one) for one in schemas]
     if len(set(said)) > 1:

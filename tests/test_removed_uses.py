@@ -12,8 +12,10 @@ import inspect
 import json
 import linecache
 import tempfile
+import typing
 import warnings
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel, model_validator
@@ -46,6 +48,10 @@ needs_hub = pytest.mark.skipif(
 
 KEY = "a.made.up.key"
 HERE = "https://server.example/v1"
+OPENAI = {"provider": "openai", "model": "m", "api_key": KEY}
+MINE = {**OPENAI, "provider": "mine"}
+CLAUDE = {"provider": "claude_code", "model": "sonnet"}
+SCRIPTED = {"provider": "scripted", "model": "m"}
 MESSAGES = [{"role": "user", "content": "hi"}]
 USES: list = []
 KEPT: list = []
@@ -120,54 +126,49 @@ def drop(a: int) -> int:
     return a - 1
 
 
-# ------------------------------------------------------------------ a model
+# ------ a model
 
 
 @use("imodel-call", name="invoke")
 async def invoking_a_model():
-    model = a_model()
-    await model.invoke(messages=MESSAGES)  # said
+    await a_model().invoke(messages=MESSAGES)  # said
 
 
 @use("imodel-call", name="stream")
 async def streaming_a_model():
-    model = a_model()
-    async for _ in model.stream(messages=MESSAGES):  # said
+    async for _ in a_model().stream(messages=MESSAGES):  # said
         pass
 
 
 @use("imodel-call", name="create_event")
 async def making_an_event():
-    model = a_model()
-    await model.create_event(messages=MESSAGES)  # said
+    await a_model().create_event(messages=MESSAGES)  # said
 
 
 @use("imodel-call", name="create_api_calling")
 def making_a_call():
-    model = a_model()
-    model.create_api_calling(messages=MESSAGES)  # said
+    a_model().create_api_calling(messages=MESSAGES)  # said
 
 
 @use("imodel-call", name="process_chunk")
 async def processing_a_chunk():
-    model = a_model()
-    await model.process_chunk("a chunk")  # said
+    await a_model().process_chunk("a chunk")  # said
 
 
 @use("imodel-limits", names="interval=, limit_requests=")
 def limiting_requests():
-    iModel(provider="scripted", model="m", interval=1, limit_requests=3)  # said
+    iModel(**SCRIPTED, interval=1, limit_requests=3)  # said
 
 
 @use("imodel-hooks", names="hook_registry=, exit_hook=")
 def hooks_of_a_model():
     hooks = HookRegistry()
-    iModel(provider="scripted", model="m", hook_registry=hooks, exit_hook=True)  # said
+    iModel(**SCRIPTED, hook_registry=hooks, exit_hook=True)  # said
 
 
 @use("imodel-chunks", names="streaming_process_func=")
 def a_function_for_chunks():
-    iModel(provider="scripted", model="m", streaming_process_func=print)  # said
+    iModel(**SCRIPTED, streaming_process_func=print)  # said
 
 
 @use("imodel-chunks", names="process_chunk")
@@ -193,20 +194,20 @@ def matching_an_endpoint():
 @use("imodel-catalog", hub=True)
 def a_catalog_for_a_model():
     catalog = a_catalog()
-    iModel(provider="openai", model="m", api_key=KEY, provider_catalog=catalog)  # said
+    iModel(**OPENAI, provider_catalog=catalog)  # said
 
 
 @use("imodel-catalog", hub=True)
 def a_catalog_for_a_saved_model():
     catalog = a_catalog()
-    saved = iModel(provider="openai", model="m", api_key=KEY).to_dict()
+    saved = iModel(**OPENAI).to_dict()
     iModel.from_dict(saved, provider_catalog=catalog)  # said
 
 
 @use("imodel-catalog", hub=True)
 def a_catalog_for_a_saved_branch():
     catalog = a_catalog()
-    saved = Branch(chat_model=iModel(provider="openai", model="m", api_key=KEY)).to_dict()
+    saved = Branch(chat_model=iModel(**OPENAI)).to_dict()
     Branch.from_dict(saved, provider_catalog=catalog)  # said
 
 
@@ -253,7 +254,7 @@ def a_gateway_for_anthropic():
 @use("imodel-connection", hub=True, names="default_headers=")
 def headers_of_the_connection():
     headers = {"x-team": "one"}
-    iModel(provider="openai", model="m", api_key=KEY, default_headers=headers)  # said
+    iModel(**OPENAI, default_headers=headers)  # said
 
 
 @use("imodel-connection", hub=True, names="auth_type=")
@@ -266,31 +267,31 @@ def a_saved_model_that_signs_in_its_own_way():
 
 @use("imodel-connection", hub=True, names="allow_local_network=")
 def a_saved_model_on_the_local_network():
-    saved = iModel(provider="openai", model="m", api_key=KEY).to_dict()
+    saved = iModel(**OPENAI).to_dict()
     iModel.from_dict(saved, allow_local_network=True)  # said
 
 
 @use("imodel-retries", hub=True, names="retry_config=")
 def a_retry_policy():
     policy = RetryConfig(max_retries=2)
-    iModel(provider="openai", model="m", api_key=KEY, retry_config=policy)  # said
+    iModel(**OPENAI, retry_config=policy)  # said
 
 
 @use("imodel-path", hub=True)
 def another_path_of_a_server():
     where = {"base_url": HERE, "endpoint": "custom/path"}
-    iModel(provider="mine", model="m", api_key=KEY, openai_compatible=True, **where)  # said
+    iModel(**MINE, openai_compatible=True, **where)  # said
 
 
 @use("imodel-address", hub=True)
 def a_server_over_plain_http():
     where = {"base_url": "http://10.0.0.5:8000/v1"}
-    iModel(provider="mine", model="m", api_key=KEY, openai_compatible=True, **where)  # said
+    iModel(**MINE, openai_compatible=True, **where)  # said
 
 
 @use("imodel-fallback", hub=True, provider="'mine'")
 def a_server_by_its_address_alone():
-    iModel(provider="mine", model="m", api_key=KEY, base_url=HERE)  # said
+    iModel(**MINE, base_url=HERE)  # said
 
 
 @use("imodel-unnamed", hub=True, provider="groq")
@@ -300,58 +301,57 @@ def a_model_without_a_name():
 
 @use("agent-option", hub=True, names="permission_mode=", provider="claude_code")
 def an_option_of_an_agent():
-    iModel(provider="claude_code", model="sonnet", permission_mode="plan")  # said
+    iModel(**CLAUDE, permission_mode="plan")  # said
 
 
 @use("agent-option", hub=True, names="retry_config=", provider="claude_code")
 def a_retry_policy_of_an_agent():
-    iModel(provider="claude_code", model="sonnet", retry_config=RetryConfig())  # said
+    iModel(**CLAUDE, retry_config=RetryConfig())  # said
 
 
 @use("agent-setting", hub=True, names="api_key=", provider="claude_code")
 def a_key_for_an_agent():
-    iModel(provider="claude_code", model="sonnet", api_key=KEY)  # said
+    iModel(**CLAUDE, api_key=KEY)  # said
 
 
 @use("imodel-attribute", name="endpoint")
 def the_endpoint_of_a_model():
-    model = a_model()
-    model.endpoint  # said
+    a_model().endpoint  # said
 
 
 @use("imodel-attribute", name="hook_registry")
 def setting_the_hooks_of_a_model():
-    model = a_model()
-    model.hook_registry = HookRegistry()  # said
+    a_model().hook_registry = HookRegistry()  # said
+
+
+@use("imodel-attribute", name="exit_hook")
+def deleting_an_attribute_of_a_model():
+    del a_model().exit_hook  # said
 
 
 @use("imodel-attribute", name="request_options")
 def the_request_of_a_model():
-    model = a_model()
-    model.request_options  # said
+    a_model().request_options  # said
 
 
 @use("imodel-attribute", name="provider_session_id")
 def the_session_of_a_model():
-    model = a_model()
-    model.provider_session_id  # said
+    a_model().provider_session_id  # said
 
 
 @use("imodel-to-dict", names="include_request_options=, include_processor_config=")
 def arguments_of_to_dict():
-    model = a_model()
-    model.to_dict(include_request_options=False, include_processor_config=True)  # said
+    a_model().to_dict(include_request_options=False, include_processor_config=True)  # said
 
 
 @use("cache-control", hub=True)
 def keeping_replies():
-    iModel(provider="openai", model="m", api_key=KEY, cache_control=True)  # said
+    iModel(**OPENAI, cache_control=True)  # said
 
 
 @use("share-session")
 def sharing_a_session():
-    model = a_model()
-    model.copy(share_session=True)  # said
+    a_model().copy(share_session=True)  # said
 
 
 @use("context-window", hub=True, names="lookup_context_window")
@@ -365,13 +365,12 @@ def the_budget_of_a_branch():
     get_token_budget(branch)  # said
 
 
-# ------------------------------------------------------------------ a branch
+# ------ a branch
 
 
 @use("branch-acts")
 def the_acts_of_a_branch():
-    branch = a_branch()
-    branch.acts  # said
+    a_branch().acts  # said
 
 
 @use("action-manager")
@@ -387,8 +386,7 @@ def connecting_a_model():
 
 @use("token-usage")
 async def telling_the_model_its_usage():
-    branch = a_branch()
-    await branch.chat("hi", include_token_usage_to_model=True)  # said
+    await a_branch().chat("hi", include_token_usage_to_model=True)  # said
 
 
 @use("token-usage")
@@ -415,8 +413,7 @@ async def keeping_the_reply_of_a_call_it_makes():
 
 @use("cache-control")
 async def keeping_one_reply():
-    branch = a_branch()
-    await branch.chat("hi", cache_control=True)  # said
+    await a_branch().chat("hi", cache_control=True)  # said
 
 
 @use("api-log")
@@ -453,15 +450,13 @@ async def files_of_operate():
 
 @use("run-timeouts", names="liveness_timeout=, idle_timeout=")
 async def timeouts_of_a_run():
-    branch = a_branch()
-    async for _ in branch.run("go", liveness_timeout=5, idle_timeout=5):  # said
+    async for _ in a_branch().run("go", liveness_timeout=5, idle_timeout=5):  # said
         pass
 
 
 @use("operate-operative", names="exclude_fields=", operation="operate")
 async def leaving_fields_out():
-    branch = a_branch()
-    await branch.operate(instruction="go", exclude_fields=["reason"])  # said
+    await a_branch().operate(instruction="go", exclude_fields=["reason"])  # said
 
 
 @use("operate-operative", names="exclude_fields=", operation="operate")
@@ -499,8 +494,7 @@ async def the_function_of_a_run():
 async def a_run_as_the_middle_of_operate():
     from lionagi.operations.run.run import run_and_collect
 
-    branch = a_branch()
-    await branch.operate(instruction="go", middle=run_and_collect)  # said
+    await a_branch().operate(instruction="go", middle=run_and_collect)  # said
 
 
 @use("operation-module", name="chat", method="chat")
@@ -512,7 +506,7 @@ async def the_function_of_a_chat():
     await chat(branch, "hi", ChatParam())  # said
 
 
-# ------------------------------------------------------------------ a tool
+# ------ a tool
 
 
 @use("tool-signature", function="total", why="takes *numbers")
@@ -521,8 +515,7 @@ def a_tool_of_any_number():
         """Adds."""
         return sum(numbers)
 
-    branch = a_branch()
-    branch.register_tools(total)  # said
+    a_branch().register_tools(total)  # said
 
 
 @use("tool-annotations", function="look", why="annotation of at cannot be resolved")
@@ -530,8 +523,7 @@ def a_tool_without_its_types():
     def look(name: "Branch", at: "Nowhere") -> str:  # noqa: F821
         """Looks."""
 
-    branch = a_branch()
-    branch.register_tools(look)  # said
+    a_branch().register_tools(look)  # said
 
 
 @use("tool-annotations", function="look", why="annotation of its result cannot be resolved")
@@ -539,8 +531,7 @@ def a_tool_without_the_type_of_its_result():
     def look(at: str) -> "Nowhere":  # noqa: F821
         """Looks."""
 
-    branch = a_branch()
-    branch.register_tools(look)  # said
+    a_branch().register_tools(look)  # said
 
 
 @use("tool-annotations", function="look", why="annotation of at cannot be written as a JSON schema")
@@ -548,8 +539,7 @@ def a_tool_of_a_type_without_a_schema():
     def look(name: str, at: HookBus = None) -> str:
         """Looks."""
 
-    branch = a_branch()
-    branch.register_tools(look)  # said
+    a_branch().register_tools(look)  # said
 
 
 @use("tool-annotations", function="look", why="annotation of at cannot be written as a JSON schema")
@@ -598,7 +588,7 @@ async def a_tool_the_model_was_not_offered():
     await branch.operate(instruction="go", actions=True, tools=["add"])  # said
 
 
-# ------------------------------------------------------------------ names and hooks
+# ------ names and hooks
 
 
 @use("hook-chunk")
@@ -648,7 +638,7 @@ def test_each_removal_has_a_use():
     assert {use.values[0] for use in USES} == set(REMOVED)
 
 
-# ------------------------------------------------------------------ programs that use none of them
+# ------ programs that use none of them
 
 
 @kept
@@ -743,14 +733,14 @@ def what_a_program_leaves_out():
     Branch.from_dict(Branch().to_dict())
     Session.from_dict(Session().to_dict())
     values = {"queue_capacity": None, "capacity_refresh_time": 60, "exit_hook": False}
-    iModel(provider="openai", model="m", api_key=KEY, cache_control=False, **values)
+    iModel(**OPENAI, cache_control=False, **values)
     iModel(provider=settings.LIONAGI_CHAT_PROVIDER, api_key=KEY)  # the settings name its model
 
 
 @kept(hub=True)
 def a_server_that_speaks_the_chat_protocol():
     for where in (HERE, "http://localhost:8000/v1", "http://127.0.0.1:8000/v1"):
-        iModel(provider="mine", model="m", api_key=KEY, base_url=where, openai_compatible=True)
+        iModel(**MINE, base_url=where, openai_compatible=True)
 
 
 @pytest.mark.parametrize("program", KEPT)
@@ -758,7 +748,7 @@ def test_a_program_that_uses_none_hears_nothing(program):
     assert [str(w.message) for w in heard(program)] == []
 
 
-# ------------------------------------------------------------------ whose line it is
+# ------ whose line it is
 
 PROBE = """
 import asyncio
@@ -831,7 +821,7 @@ def test_a_model_made_in_a_validator_is_said_at_the_validator():
     class Mine(BaseModel):
         @model_validator(mode="after")
         def _made(self):
-            iModel(provider="scripted", model="m", limit_requests=3)  # said
+            iModel(**SCRIPTED, limit_requests=3)  # said
             return self
 
     [warning] = heard(Mine)
@@ -850,12 +840,61 @@ def test_a_clone_says_nothing_of_the_tools_it_is_handed():
 
 
 @needs_hub
+def test_only_a_function_the_program_registers_has_its_annotations_evaluated(monkeypatch):
+    """Python evaluates an annotation written as text. That is done for a function the program wrote and
+    registered, and never for a tool that something else describes: an MCP server, a plugin, a request model."""
+    from lionagi.plugins.registry import PluginRegistry
+
+    read = []
+    real = typing.get_type_hints
+
+    def hints(owner, *args, **kwargs):
+        read.append(owner)
+        return real(owner, *args, **kwargs)
+
+    def look(at: "str") -> str:
+        """Looks."""
+        return at
+
+    class Where(BaseModel):
+        at: str
+
+    async def of_a_plugin():
+        branch = a_branch()
+        done = await branch.act({"function": "look", "arguments": {"at": "here"}})
+        assert done[0].output == "here"
+
+    server = {"look": {"command": "no-such-program"}}
+    monkeypatch.setattr(typing, "get_type_hints", hints)
+    heard(lambda: a_branch().register_tools(server))
+    of_a_server = Tool(mcp_config=server)
+    heard(lambda: a_branch().register_tools(of_a_server))
+    heard(lambda: a_branch().register_tools(Tool(func_callable=look, request_options=Where)))
+    with monkeypatch.context() as m:
+        found = SimpleNamespace(plugin_name="theirs", target="look")
+        m.setattr(PluginRegistry, "resolve_tool_target", lambda name: found)
+        m.setattr(PluginRegistry, "activate_target", lambda plugin, target: look)
+        heard(of_a_plugin)
+    assert look not in read and of_a_server.func_callable not in read
+    heard(lambda: a_branch().register_tools(look))
+    assert look in read
+
+
 def test_a_run_of_an_agent_takes_max_turns_and_a_chat_does_not():
-    agent = iModel(provider="claude_code", model="sonnet")
+    agent = iModel(**CLAUDE)
     branch, given = a_branch(), {"max_turns": 3}
     assert heard(lambda: _removed.check_call(branch, "run", given, imodel=agent)) == []
     [warning] = heard(lambda: _removed.check_call(branch, "chat", given, imodel=agent))
     assert "max_turns= of claude_code" in str(warning.message)
+
+
+def test_an_attribute_a_model_does_not_have_is_no_attribute():
+    model = a_model()
+    with unwarned():
+        del model.exit_hook
+    for ask in (getattr, delattr):
+        with pytest.raises(AttributeError, match="has no attribute 'exit_hook'"):
+            ask(model, "exit_hook")
 
 
 def test_a_line_is_told_once():
