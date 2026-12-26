@@ -37,7 +37,6 @@ from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.match_endpoint import match_endpoint
 from lionagi.service.connections.provider_catalog import _ActivationState
 from lionagi.service.connections.registry import (
-    _NO_CATALOG_REASON,
     EndpointRegistry,
     ProviderAliasCollisionError,
     ProviderNotFoundError,
@@ -164,13 +163,11 @@ def _mixed_case(name: str) -> str:
 
 
 def _resolve(provider: str, endpoint: str, **kwargs):
-    """Call ``match_endpoint`` and return the result with every warning raised, leaving out
-    the deprecation of selecting without a provider catalog, which
-    test_automatic_selection_warning.py pins."""
+    """Call ``match_endpoint`` and return the result with every warning raised."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = match_endpoint(provider=provider, endpoint=endpoint, **kwargs)
-    return result, [warning for warning in caught if _NO_CATALOG_REASON not in str(warning.message)]
+    return result, list(caught)
 
 
 # This checkout and its lionhub package, put first on each child's path so a fresh
