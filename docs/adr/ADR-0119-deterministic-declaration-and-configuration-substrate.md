@@ -552,11 +552,11 @@ See `test_base_collision_tracks_the_field_and_validator_independently` and
 `test_filtering_a_collision_retains_the_base_without_the_declaration_validator` in
 `tests/adapters/test_legacy_declaration_characterization.py`.
 
-#### Proposed amendment to D5 for ordered validators
+#### Amendment to D5 for ordered validators
 
-**Status: Proposed.** The two builders currently pass a list as a single callable and
-raise `TypeError` during model construction. Both declaration APIs already accept a
-list. Rejecting that input would narrow the existing declaration contract.
+**Status: Accepted.** The two builders used to pass a list as a single callable and
+raise `TypeError` during model construction. Both declaration APIs already accepted a
+list. Rejecting that input would have narrowed the existing declaration contract.
 
 For `OperableModel.new_model` and `PydanticSpecAdapter.create_model`, the effective
 `validator` value on a selected field can be a callable or a list of callables. Keep the
@@ -594,20 +594,19 @@ A list assigned directly on a legacy object is unchanged by this amendment and i
 not covered by its checks. Standalone predicate helpers and precedence between
 base and declared fields remain outside its scope.
 
-#### Proposed amendment to D5 for adapter imports
+#### Amendment to D5 for adapter imports
 
-**Status: Proposed.** Both entry points below must work in a fresh interpreter with
+**Status: Accepted.** Both entry points below must work in a fresh interpreter with
 `lionagi.models` and all of its submodules unavailable. Keep their current signatures.
 
-| Operation | Target owner | Migration required |
+| Operation | Target owner | Legacy callers |
 | --- | --- | --- |
-| `PydanticSpecAdapter.create_field(spec)` | The Pydantic adapter converts the selected `Spec` directly to `FieldInfo` | Remove the call through `FieldModel` |
-| `PydanticSpecAdapter.create_model(op, model_name)` | The same adapter combines selected fields and their validators in a target-owned builder | Move the low-level constructor out of `models._build_model` and keep a legacy wrapper |
+| `PydanticSpecAdapter.create_field(spec)` | The Pydantic adapter converts the selected `Spec` directly to `FieldInfo` | `FieldModel.create_field` calls the same function |
+| `PydanticSpecAdapter.create_model(op, model_name)` | The same adapter combines selected fields and their validators in a target-owned builder | `models._build_model` keeps a wrapper over that builder |
 
-Importing the adapter alone already works without the legacy layer. Each invocation
-today still loads that layer. Moving the imports inside the methods delays this
-dependency until first use. Removing it lets neutral callers materialize a field or
-a whole model independently. The future `materialize` entry point must satisfy the
+Importing the adapter alone already worked without the legacy layer, but each
+invocation loaded that layer from inside the method. Removing the dependency lets
+neutral callers materialize a field or a whole model independently. The future `materialize` entry point must satisfy the
 same boundary. Compatibility callers may still import the legacy wrappers, which
 delegate toward the adapter. Preserve existing golden outputs during this change.
 Handle the schema's extra `name` and base-field precedence in separate decisions.
@@ -760,7 +759,7 @@ The foundation suite adds the following required matrices.
 - persisted/wire payload fixtures are dual-read before old forms are removed;
 - a migration that changes canonical bytes increments the owning contract version.
 
-**Proposed acceptance checks for the D5 amendments**
+**Acceptance checks for the D5 amendments**
 
 - For [validator lists](https://github.com/ohdearquant/lionagi/issues/5665), exercise
   both builders. Pin the examples above, empty and single-element lists, repeated

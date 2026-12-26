@@ -20,7 +20,12 @@ import pytest
 from lionagi import _paths
 from lionhub.agent import child_sandbox, subscription_accounts
 from lionhub.providers import _subagent_admission
-from lionhub.providers.anthropic import claude_deny_probe, claude_read_probe, claude_tools_probe
+from lionhub.providers.anthropic import (
+    claude_deny_probe,
+    claude_read_probe,
+    claude_settings_probe,
+    claude_tools_probe,
+)
 from lionhub.providers.openai import codex_read_probe, codex_sandbox_probe, codex_tools_probe
 from lionhub.tools import seatbelt_link_probe, seatbelt_read_probe
 
@@ -72,6 +77,11 @@ CONSUMERS: dict[str, tuple[str, Callable[..., object], Callable[[Path, object], 
         "the claude read probe scratch directory",
         lambda mp: claude_read_probe._scratch_parent(None),
         lambda home, got: got == Path(os.path.realpath(home / "state" / "claude-read-probe")),
+    ),
+    "claude-settings-scratch": (
+        "the claude settings probe scratch directory",
+        lambda mp: claude_settings_probe._scratch_parent(None),
+        lambda home, got: got == Path(os.path.realpath(home / "state" / "claude-settings-probe")),
     ),
     "claude-tools-scratch": (
         "the claude tools probe scratch directory",
@@ -126,7 +136,11 @@ CONSUMERS: dict[str, tuple[str, Callable[..., object], Callable[[Path, object], 
     "child-sandbox-home-credentials": (
         "lionagi's own .env",
         lambda mp: _home_credentials(),
-        lambda home, got: [Path(os.path.expanduser(p)) for p in got] == [home / ".env"],
+        # the usual home's own is named beside it, whichever home is in use
+        lambda home, got: (
+            [Path(os.path.expanduser(p)) for p in got]
+            == [home / ".env", Path.home() / ".lionagi" / ".env"]
+        ),
     ),
 }
 

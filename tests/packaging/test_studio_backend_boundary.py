@@ -755,6 +755,7 @@ def _status(url: str, token: str | None = None) -> int:
         with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as response:
             return response.status
     except urllib.error.HTTPError as exc:
+        exc.close()
         return exc.code
 
 

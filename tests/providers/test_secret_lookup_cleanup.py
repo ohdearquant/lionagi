@@ -17,6 +17,9 @@ pytestmark = pytest.mark.asyncio
 
 _SECRET = "secret-lookup-output-never-log-this"
 _NAME = "LOOKUP_TOKEN"
+# how long a case waits for the lookup to reach the point it acts at: a loaded machine may be slow to
+# get there, and only what follows is under test
+_REACHED = 10.0
 _LOOKUP = secret_lookup.ResolvedSecretLookup(
     ("sensitive_lookup_program", "{name}", "private-argv-sentinel"), (_NAME,)
 )
@@ -157,6 +160,10 @@ def install_fake(monkeypatch):
     )
 
     def install(proc):
+        if proc.stdout.overflow or proc.initial_failure:
+            # the read itself ends these: a loaded machine must not reach the deadline first
+            monkeypatch.setattr(secret_lookup, "_LOOKUP_TIMEOUT_SECONDS", _REACHED)
+
         async def spawn(*args, **kwargs):
             # No leader start time, as when the child cannot be bound to the spawn.
             return proc, None
@@ -324,7 +331,7 @@ async def test_wait_and_drain_run_concurrently_without_cleanup_timeout(install_f
 async def test_cancellation_during_lookup_kills_child_and_propagates(install_fake, path):
     proc = install_fake(_Child(stall_read=False, stall_wait=False))
     task = asyncio.create_task(_lookup(path, proc))
-    await asyncio.wait_for(proc.active_started.wait(), timeout=0.5)
+    await asyncio.wait_for(proc.active_started.wait(), timeout=_REACHED)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=0.75)
@@ -356,11 +363,11 @@ async def test_first_cancellation_survives_another_cancel_during_cleanup(
 
     monkeypatch.setattr(secret_lookup, "_await_cleanup", capture_cleanup)
     task = asyncio.create_task(capture_cancellation())
-    await asyncio.wait_for(proc.active_started.wait(), timeout=0.5)
+    await asyncio.wait_for(proc.active_started.wait(), timeout=_REACHED)
     task.cancel("first")
-    await asyncio.wait_for(proc.killed.wait(), timeout=0.5)
-    await asyncio.wait_for(proc.stdout.drain_started.wait(), timeout=0.5)
-    await asyncio.wait_for(proc.wait_started.wait(), timeout=0.5)
+    await asyncio.wait_for(proc.killed.wait(), timeout=_REACHED)
+    await asyncio.wait_for(proc.stdout.drain_started.wait(), timeout=_REACHED)
+    await asyncio.wait_for(proc.wait_started.wait(), timeout=_REACHED)
     task.cancel("second")
 
     done, _ = await asyncio.wait({task}, timeout=1.5)
@@ -545,7 +552,7 @@ async def test_cancellation_before_kill_finishes_cleanup_and_propagates(
 
     monkeypatch.setattr(secret_lookup, cleanup_name, delayed_cleanup)
     task = asyncio.create_task(_lookup(path, proc))
-    await asyncio.wait_for(started.wait(), timeout=0.5)
+    await asyncio.wait_for(started.wait(), timeout=_REACHED)
     task.cancel()
     release.set()
     with pytest.raises(asyncio.CancelledError):
@@ -559,8 +566,8 @@ async def test_direct_cancellation_during_cleanup_is_propagated_after_finalizati
 ):
     proc = install_fake(_Child(stall_read=True, stall_wait=True, overflow=path == "strict"))
     task = asyncio.create_task(_lookup(path, proc))
-    await asyncio.wait_for(proc.killed.wait(), timeout=0.5)
-    await asyncio.wait_for(proc.wait_started.wait(), timeout=0.5)
+    await asyncio.wait_for(proc.killed.wait(), timeout=_REACHED)
+    await asyncio.wait_for(proc.wait_started.wait(), timeout=_REACHED)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=0.75)
@@ -575,8 +582,8 @@ async def test_repeated_direct_cancellation_does_not_abandon_cleanup(
     monkeypatch.setattr(secret_lookup, "_REAP_TIMEOUT_SECONDS", 0.15, raising=False)
     proc = install_fake(_Child(stall_read=True, stall_wait=True, overflow=path == "strict"))
     task = asyncio.create_task(_lookup(path, proc))
-    await asyncio.wait_for(proc.killed.wait(), timeout=0.5)
-    await asyncio.wait_for(proc.wait_started.wait(), timeout=0.5)
+    await asyncio.wait_for(proc.killed.wait(), timeout=_REACHED)
+    await asyncio.wait_for(proc.wait_started.wait(), timeout=_REACHED)
     task.cancel()
     await asyncio.sleep(0)
     task.cancel()
@@ -602,8 +609,8 @@ async def test_anyio_cancellation_during_cleanup_reaches_caller(install_fake, pa
                 raise
 
     task = asyncio.create_task(caller())
-    await asyncio.wait_for(proc.killed.wait(), timeout=0.5)
-    await asyncio.wait_for(proc.wait_started.wait(), timeout=0.5)
+    await asyncio.wait_for(proc.killed.wait(), timeout=_REACHED)
+    await asyncio.wait_for(proc.wait_started.wait(), timeout=_REACHED)
     scopes[0].cancel()
     await asyncio.wait_for(task, timeout=0.75)
     assert cancellation_seen == [True]

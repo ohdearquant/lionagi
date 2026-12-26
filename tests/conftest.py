@@ -9,8 +9,10 @@ sys.path.insert(
 )
 
 from tests._shared_conftest import (  # noqa: F401
+    _close_the_scheduler_store,
     _contain_the_frontend_dist_variable,
     _keep_the_interpreter_default_sigpipe,
+    _no_child_env_notice,
     _no_child_sandbox_by_default,
     _outside_any_agent,
     _remove_test_home,

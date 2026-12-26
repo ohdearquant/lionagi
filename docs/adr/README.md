@@ -106,6 +106,10 @@ its area block.
   placement for prefix-caching providers (sequential number; see Numbering)
 - [ADR-0130](ADR-0130-per-request-input-ceiling-and-context-management-past-it.md) — Per-request
   input ceiling and context management past it (sequential number; see Numbering)
+- [ADR-0153](ADR-0153-the-notification.md) — The notification (sequential number; migrated from
+  lion1, ADR-0147 Amendment 1 A7)
+- [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md) — The record, the view and the notes
+  (sequential number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### actions-tools (0011-0015)
 
@@ -120,6 +124,8 @@ its area block.
   naming and collision behavior (sequential number; see Numbering)
 - [ADR-0121](ADR-0121-authoritative-action-execution-and-native-agent-harness.md) — Authoritative
   action execution and native agent harness (sequential number; see Numbering)
+- [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md) — Command handling, the bus and
+  hooks (sequential number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### session-branch (0016-0020)
 
@@ -129,6 +135,8 @@ its area block.
   coordination boundary
 - [ADR-0018](ADR-0018-turn-scoped-branch-execution-state.md) — Turn-scoped Branch execution state
 - 0019-0020 — unused (intentional gaps)
+- [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) — Branch and Session over the runtime
+  (sequential number; see Numbering)
 
 ### operations (0021-0026)
 
@@ -161,6 +169,8 @@ its area block.
   through the 1.x transition (sequential number; see Numbering)
 - [ADR-0142](ADR-0142-child-agent-credential-isolation.md) — Child-agent credential isolation
   from the OS keychain and credential helpers (sequential number; see Numbering)
+- [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) — Backends and integrations on
+  the runtime (sequential number; see Numbering)
 
 ### orchestration (0033-0040)
 
@@ -182,6 +192,12 @@ its area block.
   and execution projections (sequential number; see Numbering)
 - [ADR-0124](ADR-0124-invocation-terminal-callback-cutover.md) — Invocation terminal callback
   cutover (sequential number; see Numbering)
+- [ADR-0149](ADR-0149-the-run.md) — The run (sequential number; migrated from lion1, ADR-0147
+  Amendment 1 A7)
+- [ADR-0150](ADR-0150-the-bounds.md) — The bounds (sequential number; migrated from lion1,
+  ADR-0147 Amendment 1 A7)
+- [ADR-0156](ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) — The chat loop, the
+  restore and the flow driver (sequential number; restated from lion1, ADR-0147 Amendment 1 A7)
 
 ### agent-roles (0041-0046)
 
@@ -193,6 +209,8 @@ its area block.
 - [ADR-0044](ADR-0044-agent-prompt-directives-and-executable-permissions.md) — Agent prompt
   directives and executable permissions
 - 0045-0046 — unused (intentional gaps)
+- [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) — The actor and its privileges (sequential
+  number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### hooks (0047-0049)
 
@@ -217,6 +235,10 @@ its area block.
 - 0053-0054 — unused (intentional gaps)
 - [ADR-0119](ADR-0119-deterministic-declaration-and-configuration-substrate.md) — Deterministic
   declaration and configuration substrate (sequential number; see Numbering)
+- [ADR-0151](ADR-0151-the-language.md) — The language (sequential number; migrated from lion1,
+  ADR-0147 Amendment 1 A7)
+- [ADR-0155](ADR-0155-the-program.md) — The program (sequential number; migrated from lion1,
+  ADR-0147 Amendment 1 A7)
 
 ### persistence-state (0055-0061)
 
@@ -327,6 +349,8 @@ its area block.
   core into lionhub, and removing their old import paths in 2.0 (sequential number; see Numbering)
 - [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) LionAGI 2.0.0 compatibility and migration
   (sequential number, see Numbering)
+- [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) lionagi 2 is built on the lion1 kernel,
+  with storage behind an interface (sequential number, see Numbering)
 
 ### substrates (0090-0095)
 

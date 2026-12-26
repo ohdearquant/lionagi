@@ -4,7 +4,7 @@
 """Tests for build_model_type (the post-ModelParams direct constructor)."""
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from lionagi.models import FieldModel
 from lionagi.models._build_model import build_model_type
@@ -25,6 +25,25 @@ def test_field_models_with_validator_and_description():
     )
     assert model().count == 0
     assert model.model_fields["count"].description == "how many"
+
+
+def test_a_listed_validator_does_not_replace_one_the_caller_named():
+    def plus_one(value):
+        return value + 1
+
+    def times_ten(value):
+        return value * 10
+
+    model = build_model_type(
+        name="V",
+        field_models=[FieldModel(int, name="x", validator=[times_ten])],
+        validators={"x_validator_0": field_validator("x")(plus_one)},
+    )
+    assert list(model.__pydantic_decorators__.field_validators) == [
+        "x_validator_0",
+        "x_validator_0_",
+    ]
+    assert model(x=1).x == 20
 
 
 def test_base_type_inherit_and_exclude():

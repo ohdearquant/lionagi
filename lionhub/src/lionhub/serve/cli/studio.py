@@ -324,6 +324,7 @@ def _daemon_health(
     ends when that peer stops or closes.
     """
     import http.client
+    import urllib.error
 
     from lionagi.ln._ssrf import open_url
 
@@ -334,6 +335,9 @@ def _daemon_health(
             request = studio_health_request(host, port, challenge)
             with open_url(request, timeout=2) as resp:
                 outcome.append(json.loads(resp.read()))
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            outcome.append(None)
         except (OSError, ValueError, http.client.HTTPException):
             outcome.append(None)
         except Exception as exc:

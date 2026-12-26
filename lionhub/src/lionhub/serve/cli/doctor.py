@@ -204,6 +204,7 @@ def _check_studio_daemon(url: str | None = None, timeout: float = 1.5) -> dict[s
             body = resp.read()
     except urllib.error.HTTPError as exc:
         # The daemon answered, so it is reachable: report what it said.
+        exc.close()
         return _result(
             "warn",
             with_unauthorized_hint(exc.code, f"Studio daemon at {target} returned HTTP {exc.code}"),
@@ -530,6 +531,40 @@ def _run_notify_settings(project_dir: str | None, *, json_output: bool) -> int:
     return 0
 
 
+def _run_child_env(provider: str, *, json_output: bool) -> int:
+    """Print what ``child_env`` mode allow-list would change; 1 when that cannot be told."""
+    from lionagi._errors import ConfigurationError
+    from lionagi.settings import SettingsLocationError
+    from lionhub.providers._child_env_preview import PROVIDERS, preview_child_env
+    from lionhub.providers._child_environment import stop_words
+
+    names = PROVIDERS if provider == "all" else (provider,)
+    try:
+        previews = [preview for name in names for preview in preview_child_env(name)]
+    except (ConfigurationError, SettingsLocationError) as exc:
+        print(f"child_env cannot be previewed: {exc}", file=sys.stderr)
+        return 1
+    if json_output:
+        print(json.dumps([asdict(preview) for preview in previews], indent=2))
+        return 0
+    print("What each launch would do under child_env mode allow-list (names only):")
+    for preview in previews:
+        login = ", ".join(preview.login) or "the login the program stored"
+        print(f"\n{preview.provider}, {preview.launch}")
+        for stop in preview.stops:
+            print(f"  would not start: {stop_words(stop)}")
+        if not preview.stops:
+            print(f"  signs in with: {login}")
+        reasons: dict[str, list[str]] = {}
+        for name, reason in preview.left_out.items():
+            reasons.setdefault(reason, []).append(name)
+        for reason, left in reasons.items():
+            print(f"  no longer passed, {reason}: {', '.join(left)}")
+        if preview.withheld:
+            print(f"  not passed in either mode: {', '.join(preview.withheld)}")
+    return 0
+
+
 def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
     """Register `li doctor` with argparse."""
     p = subparsers.add_parser(
@@ -563,6 +598,19 @@ def add_doctor_subparser(subparsers: argparse._SubParsersAction) -> None:
         help="With --notify-settings: the run directory to read from (default: this one).",
     )
     p.add_argument(
+        "--child-env",
+        metavar="PROVIDER",
+        nargs="?",
+        const="all",
+        choices=("all", "antigravity", "claude_code", "codex", "pi"),
+        help=(
+            "Name the environment variables an agent of PROVIDER (antigravity, claude_code, codex, "
+            "pi; default: all) would no longer be handed under child_env mode allow-list, and the "
+            "launches that mode would stop. Starts no agent and shows no value. Runs instead of "
+            "the ordinary environment checks."
+        ),
+    )
+    p.add_argument(
         "--probe-anthropic-account",
         metavar="NAME",
         help=(
@@ -581,6 +629,9 @@ def run_doctor(args: argparse.Namespace) -> int:
         return _run_notify_settings(
             getattr(args, "project_dir", None), json_output=getattr(args, "json", False)
         )
+    child_env = getattr(args, "child_env", None)
+    if child_env is not None:
+        return _run_child_env(child_env, json_output=getattr(args, "json", False))
     account = getattr(args, "probe_anthropic_account", None)
     if account is not None:
         # The probe spends a billed request and may lift a block, so it is an

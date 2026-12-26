@@ -60,6 +60,14 @@ def test_data_route_is_501_when_store_is_server_backed(tmp_path, monkeypatch):
     assert "detail" in body and "postgresql" in body["detail"]
 
 
+def _create_store(path):
+    async def create():
+        async with StateDB(path):
+            pass
+
+    _run(create())
+
+
 def test_same_route_is_200_empty_when_store_file_is_merely_absent(tmp_path, monkeypatch):
     """Same route, same shape of "nothing here" -- but this time the store is
     a local file that just has not been created, so the pre-existing empty
@@ -79,7 +87,7 @@ def test_same_route_still_answers_rows_against_an_existing_store(tmp_path, monke
     every must-refuse test above and still be wrong. A route in front of a
     store that genuinely exists must keep answering with real rows."""
     default = tmp_path / "state.db"
-    _run(StateDB(default).open())
+    _create_store(default)
     _configure(monkeypatch, default=default, url=None)
 
     client = _client()
@@ -317,7 +325,7 @@ def test_operator_startup_still_recovers_against_a_file_store(
     shuts the Operator down.
     """
     default = tmp_path / "state.db"
-    _run(StateDB(default).open())
+    _create_store(default)
     _configure(monkeypatch, default=default, url=None)
 
     from lionagi_studio.operator.coordinator import get_operator_coordinator

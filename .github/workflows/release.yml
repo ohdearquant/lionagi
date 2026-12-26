@@ -89,7 +89,7 @@ jobs:
           exit 1
         fi
     # Set up exactly as the required CI lane does, PostgreSQL included. The
-    # action comes from this workflow's own revision, as in the nightly matrix:
+    # action comes from this workflow's own revision, not from the tag:
     # a repair run tests an older tag that may predate the action, and the
     # action reads the tag's own fixture before it starts a database.
     - name: Check out the shared test setup

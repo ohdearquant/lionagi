@@ -6,11 +6,11 @@ and 4).
 
 The policy takes the shape of the Codex CLI's macOS sandbox: deny by default, reads unrestricted
 except for the paths a caller names as unreadable, writes only under the writable roots, network
-only when asked for, and the keychain service only for a policy built with ``keychain``. A policy given read roots instead allows reads
+only when asked for, and the keychain service never. A policy given read roots instead allows reads
 only under the writable roots, the read roots and a fixed system set; whether that holds is
-measured by `lionhub.tools.seatbelt_read_probe`, and no launch builds such a policy yet. Seatbelt judges the resolved path, so the roots
-and the unreadable paths are resolved before they are passed, and a read or write through a
-symlink is judged where the link points.
+measured by `lionhub.tools.seatbelt_read_probe`, and no launch builds such a policy yet. Seatbelt
+judges the resolved path, so the roots and the unreadable paths are resolved before they are passed,
+and a read or write through a symlink is judged where the link points.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ _BASE_POLICY = """(version 1)
 # The network rules leave out the keychain service (com.apple.SecurityServer): with it, a confined
 # command can ask the security tool for any item whose access list admits that tool, and making
 # the keychain files unreadable does not stop it, since the service reads them, not the command.
-# A policy that must reach it asks for `_KEYCHAIN_POLICY` with `keychain`.
+# No policy adds it (ADR-0041 Amendment 19).
 _NETWORK_POLICY = """(allow network-outbound)
 (allow network-inbound)
 (allow system-socket (socket-domain AF_UNIX))
@@ -74,13 +74,6 @@ _NETWORK_POLICY = """(allow network-outbound)
   (global-name "com.apple.SystemConfiguration.configd")
   (global-name "com.apple.TrustEvaluationAgent"))
 (allow sysctl-read (sysctl-name-regex #"^net.routetable"))
-"""
-
-# The keychain service lookup the network rules carried until they left it out. Only the
-# Antigravity CLI's policy is built with it, and only when the global settings set
-# `child_sandbox.agy_keychain` (`lionhub.agent.child_sandbox.agy_keychain_allowed`).
-_KEYCHAIN_POLICY = """(allow mach-lookup
-  (global-name "com.apple.SecurityServer"))
 """
 
 # Runs as `python -I -S -c`: the confined editor checks the descriptor it will write.
@@ -355,9 +348,8 @@ class SeatbeltPolicy:
     ``_SYSTEM_READ_LITERALS``. ``for_workspace`` adds the system directories to the read roots.
     ``read_metadata`` names paths whose metadata alone is readable under read roots:
     ``for_workspace`` puts there every path looked up on the way to the running interpreter.
-    ``keychain`` allows the lookup of the keychain service, ``_KEYCHAIN_POLICY``. ``sealed``
-    names directories inside a writable root in which nothing may be written, removed, renamed
-    or linked, and ``pinned`` directories that may not themselves be changed, removed or
+    ``sealed`` names directories inside a writable root in which nothing may be written, removed,
+    renamed or linked, and ``pinned`` directories that may not themselves be changed, removed or
     renamed, though entries may be made in them."""
 
     writable_roots: tuple[str, ...]
@@ -368,7 +360,6 @@ class SeatbeltPolicy:
     child_env: tuple[tuple[str, str], ...] = ()
     read_roots: tuple[str, ...] | None = None
     read_metadata: tuple[str, ...] = ()
-    keychain: bool = False
     sealed: tuple[str, ...] = ()
     pinned: tuple[str, ...] = ()
 
@@ -383,7 +374,6 @@ class SeatbeltPolicy:
         deny_read: Sequence[str | Path] = (),
         per_leg_uv_cache: bool = False,
         read_roots: Sequence[str | Path] | None = None,
-        keychain: bool = False,
         _command_env_names: frozenset[str] | None = None,
     ) -> SeatbeltPolicy:
         """Writes to the workspace, the uv cache, the temporary directory and ``extra_roots``; the
@@ -412,11 +402,8 @@ class SeatbeltPolicy:
         directories above them so their paths resolve, and of every directory and link on the
         way to the running interpreter, so it starts when it is reached through links outside
         the roots. A read root that is the home directory or holds it is refused, since every
-        read would then pass. ``keychain`` allows the lookup of the keychain service, so a
-        command can read any keychain item whose access list admits the program asking; the
-        caller decides it, and only the Antigravity CLI's policy passes it. A writable root
-        that holds the directory of private khive configs under the lionagi home, or lies in
-        it, is refused. The temporary directory, unless it is the workspace, may hold it: the
+        read would then pass. A writable root that holds the directory of private khive configs
+        under the lionagi home, or lies in it, is refused. The temporary directory, unless it is the workspace, may hold it: the
         directory is then sealed and the directories between it and the temporary directory
         pinned, so the process can neither change a copy nor move the directory away and make
         it again."""
@@ -482,7 +469,6 @@ class SeatbeltPolicy:
             child_env,
             readable,
             metadata,
-            keychain,
             sealed,
             pinned,
         )
@@ -591,8 +577,6 @@ class SeatbeltPolicy:
                 f'(deny network-outbound (subpath (param "DENY_READ_{i}")))\n'
                 for i in range(len(self.deny_read))
             ]
-        if self.keychain:
-            parts.append(_KEYCHAIN_POLICY)
         if self.pty:
             parts.append(_PTY_POLICY)
         # A hard link gives a file outside the roots, or in a read-only or unreadable path, a

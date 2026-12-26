@@ -1,0 +1,22 @@
+# The runtime's coverage (lionagi ADR-0147 Amendment 1 A4): every line and branch of
+# lionagi.runtime, run with `--cov-config=tests/runtime/.coveragerc`. The body of a protocol's
+# method or an overload is `...`, which never runs.
+#
+# Two branches are named one by one. Each is an `if` in a `finally` whose false side is taken
+# only when the `try` body raised, and a test takes it there (a chat ended before its first
+# message; a flow whose store refuses its open). The coverage in this environment does not count
+# that jump out of the `finally` as the branch, so it reads as never taken.
+[run]
+branch = true
+source = lionagi.runtime
+
+[report]
+fail_under = 100
+show_missing = true
+skip_covered = true
+exclude_also =
+    ^\s*(async )?def [^#]*: \.\.\.$
+partial_branches =
+    #\s*(pragma|PRAGMA)[:\s]?\s*(no|NO)\s*(branch|BRANCH)
+    ^\s*if runs:  # the record is the log's, whole, however the run ended$
+    ^\s*if _answered\(opening\):$

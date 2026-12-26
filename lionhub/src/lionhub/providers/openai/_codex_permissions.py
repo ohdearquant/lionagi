@@ -679,6 +679,9 @@ def probe_record_dir() -> Path:
 
 def codex_binary_version(binary: str) -> str | None:
     """The first ``N.N.N`` ``binary --version`` prints, or None when it cannot be read."""
+    from lionhub.providers._cli_subprocess import command_env
+
+    env = command_env()
     try:
         proc = subprocess.run(  # noqa: S603 -- the resolved CLI binary and a literal flag
             [binary, "--version"],
@@ -688,6 +691,7 @@ def codex_binary_version(binary: str) -> str | None:
             timeout=20,
             check=False,
             stdin=subprocess.DEVNULL,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None

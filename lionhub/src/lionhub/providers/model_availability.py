@@ -89,6 +89,10 @@ _SHARED_DIR = "model-lists"
 # A check waits for another check of the same home at most the listing timeout and this.
 _LOCK_GRACE = 5.0
 _LOCK_POLL = 0.1
+# How often the lock is opened before the check goes on without it. When several processes create one
+# file at the same moment relative to a directory's descriptor, macOS answers all but one of them
+# that there is no such file; the file is there at the next try.
+_LOCK_OPENS = 5
 _RECORD_MAX_BYTES = 4 * 1024 * 1024
 # The longest reason a shared record may carry into a run's answer.
 _RECORD_REASON_MAX_CHARS = 2000
@@ -168,6 +172,9 @@ def _codex_check_request(settings: Mapping[str, Any] | None) -> dict[str, Any]:
 async def _codex_availability(
     model: str, env: Mapping[str, str] | None, request: Mapping[str, Any] | None
 ) -> ModelAvailability:
+    from lionagi._errors import ConfigurationError
+    from lionhub.providers._child_environment import select_codex_login
+    from lionhub.providers._cli_subprocess import command_env
     from lionhub.providers.openai import codex as codex_module
     from lionhub.providers.openai._codex_profile import codex_home_for_env
 
@@ -177,7 +184,10 @@ async def _codex_availability(
     cli = codex_module.CODEX_CLI
     if not cli:
         return unknown("the codex CLI was not found")
-    child_env = dict(os.environ if env is None else env)
+    try:
+        child_env = command_env(env, select_codex_login)
+    except ConfigurationError as exc:
+        return unknown(f"the environment for the check could not be built ({exc})")
     try:
         home = codex_home_for_env(child_env)
     except Exception as exc:  # noqa: BLE001 - the run's own launch reports a bad home
@@ -354,9 +364,15 @@ def _open_shared(directory: Path, name: str) -> tuple[int, int] | None:
         opened.callback(os.close, directory_fd)
         if not _private_directory(os.fstat(directory_fd)):
             return None
-        lock_fd = os.open(
-            f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600, dir_fd=directory_fd
-        )
+        for left in reversed(range(_LOCK_OPENS)):
+            try:
+                lock_fd = os.open(
+                    f"{name}.lock", os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600, dir_fd=directory_fd
+                )
+                break
+            except FileNotFoundError:
+                if not left:
+                    raise
         opened.callback(os.close, lock_fd)
         if not _private_file(os.fstat(lock_fd)):
             return None

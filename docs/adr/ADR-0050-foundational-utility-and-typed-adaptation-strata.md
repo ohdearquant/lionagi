@@ -421,7 +421,8 @@ class FieldModel(Params):
   message. The default generated class name is `model_name`, then `Operable.name`,
   then `"DynamicModel"`.
 - `PydanticSpecAdapter` converts each named spec to a `FieldInfo`, collects one
-  Pydantic field validator per spec carrying `validator` metadata, calls
+  Pydantic field validator per callable in a spec's `validator` metadata (ADR-0119 D5
+  gives the order and keys of a list), calls its own
   `build_model_type(..., inherit_base=True)`, then calls `model_rebuild()`.
   Materialization rejects an unnamed or non-string spec before emitting any model;
   neutral `Operable` storage continues to allow multiple unnamed declarations.

@@ -97,7 +97,7 @@ TRIGGERS = {
     "issue-links.yml": {
         "pull_request": {
             "types": ["opened", "edited", "reopened", "synchronize", "ready_for_review"],
-            "branches": ["main", "develop", "dev/lionagi"],
+            "branches": ["main", "develop"],
         },
     },
 }
@@ -302,7 +302,7 @@ def _values(node: object, key: str) -> list[object]:
 
 
 def _yaml_files() -> list[Path]:
-    # The nightly job stages its setup action under .github, along with other
+    # The release job stages its setup action under .github, along with other
     # files from the sparse checkout. Read workflow and action definitions.
     root = WORKFLOWS.parent
     return sorted(
@@ -734,13 +734,12 @@ def _pull_request_branch_filter(parsed: object) -> bool:
     return False
 
 
-# The one event detail a required job may read: the test matrix runs 3.11 alone
-# on a documentation-only pull request into dev/lionagi, the full set on a pull
-# request into main, the two ends of the supported set on every other pull
-# request, and the full set on pushes and manual runs. It is matched as this exact text
+# The one event detail a required job may read: the test matrix runs the full set
+# on a pull request into main, the two ends of the supported set on every other
+# pull request, and the full set on pushes and manual runs. It is matched as this exact text
 # and removed before the scan, so any edit to it is refused here and has to be
 # argued again; its selections are pinned by the matrix tests below.
-SANCTIONED_TEST_MATRIX = "${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '[\"3.11\",\"3.14\"]' || (github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && github.base_ref == 'dev/lionagi') && '[\"3.11\"]' || (github.event_name == 'pull_request' && github.base_ref != 'main') && '[\"3.11\",\"3.14\"]' || '[\"3.11\",\"3.12\",\"3.13\",\"3.14\"]') }}"
+SANCTIONED_TEST_MATRIX = '${{ fromJSON((github.event_name == \'workflow_dispatch\' && inputs.python-matrix == \'endpoints\') && \'["3.11","3.14"]\' || (github.event_name == \'pull_request\' && github.base_ref != \'main\') && \'["3.11","3.14"]\' || \'["3.11","3.12","3.13","3.14"]\') }}'
 
 
 def _sanctioned_matrix_removed(parsed: object) -> object:
@@ -875,7 +874,7 @@ def test_a_required_job_cannot_gate_on_a_manual_run_input(tmp_path: Path) -> Non
 
 
 def _test_matrix_versions(
-    expression: str, *, event: str, base: str = "", code: str = "", matrix: str = ""
+    expression: str, *, event: str, base: str = "", matrix: str = ""
 ) -> list[str]:
     """Evaluate the test job's python-version expression for one event.
 
@@ -886,7 +885,6 @@ def _test_matrix_versions(
     names = {
         "github.event_name": "EVENT",
         "github.base_ref": "BASE",
-        "needs.changes.outputs.code": "CODE",
         "inputs.python-matrix": "MATRIX",
         "fromJSON": "FROM_JSON",
         "&&": " and ",
@@ -894,7 +892,7 @@ def _test_matrix_versions(
     }
     for spelling, name in names.items():
         inner = inner.replace(spelling, name)
-    scope = {"EVENT": event, "BASE": base, "CODE": code, "MATRIX": matrix, "FROM_JSON": json.loads}
+    scope = {"EVENT": event, "BASE": base, "MATRIX": matrix, "FROM_JSON": json.loads}
     return eval(inner, {"__builtins__": {}}, scope)  # noqa: S307 - the pinned text above
 
 
@@ -908,62 +906,42 @@ def test_the_test_matrix_reads_the_sanctioned_expression() -> None:
 
 
 @pytest.mark.parametrize(
-    ("event", "base", "code", "matrix", "expected"),
+    ("event", "base", "matrix", "expected"),
     [
-        ("pull_request", "dev/lionagi", "true", "", ENDS),
-        ("pull_request", "main", "true", "", FULL_SET),
-        ("pull_request", "release/x", "true", "", ENDS),
-        ("pull_request", "dev/lionagi", "false", "", ["3.11"]),
-        ("pull_request", "main", "false", "", FULL_SET),
-        ("pull_request", "release/x", "false", "", ENDS),
-        # `changes` failed or was skipped: its output is empty.
-        ("pull_request", "dev/lionagi", "", "", ENDS),
-        ("pull_request", "main", "", "", FULL_SET),
-        ("push", "", "true", "", FULL_SET),
-        ("push", "", "false", "", FULL_SET),
-        ("workflow_dispatch", "", "", "full", FULL_SET),
-        ("workflow_dispatch", "", "", "endpoints", ENDS),
+        ("pull_request", "main", "", FULL_SET),
+        ("pull_request", "release/x", "", ENDS),
+        ("push", "", "", FULL_SET),
+        ("workflow_dispatch", "", "full", FULL_SET),
+        ("workflow_dispatch", "", "endpoints", ENDS),
     ],
 )
-def test_the_test_matrix_selection(event, base, code, matrix, expected) -> None:
-    versions = _test_matrix_versions(
-        SANCTIONED_TEST_MATRIX, event=event, base=base, code=code, matrix=matrix
-    )
+def test_the_test_matrix_selection(event, base, matrix, expected) -> None:
+    versions = _test_matrix_versions(SANCTIONED_TEST_MATRIX, event=event, base=base, matrix=matrix)
     assert versions == expected
 
 
 def test_a_base_ref_read_beside_the_sanctioned_matrix_is_still_refused() -> None:
     text = _ci_gate_text()
     assert _other_switches(text) == []
-    condition = (
-        "    if: ${{ !cancelled() }}\n    runs-on: ubuntu-24.04\n    # Every job in this workflow"
-    )
-    assert text.count(condition) == 1, "the test job header in ci.yml changed; update this fixture"
-    edited = text.replace(
-        condition, condition.replace("!cancelled()", "!cancelled() && github.base_ref != ''"), 1
-    )
+    header = "    runs-on: ubuntu-24.04\n    # Every job in this workflow"
+    assert text.count(header) == 1, "the test job header in ci.yml changed; update this fixture"
+    edited = text.replace(header, "    if: github.base_ref != ''\n" + header, 1)
     assert "github.base_ref" in _other_switches(edited)
 
 
 def test_the_sanctioned_matrix_text_is_refused_anywhere_but_the_test_matrix() -> None:
     text = _ci_gate_text()
-    condition = (
-        "    if: ${{ !cancelled() }}\n    runs-on: ubuntu-24.04\n    # Every job in this workflow"
-    )
-    assert text.count(condition) == 1, "the test job header in ci.yml changed; update this fixture"
-    as_condition = text.replace(
-        condition, condition.replace("${{ !cancelled() }}", SANCTIONED_TEST_MATRIX), 1
-    )
+    header = "    runs-on: ubuntu-24.04\n    # Every job in this workflow"
+    assert text.count(header) == 1, "the test job header in ci.yml changed; update this fixture"
+    as_condition = text.replace(header, f"    if: {SANCTIONED_TEST_MATRIX}\n{header}", 1)
     assert "github.base_ref" in _other_switches(as_condition)
-    as_flag = text.replace(
-        condition, condition + f"\n    continue-on-error: {SANCTIONED_TEST_MATRIX}", 1
-    )
+    as_flag = text.replace(header, f"    continue-on-error: {SANCTIONED_TEST_MATRIX}\n{header}", 1)
     assert "github.base_ref" in _other_switches(as_flag)
 
 
 def test_an_edited_matrix_expression_is_refused() -> None:
     text = _ci_gate_text()
-    widened = SANCTIONED_TEST_MATRIX.replace("'dev/lionagi'", "'main'")
+    widened = SANCTIONED_TEST_MATRIX.replace("base_ref != 'main'", "base_ref == 'main'")
     assert widened != SANCTIONED_TEST_MATRIX
     edited = text.replace(SANCTIONED_TEST_MATRIX, widened, 1)
     assert "github.base_ref" in _other_switches(edited)
@@ -1315,7 +1293,7 @@ CI_GATE_CONDITIONAL_GATES = {
     "minimal-import": "imports",
     "compat-deps": "compat",
     "lionrs": "lionrs",
-    "lion1": "lion1",
+    "runtime": "runtime",
     "core-without-hub": "code",
 }
 
@@ -1424,7 +1402,16 @@ CI_CHANGES_FILTERS = {
         ".github/workflows/ci.yml",
     ],
     "lionrs": ["lionrs/**", ".github/workflows/ci.yml"],
-    "lion1": ["lion1/**", ".github/workflows/ci.yml"],
+    "runtime": [
+        "lionagi/runtime/**",
+        "lionagi/__init__.py",
+        "tests/runtime/**",
+        "tests/conftest.py",
+        "tests/_shared_conftest.py",
+        "pyproject.toml",
+        "uv.lock",
+        ".github/workflows/ci.yml",
+    ],
 }
 CI_CHANGES_OUTPUTS = {
     **{name: f"${{{{ steps.filter.outputs.{name} }}}}" for name in CI_CHANGES_FILTERS},
@@ -1511,25 +1498,25 @@ def test_the_changes_job_keeps_its_path_filters() -> None:
 
 def test_the_changes_job_keeps_its_outputs() -> None:
     # The aggregate reads each conditional job's flag from these outputs. An output
-    # written as a constant (`lion1: 'false'`) reports the inputs unchanged on every
+    # written as a constant (`runtime: 'false'`) reports the inputs unchanged on every
     # pull request, so the job skips and the skip is accepted.
     assert _parse(_ci_gate_text())["jobs"]["changes"]["outputs"] == CI_CHANGES_OUTPUTS
 
 
 def test_the_changes_job_outputs_pin_refuses_a_constant() -> None:
-    old = "      lion1: ${{ steps.filter.outputs.lion1 }}\n"
+    old = "      runtime: ${{ steps.filter.outputs.runtime }}\n"
     assert _ci_gate_text().count(old) == 1
-    text = _ci_gate_text().replace(old, "      lion1: 'false'\n", 1)
+    text = _ci_gate_text().replace(old, "      runtime: 'false'\n", 1)
     assert _parse(text)["jobs"]["changes"]["outputs"] != CI_CHANGES_OUTPUTS
 
 
 def test_a_repeated_filter_name_is_refused(tmp_path: Path) -> None:
     # The filters are a YAML document of their own inside the step; a second
-    # `lion1:` key would silently replace the first under a lenient parser.
-    old = "          lion1:\n"
+    # `runtime:` key would silently replace the first under a lenient parser.
+    old = "          runtime:\n"
     assert _ci_gate_text().count(old) == 1
     text = _ci_gate_text().replace(
-        old, "          lion1:\n            - 'docs/**'\n          lion1:\n", 1
+        old, "          runtime:\n            - 'docs/**'\n          runtime:\n", 1
     )
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
@@ -1541,14 +1528,14 @@ def test_a_repeated_filter_name_is_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "            - 'lion1/**'\n",
+        "            - 'lionagi/runtime/**'\n",
         "            - 'apps/studio/**'\n",
         "            - 'uv.lock'\n",
         "            - 'docs/adr/**'\n",
         "            - 'lionrs/**'\n",
         "            - 'lionhub/tests/lionhub_tests/state/conftest.py'\n",
     ],
-    ids=["lion1", "studio", "imports", "adr", "lionrs", "compat"],
+    ids=["runtime", "studio", "imports", "adr", "lionrs", "compat"],
 )
 def test_the_changes_job_pin_refuses_a_dropped_path(path: str, tmp_path: Path) -> None:
     # One arm per filter, so dropping a path from any of them is caught: a path
@@ -1707,11 +1694,15 @@ def test_no_hard_gate_may_fail_skip_or_cancel_the_aggregate(
     ("results", "outputs", "expected"),
     [
         pytest.param({}, {}, 0, id="all-success"),
-        pytest.param({"lion1": "skipped"}, {"lion1": "true"}, 1, id="conditional-changed-skip"),
-        pytest.param({"lion1": "cancelled"}, {"lion1": "true"}, 1, id="conditional-changed-cancel"),
-        pytest.param({"lion1": "failure"}, {"lion1": "true"}, 1, id="conditional-changed-failure"),
+        pytest.param({"runtime": "skipped"}, {"runtime": "true"}, 1, id="conditional-changed-skip"),
         pytest.param(
-            {"lion1": "failure"}, {"lion1": "false"}, 1, id="conditional-unchanged-failure"
+            {"runtime": "cancelled"}, {"runtime": "true"}, 1, id="conditional-changed-cancel"
+        ),
+        pytest.param(
+            {"runtime": "failure"}, {"runtime": "true"}, 1, id="conditional-changed-failure"
+        ),
+        pytest.param(
+            {"runtime": "failure"}, {"runtime": "false"}, 1, id="conditional-unchanged-failure"
         ),
         pytest.param({}, None, 1, id="changes-output-missing"),
     ],

@@ -20,7 +20,7 @@ dependencies = [
     # Markdown reader sees it, to tell call markup written as prose from markup
     # quoted as code.
     "markdown-it-py>=3.0.0",
-    "pydantic>=2.8.0",
+    "pydantic>=2.11",
     "pydantic-settings>=2.8.0",
     "toml>=0.10.2",
     "tomli>=2.0.1; python_version < '3.11'",
@@ -284,6 +284,13 @@ filterwarnings = [
     "ignore::pytest.PytestUnraisableExceptionWarning",
 ]
 
+# The hand-run mutation check of the runtime. The exports test reads module source, which
+# mutmut rewrites, so it is left out.
+[tool.mutmut]
+source_paths = ["lionagi/runtime/"]
+pytest_add_cli_args_test_selection = ["tests/runtime/"]
+pytest_add_cli_args = ["-n", "0", "--ignore=tests/runtime/test_exports.py"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -307,7 +314,6 @@ artifacts = [
 
 [tool.hatch.build]
 exclude = [
-    "lion1/*",
     "dev/*",
     "data/*",
     "notebooks/*",

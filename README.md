@@ -13,9 +13,8 @@ flows where an orchestrator plans specialist workers. Built continuously
 since 2023.
 
 > **Direction.** lionagi's underlying architecture is migrating towards lion1,
-> the runtime kept in the [`lion1/`](lion1/) directory of this repository until
-> the migration completes, while lionagi stays the package you install and
-> import. The migration is backward compatible: public imports, supported call
+> a runtime that now lives in this package as `lionagi.runtime`, while lionagi
+> stays the package you install and import. The migration is backward compatible: public imports, supported call
 > shapes and return types stay as they are, and new capabilities arrive as
 > additions. Removing a public name or behavior, or changing what a default
 > install can do, needs its own versioned compatibility decision. lionagi v1.0

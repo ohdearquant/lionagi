@@ -55,6 +55,7 @@ from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._child_environment import Login, list_applies, select_codex_login
 from lionhub.providers._cli_runtime_fields import ChildEnvironment, SecretFillSkip, SpawnCallback
 from lionhub.providers._cli_subprocess import (
     Redacted,
@@ -84,6 +85,8 @@ from lionhub.providers._subagent_admission import (
     refuse_heavy_confinement_at_light,
 )
 
+from . import _codex_project_layers
+from ._codex_command_env import EXCLUDE_KEY, command_env_exclusions
 from ._codex_permissions import (
     NETWORK_PROXY_FEATURE,
     PERMISSION_PROFILE,
@@ -3737,11 +3740,11 @@ def _provider_env_keys(providers: Any) -> set[str]:
     }
 
 
-def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[str]:
-    """The variables a codex child may read its key from: ``OPENAI_API_KEY``, every ``CODEX_*``
-    name, and the ``env_key`` of every model provider the user config or this run's ``-c``
-    overrides define. A profile file's providers arrive as overrides. The selected provider is
-    not resolved: a key one of these names is the operator's own, wherever it is defined.
+def _codex_home_auth_env(env: Mapping[str, str]) -> frozenset[str]:
+    """The variables a codex child may read its key from, before any ``-c`` override:
+    ``OPENAI_API_KEY``, every ``CODEX_*`` name, and the ``env_key`` of every model provider the
+    user config defines. The selected provider is not resolved: a key one of these names is the
+    operator's own, wherever it is defined.
 
     *env* is the child's environment after the secret fill, so a ``CODEX_HOME`` the lookup
     supplies is kept and its config is the one read."""
@@ -3753,10 +3756,87 @@ def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[s
         # An unreadable config is codex's own refusal to make; this child keeps no key it names.
         config = {}
     names |= _provider_env_keys(config.get("model_providers"))
+    return frozenset(names)
+
+
+def _codex_auth_env(plain: _PlainRequest, env: Mapping[str, str]) -> frozenset[str]:
+    """``_codex_home_auth_env`` and the ``env_key`` of every model provider this run's ``-c``
+    overrides define. A profile file's providers arrive as overrides."""
     # The overrides as codex's loader builds them, so a later override that replaces a
     # provider table also drops the env_key the earlier one named.
-    names |= _provider_env_keys(_command_line_layer(plain).get("model_providers"))
-    return frozenset(names)
+    overrides = _command_line_layer(plain).get("model_providers")
+    return _codex_home_auth_env(env) | _provider_env_keys(overrides)
+
+
+def _codex_login(request: CodexCodeRequest, plain: _PlainRequest, env: Mapping[str, str]) -> Login:
+    """The one login this run would use, for the ``child_env`` allow-list.
+
+    The selected model provider is resolved from the ``-c`` overrides over the user config in the
+    child's own home, which a run that ignores that config does not read.
+    """
+    if {name.upper() for name in request.secret_fill_skip} >= {"CODEX_API_KEY"}:
+        # Set only for a named account or home, whose stored sign-in is the login.
+        return select_codex_login(env, account=True)
+    layers = list(_command_line_layers(plain))
+    key = _selected_env_key(
+        layers, env, profile=plain.profile or None, user_config=not plain.ignore_user_config
+    )
+    return select_codex_login(env, env_key=None if request.oss else key)
+
+
+def _codex_session_login(env: Mapping[str, str], *, account: bool) -> Login:
+    """The one login an interactive codex session would use; *account* says it is the one stored
+    in a home chosen for it."""
+    if account:
+        return select_codex_login(env, account=True)
+    return select_codex_login(env, env_key=_selected_env_key([], env), interactive=True)
+
+
+def _without_login_in_commands(
+    logins: Iterable[str],
+    overrides: list[dict[str, Any]],
+    cwd: Path,
+    env: Mapping[str, str],
+    *,
+    user_config: bool = True,
+) -> list[str]:
+    """The arguments that keep the login variables *env* holds from the commands codex runs."""
+    held = [name for name in logins if name in env]
+    entries = command_env_exclusions(held, overrides, cwd=cwd, env=env, user_config=user_config)
+    return ["-c", f"{EXCLUDE_KEY}={toml_override_value(entries)}"] if entries else []
+
+
+def _selected_env_key(
+    layers: list[dict[str, Any]],
+    env: Mapping[str, str],
+    *,
+    profile: str | None = None,
+    user_config: bool = True,
+) -> str | None:
+    """The variable the selected model provider reads its key from; None when it names none.
+
+    A project's config file is not read: Codex ignores ``model_provider`` and ``model_providers``
+    there (https://learn.chatgpt.com/docs/config-file/config-advanced).
+    """
+    from lionhub.providers.model_availability import _UNSET, _resolved_provider, _setting
+
+    found: list[Mapping[str, Any]] = list(layers)
+    try:
+        if user_config:
+            found.append(_read_codex_config(codex_home_for_env(env) / "config.toml") or {})
+        found.append(_read_codex_config(_codex_project_layers._SYSTEM_CONFIG) or {})
+        provider = _resolved_provider(found, profile)
+    except ValueError as exc:
+        raise ConfigurationError(f"cannot tell which login codex would use: {exc}") from None
+    key = _setting(found, ("model_providers", provider, "env_key"))
+    if key is _UNSET:
+        return None
+    if not isinstance(key, str) or not key:
+        raise ConfigurationError(
+            f"cannot tell which login codex would use: the env_key of model provider {provider!r} "
+            "is not a variable name."
+        )
+    return key
 
 
 # TODO: migrate create_subprocess_exec + wait_for to anyio
@@ -3766,6 +3846,8 @@ async def _ndjson_from_cli(
     on_clean_exit: Callable[[str, str | None], None] | None = None,
     on_input_incomplete: Callable[[str], None] | None = None,
 ):
+    from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
+
     if CODEX_CLI is None:
         raise RuntimeError("Codex CLI not found. Install with: npm i -g @openai/codex")
     # model_copy(update=...) skips validation, so the request is reduced again here, where
@@ -3801,6 +3883,24 @@ async def _ndjson_from_cli(
         )
         cmd = [CODEX_CLI, *request._cmd_args(plain, cwd)]
         _refuse_oversized_command(cmd)
+    if resolve_child_env().mode == ALLOW_LIST and list_applies(plain.env):
+        render = prepare_argv or (lambda child_env: list(cmd))
+
+        def without_the_login(child_env):
+            argv = render(child_env)
+            login = _codex_login(request, plain, child_env)
+            # Before the closing `-- -` and after every other `-c`: codex keeps the last of a key.
+            argv[-2:-2] = _without_login_in_commands(
+                login.selected,
+                _command_line_layers(plain),
+                cwd,
+                child_env,
+                user_config=not plain.ignore_user_config,
+            )
+            _refuse_oversized_command(argv)
+            return argv
+
+        prepare_argv = without_the_login
     # Do NOT pass cwd here — Codex CLI already gets the workspace via -C <repo>;
     # setting both double-resolves to 'repo/repo'. See docs/internals/runtime.md.
     async with contextlib.aclosing(
@@ -3815,6 +3915,7 @@ async def _ndjson_from_cli(
             secret_fill_skip=request.secret_fill_skip,
             workload=plain.workload,
             auth_env=functools.partial(_codex_auth_env, plain),
+            select_login=functools.partial(_codex_login, request, plain),
             on_clean_exit=on_clean_exit,
             on_input_incomplete=on_input_incomplete,
             **({"_prepare_argv": prepare_argv} if prepare_argv is not None else {}),

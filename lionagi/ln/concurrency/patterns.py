@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import inspect
 import random
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import TypeVar
@@ -143,6 +144,10 @@ class CompletionStream:
     leaves, call ``cancel()`` on an enclosing cancel scope before the block exits,
     for example the scope ``lionagi.ln.move_on_after`` yields. A deadline alone,
     such as ``lionagi.ln.fail_after``, stops them only when it expires.
+
+    A coroutine the stream never started, because the block was cancelled or an
+    error cancelled the others while it waited for its turn, is closed when the
+    block exits, since nothing else will await it.
     """
 
     def __init__(
@@ -196,6 +201,14 @@ class CompletionStream:
             if self._task_group:
                 await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
         finally:
+            # a coroutine left unstarted would warn that it was never awaited when it is
+            # collected, inside whatever code runs then, so the stream closes it here
+            for aw in self.aws:
+                if (
+                    inspect.iscoroutine(aw)
+                    and inspect.getcoroutinestate(aw) == inspect.CORO_CREATED
+                ):
+                    aw.close()
             if self._send:
                 await self._send.aclose()
             if self._recv:

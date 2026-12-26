@@ -196,6 +196,21 @@ def _keep_the_interpreter_default_sigpipe():
             signal.signal(signal.SIGPIPE, previous)
 
 
+@pytest.fixture(autouse=True)
+def _no_child_env_notice():
+    """The child_env notice is logged by whichever launch comes first in the process, so any test
+    that reads the log could find it. Yields a call that lets it through, for a test of the notice."""
+    import logging
+
+    def drop(record):
+        return not str(record.msg).startswith("child_env: under mode allow-list")
+
+    log = logging.getLogger("lionagi.providers._cli_subprocess")
+    log.addFilter(drop)
+    yield lambda: log.removeFilter(drop)
+    log.removeFilter(drop)
+
+
 # Hypothesis: coverage instrumentation (5-10x slowdown) makes the default
 # 200ms deadline trip on async property tests. Register a "ci" profile with
 # no deadline and load it whenever coverage is active or CI=true.
@@ -322,6 +337,28 @@ def _no_child_sandbox_by_default(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         child_sandbox, "_global_settings", lambda: {"child_sandbox": {"enabled": False}}
     )
+
+
+@pytest.fixture(autouse=True)
+def _close_the_scheduler_store():
+    """Close the store connection the process-wide scheduler keeps open.
+
+    Any schedule write opens it, and only a daemon shutdown closes it. Left open, its worker
+    thread outlives the test's event loop and can fail an unrelated test later on.
+    """
+    yield
+    engine = sys.modules.get("lionhub.orchestration.scheduler.engine")
+    service = getattr(getattr(engine, "scheduler", None), "_svc", None)
+    if getattr(service, "_db", None) is None:
+        return
+    import asyncio
+
+    # A loop of its own: asyncio.run would clear the thread's current loop for later tests.
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(service.close())
+    finally:
+        loop.close()
 
 
 @pytest.fixture(autouse=True)

@@ -3,7 +3,7 @@
 
 """Whether Claude Code offers its model only one MCP server's tools, for one ``claude`` binary.
 
-ADR-0041 Amendment 9 (D2) proposes that a claude_code leg run on a computer host only when the
+ADR-0041 Amendment 9 (D2, withdrawn) proposed that a claude_code leg run on a computer host only when the
 binary the host resolves has a record showing that the launch's tool flags,
 :func:`tools_off_flags`, leave the model no tool but those of the one MCP server the host wrote.
 The proof is the list of tools in the model requests the CLI sends, never the CLI's own report of

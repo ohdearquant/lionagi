@@ -51,7 +51,7 @@ def test_the_command_writes_only_under_its_three_roots(dirs):
     )
     assert str(Path(tempfile.gettempdir()).resolve()) not in policy.writable_roots
     assert (policy.read_only, policy.read_roots, policy.child_env) == ((), None, ())
-    assert (policy.network, policy.pty, policy.keychain) == (False, False, False)
+    assert (policy.network, policy.pty) == (False, False)
     assert _policy(dirs, network=True).network is True
 
 

@@ -39,13 +39,21 @@ with their start times, the start and end times, why it ended (`exited`, `ended`
 unique indexes allow one live session per name and one per terminal; an ended row does not hold
 either.
 
-The schema version stays 11, because every writable open of the store creates missing tables. For
-a short time version 11 names two shapes on the development branch, with and without this table;
-that is allowed only because 11 has not been released, and an 11 build without the table model is
-unaffected by the table being there, since nothing it runs reads or writes it. A reader that opens
-without creating tables (a read-only open, or the compatibility open) and finds no table answers
-that there are no interactive sessions: a list is empty and `show` answers not found, never an
-error.
+The schema version stays 11. The version number changes when a build at the earlier number would
+misread, refuse or damage the store. A table or a nullable column that such a build neither reads
+nor writes stays under the number: a writable open adds it, and a reader that finds none answers
+that there is no record. So a reader that opens without creating tables (a read-only open, or the
+compatibility open) and finds no table answers that there are no interactive sessions: a list is
+empty and `show` answers not found, never an error.
+
+The row also holds `login`, how the session signed in and never a credential: `account`, `home` (a
+Codex home the profile chose), `stored` (the login kept in the machine's own Codex home) or
+`env:NAME[,NAME]`, the variables Codex could sign in with. It is a nullable column added after
+version 11 was released, under the rule above. A writable open adds it inside the transaction that
+holds the store's migration lock, so of two processes opening at once the second finds it there; a
+read-only or compatibility open never adds it. It is null on a row written before
+it, on a row such a build writes, on a Claude Code session without an account, and where Codex's
+configuration could not be read.
 
 ### D2: Start
 
@@ -113,6 +121,12 @@ exists. Its exit status is reported as a start's is. A Codex resume also refuses
 Codex home is not the one that wrote the conversation, because Codex finds a conversation only in
 the home that wrote it.
 
+Without an account, a Codex resume signs in as the row's `login` says. A session that signed in with
+a variable is handed that variable again, and the resume refuses and names it when it is not set. A
+login variable set since the start is not handed on. A resume also refuses when the Codex
+configuration now selects another login. A row with no recorded login resumes on the login stored in
+its Codex home, and a warning names the login variables left out.
+
 ### D6: End
 
 `li session end NAME` sends SIGTERM to the program, and SIGKILL after five seconds if it is still
@@ -140,12 +154,14 @@ The command line has all five commands. The machine channel and the MCP server o
 program in the caller's terminal for the life of the session, and neither the machine channel nor
 the MCP server has a terminal to give it. `li monitor` adds a line naming the live sessions under
 its table, and its machine result gains `interactive_sessions`. Studio is told of the table; it
-gets no screen for it in this record.
+gets no screen for it in this record. The table's later column, `login`, is read by no screen, and
+`show` does not print it.
 
 ### D8: Credentials and hooks
 
 The row records the account's name and never its credential. The credential reaches the program
-only in its environment, as it reaches a child agent. The variables that carry an agent's own
+only in its environment, as it reaches a child agent. As for a child agent, that environment holds
+no other credential, no Studio credential and no state-store setting. The variables that carry an agent's own
 admission are removed from that environment, so an agent started from inside the session is
 admitted on its own account and not taken for the session. Hooks the provider is configured with
 run as they do in a session started by hand; lionagi gives them no path of its own.
@@ -184,6 +200,14 @@ run as they do in a session started by hand; lionagi gives them no path of its o
 - An end of a session whose program has exited records `exited` and signals nothing.
 - A resume of a session whose first launch never recorded its program as started refuses.
 - A program ended by a signal is recorded as -N and reported as 128 + N.
+- A Codex session started with a login variable is handed it again on resume; with the variable
+  unset, or with a configuration that now selects another login, the resume starts nothing. One
+  started on an account, on a chosen home or on the stored login is handed no login variable. The
+  variable's value is nowhere in the store.
+- A store without the `login` column gains it once when several writers open it at the same time. A
+  read-only open and a compatibility open read its sessions and do not add the column. A session
+  with no recorded login resumes on the stored one, and the warning says which variables were left
+  out.
 - A Codex resume across homes refuses, and a conversation another session has claimed is not
   taken again.
 - The machine channel refuses start and resume as unavailable, and the MCP catalog lists them as
@@ -191,8 +215,9 @@ run as they do in a session started by hand; lionagi gives them no path of its o
 
 ## Alternatives considered
 
-- **A new schema version for the table.** Every reader would have to accept a version change for
-  a table only this feature reads, while version 11 is still unreleased.
+- **A new schema version for the table, or for its later column.** Every reader would have to
+  accept a version change for something only this feature reads, and a build at version 11 would
+  refuse a store it can use.
 - **Starting sessions from the MCP server.** The server has no terminal to give an interactive
   program, and a session started without one would not be interactive.
 - **A watcher process per session.** Judging liveness at each read needs no process to keep alive
@@ -208,5 +233,5 @@ lionagi passes to the real programs (`--session-id` and `--resume` for Claude Co
 unverified which of the two ids in a Codex rollout's first record `codex resume` accepts; lionagi
 records the session id and falls back to the rollout id.
 
-If a release ships schema version 11 before this record is implemented on the development branch,
-the table moves to version 12.
+This record once said the table would move to version 12 if a release shipped version 11 without it.
+That is answered: version 11 was released with the table.

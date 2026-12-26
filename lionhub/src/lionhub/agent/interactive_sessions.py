@@ -30,6 +30,7 @@ process is gone.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import signal
@@ -40,6 +41,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +59,8 @@ __all__ = (
     "validate_session_name",
 )
 
+_log = logging.getLogger(__name__)
+
 #: The providers a session can run: the two whose CLI has an interactive mode lionagi drives.
 SESSION_PROVIDERS = ("claude_code", "codex")
 #: How long ``end`` waits for a signalled session to exit before it kills it.
@@ -70,6 +74,9 @@ _POLL_SECONDS = 0.5
 _CODEX_LOOK_SECONDS = 2.0
 # The file a launcher writes the program's pid to, in the session's own directory.
 _LAUNCH_FILE = "launch.json"
+# How a row's ``login`` names the machine's own logins (see ``SessionLaunch.login``).
+_STORED_LOGIN = "stored"
+_ENV_LOGIN = "env:"
 _ROW_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
@@ -113,6 +120,12 @@ class SessionLaunch:
     account_cap: int
     codex_home: str | None
     """The Codex home the child runs under (a real path); None for Claude Code."""
+    login: str | None = None
+    """How the child signs in, in names only: ``account``, ``home`` (a Codex home chosen as the
+    login), ``stored`` (the login kept in the machine's own home) or ``env:NAME[,NAME]``. None
+    when that is not known."""
+    options: tuple[str, ...] = ()
+    """Arguments every launch carries, a resume's too."""
 
     def argv(self, conversation: str, *, resume: bool) -> list[str]:
         """The command line: a new conversation with this id, or the recorded one resumed.
@@ -129,8 +142,8 @@ class SessionLaunch:
                 argv += ["--effort", self.effort]
             return argv
         if resume:
-            return [self.binary, "resume", conversation]
-        argv = [self.binary]
+            return [self.binary, "resume", *self.options, conversation]
+        argv = [self.binary, *self.options]
         if self.model:
             argv += ["-m", self.model]
         if self.effort:
@@ -177,6 +190,49 @@ def _profile_model(profile_name: str, cwd: Path) -> tuple[str, str, str | None, 
     return provider, model, effort, profile
 
 
+def _codex_env_logins(env: Mapping[str, str]) -> tuple[str, ...] | None:
+    """The variables a Codex session with *env* could sign in with: none when it uses the login
+    its home stores. None when its configuration cannot be read, which is Codex's own refusal
+    to make."""
+    from lionagi._errors import ConfigurationError
+    from lionhub.providers.openai.codex import _codex_session_login
+
+    try:
+        login = _codex_session_login(env, account=False)
+    except ConfigurationError:
+        return None
+    names = login.selected.union(*(stop.names for stop in login.stops))
+    return tuple(sorted(name for name in names if env.get(name, "").strip()))
+
+
+def _recorded_env_logins(login: str) -> tuple[str, ...] | None:
+    """The variables a recorded *login* names; None for a login chosen by an account or a home."""
+    if login == _STORED_LOGIN:
+        return ()
+    if login.startswith(_ENV_LOGIN):
+        return tuple(login.removeprefix(_ENV_LOGIN).split(","))
+    return None
+
+
+def _login_words(names: tuple[str, ...]) -> str:
+    return ", ".join(names) if names else "the login stored in its Codex home"
+
+
+def _same_login_env(env: dict[str, str], names: tuple[str, ...]) -> dict[str, str]:
+    """*env* without the Codex logins the session did not start with; refused when one it did
+    start with is not set."""
+    from lionhub.providers._child_environment import _CODEX_LOGIN_ORDER
+
+    missing = [name for name in names if not env.get(name, "").strip()]
+    if missing:
+        raise InteractiveSessionError(
+            "conflict",
+            f"the session signed in with {', '.join(missing)}, which is not set here; set it, "
+            "or resume on an account with --account.",
+        )
+    return {k: v for k, v in env.items() if k in names or k not in _CODEX_LOGIN_ORDER}
+
+
 def plan_launch(
     provider: str,
     *,
@@ -184,27 +240,64 @@ def plan_launch(
     effort: str | None,
     account: str | None,
     codex_home: str | None = None,
+    login: str | None = None,
     parent_env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> SessionLaunch:
     """Resolve the program, the account and the child environment for one launch.
 
     The account is resolved as a leg's is (``resolve_leg_account``): a name that does not
     resolve refuses, with no fallback to the machine's own login. The two names a capped
-    account sets for admission are taken out of the child's environment.
+    account sets for admission are taken out of the child's environment, and so is everything
+    a non-interactive child agent is not handed (``_apply_child_env``, ``_withhold_from_child``).
+
+    *codex_home* alone is a home chosen as the login. With the *login* a Codex session recorded
+    (``stored`` or ``env:...``) it is only where the thread is: the session signs in as it did,
+    or is refused.
     """
+    from lionagi._errors import ConfigurationError
+    from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
+    from lionagi.settings import SettingsLocationError
+    from lionhub.agent._child_env_settings import ALLOW_LIST, resolve_child_env
     from lionhub.agent.subscription_accounts import (
         SubscriptionAccountError,
         resolve_leg_account,
+        validate_codex_home,
     )
-    from lionhub.providers._cli_subprocess import discover_cli
+    from lionhub.providers._child_environment import (
+        chosen_names,
+        take_inherited_names,
+        with_child_values,
+    )
+    from lionhub.providers._cli_subprocess import (
+        _apply_child_env,
+        _withhold_from_child,
+        claude_code_auth_env,
+        discover_cli,
+    )
     from lionhub.providers._subagent_admission import (
         SubagentAdmissionRefusedError,
         account_admission,
         without_account_names,
     )
+    from lionhub.providers.anthropic._child_env import ClaudeLaunch
+    from lionhub.providers.openai.codex import (
+        _codex_home_auth_env,
+        _codex_session_login,
+        _without_login_in_commands,
+    )
 
-    source = dict(os.environ if parent_env is None else parent_env)
+    work = Path.cwd() if cwd is None else cwd
+    options: list[str] = []
+    source = with_child_values(parent_env)
+    recorded = None
+    if codex_home is not None and login is not None:
+        recorded = _recorded_env_logins(login)
     try:
+        if recorded is not None:
+            home = validate_codex_home(codex_home)
+            source = with_child_values(_same_login_env(source, recorded), {"CODEX_HOME": home})
+            codex_home = None
         leg = resolve_leg_account(
             provider, account=account, codex_home=codex_home, parent_env=source
         )
@@ -216,9 +309,47 @@ def plan_launch(
     except SubagentAdmissionRefusedError as exc:
         raise InteractiveSessionError("invalid_input", str(exc)) from None
     env = without_account_names(env)
+    if provider == "claude_code":
+        select_login = ClaudeLaunch(
+            work, chosen_names(env), account=leg is not None, interactive=True
+        ).login
+    else:
+        select_login = partial(_codex_session_login, account=leg is not None)
+    inherited = take_inherited_names(env)
+    try:
+        lookup = resolve_secret_lookup_config().lookup
+        declared = () if lookup is None else lookup.names
+        listed, auth_env = _apply_child_env(
+            env,
+            inherited,
+            select_login,
+            claude_code_auth_env if provider == "claude_code" else _codex_home_auth_env,
+            declared,
+        )
+        if provider == "codex" and inherited is not None and resolve_child_env().mode == ALLOW_LIST:
+            logins = select_login(listed).selected
+            options = _without_login_in_commands(logins, [], work, listed)
+    except (ConfigurationError, SettingsLocationError) as exc:
+        raise InteractiveSessionError("invalid_input", str(exc)) from None
+    env = dict(listed)
+    # The lookup's names are withheld and never filled here: a session signs in as the terminal
+    # it was started from does, or on its account.
+    _withhold_from_child(env, auth_env, declared)
+    signs_in = "account" if account is not None else None if leg is None else "home"
     home = None
     if provider == "codex":
         home = os.path.realpath(env.get("CODEX_HOME") or str(Path.home() / ".codex"))
+        names = _codex_env_logins(env) if leg is None else None
+        if names is not None:
+            if recorded is not None and set(names) != set(recorded):
+                raise InteractiveSessionError(
+                    "conflict",
+                    f"the session signed in with {_login_words(recorded)}, and its Codex "
+                    f"configuration now selects {_login_words(names)}.",
+                )
+            signs_in = _ENV_LOGIN + ",".join(names) if names else _STORED_LOGIN
+        elif recorded is not None:
+            signs_in = login
     found, binary = discover_cli("claude" if provider == "claude_code" else "codex")
     if not found or binary is None:
         program = "claude" if provider == "claude_code" else "codex"
@@ -235,6 +366,8 @@ def plan_launch(
         account_pool=pool,
         account_cap=cap,
         codex_home=home,
+        login=signs_in,
+        options=tuple(options),
     )
 
 
@@ -594,6 +727,28 @@ async def _present(db: Any) -> bool:
     return await db.fetch_one(sql, {"table": _TABLE}) is not None
 
 
+async def _records_login(db: Any) -> bool:
+    """Whether the table has the ``login`` column, which a writable open adds; a store written in
+    compatibility mode may lack it, and its sessions then record no login."""
+    if db.dialect == "sqlite":
+        sql = "SELECT name FROM pragma_table_info(:table) WHERE name = 'login'"
+    else:
+        sql = (
+            "SELECT column_name AS name FROM information_schema.columns WHERE "
+            "table_schema = current_schema() AND table_name = :table AND column_name = 'login'"
+        )
+    return await db.fetch_one(sql, {"table": _TABLE}) is not None
+
+
+async def _record_login(db: Any, row_id: str, launch_no: int, login: str | None) -> None:
+    if await _records_login(db):
+        await _write(
+            db,
+            f"UPDATE {_TABLE} SET login = :login WHERE id = :id AND launch = :launch",  # noqa: S608
+            {"login": login, "id": row_id, "launch": launch_no},
+        )
+
+
 async def list_sessions(
     db: Any, *, include_ended: bool = False, limit: int = 50, persist: bool = True
 ) -> list[dict[str, Any]]:
@@ -877,6 +1032,7 @@ async def start_session(
         account=account if account is not None else loaded.account,
         codex_home=None if account is not None else loaded.codex_home,
         parent_env=parent_env,
+        cwd=work,
     )
     async with store() as db:
         if not await _present(db):
@@ -924,6 +1080,7 @@ async def start_session(
                 raise InteractiveSessionError(
                     "conflict", f"session {name!r} or this terminal was taken meanwhile."
                 ) from None
+            await _record_login(db, row_id, 1, launch.login)
         argv = launch.argv(conversation or "", resume=False)
     except BaseException:
         lease.release()
@@ -960,6 +1117,7 @@ async def resume_session(
     resolve or its slot is taken; another live session holds the terminal.
     """
     from lionagi.ln.concurrency import run_sync
+    from lionhub.agent.subscription_accounts import _CODEX_OUTRANKING_ENV
 
     validate_session_name(name)
     store = _store_factory(store)
@@ -999,7 +1157,9 @@ async def resume_session(
         effort=row.get("effort"),
         account=target,
         codex_home=row.get("codex_home") if target is None else None,
+        login=row.get("login") if target is None else None,
         parent_env=parent_env,
+        cwd=Path(cwd),
     )
     if row["provider"] == "codex" and launch.codex_home != row.get("codex_home"):
         raise InteractiveSessionError(
@@ -1009,6 +1169,16 @@ async def resume_session(
             "thread only in the home that wrote it, so a Codex session resumes on an account "
             "with the same home.",
         )
+    if row["provider"] == "codex" and target is None and row.get("login") is None:
+        given = os.environ if parent_env is None else parent_env
+        dropped = [name for name in _CODEX_OUTRANKING_ENV if given.get(name, "").strip()]
+        if dropped:
+            _log.warning(
+                "session %r has no record of how it signed in, so it resumes on the login stored "
+                "in its Codex home; not passed on: %s",
+                name,
+                ", ".join(dropped),
+            )
     lease = await _take_slot(launch)
     try:
         holder_pid, holder_started = _holder_identity()
@@ -1041,6 +1211,9 @@ async def resume_session(
                 )
             except _integrity_error():
                 changed = 0
+            if changed == 1 and target is not None:
+                # Without an account a resume keeps the row's login, or its absence.
+                await _record_login(db, row["id"], launch_no, launch.login)
         if changed != 1:
             raise InteractiveSessionError(
                 "conflict", f"session {name!r} or this terminal was taken meanwhile."

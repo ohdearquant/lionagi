@@ -105,6 +105,10 @@
       "layer": "adapter",
       "owner": "data_adapters"
     },
+    "lionagi.adapters.spec_adapters._pydantic_model": {
+      "layer": "adapter",
+      "owner": "data_adapters"
+    },
     "lionagi.adapters.spec_adapters.pydantic_field": {
       "layer": "adapter",
       "owner": "data_adapters"
@@ -113,9 +117,85 @@
       "layer": "adapter",
       "owner": "data_adapters"
     },
+    "lionagi.backends": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends._mcp_bridge": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends._transport": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.anthropic": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.catalog": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.claude_code": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.codex": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.credentials": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.markup": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.mcp_client": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.mcp_http": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.mcp_server": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.openrouter": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.config": {
       "layer": "sdk",
       "owner": "configuration"
+    },
+    "lionagi.handlers": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.builtin": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.code": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.function": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.shell": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
+    "lionagi.handlers.web": {
+      "layer": "adapter",
+      "owner": "handlers"
     },
     "lionagi.hooks": {
       "layer": "adapter",
@@ -740,6 +820,54 @@
     "lionagi.protocols.types": {
       "layer": "contracts",
       "owner": "protocol_contracts"
+    },
+    "lionagi.runtime": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime._child": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.actor": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.bus": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.chat": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.checkpoint": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.flow": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.flow.driver": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.lndl": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.record": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.runstore": {
+      "layer": "sdk",
+      "owner": "runtime"
+    },
+    "lionagi.runtime.spec": {
+      "layer": "sdk",
+      "owner": "runtime"
     },
     "lionagi.service": {
       "layer": "sdk",

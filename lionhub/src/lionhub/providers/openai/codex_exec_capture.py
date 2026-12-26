@@ -66,7 +66,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from lionhub.providers._cli_subprocess import _redact_secrets_for_log
+from lionagi._errors import ConfigurationError
+from lionhub.providers._child_environment import select_codex_login
+from lionhub.providers._cli_subprocess import _redact_secrets_for_log, command_env
 from lionhub.providers.openai import _codex_project_layers
 from lionhub.providers.openai._codex_hook_trust import (
     TRUSTED,
@@ -366,7 +368,10 @@ def capture(
     unknown = sorted(wanted - known.keys())
     if unknown:
         raise CaptureRefusedError(f"no such case {unknown!r}; the cases are {sorted(known)!r}")
-    base_env = dict(os.environ if env is None else env)
+    try:
+        base_env = command_env(env, select_codex_login)
+    except ConfigurationError as exc:
+        raise CaptureRefusedError(str(exc)) from None
     try:
         operator_home = _codex_home(base_env)
     except Exception as exc:

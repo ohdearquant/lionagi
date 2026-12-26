@@ -25,6 +25,7 @@ import lionhub.agent.child_sandbox as child_sandbox
 import lionhub.providers.google.gemini_code as gemini_code
 import lionhub.tools._seatbelt as seatbelt
 from lionagi._errors import ConfigurationError
+from lionagi.settings import user_settings_path
 from lionhub.providers.google.gemini_code import GeminiCodeRequest, _confined_agy_command
 from lionhub.tools._seatbelt import SANDBOX_EXEC, SeatbeltPolicy, seatbelt_available
 
@@ -67,30 +68,6 @@ def test_the_command_is_wrapped_in_the_sandbox(monkeypatch, tmp_path, _home):
     assert "/dev/ttys" in profile
 
 
-def test_the_keychain_service_is_out_of_the_agy_policy_by_default(monkeypatch, tmp_path):
-    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
-    work = tmp_path / "work"
-    work.mkdir()
-    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
-    assert "com.apple.SecurityServer" not in _profile(argv)
-
-
-def test_agy_keychain_gives_the_keychain_service_to_the_agy_policy_alone(monkeypatch, tmp_path):
-    # agy reads its sign-in from the login keychain through /usr/bin/security, which asks the
-    # keychain service; the setting restores that lookup for agy and for no other policy.
-    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(
-        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": True}}
-    )
-    work = tmp_path / "work"
-    work.mkdir()
-    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
-    assert '(global-name "com.apple.SecurityServer")' in _profile(argv)
-    other = SeatbeltPolicy.for_workspace(work, network=True, pty=True, per_leg_uv_cache=True)
-    assert "com.apple.SecurityServer" not in other.profile()
-
-
 def _denied(argv):
     """The paths a wrapped argv denies reading, resolved."""
     return {os.path.realpath(v) for k, v in _params(argv).items() if k.startswith("DENY_READ_")}
@@ -99,41 +76,48 @@ def _denied(argv):
 _KEYCHAIN_READS = ["~/Library/Keychains", "~/Library/Keychains/login.keychain-db", "~/Library/Mail"]
 
 
-def test_agy_keychain_leaves_the_login_keychain_folder_readable_to_agy(
-    monkeypatch, tmp_path, _home
-):
-    # /usr/bin/security reads the folder's metadata before it asks the keychain service, so a
-    # settings entry denying the folder would keep agy signed out with the service allowed.
-    block = {"agy_keychain": True, "deny_read": _KEYCHAIN_READS}
+@pytest.mark.parametrize("profile_reads", [[], ["~/Library/Keychains"]])
+def test_agy_keychain_changes_nothing_in_the_policy(monkeypatch, tmp_path, _home, profile_reads):
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
-    work = tmp_path / "work"
-    work.mkdir()
-    denied = _denied(_confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work)))
-    folder = os.path.realpath(_home / "Library" / "Keychains")
-    assert not [p for p in denied if p == folder or p.startswith(folder + os.sep)]
-    assert os.path.realpath(_home / "Library" / "Mail") in denied
-    assert os.path.realpath(_home / ".ssh") in denied
-
-
-@pytest.mark.parametrize(
-    ("block", "profile_reads"),
-    [
-        ({"deny_read": _KEYCHAIN_READS}, []),
-        ({"agy_keychain": True}, ["~/Library/Keychains"]),
-    ],
-    ids=["setting-off", "profile-entry"],
-)
-def test_the_login_keychain_folder_stays_unreadable_where_the_setting_does_not_reach(
-    monkeypatch, tmp_path, _home, block, profile_reads
-):
-    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
-    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {"child_sandbox": block})
     work = tmp_path / "work"
     work.mkdir()
     request = GeminiCodeRequest(prompt="hi", repo=work, profile_deny_read=profile_reads)
-    denied = _denied(_confined_agy_command(AGY, request))
-    assert os.path.realpath(_home / "Library" / "Keychains") in denied
+    built = []
+    for block in ({}, {"agy_keychain": False}, {"agy_keychain": True}):
+        settings = {"child_sandbox": {**block, "deny_read": _KEYCHAIN_READS}}
+        monkeypatch.setattr(child_sandbox, "_global_settings", lambda settings=settings: settings)
+        argv = _confined_agy_command(AGY, request)
+        built.append((_profile(argv), _denied(argv)))
+    assert built[0] == built[1] == built[2]
+    policy, denied = built[0]
+    assert "com.apple.SecurityServer" not in policy
+    for path in _KEYCHAIN_READS:
+        assert os.path.realpath(Path(path).expanduser()) in denied
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_launch_with_agy_keychain_on_says_it_does_nothing(monkeypatch, tmp_path, caplog, on):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(
+        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"agy_keychain": on}}
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    with caplog.at_level("WARNING"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work))
+    said = [m for m in caplog.messages if "agy_keychain" in m]
+    assert len(said) == on
+    for text in said:
+        assert f"is on in {user_settings_path(check=False)} and does nothing" in text
+        assert "Install agy 1.6.1 or newer" in text
+
+
+def test_agy_keychain_allowed_is_deprecated_and_false(monkeypatch):
+    settings = {"child_sandbox": {"agy_keychain": True}}
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: settings)
+    for given in (None, settings):
+        with pytest.warns(DeprecationWarning, match="agy_keychain_allowed is deprecated"):
+            assert child_sandbox.agy_keychain_allowed(given) is False
 
 
 @pytest.mark.parametrize(
@@ -168,8 +152,6 @@ def test_agy_keychain_must_be_true_or_false(monkeypatch, tmp_path):
     )
     with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
         _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=tmp_path))
-    with pytest.raises(ConfigurationError, match="agy_keychain must be true or false"):
-        child_sandbox.agy_keychain_allowed()
 
 
 def test_the_state_directory_is_created_before_it_is_resolved(monkeypatch, tmp_path, _home):
@@ -293,6 +275,102 @@ def test_the_cli_cannot_read_the_subscription_account_sign_ins(monkeypatch, tmp_
     denied = {v for k, v in _params(argv).items() if k.startswith("DENY_READ_")}
 
     assert {str(logins), str(token), str(codex_home)} <= denied
+
+
+@pytest.fixture
+def _usual(monkeypatch, _home):
+    """Credentials kept in ``~/.lionagi``, whose ``.env`` names a further accounts directory."""
+    monkeypatch.delenv("LIONAGI_LOGINS_DIR", raising=False)
+    home = _home.resolve()
+    usual, named, codex_home = home / ".lionagi", home / "named-logins", home / "codex-beta"
+    for directory in (usual / "logins", usual / "studio", named, codex_home):
+        directory.mkdir(parents=True)
+    files = {
+        "token": usual / "logins" / "claude-alpha",
+        "env": usual / ".env",
+        "named token": named / "claude-gamma",
+        "codex sign-in": codex_home / "auth.json",
+        "socket directory": usual / "studio" / "planted",
+    }
+    for path in files.values():
+        path.write_text("decoy\n")
+    files["env"].write_text(f"LIONAGI_LOGINS_DIR={named}\n")
+    (usual / "logins" / "accounts.toml").write_text(f'[codex.beta]\nhome = "{codex_home}"\n')
+    return files
+
+
+def _use_other(monkeypatch, tmp_path, moved):
+    """Point the run at another lionagi home, another accounts directory, or both, and return
+    the accounts directories this adds."""
+    other, accounts = (tmp_path / "one-run").resolve(), (tmp_path / "accounts").resolve()
+    (other / "logins").mkdir(parents=True)
+    accounts.mkdir()
+    added = []
+    if "home" in moved:
+        monkeypatch.setenv("LIONAGI_HOME", str(other))
+        monkeypatch.setattr("lionagi._paths.LIONAGI_HOME", other)
+        monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", other / "state.db")
+        added.append(other / "logins")
+    if "accounts" in moved:
+        monkeypatch.setenv("LIONAGI_LOGINS_DIR", str(accounts))
+        added.append(accounts)
+    return added
+
+
+@pytest.mark.parametrize("moved", ["home", "accounts", "home and accounts"])
+def test_the_usual_homes_credentials_are_denied_when_the_run_uses_another(
+    monkeypatch, tmp_path, _usual, moved
+):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    added = _use_other(monkeypatch, tmp_path, moved)
+    work = tmp_path / "work"
+    work.mkdir()
+
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work, yolo=True))
+    denied = [Path(v) for k, v in _params(argv).items() if k.startswith("DENY_READ_")]
+
+    for name, path in _usual.items():
+        assert any(path.is_relative_to(entry) for entry in denied), name
+    assert set(added) <= set(denied)  # those of the run stay denied
+
+
+@pytest.mark.skipif(not seatbelt_available(), reason="needs macOS sandbox-exec")
+def test_a_confined_command_cannot_read_the_usual_homes_credentials(monkeypatch, tmp_path, _usual):
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: {})
+    granted_temp = tmp_path / "temp"
+    granted_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(granted_temp))
+    _use_other(monkeypatch, tmp_path, "home")
+    work = tmp_path / "work"
+    work.mkdir()
+    plain = tmp_path / "plain"
+    plain.write_text("decoy\n")
+    wrapped = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work, yolo=True))
+
+    def read(path: Path) -> subprocess.CompletedProcess:
+        argv = [*wrapped[: wrapped.index(AGY)], "/bin/cat", str(path)]
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=work)
+
+    assert read(plain).stdout == "decoy\n"  # the sandbox runs, and reads what is not denied
+    for name, path in _usual.items():
+        refused = read(path)
+        assert refused.returncode != 0 and not refused.stdout, name
+        assert "Operation not permitted" in refused.stderr, name
+
+
+def test_the_cli_is_refused_when_the_usual_homes_accounts_file_cannot_be_read(
+    monkeypatch, tmp_path, _usual
+):
+    """Its sign-ins could not all be named, whichever home the run uses."""
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    _use_other(monkeypatch, tmp_path, "home")
+    (_usual["token"].parent / "accounts.toml").write_text("not toml [")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    with pytest.raises(ConfigurationError, match="sign-ins"):
+        _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work, yolo=True))
 
 
 def test_the_cli_is_refused_when_the_accounts_file_cannot_be_read(monkeypatch, tmp_path):

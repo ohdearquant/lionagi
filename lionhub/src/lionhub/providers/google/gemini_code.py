@@ -37,6 +37,7 @@ from lionagi.service.types.stream_chunk import StreamChunk
 from lionagi.settings import user_settings_path
 from lionagi.utils import to_dict
 from lionhub.providers._agentic_handlers import AgenticHandlersMixin
+from lionhub.providers._child_environment import Login, select_antigravity_login
 from lionhub.providers._cli_runtime_fields import ChildEnvironment
 from lionhub.providers._cli_subprocess import (
     GEMINI_AUTH_ENV,
@@ -88,48 +89,23 @@ _AGY_STATE_DIRS: tuple[str, ...] = ("~/.gemini/antigravity-cli",)
 #: Every other entry stays unreadable to it.
 _AGY_SIGN_IN_READS: frozenset[str] = frozenset()
 
-#: The login keychain folder. ``/usr/bin/security`` reads its metadata before it asks the
-#: keychain service, so with ``child_sandbox.agy_keychain`` the agy policy leaves it readable: an
-#: unreadable-list entry of the settings that names it, or a file in it, is left out of that policy
-#: alone. An agent profile's ``deny_read`` entry for it still holds.
-_AGY_KEYCHAIN_DIR = "~/Library/Keychains"
-
-#: What agy reports when it cannot sign in. agy 1.5.19 keeps its sign-in in the macOS login
-#: keychain and reads it through ``/usr/bin/security``. The sandbox gives agy the keychain
-#: service, and read of ``_AGY_KEYCHAIN_DIR``, only with ``child_sandbox.agy_keychain``, so
-#: without it agy cannot read a sign-in made at the console, and signing in again or retrying does
-#: not change that.
+#: What agy reports when it cannot sign in. agy 1.5.19 and 1.5.20 keep their sign-in in the macOS
+#: login keychain and read it through ``/usr/bin/security``. The sandbox never gives agy the
+#: keychain service (ADR-0041 Amendment 19), so signing in again or retrying does not help them.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
 
 
-def _agy_keychain_sign_in() -> str:
-    """Why agy cannot read a console sign-in, naming the settings file that lets it."""
-    return (
-        "agy reads its sign-in from the macOS login keychain through /usr/bin/security, and the "
-        "sandbox lionagi runs it in keeps the keychain service out of its reach, so signing in "
-        "again does not help. To let it in, set `child_sandbox: {agy_keychain: true}` in "
-        f"{user_settings_path(check=False)}; agy can then read ~/Library/Keychains, even where "
-        "child_sandbox.deny_read names it, and any command agy runs can ask /usr/bin/security "
-        "for any keychain item whose access list admits that tool."
-    )
-
-
 def _agy_sign_in_hint() -> str | None:
-    """Why a failed agy sign-in will not pass on a retry, when the sandbox is the cause: the host
-    has the sandbox and the global settings leave the keychain service out of agy's policy."""
-    from lionhub.agent.child_sandbox import agy_keychain_allowed
+    """Why a failed agy sign-in may not pass on a retry, where the sandbox can be the cause."""
     from lionhub.tools._seatbelt import seatbelt_available
 
     if not seatbelt_available():
         return None
-    try:
-        if agy_keychain_allowed():
-            return None
-    except ConfigurationError:
-        # The launch resolved the same settings, so they changed during the run; say nothing
-        # rather than guess which policy the run had.
-        return None
-    return _agy_keychain_sign_in()
+    return (
+        "An agy that keeps its sign-in in the macOS login keychain, as 1.5.19 and 1.5.20 do, cannot "
+        "read it in the sandbox lionagi runs it in, and signing in again does not change that; "
+        "install a newer agy (1.6.1 signs in without the keychain)"
+    )
 
 
 def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
@@ -169,12 +145,9 @@ def _confined_agy_argv(
     writable; the CLI and its commands get a new, empty one through ``UV_CACHE_DIR``, so a
     workspace's environment is synced before the CLI starts. The locations a CLI child may not
     read, the settings' ``child_sandbox.deny_read`` entries included, are unreadable to it too,
-    except ``_AGY_SIGN_IN_READS``, and except ``_AGY_KEYCHAIN_DIR`` and what lies in it when the
-    global settings set ``child_sandbox.agy_keychain``.
-    The agent profile's ``deny_read`` entries are unreadable to it as well. The keychain service
-    stays out of reach, and the login keychain folder as unreadable as the settings make it, unless
-    the global settings set ``child_sandbox.agy_keychain`` (``agy_keychain_allowed``), since agy
-    reads its sign-in from the login keychain.
+    except ``_AGY_SIGN_IN_READS``. The agent profile's ``deny_read`` entries are unreadable to it
+    as well. The keychain service is out of reach whatever the settings say; a launch whose global
+    settings still set ``child_sandbox.agy_keychain`` logs a warning that it does nothing.
     ``read_only`` (the agent profile's key, ADR-0041 Amendment 15) takes the working directory out
     of the writable roots, so the run writes only under the temporary directory and
     ``_AGY_STATE_DIRS``; the include directories are not writable roots either.
@@ -190,13 +163,13 @@ def _confined_agy_argv(
     """
     from lionhub.agent.child_sandbox import (
         _GEMINI_NO_SEATBELT,
+        _agy_keychain_set,
         _output_dir_root,
         _path_list,
-        agy_keychain_allowed,
         configured_deny_read,
         resolve_child_sandbox,
     )
-    from lionhub.tools._seatbelt import SeatbeltPolicy, _within, seatbelt_available
+    from lionhub.tools._seatbelt import SeatbeltPolicy, seatbelt_available
 
     profile_reads = _path_list("profile deny_read", list(profile_deny_read))
     if not seatbelt_available():
@@ -241,14 +214,14 @@ def _confined_agy_argv(
         state.append(path)
     if output_dir:
         state.append(Path(_output_dir_root(output_dir)))
-    keychain = agy_keychain_allowed()
-    keychain_dir = Path(os.path.expanduser(_AGY_KEYCHAIN_DIR))
-    deny_read = [
-        p
-        for p in configured_deny_read()
-        if p not in _AGY_SIGN_IN_READS
-        and not (keychain and _within(Path(os.path.expanduser(p)), keychain_dir))
-    ]
+    if _agy_keychain_set():
+        log.warning(
+            "child_sandbox.agy_keychain is on in %s and does nothing: the sandbox never gives "
+            "gemini-cli the keychain. Install agy 1.6.1 or newer, which signs in without it, and "
+            "remove the setting.",
+            user_settings_path(check=False),
+        )
+    deny_read = [p for p in configured_deny_read() if p not in _AGY_SIGN_IN_READS]
     deny_read += [p for p in profile_reads if p not in deny_read]
     if "=" in binary:
         # /usr/bin/env would read the path as one more variable to set.
@@ -260,7 +233,6 @@ def _confined_agy_argv(
         pty=True,
         deny_read=deny_read,
         per_leg_uv_cache=True,
-        keychain=keychain,
     )
     if roots is not None:
         policy = dataclasses.replace(
@@ -761,6 +733,7 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
                     env=leg.env if leg else None,
                     secret_fill_skip=leg.secret_fill_skip if leg else frozenset(),
                     auth_env=GEMINI_AUTH_ENV,
+                    select_login=_agy_login,
                     on_clean_exit=clean_exit,
                     _stdout_chunk=receive,
                 )
@@ -800,6 +773,28 @@ async def _probe_agy_model(model: str, profile: dict[str, Any]) -> ModelAvailabi
     return unknown("what the CLI printed is not a complete, recognized model list")
 
 
+def _agy_login(env: Mapping[str, str]) -> Login:
+    """The one login the CLI would use, for the ``child_env`` allow-list.
+
+    The CLI reads ``GEMINI_API_KEY`` only when ``modelProvider`` in its own settings file is
+    ``gemini`` (https://antigravity.google/docs/cli/installation).
+    """
+    home = env.get("HOME") or str(Path.home())
+    path = Path(home) / ".gemini" / "antigravity-cli" / "settings.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        settings = {}
+    except (OSError, ValueError, RecursionError) as exc:
+        # Only the type: a parse error can quote the file.
+        raise ConfigurationError(
+            "child_env mode allow-list cannot tell which login Antigravity CLI would use: "
+            f"{path} could not be read ({type(exc).__name__})."
+        ) from None
+    provider = settings.get("modelProvider") if isinstance(settings, dict) else None
+    return select_antigravity_login(env, api_key=provider == "gemini")
+
+
 async def _ndjson_from_cli(request: GeminiCodeRequest):
     if AGY_CLI is None:
         raise RuntimeError(
@@ -818,6 +813,7 @@ async def _ndjson_from_cli(request: GeminiCodeRequest):
             workload=request.workload,
             env=request.env,
             auth_env=GEMINI_AUTH_ENV,
+            select_login=_agy_login,
         )
     ) as stream:
         async for obj in stream:

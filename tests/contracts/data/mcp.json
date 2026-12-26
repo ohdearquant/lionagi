@@ -695,6 +695,26 @@
             "type": "string",
             "description": "With `notify_settings`: the run directory to read from (default: this one).",
             "x-flag": "--project-dir"
+          },
+          "child_env": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "antigravity",
+                  "claude_code",
+                  "codex",
+                  "pi"
+                ]
+              },
+              {
+                "const": true
+              }
+            ],
+            "x-bare-value": "all",
+            "description": "Name the environment variables an agent of PROVIDER (antigravity, claude_code, codex, pi; default: all) would no longer be handed under child_env mode allow-list, and the launches that mode would stop. Starts no agent and shows no value. Runs instead of the ordinary environment checks.",
+            "x-flag": "--child-env"
           }
         },
         "additionalProperties": false,

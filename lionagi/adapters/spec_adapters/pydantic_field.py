@@ -64,22 +64,29 @@ class PydanticSpecAdapter(SpecAdapter):
     @classmethod
     def create_field(cls, spec: Spec) -> FieldInfo:
         """Create a Pydantic FieldInfo object from Spec."""
-        from lionagi.models.field_model import FieldModel
+        from ._pydantic_model import build_field, field_annotation
 
-        fm = FieldModel(spec.base_type, metadata=spec.metadata)
-        return fm.create_field()
+        modifiers = ("nullable", "listable")
+        flags = {meta.key for meta in spec.metadata if meta.key in modifiers and meta.value}
+        nullable = "nullable" in flags
+        annotation = Any
+        if not is_sentinel(spec.base_type):
+            annotation = field_annotation(
+                spec.base_type, listable="listable" in flags, nullable=nullable
+            )
+        return build_field(spec.metadata, annotation, nullable=nullable)
 
     @classmethod
     def create_validator(cls, spec: Spec) -> dict | None:
-        """Create Pydantic field_validator from Spec metadata."""
+        """Create Pydantic validators from Spec metadata, one per entry of a list."""
         v = spec.get("validator")
         if is_sentinel(v):
             return None
 
-        from pydantic import field_validator
+        from ._pydantic_model import build_validators
 
         field_name = spec.name if isinstance(spec.name, str) else "field"
-        return {f"{field_name}_validator": field_validator(field_name)(v)}
+        return build_validators(field_name, v) or None
 
     @classmethod
     def create_model(
@@ -92,7 +99,7 @@ class PydanticSpecAdapter(SpecAdapter):
         doc: str | None = None,
     ) -> type[BaseModel]:
         """Generate Pydantic BaseModel from Operable."""
-        from lionagi.models._build_model import build_model_type
+        from ._pydantic_model import build_model_type
 
         use_specs = op.get_specs(include=include, exclude=exclude)
         for index, spec in enumerate(use_specs):
@@ -113,9 +120,14 @@ class PydanticSpecAdapter(SpecAdapter):
             use_fields = {cast(str, i.name): cls.create_field(i) for i in use_specs}
 
             validators = {}
+            ordered_validators = []
             for spec in use_specs:
                 validator = cls.create_validator(spec)
-                if validator:
+                if not validator:
+                    continue
+                if isinstance(spec.get("validator"), list):
+                    ordered_validators.append(validator)
+                else:
                     validators.update(validator)
 
             result = build_model_type(
@@ -125,6 +137,7 @@ class PydanticSpecAdapter(SpecAdapter):
                 inherit_base=True,
                 doc=doc,
                 validators=validators,
+                ordered_validators=ordered_validators,
             )
             result.model_rebuild()
             return result

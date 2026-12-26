@@ -30,6 +30,9 @@
     "lionagi/adapters/spec_adapters/_protocol.py": [
       "__all__ = (\"SpecAdapter\",)"
     ],
+    "lionagi/adapters/spec_adapters/_pydantic_model.py": [
+      "__all__ = (\"build_field\", \"build_model_type\", \"build_validators\", \"field_annotation\")"
+    ],
     "lionagi/adapters/spec_adapters/pydantic_field.py": [
       "__all__ = (\"PydanticSpecAdapter\",)"
     ],
@@ -71,6 +74,12 @@
     ],
     "lionagi/adapters/spec_adapters/_protocol.py": [
       "SpecAdapter"
+    ],
+    "lionagi/adapters/spec_adapters/_pydantic_model.py": [
+      "build_field",
+      "build_model_type",
+      "build_validators",
+      "field_annotation"
     ],
     "lionagi/adapters/spec_adapters/pydantic_field.py": [
       "PydanticSpecAdapter"

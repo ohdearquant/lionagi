@@ -37,6 +37,7 @@ from lionhub.state.lifecycle.deliveries import (
 )
 from tests._state_seed import seed_progression_session
 
+from ._patient_prune import let_prune_wait
 from ._pg_cleanup import drop_test_database
 from .conftest import require_postgres_driver
 from .test_terminal_delivery_retention import CONSUMER, _mixed_session, _terminal
@@ -466,6 +467,7 @@ async def test_postgresql_prune_waits_for_an_uncommitted_acknowledgement(
     pg_url, monkeypatch, tmp_path, archive
 ):
     """The ACK ledger lock makes the debt check see an ACK that commits while prune waits."""
+    let_prune_wait(monkeypatch)
     async with _fresh_store(pg_url, monkeypatch) as (store_url, raw_url):
         if archive:
             monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
@@ -514,6 +516,7 @@ async def test_postgresql_prune_waits_for_an_uncommitted_registration(
     """The consumer lock makes the debt check see a consumer registered while prune waits."""
     from lionhub.serve.cli.state import _prune
 
+    let_prune_wait(monkeypatch)
     async with _fresh_store(pg_url, monkeypatch) as (store_url, raw_url):
         if entry == "explicit-archive":
             monkeypatch.setattr(settings, "PRUNE_ARCHIVE_DIR", tmp_path)
@@ -561,6 +564,8 @@ async def test_postgresql_prune_waits_for_an_uncommitted_registration(
                 work = db_maintenance.prune_terminal_sessions_by_id(["late-consumer"])
             async with _pruning(work) as prune:
                 await _wait_for_blocked(probe, writer, "terminal_consumers", "ShareLock", prune)
+                # Past the prune's own 250 ms lock timeout, as a slow runner would be.
+                await asyncio.sleep(0.3)
                 await tx.commit()
                 result = await asyncio.wait_for(prune, 5)
                 if entry == "cli":

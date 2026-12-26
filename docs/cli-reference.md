@@ -51,6 +51,7 @@ worker.
 | `li profile show NAME [--check-availability]` | Inspect the configured agent model and its resolved Antigravity CLI name; with the flag, check a codex or Antigravity model against the account the profile runs on. Add `--machine` for the profile record. |
 | `li session {start,resume,end,list,show}` | Run a profile's Claude Code or Codex model interactively in this terminal under a name, on a named account; `list`, `show` and `end` also answer with `--machine` ([ADR-0143](adr/ADR-0143-named-interactive-sessions.md)) |
 | `li doctor` | Check installation, dependencies, Studio reachability, writable state, and the codex sandbox probe record ([details](#codex-sandbox-probe-record)) |
+| `li doctor --child-env [PROVIDER]` | Name the environment variables an agent would no longer inherit under the `child_env` allow-list, and the launches it would stop ([details](#which-variables-an-agent-inherits)) |
 | `li doctor --probe-anthropic-account NAME` | Send one billed request on a named account blocked for low credit or its spend limit and clear its block only on a 2xx response; runs only from an interactive terminal |
 
 For a Gemini CLI profile, ordinary inspection reports `cli_model.name`,
@@ -413,6 +414,44 @@ started the agent exits; the line counts it, as in `all 3/30 (1 cleanup pending)
 under `subagents` reports `cleanup_pending` and `available`, the room the next admission finds.
 
 ---
+
+### Which variables an agent inherits
+
+A Claude Code, Codex, Antigravity or Pi agent starts with the environment of the process that
+launched it, less the credentials that are not its provider's. The `child_env` key of the global
+`~/.lionagi/settings.yaml` changes that to a list of names:
+
+```yaml
+child_env:
+  mode: allow-list   # default: inherit
+  pass: [MY_BUILD_FLAG]
+```
+
+Under `allow-list`:
+
+- An agent is handed the listed names that are set, the names in `pass`, and the one login it signs in
+  with. The list covers the shell, locale, proxy, certificate and common build tool variables, and is
+  in [ADR-0041](adr/ADR-0041-agent-specification-and-branch-construction.md), Amendment 20.
+- A value a Python caller sets in `agent_env` still arrives.
+- A launch whose login cannot be settled does not start. The error names the variable, never its
+  value. Two logins an interactive session could choose between, a proxy address with a user name in
+  it, and a provider address beside a named account are examples.
+- `pass` holds exact names. It cannot add a second login, a name declared in `secrets.lookup`, a Studio
+  credential or a state-store setting.
+- Codex is told to keep the login out of the commands it runs.
+- A Claude Code launch that loads the project's settings files does not start, interactive sessions
+  included. lionagi has no record yet that those files cannot send the login elsewhere. An agent
+  confined by `child_sandbox` does not load them, and starts.
+
+The key is read from the global file only: in a project file it is ignored with one warning. A
+malformed value stops every agent launch.
+
+`li doctor --child-env` shows what the mode would change before you select it. For each kind of launch,
+ordinary, interactive and on each named account, it prints the login the agent would use, the names it
+would no longer be handed with the reason, and what would stop it. `PROVIDER` is `antigravity`,
+`claude_code`, `codex` or `pi`; without it all four are shown. `--json` prints the same as JSON. It
+starts no agent and prints no value. While the mode is `inherit`, the first agent launch the list would
+change logs one line that names this command.
 
 ## `li team`
 

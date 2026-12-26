@@ -1,5 +1,11 @@
 {
   "environment_lookups": {
+    "lionhub/src/lionhub/providers/_child_env_preview.py": [
+      "os.environ.get:key"
+    ],
+    "lionhub/src/lionhub/providers/_cli_subprocess.py": [
+      "os.environ.get:name"
+    ],
     "lionhub/src/lionhub/providers/_subagent_admission.py": [
       "os.environ.get:AGENT_DEPTH_ENV",
       "os.environ:AGENT_DEPTH_ENV"
@@ -16,6 +22,10 @@
       "os.environ.get:\"TMPDIR\"",
       "os.environ:\"TMPDIR\"",
       "os.environ:\"TMPDIR\""
+    ],
+    "lionhub/src/lionhub/providers/anthropic/claude_settings_probe.py": [
+      "os.environ.get:\"PATH\"",
+      "os.environ.get:\"PATH\""
     ],
     "lionhub/src/lionhub/providers/openai/codex_sandbox_probe.py": [
       "os.environ.get:\"HOME\"",
@@ -38,6 +48,12 @@
     ],
     "lionhub/src/lionhub/providers/_chat_schemas.py": [
       "__all__ = (\"OpenAIChatCompletionsRequest\", \"uses_developer_messages\")"
+    ],
+    "lionhub/src/lionhub/providers/_child_env_preview.py": [
+      "__all__ = ()"
+    ],
+    "lionhub/src/lionhub/providers/_child_environment.py": [
+      "__all__ = (\n    \"Inherited\",\n    \"LaunchStop\",\n    \"Login\",\n    \"inherit\",\n    \"select_antigravity_login\",\n    \"select_claude_code_login\",\n    \"select_codex_login\",\n    \"select_pi_login\",\n)"
     ],
     "lionhub/src/lionhub/providers/_empty_turn.py": [
       "__all__ = (\n    \"EMPTY_TURN_KEY\",\n    \"STDERR_TAIL_CHARS\",\n    \"empty_turn_chunk\",\n    \"empty_turn_error\",\n    \"is_empty_turn\",\n)"
@@ -78,6 +94,9 @@
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    \"AnthropicMessagesEndpoint\": (\"messages\", None),\n    \"ClaudeCodeCLIEndpoint\": (\"claude_code\", None),\n    \"ClaudeCodeRequest\": (\"claude_code\", None),\n    \"CreateMessageRequest\": (\"messages\", None),\n    \"stream_claude_code_cli\": (\"claude_code\", None),\n}",
       "__getattr__, __dir__, __all__ = _bind_lazy_exports(globals())"
     ],
+    "lionhub/src/lionhub/providers/anthropic/_child_env.py": [
+      "__all__ = ()"
+    ],
     "lionhub/src/lionhub/providers/anthropic/_config.py": [
       "__all__ = (\n    \"AnthropicConfigs\",\n    \"ClaudeCodeConfigs\",\n    \"ANTHROPIC_CONTEXT_WINDOWS\",\n    \"CLAUDE_CODE_CONTEXT_WINDOWS\",\n)"
     ],
@@ -107,6 +126,9 @@
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_read_probe.py": [
       "__all__ = (\n    \"PLACEHOLDER_API_KEY\",\n    \"REQUIRED_ARMS\",\n    \"SHARED_ARMS\",\n    \"TMPDIR_PINS\",\n    \"TOOL_ARMS\",\n    \"MessagesStandIn\",\n    \"ProxyRecorder\",\n    \"denies_reads_by_default\",\n    \"launch_read_rules\",\n    \"main\",\n    \"probe\",\n    \"read_record_dir\",\n    \"read_record_path\",\n    \"require_passing_read_record\",\n    \"run_claude\",\n    \"tool_states\",\n    \"write_record\",\n)"
+    ],
+    "lionhub/src/lionhub/providers/anthropic/claude_settings_probe.py": [
+      "__all__ = (\n    \"PROBE_COMMAND\",\n    \"REQUIRED_ARMS\",\n    \"main\",\n    \"probe\",\n    \"settings_record_dir\",\n    \"settings_record_path\",\n    \"settings_record_problem\",\n    \"write_record\",\n)"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [
       "__all__ = (\n    \"REQUIRED_ARMS\",\n    \"SERVER_NAME\",\n    \"ToolListStandIn\",\n    \"main\",\n    \"parse_extra_flag\",\n    \"probe\",\n    \"tool_shape\",\n    \"tools_off_flags\",\n    \"tools_record_dir\",\n    \"tools_record_path\",\n    \"write_record\",\n)"
@@ -267,6 +289,9 @@
     "lionhub/src/lionhub/providers/openai/_audio_schemas.py": [
       "__all__ = (\"AudioSpeechRequest\", \"AudioTranscriptionRequest\")"
     ],
+    "lionhub/src/lionhub/providers/openai/_codex_command_env.py": [
+      "__all__ = (\"EXCLUDE_KEY\", \"command_env_exclusions\")"
+    ],
     "lionhub/src/lionhub/providers/openai/_codex_hook_trust.py": [
       "__all__ = (\n    \"DISABLED\",\n    \"EVENT_LABELS\",\n    \"HASH_CONFIRMED\",\n    \"MODIFIED\",\n    \"REFUSED_STATUSES\",\n    \"TRUSTED\",\n    \"UNCONFIRMED\",\n    \"UNREADABLE\",\n    \"UNTRUSTED\",\n    \"DeclaredHook\",\n    \"HookTrust\",\n    \"HookTrustReport\",\n    \"hook_hash\",\n    \"hook_identity\",\n    \"hook_trust_for_env\",\n    \"hook_trust_report\",\n)"
     ],
@@ -390,6 +415,27 @@
       "classify_openai_chat_model",
       "uses_developer_messages"
     ],
+    "lionhub/src/lionhub/providers/_child_env_preview.py": [
+      "LaunchPreview",
+      "preview_child_env"
+    ],
+    "lionhub/src/lionhub/providers/_child_environment.py": [
+      "Inherited",
+      "LaunchStop",
+      "Login",
+      "chosen_names",
+      "inherit",
+      "list_applies",
+      "refuse_stopped_launch",
+      "select_antigravity_login",
+      "select_claude_code_login",
+      "select_codex_login",
+      "select_no_login",
+      "select_pi_login",
+      "stop_words",
+      "take_inherited_names",
+      "with_child_values"
+    ],
     "lionhub/src/lionhub/providers/_cli_subprocess.py": [
       "CLIExitError",
       "Redacted",
@@ -397,10 +443,12 @@
       "build_declarative_cli_args",
       "claude_code_auth_env",
       "cli_fallback_bin_dirs",
+      "command_env",
       "declarative_cli_flags",
       "discover_cli",
       "end_child_group",
       "env_as_the_spawn_encodes_it",
+      "judge_child_env",
       "make_cli_flag",
       "message_entries",
       "ndjson_from_cli",
@@ -417,7 +465,8 @@
       "spawned_create_time",
       "spawned_pgid",
       "unencodable_env_entry",
-      "validate_message_prompt"
+      "validate_message_prompt",
+      "withheld_today"
     ],
     "lionhub/src/lionhub/providers/_empty_turn.py": [
       "empty_turn_chunk",
@@ -467,6 +516,10 @@
       "AG2NlipEndpoint",
       "AG2NlipRequest",
       "call_nlip_remote"
+    ],
+    "lionhub/src/lionhub/providers/anthropic/_child_env.py": [
+      "ClaudeLaunch",
+      "setting_sources"
     ],
     "lionhub/src/lionhub/providers/anthropic/_config.py": [
       "AnthropicConfigs",
@@ -540,6 +593,14 @@
       "require_passing_read_record",
       "run_claude",
       "tool_states",
+      "write_record"
+    ],
+    "lionhub/src/lionhub/providers/anthropic/claude_settings_probe.py": [
+      "main",
+      "probe",
+      "settings_record_dir",
+      "settings_record_path",
+      "settings_record_problem",
       "write_record"
     ],
     "lionhub/src/lionhub/providers/anthropic/claude_tools_probe.py": [
@@ -706,6 +767,9 @@
     "lionhub/src/lionhub/providers/openai/_audio_schemas.py": [
       "AudioSpeechRequest",
       "AudioTranscriptionRequest"
+    ],
+    "lionhub/src/lionhub/providers/openai/_codex_command_env.py": [
+      "command_env_exclusions"
     ],
     "lionhub/src/lionhub/providers/openai/_codex_hook_trust.py": [
       "DeclaredHook",
