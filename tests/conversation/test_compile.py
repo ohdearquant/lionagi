@@ -104,6 +104,21 @@ def compiled(b, asked, shown, blocks, model):
     return [(t.role, as_sent(t.content)) for t in (*made.history, *made.inputs)]
 
 
+def test_plain_content_is_shown_in_place_of_the_system_message():
+    b = OldBranch(system="You are x.")
+    plain = b.msgs.create_instruction(instruction="one", plain_content="just this")
+    after = b.msgs.create_instruction(instruction="two")
+    model = SimpleNamespace(tool_result_max_chars=None)
+    for made in (in_1x, compiled):
+        assert made(b, plain, [], None, model) == [("user", "just this")]
+        assert "You are x." in made(b, after, [], None, model)[0][1]
+    b.messages.include(plain)
+    b.messages.include(AssistantResponse.from_response("yes"))
+    for made in (in_1x, compiled):
+        said = [text for _, text in made(b, after, [], None, model)]
+        assert said[:2] == ["just this", "yes"] and "You are x." not in said[2]
+
+
 @pytest.mark.parametrize("hundred", range(6))
 def test_the_request_is_the_one_1x_makes(hundred):
     compared = refused = 0

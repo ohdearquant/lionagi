@@ -134,6 +134,10 @@ def compile_chat(
 ) -> Compiled:
     """The messages of `progression`, or of the Branch's own view, then `instruction`.
 
+    The system message is shown at the head of the first instruction. When that one has `plain_content`,
+    which is shown as it is and in place of everything else the instruction holds, the model does not see
+    the system message, as in 1.x.
+
     `blocks` are what the context providers gathered for this call. `model` says how much of a tool's
     result it is shown (`tool_result_max_chars`).
     """

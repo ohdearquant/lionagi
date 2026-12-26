@@ -13,15 +13,21 @@ from tests.runtime.conftest import _LEAKED
 
 _ADDRESS = "object at 0x7f8d4a9463e0"
 _RUNTIME = Path(__file__).resolve().parents[2] / "lionagi" / "runtime"
-# what starts a child process, opens a pipe or hands out a descriptor number (from which a file is
-# opened by number, the files `_LEAKED` ignores): the modules; the calls whose names are their own;
+# what starts a child process, opens a socket or a pipe, or hands out a descriptor number (from which a
+# file is opened by number, the files `_LEAKED` ignores): the modules; the calls whose names are their own;
 # and the calls of `os`, whose names (`system`, `pipe`, `open`) other objects share, so they count
 # only off `os`, under any name it is imported as, or imported from it
-_SPAWNING_MODULES = {"subprocess", "multiprocessing", "pty", "concurrent.futures.process"}
+_SPAWNING_MODULES = {
+    "subprocess", "multiprocessing", "pty", "concurrent.futures.process",
+    "socket", "ssl", "http.client", "httpx", "aiohttp",
+}  # fmt: skip
 _SPAWNING_CALLS = {
     "create_subprocess_exec", "create_subprocess_shell", "subprocess_exec", "subprocess_shell",
     "connect_read_pipe", "connect_write_pipe", "ProcessPoolExecutor", "fdopen", "fileno",
     "mkstemp",
+    "create_connection", "create_server", "create_unix_connection", "create_unix_server",
+    "create_datagram_endpoint", "open_connection", "open_unix_connection", "start_server",
+    "start_unix_server", "connect_accepted_socket", "sock_connect",
 }  # fmt: skip
 _OS_CALLS = {
     "fork", "forkpty", "pipe", "pipe2", "popen", "posix_spawn", "posix_spawnp", "system",
@@ -31,8 +37,8 @@ _OS_CALLS = {
 
 
 def _spawns(source: str) -> list[str]:
-    """Each import of a module that starts processes, and each use of a call that starts one,
-    opens a pipe or hands out a descriptor number, in `source`."""
+    """Each import of a module that starts processes or opens sockets, and each use of a call that
+    does, opens a pipe or hands out a descriptor number, in `source`."""
     tree = ast.parse(source)
     os_names = {
         a.asname or a.name
@@ -58,9 +64,9 @@ def _spawns(source: str) -> list[str]:
 
 
 def test_the_runtime_starts_no_process_and_holds_no_descriptor_so_such_a_leak_is_another_modules():
-    """The child-process and file filters in `_LEAKED` rest on this: were a runtime module to start
-    a process, open a pipe or open a file by descriptor number, its own leak would be ignored with
-    the others. Such a change takes those entries out of `_LEAKED` first.
+    """The child-process, socket and file filters in `_LEAKED` rest on this: were a runtime module to
+    start a process, open a socket or a pipe, or open a file by descriptor number, its own leak would be
+    ignored with the others. Such a change takes those entries out of `_LEAKED` first.
 
     `_child` is the one module that does: it starts the programs of the backends and the handlers.
     No other module of the runtime uses it, so no test here runs it; its own are the backends'."""
@@ -73,6 +79,10 @@ def test_the_runtime_starts_no_process_and_holds_no_descriptor_so_such_a_leak_is
     assert _spawns("import os as o\no.system('x')\n") == ["system"]
     assert sorted(_spawns("import os\nopen(os.open('p', 0))\nf.fileno()\n")) == ["fileno", "open"]
     assert _spawns("import tempfile\ntempfile.mkstemp()\n") == ["mkstemp"]
+    assert _spawns("import socket\nfrom asyncio import open_connection\n") == [
+        "socket",
+        "open_connection",
+    ]
     assert _spawns("run.profile.system.strip()\nself.pipe = None\nstore.open()\n") == []
     assert _spawns("os = Store()\nos.open()\nos.pipe()\n") == []  # `os` not imported is not it
     modules = sorted(_RUNTIME.rglob("*.py"))
@@ -99,6 +109,9 @@ def _ignored(text: str) -> bool:
         f"Exception ignored in: <sqlite3.Connection {_ADDRESS}>",
         f"Exception ignored while finalizing database connection <sqlite3.Connection {_ADDRESS}>: None",
         "Exception ignored in: <socket.socket fd=-1, family=2, type=1, proto=6>",
+        "Exception ignored in: <function _SelectorTransport.__del__ at 0x7f8d4a9463e0>",
+        "Exception ignored while calling deallocator <function _SelectorTransport.__del__ at "
+        "0x7f8d4a9463e0>: None",
         "Exception ignored in: <function BaseEventLoop.__del__ at 0x7f8d4a9463e0>",
         "Exception ignored while calling deallocator <function BaseEventLoop.__del__ at "
         "0x7f8d4a9463e0>: None",
@@ -117,6 +130,8 @@ def _ignored(text: str) -> bool:
         "sqlite",
         "sqlite-3.14",
         "socket",
+        "socket-transport",
+        "socket-transport-3.14",
         "event-loop",
         "event-loop-3.14",
         "child-transport",
@@ -139,8 +154,6 @@ def test_a_leak_from_another_module_is_ignored_in_each_wording(text):
         "Exception ignored while finalizing generator <generator object at 0x7f8d4a9463e0>: None",
         "Exception ignored while finalizing database connection <Other object at 0x7f8d4a9463e0>: None",
         "Exception ignored while calling deallocator <function Actor.__del__ at 0x7f8d4a9463e0>: None",
-        "Exception ignored while calling deallocator <function _SelectorTransport.__del__ at "
-        "0x7f8d4a9463e0>: None",
         "Exception ignored in: <_io.FileIO name='/tmp/store.db' mode='rb' closefd=True>",
         "Exception ignored while finalizing file <_io.FileIO name='/tmp/store.db' mode='rb' "
         "closefd=True>: None",
@@ -150,7 +163,6 @@ def test_a_leak_from_another_module_is_ignored_in_each_wording(text):
         "generator",
         "not-a-connection",
         "own-finalizer-3.14",
-        "socket-transport-3.14",
         "file-by-path",
         "file-by-path-3.14",
     ],

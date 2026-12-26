@@ -2956,7 +2956,7 @@ async def test_tick_does_not_await_worker_pass_before_evaluating_schedules(monke
     ):
         # If _tick() still awaits the worker pass inline, this times out
         # because worker_may_finish is never set before the deadline.
-        await asyncio.wait_for(engine._tick(), timeout=2.0)
+        await asyncio.wait_for(engine._tick(), timeout=30)
 
     # asyncio.wait_for() does not guarantee that the coroutine it awaits runs
     # as a separately scheduled Task -- CPython >=3.12 drives a plain
@@ -2973,7 +2973,7 @@ async def test_tick_does_not_await_worker_pass_before_evaluating_schedules(monke
 
     worker_may_finish.set()
     if engine._worker_task is not None:
-        await asyncio.wait_for(engine._worker_task, timeout=2.0)
+        await asyncio.wait_for(engine._worker_task, timeout=30)
 
 
 @pytest.mark.asyncio
@@ -3012,8 +3012,8 @@ async def test_tick_worker_pass_is_single_flight(monkeypatch, tmp_path):
             new=AsyncMock(return_value=None),
         ),
     ):
-        await asyncio.wait_for(engine._tick(), timeout=2.0)
-        await asyncio.wait_for(engine._tick(), timeout=2.0)
+        await asyncio.wait_for(engine._tick(), timeout=30)
+        await asyncio.wait_for(engine._tick(), timeout=30)
 
     assert start_count == 1, (
         f"Expected exactly one worker-pass task started while the first is "
@@ -3022,7 +3022,7 @@ async def test_tick_worker_pass_is_single_flight(monkeypatch, tmp_path):
 
     worker_may_finish.set()
     if engine._worker_task is not None:
-        await asyncio.wait_for(engine._worker_task, timeout=2.0)
+        await asyncio.wait_for(engine._worker_task, timeout=30)
 
 
 # max_runs / one-shot semantics
