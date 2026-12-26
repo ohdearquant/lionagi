@@ -4,7 +4,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Operable
@@ -15,7 +15,8 @@ from lionagi.operations.parse.parse import (
     prepare_parse_kws,
 )
 from lionagi.operations.parse.parse import parse as _parse
-from lionagi.operations.types import ParseParam
+from lionagi.operations.schema.json_structure import JsonStructure
+from lionagi.operations.types import ParseParam, SchemaRejectedError
 
 
 # Test models (not pytest test classes - don't start with "Test")
@@ -33,12 +34,84 @@ class OutputModel(BaseModel):
     summary: str
 
 
+class Settings(BaseModel):
+    """One field to answer, and others that have a default."""
+
+    name: str
+    note: str | None
+    retries: int = 3
+    tags: list[str] = Field(default_factory=lambda: ["none"])
+    level: str | None = "low"
+
+
+class AllDefaults(BaseModel):
+    retries: int = 3
+    level: str = "low"
+
+
 # P0 - Critical Coverage Tests
 
 
 async def parse(branch, **kws):
     _kws = prepare_parse_kws(branch, **kws)
     return await _parse(branch, **_kws)
+
+
+class TestAFieldTheReplyLeavesOut:
+    """It keeps the default of the model, and no request is made to ask for it."""
+
+    @pytest.mark.parametrize("handle_unmatched", ["force", "fill"])
+    async def test_keeps_its_default_without_asking_the_model(
+        self, make_mocked_branch_for_parse, handle_unmatched
+    ):
+        branch = make_mocked_branch_for_parse()
+        with patch.object(type(branch), "chat", AsyncMock()) as chat:
+            got = await parse(
+                branch,
+                text='{"name": "a", "retrys": 5}',
+                request_type=Settings,
+                handle_unmatched=handle_unmatched,
+            )
+        assert got.model_dump() == {
+            "name": "a",
+            "note": None,  # no default to keep, so it is filled
+            "retries": 5,
+            "tags": ["none"],
+            "level": "low",
+        }
+        assert got.model_fields_set == {"name", "note", "retries"}
+        chat.assert_not_awaited()
+
+    def test_keeps_its_default_in_a_structure(self):
+        structure = JsonStructure(Settings)
+        assert structure.parse('{"name": "a"}').retries == 3
+        assert structure.parse('{"name": "a"}', fuzzy_match_params=True).level == "low"
+
+    @pytest.mark.parametrize(
+        "text, response_format",
+        [
+            ('{"note": "x"}', Settings),  # name has no default
+            ('{"name": "a", "retries": null}', Settings),  # said to be null, not left out
+            ('{"error": "I cannot"}', AllDefaults),  # an answer to something else
+        ],
+    )
+    def test_a_reply_that_does_not_fit_is_still_refused(self, text, response_format):
+        with pytest.raises(SchemaRejectedError):
+            _validate_dict_or_model(text, response_format, True)
+
+    def test_a_value_named_to_fill_with_is_used(self):
+        params = {"handle_unmatched": "force", "fill_value": "9", "fill_mapping": {"level": "high"}}
+        got = _validate_dict_or_model('{"name": "a", "tags": []}', Settings, params)
+        assert (got.note, got.retries, got.level) == ("9", 9, "high")
+
+        got = _validate_dict_or_model('{"name": "a"}', Settings, {**params, "fill_value": None})
+        assert (got.retries, got.level) == (3, "high")
+
+    def test_the_keys_of_a_dict_format_are_filled(self):
+        assert _validate_dict_or_model('{"a": 1}', {"a": int, "b": int}, True) == {
+            "a": 1,
+            "b": None,
+        }
 
 
 class TestBasicParsing:
