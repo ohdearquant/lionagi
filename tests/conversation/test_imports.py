@@ -95,6 +95,6 @@ assert c.iModel.__module__ == "lionagi.conversation.model"
 """
     ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert ran.returncode == 0, ran.stderr
-    assert package.__all__ == ("Branch", "Session", "iModel")
+    assert package.__all__ == ("Branch", "Session", "ToolCall", "Turn", "iModel")
     with pytest.raises(AttributeError, match="no attribute 'Actor'"):
         package.Actor

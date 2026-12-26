@@ -8,15 +8,15 @@
     "lionagi/conversation/__init__.py": [
       "from typing import TYPE_CHECKING",
       "from lionagi.ln._lazy_init import lazy_import",
-      "__all__ = (\"Branch\", \"Session\", \"iModel\")",
-      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"Session\": (\"session\", None),\n    \"iModel\": (\"model\", None),\n}",
+      "__all__ = (\"Branch\", \"Session\", \"ToolCall\", \"Turn\", \"iModel\")",
+      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"Session\": (\"session\", None),\n    \"ToolCall\": (\"_turns\", None),\n    \"Turn\": (\"_turns\", None),\n    \"iModel\": (\"model\", None),\n}",
       "def __getattr__(name: str) -> object:\n    return lazy_import(name, _LAZY_MAP, __name__, globals())"
     ],
     "lionagi/conversation/_budget.py": [
       "__all__ = (\"TokenBudget\", \"context_window\", \"token_budget\")"
     ],
     "lionagi/conversation/_chat.py": [
-      "__all__ = (\"Admission\", \"Held\", \"admitted\", \"chat\")"
+      "__all__ = (\"Admission\", \"Held\", \"actor_of\", \"admitted\", \"chat\", \"inside\", \"lent\", \"working\")"
     ],
     "lionagi/conversation/_clone.py": [
       "__all__ = (\"cloned\",)"
@@ -30,11 +30,20 @@
     "lionagi/conversation/_notices.py": [
       "__all__ = (\"Notices\",)"
     ],
+    "lionagi/conversation/_operation.py": [
+      "__all__ = (\"operation\", \"streamed\")"
+    ],
     "lionagi/conversation/_saved.py": [
       "__all__ = (\"made\", \"stored\")"
     ],
     "lionagi/conversation/_slots.py": [
       "__all__ = (\"Slots\",)"
+    ],
+    "lionagi/conversation/_tools.py": [
+      "__all__ = (\"Tools\",)"
+    ],
+    "lionagi/conversation/_turns.py": [
+      "__all__ = (\"ToolCall\", \"Turn\", \"answered\", \"asked\", \"over\", \"requested\", \"words\")"
     ],
     "lionagi/conversation/branch.py": [
       "__all__ = (\"Branch\",)"
@@ -55,8 +64,12 @@
     "lionagi/conversation/_chat.py": [
       "Admission",
       "Held",
+      "actor_of",
       "admitted",
-      "chat"
+      "chat",
+      "inside",
+      "lent",
+      "working"
     ],
     "lionagi/conversation/_clone.py": [
       "cloned"
@@ -73,12 +86,28 @@
     "lionagi/conversation/_notices.py": [
       "Notices"
     ],
+    "lionagi/conversation/_operation.py": [
+      "operation",
+      "streamed"
+    ],
     "lionagi/conversation/_saved.py": [
       "made",
       "stored"
     ],
     "lionagi/conversation/_slots.py": [
       "Slots"
+    ],
+    "lionagi/conversation/_tools.py": [
+      "Tools"
+    ],
+    "lionagi/conversation/_turns.py": [
+      "ToolCall",
+      "Turn",
+      "answered",
+      "asked",
+      "over",
+      "requested",
+      "words"
     ],
     "lionagi/conversation/branch.py": [
       "Branch"

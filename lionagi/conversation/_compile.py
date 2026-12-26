@@ -21,6 +21,7 @@ from lionagi.protocols.messages import (
     Instruction,
     InstructionContent,
 )
+from lionagi.protocols.messages._context import _carries_context, _shown_once, _without_context
 from lionagi.protocols.messages._result_projection import _projection_session, _ProjectionSession
 from lionagi.protocols.messages._result_render import _ResultItem, _ToolResultTail
 from lionagi.protocols.messages.message import Message, MessageContent
@@ -147,6 +148,7 @@ def compile_chat(
     entries: list[_Entry] = []
     results: list[ActionResponse] = []
     asked = False  # whether the message before is an instruction, itself shown or not
+    once, shown = _shown_once(), False  # what a loop shows in the first instruction that has it
     for uid in branch.progression if progression is None else progression:
         message = stored[uid]
         if isinstance(message, ActionResponse):
@@ -163,12 +165,18 @@ def compile_chat(
         elif isinstance(message, Instruction):
             if not asked:
                 entry = _Entry(message)
+                if once and _carries_context(message, once):
+                    if shown:
+                        entry.change(prompt_context=_without_context(message, once))
+                    shown = True
                 if results:
                     _with_results(entry, results, projection)
                 entries.append(entry)
             results, asked = [], True
 
     current = _Entry(instruction, copy=instruction.content)
+    if shown and _carries_context(instruction, once):
+        current.change(prompt_context=_without_context(instruction, once))
     if results:
         _with_results(current, results, projection)
     entries.append(current)
