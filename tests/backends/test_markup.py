@@ -278,6 +278,14 @@ def test_arguments_are_read_back_under_the_names_they_came_with(arguments):
         assert [(la.name, la.args) for la in p.lacts] == [("echo", arguments)] and not p.problems
 
 
+def test_an_argument_is_written_bare_where_python_takes_its_name_and_else_in_quotes():
+    args = {"path": 1, "class": 2, "page-url": 3}
+    calls = [{"id": "c1", "function": {"name": "echo", "arguments": json.dumps(args)}}]
+    text = native_calls_text("", calls, {"echo": "echo"})
+    assert text.strip() == "<lact c1>echo(path=1, 'class'=2, 'page-url'=3)</lact>"
+    assert parse(text).lacts[0].args == args
+
+
 def test_a_parameter_of_deepseeks_markup_is_read_under_its_own_name():
     args = {"page-url": "a", "from": 1, "class": "no JSON"}
     written = "".join(

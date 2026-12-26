@@ -158,6 +158,7 @@ async def test_a_result_a_long_run_took_out_of_view_can_be_brought_back():
         "<lact x1>look(n=2)</lact>",
         '<lact x2>context.show(refs=["c0"])</lact>',
         '<lact x3>context.show(refs=["nobody"])</lact>',
+        "<lact x4>context.show(what=1)</lact>",  # refused before it is run
         "done",
     )
     branch = Branch(chat_model=model, tools=[Handler(Look, look, effect="read")])
@@ -171,6 +172,7 @@ async def test_a_result_a_long_run_took_out_of_view_can_be_brought_back():
     # they move the model's view and are no calls of the conversation
     assert [m.content.function for m in messages if isinstance(m, ActionRequest)] == ["look"] * 2
     assert "nobody" in str(model.shown[4][-1])
+    assert "x4" in str(model.shown[5][-1])
 
 
 async def test_a_handler_taken_to_another_branch_does_what_it_did():
@@ -181,7 +183,10 @@ async def test_a_handler_taken_to_another_branch_does_what_it_did():
     first = Branch(chat_model=Model(), tools=[Handler(Look, look)])
     clone = first.clone()
     other = Branch(chat_model=Model(), tools=list(clone.tools.values()))
-    for branch in (first, clone, other):
+    copied = clone.tools["look"].model_copy()
+    another = Branch(chat_model=Model(), tools=[copied])
+    assert another.tools["look"] is copied
+    for branch in (first, clone, other, another):
         [answer] = await branch.act(asked)
         assert answer.output == "saw 1"
 
