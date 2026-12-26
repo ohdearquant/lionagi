@@ -115,6 +115,21 @@ def test_main_passes_on_a_matching_list_and_fails_on_a_shortened_one(tmp_path, c
     assert "tests/b.py was added to the list" in capsys.readouterr().out
 
 
+def test_main_prints_why_a_module_that_is_not_listed_failed(tmp_path, capsys):
+    failing = _entry(failures=1, hub=1)
+    report = _report({"tests/a.py": failing, "tests/b.py": failing})
+    report["quoted"] = {
+        name: [{"test": f"{name}::test_it", "text": f"line one\nE   the error of {name}"}]
+        for name in report["modules"]
+    }
+    argv = ["--report", str(_write(tmp_path, "report.json", json.dumps(report)))]
+    argv += ["--list", str(_write(tmp_path, "list.txt", "tests/a.py\n"))]
+    assert check.main(argv) == 1
+    said = capsys.readouterr().out
+    assert said.endswith("--- tests/b.py::test_it\nline one\nE   the error of tests/b.py\n")
+    assert "the error of tests/a.py" not in said
+
+
 def test_main_cannot_check_without_a_report(tmp_path):
     listed = _write(tmp_path, "list.txt", "")
     assert check.main(["--report", str(tmp_path / "absent.json"), "--list", str(listed)]) == 2
@@ -172,6 +187,11 @@ def test_the_plugin_refuses_the_hub_and_attributes_only_its_failures(tmp_path):
     modules = report["modules"]
     assert modules["test_other_failure.py"]["failures"] == 1
     assert modules["test_passes.py"] == _entry()
+    quoted = report["quoted"]
+    assert set(quoted) == check.hub_modules(report)
+    [lazy] = quoted["test_lazy_hub.py"]
+    assert lazy["test"] == "test_lazy_hub.py::test_lazy_hub" and "no provider" in lazy["text"]
+    assert check.REFUSAL_MARK in quoted["test_hub_at_import.py"][0]["text"]
 
 
 def test_without_the_plugin_the_hub_imports_and_nothing_is_reported(tmp_path):
