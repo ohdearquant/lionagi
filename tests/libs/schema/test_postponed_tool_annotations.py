@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import typing
 from types import ModuleType
+
+import pytest
 
 from lionagi.libs.schema.function_to_schema import function_to_schema
 from lionagi.protocols.action.manager import ActionManager
@@ -112,11 +115,12 @@ def test_postponed_types_are_inferred_independently_without_evaluation(monkeypat
     )
     params = function_to_schema(sample)["function"]["parameters"]
     assert calls == []
+    either = params["properties"].pop("union")
+    assert [one["type"] for one in either["anyOf"]] == ["array", "object"]
     assert {k: v["type"] for k, v in params["properties"].items()} == {
         "effect": "string",
         "missing": "Absent",
         "malformed": "string",
-        "union": "string",
         "qualified": "MyModel",
         "deep": "MyModel",
         "call": "string",
@@ -127,3 +131,64 @@ def test_postponed_types_are_inferred_independently_without_evaluation(monkeypat
         "quoted": "number",
         "known": "boolean",
     }
+
+
+NUMBER, TEXT, NULL = ({"type": name} for name in ("number", "string", "null"))
+MAYBE = {"anyOf": [NUMBER, NULL]}
+
+
+def array(items):
+    return {"type": "array", "items": items}
+
+
+class Item:
+    pass
+
+
+@pytest.mark.parametrize(
+    ("spelled", "schema"),
+    [
+        ("int | None", MAYBE),
+        ("None | int", {"anyOf": [NULL, NUMBER]}),
+        ("Optional[int]", MAYBE),
+        ("typing.Optional[int]", MAYBE),
+        ("Optional['int']", MAYBE),
+        ("Optional[int | str]", {"anyOf": [NUMBER, TEXT, NULL]}),
+        ("Union[int, str, None]", {"anyOf": [NUMBER, TEXT, NULL]}),
+        ("int | float", NUMBER),  # one JSON type, so nothing to choose from
+        ("Item | None", {"anyOf": [{"type": "Item"}, NULL]}),
+        ("None", NULL),
+        ("Literal['a', 'b']", {**TEXT, "enum": ["a", "b"]}),
+        ("Literal['a'] | None", {"anyOf": [{**TEXT, "enum": ["a"]}, NULL]}),
+        ("Literal['a', 1, None]", {"enum": ["a", 1, None]}),
+        ("Literal[b'a']", TEXT),  # JSON has no bytes
+        ("Annotated[int | None, 'how many']", MAYBE),
+        ("list", array({})),
+        ("list[int]", array(NUMBER)),
+        ("List[int]", array(NUMBER)),
+        ("list['int']", array(NUMBER)),
+        ("List['int']", array(NUMBER)),
+        ("list[int | None]", array(MAYBE)),
+        ("list[list[str]] | None", {"anyOf": [array(array(TEXT)), NULL]}),
+        ("list[Any]", array({})),
+        ("tuple[int, ...]", array(NUMBER)),
+        ("tuple[int, str]", array({"anyOf": [NUMBER, TEXT]})),
+        ("Tuple[()]", array({})),
+        ("dict[str, int]", {"type": "object"}),
+        ("typing.Dict[str, int]", {"type": "object"}),
+        # No information is what a parameter without an annotation has.
+        ("Any", TEXT),
+        ("typing.Any", TEXT),
+        ("Any | None", TEXT),
+    ],
+)
+@pytest.mark.parametrize("postponed", [False, True])
+def test_a_typing_construct_gives_a_json_schema(spelled, schema, postponed):
+    names = {**vars(typing), "typing": typing, "Item": Item}
+    source = f"def sample(item: {spelled}): pass"
+    flags = {} if postponed else {"dont_inherit": True}
+    exec(compile(source, "<sample>", "exec", **flags), names)
+    assert isinstance(names["sample"].__annotations__["item"], str) is postponed
+    params = function_to_schema(names["sample"])["function"]["parameters"]
+    assert params["properties"] == {"item": {**schema, "description": None}}
+    assert params["required"] == ["item"]
