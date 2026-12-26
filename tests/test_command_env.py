@@ -139,7 +139,7 @@ def test_builtin_provider_credential_names_are_filtered_without_registration():
         for endpoint in provider.endpoints
         if (name := endpoint.settings["api_key_env"]) is not None
     }
-    assert len(declared) == 11
+    assert len(declared) == 12
     assert declared <= credential_env_names(settings_type=AppSettings)
 
 
@@ -198,6 +198,7 @@ def test_owned_sources_supply_names_without_constructing_or_resolving_secrets(mo
             "OLLAMA_API_KEY",
             "EXA_API_KEY",
             "TAVILY_API_KEY",
+            "CONTEXT_DEV_API_KEY",
             "FIRECRAWL_API_KEY",
             "PERPLEXITY_API_KEY",
             "GROQ_API_KEY",

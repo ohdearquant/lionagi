@@ -149,6 +149,7 @@ _CLASS_DECORATORS = frozenset(
         "lionhub.providers.ag2._config.AG2Configs.NLIP._declare",
         "lionhub.providers.anthropic._config.AnthropicConfigs.MESSAGES._declare",
         "lionhub.providers.anthropic._config.ClaudeCodeConfigs.CLI._declare",
+        "lionhub.providers.context_dev._config.ContextDevConfigs.SEARCH._declare",
         "lionhub.providers.deepseek._config.DeepSeekConfigs.CHAT._declare",
         "lionhub.providers.exa._config.ExaConfigs.CONTENTS._declare",
         "lionhub.providers.exa._config.ExaConfigs.FIND_SIMILAR._declare",
