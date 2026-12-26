@@ -11,6 +11,7 @@ from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.config import settings
 from lionagi.ln import AlcallParams
+from lionagi.ln._utils import quick_factory
 from lionagi.ln.types import Unset
 from lionagi.models.field_model import FieldModel
 from lionagi.operations._api_hooks import _durable_identifier
@@ -122,18 +123,18 @@ class Branch(Element, Relational):
     _prompt_cache_tail_skip: Any = PrivateAttr(None)
     _hooks: Any = PrivateAttr(None)
     _persist_message_update: Any = PrivateAttr(None)
-    _pending_hook_bus_entries: list = PrivateAttr(default_factory=list)
+    _pending_hook_bus_entries: list = PrivateAttr(default=[])
     _hook_bus_synced_to: Any = PrivateAttr(None)
     _hook_bus_synced_count: int = PrivateAttr(0)
-    _hook_bus_registered: list = PrivateAttr(default_factory=list)
+    _hook_bus_registered: list = PrivateAttr(default=[])
     _memory: MemoryStore | None = PrivateAttr(None)
     _owning_session_id: Any = PrivateAttr(None)
     _capabilities: Any = PrivateAttr(None)
     _loop_control: "LoopControl | None" = PrivateAttr(None)
-    _signal_tasks: list = PrivateAttr(default_factory=list)
+    _signal_tasks: list = PrivateAttr(default=[])
     _context_providers: "ContextProviderRegistry | None" = PrivateAttr(None)
     _last_context_report: ContextVar[Any] = PrivateAttr(
-        default_factory=lambda: ContextVar("last_context_report", default=None)
+        default_factory=quick_factory(lambda: ContextVar("last_context_report", default=None))
     )
     _last_context_report_fallback: Any = PrivateAttr(None)
     # Calls running on this Branch, a call part of another included; see _IndependentCall.

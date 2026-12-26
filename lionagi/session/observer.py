@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING, Any
 from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln.concurrency import Lock, maybe_await
 from lionagi.ln.types import Filter, RoleFilter, TypeFilter, all_of
-from lionagi.protocols._concepts import Observable, Observer
+from lionagi.protocols._concepts import Observer
 
+from ..protocols.generic.element import _is_observable
 from ..protocols.generic.flow import Flow
 from ..protocols.generic.progression import Progression
 from .signal import Signal
@@ -405,7 +406,7 @@ class SessionObserver(Observer):
 
     async def emit(self, event: Any) -> list[Any]:
         """Gate -> store -> route -> dispatch. Event filtering by the gate is deprecated."""
-        if not isinstance(event, Observable):
+        if not _is_observable(event):
             event = Signal(data=event)
         payload = _payload(event)
 
