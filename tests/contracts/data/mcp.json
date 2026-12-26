@@ -2343,6 +2343,12 @@
             "default": false,
             "x-flag": "--legacy"
           },
+          "check_live": {
+            "type": "boolean",
+            "description": "Also compare each row's live columns with the spec stored for it. A row that would launch differently is reported DRIFTED with the names of the columns, never their values; one that cannot be compared is reported UNCHECKED. The document still holds the spec.",
+            "default": false,
+            "x-flag": "--check-live"
+          },
           "output": {
             "type": "string",
             "description": "Write the ScheduleSet YAML here (default: stdout).",
@@ -2354,7 +2360,16 @@
             "x-flag": "--report"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-mutually-exclusive": [
+          {
+            "parameters": [
+              "legacy",
+              "check_live"
+            ],
+            "required": false
+          }
+        ]
       }
     },
     "schedule get": {

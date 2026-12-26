@@ -710,7 +710,7 @@ _REGISTERED: tuple[Verb, ...] = (
     _machine(
         "schedule export",
         "Convert schedule rows into ScheduleSet documents, returned inline.",
-        admits=("legacy",),
+        admits=("legacy", "check_live"),
     ),
     # ── observability reads ──────────────────────────────────────────────────
     Verb(

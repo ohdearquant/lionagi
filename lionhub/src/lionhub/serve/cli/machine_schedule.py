@@ -408,14 +408,16 @@ def _export(argv: list[str]) -> dict[str, Any]:
                     flows_dir=Path.cwd() / "exported-flows",
                     manifest_dir=Path.cwd(),
                 )
-            return build_managed_export_document([r for r in rows if is_managed_row(r)])
+            return build_managed_export_document(
+                [r for r in rows if is_managed_row(r)], check_live=known.check_live
+            )
 
     docs, lines = asyncio.run(_collect())
     report = [
         {"qualified_name": line.qualified_name, "status": line.status, "message": line.message}
         for line in lines
     ]
-    return {
+    result = {
         "documents": [
             {"project": doc.metadata.project, "yaml": dump_schedule_set_yaml(doc)} for doc in docs
         ],
@@ -423,6 +425,10 @@ def _export(argv: list[str]) -> dict[str, Any]:
         "blocked_count": sum(1 for line in lines if line.status == "BLOCKED"),
         "ready_count": sum(1 for line in lines if line.status == "READY"),
     }
+    if known.check_live:
+        for status in ("DRIFTED", "UNCHECKED"):
+            result[f"{status.lower()}_count"] = sum(1 for line in lines if line.status == status)
+    return result
 
 
 # ── mutating subcommands ─────────────────────────────────────────────────────

@@ -488,6 +488,99 @@ async def test_failed_row_write_leaves_sweepable_orphan(attachments, monkeypatch
     assert not orphan.exists()
 
 
+def _logged_errors(caplog):
+    return [record.exc_info[1] for record in caplog.records if record.exc_info]
+
+
+@pytest.mark.parametrize("value", ["lots", "0"])
+async def test_an_unusable_limit_is_reported_as_configuration(
+    attachments, monkeypatch, caplog, value
+):
+    conversation = (await attachments.store.create_conversation())["id"]
+    name = "LIONAGI_STUDIO_OPERATOR_ATTACHMENT_MAX_ROOT_BYTES"
+    monkeypatch.setenv(name, value)
+    with pytest.raises(OperatorStoreError, match=f"misconfigured: {name} must be"):
+        await attachments.upload(conversation, _unread())
+    assert name in caplog.text
+    assert attachment_storage._STAGING == {}
+
+
+async def test_a_storage_failure_logs_its_cause(attachments, monkeypatch, caplog):
+    conversation = (await attachments.store.create_conversation())["id"]
+    cause = OSError("disk is gone")
+
+    def fail(*args):
+        raise cause
+
+    monkeypatch.setattr(attachment_storage, "_publish_file", fail)
+    with pytest.raises(OperatorStoreError, match="^Could not store the Operator attachment.$"):
+        await attachments.upload(conversation, _png())
+    assert _logged_errors(caplog) == [cause]
+
+
+async def test_a_delete_that_leaves_the_file_is_an_error_and_logs_its_cause(
+    attachments, monkeypatch, caplog
+):
+    conversation = (await attachments.store.create_conversation())["id"]
+    stored = await attachments.upload(conversation, _png())
+    cause = PermissionError("could not unlink")
+
+    def fail(*args):
+        raise cause
+
+    monkeypatch.setattr(attachment_storage, "_unlink_file", fail)
+    with pytest.raises(OperatorStoreError, match="Could not remove"):
+        await attachments.delete(conversation, stored.id)
+    assert _logged_errors(caplog) == [cause]
+    assert (attachments.root / conversation / stored.id).exists()
+    assert await _stored_ids(attachments) == []
+
+
+@pytest.mark.parametrize("unclaimed", [True, False])
+async def test_a_file_the_sweep_cannot_remove_does_not_keep_it_from_the_others(
+    attachments, monkeypatch, caplog, unclaimed
+):
+    conversation = (await attachments.store.create_conversation())["id"]
+    directory = attachments.root / conversation
+    names = [(await attachments.upload(conversation, _png())).id for _ in range(3)]
+    if not unclaimed:
+        async with open_db(str(attachments.store.path())) as db:
+            await db.execute("DELETE FROM studio_operator_attachments")
+            await db.commit()
+    unlink = os.unlink
+    refused = []
+
+    def refuse_first(name, *, dir_fd=None):
+        if not refused or name == refused[0]:
+            refused.append(name)
+            raise PermissionError("could not unlink")
+        return unlink(name, dir_fd=dir_fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", refuse_first)
+        await attachments.sweep(now=time.time() + 25 * 60 * 60)
+    assert refused[0] in names
+    assert [file.name for file in directory.iterdir()] == [refused[0]]
+    errors = _logged_errors(caplog)
+    assert errors and all(isinstance(error, PermissionError) for error in errors)
+
+
+async def test_a_failed_sweep_is_logged_with_its_cause(attachments, monkeypatch, caplog):
+    cause = RuntimeError("sweep broke")
+
+    async def fail(self):
+        raise cause
+
+    async def stop(_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(OperatorAttachments, "sweep", fail)
+    monkeypatch.setattr(operator, "sleep", stop)
+    with pytest.raises(asyncio.CancelledError):
+        await operator._sweep_attachments()
+    assert _logged_errors(caplog) == [cause]
+
+
 async def test_operator_attachment_schema_keeps_native_state_version(tmp_path):
     path = str(tmp_path / "state.sqlite3")
     async with open_db(path) as db:

@@ -4342,6 +4342,8 @@ async def _run_agent(
         _terminal_status = "completed"
         _terminal_exc: BaseException | None = None
         _propagating = False
+        # Until a turn starts no branch snapshot is saved, so there is nothing to resume.
+        _turn_started = False
         _direct_notice_sent = False
 
         async def _deliver_direct_notice() -> None:
@@ -4499,6 +4501,7 @@ async def _run_agent(
                 if _write_run_manifest is not None:
                     _write_run_manifest(run_manifest)
                 _first_turn_timeout = _leg_time_left()
+                _turn_started = True
                 try:
                     res = await _api_turn(prompt, _first_turn_timeout)
                 except Exception as refused:
@@ -4741,12 +4744,15 @@ async def _run_agent(
             if _api_turn is None:
 
                 async def _first_turn() -> object:
+                    nonlocal _turn_started
+                    turn_timeout = _leg_time_left()
+                    _turn_started = True
                     return await branch.operate(
                         instruction=prompt,
                         stream_persist=True,
                         persist_dir=str(run.stream_dir),
                         snapshot_dir=str(run.branches_dir),
-                        timeout=_leg_time_left(),
+                        timeout=turn_timeout,
                         **_idle,
                         **({"images": images} if images else {}),
                         **({"repo": cwd} if cwd else {}),
@@ -4902,7 +4908,10 @@ async def _run_agent(
             write_terminal_cause(exc)
             from lionhub.orchestration.console import warn
 
-            warn(f"agent {_timed_out_after(attempt_timeout)}")
+            warn(
+                f"agent {_timed_out_after(attempt_timeout)}"
+                + ("" if _turn_started else ", before its first turn started")
+            )
             last = branch.msgs.last_response
             res = (last.response if last else "") or None
         except BaseException as exc:
@@ -4938,7 +4947,10 @@ async def _run_agent(
                 if _write_run_manifest is not None:
                     _write_run_manifest(run_manifest)
             will_auto_resume = (
-                _terminal_status == "timed_out" and resume_on_timeout and not _auto_resumed
+                _terminal_status == "timed_out"
+                and resume_on_timeout
+                and not _auto_resumed
+                and _turn_started
             )
             if _heartbeat_task is not None:
                 _heartbeat_task.cancel()
@@ -5210,11 +5222,18 @@ async def _run_agent(
         # reports its own failures rather than raising for exactly that reason: a
         # run that finished still owes its answer to whoever asked to be told, and
         # an unwritable convenience pointer is not a reason to withhold it.
-        save_last_branch_pointer(run.run_id, branch_id)
+        # Without a turn this run saved no branch, and `-c` keeps the last one that was.
+        if _turn_started:
+            save_last_branch_pointer(run.run_id, branch_id)
 
         session_id = live.get("session_id") if live else None
 
-        if _terminal_status == "timed_out" and resume_on_timeout and not _auto_resumed:
+        if (
+            _terminal_status == "timed_out"
+            and resume_on_timeout
+            and not _auto_resumed
+            and _turn_started
+        ):
             from lionhub.orchestration.console import warn
 
             continuation_options = {}
