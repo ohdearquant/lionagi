@@ -50,7 +50,10 @@ def main(given: list[str] | None = None) -> int:
     parser.add_argument(
         "--model", required=True, help="PROVIDER/MODEL, or a server's own name for it"
     )
-    parser.add_argument("--base-url", help="a server that speaks the OpenAI chat protocol")
+    parser.add_argument(
+        "--base-url",
+        help="a server that speaks the OpenAI chat protocol: https, or http on this machine alone",
+    )
     parser.add_argument(
         "--key-file", help="a file with the key; else the provider's variable is read"
     )

@@ -106,6 +106,15 @@ def test_a_server_that_wants_no_key_is_sent_none(ran, monkeypatch):
     assert not request.has_header("Authorization") and KEY not in str(request.header_items())
 
 
+@pytest.mark.parametrize(
+    "address",
+    ["http://models.example/v1", "http://10.0.0.7:8000/v1", "http://127.0.0.1@models.example/v1"],
+)
+def test_no_key_leaves_this_machine_over_plain_http(ran, address):
+    code, out, err = ran("--model", "m", "--base-url", address, "--key-file", str(ran.key), "one")
+    assert (code, out, ran.sent) == (1, "", []) and "http to a loopback address" in err
+
+
 def test_an_error_does_not_show_the_key(ran):
     said = io.BytesIO(json.dumps({"error": f"{KEY} is not a key"}).encode())
     ran.answer = urllib.error.HTTPError("http://127.0.0.1:1", 401, "no", {}, said)
