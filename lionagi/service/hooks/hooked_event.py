@@ -8,6 +8,7 @@ from contextvars import ContextVar
 import sniffio
 from pydantic import PrivateAttr
 
+from lionagi.ln._utils import quick_factory
 from lionagi.ln.concurrency import CancelScope, get_cancelled_exc_class, move_on_after
 from lionagi.ln.concurrency.errors import shield_quietly
 from lionagi.protocols.types import DataLogger, Event, EventStatus
@@ -57,7 +58,9 @@ class HookedEvent(Event):
     _pre_invoke_hook_event: HookEvent = PrivateAttr(None)
     _post_invoke_hook_event: HookEvent = PrivateAttr(None)
     _stream_terminal_state: ContextVar = PrivateAttr(
-        default_factory=lambda: ContextVar("stream_terminal_state", default=_NO_STREAM_CONTEXT)
+        default_factory=quick_factory(
+            lambda: ContextVar("stream_terminal_state", default=_NO_STREAM_CONTEXT)
+        )
     )
     _last_stream_terminal_state: StreamTerminalState | None = PrivateAttr(None)
 

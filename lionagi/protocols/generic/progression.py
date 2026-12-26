@@ -149,7 +149,7 @@ class Progression(Element, Ordering[T], Generic[T]):
         title="Name",
         description="A human-readable identifier for the progression.",
     )
-    _members: set[UUID] = PrivateAttr(default_factory=set)
+    _members: set[UUID] = PrivateAttr(default=set())
     # Length of `order` as of the last known-good `_members` sync; detects
     # wholesale replacement (`p.order = deque(...)`). See
     # docs/internals/core.md, "Progression membership sync" — membership

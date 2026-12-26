@@ -11,6 +11,7 @@ from pydantic import Field, PrivateAttr, model_validator
 from typing_extensions import Self  # noqa: UP035
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError
+from lionagi.ln._utils import quick_factory
 
 from .element import ID, Element
 from .pile import Pile
@@ -37,8 +38,8 @@ class Flow(Element, Generic[E, P]):
         default_factory=Pile,
         description="Workflow stages as named progressions.",
     )
-    _progression_names: dict[str, UUID] = PrivateAttr(default_factory=dict)
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _progression_names: dict[str, UUID] = PrivateAttr(default={})
+    _lock: threading.RLock = PrivateAttr(default_factory=quick_factory(threading.RLock))
 
     @staticmethod
     def _check_progression_items(prog: Progression, item_ids: set[UUID]) -> None:
