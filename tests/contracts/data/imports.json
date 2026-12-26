@@ -427,6 +427,7 @@
     "JsonAdapter",
     "LNDLError",
     "LNDLOutput",
+    "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
     "MemoryStore",
@@ -481,6 +482,7 @@
     "JsonAdapter",
     "LNDLError",
     "LNDLOutput",
+    "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
     "MemoryStore",
@@ -517,7 +519,7 @@
     "to_list",
     "types"
   ],
-  "root_all_count": 61,
+  "root_all_count": 62,
   "symbols": {
     "Adaptable": {
       "module": "lionagi.adapters._base",
@@ -647,6 +649,11 @@
     "LNDLOutput": {
       "module": "lionhub.lndl.types",
       "qualname": "LNDLOutput",
+      "type": "type"
+    },
+    "MCPSecurityConfig": {
+      "module": "lionagi.protocols.action.mcp_config",
+      "qualname": "MCPSecurityConfig",
       "type": "type"
     },
     "MemoryItem": {

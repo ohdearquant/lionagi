@@ -8,8 +8,8 @@
     "lionagi/conversation/__init__.py": [
       "from typing import TYPE_CHECKING",
       "from lionagi.ln._lazy_init import lazy_import",
-      "__all__ = (\"Branch\", \"Session\", \"ToolCall\", \"Turn\", \"iModel\")",
-      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"Session\": (\"session\", None),\n    \"ToolCall\": (\"_turns\", None),\n    \"Turn\": (\"_turns\", None),\n    \"iModel\": (\"model\", None),\n}",
+      "__all__ = (\"Branch\", \"MCPTools\", \"Session\", \"ToolCall\", \"Turn\", \"iModel\", \"load_mcp_tools\")",
+      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"MCPTools\": (\"_mcp\", None),\n    \"Session\": (\"session\", None),\n    \"ToolCall\": (\"_turns\", None),\n    \"Turn\": (\"_turns\", None),\n    \"iModel\": (\"model\", None),\n    \"load_mcp_tools\": (\"_mcp\", None),\n}",
       "def __getattr__(name: str) -> object:\n    return lazy_import(name, _LAZY_MAP, __name__, globals())"
     ],
     "lionagi/conversation/_budget.py": [
@@ -26,6 +26,9 @@
     ],
     "lionagi/conversation/_flow.py": [
       "__all__ = (\"Flow\", \"ran\", \"streaming\")"
+    ],
+    "lionagi/conversation/_mcp.py": [
+      "__all__ = (\"MCPTools\", \"load_mcp_tools\")"
     ],
     "lionagi/conversation/_models.py": [
       "__all__ = (\"Models\", \"named\")"
@@ -98,6 +101,10 @@
       "Flow",
       "ran",
       "streaming"
+    ],
+    "lionagi/conversation/_mcp.py": [
+      "MCPTools",
+      "load_mcp_tools"
     ],
     "lionagi/conversation/_models.py": [
       "Models",

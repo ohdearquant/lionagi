@@ -184,6 +184,20 @@ REMOVED: dict[str, tuple[str, str]] = {
         "annotate with types that resolve and have a JSON schema, or use Tool(request_options=...) with "
         "a pydantic model",
     ),
+    # ADR-0159 Amendment 4
+    "mcp-descriptor": (
+        "the configuration of an MCP server given as a tool",
+        "register what lionagi.load_mcp_tools returns",
+    ),
+    "mcp-pool": (
+        "{name}",
+        "say what is allowed in lionagi.load_mcp_tools(mcp_security=...), and close what it returns",
+    ),
+    "mcp-policy": ("MCPSecurityConfig from {module}", "import it from lionagi"),
+    "mcp-sse": (
+        "MCP servers that speak HTTP with server-sent events",
+        "give the server's address for streamable HTTP, or its command",
+    ),
 }
 
 # ------ whose line it is
@@ -628,7 +642,12 @@ _VALIDATED: WeakKeyDictionary[Any, Any] = WeakKeyDictionary()
 
 def check_tool(tool: Any) -> None:
     """Says once of a tool being registered what 2.0.0 refuses it for."""
-    if tool.mcp_config is not None or tool in _VALIDATED or not listening(passed_on=True):
+    if tool in _VALIDATED or not listening(passed_on=True):
+        return
+    if tool.mcp_config is not None:
+        # load_mcp_tools leaves in the configuration the name the server has for the tool
+        if not any("_original_tool_name" in server for server in tool.mcp_config.values()):
+            warn_removed("mcp-descriptor", passed_on=True)
         return
     _VALIDATED[tool] = None
     names = [n for n in ("preprocessor", "postprocessor") if getattr(tool, n) is not None]

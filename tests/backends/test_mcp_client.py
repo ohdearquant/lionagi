@@ -188,6 +188,15 @@ def test_a_key_the_schema_requires_without_describing_it_is_required_all_the_sam
     assert sent == given
 
 
+def test_arguments_are_read_again_from_what_was_read_of_them():
+    """A dump has each under its attribute, which has a name of its own where Python cannot write the key."""
+    schema = {"type": "object", "properties": {"class": {"type": "string"}}, "required": ["class"]}
+    for closed in ({}, {"additionalProperties": False}):
+        spec = mcp_client._spec("s", "T", {"name": "t", "inputSchema": schema | closed})
+        read = spec.model_validate({"class": "x"})
+        assert spec.model_validate(read.model_dump(exclude_unset=True)) == read
+
+
 def test_privileges_given_as_an_iterator_are_required_by_every_tool_and_a_bare_string_is_refused(
     tmp_path,
 ):

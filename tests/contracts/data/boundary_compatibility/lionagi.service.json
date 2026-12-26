@@ -58,11 +58,11 @@
       "from .endpoint_config import EndpointConfig",
       "from .header_factory import HeaderFactory",
       "from .match_endpoint import match_endpoint",
-      "from .mcp_wrapper import MCPConnectionPool, MCPSecurityConfig, create_mcp_tool",
+      "from .mcp_wrapper import MCPConnectionPool, create_mcp_tool",
       "from .provider_config import LazyType, ProviderConfig",
       "from .registry import (\n    EndpointMeta,\n    EndpointRegistry,\n    EndpointType,\n    ProviderAliasCollisionError,\n    ProviderNotFoundError,\n    register_endpoint,\n)",
       "__all__ = (\n    \"AgenticEndpoint\",\n    \"APICalling\",\n    \"CLIEndpoint\",\n    \"Endpoint\",\n    \"EndpointConfig\",\n    \"HeaderFactory\",\n    \"match_endpoint\",\n    \"MCPConnectionPool\",\n    \"MCPSecurityConfig\",\n    \"create_mcp_tool\",\n    \"EndpointMeta\",\n    \"EndpointRegistry\",\n    \"EndpointType\",\n    \"LazyType\",\n    \"ProviderAliasCollisionError\",\n    \"ProviderConfig\",\n    \"ProviderNotFoundError\",\n    \"register_endpoint\",\n    \"compose_provider_catalog\",\n)",
-      "def __getattr__(name: str):\n    # Resolved on first use so that importing this package does not load the catalog module.\n    if name == \"compose_provider_catalog\":\n        from .provider_catalog import compose_provider_catalog\n\n        return compose_provider_catalog\n    if name == \"CLIEndpoint\":\n        warnings.warn(\n            f\"CLIEndpoint is deprecated and will be removed in lionagi {KEPT_USE_REMOVAL_RELEASE}. \"\n            \"Use AgenticEndpoint from lionagi.service.connections instead.\",\n            DeprecationWarning,\n            stacklevel=2,\n        )\n        # Cache to prevent double-fire from importlib _handle_fromlist.\n        import sys\n\n        sys.modules[__name__].__dict__[\"CLIEndpoint\"] = AgenticEndpoint\n        return AgenticEndpoint\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
+      "def __getattr__(name: str):\n    # Resolved on first use so that importing this package does not load the catalog module.\n    if name == \"compose_provider_catalog\":\n        from .provider_catalog import compose_provider_catalog\n\n        return compose_provider_catalog\n    if name == \"MCPSecurityConfig\":\n        from lionagi._removed import warn_removed_name\n        from lionagi.protocols.action.mcp_config import MCPSecurityConfig\n\n        warn_removed_name(\"mcp-policy\", module=__name__)\n        return MCPSecurityConfig\n    if name == \"CLIEndpoint\":\n        warnings.warn(\n            f\"CLIEndpoint is deprecated and will be removed in lionagi {KEPT_USE_REMOVAL_RELEASE}. \"\n            \"Use AgenticEndpoint from lionagi.service.connections instead.\",\n            DeprecationWarning,\n            stacklevel=2,\n        )\n        # Cache to prevent double-fire from importlib _handle_fromlist.\n        import sys\n\n        sys.modules[__name__].__dict__[\"CLIEndpoint\"] = AgenticEndpoint\n        return AgenticEndpoint\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
     ],
     "lionagi/service/connections/_provider_compat.py": [
       "__all__ = (\"default_provider_catalog\",)"
@@ -89,7 +89,8 @@
       "__all__ = (\"match_endpoint\",)"
     ],
     "lionagi/service/connections/mcp_wrapper.py": [
-      "__all__ = (\n    \"MCPSecurityConfig\",\n    \"MCPConnectionPool\",\n    \"create_mcp_tool\",\n    \"is_synthetic_mcp_wrapper_schema\",\n    \"validate_mcp_tool_admission\",\n)"
+      "__all__ = (\n    \"MCPSecurityConfig\",\n    \"MCPConnectionPool\",\n    \"create_mcp_tool\",\n    \"is_synthetic_mcp_wrapper_schema\",\n    \"validate_mcp_tool_admission\",\n)",
+      "def __getattr__(name: str) -> Any:\n    if name == \"MCPSecurityConfig\":\n        warn_removed_name(\"mcp-policy\", module=__name__)\n        return _MCPSecurityConfig\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")"
     ],
     "lionagi/service/connections/provider_catalog.py": [
       "__all__ = (\n    \"SUPPORTED_CONTRACT_VERSIONS\",\n    \"DependencyRequirement\",\n    \"EndpointDeclaration\",\n    \"ProviderCatalog\",\n    \"ProviderFragment\",\n    \"ProviderManifest\",\n    \"compose_provider_catalog\",\n)"

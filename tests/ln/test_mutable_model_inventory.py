@@ -314,6 +314,12 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "Subscript(value=Name(id='Protocol', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())",
     ): "``Protocol[T]``, a protocol parameterized by a type",
     (
+        "lionagi.conversation._mcp",
+        "MCPTools",
+        "class-base-subscript",
+        "Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='Tool', ctx=Load()), ctx=Load())",
+    ): "``list[Tool]``, a list parameterized by a type",
+    (
         "lionhub.integrations.postgres_adapter",
         "create_lionagi_async_postgres_adapter.<locals>.LionAGIAsyncPostgresAdapter",
         "class-base-subscript",
@@ -610,7 +616,7 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "lionagi.backends.mcp_client",
         "MCPTool",
         "model-config-value",
-        "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='allow')), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
+        "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='allow')), keyword(arg='populate_by_name', value=Constant(value=True)), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
     ): "an MCP tool's spec, which protects no field name",
     (
         "lionagi.backends.mcp_client",

@@ -698,7 +698,10 @@ class Branch(Element, Relational):
             tools = tools.to_tool()
         self._action_manager.register_tool(tools, update=update)
         if not isinstance(tools, Tool):
-            tools = self._action_manager.registry.get(getattr(tools, "__name__", None))
+            name = (
+                next(iter(tools)) if isinstance(tools, dict) else getattr(tools, "__name__", None)
+            )
+            tools = self._action_manager.registry.get(name)
         if tools is not None:
             check_tool(tools)
 

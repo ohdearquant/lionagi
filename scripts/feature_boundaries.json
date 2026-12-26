@@ -209,6 +209,10 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._mcp": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._models": {
       "layer": "sdk",
       "owner": "conversation"

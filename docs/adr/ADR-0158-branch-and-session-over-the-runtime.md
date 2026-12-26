@@ -31,10 +31,10 @@ below, which are added to D9 on the same terms: 1.6.0, the next 1.x release, war
 |---|---|---|
 | the providers `lattice` and `ag2`, and the `generate` endpoint of Ollama | a backend given as `chat_model`; `base_url=` with `openai_compatible=True` for a server that speaks the OpenAI chat protocol | when the model is made |
 | a path other than `chat` at a server given by `base_url=` | `chat/completions` there; a backend given as `chat_model` for another path | when the model is made |
-| a `base_url=` with a query, a fragment or a user in it, or of another machine over plain http | an https address, or a port of this machine forwarded to that one | when the model is made |
+| a `base_url=` with a query, a fragment or a user in it, or of another machine over plain http | an https address, or a port of this machine forwarded to that one; a server on this machine is still taken over plain http | when the model is made |
 | an `iModel` that names no model, for a provider other than the one the settings name | `model=` | when the model is made |
 | `retry_config` and `circuit_breaker` | `max_retries=` | when either is given |
-| the options of `claude_code` and `codex` beyond the model, the effort, `timeout`, `env` and the program itself, such as `permission_mode`, `allowed_tools`, `mcp_config` and `sandbox` | the tools of the Branch, which 2.0.0 offers the agent | when one is given, to the model or to a call |
+| the options of `claude_code` and `codex` beyond the model, the effort, `timeout`, `env` and the program itself, such as `permission_mode`, `allowed_tools`, `mcp_config` and `sandbox` | the tools of the Branch, which 2.0.0 offers the agent; the agent runs with none of its own, and `codex` in its read-only sandbox | when one is given, to the model or to a call |
 | `api_key=`, `base_url=` and `max_input_tokens=` for a command-line agent, which has a login, a server and a window of its own | a key or an address in `env=` | when one is given |
 | the `iModel` attributes `calls_sent`, `executor`, `exit_hook`, `hook_registry`, `input_cap_refusal`, `input_token_scale`, `provider_catalog`, `provider_session_id`, `request_options` and `streaming_process_func`, and `endpoint`, which is an `Endpoint` in 1.x and the endpoint's name in 2.0.0 | `model_name`, `is_cli` and `provider_metadata`, which stay | when a program reads or sets one |
 | the arguments of `iModel.to_dict`, and `provider_catalog=` and `allow_local_network=` of `iModel.from_dict`, with `provider_catalog=` of `Branch.from_dict` | the call without them | when one is given |
@@ -300,7 +300,9 @@ How the ones with a counterpart in the runtime are carried:
   `emit`, `authorize` and the capabilities keep their rules, and `Session.observe`, `route` and `gate`
   theirs. The runtime's bus stays the actor's own and is not the Session's.
 - **Cloning and loading.** A clone has its own actor, its own store and a copy of the messages, and
-  shares no run. `to_dict` writes the messages, the model descriptions and the metadata, and no run:
+  shares no run. **Amended by [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)
+  Amendment 3:** the store is its own until it joins a Session, and a clone a flow makes has the flow's.
+  `to_dict` writes the messages, the model descriptions and the metadata, and no run:
   a store keeps those.
 
 ### D9: what a 1.x program loses, and the warning each loss owes

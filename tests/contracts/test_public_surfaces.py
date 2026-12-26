@@ -506,7 +506,7 @@ def test_public_imports_match_baseline():
     expected = _load("imports")
     live = _capture.capture_imports()
     assert live["root_all"] == expected["root_all"]
-    assert live["root_all_count"] == expected["root_all_count"] == 61
+    assert live["root_all_count"] == expected["root_all_count"] == 62
     assert live["symbols"] == expected["symbols"]
     assert live["lazy_map_keys"] == expected["lazy_map_keys"]
     assert live["compat_modules"] == expected["compat_modules"]
