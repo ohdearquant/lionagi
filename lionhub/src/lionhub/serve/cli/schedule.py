@@ -235,6 +235,10 @@ def _print_run_table(runs: list[dict[str, Any]]) -> None:
         )
         if r.get("reason_code") or r.get("reason_summary"):
             print(f"  reason: {r.get('reason_code') or '-'} — {r.get('reason_summary') or '-'}")
+        if r.get("unlisted_credentials"):
+            print(f"  received without listing them: {', '.join(r['unlisted_credentials'])}")
+        if r.get("credentials_unchecked"):
+            print(f"  credentials not checked: {r['credentials_unchecked']}")
 
 
 def _cmd_trigger(args: argparse.Namespace) -> int:
@@ -475,23 +479,34 @@ def _cmd_validate_set(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fmt_pass_env_change(change: tuple[list[str], list[str]] | None) -> str:
+    """``  passEnv +GAINED -LOST`` for a plan line, or nothing when the list does not change."""
+    if change is None:
+        return ""
+    gained, lost = change
+    return "  passEnv " + " ".join(
+        [*(f"+{name}" for name in gained), *(f"-{name}" for name in lost)]
+    )
+
+
 def _fmt_plan_line(entry, set_ref: str) -> str:
     from lionhub.orchestration.schedule.declaration import PlanEntry
 
     e: PlanEntry = entry
+    pass_env = _fmt_pass_env_change(e.pass_env_change)
     if e.action == "CREATE":
         target = e.resolved.resolved["target"]
         model = target.get("model")
         cwd = e.resolved.resolved["execution"]["cwd"]
         extra = f"  model={model}" if model else ""
-        return f"CREATE     {e.qualified_name}{extra}  cwd={cwd}"
+        return f"CREATE     {e.qualified_name}{extra}  cwd={cwd}{pass_env}"
     if e.action == "UPDATE":
         if e.model_change is not None:
             stored, declared = e.model_change
-            return f"UPDATE     {e.qualified_name}  model={stored} -> {declared}"
+            return f"UPDATE     {e.qualified_name}  model={stored} -> {declared}{pass_env}"
         if e.detail:
-            return f"UPDATE     {e.qualified_name}  {e.detail}"
-        return f"UPDATE     {e.qualified_name}"
+            return f"UPDATE     {e.qualified_name}  {e.detail}{pass_env}"
+        return f"UPDATE     {e.qualified_name}{pass_env}"
     if e.action == "ADOPT":
         origin = (
             f"  adopts existing row {e.adopted_from}" if e.adopted_from else "  adopts existing row"
@@ -563,6 +578,16 @@ def _cmd_apply_set(args: argparse.Namespace) -> int:
                                     }
                                 }
                                 if e.model_change is not None
+                                else {}
+                            ),
+                            **(
+                                {
+                                    "pass_env_change": {
+                                        "gained": e.pass_env_change[0],
+                                        "lost": e.pass_env_change[1],
+                                    }
+                                }
+                                if e.pass_env_change is not None
                                 else {}
                             ),
                         }
@@ -804,7 +829,9 @@ def _quick_create_target(kind: str, args: argparse.Namespace) -> Any:
             file=sys.stderr,
         )
         return None
-    return CommandTarget(kind="command", executable=rest[0], args=rest[1:])
+    return CommandTarget(
+        kind="command", executable=rest[0], args=rest[1:], passEnv=args.action_pass_env
+    )
 
 
 def run_schedule_quick_create(kind: str, argv: list[str]) -> int:

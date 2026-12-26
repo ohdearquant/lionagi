@@ -216,7 +216,17 @@ def _schedule_change_claims() -> dict[str, str]:
 # Keys the scheduler engine's chain-fire merge actually understands;
 # anything else would shallow-merge into the fired child row and clobber columns.
 _CHAIN_ACTION_ALLOWED_KEYS = frozenset(
-    {"kind", "action_kind", "model", "prompt", "agent", "playbook", "on_success", "on_fail"}
+    {
+        "kind",
+        "action_kind",
+        "model",
+        "prompt",
+        "agent",
+        "playbook",
+        "pass_env",
+        "on_success",
+        "on_fail",
+    }
 )
 
 
@@ -248,6 +258,7 @@ def _chain_action_with_usable_selected_kind(schedule: dict, success: bool) -> di
 def _merge_chain_action(schedule: dict, chain_action: dict) -> dict:
     """The schedule a chained run fires: *schedule* overlaid with its ``on_success`` or
     ``on_fail`` action, whose short keys replace the action fields they name, None included.
+    ``pass_env`` alone replaces its field when it is absent too.
     Only the keys a chain action may carry are overlaid; any other stored key leaves the
     parent's field in place."""
     chain_action = {k: v for k, v in chain_action.items() if k in _CHAIN_ACTION_ALLOWED_KEYS}
@@ -256,6 +267,8 @@ def _merge_chain_action(schedule: dict, chain_action: dict) -> dict:
     for key in ("model", "prompt", "agent", "playbook"):
         if key in chain_action:
             chain_schedule[f"action_{key}"] = chain_action[key]
+    # Never inherited: a chained command receives the credentials its own action lists.
+    chain_schedule["action_pass_env"] = chain_action.get("pass_env")
     return chain_schedule
 
 
@@ -326,6 +339,12 @@ def _validate_chain_action_node(
         return err
     effective_kind = _effective_chain_kind(action, parent_kind)
     assert effective_kind is not None  # Kind types were validated above.
+    from lionhub.orchestration.schedule.validation import normalize_pass_env
+
+    try:
+        normalize_pass_env(action.get("pass_env"), f"{label}.pass_env", action_kind=effective_kind)
+    except ValueError as exc:
+        return str(exc)
 
     if self_field not in action:
         warn(
@@ -529,6 +548,15 @@ def build_create_body(args: argparse.Namespace) -> tuple[dict[str, Any] | None, 
     if getattr(args, "action_command_args", None):
         # Already a list: the argument's own type decoded and checked it.
         body["action_command_args"] = args.action_command_args
+    if getattr(args, "action_pass_env", None):
+        from lionhub.orchestration.schedule.validation import normalize_pass_env
+
+        try:
+            body["action_pass_env"] = normalize_pass_env(
+                args.action_pass_env, "--action-pass-env", action_kind=action_kind
+            )
+        except ValueError as exc:
+            return None, str(exc)
     # ADR-0070 delta 1: persist a stable execution root instead of depending
     # on the daemon's cwd when it fires. An explicit --cwd always wins.
     if getattr(args, "cwd", None):
@@ -570,6 +598,21 @@ def build_create_body(args: argparse.Namespace) -> tuple[dict[str, Any] | None, 
     if err := _validate_reachable_chain_actions(body):
         return None, err
     return body, None
+
+
+def _add_pass_env_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--action-pass-env",
+        dest="action_pass_env",
+        action="append",
+        metavar="NAME",
+        help=(
+            "Name of a credential variable the command needs from the daemon's "
+            "environment, repeatable (command actions only). The name only, never a value. "
+            "A run records the credentials its command receives without listing them; a "
+            "later release removes those."
+        ),
+    )
 
 
 # Common wrong spellings mapped to the real flag, checked before the fuzzy
@@ -834,6 +877,7 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
             '\'["review-pr", "--pr", "{{pr_number}}"]\'.'
         ),
     )
+    _add_pass_env_flag(create_p)
     create_p.add_argument(
         "--project",
         help=(
@@ -900,10 +944,10 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         help=(
             "Chain action to fire when this run exits 0, as a JSON object "
             "(allowed keys: kind/action_kind, model, prompt, agent, playbook, "
-            "on_success, on_fail). WARNING — shallow merge: the chain child is "
+            "pass_env, on_success, on_fail). WARNING — shallow merge: the chain child is "
             "built as {**this_schedule, **on_success}, so any key you omit is "
             "INHERITED from this schedule, including on_success/on_fail "
-            "themselves. A 2-level chain must set the inner level's own "
+            "themselves; only pass_env is not. A 2-level chain must set the inner level's own "
             '"on_success": null explicitly, or the chain keeps re-firing at '
             "each depth (capped, but rarely what you want). Example value: "
             '{"prompt": "notify done", "on_success": null}'
@@ -1255,7 +1299,7 @@ def build_quick_create_parser(kind: str) -> argparse.ArgumentParser:
         # run_schedule_quick_create) — nargs=REMAINDER can't be used here
         # since it would greedily swallow the trigger/policy flags that
         # follow `name` too, not just the tokens after '--'.
-        pass
+        _add_pass_env_flag(parser)
     else:  # pragma: no cover — gated by QUICK_CREATE_KINDS at the dispatch site
         raise ValueError(f"unknown quick-create kind: {kind!r}")
     _quick_create_add_trigger_flags(parser)

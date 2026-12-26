@@ -47,6 +47,7 @@ from lionhub.orchestration.scheduler.admit import (
     normalize_action_args,
     notify_request,
 )
+from lionhub.orchestration.scheduler.command_credentials import credential_entries
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
 from lionhub.state.transitions import Actor, StateReason, TransitionRequest, transition
@@ -705,6 +706,34 @@ async def _run_claimed(
     return "failed", RunReasons.FAILED_EXIT_NONZERO, detail, exit_code, detail
 
 
+async def _record_credentials(db: StateDB, run_id: str, task_row: dict[str, Any]) -> None:
+    """Put the credentials a queued command receives and does not list on its record.
+
+    Written before the program starts, so a task that fails earlier says it too. The terminal
+    write leaves the row's evidence as it is. A failure here is logged and stops nothing.
+    """
+    action = {"action_kind": task_row.get("action_kind"), **(task_row.get("action_args") or {})}
+    entries = credential_entries(f"Queued command {action.get('action_command')!r}", action)
+    if not entries:
+        return
+    try:
+        await db.update_status(
+            "schedule_run",
+            run_id,
+            new_status="running",
+            reason_code=RunReasons.STARTED_OK,
+            reason_summary="The command receives credentials it does not list."
+            if entries[0]["kind"] == "unlisted_credentials"
+            else "The credentials the command receives could not be checked.",
+            evidence_refs=entries,
+            source="system",
+            actor="task_worker",
+            expected_statuses={"running"},
+        )
+    except Exception:
+        _log.exception("schedule_run %s: its credentials could not be recorded", run_id)
+
+
 async def _execute_claimed(
     db: StateDB,
     run_id: str,
@@ -718,6 +747,7 @@ async def _execute_claimed(
     action_args = task_row.get("action_args")
     if isinstance(action_args, str):
         task_row["action_args"] = json.loads(action_args) if action_args else {}
+    await _record_credentials(db, run_id, task_row)
 
     stop = asyncio.Event()
     # Renewal stops one lease after the deadline default_execute enforces, so a

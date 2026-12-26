@@ -38,6 +38,7 @@ from lionhub.orchestration.schedule.validation import (
     SCHEDULE_INTEGER_MAX,
     _svc_validate_action_model,
     _svc_validate_identifier,
+    normalize_pass_env,
 )
 from lionhub.orchestration.schedule.validation import (
     _svc_validate_budget_tokens as _svc_validate_budget_tokens,
@@ -183,6 +184,8 @@ _KIND_VALIDATION_FIELDS = frozenset(
         "action_agent",
     }
 )
+# An update setting either checks that the credentials a schedule lists fit its action.
+_PASS_ENV_FIELDS = frozenset({"action_kind", "action_pass_env"})
 # These fields affect values a reachable chain can inherit.
 _CHAIN_VALIDATION_FIELDS = frozenset(
     {
@@ -1151,9 +1154,26 @@ def _reported_summary_class(outcome: Any) -> str | None:
     return _error_class(summary)
 
 
+def _run_credentials(row: dict[str, Any]) -> dict[str, Any]:
+    """What a run's evidence says of the credentials its command received and does not list.
+
+    The other evidence stays private. A run that has nothing to say serves neither key.
+    """
+    refs = row.get("status_evidence_refs")
+    facts: dict[str, Any] = {}
+    for ref in refs if isinstance(refs, list) else ():
+        kind = ref.get("kind") if isinstance(ref, dict) else None
+        if kind == "unlisted_credentials":
+            facts["unlisted_credentials"] = ref.get("names") or []
+        elif kind == "credentials_unchecked":
+            facts["credentials_unchecked"] = ref.get("reason") or "unknown"
+    return facts
+
+
 def _run_view(row: dict[str, Any]) -> dict[str, Any]:
     view = {name: row[name] for name in _RUN_VIEW_FIELDS if name in row}
     view.update(_run_trigger_facts(row))
+    view.update(_run_credentials(row))
     reason_summary = row.get("reason_summary")
     public_skip_reason = (
         row.get("status") == "skipped"
@@ -1198,6 +1218,7 @@ def _run_record(row: dict[str, Any]) -> dict[str, Any]:
     """
     record = {name: row[name] for name in _RUN_RECORD_FIELDS if name in row}
     record.update(_run_trigger_facts(row))
+    record.update(_run_credentials(row))
     record["error_class"] = _error_class_for(row)
     if "outcome" in row:
         record["outcome"] = row["outcome"]
@@ -1360,6 +1381,9 @@ async def create_schedule(data: dict[str, Any]) -> dict[str, Any]:
     _svc_validate_extra_args(data.get("action_extra_args"))
     _svc_validate_action_command(data.get("action_command"))
     _svc_validate_command_args(data.get("action_command_args"))
+    data["action_pass_env"] = normalize_pass_env(
+        data.get("action_pass_env"), "action_pass_env", action_kind=data["action_kind"]
+    )
     _svc_validate_chain_action(data.get("on_success"), "on_success", data["action_kind"])
     _svc_validate_chain_action(data.get("on_fail"), "on_fail", data["action_kind"])
     _svc_validate_reachable_chains(data)
@@ -1486,6 +1510,14 @@ async def update_schedule(schedule_id: str, fields: dict[str, Any]) -> bool:
             _svc_validate_action_command(fields["action_command"])
         if "action_command_args" in fields:
             _svc_validate_command_args(fields["action_command_args"])
+        if _PASS_ENV_FIELDS & fields.keys():
+            pass_env = normalize_pass_env(
+                effective.get("action_pass_env"),
+                "action_pass_env",
+                action_kind=effective["action_kind"],
+            )
+            if "action_pass_env" in fields:
+                fields = {**fields, "action_pass_env": pass_env}
         if "github_repo" in fields:
             _svc_validate_github_repo(fields["github_repo"])
         if "github_filter" in fields:
@@ -1752,6 +1784,7 @@ class CreateScheduleRequest(BaseModel):
     action_extra_args: list[str] | None = None
     action_command: str | None = None
     action_command_args: list[str] | None = None
+    action_pass_env: list[str] | None = None
     on_success: dict | None = None
     on_fail: dict | None = None
     missed_fire_policy: str = "skip"
@@ -1794,6 +1827,7 @@ class UpdateScheduleRequest(BaseModel):
     action_extra_args: list[str] | None = None
     action_command: str | None = None
     action_command_args: list[str] | None = None
+    action_pass_env: list[str] | None = None
     on_success: dict | None = None
     on_fail: dict | None = None
     missed_fire_policy: str | None = None

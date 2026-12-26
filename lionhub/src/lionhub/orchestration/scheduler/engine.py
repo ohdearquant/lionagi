@@ -51,6 +51,7 @@ from lionhub.orchestration.scheduler import result_file as _result_file
 from lionhub.orchestration.scheduler import result_notice as _result_notice
 from lionhub.orchestration.scheduler import subprocess as _subprocess
 from lionhub.orchestration.scheduler import threshold as _threshold
+from lionhub.orchestration.scheduler.command_credentials import credential_entries
 from lionhub.orchestration.scheduler.scheduler_state import (
     SchedulerStateService,
     _DBSchedulerStateService,
@@ -3370,6 +3371,8 @@ class SchedulerEngine:
         # Set just before the launch when the schedule keeps a result file for this fire.
         result_target: _result_file.ResultTarget | None = None
         result_notice: _result_notice.NoticeRoute | None = None
+        # Named before anything can fail, so a run that never starts its program says it too.
+        credential_refs = credential_entries(f"Schedule {schedule['name']!r}", schedule)
 
         inv_id = short_id(12)
         # Registered before the invocation can reach a terminal status and unregistered on every
@@ -3402,6 +3405,7 @@ class SchedulerEngine:
                     # made a command-kind fire look unrecorded: the row was
                     # always written here, it just carried no kind.
                     "node_metadata": {"action_kind": schedule.get("action_kind")},
+                    "status_evidence_refs": credential_refs,
                 }
             )
         except BaseException:
@@ -3510,7 +3514,7 @@ class SchedulerEngine:
                     new_status="failed",
                     reason_code=_setup_reason,
                     reason_summary=f"{type(exc).__name__}: {exc}",
-                    evidence_refs=[{"kind": "schedule", "id": sid}],
+                    evidence_refs=[{"kind": "schedule", "id": sid}, *credential_refs],
                     source="executor",
                     actor=run_id,
                     metadata={"exception_class": type(exc).__name__},
@@ -3628,7 +3632,7 @@ class SchedulerEngine:
                 new_status="running",
                 reason_code=ScheduleReasons.FIRED_DUE,
                 reason_summary="Schedule run fired because the trigger was due.",
-                evidence_refs=[{"kind": "schedule", "id": sid}],
+                evidence_refs=[{"kind": "schedule", "id": sid}, *credential_refs],
                 source="system",
                 actor=sid,
                 metadata={"trigger_context": trigger_context, "chain_depth": chain_depth},

@@ -640,6 +640,7 @@ schedules = Table(
     # 'command' action kind (see schema.sql for the fuller comment).
     Column("action_command", Text),
     Column("action_command_args", JSON, server_default="[]"),
+    Column("action_pass_env", JSON),
     Column("on_success", JSON),
     Column("on_fail", JSON),
     Column("last_fired_at", Float),

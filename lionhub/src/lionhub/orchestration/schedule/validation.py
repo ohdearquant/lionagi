@@ -180,6 +180,7 @@ __all__ = (
     "is_absolute_result_dir",
     "is_valid_notify_target",
     "merged_page_limit",
+    "normalize_pass_env",
     "result_within_seconds",
     "validate_github_repo",
     "validate_rate_limit",
@@ -212,6 +213,34 @@ def _svc_validate_command_args(args: list | None) -> None:
         return
     if not isinstance(args, list):
         raise ValueError(f"action_command_args must be a list of strings, got {args!r}")
+
+
+def normalize_pass_env(names: Any, field: str, *, action_kind: Any) -> list[str] | None:
+    """The credential names a command action lists, each once, or None when it lists none.
+
+    A refusal names the entry by *field* and position and never quotes it, so a key pasted where
+    its name belongs is not printed. A name the launch always removes is refused, because listing
+    it would do nothing.
+    """
+    if names is None or names == []:
+        return None
+    if not isinstance(names, list):
+        raise ValueError(f"{field} must be a list of environment variable names")
+    if action_kind != "command":
+        raise ValueError(f"{field} applies only to a command action")
+    from lionhub.tools.command_env import _ENV_NAME, without_reserved_variables
+
+    kept: dict[str, None] = {}
+    for index, name in enumerate(names):
+        if not isinstance(name, str) or _ENV_NAME.fullmatch(name) is None:
+            raise ValueError(f"{field}[{index}] must be the name of one environment variable")
+        if not without_reserved_variables({name: ""}):
+            raise ValueError(
+                f"{field}[{index}] names a state-store or Studio variable, which a command "
+                "never receives"
+            )
+        kept[name] = None
+    return list(kept)
 
 
 def _svc_validate_budget_usd(budget_usd: Any) -> None:

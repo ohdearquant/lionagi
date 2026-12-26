@@ -561,6 +561,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   -- {{var}} templates rendered against trigger_context at fire time.
   action_command       TEXT,
   action_command_args  JSON    DEFAULT '[]',
+  -- The credential variables the command lists by name; null when it lists none.
+  action_pass_env      JSON,
   on_success          JSON,
   on_fail             JSON,
   last_fired_at       REAL,

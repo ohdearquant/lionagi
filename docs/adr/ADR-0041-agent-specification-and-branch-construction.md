@@ -8,7 +8,7 @@
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
   Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted;
   Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Accepted; Amendment 21 (2026-12-25)
-  Proposed
+  Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
@@ -16,7 +16,7 @@
 
 ## Amendment 21 (2026-12-25) — a scheduled command names the credentials it needs
 
-**Status: Proposed.**
+**Status: Accepted.** The release that reports is implemented. The release that removes is not.
 
 A schedule's `command` action starts a program with a copy of the Studio daemon's environment. Two
 things are removed from the copy today: the state-store settings, and the Studio token with every

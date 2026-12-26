@@ -93,6 +93,7 @@ schedules:
       kind: command
       executable: refresh-index   # must be in LIONAGI_SCHEDULER_COMMAND_ALLOWLIST
       args: ["nightly"]           # positional tokens only; '-' prefixes rejected
+      passEnv: [GH_TOKEN]         # the credentials this command needs, by name
     notify:
       "on": [failed]
       command: "notify-send 'refresh-index failed'"
@@ -120,6 +121,9 @@ Notes:
 - Target kinds: `agent`, `command`, `playbook`, `flow`. A schedule this set created
   that later disappears from the file is disabled on the next apply (not deleted —
   its run history stays queryable).
+- `passEnv` lists the credential variables a command target needs. Names only: the
+  value stays in the daemon's environment. See
+  [Credentials a command receives](#credentials-a-command-receives).
 - In a project-scoped document a member whose `execution` omits `project`, or
   sets it to an empty string (`project: ""`), runs under the document's
   `metadata.project`; in a global document it has no project unless it names one.
@@ -139,6 +143,32 @@ Notes:
   not their values, and exits 2. A schedule disabled by hand is reported too.
   `apply` does not repair such a schedule while the file is unchanged: it plans
   `UNCHANGED`.
+
+## Credentials a command receives
+
+A scheduled command starts with the daemon's environment, and that can hold API keys and
+tokens the command has no use for. List the ones it needs by name:
+
+- in a document, `passEnv: [GH_TOKEN]` on the command target;
+- with `li schedule create`, `--action-pass-env GH_TOKEN`, once per name;
+- over HTTP, `action_pass_env` on a schedule, a launch, or a queued task's `args`;
+- in a chained action, `pass_env`. It never takes over the list of the schedule it follows.
+
+In this release a command still receives every variable it received before, listed or not. When
+one of them is a credential the action does not list, the run says so:
+
+```text
+  received without listing them: GH_TOKEN, OPENAI_API_KEY
+```
+
+`li schedule runs` and `li status` print that line, and the daemon's log names the schedule once
+and again when the set changes. **A later release removes the unlisted ones before the command
+starts**, so add each name a command needs and leave the rest. A command that needs none can stay
+as it is.
+
+`li schedule apply --dry-run` prints the names a change adds or removes, such as
+`passEnv +GH_TOKEN`, before anything is written. The state store's address and the Studio token
+are never given to a command, and listing one is refused.
 
 ## Event-driven recipe: review every PR change
 

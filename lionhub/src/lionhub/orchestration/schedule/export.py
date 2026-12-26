@@ -169,6 +169,7 @@ def _reusable_target_fields(row: dict[str, Any]) -> dict[str, Any]:
         "action_playbook",
         "action_command",
         "action_command_args",
+        "action_pass_env",
         "action_flow_yaml",
     )
     return {k: row[k] for k in keys if row.get(k) not in (None, "", [])}
@@ -292,7 +293,12 @@ def _convert_legacy_target(row: dict[str, Any], *, flows_dir: Path, manifest_dir
     if not executable:
         raise ValueError("action_kind='command' row has no action_command")
     args = [str(a) for a in (row.get("action_command_args") or [])]
-    return CommandTarget(kind="command", executable=executable, args=args)
+    return CommandTarget(
+        kind="command",
+        executable=executable,
+        args=args,
+        passEnv=row.get("action_pass_env") or None,
+    )
 
 
 def _build_legacy_member(
