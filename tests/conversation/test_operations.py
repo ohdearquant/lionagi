@@ -560,6 +560,26 @@ async def test_a_turn_told_late_has_its_own_calls_and_no_later_ones():
     assert [[call.name for call in turn.calls] for turn in told] == [[], [], [], ["last"]]
 
 
+@pytest.mark.parametrize("outer, heard", [("chat", []), ("communicate", ["re: two", "two"])])
+@pytest.mark.parametrize("later", [False, True])
+async def test_a_chat_made_inside_another_call_is_told(outer, heard, later):
+    told, tasks, free = [], [], asyncio.Event()
+
+    async def model(view):
+        if "one" in view[-1].content:
+            await free.wait()
+        else:
+            tasks.append(asyncio.create_task(b.chat_and_record("one")))
+            await (settle() if later else free.set() or tasks[0])
+        return echo(view)
+
+    b = Branch(chat_model=model, on_turn=lambda turn: told.append(turn.text))
+    await getattr(b, outer)("two")
+    free.set()
+    await tasks[0]
+    assert sorted(told) == sorted(["one", "re: one", *heard])
+
+
 async def test_turns_are_told_one_at_a_time_and_in_order():
     told = []
 

@@ -273,7 +273,6 @@ async def chat(
     the Branch's next two messages once there is an answer, and `on_turn` is told of both.
     """
     async with admitted(branch) as admission:
-        alone = admission.run is None
         model = branch.chat_model if model is None else model
         if isinstance(model, iModel):
             backend = _Watched(model.backend(options), model)
@@ -331,7 +330,7 @@ async def chat(
             await branch.msgs.a_add_message(instruction=instruction)
             await branch.msgs.a_add_message(assistant_response=answer)
             _turns.answered(branch, admission, answer, model)
-            if alone:  # else the operation it is part of tells, when the turn is over
+            if admission.work is None:  # else the operation tells, when the turn is over
                 await _turns.over(branch, admission)
         return answer
 
