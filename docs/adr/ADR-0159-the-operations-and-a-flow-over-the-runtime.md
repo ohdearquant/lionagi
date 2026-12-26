@@ -1,0 +1,294 @@
+# ADR-0159: The operations and a flow over the runtime
+
+- **Status**: Proposed
+- **Kind**: Aspirational
+- **Implementation-status**: not-started
+- **Area**: operations
+- **Date**: 2026-12-25
+- **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
+  D4, and the change that ends the 1.x implementation on the main line; amends
+  [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D1 and D8,
+  [ADR-0149](ADR-0149-the-run.md) D1 and [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and D6,
+  and adds rows to ADR-0145 D1; carries out ADR-0145 Amendment 3; keeps
+  [ADR-0022](ADR-0022-composed-branch-operation-pipeline.md) and
+  [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md)
+
+## Context
+
+ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
+`communicate`, `get_operation`, `interpret`, `operate`, `parse`, `ReAct`, `ReActStream`, `run`) and five
+of `Session` (`flow`, `flow_stream`, `operation`, `register_operation`, `run_operation`) to this step.
+The facts below were read or measured at commit `412eb14b35a831dbc9ad8f7e175abef4a7a6467c` on Python
+3.11, with stand-in models.
+
+**P1. The 1.x operations reach a model in two places.** `lionagi.operations` is 9,436 lines. A model is
+called in `operations/chat` and in `operations/run`, 2,049 lines together. `communicate`, `operate`,
+`parse`, `interpret`, `ReAct` and the graph executor reach one only through those two. The other 7,387
+lines hold what an operation is: which prompt, which schema, which repair, which order.
+
+**P2. They run on the new `Branch.chat` as they are.** With the function of `operations/chat` replaced
+by the new Branch's chat and nothing else changed, ten recorded cases of `communicate` (text, a model, a
+repaired reply), `interpret`, `operate` (a model, a reason, three tools, one tool that runs) and `ReAct`
+were run on both. Eight sent the same requests, byte for byte. The two others are `ReAct` from its
+second request on, where 1.x shows the caller's context once and the new compile does not know that rule
+yet.
+
+**P3. An operation tells a model of its tools at some length.** The first request of an `operate` with
+three tools is 3,905 characters. A run of the runtime that offers the same three as commands sends
+2,262, or 3,045 with the commands every actor has.
+
+**P4. The graph executor asks little of a Branch.** `operations/flow.py`, 2,272 lines, uses the
+Session's branches, their lock, its observer and `emit`, and a Branch's id, name, metadata, `clone`,
+`get_operation` and messages. It calls no model and imports no provider.
+
+## Decision
+
+### D1: the operations stay, and only what calls a model leaves
+
+`lionagi.operations` is part of the core that 2.0 keeps, under the module paths it has.
+`operations/chat` and `operations/run` leave with the 1.x model layer: `lionagi.service`, the 1.x
+`Branch` and `Session`, and `lionagi._runs`.
+
+An operation reaches a Branch through three calls that both classes have until the 1.x one is removed:
+one model turn, one tool call, and the scope of an operation (D2). On the 1.x Branch they are what runs
+today. The change that adds them changes no behavior of 1.x, and its tests run on both classes.
+
+ADR-0158 D1 says the new layer imports nothing of `lionagi.operations`, `lionagi.service` or
+`lionagi.session`. That becomes: nothing of the 1.x model layer. `lionagi.conversation` may import the
+operations, and the parts of `lionagi.session` that do not call a model: the signals, the observer,
+control, capabilities and the exchange. They keep their paths. A small helper that a retained module
+takes from `lionagi.service`, such as the reader of a reply's output limit, moves to a module of its
+own. A test imports every retained module in a fresh process and fails if one loads the 1.x model layer.
+
+### D2: one operation is one run, which the program drives
+
+The runtime has one kind of run, driven by a model's turns. An operation is driven by the program: it
+asks a model, reads the reply, runs a tool, asks again. The runtime gains the second kind, and this
+amends ADR-0149 D1:
+
+```python
+async with actor.work(request) as run:  # the row is written, the run is live
+    result = await actor.call(run, "search", {"query": "..."})  # one RESULT on its record
+    run.output = answer
+```
+
+- The row is opened before the body and closed after it, with the outcomes of ADR-0158 D4: `success`
+  with the output, or `failed`, `timed_out` or `cancelled` with the error. Its profile reads
+  `operation.<name>`.
+- The run's record holds the operation's input, one RESULT for each tool call and the closing entry. It
+  takes no turn, so the bounds on turns, cost and context do not apply. An operation's own limits, such
+  as the rounds of `ReAct`, stay the operation's.
+- Each model turn is a run of its own and a step of this one, the relation a flow's steps have to the
+  flow (ADR-0156 D5). What was sent, the reply, the usage and the cost are on the step. An operation's
+  cost is the sum of its steps.
+- An operation called inside another on the same Branch, as `ReAct` calls `operate` and `operate` calls
+  `parse`, is part of the outer one's run and opens none. This is ADR-0158 D4's rule for a nested chat.
+  On another Branch it is a run of its own.
+- Calls on one Branch still take turns. An operation holds the Branch from its admission until its
+  messages are recorded.
+
+### D3: an operation sends what it sends in 1.x
+
+`operate`, `communicate`, `parse`, `interpret`, `ReAct` and `ReActStream` build the instruction, the
+schemas, the guidance and the tool descriptions as today, and a model answers in the JSON form it is
+asked for today. Each model turn runs under a plain profile (ADR-0158 D2). The new compile learns the
+one rule it lacks (P2): context a `ReAct` was given is shown in the round it was given for. With a
+command-line agent as the model, an operation asks for one plain turn like any other. `operate` keeps
+`middle=`, a function given the Branch and the instruction that takes the turn in the operation's place.
+
+P3 shows that an acting run costs less. Moving `operate` to it changes the prompt of every program that
+uses it and the form of the answer, and would need a measurement of how well models do under each. It is
+a change to propose by itself. A caller who wants an acting run in 2.0.0 asks for one (D5).
+
+One thing is not carried. 1.x tells Anthropic's prompt cache that the last request of an operation has
+no successor, and so skips writing a cache entry for it. In 2.0.0 every request is marked alike. The
+cost is one cache write per operation, a quarter more than the plain price of the input it covers. The
+release notes say so.
+
+### D4: a tool call goes through the actor
+
+A function, a pydantic model, a `Handler` or an MCP server's configuration given to `tools=` or
+`register_tools` becomes a handler of the Branch's actor (ADR-0158 D8). `act`, and an operation that
+runs what a model asked for, calls it through `Actor.call`, so the arguments are validated, the
+privileges checked and the actor's hooks heard, and the result is on the operation's run.
+
+What a 1.x program sees around the call is kept, in this order: the Session's gate and `authorize`, the
+`TOOL_PRE` point, the call, `TOOL_POST` or `TOOL_ERROR`, and the two messages, request and response, on
+the Branch. A refusal and a failure are results the model reads, as today, and `suppress_errors` keeps
+its meaning. The description of a tool in a prompt stays the text 1.x writes, so D3 holds. A name the
+Branch does not hold is looked up among the enabled plugins, as today.
+
+What a model may call is what it was offered. An operation and a run fix that set, by name, before the
+model is asked: the tools selected with `tools=`, or all the Branch has when the caller selects none by
+name. A call for any other name is not run. It is refused before it is looked up on the Branch or among
+the plugins, before the gate and before any hook, and the refusal is a result the model reads. The rule is
+the same for a function, a plugin's tool and an MCP server's tool, and for a call that arrives as text, as
+a native tool call or over the MCP connection of a command-line agent, which is served the selected tools
+and no other. 1.x runs any tool the Branch has when a model names it, so this is a row of D8. A call the
+program makes itself, with `Branch.act`, is the program's own choice and is not bound by a set.
+
+`load_mcp_tools` keeps its name and returns what `register_tools` takes, over the MCP client of
+`lionagi.backends`.
+
+### D5: `Branch.run` streams a conversation, and with tools it acts
+
+`run` yields messages as they come and records each on the Branch before it yields it. In 1.x it works
+only with a command-line agent, and shows that agent using its own tools. In 2.0 those tools are off
+(ADR-0157 D6). So:
+
+- Without `tools`, `run` is one plain chat on any backend: it yields the instruction, then the answer.
+- With `tools=`, a list of names or `True` for all the Branch has, it is an acting run of the runtime
+  with those handlers, on any backend. It yields the instruction, then for each turn the assistant's
+  text, an `ActionRequest` and an `ActionResponse` for each command, as they land on the record. The
+  commands are native tool calls where the model was made with `native_tools=True`, and reach a
+  command-line agent over MCP. The text a caller reads is the turn's prose, without the command
+  language.
+- It ends when a turn asks for nothing. The runtime has this today only as a conversation that then
+  waits. A run request gains `answer`: the first turn with text and no command ends the run as
+  `Success`, with the text as its output.
+
+Closing the iterator early ends the run as `stopped`. What was yielded stays recorded.
+
+The tools a model is offered are the ones named in this call and nothing else. A program that keeps its
+history in another process over MCP calls that process itself. It does not pass that connection in
+`tools`, and a tool of the same machine offered to the model is a separate connection with its own
+rights. The program that first shows 2.0.0 working on a host is of the plain kind: the program writes
+the history, and its model is offered no tool.
+
+### D6: a program can hear each finished turn
+
+`Branch(on_turn=...)` takes one callback, called once for each finished turn of the conversation the
+Branch records, with everything the turn holds: `role`, `text`, `calls` (each tool call with its
+arguments and result), `model`, `usage`, `cost`, `ended` and the id of the run. The user's turn is told
+before the model is asked, then the model's, or for a run with tools each of the model's turns once its
+results are in. Calls are awaited, one at a time and in order. A callback that raises ends the operation
+with that error: no request is sent when it raises on the user's turn, and the operation returns nothing
+when it raises on the model's, so a program that must not go on unrecorded does not. `chat` records nothing
+and tells it nothing.
+
+### D7: a flow is a run, and each operation in it is a step
+
+The executor of `operations/flow.py` is kept, with its conditions, gates, deferral, reactive nodes,
+events and result. What changes is where its work is recorded and which Branch an operation runs on.
+
+- `Session.flow` and `flow_stream` open a flow's row in the Session's store and close it with the flow's
+  outcome. `Session(store=...)` names the store. One that is not given is private and in memory, and the
+  Branches the Session makes share it. The row ends `success` when `flow` returns, and `failed`,
+  `timed_out` or `cancelled` when it raises. A failed operation in a flow that returned is `failed` on
+  its own row.
+- Each operation is a run (D2) and a step of the flow, in the order the operations began, with the
+  operation's name and the operations whose results it was given. An operation that never ran has no step
+  and is in the flow's result, as today.
+- A Branch the flow clones keeps its runs in the flow's store. ADR-0158 D8 gives a clone a store of its
+  own, and that stays for a clone the caller makes. A Branch the caller gave another store keeps it, and
+  its runs there name the flow.
+- Placement is ADR-0145 Amendment 3's: two or more root operations that can run at the same time each get
+  a clone, and operations on one Branch run one at a time.
+- A flow is one admission on its Branch. An independent call on that Branch waits until the flow ends.
+  The operations the flow runs there do not wait for the flow, and take turns among themselves.
+
+`Session.operation`, `register_operation` and `run_operation` keep their meaning. A registered function
+runs in an operation's scope, so what it asks a model is on its run.
+
+### D8: what a 1.x program loses, and the warning each loss owes
+
+These rows are added to ADR-0145 D1 beside those of ADR-0158 D9, on the same terms: the next 1.x release
+warns of each, and the 2.0.0 candidate waits for that release.
+
+| Removed in 2.0.0 | Use instead |
+|---|---|
+| watching a command-line agent use its own tools through `Branch.run`, and `operate` over such a run | `run(tools=...)`: the agent uses the Branch's tools |
+| `stream_persist`, `persist_dir` and `snapshot_dir` on `run` and `operate` | `Branch(store=...)`, which keeps every run |
+| `liveness_timeout` and `idle_timeout` on `run`, with `LIONAGI_WORKER_LIVENESS_TIMEOUT` and `LIONAGI_WORKER_IDLE_TIMEOUT` | the backend's `timeout` |
+| `HookPoint.API_STREAM_CHUNK`, which no longer fires | the messages `run` yields |
+| a tool whose function takes `*args`, `**kwargs` or a positional-only parameter | a function that names its parameters, or a pydantic model |
+| calling a tool with arguments its annotations refuse | the call is refused and the model is told why; `Any` accepts all |
+| an operation or a run that calls a tool of the Branch or of a plugin which its model was not offered | name it in `tools=`, or leave `tools=` out to offer all the Branch has |
+| `Tool(preprocessor=..., postprocessor=...)` | the actor's hooks before and after a call, or a function that wraps the tool |
+| providers declared by a plugin | a backend given as `chat_model`; a plugin's tools stay |
+| `HookRegistry`, `HookedEvent` and `Broadcaster`, exported from `lionagi` | the Branch's hook bus and `Session.observe` |
+| `ScriptedEndpoint`, `MockClaudeCode`, `IModelKwargCaptor`, `LionAGIMockFactory` and `oai_chat_endpoint_config` in `lionagi.testing` | `TestBranch`, `ScriptModel` and `scripted_env`, which stay; `scripted_imodel` returns a backend |
+| `lionagi.operations.run` and `lionagi.operations.chat` as modules, with `RunParam` | `Branch.run` and `Branch.chat` |
+
+### D9: the change that ends 1.x on the main line
+
+One change removes the 1.x implementation from the main line, after the 1.x release that carries every
+warning is out and the 1.x release branch holds everything the main line still has. It takes away:
+
+- the 1.x model layer of D1, and everything ADR-0145 D6 item 3 names;
+- the hub (`lionhub`), Studio and the editor extension, with their tests, workflows and documentation
+  pages. ADR-0147 D5 leaves them in 1.x, where they are maintained;
+- the `li` command.
+
+It points `lionagi.Branch`, `lionagi.Session`, `lionagi.iModel` and the module paths they are documented
+under at the new classes.
+
+ADR-0145 was written for a 2.0 published as two distributions. ADR-0147 D5 ended that, and this record
+draws the consequences for ADR-0145:
+
+- **D6.** 2.0.0 is one distribution, `lionagi`, with no command. There is no hub distribution for it, so
+  the requirements on a published pair, the `cli` extra and the matrix rows that name a hub or an extra
+  are void. Four rows stay: a fresh 1.x install, a new 2.0 install, a plain upgrade from 1.x, which
+  leaves no hub, Studio or `li` file behind, and a roll back. Of the seven conditions of ADR-0122, the
+  import boundary, the wheel tests and the migration instructions stay. The others are about a second
+  distribution.
+- **D1, extras.** `sqlite`, `postgres`, `mcp`, `studio`, `ollama`, `ruvector` and `ag2` installed what the
+  hub or the 1.x providers need, and nothing in 2.0 uses them. They are removed, not left empty: pip and
+  uv then say that the extra does not exist and install the package, where an empty extra would say
+  nothing. `rich`, `pandas`, `graph` and `xml` stay, and `all` is those four.
+- **Dependencies.** The package requires what its modules import. A test compares the two, so a dependency
+  that only the hub or the 1.x model layer needed leaves with it.
+- **Messages.** A 1.x message that tells a user to install `lionhub` for 2.0 says instead that the hub,
+  Studio and `li` ship with 1.x, and that a program that needs them stays on `lionagi<2`.
+
+### D10: what shows that a program still works
+
+1. **The requests are equal.** The cases of P2, and random ones over response formats, tools, reasons,
+   repairs and rounds, send the same requests on both classes. When the 1.x class is removed, a recorded
+   set takes its place.
+2. **One suite, two classes.** The 1.x tests of the operations and of flows run against both classes. A
+   test that must differ names its row in D8, in ADR-0158 D9 or in ADR-0145.
+3. **What is recorded**: one row for one operation, a step for each model turn, a RESULT for each tool
+   call, and the right ending when a turn fails, a tool raises, a caller cancels or an iterator is closed
+   early.
+4. **A tool that was not offered is not run.** A model names a tool the Branch has and the call left out, a
+   plugin's tool, an MCP server's tool and a name nobody has, as text, as a native call and over MCP. In
+   each case the function is not entered, no gate or hook hears of it, and the model reads the refusal.
+5. **Turns on one Branch**: overlapping operations, an operation inside a tool, a flow beside an
+   independent call, a flow inside an operation, and none of them waits for itself.
+6. **`run` with tools** passes the conformance suite of ADR-0157 D4 on every backend.
+7. **The installed package**: a wheel built from the tree, installed alone in a new environment, imports
+   every module it ships, runs a chat, an `operate` with a tool and a flow against a scripted server, and
+   has no file of the hub, Studio or `li`. Before 2.0.0 is published, that wheel also runs the plain
+   program of D5 on a host.
+
+2.0.0 is not published without `flow`. While the flow tests do not pass on the new Session, what is
+published is a beta.
+
+## Consequences
+
+- A program that uses the operations sends the same prompts in 2.0 as in 1.x, and has a record of each
+  operation, which 1.x does not keep.
+- About 7,400 lines and their tests carry over with one changed seam instead of being written again.
+- An operation's prompt keeps its 1.x length. The runtime's shorter form is there for a caller who asks.
+- A flow can be read as a tree: the flow, its operations, their model turns.
+- 2.0.0 has no command-line program. A user of `li` or Studio stays on 1.x, and the release notes say so
+  first.
+- Until the change of D9 the main line holds both implementations, and a fix to an operation serves both.
+
+## Alternatives considered
+
+- **Make every operation an acting run of the runtime.** It is one mechanism and shorter prompts (P3). It
+  changes what every existing program sends and how a model must answer, with no measurement that models
+  do as well, and ADR-0145 lists no such loss.
+- **Write the operations again in the new package.** The copy would have to be tested against the old one
+  line by line to promise the same behavior, and P2 shows the old one already works.
+- **Replace the graph executor with the runtime's flow driver.** ADR-0156 D5's driver runs a file of
+  steps. The executor's conditions, gates, reactive nodes and streaming have no counterpart there, and
+  programs depend on them.
+- **Record only the model turns.** It needs no second kind of run. An operation's tool calls and its
+  result would then be on no record, and which turns belong together could only be guessed.
+- **Publish 2.0.0 without `flow` and add it in 2.1.** ADR-0147 D4 names it as public API that 2.0 keeps.
+  Programs that use it would have to change twice.
+- **Keep the hub's extras as empty names.** An install line would keep working and install nothing of what
+  it asks for, without a word.

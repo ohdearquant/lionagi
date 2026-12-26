@@ -320,9 +320,13 @@ def _guidance(content):
     return minimal_yaml(value).strip()
 
 
-def _system_head(entries, current, ins, guidance):
-    """Apply the system's first-instruction rules, including the empty-history case."""
-    head = entries[0].materialize() if entries else ins.content
+def _system_head(entries, current, guidance):
+    """Apply the system's first-instruction rules, including the empty-history case.
+
+    With no history the current instruction opens the request. ``current`` already holds the
+    results of tools that ran before it, so it is the copy that takes the system text.
+    """
+    head = entries[0].materialize() if entries else current
     if not isinstance(head, InstructionContent):
         raise ValueError("First message in progression must be an Instruction or System")
     updated = head.with_updates(guidance=guidance(head))
@@ -414,7 +418,7 @@ def _render_merged(branch, ins, param, projection, context_blocks, use_cache):
                 return system + g
             return "\n\n".join(part for part in (system, injected, g) if part)
 
-        current = _system_head(entries, current, ins, guidance)
+        current = _system_head(entries, current, guidance)
     entries.append(_PreparedContent(content=current))
 
     kw = (param.imodel_kw or {}).copy()
@@ -502,7 +506,7 @@ def _render_placed(branch, ins, param, projection, context_blocks, use_cache, in
     current_results = results() if pending else None
     entries = list(_retain_history(entries))
     if branch.msgs.system:
-        current = _system_head(entries, current, ins, _guidance)
+        current = _system_head(entries, current, _guidance)
     entries.append(
         _PreparedContent(
             content=current.with_updates(tool_schemas=_tool_refs(current.tool_schemas, registered)),

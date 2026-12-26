@@ -800,7 +800,7 @@ def test_the_prompt_cache_mode_is_where_cited() -> None:
         "_render_placed",
         'kw["system_blocks"] = stable',
         "tool_section = minimal_yaml(",
-        "_system_head(entries, current, ins, _guidance)",
+        "_system_head(entries, current, _guidance)",
     )
     normalized = _normalized(_amendment_body())
     assert f"With ADR-0127's prompt-cache option on (`{_PREPARE}::_prepare_run_kwargs`)" in (

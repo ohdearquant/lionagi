@@ -33,11 +33,14 @@ import urllib.parse
 import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from asyncio import timeout as _bounded
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, fields
+from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
 from lionagi.runtime.actor import Message, Reply
+from lionagi.runtime.record import Image
 from lionagi.runtime.spec import Spec, spec_name
 
 from . import _transport
@@ -47,6 +50,7 @@ from ._transport import (
     _calibrated,
     _ceiling,
     _deadline,
+    _extra,
     _input_estimate,
     _InputUncountedError,
     _left,
@@ -123,11 +127,14 @@ OpenRouterError = ChatCompletionsError
 
 @dataclass
 class ChatCompletions:
+    images: ClassVar[bool] = True  # a message's images are sent (lionagi ADR-0158 D7)
+
     model: str
     timeout: float = 300.0
     # a turn is a whole program, so the cap is sized for one: at 8192, 3 of 125 turns that wrote
-    # 40 to 52 actions were cut mid-tag on the first ten SWE-bench instances
-    max_tokens: int = 32768
+    # 40 to 52 actions were cut mid-tag on the first ten SWE-bench instances. None sends no limit, so
+    # the provider's own applies
+    max_tokens: int | None = 32768
     temperature: float | None = None
     provider: dict | None = None  # OpenRouter provider routing, e.g. {"order": ["DeepSeek"]}
     reasoning: dict | None = None  # OpenRouter reasoning control, e.g. {"enabled": False}
@@ -153,6 +160,9 @@ class ChatCompletions:
     # wait between them. A call past it ends with its envelope landed and an error naming the deadline.
     # None bounds each request by `timeout` alone. Keyword-only, so no field moves from its place
     deadline: float | None = field(default=None, kw_only=True)
+    # request fields the backend has no setting for, sent as written, e.g. {"top_p": 0.9}; one it writes
+    # itself is refused (lionagi ADR-0158 D6)
+    extra: dict | None = field(default=None, kw_only=True)
     # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
     # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
     # its place
@@ -174,6 +184,12 @@ class ChatCompletions:
             )
         self.tools = tuple(self.tools)
         self._schemas, self._names = _tool_schemas(self.tools)
+        self._check_protocol()
+        if self.extra is not None:
+            self._check_extra(self.extra)
+
+    def _check_protocol(self) -> None:
+        """Refuses a setting the protocol this backend speaks has no field for."""
         if self.limit_field not in ("max_tokens", "max_completion_tokens"):
             raise ValueError(
                 f"limit_field is max_tokens or max_completion_tokens, not {self.limit_field!r}"
@@ -182,20 +198,16 @@ class ChatCompletions:
             # OpenRouter's fields would be refused by the server, or worse, silently ignored
             raise ValueError("provider and reasoning are OpenRouter's fields: set routing=True")
 
+    def _check_extra(self, extra: object) -> None:
+        """Refuses an `extra` that names a field of the request this backend writes itself."""
+        written = {"model", "messages", "max_tokens", "max_completion_tokens", "temperature"}
+        written |= {"stop", "tools"}
+        _extra(extra, written | {"usage", "provider", "reasoning"} if self.routing else written)
+
     def body(self, messages: list[Message]) -> dict:
-        body: dict = {
-            "model": self.model,
-            # only the head is a system message; a SYSTEM notification mid-conversation goes as user,
-            # which every OpenAI-compatible provider accepts
-            "messages": [
-                {
-                    "role": _role(m) if i == 0 else ("user" if m.role == "system" else _role(m)),
-                    "content": m.content,
-                }
-                for i, m in enumerate(messages)
-            ],
-            self.limit_field: self.max_tokens,
-        }
+        body: dict = {"model": self.model, "messages": _roled(messages)}
+        if self.max_tokens is not None:
+            body[self.limit_field] = self.max_tokens
         if self.routing:
             body["usage"] = {"include": True}
         if self.temperature is not None:
@@ -208,7 +220,16 @@ class ChatCompletions:
             body["stop"] = self.stop
         if self._schemas:
             body["tools"] = self._schemas
-        return body
+        return body | (self.extra or {})
+
+    def _send(
+        self, by: float | None, payload: bytes, key: str | None, timeout: float
+    ) -> dict | None:
+        """One request, on a worker thread: its answer as a chat completion, or None where the call's
+        deadline (`by`) passed before it was sent. A backend for another protocol sends its own request
+        here and has the answer read into this shape, so the retries, the deadline, the bill and the
+        redaction are one code for every such backend."""
+        return _post_by(by, payload, key, timeout, self.url, self.routing)
 
     async def __call__(self, messages: list[Message]) -> str:
         # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
@@ -289,13 +310,7 @@ class ChatCompletions:
                     posting = True
                     sent += 1
                     data = await asyncio.to_thread(
-                        _post_by,
-                        _sends_by(limit),
-                        payload,
-                        key,
-                        _left(limit, self.timeout),
-                        self.url,
-                        self.routing,
+                        self._send, _sends_by(limit), payload, key, _left(limit, self.timeout)
                     )
                 except OpenRouterError as e:
                     posting = False
@@ -571,6 +586,36 @@ def _role(m: Message) -> str:
     return m.role if m.role in ("system", "user", "assistant") else "user"
 
 
+def _part(part: str | Image) -> dict:
+    """One part of an input that holds images, as the protocol writes it."""
+    if isinstance(part, str):
+        return {"type": "text", "text": part}
+    return {"type": "image_url", "image_url": {"url": part.url, "detail": part.detail}}
+
+
+def _roled(messages: list[Message], part: Callable[[str | Image], dict] = _part) -> list[dict]:
+    """The view as the protocol's messages. Only the head is a system message; a SYSTEM notification
+    mid-conversation goes as user, which every OpenAI-compatible provider accepts. An input that holds
+    images goes as its parts, each written by *part*."""
+    return [
+        {
+            "role": _role(m) if i == 0 else ("user" if m.role == "system" else _role(m)),
+            "content": [part(p) for p in m.parts] if m.parts else m.content,
+        }
+        for i, m in enumerate(messages)
+    ]
+
+
+def _refuse_set(backend: ChatCompletions, names: tuple[str, ...]) -> None:
+    """Refuses any field in *names* that holds something other than its default: a setting the backend's
+    protocol does not take is an error when it is built, never left out of the request unsaid."""
+    given = [
+        f.name for f in fields(backend) if f.name in names and getattr(backend, f.name) != f.default
+    ]
+    if given:
+        raise ValueError(f"{type(backend).__name__} does not take {', '.join(given)}")
+
+
 def _post_by(
     by: float | None,
     payload: bytes,
@@ -578,24 +623,36 @@ def _post_by(
     timeout: float,
     url: str = URL,
     attribution: bool = True,
+    **wire: Any,
 ) -> dict | None:
     """`_post` on a worker thread, unless the call's deadline (`by`, on `time.monotonic`) passed while
     the request waited for that worker: then nothing is sent and None comes back (lionagi ADR-0029 D2)."""
     if by is not None and time.monotonic() >= by:
         return None
-    return _post(payload, key, timeout, url, attribution)
+    return _post(payload, key, timeout, url, attribution, **wire)
 
 
 def _post(
-    payload: bytes, key: str | None, timeout: float, url: str = URL, attribution: bool = True
+    payload: bytes,
+    key: str | None,
+    timeout: float,
+    url: str = URL,
+    attribution: bool = True,
+    *,
+    header: str | None = None,
+    read: Callable[[object], dict | None] | None = None,
 ) -> dict:
     """One request. The provider's text in an error or an answer is redacted of the key, as the Messages
     backend redacts it (lion1 ADR-0009 S32), and an answer in a shape `__call__` cannot read is a failed attempt.
-    With no key there is nothing to redact, and no Authorization header is sent."""
+    With no key there is nothing to redact, and no Authorization header is sent. `header` names the
+    header the key rides alone, where it is not `Authorization` as a bearer token; `read` turns another
+    protocol's answer into a chat completion, or gives None for one it cannot read."""
     _endpoint(url)
     windows = _windows(key) if key else {}
     headers = {"Content-Type": "application/json"}
-    if key:
+    if key and header:
+        headers[header] = key
+    elif key:
         headers["Authorization"] = f"Bearer {key}"
     if attribution:
         headers["HTTP-Referer"] = "https://github.com/ohdearquant/lionagi"
@@ -646,6 +703,8 @@ def _post(
         data = json.loads(raw)
     except (ValueError, RecursionError):
         data = None  # not JSON, an integer past the parser's digit limit, or nested past its depth
+    if read is not None:
+        data = read(data)
     if _readable(data):
         try:
             data, redacted = _scrubbed(data, key, windows) if key else (data, False)

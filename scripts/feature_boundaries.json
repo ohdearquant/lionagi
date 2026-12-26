@@ -149,6 +149,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.gemini": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.markup": {
       "layer": "adapter",
       "owner": "backends"
@@ -162,6 +166,10 @@
       "owner": "backends"
     },
     "lionagi.backends.mcp_server": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
+    "lionagi.backends.openai_responses": {
       "layer": "adapter",
       "owner": "backends"
     },
