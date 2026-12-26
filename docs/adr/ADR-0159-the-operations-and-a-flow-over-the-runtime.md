@@ -148,7 +148,10 @@ they are one text.
 no policy for the whole process, and no pool of connections that two callers share. Every server the call names is
 checked before any is started. They are started together, and when one fails none is left running. What a server
 the program starts finds in its environment is decided as in 1.x: the program's own variables without the
-credentials of other services, those named in `pass_env`, and `env`.
+credentials of other services, those named in `pass_env`, and `env`. A name that looks like a credential
+(`MCPSecurityConfig.env_denylist_patterns`: `API_KEY`, `PASSWORD` and others) is then left out wherever it came
+from, `pass_env` and `env` included, unless `filter_sensitive_env` is false. So `pass_env` can give a server
+`HF_TOKEN` and cannot give it `SOME_API_KEY`.
 
 **A server runs until the caller closes it.** The call returns a list with a `close`, which is also an
 `async with`. Without either, the server is stopped when the event loop it was started in ends. A server that
@@ -160,8 +163,9 @@ not sent again, because it may have run.
 `TypeError` that names `load_mcp_tools`.
 
 **What is read of a configured server** is `command`, `args`, `cwd`, `env`, `pass_env`, `url`, `headers` and
-`timeout`. 1.x does not send `headers`. An address is spoken to over streamable HTTP. 1.x speaks the older HTTP
-with server-sent events to an address whose path has the segment `sse`.
+`timeout`. 1.x does not send `headers`. An address must be https, so `headers` are sent over nothing else. It is
+spoken to over streamable HTTP. 1.x speaks the older HTTP with server-sent events to an address whose path has the
+segment `sse`.
 
 **The class that says what is allowed** is `lionagi.MCPSecurityConfig`. 1.x has it in `lionagi.service.connections`,
 which 2.0.0 does not have. 1.6.0 has it at the root too, so the call can be written there as 2.0.0 takes it.

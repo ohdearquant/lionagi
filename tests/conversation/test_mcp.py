@@ -136,7 +136,8 @@ async def test_a_server_gets_the_environment_1_x_gives_it(declare, monkeypatch):
     pytest.importorskip("fastmcp")
     for name in ("GH_TOKEN", "HF_TOKEN", "SOME_API_KEY", "LIONAGI_STATE_DB_URL", "ORDINARY"):
         monkeypatch.setenv(name, "made up")
-    path = declare(fake={"pass_env": ["HF_TOKEN"], "env": {"OWN": "1", "OWN_PASSWORD": "2"}})
+    passed = ["HF_TOKEN", "SOME_API_KEY"]
+    path = declare(fake={"pass_env": passed, "env": {"OWN": "1", "OWN_PASSWORD": "2"}})
     try:
         async with await load_mcp_tools(path, mcp_security=TRUSTED) as new:
             was = await old(path, mcp_security=TRUSTED)
@@ -367,6 +368,7 @@ async def test_which_servers_are_loaded(declare, monkeypatch, tmp_path):
         ({"command": "x", "cwd": 1}, "'cwd' must be a string"),
         ({"command": "x", "pass_env": "A"}, "'pass_env' must be a list"),
         ({"url": "http://mcp.example"}, "requires https"),
+        ({"url": "wss://mcp.example"}, "is an https address"),
     ],
 )
 async def test_a_configuration_that_describes_no_server_is_refused(tmp_path, config, said):
