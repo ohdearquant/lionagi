@@ -13,6 +13,7 @@ import inspect
 import json
 import linecache
 import pkgutil
+import subprocess
 import sys
 import tempfile
 import typing
@@ -791,19 +792,59 @@ def _service_names():
                 yield module, name
 
 
+@needs_hub
 def test_each_name_of_the_service_is_said_where_a_program_takes_it():
     silent = {}
     for module, name in _service_names():
         said = heard(lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"}))
         if len(said) != 1:
             silent.setdefault(name, []).append((module, len(said)))
-    # these are said when they are called, and `iModel` stays
-    assert set(silent) == _removed._UNSAID
+    assert set(silent) == {
+        "iModel",  # it stays
+        # these are said when they are called
+        "MCPConnectionPool",
+        "create_mcp_tool",
+        "get_context_window",
+        "get_token_budget",
+        "lookup_context_window",
+        "match_endpoint",
+    }
     assert {count for found in silent.values() for _, count in found} == {0}
 
 
+@pytest.mark.parametrize("name", ["connections", "imodel", "_removed_name"])
+def test_a_module_or_a_private_name_of_the_service_is_not_said(monkeypatch, name):
+    import lionagi.service as service
+
+    monkeypatch.setitem(vars(service), "_removed_name", object())
+    assert not heard(lambda: getattr(service, name) and None)
+
+
+def test_lionagis_own_imports_of_the_service_are_not_said():
+    """Also where a program makes each such warning an error, which would end the import."""
+    program = (
+        "import importlib, pkgutil, lionagi.service as service\n"
+        "found = [m.name for m in pkgutil.walk_packages(service.__path__, 'lionagi.service.')]\n"
+        "for name in found:\n"
+        "    importlib.import_module(name)\n"
+        "print(len(found))\n"
+    )
+    command = [sys.executable, "-W", "error::DeprecationWarning", "-c", program]
+    proc = subprocess.run(  # noqa: S603 -- this interpreter, a fixed program
+        command, capture_output=True, text=True, timeout=120
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert int(proc.stdout) > 30
+
+
 @pytest.mark.parametrize(
-    "name", ["mock_factory", "mocked_branch", "make_mocked_branch", "mocked_error_branch"]
+    "name",
+    [
+        "mock_factory",
+        "make_mocked_branch",
+        pytest.param("mocked_branch", marks=needs_hub),
+        pytest.param("mocked_error_branch", marks=needs_hub),
+    ],
 )
 def test_a_fixture_that_goes_is_said_when_a_test_asks_for_it(request, name):
     [warning] = heard(lambda: request.getfixturevalue(name) and None)

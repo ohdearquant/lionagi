@@ -247,6 +247,7 @@ def test_old_name_is_the_new_module_and_warns_once(old, new):
     message = str(deprecations[0].message)
     row = _moved._row(old)
     assert old in message and new in message and row.removed_in in message
+    assert message.endswith(_moved.HUB_STAYS)
     assert deprecations[0].filename == __file__
 
 

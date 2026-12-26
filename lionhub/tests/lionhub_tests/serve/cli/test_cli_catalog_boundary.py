@@ -495,3 +495,15 @@ for name in ('_CLI_SEEDS', '_cli_seeds', '_cli_seed_by_token', '_cli_realized',
         if (found := _core_catalog_references(path, path.read_text()))
     }
     assert hits == {}
+
+
+def test_an_old_name_of_the_catalog_says_where_it_is_and_which_release_keeps_it():
+    from lionagi._moved import HUB_STAYS
+    from lionhub.serve.cli import catalog, registration
+
+    with pytest.warns(DeprecationWarning) as caught:
+        assert registration.seed_for is catalog.seed_for
+    [warning] = caught
+    message = str(warning.message)
+    assert "Import from lionhub.serve.cli.catalog.seed_for instead. " in message
+    assert message.endswith(HUB_STAYS)
