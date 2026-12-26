@@ -21,30 +21,9 @@ from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import MemoryStore, SqliteStore, StoreError
 
+from ._programs import Gate, Kept, echo, settle
+
 KEY = "a.made.up.key"
-
-
-class Kept(MemoryStore):
-    """A store that says which runs were opened and closed, in order."""
-
-    def __init__(self):
-        super().__init__()
-        self.opened, self.closed = [], []
-
-    async def open(self, run, **how):
-        await super().open(run, **how)
-        self.opened.append(run.id)
-
-    async def close(self, run):
-        await super().close(run)
-        self.closed.append(run.id)
-
-    async def outcomes(self):
-        return [(await self.result(run))["outcome"] for run in self.opened]
-
-
-def echo(view):
-    return f"re: {view[-1].content.removeprefix('Instruction: ')}"
 
 
 def texts(branch):
@@ -52,24 +31,6 @@ def texts(branch):
         m.content.instruction if hasattr(m.content, "instruction") else m.response
         for m in branch.messages
     ]
-
-
-async def settle():
-    """Lets every task that can go on do so."""
-    for _ in range(50):
-        await asyncio.sleep(0)
-
-
-class Gate:
-    """A backend that answers when told to."""
-
-    def __init__(self):
-        self.asked, self.free = [], asyncio.Event()
-
-    async def __call__(self, view):
-        self.asked.append(view[-1].content.removeprefix("Instruction: "))
-        await self.free.wait()
-        return echo(view)
 
 
 # --- one run a chat ---------------------------------------------------------------------------

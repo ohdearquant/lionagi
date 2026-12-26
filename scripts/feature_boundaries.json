@@ -209,11 +209,23 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._operation": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._saved": {
       "layer": "sdk",
       "owner": "conversation"
     },
     "lionagi.conversation._slots": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._tools": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._turns": {
       "layer": "sdk",
       "owner": "conversation"
     },
