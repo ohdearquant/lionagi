@@ -64,7 +64,7 @@ def shown(messages, run, alias: str) -> str:
     return next(m.content for m in messages if m.name == entry.name)
 
 
-def test_each_entry_is_rendered_once_however_many_turns_show_it(monkeypatch):
+def test_an_entry_that_stays_in_view_is_rendered_once(monkeypatch):
     rendered, real = Counter(), actor_module._message
 
     def counted(run, entry):

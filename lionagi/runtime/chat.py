@@ -99,7 +99,12 @@ async def chat(
         if notice:
             inbound(notice)
         request = RunRequest(
-            inputs=(opening,), max_turns=max_turns, wait=wait, history=history, accept=_no_out
+            inputs=(opening,),
+            max_turns=max_turns,
+            wait=wait,
+            history=history,
+            # a plain profile's model is told of no OUT{}, so there is none to refuse
+            accept=None if profile.language == "plain" else _no_out,
         )
         run = await actor.run(profile, request, backend)
     finally:

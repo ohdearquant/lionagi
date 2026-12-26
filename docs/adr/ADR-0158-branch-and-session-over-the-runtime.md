@@ -2,7 +2,10 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial; the runtime's part, D2 to D5, is in. P2's measurement repeated on it:
+  the 400 chats hold 3.49 MB in the in-memory store, where they held 206 MB, and take 2.40 MB in a SQLite
+  file, where they took 338 MB. The Branch of D5 will compare with its last 4 runs, a number set in the
+  Branch's own module
 - **Area**: session-branch
 - **Date**: 2026-12-25
 - **Relations**: decides step 4 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its

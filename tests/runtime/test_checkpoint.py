@@ -173,6 +173,12 @@ def test_entry_of_reads_a_log_row_back_as_its_entry_and_skips_a_row_of_another_k
     assert entry_of({"seq": 0, "kind": "RESULT", "content": {"value": 1}}).content == {"value": 1}
     e = entry_of({"seq": 0, "kind": "INPUT", "content": "hi", "meta": None})
     assert (e.alias, e.turn, e.meta) == (None, 0, {})
+    # a reply cut at the output limit, and what a conversation's entry was compiled from
+    said = {"limited": True, "messages": ["m1", "m2"], "cost": 3}
+    e = entry_of({"seq": 0, "kind": "TEXT", "content": "half", "meta": said})
+    assert e.meta == {"limited": True, "messages": ("m1", "m2")}
+    e = entry_of({"seq": 0, "kind": "INPUT", "content": "hi", "meta": {"messages": "m1"}})
+    assert e.meta == {}
     # a directive as data: pinned, or from a log written before pins existed
     pinned = {"op": "hide", "refs": ["_m1", "g1"], "text": "", "at": 4, "seqs": [1, 2]}
     d = entry_of({"seq": 4, "kind": "SYSTEM", "content": "folded", "meta": {"directive": pinned}})
