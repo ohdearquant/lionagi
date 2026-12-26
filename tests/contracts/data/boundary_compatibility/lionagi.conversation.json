@@ -1,0 +1,93 @@
+{
+  "environment_lookups": {
+    "lionagi/conversation/model.py": [
+      "os.environ.get:key.variable"
+    ]
+  },
+  "package_exports": {
+    "lionagi/conversation/__init__.py": [
+      "from typing import TYPE_CHECKING",
+      "from lionagi.ln._lazy_init import lazy_import",
+      "__all__ = (\"Branch\", \"Session\", \"iModel\")",
+      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"Session\": (\"session\", None),\n    \"iModel\": (\"model\", None),\n}",
+      "def __getattr__(name: str) -> object:\n    return lazy_import(name, _LAZY_MAP, __name__, globals())"
+    ],
+    "lionagi/conversation/_budget.py": [
+      "__all__ = (\"TokenBudget\", \"context_window\", \"token_budget\")"
+    ],
+    "lionagi/conversation/_chat.py": [
+      "__all__ = (\"Admission\", \"Held\", \"admitted\", \"chat\")"
+    ],
+    "lionagi/conversation/_clone.py": [
+      "__all__ = (\"cloned\",)"
+    ],
+    "lionagi/conversation/_compile.py": [
+      "__all__ = (\"Compiled\", \"Turn\", \"compile_chat\")"
+    ],
+    "lionagi/conversation/_models.py": [
+      "__all__ = (\"Models\", \"named\")"
+    ],
+    "lionagi/conversation/_notices.py": [
+      "__all__ = (\"Notices\",)"
+    ],
+    "lionagi/conversation/_saved.py": [
+      "__all__ = (\"made\", \"stored\")"
+    ],
+    "lionagi/conversation/_slots.py": [
+      "__all__ = (\"Slots\",)"
+    ],
+    "lionagi/conversation/branch.py": [
+      "__all__ = (\"Branch\",)"
+    ],
+    "lionagi/conversation/model.py": [
+      "__all__ = (\"iModel\",)"
+    ],
+    "lionagi/conversation/session.py": [
+      "__all__ = (\"Session\",)"
+    ]
+  },
+  "public_definitions": {
+    "lionagi/conversation/_budget.py": [
+      "TokenBudget",
+      "context_window",
+      "token_budget"
+    ],
+    "lionagi/conversation/_chat.py": [
+      "Admission",
+      "Held",
+      "admitted",
+      "chat"
+    ],
+    "lionagi/conversation/_clone.py": [
+      "cloned"
+    ],
+    "lionagi/conversation/_compile.py": [
+      "Compiled",
+      "Turn",
+      "compile_chat"
+    ],
+    "lionagi/conversation/_models.py": [
+      "Models",
+      "named"
+    ],
+    "lionagi/conversation/_notices.py": [
+      "Notices"
+    ],
+    "lionagi/conversation/_saved.py": [
+      "made",
+      "stored"
+    ],
+    "lionagi/conversation/_slots.py": [
+      "Slots"
+    ],
+    "lionagi/conversation/branch.py": [
+      "Branch"
+    ],
+    "lionagi/conversation/model.py": [
+      "iModel"
+    ],
+    "lionagi/conversation/session.py": [
+      "Session"
+    ]
+  }
+}

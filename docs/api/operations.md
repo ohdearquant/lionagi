@@ -65,11 +65,11 @@ from lionagi.operations.types import ChatParam
 | `recipient` | `SenderRecipient` | `None` | Message recipient identity |
 | `response_format` | `type[BaseModel] \| dict` | `None` | Structured output schema |
 | `structure` | `type[Structure] \| str \| None` | `None` | Structure class or string selector used to render the response format in the instruction |
-| `progression` | `ID.RefSeq` | `None` | Custom message ordering |
+| `progression` | `ID.RefSeq` | `None` | The earlier messages to show, in order. An empty list shows none; left out, the Branch's own are shown |
 | `tool_schemas` | `list[dict]` | `None` | Raw tool schemas (override registered tools) |
 | `images` | `list` | `None` | Image inputs |
 | `image_detail` | `"low" \| "high" \| "auto"` | `None` | Image resolution hint |
-| `plain_content` | `str` | `None` | Bypass instruction formatting |
+| `plain_content` | `str` | `None` | Sent as it is, in place of the formatted instruction. In the first instruction it also takes the place of the system message |
 | `include_token_usage_to_model` | `bool` | `False` | Inject token stats into next prompt |
 | `imodel` | `iModel` | `None` | Override branch's chat model for this call |
 | `imodel_kw` | `dict` | `None` | Extra kwargs merged into model invocation |

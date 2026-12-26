@@ -45,7 +45,7 @@ from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS, Catalog, Model
 from lionagi.backends.codex import Codex, CodexSession
 from lionagi.backends.credentials import Environment, Key
-from lionagi.runtime import Actor, Image, Message, Profile, RunRequest
+from lionagi.runtime import Actor, Entry, Image, Kind, Message, Prepared, Profile, RunRequest
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
 from lionagi.runtime.runstore import MemoryStore
@@ -482,6 +482,31 @@ def test_a_recorded_run_writes_the_same_record_as_the_bare_callable(monkeypatch,
         "v1": "first",
         "v2": "second",
     }
+
+
+@pytest.mark.parametrize("system", ["", "Be brief."])
+def test_a_plain_run_sends_the_conversation_alone_and_reads_no_command_in_the_reply(
+    monkeypatch, backend, store, system
+):
+    """ADR-0158 D10: the same record on every backend, no system message but the profile's own."""
+    said = "<lvar v>first</lvar>\n<lact a>read(path='x')</lact>\nOUT{v}"
+    provider, _ = _serve(monkeypatch, backend, Ok(backend.answer(said, 40)))
+    history = (Entry(0, Kind.INPUT, "one"), Entry(1, Kind.TEXT, "<lvar w>1</lvar>"))
+
+    def ran(model, store):
+        request = RunRequest(prepare=lambda run: Prepared(history=history, inputs=("go",)))
+        profile = Profile("p", language="plain", system=system)
+        return asyncio.run(Actor("conformance", store=store).run(profile, request, model))
+
+    model = backend.make(retries=0)
+    run = ran(model, store)
+    reference = ran(lambda messages: Reply(said, prompt_tokens=40), MemoryStore())
+    assert _rows(run) == _rows(reference)
+    assert run.output == said and run.values == {} and run.turn == 1
+    head = [Message("system", system)] if system else []
+    view = [Message("user", "one"), Message("assistant", "<lvar w>1</lvar>"), Message("user", "go")]
+    (sent,) = provider.requests
+    assert json.loads(sent.data) == json.loads(json.dumps(model.body([*head, *view])))
 
 
 # the prompt count

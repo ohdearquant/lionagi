@@ -181,6 +181,54 @@
       "layer": "sdk",
       "owner": "configuration"
     },
+    "lionagi.conversation": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._budget": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._chat": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._clone": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._compile": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._models": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._notices": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._saved": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._slots": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation.branch": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation.model": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation.session": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.handlers": {
       "layer": "adapter",
       "owner": "handlers"

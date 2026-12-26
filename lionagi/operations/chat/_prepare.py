@@ -10,6 +10,7 @@ from pydantic import JsonValue
 
 from lionagi._errors import EmptyOutgoingContentError
 from lionagi.ln._to_list import to_list
+from lionagi.ln.types import is_sentinel
 from lionagi.protocols.messages import (
     ActionResponse,
     AssistantResponse,
@@ -141,6 +142,11 @@ def _build_instruction(
         to_exclude.add("snapshot_dir")
 
     params = param.to_dict(exclude=to_exclude)
+    if isinstance(instruction, Instruction):
+        # an empty default is nothing the caller gave, and would erase what the instruction holds
+        params = {k: v for k, v in params.items() if v}
+        if "images" not in params and params.get("image_detail") == "auto":
+            del params["image_detail"]
     params["sender"] = param.sender or branch.user or "user"
     params["recipient"] = param.recipient or branch.id
     params["instruction"] = instruction
@@ -250,6 +256,13 @@ def _prepare_run_kwargs(
             branch, ins, param, projection, context_blocks, _use_render_cache, include_cache_view
         )
     return _render_merged(branch, ins, param, projection, context_blocks, _use_render_cache)
+
+
+def _progression(branch, param):
+    """The messages shown before the instruction: those the call names, which may be none, or the Branch's."""
+    if param.progression is None or is_sentinel(param.progression):
+        return branch.progression
+    return param.progression
 
 
 def _turn_history(branch, progression, ins):
@@ -368,7 +381,7 @@ def _render_entries(entries, ins, use_cache):
 
 def _render_merged(branch, ins, param, projection, context_blocks, use_cache):
     """Compile results into instruction context and fold system text into the first turn."""
-    history, current = _turn_history(branch, param.progression or branch.progression, ins)
+    history, current = _turn_history(branch, _progression(branch, param), ins)
     pending = []
     entries = []
 
@@ -464,7 +477,7 @@ def _render_placed(branch, ins, param, projection, context_blocks, use_cache, in
     schemas = [] if _no_tool_section.get() else branch.acts.schema_list
     registered = frozenset(name for schema in schemas if (name := _tool_name(schema)))
     tool_section = minimal_yaml({"Tools": schemas}).strip() if schemas else None
-    progression = param.progression or branch.progression
+    progression = _progression(branch, param)
     history, current = _turn_history(branch, progression, ins)
     frozen = _frozen_projection(branch)
     pending = []

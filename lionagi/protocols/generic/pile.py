@@ -281,6 +281,9 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         data: dict[str, Any],
         /,
     ) -> Pile:
+        if "node_metadata" in data:  # as `to_dict(mode="db")` writes it
+            data = dict(data)
+            data["metadata"] = data.pop("node_metadata")
         return cls(**data)
 
     @synchronized
@@ -933,7 +936,8 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         ordered = [self.collections[key] for key in self.progression]
         df = DataFrameAdapter.to_obj(ordered, adapt_meth="to_dict", **kw)
         if columns:
-            return df[columns]
+            # a pile of nothing has no column to pick, so it is given them
+            return df[columns] if ordered else df.reindex(columns=columns)
         return df
 
     def _ordered_records(self) -> list[dict]:
