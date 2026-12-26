@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -16,6 +17,9 @@ import pytest
 
 pytest.importorskip("fastapi", reason="studio extra not installed")
 pytest.importorskip("croniter", reason="studio extra not installed")
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from lionhub.orchestration.schedule.declaration import (
     ScheduleSetError,
@@ -110,8 +114,7 @@ def test_every_way_in_refuses_a_bad_list_without_quoting_it(
 
     def patched():
         async def update():
-            async with StateDB() as db:
-                await db.create_schedule({"id": "stored", **_data()})
+            await _store_one()
             await schedules.update_schedule("stored", {"action_pass_env": names})
 
         asyncio.run(update())
@@ -141,6 +144,31 @@ def test_every_way_in_refuses_a_bad_list_without_quoting_it(
     )
     assert chained is not None and chained.startswith("on_fail.pass_env")
     assert PASTED not in chained
+
+
+@pytest.mark.parametrize(("names", "message"), REFUSED)
+def test_a_request_with_a_bad_list_is_refused_without_quoting_it(temp_db_path, names, message):
+    """The type check of the request's own model would quote what was written."""
+    app = FastAPI()
+    app.post("/launches")(launches.launch_run)
+    app.post("/schedules")(schedules.create_schedule_route)
+    app.patch("/schedules/{schedule_id}")(schedules.update_schedule_route)
+    asyncio.run(_store_one())
+    launch = {k: v for k, v in _data().items() if k.startswith("action_")}
+    client = TestClient(app)
+    for answer in (
+        client.post("/launches", json={**launch, "action_pass_env": names}),
+        client.post("/schedules", json=_data(action_pass_env=names)),
+        client.patch("/schedules/stored", json={"action_pass_env": names}),
+    ):
+        assert answer.status_code in (400, 422)
+        assert re.search(message, answer.json()["detail"])
+        assert PASTED not in answer.text
+
+
+async def _store_one() -> None:
+    async with StateDB() as db:
+        await db.create_schedule({"id": "stored", **_data()})
 
 
 @pytest.mark.parametrize("quick", [True, False])

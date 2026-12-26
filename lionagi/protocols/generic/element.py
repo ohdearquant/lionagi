@@ -257,6 +257,21 @@ DEFAULT_ELEMENT_SERIALIZER = get_orjson_default(
 )
 
 
+# The types an ordering is usually made of. None has an ``id``.
+_NOT_OBSERVABLE = frozenset((UUID, str, list, tuple, set, dict, type(None)))
+
+
+def _is_observable(obj: Any) -> bool:
+    """``isinstance(obj, Observable)``, at less cost for an Element and for a value that is no item.
+
+    A check against a runtime protocol reads the protocol's members again at every call, which takes
+    CPython 3.11 microseconds, and a Pile asks this of each item it is given.
+    """
+    return isinstance(obj, Element) or (
+        type(obj) not in _NOT_OBSERVABLE and isinstance(obj, Observable)
+    )
+
+
 def _observable_uuid(obj: Observable) -> UUID:
     """Extract an Observable's ``id`` as a UUID (coercing a string id).
 
@@ -270,7 +285,7 @@ def _observable_uuid(obj: Observable) -> UUID:
 
 def validate_order(order: Any) -> list[UUID]:
     """Flatten an ordering (Observable, UUID, str, nested list, or dict) into a list of UUIDs."""
-    if isinstance(order, Observable):
+    if _is_observable(order):
         return [_observable_uuid(order)]
     if isinstance(order, Mapping):
         order = list(order.keys())
@@ -281,7 +296,7 @@ def validate_order(order: Any) -> list[UUID]:
         cur = stack.pop()
         if cur is None:
             continue
-        if isinstance(cur, Observable):
+        if _is_observable(cur):
             out.append(_observable_uuid(cur))
         elif isinstance(cur, UUID):
             out.append(cur)
@@ -319,7 +334,7 @@ class ID(Generic[E]):
         """
         if isinstance(item, UUID):
             return item
-        if isinstance(item, Observable):
+        if _is_observable(item):
             return _observable_uuid(item)
         if isinstance(item, str):
             return UUID(item)

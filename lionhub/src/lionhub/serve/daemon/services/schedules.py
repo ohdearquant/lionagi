@@ -36,6 +36,7 @@ from lionhub.orchestration.schedule.validation import (
 )
 from lionhub.orchestration.schedule.validation import (
     SCHEDULE_INTEGER_MAX,
+    PassEnvField,
     _svc_validate_action_model,
     _svc_validate_identifier,
     normalize_pass_env,
@@ -1784,7 +1785,7 @@ class CreateScheduleRequest(BaseModel):
     action_extra_args: list[str] | None = None
     action_command: str | None = None
     action_command_args: list[str] | None = None
-    action_pass_env: list[str] | None = None
+    action_pass_env: PassEnvField = None
     on_success: dict | None = None
     on_fail: dict | None = None
     missed_fire_policy: str = "skip"
@@ -1827,7 +1828,7 @@ class UpdateScheduleRequest(BaseModel):
     action_extra_args: list[str] | None = None
     action_command: str | None = None
     action_command_args: list[str] | None = None
-    action_pass_env: list[str] | None = None
+    action_pass_env: PassEnvField = None
     on_success: dict | None = None
     on_fail: dict | None = None
     missed_fire_policy: str | None = None

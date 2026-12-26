@@ -9,7 +9,9 @@ import math
 import os
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import WithJsonSchema
 
 from lionagi.ln import parse_duration
 from lionhub.orchestration.flow.spec import normalize_flow_spec_keys, validate_flow_spec_fields
@@ -180,6 +182,7 @@ __all__ = (
     "is_absolute_result_dir",
     "is_valid_notify_target",
     "merged_page_limit",
+    "PassEnvField",
     "normalize_pass_env",
     "result_within_seconds",
     "validate_github_repo",
@@ -213,6 +216,14 @@ def _svc_validate_command_args(args: list | None) -> None:
         return
     if not isinstance(args, list):
         raise ValueError(f"action_command_args must be a list of strings, got {args!r}")
+
+
+PassEnvField = Annotated[
+    Any,
+    WithJsonSchema({"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]}),
+]
+"""A request's list of credential names. The model takes any value, because its own type error would
+quote what was written; :func:`normalize_pass_env` then refuses what is not a list of names."""
 
 
 def normalize_pass_env(names: Any, field: str, *, action_kind: Any) -> list[str] | None:

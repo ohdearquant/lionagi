@@ -24,7 +24,7 @@ from lionhub.orchestration.schedule.action_validation import (
     _validate_engine_options,
 )
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
-from lionhub.orchestration.schedule.validation import normalize_pass_env
+from lionhub.orchestration.schedule.validation import PassEnvField, normalize_pass_env
 from lionhub.orchestration.scheduler import settings as config
 from lionhub.orchestration.scheduler.command_credentials import credential_entries
 from lionhub.orchestration.scheduler.subprocess import (
@@ -657,7 +657,7 @@ class LaunchRequest(BaseModel):
     action_extra_args: list[str] | None = None
     action_command: str | None = None
     action_command_args: list[str] | None = None
-    action_pass_env: list[str] | None = None
+    action_pass_env: PassEnvField = None
     action_cwd: str | None = None
     action_repo: str | None = None
     action_head: str | None = None

@@ -38,9 +38,9 @@ def test_pile_facade_import_works():
     assert isinstance(types.Pile(), Pile)
 
 
-def test_public_observable_is_the_exact_abc_pile_imports():
-    """types.Observable must be the same object Pile's admission checks import, not a copy."""
-    from lionagi.protocols.generic.pile import Observable as pile_source
+def test_public_observable_is_the_exact_protocol_pile_admits_by():
+    """types.Observable must be the same object Pile's admission check asks, not a copy."""
+    from lionagi.protocols.generic.element import Observable as pile_source
 
     assert types.Observable is _concepts.Observable
     assert types.Observable is pile_source
