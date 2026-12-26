@@ -38,6 +38,14 @@ _FINISH = {
     "PROHIBITED_CONTENT": "content_filter",
     "SPII": "content_filter",
 }
+# the media type an address tells by its ending
+_ENDINGS = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+}
 _COUNTS = (
     "promptTokenCount",
     "cachedContentTokenCount",
@@ -108,12 +116,15 @@ class Gemini(ChatCompletions):
 
 
 def _part(part: str | Image) -> dict:
-    """One part of a content. The request has no detail for one image, so an `Image`'s is not sent; an
-    address goes without its media type, which it does not tell and the protocol does not require."""
+    """One part of a content. The request has no detail for one image, so an `Image`'s is not sent. Google
+    fetches a picture given by its address, and is told its media type where the address ends in one; the
+    protocol does not require it."""
     if isinstance(part, str):
         return {"text": part}
     if part.data is None:
-        return {"fileData": {"fileUri": part.url}}
+        ending = part.url.partition("#")[0].partition("?")[0].rpartition(".")[2].lower()
+        told = {"mimeType": _ENDINGS[ending]} if ending in _ENDINGS else {}
+        return {"fileData": {"fileUri": part.url, **told}}
     media, data = part.data
     return {"inlineData": {"mimeType": media, "data": data}}
 

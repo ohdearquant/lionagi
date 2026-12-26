@@ -104,11 +104,31 @@ def test_gemini_joins_one_sides_messages_with_their_images():
             "parts": [
                 {"text": "what is this?"},
                 {"inlineData": {"mimeType": "image/png", "data": "iVBORw0KGgo="}},
-                {"fileData": {"fileUri": CAT.url}},
+                {"fileData": {"fileUri": CAT.url, "mimeType": "image/png"}},
                 {"text": "sure?"},
             ],
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("address", "told"),
+    [
+        ("https://example.com/a.b/cat.JPG?size=2.png#x.gif", {"mimeType": "image/jpeg"}),
+        ("https://example.com/cat.jpeg", {"mimeType": "image/jpeg"}),
+        ("https://example.com/cat.gif#top", {"mimeType": "image/gif"}),
+        ("http://example.com/cat.webp", {"mimeType": "image/webp"}),
+        # an address that does not tell is sent without one, and never with a guess
+        ("https://example.com/cat", {}),
+        ("https://example.com/cat.png/large", {}),
+        ("https://example.com/picture?name=cat.png", {}),
+        ("https://example.com/cat.svg", {}),
+        ("https://[::1/cat", {}),
+    ],
+)
+def test_gemini_is_told_the_media_type_an_address_ends_in(address, told):
+    (content,) = body("gemini", asked(Image(address)))["contents"]
+    assert content["parts"] == [{"fileData": {"fileUri": address, **told}}]
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)

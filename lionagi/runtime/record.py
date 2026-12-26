@@ -55,7 +55,11 @@ _PICTURE = re.compile(r"data:image/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+=
 class Image:
     """One image of an input (ADR-0158 D7): the http(s) address it is at, which the provider fetches, or
     the picture itself as `data:image/<png, jpeg, gif or webp>;base64,...`. `detail` is how closely the
-    model is asked to look, for a provider that has such a setting."""
+    model is asked to look, for a provider that has such a setting.
+
+    A picture may be of any size here, as an input's text may be of any length: each provider refuses what
+    is over its own limit. A program that takes pictures from other people sets its limit before it makes
+    an `Image` of one."""
 
     url: str
     detail: Detail = "auto"
