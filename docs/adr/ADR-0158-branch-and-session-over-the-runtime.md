@@ -2,10 +2,11 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: partial; the runtime's part, D2 to D5, is in. P2's measurement repeated on it:
-  the 400 chats hold 3.49 MB in the in-memory store, where they held 206 MB, and take 2.40 MB in a SQLite
-  file, where they took 338 MB. The Branch of D5 will compare with its last 4 runs, a number set in the
-  Branch's own module
+- **Implementation-status**: partial; parts 4a to 4d are in, so `lionagi.conversation` holds `Branch`,
+  `Session` and `iModel`. The warnings of D9 (4e) and the change that moves the public names are not. P2's
+  measurement repeated on the runtime: the 400 chats hold 3.49 MB in the in-memory store, where they held
+  206 MB, and take 2.40 MB in a SQLite file, where they took 338 MB. The Branch of D5 compares with its last
+  4 runs, `_RUNS_KEPT` in `lionagi/conversation/branch.py`
 - **Area**: session-branch
 - **Date**: 2026-12-25
 - **Relations**: decides step 4 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -158,7 +159,9 @@ how many of the entries of that run's history open this one. The store writes on
 them, and `history` reads the others through the reference. The reference is about storage and says
 nothing about lineage. `continues` keeps its meaning, the edge of an explicit resume, and a run has one
 of the two or neither. The two fields are written with the run's first entries, in one write, and a
-store refuses a reference to a run it does not hold or to more entries than it has.
+store refuses a reference to a run it does not hold or to more entries than it has. The writer also gives
+the last entry it replays, and a store that holds another at that place, by its kind or its content,
+refuses the write.
 
 A Branch passes the reference when the conversation it compiled begins with entries an earlier run
 holds, up to the first one that differs. That conversation is compiled from messages, so it holds

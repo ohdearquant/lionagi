@@ -259,9 +259,28 @@ def _holds(t: _Rows, run_id: str) -> int:
     return last + 1
 
 
-def _link(t: _Rows, held: dict, run_id: str, replays: str, replayed: int, first: int) -> bool:
+def _entry_at(t: _Rows, run_id: str, seq: int) -> dict | None:
+    """The row a run's history has at `seq`: its own, or the one of the run it opened with. Most often
+    the first read answers, as a conversation goes on from the end of the run before."""
+    named = set()
+    while (row := t.message(run_id, seq)) is None and run_id not in named:
+        named.add(run_id)
+        held = _held_run(t, run_id)
+        run_id = held["continues"] or held["replays"] or run_id
+    return row
+
+
+def _said(row: dict) -> tuple[str, Any]:
+    raw = json.loads(row["raw"])
+    return raw["kind"], raw["content"]
+
+
+def _link(t: _Rows, held: dict, run: Run, first: int) -> bool:
     """Whether the reference is still to be written on the run's row, refused when it cannot stand
-    (ADR-0158 D5). `first`: the seq of the first entry the run writes itself."""
+    (ADR-0158 D5). `first`: the seq of the first entry the run writes itself. Of the entries replayed
+    the last is compared with the one the store has there: what it says, not the turn it came in or the
+    messages it was compiled from, which are the conversation's own."""
+    run_id, replays, replayed = run.id, run.replays, run.replayed
     if held["replays"] is not None:
         if differs := _differs(held, {"replays": replays, "replayed": replayed}):
             raise StoreError(
@@ -277,6 +296,13 @@ def _link(t: _Rows, held: dict, run_id: str, replays: str, replayed: int, first:
     if replayed > (has := _holds(t, replays)):
         raise StoreError(
             f"run {run_id} replays {replayed} entries of run {replays}, which has {has}", "invalid"
+        )
+    there, own = _entry_at(t, replays, replayed - 1), message_row(run.record.entries[replayed - 1])
+    if there is None or _said(there) != _said(own):
+        raise StoreError(
+            f"run {run_id} replays {replayed} entries of run {replays}, whose entry at seq "
+            f"{replayed - 1} is another",
+            "invalid",
         )
     return True
 
@@ -334,9 +360,7 @@ class _TableStore:
 
         def write(t: _Rows) -> int:
             held_run = _held_run(t, run.id)
-            link = run.replays is not None and _link(
-                t, held_run, run.id, run.replays, run.replayed, first
-            )
+            link = run.replays is not None and _link(t, held_run, run, first)
             new = []
             for r in rows:
                 held = t.message(run.id, r["seq"])

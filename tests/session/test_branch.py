@@ -420,6 +420,17 @@ def test_to_dict_from_dict(branch_with_mock_imodel: Branch):
     assert nm.content.instruction == "hello user"
 
 
+@pytest.mark.parametrize("given", [list, lambda pile: pile], ids=["list", "pile"])
+def test_a_branch_begins_with_the_messages_it_is_given(given):
+    before = Branch(system="Be brief.")
+    before.msgs.add_message(instruction="one", sender="user", recipient=before.id)
+    branch = Branch(messages=given(before.messages))
+    assert [m.id for m in branch.messages] == [m.id for m in before.messages]
+    assert branch.system is before.system
+    branch.msgs.add_message(instruction="two", sender="user", recipient=branch.id)
+    assert (len(branch.messages), len(before.messages)) == (3, 2)
+
+
 def test_branch_snapshot_keeps_a_missing_model_report_absent():
     branch = Branch()
     saved = branch.to_dict()

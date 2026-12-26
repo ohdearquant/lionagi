@@ -1,0 +1,432 @@
+{
+ "db": {
+  "branches": {
+   "collections": [
+    {
+     "chat_model": {
+      "created_at": 1798249624.869593,
+      "endpoint": {
+       "circuit_breaker": null,
+       "config": {
+        "allow_local_network": false,
+        "auth_type": "bearer",
+        "base_url": "https://api.openai.com/v1",
+        "client_kwargs": {},
+        "content_type": "application/json",
+        "default_headers": {},
+        "endpoint": "chat/completions",
+        "idempotent_retries": false,
+        "kwargs": {
+         "model": "gpt-4.1-mini"
+        },
+        "max_retries": 3,
+        "method": "POST",
+        "name": "openai_chat/completions",
+        "openai_compatible": false,
+        "params": {},
+        "provider": "openai",
+        "requires_tokens": true,
+        "serialize_by_alias": false,
+        "timeout": 600
+       },
+       "retry_config": null
+      },
+      "id": "f5d42758-a4b9-4360-aad5-5f5927bec0bd",
+      "provider_metadata": {}
+     },
+     "created_at": 1798249624.970194,
+     "id": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+     "messages": {
+      "collections": [
+       {
+        "channel": null,
+        "content": {
+         "system_message": "Be brief."
+        },
+        "created_at": 1798249624.970564,
+        "embedding": null,
+        "id": "d4f4f089-7a9f-4be5-b819-055775e8c42d",
+        "metadata": {
+         "lion_class": "lionagi.protocols.messages.system.System"
+        },
+        "recipient": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+        "role": "system",
+        "sender": "system"
+       },
+       {
+        "channel": null,
+        "content": {
+         "instruction": "to first"
+        },
+        "created_at": 1798249624.972072,
+        "embedding": null,
+        "id": "f53fa98b-566f-4e40-8d42-ea5617d65fa8",
+        "metadata": {
+         "lion_class": "lionagi.protocols.messages.instruction.Instruction"
+        },
+        "recipient": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+        "role": "user",
+        "sender": "user"
+       }
+      ],
+      "created_at": 1798249624.970503,
+      "id": "98b246b9-e1bb-4cb0-ade1-f490849b9676",
+      "metadata": {
+       "lion_class": "lionagi.protocols.generic.pile.Pile"
+      },
+      "progression": {
+       "created_at": 1798249624.970474,
+       "id": "94e5b815-b1f1-4447-98bd-3fb1f128edd0",
+       "metadata": {
+        "lion_class": "lionagi.protocols.generic.progression.Progression"
+       },
+       "name": null,
+       "order": [
+        "d4f4f089-7a9f-4be5-b819-055775e8c42d",
+        "f53fa98b-566f-4e40-8d42-ea5617d65fa8"
+       ]
+      },
+      "strict_type": false
+     },
+     "metadata": {
+      "lion_class": "lionagi.session.branch.Branch"
+     },
+     "name": "first",
+     "system": {
+      "channel": null,
+      "content": {
+       "system_message": "Be brief."
+      },
+      "created_at": 1798249624.970564,
+      "embedding": null,
+      "id": "d4f4f089-7a9f-4be5-b819-055775e8c42d",
+      "metadata": {
+       "lion_class": "lionagi.protocols.messages.system.System"
+      },
+      "recipient": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+      "role": "system",
+      "sender": "system"
+     },
+     "user": "fd62fff1-ad2a-468e-a61c-f1aa569443ed"
+    },
+    {
+     "chat_model": {
+      "created_at": 1798249624.971397,
+      "endpoint": {
+       "circuit_breaker": null,
+       "config": {
+        "allow_local_network": false,
+        "auth_type": "bearer",
+        "base_url": "https://api.openai.com/v1",
+        "client_kwargs": {},
+        "content_type": "application/json",
+        "default_headers": {},
+        "endpoint": "chat/completions",
+        "idempotent_retries": false,
+        "kwargs": {
+         "model": "gpt-4.1"
+        },
+        "max_retries": 3,
+        "method": "POST",
+        "name": "openai_chat/completions",
+        "openai_compatible": false,
+        "params": {},
+        "provider": "openai",
+        "requires_tokens": true,
+        "serialize_by_alias": false,
+        "timeout": 600
+       },
+       "retry_config": null
+      },
+      "id": "5eb679a3-adf4-444a-a6dd-448e7410eac0",
+      "provider_metadata": {}
+     },
+     "created_at": 1798249624.97151,
+     "id": "0fc298c8-675c-4c0e-ab43-f02477e5e34b",
+     "messages": {
+      "collections": [
+       {
+        "channel": null,
+        "content": {
+         "instruction": "to second"
+        },
+        "created_at": 1798249624.973832,
+        "embedding": null,
+        "id": "e4e8e261-b499-45db-a39c-269b303775be",
+        "metadata": {
+         "lion_class": "lionagi.protocols.messages.instruction.Instruction"
+        },
+        "recipient": "0fc298c8-675c-4c0e-ab43-f02477e5e34b",
+        "role": "user",
+        "sender": "user"
+       }
+      ],
+      "created_at": 1798249624.971716,
+      "id": "76dee08a-7af7-4bc8-81a2-2aa04c42876c",
+      "metadata": {
+       "lion_class": "lionagi.protocols.generic.pile.Pile"
+      },
+      "progression": {
+       "created_at": 1798249624.971691,
+       "id": "096c9200-d2c1-44ba-a95e-7e23baa2b3b1",
+       "metadata": {
+        "lion_class": "lionagi.protocols.generic.progression.Progression"
+       },
+       "name": null,
+       "order": [
+        "e4e8e261-b499-45db-a39c-269b303775be"
+       ]
+      },
+      "strict_type": false
+     },
+     "metadata": {
+      "lion_class": "lionagi.session.branch.Branch"
+     },
+     "name": "second",
+     "user": "fd62fff1-ad2a-468e-a61c-f1aa569443ed"
+    }
+   ],
+   "created_at": 1798249624.97082,
+   "id": "282cd99b-5770-4973-b387-05c9c152a2f2",
+   "metadata": {},
+   "progression": {
+    "created_at": 1798249624.970794,
+    "id": "86298a09-6250-4c44-a6b8-83f92ce7db57",
+    "metadata": {
+     "lion_class": "lionagi.protocols.generic.progression.Progression"
+    },
+    "name": null,
+    "order": [
+     "0fc298c8-675c-4c0e-ab43-f02477e5e34b",
+     "cc7e4d7c-57dd-4a6d-8538-8e70396b81da"
+    ]
+   },
+   "strict_type": false
+  },
+  "content": null,
+  "created_at": 1798249624.970782,
+  "embedding": null,
+  "id": "fd62fff1-ad2a-468e-a61c-f1aa569443ed",
+  "name": "saved",
+  "node_metadata": {
+   "lion_class": "lionagi.session.session.Session",
+   "note": "kept"
+  },
+  "user": "someone"
+ },
+ "json": {
+  "branches": {
+   "collections": [
+    {
+     "chat_model": {
+      "created_at": 1798249624.869593,
+      "endpoint": {
+       "circuit_breaker": null,
+       "config": {
+        "allow_local_network": false,
+        "auth_type": "bearer",
+        "base_url": "https://api.openai.com/v1",
+        "client_kwargs": {},
+        "content_type": "application/json",
+        "default_headers": {},
+        "endpoint": "chat/completions",
+        "idempotent_retries": false,
+        "kwargs": {
+         "model": "gpt-4.1-mini"
+        },
+        "max_retries": 3,
+        "method": "POST",
+        "name": "openai_chat/completions",
+        "openai_compatible": false,
+        "params": {},
+        "provider": "openai",
+        "requires_tokens": true,
+        "serialize_by_alias": false,
+        "timeout": 600
+       },
+       "retry_config": null
+      },
+      "id": "f5d42758-a4b9-4360-aad5-5f5927bec0bd",
+      "provider_metadata": {}
+     },
+     "created_at": 1798249624.970194,
+     "id": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+     "messages": {
+      "collections": [
+       {
+        "channel": null,
+        "content": {
+         "system_message": "Be brief."
+        },
+        "created_at": 1798249624.970564,
+        "embedding": null,
+        "id": "d4f4f089-7a9f-4be5-b819-055775e8c42d",
+        "metadata": {
+         "lion_class": "lionagi.protocols.messages.system.System"
+        },
+        "recipient": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+        "role": "system",
+        "sender": "system"
+       },
+       {
+        "channel": null,
+        "content": {
+         "instruction": "to first"
+        },
+        "created_at": 1798249624.972072,
+        "embedding": null,
+        "id": "f53fa98b-566f-4e40-8d42-ea5617d65fa8",
+        "metadata": {
+         "lion_class": "lionagi.protocols.messages.instruction.Instruction"
+        },
+        "recipient": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+        "role": "user",
+        "sender": "user"
+       }
+      ],
+      "created_at": 1798249624.970503,
+      "id": "98b246b9-e1bb-4cb0-ade1-f490849b9676",
+      "metadata": {
+       "lion_class": "lionagi.protocols.generic.pile.Pile"
+      },
+      "progression": {
+       "created_at": 1798249624.970474,
+       "id": "94e5b815-b1f1-4447-98bd-3fb1f128edd0",
+       "metadata": {
+        "lion_class": "lionagi.protocols.generic.progression.Progression"
+       },
+       "name": null,
+       "order": [
+        "d4f4f089-7a9f-4be5-b819-055775e8c42d",
+        "f53fa98b-566f-4e40-8d42-ea5617d65fa8"
+       ]
+      },
+      "strict_type": false
+     },
+     "metadata": {
+      "lion_class": "lionagi.session.branch.Branch"
+     },
+     "name": "first",
+     "system": {
+      "channel": null,
+      "content": {
+       "system_message": "Be brief."
+      },
+      "created_at": 1798249624.970564,
+      "embedding": null,
+      "id": "d4f4f089-7a9f-4be5-b819-055775e8c42d",
+      "metadata": {
+       "lion_class": "lionagi.protocols.messages.system.System"
+      },
+      "recipient": "cc7e4d7c-57dd-4a6d-8538-8e70396b81da",
+      "role": "system",
+      "sender": "system"
+     },
+     "user": "fd62fff1-ad2a-468e-a61c-f1aa569443ed"
+    },
+    {
+     "chat_model": {
+      "created_at": 1798249624.971397,
+      "endpoint": {
+       "circuit_breaker": null,
+       "config": {
+        "allow_local_network": false,
+        "auth_type": "bearer",
+        "base_url": "https://api.openai.com/v1",
+        "client_kwargs": {},
+        "content_type": "application/json",
+        "default_headers": {},
+        "endpoint": "chat/completions",
+        "idempotent_retries": false,
+        "kwargs": {
+         "model": "gpt-4.1"
+        },
+        "max_retries": 3,
+        "method": "POST",
+        "name": "openai_chat/completions",
+        "openai_compatible": false,
+        "params": {},
+        "provider": "openai",
+        "requires_tokens": true,
+        "serialize_by_alias": false,
+        "timeout": 600
+       },
+       "retry_config": null
+      },
+      "id": "5eb679a3-adf4-444a-a6dd-448e7410eac0",
+      "provider_metadata": {}
+     },
+     "created_at": 1798249624.97151,
+     "id": "0fc298c8-675c-4c0e-ab43-f02477e5e34b",
+     "messages": {
+      "collections": [
+       {
+        "channel": null,
+        "content": {
+         "instruction": "to second"
+        },
+        "created_at": 1798249624.973832,
+        "embedding": null,
+        "id": "e4e8e261-b499-45db-a39c-269b303775be",
+        "metadata": {
+         "lion_class": "lionagi.protocols.messages.instruction.Instruction"
+        },
+        "recipient": "0fc298c8-675c-4c0e-ab43-f02477e5e34b",
+        "role": "user",
+        "sender": "user"
+       }
+      ],
+      "created_at": 1798249624.971716,
+      "id": "76dee08a-7af7-4bc8-81a2-2aa04c42876c",
+      "metadata": {
+       "lion_class": "lionagi.protocols.generic.pile.Pile"
+      },
+      "progression": {
+       "created_at": 1798249624.971691,
+       "id": "096c9200-d2c1-44ba-a95e-7e23baa2b3b1",
+       "metadata": {
+        "lion_class": "lionagi.protocols.generic.progression.Progression"
+       },
+       "name": null,
+       "order": [
+        "e4e8e261-b499-45db-a39c-269b303775be"
+       ]
+      },
+      "strict_type": false
+     },
+     "metadata": {
+      "lion_class": "lionagi.session.branch.Branch"
+     },
+     "name": "second",
+     "user": "fd62fff1-ad2a-468e-a61c-f1aa569443ed"
+    }
+   ],
+   "created_at": 1798249624.97082,
+   "id": "282cd99b-5770-4973-b387-05c9c152a2f2",
+   "metadata": {},
+   "progression": {
+    "created_at": 1798249624.970794,
+    "id": "86298a09-6250-4c44-a6b8-83f92ce7db57",
+    "metadata": {
+     "lion_class": "lionagi.protocols.generic.progression.Progression"
+    },
+    "name": null,
+    "order": [
+     "0fc298c8-675c-4c0e-ab43-f02477e5e34b",
+     "cc7e4d7c-57dd-4a6d-8538-8e70396b81da"
+    ]
+   },
+   "strict_type": false
+  },
+  "content": null,
+  "created_at": 1798249624.970782,
+  "embedding": null,
+  "id": "fd62fff1-ad2a-468e-a61c-f1aa569443ed",
+  "metadata": {
+   "lion_class": "lionagi.session.session.Session",
+   "note": "kept"
+  },
+  "name": "saved",
+  "user": "someone"
+ }
+}
