@@ -2,8 +2,8 @@
 
 lion1 ADR-0001 to ADR-0008 moved whole into docs/adr/ as ADR-0148 to ADR-0155, converted by
 ``scripts/convert_lion1_adrs.py`` and by nothing else: each record here equals its source, read at
-the commit the script names, after that conversion. Four more lion1 records wait for later steps
-in ``docs/lion1-adr/``, a holding folder that takes no other file.
+the commit the script names, after that conversion. One more lion1 record waits for a later step in
+``docs/lion1-adr/``, a holding folder that takes no other file.
 """
 
 from __future__ import annotations
@@ -26,17 +26,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ADR_DIR = REPO_ROOT / "docs" / "adr"
 HOLDING_DIR = REPO_ROOT / "docs" / "lion1-adr"
 
-# Kept unchanged until their step lands: three for step 3 (backends, the box and the coding tools,
-# the web tools) and delegation for step 5. The Messages backend's record left with step 3b, which
-# ADR-0157 restates.
-HELD = frozenset(
-    {
-        "ADR-0009-backends.md",
-        "ADR-0010-delegation.md",
-        "ADR-0011-the-box.md",
-        "ADR-0023-the-web-tools.md",
-    }
-)
+# Kept unchanged until its step lands: delegation, for step 5. The four records of step 3 (backends,
+# the box and the coding tools, the web tools, the Messages backend) left with the sub-steps that
+# ADR-0157 D8 names; ADR-0157 restates them.
+HELD = frozenset({"ADR-0010-delegation.md"})
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
