@@ -907,6 +907,15 @@ def test_a_line_is_told_once():
     assert [w.category for w in caught if w.category is not ResourceWarning] == [DeprecationWarning]
 
 
+def test_a_run_param_has_every_field_set():
+    from lionagi.operations.types import RunParam
+
+    with unwarned():
+        param = RunParam(snapshot_dir="here")
+    assert [name for name in param.field_names() if not hasattr(param, name)] == []
+    assert (param.snapshot_dir, param.stream_persist) == ("here", False)
+
+
 def test_python_shows_it_to_the_program_that_is_run_and_to_no_other():
     with warnings.catch_warnings(record=True) as caught:
         warnings.resetwarnings()
