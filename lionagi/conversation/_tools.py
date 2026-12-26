@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -41,6 +41,7 @@ class _Command:
     arguments: Callable[[BaseModel], dict[str, Any]]
     run: _Run
     requires: frozenset[str] = frozenset()
+    effect: str = "write"  # what orders it among the calls of one turn (ADR-0152 C6)
 
 
 class Tools(ActionManager):
@@ -159,6 +160,8 @@ def _command(given: Any) -> _Command:
         raise TypeError(
             "a tool of an MCP server is registered as load_mcp_tools returns it, not as a configuration"
         )
+    if isinstance(given, Tool) and (made := getattr(given.func_callable, "_command", None)):
+        return replace(made, tool=given)  # a handler's, taken from another Branch
     if not isinstance(given, Tool) and not callable(given):
         raise TypeError(
             f"a tool is a function, a pydantic model, a Tool or a Handler, not {given!r}"
@@ -192,13 +195,16 @@ def _of_handler(handler: Any) -> _Command:
         """Its name, description and parameters are what a model is told; `run` is what runs."""
 
     shown.__name__, shown.__doc__ = spec_name(spec), spec.__doc__
-    return _Command(
+    command = _Command(
         Tool(func_callable=shown, request_options=spec),
         spec,
         _set,
         lambda _, request, context: run(request, context),
         frozenset(getattr(handler, "requires", ())),
+        getattr(handler, "effect", "write"),
     )
+    shown._command = command  # type: ignore[attr-defined]
+    return command
 
 
 def _set(request: BaseModel) -> dict[str, Any]:

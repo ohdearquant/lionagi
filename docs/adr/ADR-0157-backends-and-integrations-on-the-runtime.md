@@ -468,7 +468,8 @@ Each record held under `docs/lion1-adr/` for step 3 leaves the folder in the cha
 the sub-step restating it, and the folder's test is updated in that change: ADR-0028 with 3b,
 ADR-0009 with 3c, ADR-0011 and ADR-0023 with 3d. This record is the restatement; where it adopts a
 lion1 decision it says so by claim or decision number, and what it does not adopt is under
-Alternatives considered. lion1 ADR-0010 stays for step 5. A lion1 record is always cited as
+Alternatives considered. lion1 ADR-0010 stays for step 5, with which it became
+[ADR-0160](ADR-0160-delegation-between-actors.md). A lion1 record is always cited as
 "lion1 ADR-NNNN", since its numbers name other records here.
 
 ### D9: where each item ADR-0147 D5 names lands

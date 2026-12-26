@@ -581,7 +581,7 @@ def test_an_answer_whose_asking_run_has_ended_comes_back_as_a_reply_and_only_a_s
     assert answer("no answer").outcome == Exhausted(1)
     assert (
         asker.inbox == []
-    )  # a failed peer sends nothing to an origin that is not waiting (lion1 ADR-0010/C3)
+    )  # a failed peer sends nothing to an origin that is not waiting (ADR-0160/C3)
 
     ask_once("second")
     answered = answer('OUT{answer: "42"}')

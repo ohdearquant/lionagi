@@ -481,7 +481,9 @@ def actor_of(branch: Branch, *, runs: bool = False) -> Actor:
     """The actor of a Branch, made when it is first asked for. `runs` is for a call that opens a run, after
     which the Branch keeps its store. Until then it takes the one of the Session it joins."""
     if branch._actor is None:
-        branch._actor = Actor(f"branch-{branch.id}", store=store_of(branch))
+        branch._actor = Actor(
+            f"branch-{branch.id}", privileges=branch._privileges, store=store_of(branch)
+        )
     if runs:
         branch._ran = True
     return branch._actor

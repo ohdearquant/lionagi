@@ -180,6 +180,51 @@ def test_parse_call_is_parse_call_noting_without_the_repairs():
     assert parse_call_noting('run(cmd="ls")') == ("run", {"cmd": "ls"}, ())
 
 
+@pytest.mark.parametrize(
+    ("written", "name"),
+    [
+        ("class", "class"),  # a keyword of Python, no word of the notation
+        ("None", "None"),
+        ("page-url", "page-url"),
+        ('"page-url"', "page-url"),
+        ("'$filter'", "$filter"),
+        ('"a.b c"', "a.b c"),
+        ('"text"', "text"),
+        (r'"say \"it\""', 'say "it"'),
+        (r'"\ufb01"', "\ufb01"),  # bare, Python reads it as `fi`
+        ('"x, y=("', "x, y=("),
+        ('"__doc_0"', "__doc_0"),
+        ('""', ""),
+    ],
+)
+def test_an_argument_is_named_as_its_schema_names_it(written, name):
+    # a tool's schema names its arguments, and Python's grammar takes only some of the names
+    body = f'f(a=1,\n  {written} = ["p=q"], x=*b, y=<<EOF\nclass="no"\nEOF\n)'
+    args = {"a": 1, name: ["p=q"], "x": Pointer("b"), "y": 'class="no"'}
+    assert parse_call_noting(body) == ("f", args, ())
+    # and in a call that needs a repair as well
+    assert parse_call_noting(f"f({written}=1, x=[2") == ("f", {name: 1, "x": [2]}, ("closers",))
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ('f("x"=1, x=2)', "keyword argument repeated: x"),
+        ("f(class=1, class=2)", "keyword argument repeated: class"),
+        ('f(b"x"=1)', "expression cannot contain assignment"),
+        (r'f("\x"=1)', "truncated"),
+        ("f(class=)", "cannot read the call"),
+        ("f(class=1, 2)", "positional argument follows keyword argument"),
+        ('f("x"==1)', "arguments are keyword only"),
+        ("f(class=1, **{})", r"\*\* unpacking is not allowed"),
+        ("f(x=[g(class=1)])", "x= must be a literal"),
+    ],
+)
+def test_a_call_with_such_a_name_is_refused_for_what_others_are(body, message):
+    with pytest.raises(LNDLError, match=message):
+        parse_call(body)
+
+
 def test_a_dotted_callee_is_the_name():
     assert parse_call("context.hide(refs=['_r1'])") == ("context.hide", {"refs": ["_r1"]})
     assert parse_call("a.b.c()") == ("a.b.c", {})
