@@ -3,7 +3,9 @@
 
 import ast
 import inspect
-from typing import Any, Literal
+import json
+from types import UnionType
+from typing import Any, ForwardRef, Literal, get_args, get_origin
 
 from pydantic import Field, field_validator
 
@@ -19,7 +21,16 @@ py_json_msp = {
     "tuple": "array",
     "bool": "boolean",
     "dict": "object",
+    "Dict": "object",
+    "None": "null",
+    "NoneType": "null",
 }
+# The generics whose spelling is read. Any other says no more than no annotation.
+_GENERICS = frozenset(
+    ("Annotated", "Dict", "List", "Optional", "Tuple", "Union", "dict", "list", "tuple")
+)
+# What `tuple[()]` is given, to tell it from a bare `tuple`.
+_NO_ITEMS = ((),)
 
 
 class FunctionSchema(SchemaModel):
@@ -67,33 +78,110 @@ class FunctionSchema(SchemaModel):
         return {"type": "function", "function": dict_}
 
 
-def _postponed_type(annotation: str) -> str:
-    # Inspect the spelling only. Resolving arbitrary annotations can run user code.
-    text = annotation.strip()
-    if text in py_json_msp:
-        return py_json_msp[text]
-    try:
-        node = ast.parse(text, mode="eval").body
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            # An explicit forward reference can itself be stringized.
-            text = node.value.strip()
-            node = ast.parse(text, mode="eval").body
-    except (SyntaxError, ValueError, RecursionError):
-        return "string"
+def _last_name(node: ast.AST) -> str | None:
+    """The last name of `Name` or `a.b.Name`; a call or a subscript can also have attributes."""
+    root = node
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    if not isinstance(root, ast.Name):
+        return None
+    return node.attr if isinstance(node, ast.Attribute) else root.id
 
-    if isinstance(node, ast.Name) and text.isidentifier():
-        return py_json_msp.get(node.id, node.id)
-    if isinstance(node, ast.Attribute):
-        # Only follow plain names. A call or subscript can also have attributes.
-        root = node.value
-        while isinstance(root, ast.Attribute):
-            root = root.value
-        if isinstance(root, ast.Name):
-            return node.attr
-    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
-        if node.value.id in ("list", "dict", "tuple"):
-            return py_json_msp[node.value.id]
-    return "string"
+
+def _read_spelling(node: ast.AST) -> tuple[str | None, tuple[Any, ...]]:
+    # Inspect the spelling only. Resolving arbitrary annotations can run user code.
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, str):  # an explicit forward reference can itself be stringized
+            return _read_spelling(ast.parse(node.value.strip(), mode="eval").body)
+        return ("None", ()) if node.value is None else (None, ())
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return "Union", (node.left, node.right)
+    if isinstance(node, ast.Subscript):
+        name = _last_name(node.value)
+        args = tuple(node.slice.elts) if isinstance(node.slice, ast.Tuple) else (node.slice,)
+        if name == "Literal":
+            return name, tuple(ast.literal_eval(arg) for arg in args)
+        return (name, args or _NO_ITEMS) if name in _GENERICS else (None, ())
+    return _last_name(node), ()
+
+
+def _read(annotation: Any) -> tuple[str | None, tuple[Any, ...]]:
+    """The name of an annotation and what it is given in brackets. No name is no information."""
+    if isinstance(annotation, ForwardRef):
+        annotation = annotation.__forward_arg__
+    if isinstance(annotation, str):
+        try:
+            annotation = ast.parse(annotation.strip(), mode="eval").body
+        except (SyntaxError, ValueError, RecursionError):
+            return None, ()
+    if isinstance(annotation, ast.AST):
+        try:
+            return _read_spelling(annotation)
+        except (SyntaxError, ValueError, RecursionError):
+            return None, ()
+    if annotation is None:
+        return "None", ()
+    origin = get_origin(annotation) or annotation
+    name = "Union" if origin is UnionType else getattr(origin, "__name__", None)
+    empty = _NO_ITEMS if origin is tuple and hasattr(annotation, "__args__") else ()
+    return name, get_args(annotation) or empty
+
+
+def _any_of(annotations: tuple[Any, ...]) -> dict[str, Any]:
+    options: list[dict[str, Any]] = []
+    for annotation in annotations:
+        schema = _schema_of(annotation)
+        if not schema:
+            return {}
+        options += [one for one in schema.get("anyOf", [schema]) if one not in options]
+    return options[0] if len(options) == 1 else {"anyOf": options}
+
+
+def _schema_of(annotation: Any) -> dict[str, Any]:
+    """The JSON schema of the values an annotation allows, empty where it says nothing."""
+    name, args = _read(annotation)
+    if name == "Annotated" and args:
+        return _schema_of(args[0])
+    if name == "Union" and args:
+        return _any_of(args)
+    if name == "Optional" and args:
+        return _any_of((args[0], None))
+    if name == "Literal" and args:
+        kinds = {py_json_msp.get(type(value).__name__) for value in args}
+        if None in kinds:  # a value JSON does not have, such as bytes
+            return {}
+        kind = {"type": kinds.pop()} if len(kinds) == 1 else {}
+        return {**kind, "enum": list(args)}
+    if name in ("tuple", "Tuple") and args and not _is_ellipsis(args[-1]):
+        return _fixed_array(() if args == _NO_ITEMS else args)
+    if name in ("list", "tuple", "List", "Tuple"):
+        return {"type": "array", "items": _schema_of(args[0]) if args else {}}
+    if name in (None, "Any"):
+        return {}
+    return {"type": py_json_msp.get(name, name)}
+
+
+def _fixed_array(places: tuple[Any, ...]) -> dict[str, Any]:
+    """An array with one item for each place. What goes where is said in words: `prefixItems` would say it,
+    but Gemini takes no such field, and every provider takes a description."""
+    count = {"minItems": len(places), "maxItems": len(places)}
+    schema = {"type": "array", "items": _any_of(places) if places else {}, **count}
+    said = [_in_words(_schema_of(place)) for place in places]
+    if len(set(said)) > 1:
+        schema["description"] = "in this order: " + ", ".join(said)
+    return schema
+
+
+def _in_words(schema: dict[str, Any]) -> str:
+    if "anyOf" in schema:
+        return " or ".join(_in_words(one) for one in schema["anyOf"])
+    if "enum" in schema:
+        return " or ".join(json.dumps(value) for value in schema["enum"])
+    return schema.get("type", "anything")
+
+
+def _is_ellipsis(argument: Any) -> bool:
+    return argument is ... or (isinstance(argument, ast.Constant) and argument.value is ...)
 
 
 def function_to_schema(
@@ -124,17 +212,16 @@ def function_to_schema(
 
     if not request_options:
         for name, param in sig.parameters.items():
-            param_type = "string"
-            if isinstance(param.annotation, str):
-                param_type = _postponed_type(param.annotation)
-            elif param.annotation is not inspect.Parameter.empty:
-                param_type = py_json_msp.get(param.annotation.__name__, param.annotation.__name__)
+            annotated = param.annotation is not inspect.Parameter.empty
+            schema = (_schema_of(param.annotation) if annotated else {}) or {"type": "string"}
             param_description = parametert_description.get(name)
+            if order := schema.get("description"):
+                param_description = f"{param_description} ({order})" if param_description else order
 
             # Assuming all parameters are required for simplicity
             parameters["required"].append(name)
             parameters["properties"][name] = {
-                "type": param_type,
+                **schema,
                 "description": param_description,
             }
     else:
