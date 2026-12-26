@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""A command run names the credentials it received and does not list (ADR-0041 Amendment 21).
+"""A command run names the credentials its action does not list (ADR-0041 Amendment 21).
 
 The command is a real program that writes down what it can see, so each test also shows that
 nothing is removed: the report changes no environment.
@@ -23,7 +23,8 @@ from lionhub.orchestration.scheduler import command_credentials
 from lionhub.orchestration.scheduler.command_credentials import credential_entries
 from lionhub.orchestration.scheduler.engine import SchedulerEngine
 from lionhub.orchestration.scheduler.worker import worker_tick
-from lionhub.serve.daemon.services import launches
+from lionhub.serve.cli import schedule as schedule_cli
+from lionhub.serve.daemon.services import launches, schedules
 from lionhub.serve.daemon.services.task_applications import TaskApplication, submit_task
 from lionhub.state.db import StateDB
 from lionhub.tools.command_env import unlisted_credential_names
@@ -138,7 +139,10 @@ async def test_a_failed_command_keeps_the_entry(daemon):
     assert _credential_refs(run) == _credential_refs(invocation) == _unlisted(*BOTH)
 
 
-async def test_a_run_that_fails_before_its_program_starts_has_the_entry(daemon, monkeypatch):
+async def test_a_run_that_fails_before_its_program_starts_has_the_entry(
+    daemon, monkeypatch, caplog, capsys
+):
+    """No program received anything, and nothing the run shows says that one did."""
     schedule = await _create(daemon)
     monkeypatch.setenv(ALLOWLIST_ENV, "another-command")
     run, invocation = await _fire(schedule)
@@ -146,6 +150,13 @@ async def test_a_run_that_fails_before_its_program_starts_has_the_entry(daemon, 
     assert run["dispatched_at"] is None
     assert not (daemon / "seen.txt").exists()
     assert _credential_refs(run) == _credential_refs(invocation) == _unlisted(*BOTH)
+    schedule_cli._print_run_table([await schedules.get_schedule_run_route("run-1")])
+    shown = capsys.readouterr().out
+    assert "  credentials not listed in passEnv: GH_TOKEN, OPENAI_API_KEY\n" in shown
+    assert "receive" not in shown
+    said = [r.getMessage() for r in caplog.records if r.name == LOGGER]
+    assert len(said) == 1
+    assert "A command that starts still receives them." in said[0]
 
 
 @pytest.mark.parametrize(
@@ -173,7 +184,7 @@ async def test_a_run_whose_credentials_cannot_be_checked_says_why_and_runs(
     assert VALUE not in caplog.text
     # Both runs say it, and the log says it once.
     assert [r.getMessage() for r in caplog.records if r.name == LOGGER] == [
-        f"Which credentials Schedule 'nightly' receives could not be checked: {reason}"
+        f"Which credentials Schedule 'nightly' does not list could not be checked: {reason}"
     ]
 
 
@@ -209,10 +220,10 @@ async def test_the_log_names_a_schedule_once_until_what_it_receives_changes(
         monkeypatch.setenv("NIGHTLY_API_KEY", VALUE)
         await _fire(await _stored(), "run-3")
     said = [r.getMessage() for r in caplog.records if r.name == LOGGER]
+    says = "Schedule 'nightly' does not list these credentials of the daemon's environment: "
     assert [line.split(". ")[0] for line in said] == [
-        "Schedule 'nightly' starts a command with credentials it does not list: OPENAI_API_KEY",
-        "Schedule 'nightly' starts a command with credentials it does not list: "
-        "NIGHTLY_API_KEY, OPENAI_API_KEY",
+        f"{says}OPENAI_API_KEY",
+        f"{says}NIGHTLY_API_KEY, OPENAI_API_KEY",
     ]
     assert "passEnv" in said[0]
     assert "later release" in said[0]
@@ -243,8 +254,8 @@ async def test_a_queued_command_names_what_it_received_unlisted(daemon, exit_wit
 @pytest.mark.parametrize(
     ("checked", "summary"),
     [
-        (True, "The command receives credentials it does not list."),
-        (False, "The credentials the command receives could not be checked."),
+        (True, "The daemon's environment holds credentials the command does not list."),
+        (False, "Which credentials the command does not list could not be checked."),
     ],
 )
 async def test_a_queued_command_runs_when_its_credentials_cannot_be_recorded(

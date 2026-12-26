@@ -707,7 +707,7 @@ async def _run_claimed(
 
 
 async def _record_credentials(db: StateDB, run_id: str, task_row: dict[str, Any]) -> None:
-    """Put the credentials a queued command receives and does not list on its record.
+    """Put the credentials a queued command does not list on its record.
 
     Written before the program starts, so a task that fails earlier says it too. The terminal
     write leaves the row's evidence as it is. A failure here is logged and stops nothing.
@@ -722,9 +722,9 @@ async def _record_credentials(db: StateDB, run_id: str, task_row: dict[str, Any]
             run_id,
             new_status="running",
             reason_code=RunReasons.STARTED_OK,
-            reason_summary="The command receives credentials it does not list."
+            reason_summary="The daemon's environment holds credentials the command does not list."
             if entries[0]["kind"] == "unlisted_credentials"
-            else "The credentials the command receives could not be checked.",
+            else "Which credentials the command does not list could not be checked.",
             evidence_refs=entries,
             source="system",
             actor="task_worker",

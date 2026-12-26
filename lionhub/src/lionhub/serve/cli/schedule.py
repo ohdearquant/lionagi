@@ -236,7 +236,7 @@ def _print_run_table(runs: list[dict[str, Any]]) -> None:
         if r.get("reason_code") or r.get("reason_summary"):
             print(f"  reason: {r.get('reason_code') or '-'} — {r.get('reason_summary') or '-'}")
         if r.get("unlisted_credentials"):
-            print(f"  received without listing them: {', '.join(r['unlisted_credentials'])}")
+            print(f"  credentials not listed in passEnv: {', '.join(r['unlisted_credentials'])}")
         if r.get("credentials_unchecked"):
             print(f"  credentials not checked: {r['credentials_unchecked']}")
 

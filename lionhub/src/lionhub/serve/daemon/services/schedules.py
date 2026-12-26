@@ -1156,7 +1156,7 @@ def _reported_summary_class(outcome: Any) -> str | None:
 
 
 def _run_credentials(row: dict[str, Any]) -> dict[str, Any]:
-    """What a run's evidence says of the credentials its command received and does not list.
+    """What a run's evidence says of the credentials its command does not list.
 
     The other evidence stays private. A run that has nothing to say serves neither key.
     """

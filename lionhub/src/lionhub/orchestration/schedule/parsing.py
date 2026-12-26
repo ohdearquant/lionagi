@@ -609,8 +609,8 @@ def _add_pass_env_flag(parser: argparse.ArgumentParser) -> None:
         help=(
             "Name of a credential variable the command needs from the daemon's "
             "environment, repeatable (command actions only). The name only, never a value. "
-            "A run records the credentials its command receives without listing them; a "
-            "later release removes those."
+            "A run's record names the credentials of the daemon's environment that the command "
+            "does not list; a later release removes those before it starts."
         ),
     )
 

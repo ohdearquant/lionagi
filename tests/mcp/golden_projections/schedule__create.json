@@ -34,7 +34,7 @@
         "x-flag": "--action-kind"
       },
       "action_pass_env": {
-        "description": "Name of a credential variable the command needs from the daemon's environment, repeatable (command actions only). The name only, never a value. A run records the credentials its command receives without listing them; a later release removes those.",
+        "description": "Name of a credential variable the command needs from the daemon's environment, repeatable (command actions only). The name only, never a value. A run's record names the credentials of the daemon's environment that the command does not list; a later release removes those before it starts.",
         "items": {
           "type": "string"
         },

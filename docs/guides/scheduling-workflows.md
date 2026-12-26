@@ -155,16 +155,17 @@ tokens the command has no use for. List the ones it needs by name:
 - in a chained action, `pass_env`. It never takes over the list of the schedule it follows.
 
 In this release a command still receives every variable it received before, listed or not. When
-one of them is a credential the action does not list, the run says so:
+the daemon's environment holds a credential the action does not list, the run says so:
 
 ```text
-  received without listing them: GH_TOKEN, OPENAI_API_KEY
+  credentials not listed in passEnv: GH_TOKEN, OPENAI_API_KEY
 ```
 
-`li schedule runs` and `li status` print that line, and the daemon's log names the schedule once
-and again when the set changes. **A later release removes the unlisted ones before the command
-starts**, so add each name a command needs and leave the rest. A command that needs none can stay
-as it is.
+`li schedule runs` prints that line and `li status` prints the same names, and the daemon's log
+names the schedule once and again when the set changes. The names are written before the command
+starts, so a run that failed earlier has them too. **A later release removes the unlisted ones
+before the command starts**, so add each name a command needs and leave the rest. A command that
+needs none can stay as it is.
 
 `li schedule apply --dry-run` prints the names a change adds or removes, such as
 `passEnv +GH_TOKEN`, before anything is written. The state store's address and the Studio token

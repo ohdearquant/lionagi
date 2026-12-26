@@ -1,10 +1,13 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Name the credentials a command action receives and does not list (ADR-0041 Amendment 21).
+"""Name the credentials a command action does not list (ADR-0041 Amendment 21).
 
 A command starts with the daemon's environment, less the variables no command receives. This
 module reports what is left of it that holds a credential and that the action's
 ``action_pass_env`` does not name. It removes nothing and handles names only, never a value.
+
+The names are read before the program starts, so a run that never starts it has them too. They say
+what the action does not list, not that a program received it.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ __all__ = ("credential_entries",)
 _log = logging.getLogger("lionagi.studio.scheduler.command_credentials")
 
 # What the log last said about each action, by its label and its list, so a schedule that fires
-# every minute is named once and again only when what it receives changes. An action with
+# every minute is named once and again only when the names change. An action with
 # nothing to say is not kept, and past the limit the one said longest ago is forgotten.
 _reported: dict[tuple[str, tuple[str, ...]], object] = {}
 _REPORTED_LIMIT = 1024
@@ -62,15 +65,18 @@ def credential_entries(label: str, action: Mapping[str, Any]) -> list[dict[str, 
         # the settings file, which can hold values, so only its type is kept.
         reason = str(exc) if isinstance(exc, ConfigurationError) else type(exc).__name__
         if _is_new(key, reason):
-            _log.warning("Which credentials %s receives could not be checked: %s", label, reason)
+            _log.warning(
+                "Which credentials %s does not list could not be checked: %s", label, reason
+            )
         return [{"kind": "credentials_unchecked", "reason": reason}]
     if not names:
         _reported.pop(key, None)
         return []
     if _is_new(key, names):
         _log.warning(
-            "%s starts a command with credentials it does not list: %s. A later release removes "
-            "them before the command starts; the ones named in passEnv (action_pass_env) stay.",
+            "%s does not list these credentials of the daemon's environment: %s. A command that "
+            "starts still receives them. A later release removes them first; the ones named in "
+            "passEnv (action_pass_env) stay.",
             label,
             ", ".join(names),
         )

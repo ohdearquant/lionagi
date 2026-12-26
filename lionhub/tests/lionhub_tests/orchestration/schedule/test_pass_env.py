@@ -341,7 +341,7 @@ async def test_an_older_store_gains_the_column_under_the_same_version(temp_db_pa
         (
             {"kind": "unlisted_credentials", "names": ["GH_TOKEN", "NPM_TOKEN"]},
             {"unlisted_credentials": ["GH_TOKEN", "NPM_TOKEN"]},
-            "  received without listing them: GH_TOKEN, NPM_TOKEN",
+            "  credentials not listed in passEnv: GH_TOKEN, NPM_TOKEN",
             "    unlisted_credentials: GH_TOKEN, NPM_TOKEN",
         ),
         (
