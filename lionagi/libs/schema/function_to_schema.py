@@ -4,6 +4,7 @@
 import ast
 import inspect
 import json
+from collections.abc import Iterable
 from types import UnionType
 from typing import Any, ForwardRef, Literal, get_args, get_origin
 
@@ -127,13 +128,13 @@ def _read(annotation: Any) -> tuple[str | None, tuple[Any, ...]]:
     return name, get_args(annotation) or empty
 
 
-def _any_of(schemas: list[dict[str, Any] | None]) -> dict[str, Any] | None:
-    if {} in schemas:
-        return {}
-    if None in schemas:
-        return None
+def _any_of(schemas: Iterable[dict[str, Any] | None]) -> dict[str, Any]:
+    """One of these. What could not be read is a string here too, as it is where it stands alone."""
     options: list[dict[str, Any]] = []
     for schema in schemas:
+        if schema == {}:
+            return {}
+        schema = schema or {"type": "string"}
         options += [one for one in schema.get("anyOf", [schema]) if one not in options]
     return options[0] if len(options) == 1 else {"anyOf": options}
 
@@ -144,7 +145,7 @@ def _schema_of(annotation: Any) -> dict[str, Any] | None:
     if name == "Annotated" and args:
         return _schema_of(args[0])
     if name == "Union" and args:
-        return _any_of([_schema_of(arg) for arg in args])
+        return _any_of(_schema_of(arg) for arg in args)
     if name == "Optional" and args:
         return _any_of([_schema_of(args[0]), {"type": "null"}])
     if name == "Literal" and args:
@@ -166,9 +167,9 @@ def _fixed_array(places: tuple[Any, ...]) -> dict[str, Any]:
     """An array with one item for each place. What goes where is said in words: `prefixItems` would say it,
     but Gemini takes no such field, and every provider takes a description."""
     count = {"minItems": len(places), "maxItems": len(places)}
-    schemas = [_schema_of(place) for place in places]
-    schema = {"type": "array", "items": (_any_of(schemas) if schemas else None) or {}, **count}
-    said = [_in_words(one or {}) for one in schemas]
+    schemas = [_schema_of(place) or {} for place in places]
+    schema = {"type": "array", "items": _any_of(schemas) if schemas else {}, **count}
+    said = [_in_words(one) for one in schemas]
     if len(set(said)) > 1:
         schema["description"] = "in this order: " + ", ".join(said)
     return schema

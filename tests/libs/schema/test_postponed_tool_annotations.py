@@ -197,7 +197,10 @@ class Item:
         ("Union[Any, Literal[b'a']]", ANYTHING),
         # What JSON has no value for is sent as a parameter without an annotation is.
         ("Literal[b'a']", TEXT),
-        ("Literal[b'a'] | int", TEXT),
+        ("Literal[b'a'] | Literal[b'b']", TEXT),
+        ("Literal[b'a'] | int", {"anyOf": [TEXT, NUMBER]}),
+        ("Union[int, Literal[b'a'], None]", {"anyOf": [NUMBER, TEXT, NULL]}),
+        ("list[int | Literal[b'a']]", array({"anyOf": [NUMBER, TEXT]})),
         ("list[Literal[b'a']]", array({})),
         ("tuple[int, Literal[b'a']]", array({}, 2, "number, anything")),
     ],
