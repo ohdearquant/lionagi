@@ -1,5 +1,6 @@
 import inspect
 from importlib import import_module
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import pytest
@@ -396,12 +397,13 @@ async def test_react_runs_a_tool_it_left_out_on_the_1x_branch_alone(monkeypatch,
         fields = chat_param.response_format.model_fields
         return chat_param.response_format(**{k: v for k, v in data.items() if k in fields})
 
+    class Told(Branch):
+        _over_runtime: ClassVar[bool] = over_runtime
+
     offered: list = []
-    module = import_module("lionagi.operations.operate.operate")
-    monkeypatch.setattr(module, "_over_runtime", lambda branch: over_runtime)
     communicate = import_module("lionagi.operations.communicate.communicate")
     monkeypatch.setattr(communicate, "communicate", answers)
-    branch = Branch()
+    branch = Told()
     branch.register_tools([multiply, drop])
     first, *_ = [
         item async for item in branch.ReActStream({"instruction": "go"}, tools=["multiply"])

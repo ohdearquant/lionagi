@@ -8,8 +8,10 @@ Register ``lionagi.testing.pytest_plugin`` in your conftest to get the bundled f
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from ._branch import TestBranch, scripted_imodel
-from ._endpoint import ENV_SCRIPT_PATH, ScriptedEndpoint
+from ._endpoint import ENV_SCRIPT_PATH
 from ._env import (
     DEFAULT_SCRIPTED_MODEL,
     ENV_MODEL,
@@ -20,7 +22,6 @@ from ._env import (
     scripted_env,
     subprocess_env,
 )
-from ._legacy import LionAGIMockFactory, oai_chat_endpoint_config
 from ._script import ScriptExhaustedError, ScriptModel
 from ._types import (
     ErrorResponse,
@@ -35,8 +36,6 @@ from ._types import (
 )
 from .helpers import (
     AsyncTestHelpers,
-    IModelKwargCaptor,
-    MockClaudeCode,
     MockElement,
     TestDataHelpers,
     ValidationHelpers,
@@ -48,6 +47,11 @@ from .loaders import (
     get_error_scenario,
     load_test_data,
 )
+
+if TYPE_CHECKING:
+    from ._endpoint import ScriptedEndpoint
+    from ._legacy import LionAGIMockFactory, oai_chat_endpoint_config
+    from .helpers import IModelKwargCaptor, MockClaudeCode
 
 __all__ = (
     # Scripted infrastructure
@@ -91,3 +95,23 @@ __all__ = (
     "get_error_scenario",
     "load_test_data",
 )
+
+# Names lionagi 2.0.0 does not have, by the module each is in.
+_REMOVED = {
+    "IModelKwargCaptor": "helpers",
+    "LionAGIMockFactory": "_legacy",
+    "MockClaudeCode": "helpers",
+    "ScriptedEndpoint": "_endpoint",
+    "oai_chat_endpoint_config": "_legacy",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name not in _REMOVED:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    from lionagi._removed import warn_removed_name
+
+    warn_removed_name("testing-name", name=name)
+    return getattr(import_module(f".{_REMOVED[name]}", __name__), name)

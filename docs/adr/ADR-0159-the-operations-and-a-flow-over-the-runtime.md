@@ -3,8 +3,8 @@
 - **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: partial; the operations are on the `Branch` of `lionagi.conversation`, with
-  `on_turn`, and the flow and the registered functions on its `Session` (D1 to D7). An MCP server's tools (D4)
-  and the change of D9 are not
+  `on_turn`, and the flow and the registered functions on its `Session` (D1 to D7), and 1.x warns of each row of
+  D8 and of Amendment 1 (`lionagi/_removed.py::REMOVED`). An MCP server's tools (D4) and the change of D9 are not
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its

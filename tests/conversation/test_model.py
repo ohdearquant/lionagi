@@ -464,3 +464,23 @@ async def test_a_model_may_be_used_as_a_context():
 def test_every_provider_of_the_catalog_can_be_named():
     for row in CATALOG.providers:
         assert iModel(provider=row.key, model="m").provider == row.key
+
+
+def test_a_1x_argument_with_the_value_1x_gives_it_is_no_option():
+    given = {"exit_hook": False, "capacity_refresh_time": 60, "cache_control": False}
+    model = iModel(provider="openai", model="m", api_key="a.made.up.key", **given)
+    assert not given.keys() & model.options.keys()
+    for name, value in {
+        "exit_hook": True,
+        "capacity_refresh_time": 61,
+        "cache_control": True,
+    }.items():
+        with pytest.raises((TypeError, ValueError), match=name):
+            iModel(provider="openai", model="m", api_key="a.made.up.key", **{name: value})
+
+
+async def test_a_model_is_closed_as_in_1x_and_goes_on():
+    model = iModel(provider="openai", model="m", api_key="a.made.up.key")
+    await model.close()
+    await model.close()
+    assert model.backend().model == "m"

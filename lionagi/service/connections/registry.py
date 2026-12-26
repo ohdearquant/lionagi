@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import logging
 import threading
-import warnings
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import BaseModel
 
-from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi._removed import warn_removed
 from lionagi.ln import (
     HashAlgorithm,
     compute_hash,
@@ -681,16 +680,7 @@ class EndpointRegistry:
                 raise cls._catalog_endpoint_not_declared_error(provider, endpoint, catalog)
         if not openai_compatible and not known:
             if kwargs.get("base_url"):
-                warnings.warn(
-                    f"provider {provider!r} is not registered; routing to the "
-                    "generic OpenAI-compatible endpoint because base_url= was "
-                    f"given. This implicit fallback is removed in lionagi {REMOVAL_RELEASE}; pass "
-                    "openai_compatible=True explicitly (e.g. "
-                    "match_endpoint(..., openai_compatible=True)) to silence "
-                    "this warning.",
-                    DeprecationWarning,
-                    stacklevel=4,
-                )
+                warn_removed("imodel-fallback", passed_on=True, provider=repr(provider))
             elif catalog is None:
                 raise cls._provider_not_found_error(provider)
             else:

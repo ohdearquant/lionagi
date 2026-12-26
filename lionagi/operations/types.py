@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, JsonValue
 
+from lionagi._removed import warn_removed
 from lionagi.ln import AlcallParams
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import ModelConfig, Params
@@ -145,6 +146,10 @@ class RunParam(ChatParam):
     stream_persist: bool = False
     persist_dir: str | Path = LIONAGI_HOME / "logs" / "runs"
     snapshot_dir: str | Path | None = None
+
+    def __init__(self, **kwargs: Any):
+        warn_removed("operation-module", name="RunParam", method="run")
+        ChatParam.__init__(self, **kwargs)  # `super()` does not find a class dataclass made again
 
 
 @dataclass(slots=True, frozen=True, init=False, eq=False)

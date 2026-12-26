@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel
 
 from lionagi._errors import ConfigurationError
+from lionagi._removed import check_tool_call
 from lionagi.ln import AlcallParams
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.generic.event import EventStatus
@@ -79,6 +80,7 @@ async def _act(
     suppress_errors: bool = False,
     verbose_action: bool = False,
     offered: frozenset[str] | None = None,
+    ran: list | None = None,
 ):
     _request = action_request
     if isinstance(action_request, ActionRequest):
@@ -108,7 +110,11 @@ async def _act(
         error = "the call names no function; call a tool from tool_schemas by its name"
         return await _not_made(branch, None, _request["arguments"], error, suppress_errors)
 
-    if offered is not None and _request["function"] not in offered:
+    if (
+        offered is not None
+        and _request["function"] not in offered
+        and getattr(type(branch), "_over_runtime", False)
+    ):
         # Refused before the tool is looked up, so no gate and no hook hears of it.
         names = ", ".join(sorted(offered)) or "none"
         error = (
@@ -256,6 +262,8 @@ async def _act(
                     str(failure) if failure else f"Action {_tool_name!r} failed without an error"
                 )
             raise failure
+        if ran is not None:
+            ran.append((func_call.func_tool, _request["arguments"]))
 
         if _hooks is not None:
             from lionagi.hooks.bus import HookPoint
@@ -424,27 +432,32 @@ async def act(
     action_param: ActionParam,
 ) -> list[ActionResponse]:
     """Execute action requests with ActionParam."""
-
+    ran: list = []
     match action_param.strategy:
         case "concurrent":
-            return await _concurrent_act(
+            results = await _concurrent_act(
                 branch,
                 action_request,
                 action_param.action_call_params,
                 suppress_errors=action_param.suppress_errors,
                 verbose_action=action_param.verbose_action,
                 offered=action_param.offered,
+                ran=ran,
             )
         case "sequential":
-            return await _sequential_act(
+            results = await _sequential_act(
                 branch,
                 action_request,
                 suppress_errors=action_param.suppress_errors,
                 verbose_action=action_param.verbose_action,
                 offered=action_param.offered,
+                ran=ran,
             )
         case _:
             raise ConfigurationError("Invalid strategy. Choose 'concurrent' or 'sequential'.")
+    for tool, arguments in ran:  # here and not in the task of each call, which has no caller
+        check_tool_call(tool, arguments, action_param.offered)
+    return results
 
 
 async def _concurrent_act(
@@ -454,11 +467,12 @@ async def _concurrent_act(
     suppress_errors: bool = True,
     verbose_action: bool = False,
     offered: frozenset[str] | None = None,
+    ran: list | None = None,
 ) -> list:
     """Execute actions concurrently using AlcallParams."""
 
     async def _wrapper(req):
-        return await _act(branch, req, suppress_errors, verbose_action, offered)
+        return await _act(branch, req, suppress_errors, verbose_action, offered, ran)
 
     action_request_list = action_request if isinstance(action_request, list) else [action_request]
 
@@ -471,11 +485,12 @@ async def _sequential_act(
     suppress_errors: bool = True,
     verbose_action: bool = False,
     offered: frozenset[str] | None = None,
+    ran: list | None = None,
 ) -> list:
     """Execute actions sequentially."""
     action_request = action_request if isinstance(action_request, list) else [action_request]
     results = []
     for req in action_request:
-        result = await _act(branch, req, suppress_errors, verbose_action, offered)
+        result = await _act(branch, req, suppress_errors, verbose_action, offered, ran)
         results.append(result)
     return results

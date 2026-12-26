@@ -73,6 +73,8 @@ _REMOVED = {
     "retry_config": "the backend tries again by itself, as often as `retries` says",
     "circuit_breaker": "the backend tries again by itself, as often as `retries` says",
 }
+# what 1.x takes for one of these that is left out, so a caller who writes it out asks for nothing
+_LEFT_OUT = {"exit_hook": False, "capacity_refresh_time": 60, "cache_control": False}
 # settings of a 1.x connection. None is a field of a request, so none is sent to a provider as one
 _CONNECTION = frozenset(
     (
@@ -244,6 +246,9 @@ class iModel:  # noqa: N801
         return self
 
     async def __aexit__(self, *exc: object) -> None:
+        await self.close()
+
+    async def close(self) -> None:
         """Nothing is held open between calls."""
 
     def copy(self, share_session: bool = False, share_executor: bool = False) -> iModel:
@@ -413,6 +418,8 @@ def _given_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """The options by the names the backends know them by; one lionagi 2 does not carry is refused."""
     given: dict[str, Any] = {}
     for name, value in options.items():
+        if name in _LEFT_OUT and value == _LEFT_OUT[name]:
+            continue
         if name in _REMOVED or name in _CONNECTION:
             if value is None:
                 continue

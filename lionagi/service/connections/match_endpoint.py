@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from lionagi._removed import warn_removed
+
 from .endpoint import Endpoint
 from .registry import EndpointRegistry
 
@@ -39,7 +41,11 @@ def match_endpoint(
     ``openai_compatible=True`` or ``base_url=`` authorizes the generic endpoint as above.
     Omitting it keeps the default selection: the bundled catalog, then a runtime
     registration or a provider plugin.
+
+    lionagi 2.0.0 has no ``Endpoint`` and removes this function: an ``iModel`` names its
+    provider and model.
     """
+    warn_removed("imodel-endpoint", name="match_endpoint")
     return EndpointRegistry.match(
         provider,
         endpoint,
