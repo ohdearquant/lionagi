@@ -891,3 +891,8 @@ def test_a_quoted_out_is_text():
     p = parse("say `OUT{answer: 1}` then\nOUT{answer: 2}")
     assert p.out is not None and p.out.fields == {"answer": 2}
     assert p.problems == []
+
+
+@pytest.mark.parametrize("call", ["f(class=1, __arg_0=2)", "f(__arg_0=2, class=1)"])
+def test_an_argument_named_like_the_readers_own_name_keeps_its_name(call):
+    assert parse_call(call) == ("f", {"class": 1, "__arg_0": 2})

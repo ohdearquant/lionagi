@@ -158,7 +158,7 @@ _IDENT = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 # model wrote with the same `__` start is refused, so no string, and no name it writes, is taken for one
 _PTR = "__ptr_"
 _DOC = "__doc_"
-_ARG = "__arg_"  # an argument's name
+_ARG = "__arg_"  # an argument's name; one the model wrote with this start is given another
 _WORDS = {
     "true": True,
     "false": False,
@@ -520,7 +520,8 @@ _ARG_NAME = re.compile(r"""\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\W\d][\
 
 def _lift_names(source: str) -> tuple[str, list[str]]:
     """Each argument name Python's grammar takes none of, `class=` or `"page-url"=`, replaced by the
-    reader's name for it, `__arg_N`; the names beside."""
+    reader's name for it, `__arg_N`; the names beside. A name written `__arg_N` is replaced too, so it
+    is never taken for the reader's."""
     names: list[str] = []
     spans: list[tuple[int, int, str]] = []
     opened: list[str] = []
@@ -532,7 +533,9 @@ def _lift_names(source: str) -> tuple[str, list[str]]:
         if ch not in "(," or opened[-1:] != ["("]:
             continue
         m = _ARG_NAME.match(source, i + 1)
-        if m is None or (m[1].isidentifier() and not iskeyword(m[1])):
+        if m is None:
+            continue
+        if m[1].isidentifier() and not iskeyword(m[1]) and not m[1].startswith(_ARG):
             continue
         spans.append((m.start(1), m.end(1), f"{_ARG}{len(names)}"))
         names.append(ast.literal_eval(m[1]) if m[1][0] in "\"'" else m[1])
