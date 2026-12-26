@@ -9,7 +9,6 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.service.connections._provider_compat import default_provider_catalog
 from lionagi.service.connections.api_calling import APICalling
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
@@ -85,14 +84,7 @@ class LionAGIMockFactory:
         status: EventStatus = EventStatus.COMPLETED,
         api_key: str = "test_key",
     ) -> iModel:
-        # The bundled catalog is passed by name, so the helper selects the same endpoint the
-        # automatic selection did without warning its caller about that selection.
-        mock_model = iModel(
-            provider=provider,
-            model=model,
-            api_key=api_key,
-            provider_catalog=default_provider_catalog(),
-        )
+        mock_model = iModel(provider=provider, model=model, api_key=api_key)
 
         if responses:
             response_iter = iter(responses)

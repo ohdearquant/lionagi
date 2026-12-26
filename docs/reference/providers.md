@@ -10,11 +10,18 @@ API and CLI providers are different authentication lanes. For example,
 `provider="claude_code"` launches the installed `claude` CLI and uses its login.
 Likewise, `gemini` is the Google API and `gemini_code` is the Gemini CLI.
 
-## Passing the provider catalog
+## Passing a provider catalog
 
-Without `provider_catalog=`, `iModel` selects its endpoint from the bundled provider catalog,
-a runtime registration or a provider plugin, and emits a `DeprecationWarning`: lionagi 2.0.0
-removes that automatic selection. Compose the catalog and pass it:
+`iModel` finds its endpoint by the provider's name, in the bundled provider catalog, a runtime
+registration or a provider plugin. The provider and the model are all it needs:
+
+```python
+model = iModel(provider="openai", model="gpt-4.1-mini")
+```
+
+Version 1.5.0 warned of this form and advised a catalog. lionagi 2.0.0 keeps the form, so the warning is
+withdrawn, and a program that followed it can leave the argument out again. `provider_catalog=` limits the
+selection to a catalog the program composes:
 
 ```python
 from lionagi import iModel
@@ -25,7 +32,7 @@ catalog = compose_provider_catalog(get_provider_manifest())
 model = iModel(provider="openai", model="gpt-4.1-mini", provider_catalog=catalog)
 ```
 
-With the core alone, pass an `Endpoint` instance as `endpoint=` instead. With lionhub installed,
+The core alone has no catalog of its own, so there an `Endpoint` instance is needed. With lionhub installed,
 an OpenAI-compatible server needs no catalog: `base_url=` together with `openai_compatible=True`
 selects the generic OpenAI-compatible endpoint.
 

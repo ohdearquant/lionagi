@@ -4,19 +4,11 @@ import warnings
 
 import pytest
 
-from lionagi.service.connections.registry import _NO_CATALOG_REASON
 from lionagi.session.branch import Branch
 
 
 def _deprecations(caught):
-    """The deprecation warnings in ``caught``, leaving out the one a Branch built with no
-    provider catalog emits for selecting its model's endpoint automatically, which
-    tests/service/connections/test_automatic_selection_warning.py pins."""
-    return [
-        w
-        for w in caught
-        if issubclass(w.category, DeprecationWarning) and _NO_CATALOG_REASON not in str(w.message)
-    ]
+    return [w for w in caught if issubclass(w.category, DeprecationWarning)]
 
 
 class TestSystemTemplateDeprecation:

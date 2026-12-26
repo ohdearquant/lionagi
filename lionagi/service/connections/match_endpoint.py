@@ -37,10 +37,8 @@ def match_endpoint(
     and those endpoints, whatever ``openai_compatible`` or ``base_url`` say. A provider the
     catalog does not declare is rejected with an error naming the catalog, unless
     ``openai_compatible=True`` or ``base_url=`` authorizes the generic endpoint as above.
-    Omitting it keeps the default selection, which emits a ``DeprecationWarning`` when it
-    selects from the bundled catalog, a runtime registration or a provider plugin: lionagi
-    2.0.0 removes that automatic selection. The warning names the line that called into
-    lionagi; a selection lionhub makes is not warned about.
+    Omitting it keeps the default selection: the bundled catalog, then a runtime
+    registration or a provider plugin.
     """
     return EndpointRegistry.match(
         provider,

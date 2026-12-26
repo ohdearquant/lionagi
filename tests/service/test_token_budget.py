@@ -4,6 +4,7 @@
 """Tests for lionagi.service.token_budget — TokenBudget dataclass and helpers."""
 
 import types
+import warnings
 
 import pytest
 
@@ -266,6 +267,17 @@ class TestGetTokenBudget:
         budget = get_token_budget(branch)
         # model may be None or a string — just check the type
         assert budget.model is None or isinstance(budget.model, str)
+
+    def test_a_model_named_by_its_provider_and_its_window_warn_of_nothing(self):
+        """lionagi 2.0.0 selects an endpoint and reads a window this way too."""
+        pytest.importorskip("lionhub.providers.manifest")
+        from lionagi import Branch, iModel
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            model = iModel(provider="openai", model="gpt-4.1-mini", api_key="a.made.up.key")
+            budget = Branch(chat_model=model).token_budget
+        assert budget.limit == 1_000_000
 
 
 class TestCanonicalContextWindowRegistry:

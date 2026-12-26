@@ -357,8 +357,7 @@ async def test_a_flow_inside_an_operation_of_a_flow():
 
     work = graph(one=calls("inner"), three=asks("three", "one", on=branch))
     flow = asyncio.create_task(session.flow(work))
-    while not gate.asked:
-        await settle()
+    await until_asked(gate)
     call = asyncio.create_task(branch.communicate("mine"))  # waits for the outer one
     await settle()
     gate.free.set()
@@ -387,30 +386,43 @@ async def test_a_flow_that_raises_ends_as_its_error_says(error, outcome):
     assert await session.default_branch.chat("again") == "re: again"
 
 
-async def by_its_task(flow):
+async def until_asked(gate):
+    async with asyncio.timeout(30):
+        while not gate.asked:
+            await settle()
+
+
+async def by_its_task(flow, gate):
     task = asyncio.create_task(flow)
-    await settle()
+    await until_asked(gate)
     task.cancel()
     await asyncio.wait({task})
     assert task.cancelled()
 
 
-async def by_a_timeout(flow):
+async def by_a_timeout(flow, gate):
+    task = asyncio.create_task(flow)
+    await until_asked(gate)
     with pytest.raises(TimeoutError):
-        await asyncio.wait_for(flow, 0.05)
+        await asyncio.wait_for(task, 0.01)
 
 
-async def by_a_scope(flow):
-    with anyio.move_on_after(0.05) as scope:
+async def by_a_scope(flow, gate):
+    async def end():
+        await until_asked(gate)
+        scope.cancel()
+
+    with anyio.CancelScope() as scope:
+        ending = asyncio.create_task(end())
         await flow
-    assert scope.cancelled_caught
+    assert scope.cancelled_caught and ending.done()
 
 
 @pytest.mark.parametrize("how", [by_its_task, by_a_timeout, by_a_scope])
 async def test_a_cancelled_flow_is_closed_and_lets_its_branch_go(how):
     gate = Gate()
     session, store = a_session(gate)
-    await how(session.flow(graph(one=asks("one"), two=asks("two", "one"))))
+    await how(session.flow(graph(one=asks("one"), two=asks("two", "one"))), gate)
     assert gate.asked == ["one"]
     outcome, _, output = await store.flow()
     assert (outcome, output) == ("cancelled", ended())
