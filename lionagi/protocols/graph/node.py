@@ -10,6 +10,7 @@ from pydantic import BaseModel, field_serializer, field_validator
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
 from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi._moved import HUB_STAYS
 from lionagi.adapters._base import Adaptable, AdapterNotFoundError, AsyncAdaptable
 from lionagi.ln import json_loads, now_utc
 from lionagi.ln.types import DataClass
@@ -288,7 +289,7 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
         f"use. lionagi {REMOVAL_RELEASE} no longer does: register it before using the key, "
         f"with {name}.register_async_adapter(create_lionagi_async_postgres_adapter()) and "
         "create_lionagi_async_postgres_adapter imported from "
-        "lionhub.integrations.postgres_adapter.",
+        f"lionhub.integrations.postgres_adapter. {HUB_STAYS}",
         DeprecationWarning,
         stacklevel=3,
     )

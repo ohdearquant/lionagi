@@ -17,6 +17,7 @@ import warnings
 import pytest
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE, REMOVAL_RELEASE
+from lionagi._moved import HUB_STAYS
 from lionagi.testing import TestBranch
 
 REMOVED = f"lionagi {REMOVAL_RELEASE}"
@@ -183,17 +184,15 @@ def test_bind_db_persistence_without_a_store_names_the_removal_release(caplog):
 @pytest.mark.parametrize(
     "module", ["lionagi.service.connections", "lionagi.service.connections.cli_endpoint"]
 )
-def test_cli_endpoint_is_kept_through_the_removal_release_and_names_the_next_one(module):
+def test_cli_endpoint_goes_with_the_module_it_is_in(module):
     imported = importlib.import_module(module)
-    imported.__dict__.pop("CLIEndpoint", None)
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         endpoint = imported.CLIEndpoint
 
-    warning = _naming(caught, KEPT)
-    assert REMOVED not in str(warning.message)
-    assert "AgenticEndpoint" in str(warning.message)
+    warning = _naming(caught, REMOVED)
+    assert KEPT not in str(warning.message)
     assert endpoint.__name__ == "AgenticEndpoint"
 
 
@@ -253,7 +252,7 @@ def test_each_root_lndl_name_warns_by_its_own_name_once(order):
         assert report[name] == [
             [
                 f"lionagi.{name} is deprecated and will be removed in {REMOVED}; "
-                f"import {name} from lionhub.lndl instead.",
+                f"import {name} from lionhub.lndl instead. {HUB_STAYS}",
                 "<string>",
             ]
         ], name

@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncGenerator, Callable
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import Field as _Field
 
@@ -17,6 +17,9 @@ from lionagi.ln.concurrency import current_time, sleep
 from lionagi.protocols.generic.element import UUID, Element
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.node import Node
+
+if TYPE_CHECKING:
+    from ._legacy import IModelKwargCaptor, MockClaudeCode
 
 T = TypeVar("T")
 
@@ -213,24 +216,6 @@ class TestDataHelpers:
 # ─────────────────────────── canonical lightweight mocks ─────────────────
 
 
-class IModelKwargCaptor:
-    """Drop-in ``iModel`` replacement that records constructor kwargs into ``captor.captures``."""
-
-    captures: list[dict[str, Any]] = []
-
-    def __init__(self, **kwargs: Any) -> None:
-        type(self).captures.append(kwargs)
-
-    @classmethod
-    def fresh(cls) -> type[IModelKwargCaptor]:
-        """Return a subclass with its own ``captures`` list."""
-
-        class _Local(cls):
-            captures: list[dict[str, Any]] = []
-
-        return _Local
-
-
 # Module-level so it's picklable; duplicated per-test snippets should import
 # this instead.
 class MockElement(Element):
@@ -239,32 +224,15 @@ class MockElement(Element):
     value: Any = _Field(None)
 
 
-class MockClaudeCode:
-    """Mock agentic model returning task/research/default dict shapes based on the last user message."""
+def __getattr__(name: str) -> Any:
+    if name not in ("IModelKwargCaptor", "MockClaudeCode"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from lionagi._removed import warn_removed_name
 
-    def __init__(self, name: str = "mock") -> None:
-        self.name = name
-        self.call_count = 0
+    from . import _legacy
 
-    async def __call__(self, messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
-        self.call_count += 1
-        last_msg = messages[-1]["content"] if messages else ""
-        text = str(last_msg).lower()
-        if "generate tasks" in text:
-            return {
-                "content": "I'll generate 3 research tasks",
-                "instruct_model": [
-                    {"instruction": "Research A", "context": "ctx_a"},
-                    {"instruction": "Research B", "context": "ctx_b"},
-                    {"instruction": "Research C", "context": "ctx_c"},
-                ],
-            }
-        if "research" in text:
-            return {
-                "content": f"Research complete for: {last_msg}",
-                "findings": ["finding1", "finding2"],
-            }
-        return {"content": f"Processed: {last_msg}"}
+    warn_removed_name("testing-name", name=f"helpers.{name}")
+    return getattr(_legacy, name)
 
 
 __all__ = (

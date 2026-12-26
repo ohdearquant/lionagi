@@ -1248,7 +1248,8 @@ def test_the_operator_parent_forwards_its_three_names_with_one_warning():
         "True",
         "1",
         "lionagi.studio.operator moved to lionagi_studio.operator; the old import path is "
-        "removed in lionagi 2.0.0. Import from lionagi_studio.operator instead.",
+        "removed in lionagi 2.0.0. Import from lionagi_studio.operator instead. "
+        f"{_moved.HUB_STAYS}",
         "<string> 6",
         "AttributeError",
     ], out

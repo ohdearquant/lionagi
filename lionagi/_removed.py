@@ -19,7 +19,7 @@ import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from types import FrameType, SimpleNamespace
+from types import FrameType, ModuleType, SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 from weakref import WeakKeyDictionary
@@ -38,6 +38,7 @@ __all__ = (
     "check_tool",
     "check_tool_call",
     "listening",
+    "module_leaves",
     "unwarned",
     "warn_removed",
     "warn_removed_name",
@@ -198,6 +199,12 @@ REMOVED: dict[str, tuple[str, str]] = {
         "MCP servers that speak HTTP with server-sent events",
         "give the server's address for streamable HTTP, or its command",
     ),
+    # ADR-0159 Amendment 5
+    "service-name": ("lionagi.{name}", f"lionagi.iModel stays; {_FUNCTION}"),
+    "persist-refusal": (
+        "SessionObserver.persist_refusal",
+        "read persist_dropped, which counts the signals that were not written",
+    ),
 }
 
 # ------ whose line it is
@@ -321,6 +328,69 @@ class OldAttribute:
             raise AttributeError(
                 f"{type(instance).__name__!r} object has no attribute {self.name!r}"
             )
+
+
+# What a name of `lionagi.service` is said with, where the name says more than `service-name` does.
+_NAMES = {
+    "MCPSecurityConfig": "mcp-policy",
+    **dict.fromkeys(
+        (
+            "AssociatedEventInfo",
+            "Broadcaster",
+            "HookDict",
+            "HookEvent",
+            "HookEventTypes",
+            "HookRegistry",
+            "HookedEvent",
+            "StreamTerminalState",
+            "global_hook_logger",
+        ),
+        "root-name",
+    ),
+}
+# `iModel` stays, and the others are said with better words when they are called.
+_UNSAID = frozenset(
+    {
+        "MCPConnectionPool",
+        "create_mcp_tool",
+        "get_context_window",
+        "get_token_budget",
+        "iModel",
+        "lookup_context_window",
+        "match_endpoint",
+    }
+)
+
+
+class _Leaving(ModuleType):
+    """A module 2.0.0 does not have. A name a program takes from it is said at that line. lionagi's own functions
+    read the names of their module without coming by here."""
+
+    def __getattribute__(self, name: str) -> Any:
+        value = super().__getattribute__(name)
+        if name.startswith("_") or name in _UNSAID or isinstance(value, ModuleType):
+            return value
+        path = f"{self.__name__.removeprefix('lionagi.')}.{name}"
+        warn_removed_name(_NAMES.get(name, "service-name"), name=path, module=self.__name__)
+        return value
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # the import system sets each module of a package on it once that module is imported
+        _leaves_with(self, name, value)
+        super().__setattr__(name, value)
+
+
+def _leaves_with(package: ModuleType, name: str, value: Any) -> None:
+    if type(value) is ModuleType and value.__name__ == f"{package.__name__}.{name}":
+        value.__class__ = _Leaving
+        for name, inner in tuple(vars(value).items()):  # imported before this one was done
+            _leaves_with(value, name, inner)
+
+
+def module_leaves(name: str) -> None:
+    """Say each name a program takes from the module `name`, or from one in it, whenever that is imported."""
+    package, _, last = name.rpartition(".")
+    _leaves_with(sys.modules[package], last, sys.modules[name])
 
 
 def _shown(names: Iterable[str]) -> str:

@@ -185,12 +185,13 @@ def __getattr__(name: str) -> Any:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     import warnings
 
+    from lionagi._moved import HUB_STAYS
     from lionagi.ln import import_module
 
     target, removed_in = alias
     warnings.warn(
         f"{_OLD_NAME}.{name} is deprecated and will be removed in lionagi {removed_in}. "
-        f"Import from {target} instead.",
+        f"Import from {target} instead. {HUB_STAYS}",
         DeprecationWarning,
         stacklevel=2,
     )

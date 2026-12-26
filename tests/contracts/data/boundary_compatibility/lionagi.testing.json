@@ -39,7 +39,7 @@
       "__all__ = (\n    \"DEFAULT_SCRIPTED_MODEL\",\n    \"ENV_MODEL\",\n    \"ENV_PROVIDER\",\n    \"ENV_SCRIPT_PATH\",\n    \"SCRIPTED_PROVIDER\",\n    \"is_scripted_provider_active\",\n    \"resolve_script_path\",\n    \"scripted_env\",\n    \"subprocess_env\",\n)"
     ],
     "lionagi/testing/_legacy.py": [
-      "__all__ = (\"LionAGIMockFactory\", \"oai_chat_endpoint_config\")"
+      "__all__ = (\n    \"IModelKwargCaptor\",\n    \"LionAGIMockFactory\",\n    \"MockClaudeCode\",\n    \"oai_chat_endpoint_config\",\n)"
     ],
     "lionagi/testing/_script.py": [
       "__all__ = (\"ScriptExhaustedError\", \"ScriptModel\")"
@@ -48,6 +48,7 @@
       "__all__ = (\n    \"ErrorKind\",\n    \"ErrorResponse\",\n    \"RecordedCall\",\n    \"ResponseEntry\",\n    \"ResponseType\",\n    \"StreamChunkSpec\",\n    \"StreamResponse\",\n    \"StructuredResponse\",\n    \"TextResponse\",\n    \"ToolCallResponse\",\n    \"WhenMatcher\",\n)"
     ],
     "lionagi/testing/helpers.py": [
+      "def __getattr__(name: str) -> Any:\n    if name not in (\"IModelKwargCaptor\", \"MockClaudeCode\"):\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n    from lionagi._removed import warn_removed_name\n\n    from . import _legacy\n\n    warn_removed_name(\"testing-name\", name=f\"helpers.{name}\")\n    return getattr(_legacy, name)",
       "__all__ = (\n    \"AsyncTestHelpers\",\n    \"IModelKwargCaptor\",\n    \"MockClaudeCode\",\n    \"MockElement\",\n    \"TestDataHelpers\",\n    \"ValidationHelpers\",\n)"
     ],
     "lionagi/testing/loaders.py": [
@@ -72,7 +73,9 @@
       "subprocess_env"
     ],
     "lionagi/testing/_legacy.py": [
+      "IModelKwargCaptor",
       "LionAGIMockFactory",
+      "MockClaudeCode",
       "oai_chat_endpoint_config"
     ],
     "lionagi/testing/_script.py": [
@@ -91,8 +94,6 @@
     ],
     "lionagi/testing/helpers.py": [
       "AsyncTestHelpers",
-      "IModelKwargCaptor",
-      "MockClaudeCode",
       "MockElement",
       "TestDataHelpers",
       "ValidationHelpers"

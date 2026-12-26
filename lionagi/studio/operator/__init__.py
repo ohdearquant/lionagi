@@ -19,7 +19,7 @@ def __getattr__(name: str):
     import importlib
     import warnings
 
-    from lionagi._moved import _row, _warning_origin
+    from lionagi._moved import HUB_STAYS, _row, _warning_origin
 
     row = _row(__name__)
     new_name = row.new + __name__[len(row.old) :]
@@ -31,7 +31,7 @@ def __getattr__(name: str):
         stacklevel, _ = _warning_origin()
         warnings.warn(
             f"{__name__} moved to {new_name}; the old import path is removed in lionagi "
-            f"{row.removed_in}. Import from {new_name} instead.",
+            f"{row.removed_in}. Import from {new_name} instead. {HUB_STAYS}",
             DeprecationWarning,
             stacklevel=stacklevel,
         )

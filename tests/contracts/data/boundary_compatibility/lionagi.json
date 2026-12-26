@@ -35,14 +35,14 @@
       "__all__ = (\n    \"GATE_ENV_VAR\",\n    \"GATE_SETTING\",\n    \"RECORD_KEY\",\n    \"LionagiDirTrustSettingError\",\n    \"UntrustedLionagiDirError\",\n    \"check_lionagi_dir\",\n    \"enforced\",\n    \"gate_active\",\n    \"gate_setting\",\n    \"is_trusted\",\n    \"trust_step_refusal\",\n    \"trusted_lionagi_dirs\",\n)"
     ],
     "lionagi/_moved.py": [
-      "__all__ = (\n    \"ATTRIBUTE_FORWARDING_ROWS\",\n    \"MOVED\",\n    \"Moved\",\n    \"install\",\n    \"resolve\",\n    \"resolve_legacy\",\n    \"still_on_disk\",\n)",
+      "__all__ = (\n    \"ATTRIBUTE_FORWARDING_ROWS\",\n    \"HUB_STAYS\",\n    \"MOVED\",\n    \"Moved\",\n    \"install\",\n    \"resolve\",\n    \"resolve_legacy\",\n    \"still_on_disk\",\n)",
       "_LAZY_EXPORT_FRAMES = frozenset(\n    {\n        (os.path.join(os.path.dirname(__file__), \"__init__.py\"), \"__getattr__\"),\n        (os.path.join(os.path.dirname(__file__), \"ln\", \"_lazy_init.py\"), \"lazy_import\"),\n        (os.path.join(os.path.dirname(__file__), \"hooks\", \"builtins.py\"), \"__getattr__\"),\n        (os.path.join(os.path.dirname(__file__), \"service\", \"providers.py\"), \"__getattr__\"),\n    }\n)"
     ],
     "lionagi/_paths.py": [
       "__all__ = (\n    \"AmbiguousProfileNameError\",\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"checked_lionagi_home\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_home\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/_removed.py": [
-      "__all__ = (\n    \"REMOVED\",\n    \"OldAttribute\",\n    \"check_call\",\n    \"check_logs\",\n    \"check_model\",\n    \"check_observed\",\n    \"check_saved_model\",\n    \"check_tool\",\n    \"check_tool_call\",\n    \"listening\",\n    \"unwarned\",\n    \"warn_removed\",\n    \"warn_removed_name\",\n)"
+      "__all__ = (\n    \"REMOVED\",\n    \"OldAttribute\",\n    \"check_call\",\n    \"check_logs\",\n    \"check_model\",\n    \"check_observed\",\n    \"check_saved_model\",\n    \"check_tool\",\n    \"check_tool_call\",\n    \"listening\",\n    \"module_leaves\",\n    \"unwarned\",\n    \"warn_removed\",\n    \"warn_removed_name\",\n)"
     ],
     "lionagi/_settings.py": [
       "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"check_project_settings_file\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"merge_settings_layers\",\n    \"project_search_dirs\",\n    \"project_search_root\",\n    \"settings_layers\",\n    \"user_settings_path\",\n)"
@@ -155,6 +155,7 @@
       "check_tool",
       "check_tool_call",
       "listening",
+      "module_leaves",
       "unwarned",
       "warn_removed",
       "warn_removed_name"

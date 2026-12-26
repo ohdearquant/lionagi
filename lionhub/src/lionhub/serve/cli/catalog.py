@@ -156,9 +156,13 @@ def _cli_version() -> str:
 
 def build_cli_parser(selected: CliSeed | None) -> CliBuild:
     """Build the root CLI parser, realizing only the selected seed's real parser."""
+    from lionagi._deprecation import REMOVAL_RELEASE
+    from lionagi._moved import HUB_STAYS
+
     parser = argparse.ArgumentParser(
         prog="li",
         description="lionagi command line — spawn subagents via any CLI-backed provider.",
+        epilog=f"lionagi {REMOVAL_RELEASE} has no li command. {HUB_STAYS}",
     )
     parser.add_argument(
         "--version",

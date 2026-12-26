@@ -555,6 +555,12 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-authority-assignment",
         "Attribute(value=Name(id='driver_connection', ctx=Load()), attr='__class__', ctx=Store())",
     ): "a connection object taking a runtime subclass",
+    (
+        "lionagi._removed",
+        "_leaves_with",
+        "class-authority-assignment",
+        "Attribute(value=Name(id='value', ctx=Load()), attr='__class__', ctx=Store())",
+    ): "a module taking a class that warns when a name is read from it",
     # A class whose base is a function parameter: the scan cannot see the class the
     # parameter holds, and each declares no hash authority of its own:
     (
@@ -564,7 +570,7 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "Name(id='cls', ctx=Load())",
     ): "a subclass of a caller-supplied connection class",
     (
-        "lionagi.testing.helpers",
+        "lionagi.testing._legacy",
         "IModelKwargCaptor.fresh.<locals>._Local",
         "class-base-unresolved",
         "Name(id='cls', ctx=Load())",

@@ -11,10 +11,10 @@ import logging
 import os
 import re
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urlparse
 
-from lionagi._removed import warn_removed, warn_removed_name
+from lionagi._removed import warn_removed
 from lionagi.ln import _env
 from lionagi.ln._hash import compute_hash
 from lionagi.ln._proc import env_without_state_db_url
@@ -22,6 +22,7 @@ from lionagi.ln.concurrency import CancelScope, Lock, move_on_after
 from lionagi.ln.concurrency.errors import shield_quietly
 from lionagi.protocols.action.mcp_config import (
     AdmissionReason,  # noqa: F401
+    MCPSecurityConfig,
     _filter_env,
     _pass_env_names,
     _validate_command,
@@ -29,12 +30,6 @@ from lionagi.protocols.action.mcp_config import (
     read_mcp_config,
     validate_mcp_tool_admission,
 )
-from lionagi.protocols.action.mcp_config import (
-    MCPSecurityConfig as _MCPSecurityConfig,
-)
-
-if TYPE_CHECKING:
-    from lionagi.protocols.action.mcp_config import MCPSecurityConfig
 
 # Suppress MCP server logging by default
 logging.getLogger("mcp").setLevel(logging.WARNING)
@@ -159,13 +154,6 @@ def is_synthetic_mcp_wrapper_schema(
     )
 
 
-def __getattr__(name: str) -> Any:
-    if name == "MCPSecurityConfig":
-        warn_removed_name("mcp-policy", module=__name__)
-        return _MCPSecurityConfig
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 class MCPConnectionPool:
     """Connection pool for MCP clients with fail-closed security."""
 
@@ -251,7 +239,7 @@ class MCPConnectionPool:
             return security
         if cls._security is not None:
             return cls._security
-        return _MCPSecurityConfig()
+        return MCPSecurityConfig()
 
     @classmethod
     def _mint_capability(
@@ -480,7 +468,7 @@ class MCPConnectionPool:
         this identity (see `_get_reconnect_client` for the capability-gated path).
         See docs/internals/core.md#mcpconnectionpool-trust-model."""
         warn_removed("mcp-pool", name="MCPConnectionPool.get_client")
-        if security is not None and not isinstance(security, _MCPSecurityConfig):
+        if security is not None and not isinstance(security, MCPSecurityConfig):
             raise TypeError(
                 "MCPConnectionPool.get_client(security=...) accepts only an "
                 "MCPSecurityConfig or None; recovering a remembered policy "
@@ -501,7 +489,7 @@ class MCPConnectionPool:
         """Connect using the selected transport without resolving its alias again."""
         from lionagi.ln import copy
 
-        if security is not None and not isinstance(security, _MCPSecurityConfig):
+        if security is not None and not isinstance(security, MCPSecurityConfig):
             raise TypeError("security must be an MCPSecurityConfig or None")
         security_fp = cls._security_fingerprint(cls._effective_security(security))
         policy_key = cls._policy_key(config, server_name=server_name)
