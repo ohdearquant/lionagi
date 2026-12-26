@@ -22,8 +22,8 @@ The facts below were read or measured at commit `412eb14b35a831dbc9ad8f7e175abef
 3.11, with stand-in models.
 
 **P1. The 1.x operations reach a model in two places.** `lionagi.operations` is 9,436 lines. A model is
-called in `operations/chat` and in `operations/run`, 2,045 lines together. `communicate`, `operate`,
-`parse`, `interpret`, `ReAct` and the graph executor reach one only through those two. The other 7,391
+called in `operations/chat` and in `operations/run`, 2,049 lines together. `communicate`, `operate`,
+`parse`, `interpret`, `ReAct` and the graph executor reach one only through those two. The other 7,387
 lines hold what an operation is: which prompt, which schema, which repair, which order.
 
 **P2. They run on the new `Branch.chat` as they are.** With the function of `operations/chat` replaced
@@ -102,7 +102,8 @@ a change to propose by itself. A caller who wants an acting run in 2.0.0 asks fo
 
 One thing is not carried. 1.x tells Anthropic's prompt cache that the last request of an operation has
 no successor, and so skips writing a cache entry for it. In 2.0.0 every request is marked alike. The
-cost is one cache write per operation, a quarter more than the plain price of the input it covers.
+cost is one cache write per operation, a quarter more than the plain price of the input it covers. The
+release notes say so.
 
 ### D4: a tool call goes through the actor
 
@@ -116,6 +117,15 @@ What a 1.x program sees around the call is kept, in this order: the Session's ga
 the Branch. A refusal and a failure are results the model reads, as today, and `suppress_errors` keeps
 its meaning. The description of a tool in a prompt stays the text 1.x writes, so D3 holds. A name the
 Branch does not hold is looked up among the enabled plugins, as today.
+
+What a model may call is what it was offered. An operation and a run fix that set, by name, before the
+model is asked: the tools selected with `tools=`, or all the Branch has when the caller selects none by
+name. A call for any other name is not run. It is refused before it is looked up on the Branch or among
+the plugins, before the gate and before any hook, and the refusal is a result the model reads. The rule is
+the same for a function, a plugin's tool and an MCP server's tool, and for a call that arrives as text, as
+a native tool call or over the MCP connection of a command-line agent, which is served the selected tools
+and no other. 1.x runs any tool the Branch has when a model names it, so this is a row of D8. A call the
+program makes itself, with `Branch.act`, is the program's own choice and is not bound by a set.
 
 `load_mcp_tools` keeps its name and returns what `register_tools` takes, over the MCP client of
 `lionagi.backends`.
@@ -150,10 +160,11 @@ the history, and its model is offered no tool.
 `Branch(on_turn=...)` takes one callback, called once for each finished turn of the conversation the
 Branch records, with everything the turn holds: `role`, `text`, `calls` (each tool call with its
 arguments and result), `model`, `usage`, `cost`, `ended` and the id of the run. The user's turn is told
-first, then the model's, or for a run with tools each of the model's turns once its results are in.
-Calls are awaited, one at a time and in order, after the messages are on the Branch. A callback that
-raises ends the operation with that error, so a program that must not go on unrecorded does not. `chat`
-records nothing and tells it nothing.
+before the model is asked, then the model's, or for a run with tools each of the model's turns once its
+results are in. Calls are awaited, one at a time and in order. A callback that raises ends the operation
+with that error: no request is sent when it raises on the user's turn, and the operation returns nothing
+when it raises on the model's, so a program that must not go on unrecorded does not. `chat` records nothing
+and tells it nothing.
 
 ### D7: a flow is a run, and each operation in it is a step
 
@@ -192,6 +203,7 @@ warns of each, and the 2.0.0 candidate waits for that release.
 | `HookPoint.API_STREAM_CHUNK`, which no longer fires | the messages `run` yields |
 | a tool whose function takes `*args`, `**kwargs` or a positional-only parameter | a function that names its parameters, or a pydantic model |
 | calling a tool with arguments its annotations refuse | the call is refused and the model is told why; `Any` accepts all |
+| an operation or a run that calls a tool of the Branch or of a plugin which its model was not offered | name it in `tools=`, or leave `tools=` out to offer all the Branch has |
 | `Tool(preprocessor=..., postprocessor=...)` | the actor's hooks before and after a call, or a function that wraps the tool |
 | providers declared by a plugin | a backend given as `chat_model`; a plugin's tools stay |
 | `HookRegistry`, `HookedEvent` and `Broadcaster`, exported from `lionagi` | the Branch's hook bus and `Session.observe` |
@@ -239,12 +251,16 @@ draws the consequences for ADR-0145:
 3. **What is recorded**: one row for one operation, a step for each model turn, a RESULT for each tool
    call, and the right ending when a turn fails, a tool raises, a caller cancels or an iterator is closed
    early.
-4. **Turns on one Branch**: overlapping operations, an operation inside a tool, a flow beside an
+4. **A tool that was not offered is not run.** A model names a tool the Branch has and the call left out, a
+   plugin's tool, an MCP server's tool and a name nobody has, as text, as a native call and over MCP. In
+   each case the function is not entered, no gate or hook hears of it, and the model reads the refusal.
+5. **Turns on one Branch**: overlapping operations, an operation inside a tool, a flow beside an
    independent call, a flow inside an operation, and none of them waits for itself.
-5. **`run` with tools** passes the conformance suite of ADR-0157 D4 on every backend.
-6. **The installed package**: a wheel built from the tree, installed alone in a new environment, imports
+6. **`run` with tools** passes the conformance suite of ADR-0157 D4 on every backend.
+7. **The installed package**: a wheel built from the tree, installed alone in a new environment, imports
    every module it ships, runs a chat, an `operate` with a tool and a flow against a scripted server, and
-   has no file of the hub, Studio or `li`.
+   has no file of the hub, Studio or `li`. Before 2.0.0 is published, that wheel also runs the plain
+   program of D5 on a host.
 
 2.0.0 is not published without `flow`. While the flow tests do not pass on the new Session, what is
 published is a beta.
