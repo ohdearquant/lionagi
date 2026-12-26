@@ -78,8 +78,10 @@ def test_every_caller_reaches_the_schema_without_a_deprecation_warning():
 import importlib, sys, warnings
 from enum import Enum
 
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")  # lionagi 2.0.0 drops both names, and this program reads them
+    from lionagi.service.connections.provider_config import LazyType, ProviderConfig
 warnings.simplefilter("error", DeprecationWarning)
-from lionagi.service.connections.provider_config import LazyType, ProviderConfig
 
 for name in {json.dumps(CHAT_MODULES + CONFIG_MODULES)}:
     importlib.import_module(name)

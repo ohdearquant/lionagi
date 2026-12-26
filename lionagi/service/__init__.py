@@ -1,6 +1,7 @@
 # Eager imports for core functionality
 from typing import TYPE_CHECKING
 
+from lionagi._removed import module_leaves
 from lionagi.ln._lazy_init import lazy_import
 
 from .hooks import (
@@ -61,3 +62,5 @@ __all__ = (
     "iModel",
     "iModelManager",
 )
+
+module_leaves(__name__)

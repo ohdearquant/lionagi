@@ -4,8 +4,8 @@
 - **Kind**: Aspirational
 - **Implementation-status**: partial; the operations are on the `Branch` of `lionagi.conversation`, with
   `on_turn` and the tools of MCP servers, and the flow and the registered functions on its `Session` (D1 to
-  D7), and 1.x warns of each row of D8 and of Amendments 1 and 4 (`lionagi/_removed.py::REMOVED`). The change of
-  D9 is not
+  D7), and 1.x warns of each row of D8 and of Amendments 1, 4 and 5 (`lionagi/_removed.py::REMOVED`). The change
+  of D9 is not
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -178,6 +178,36 @@ which 2.0.0 does not have. 1.6.0 has it at the root too, so the call can be writ
 | `MCPConnectionPool`, with its policy for the whole process, and `create_mcp_tool` | `load_mcp_tools(mcp_security=...)`, and `close` on what it returns | when a program calls `create_mcp_tool` or the pool's `set_security_config`, `load_config`, `get_client` or `cleanup` |
 | `MCPSecurityConfig` of `lionagi.service.connections` | `lionagi.MCPSecurityConfig` | when it is imported from there |
 | an MCP server that speaks only HTTP with server-sent events | the server's streamable HTTP address, or its command | when 1.x connects to one |
+
+## Amendment 5 (2026-12-26): what the warnings of 1.x still left out
+
+Every public name of 1.x that 2.0.0 does not have was compared with what 1.x says when a program uses it. Two
+groups of names and one property said nothing, one name gave a later release, and the messages about the hub were
+still those of two distributions.
+
+**The names of `lionagi.service`.** D1 removes the package. 1.x warned of what a program does with an `iModel`, and
+said nothing to one that imports `Endpoint`, `EndpointConfig`, `RetryConfig` or another name to write a provider
+of its own. It now says each public name of the package and of its modules, at the line that takes it. `iModel`
+keeps the paths `lionagi.service` and `lionagi.service.imodel` (D9) and is not said. A name that already warns when
+it is called, such as `create_mcp_tool`, is said there and not twice.
+
+**`CLIEndpoint` leaves in 2.0.0.** ADR-0145 D1 keeps it through 2.0.0, in a package that D1 of this record removes.
+This replaces that row: the warning names 2.0.0.
+
+**Three more rows for D8**, on the terms of the others:
+
+| Removed in 2.0.0 | Use instead | 1.6.0 warns |
+|---|---|---|
+| every name of `lionagi.service` and its modules but `iModel` | `iModel`, or a `chat_model` that is a function from messages to a reply | when it is imported or read from its module |
+| `IModelKwargCaptor` and `MockClaudeCode` of `lionagi.testing.helpers`, and the pytest fixtures `mock_factory`, `mocked_branch`, `make_mocked_branch` and `mocked_error_branch` | `TestBranch`, `ScriptModel` and `scripted_env`, which stay | when the class is imported, or a test asks for the fixture |
+| `SessionObserver.persist_refusal`, the refusal of a 1.x state store | `SessionObserver.persist_dropped`, which stays and counts what was not written | when it is read |
+
+**Where the hub, Studio and `li` are said to stay in 1.x (D9, Messages).** At each old path of a module that moved to
+`lionhub`, the nine LNDL names of the root, the PostgreSQL adapter of a graph, `li studio`, and at the end of
+`li --help`. The sentence is the same at each: "lionhub, Studio and li ship with lionagi 1.x: a program that needs
+them stays on lionagi<2." Importing `lionhub`, and running any other `li` command, says nothing. Every `li` command
+imports `lionhub`, so its user would read the warning at each one and could do nothing about it. The release notes
+of 1.6.0 and of 2.0.0 say it to them.
 
 ## Context
 
@@ -364,8 +394,8 @@ runs in an operation's scope, so what it asks a model is on its run.
 ### D8: what a 1.x program loses, and the warning each loss owes
 
 These rows are added to ADR-0145 D1 beside those of ADR-0158 D9, on the same terms: the next 1.x release
-warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows and
-**Amendment 4** four.
+warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows,
+**Amendment 4** four and **Amendment 5** three.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|
@@ -411,7 +441,8 @@ draws the consequences for ADR-0145:
 - **Dependencies.** The package requires what its modules import. A test compares the two, so a dependency
   that only the hub or the 1.x model layer needed leaves with it.
 - **Messages.** A 1.x message that tells a user to install `lionhub` for 2.0 says instead that the hub,
-  Studio and `li` ship with 1.x, and that a program that needs them stays on `lionagi<2`.
+  Studio and `li` ship with 1.x, and that a program that needs them stays on `lionagi<2`. **Amendment 5** says
+  where.
 
 ### D10: what shows that a program still works
 

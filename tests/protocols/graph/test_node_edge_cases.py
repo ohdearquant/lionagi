@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
 from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi._moved import HUB_STAYS
 from lionagi.adapters._base import AdapterNotFoundError, AsyncAdaptable, AsyncAdapterRegistry
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.graph.node import Node, _ensure_postgres_adapter
@@ -499,6 +500,7 @@ class TestPostgresAdapterIntegration:
         assert f"lionagi {REMOVAL_RELEASE} no longer does" in message
         assert "Node.register_async_adapter(create_lionagi_async_postgres_adapter())" in message
         assert "lionhub.integrations.postgres_adapter" in message
+        assert message.endswith(HUB_STAYS)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("direction", ["to", "from"])

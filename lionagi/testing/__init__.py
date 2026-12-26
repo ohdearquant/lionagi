@@ -50,8 +50,12 @@ from .loaders import (
 
 if TYPE_CHECKING:
     from ._endpoint import ScriptedEndpoint
-    from ._legacy import LionAGIMockFactory, oai_chat_endpoint_config
-    from .helpers import IModelKwargCaptor, MockClaudeCode
+    from ._legacy import (
+        IModelKwargCaptor,
+        LionAGIMockFactory,
+        MockClaudeCode,
+        oai_chat_endpoint_config,
+    )
 
 __all__ = (
     # Scripted infrastructure
@@ -98,9 +102,9 @@ __all__ = (
 
 # Names lionagi 2.0.0 does not have, by the module each is in.
 _REMOVED = {
-    "IModelKwargCaptor": "helpers",
+    "IModelKwargCaptor": "_legacy",
     "LionAGIMockFactory": "_legacy",
-    "MockClaudeCode": "helpers",
+    "MockClaudeCode": "_legacy",
     "ScriptedEndpoint": "_endpoint",
     "oai_chat_endpoint_config": "_legacy",
 }

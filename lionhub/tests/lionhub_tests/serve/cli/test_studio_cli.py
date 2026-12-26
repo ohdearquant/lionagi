@@ -1638,6 +1638,7 @@ def _bundled_warnings(caught) -> list:
 @pytest.mark.parametrize("argv", [["studio", "--no-open"], ["studio", "--no-frontend"]])
 def test_a_launch_says_once_that_2_0_0_stops_shipping_the_application(bundled_warning, argv):
     from lionagi._deprecation import REMOVAL_RELEASE
+    from lionagi._moved import HUB_STAYS
     from lionhub.serve.cli.main import main
 
     with _stubbed_serve() as mock_run, warnings.catch_warnings(record=True) as caught:
@@ -1648,7 +1649,7 @@ def test_a_launch_says_once_that_2_0_0_stops_shipping_the_application(bundled_wa
     assert len(found) == 1, [str(item.message) for item in caught]
     message = str(found[0].message)
     assert f"lionagi {REMOVAL_RELEASE} no longer includes it" in message
-    assert "installed separately" in message
+    assert HUB_STAYS in message
     assert found[0].filename == bundled_warning.__file__
     assert bundled_warning.console_lines == [message]
 

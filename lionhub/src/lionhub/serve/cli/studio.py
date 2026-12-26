@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi._moved import HUB_STAYS
 from lionagi._paths import ensure_lionagi_dir
 from lionhub.orchestration.console import _refused_inside_an_agent
 from lionhub.orchestration.schedule.parsing import _url_authority
@@ -252,8 +253,7 @@ def _warn_bundled_application() -> None:
     _bundled_application_warned = True
     message = (
         "This Studio application ships inside lionagi. lionagi "
-        f"{REMOVAL_RELEASE} no longer includes it; from that release Studio is installed "
-        "separately."
+        f"{REMOVAL_RELEASE} no longer includes it. {HUB_STAYS}"
     )
     warnings.warn(message, DeprecationWarning, stacklevel=2)
     warn(message)

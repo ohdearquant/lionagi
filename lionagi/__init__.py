@@ -118,7 +118,7 @@ def _lndl_root_name(name: str):
     import importlib
     import warnings
 
-    from ._moved import _row
+    from ._moved import HUB_STAYS, _row
 
     row = _row(f"{__name__}.lndl")
     try:
@@ -129,7 +129,7 @@ def _lndl_root_name(name: str):
     value = getattr(module, name)
     warnings.warn(
         f"lionagi.{name} is deprecated and will be removed in lionagi {row.removed_in}; "
-        f"import {name} from {row.new} instead.",
+        f"import {name} from {row.new} instead. {HUB_STAYS}",
         DeprecationWarning,
         stacklevel=3,
     )

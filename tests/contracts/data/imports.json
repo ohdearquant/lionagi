@@ -79,7 +79,7 @@
     "lionagi.service.connections.cli_endpoint": {
       "dir": [
         "AgenticEndpoint",
-        "warnings"
+        "CLIEndpoint"
       ],
       "ok": true,
       "warning_categories": []

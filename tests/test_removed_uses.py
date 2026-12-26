@@ -8,9 +8,12 @@ Each function in ``USES`` is a small program with one such use, on the line mark
 """
 
 import asyncio
+import importlib
 import inspect
 import json
 import linecache
+import pkgutil
+import subprocess
 import sys
 import tempfile
 import typing
@@ -710,6 +713,11 @@ def observing_the_calls_with_the_observer():
     Session(default_branch=a_branch()).observer.observe(APICalling)(print)  # said
 
 
+@use("persist-refusal")
+def what_a_state_store_refused():
+    Session(default_branch=a_branch()).observer.persist_refusal  # noqa: B018 # said
+
+
 @use("root-name", name="HookRegistry")
 def a_name_of_the_root():
     lionagi.HookRegistry  # said
@@ -723,6 +731,33 @@ def a_name_imported_from_the_root():
 @use("testing-name", name="ScriptedEndpoint")
 def a_name_for_tests():
     from lionagi.testing import ScriptedEndpoint  # noqa: F401 # said
+
+
+@use("testing-name", name="helpers.MockClaudeCode")
+def a_name_for_tests_from_its_module():
+    from lionagi.testing.helpers import MockClaudeCode  # noqa: F401 # said
+
+
+@use("service-name", name="service.resilience.CircuitBreaker")
+def a_name_of_the_1_x_model_layer():
+    from lionagi.service.resilience import CircuitBreaker  # noqa: F401 # said
+
+
+@use("service-name", name="service.TokenCalculator")
+def a_name_read_from_the_package():
+    import lionagi.service
+
+    lionagi.service.TokenCalculator  # said
+
+
+@use("service-name", name="service.connections.CLIEndpoint")
+def a_name_that_was_to_stay_until_2_1_0():
+    from lionagi.service.connections import CLIEndpoint  # noqa: F401 # said
+
+
+@use("root-name", name="service.hooks.HookRegistry")
+def a_hook_of_the_1_x_model_layer():
+    from lionagi.service.hooks import HookRegistry  # noqa: F401 # said
 
 
 @pytest.mark.parametrize(("key", "names", "program"), USES)
@@ -739,6 +774,85 @@ def test_a_use_is_said_once_at_its_line(key, names, program):
 
 def test_each_removal_has_a_use():
     assert {use.values[0] for use in USES} == set(REMOVED)
+
+
+def _service_names():
+    """Each public name of each public module of lionagi.service."""
+    import lionagi.service
+
+    modules = ["lionagi.service"]
+    for found in pkgutil.walk_packages(lionagi.service.__path__, "lionagi.service."):
+        if not any(part.startswith("_") for part in found.name.split(".")):
+            modules.append(found.name)
+    for module in modules:
+        held = vars(importlib.import_module(module))
+        own = [n for n, v in held.items() if getattr(v, "__module__", None) == module]
+        for name in sorted(held.get("__all__", own)):
+            if not name.startswith("_"):
+                yield module, name
+
+
+@needs_hub
+def test_each_name_of_the_service_is_said_where_a_program_takes_it():
+    silent = {}
+    for module, name in _service_names():
+        said = heard(lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"}))
+        if len(said) != 1:
+            silent.setdefault(name, []).append((module, len(said)))
+    assert set(silent) == {
+        "iModel",  # it stays
+        # these are said when they are called
+        "MCPConnectionPool",
+        "create_mcp_tool",
+        "get_context_window",
+        "get_token_budget",
+        "lookup_context_window",
+        "match_endpoint",
+    }
+    assert {count for found in silent.values() for _, count in found} == {0}
+
+
+@pytest.mark.parametrize("name", ["connections", "imodel", "_removed_name"])
+def test_a_module_or_a_private_name_of_the_service_is_not_said(monkeypatch, name):
+    import lionagi.service as service
+
+    monkeypatch.setitem(vars(service), "_removed_name", object())
+    assert not heard(lambda: getattr(service, name) and None)
+
+
+def test_lionagis_own_imports_of_the_service_are_not_said():
+    """Also where a program makes each such warning an error, which would end the import."""
+    program = (
+        "import importlib, pkgutil, lionagi.service as service\n"
+        "found = [m.name for m in pkgutil.walk_packages(service.__path__, 'lionagi.service.')]\n"
+        "for name in found:\n"
+        "    importlib.import_module(name)\n"
+        "print(len(found))\n"
+    )
+    command = [sys.executable, "-W", "error::DeprecationWarning", "-c", program]
+    proc = subprocess.run(  # noqa: S603 -- this interpreter, a fixed program
+        command, capture_output=True, text=True, timeout=120
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert int(proc.stdout) > 30
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "mock_factory",
+        "make_mocked_branch",
+        pytest.param("mocked_branch", marks=needs_hub),
+        pytest.param("mocked_error_branch", marks=needs_hub),
+    ],
+)
+def test_a_fixture_that_goes_is_said_when_a_test_asks_for_it(request, name):
+    [warning] = heard(lambda: request.getfixturevalue(name) and None)
+    assert f"removes lionagi.testing.pytest_plugin.{name}: " in str(warning.message)
+
+
+def test_a_fixture_that_stays_is_not_said(request):
+    assert not heard(lambda: request.getfixturevalue("scripted_branch") and None)
 
 
 # ------ programs that use none of them
