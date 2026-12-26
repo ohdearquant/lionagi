@@ -273,3 +273,24 @@ class TestSerializationFormat:
 
 
 # 2. Set operations — __ior__, __iand__, __ixor__ (in-place; these work)
+
+
+class TestItemTypeRoundTrip:
+    """item_type must survive to_dict/from_dict alongside strict_type."""
+
+    def test_item_type_and_strict_type_round_trip(self):
+        p = Pile(collections=[Element()], item_type={Element}, strict_type=True)
+        data = p.to_dict()
+        assert "item_type" in data
+        assert data["item_type"] == [Element.class_name(full=True)]
+        assert data["strict_type"] is True
+
+        q = Pile.from_dict(data)
+        assert q.item_type == {Element}
+        assert q.strict_type is True
+
+    def test_strict_pile_rejects_wrong_type_after_round_trip(self):
+        p = Pile(collections=[Item(value=1)], item_type={Item}, strict_type=True)
+        q = Pile.from_dict(p.to_dict())
+        with pytest.raises(Exception):
+            q.include(OtherItem(name="nope"))
