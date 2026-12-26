@@ -126,7 +126,8 @@ async def communicate(
                 res.response,
                 parse_param,
                 return_res_message=True,
-                stopped_at_output_limit=read_output_limit_stop(res.model_response)[0],
+                stopped_at_output_limit=res.metadata.get("stopped_at_output_limit", False)
+                or read_output_limit_stop(res.model_response)[0],
             )
             if res2 and isinstance(res2, AssistantResponse):
                 res.metadata["original_text"] = res.response

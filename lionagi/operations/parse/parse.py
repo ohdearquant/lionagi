@@ -285,8 +285,10 @@ async def parse(
         # parse failure, and an unparsed fallback would let the caller go on as if it were.
         raise
     except Exception as e:
-        from lionagi._state_refusal import refusal_in
+        from lionagi._state_refusal import refusal_in, unrecorded
 
+        if unrecorded(e):
+            raise
         refusal = refusal_in(e)
         if refusal is not None:
             # The store refused a write the repair turn made (ADR-0128 D6): the run stops rather

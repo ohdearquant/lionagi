@@ -255,7 +255,7 @@ async def _act(
             )
 
     except Exception as e:
-        from lionagi._state_refusal import refusal_in
+        from lionagi._state_refusal import refusal_in, unrecorded
         from lionagi.protocols.action.function_calling import _SessionGateDeniedError
         from lionagi.protocols.action.gate import GateDeniedError
 
@@ -267,6 +267,9 @@ async def _act(
             # TOOL_POST handler made: the run stops rather than recording it as a tool error,
             # and the refusal leaves as itself so a caller's check finds it.
             raise refusal  # noqa: B904 -- raised as found, keeping its own cause
+        # The call may have run, so it is not told to the model as one that failed.
+        if unrecorded(e):
+            raise
         if isinstance(e, (GateDeniedError, ActionGovernanceDeniedError)) and not isinstance(
             e, _SessionGateDeniedError
         ):

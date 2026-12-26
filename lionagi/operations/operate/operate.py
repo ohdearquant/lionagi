@@ -48,6 +48,11 @@ def _specs_from_fields(field_models: list) -> dict | None:
     return fields_dict or None
 
 
+def _over_runtime(branch: "Branch") -> bool:
+    """Whether the Branch is one of `lionagi.conversation`, whose class says so."""
+    return getattr(type(branch), "_over_runtime", False) is True
+
+
 def prepare_operate_kw(
     branch: "Branch",
     *,
@@ -106,7 +111,8 @@ def prepare_operate_kw(
         if action_strategy:
             instruct.action_strategy = action_strategy
 
-    is_cli = bool(getattr(chat_model, "is_cli", False))
+    # over the runtime an agent's turn is a chat like any other, and the Branch's store keeps it
+    is_cli = bool(getattr(chat_model, "is_cli", False)) and not _over_runtime(branch)
     use_run_param = is_cli or stream_persist or persist_dir is not None or snapshot_dir is not None
 
     param_cls = RunParam if use_run_param else ChatParam
@@ -202,6 +208,10 @@ async def operate(
         if isinstance(tool_schemas, dict):
             tool_schemas = tool_schemas.get("tools", [])
         _cctx = _cctx.with_updates(tool_schemas=tool_schemas)
+        if _over_runtime(branch):  # fixed before the model is asked, whatever is registered later
+            schemas = [tool_schemas] if isinstance(tool_schemas, dict) else tool_schemas
+            offered = frozenset(schema["function"]["name"] for schema in schemas)
+            action_param = action_param.with_updates(offered=offered)
 
     model_class = None
     if chat_param.response_format is not None:
@@ -233,7 +243,9 @@ async def operate(
         # otherwise a per-call CLI model on an API branch takes the non-streaming
         # path. Sentinel status, not truthiness, decides "supplied".
         effective_imodel = branch.chat_model if _cctx._is_sentinel(_cctx.imodel) else _cctx.imodel
-        if isinstance(_cctx, RunParam) or getattr(effective_imodel, "is_cli", False):
+        if not _over_runtime(branch) and (
+            isinstance(_cctx, RunParam) or getattr(effective_imodel, "is_cli", False)
+        ):
             from ..run.run import run_and_collect
 
             middle = run_and_collect
