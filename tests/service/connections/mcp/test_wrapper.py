@@ -19,17 +19,19 @@ from jsonschema import Draft202012Validator
 # `validate_mcp_tool_admission` calls; testing it directly avoids a
 # confound where the walker's own command-key detection would raise a
 # DENY for a reason unrelated to the sufficiency proof's own coverage.
-from lionagi.service.connections.mcp_wrapper import (
+from lionagi.protocols.action.mcp_config import (
     _BOUNDING_KEYWORDS,
     _DENIED_APPLICATOR_KEYWORDS,
     _INERT_ANNOTATION_KEYWORDS,
     _MODELED_APPLICATOR_KEYWORDS,
-    MCPConnectionPool,
-    MCPSecurityConfig,
     _classify_keyword,
-    _closed_during_handshake,
     _property_is_bounded,
     _schema_is_insufficient,
+)
+from lionagi.service.connections.mcp_wrapper import (
+    MCPConnectionPool,
+    MCPSecurityConfig,
+    _closed_during_handshake,
     create_mcp_tool,
     validate_mcp_tool_admission,
 )
@@ -3215,7 +3217,7 @@ class TestValidateMcpToolAdmission:
         }
 
         with patch(
-            "lionagi.service.connections.mcp_wrapper._property_is_bounded",
+            "lionagi.protocols.action.mcp_config._property_is_bounded",
             wraps=_property_is_bounded,
         ) as bounded:
             assert not bounded(array_schema)
