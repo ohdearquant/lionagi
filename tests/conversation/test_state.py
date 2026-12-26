@@ -48,7 +48,7 @@ def test_every_name_of_the_1x_branch_is_here_or_known_to_be_missing():
         {name for name in dir(kind) if not name.startswith("_")} - set(dir(Element))
         for kind in (OldBranch, Branch)
     )
-    assert old - new == {"get_operation", "acts", "connect"}
+    assert old - new == {"acts", "connect"}
 
 
 # tools and memory

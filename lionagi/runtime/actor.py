@@ -92,6 +92,8 @@ __all__ = (
     "Stopped",
     "Outcome",
     "Ending",
+    "ending_of",
+    "error_text",
     "Prepared",
     "RunRequest",
     "Handle",
@@ -376,7 +378,7 @@ Outcome = Success | Continue | Exhausted | Refused | Stopped
 Ending = Literal["failed", "timed_out", "cancelled"]
 
 
-def _ending(error: BaseException) -> Ending:
+def ending_of(error: BaseException) -> Ending:
     """The word for a run this error ended. An interrupt or an exit is no failure of the run's: it is
     cancelled, as the interrupt that reaches a task as its cancellation is."""
     if not isinstance(error, Exception):
@@ -384,7 +386,8 @@ def _ending(error: BaseException) -> Ending:
     return "timed_out" if isinstance(error, TimeoutError) else "failed"
 
 
-def _named(error: BaseException) -> str:
+def error_text(error: BaseException) -> str:
+    """The error by its class and what it says."""
     text = str(error)
     return f"{type(error).__name__}: {text}" if text else type(error).__name__
 
@@ -1448,8 +1451,8 @@ class Actor:
             self._deliver(run, error=error)
             _unasked(run)
         run.ending, run.error = (
-            "cancelled" if cancelled is not None else _ending(error),
-            _named(error),
+            "cancelled" if cancelled is not None else ending_of(error),
+            error_text(error),
         )
         # the open call and the run close as what they are (C2, C5); a store that fails here does not
         # hide what ended the run

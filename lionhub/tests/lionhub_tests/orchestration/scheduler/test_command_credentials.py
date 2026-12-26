@@ -303,6 +303,36 @@ def test_only_a_command_action_is_reported(daemon):
     assert credential_entries("Schedule 'x'", {"action_kind": "command"}) == _unlisted(*BOTH)
 
 
+def test_the_log_remembers_a_bounded_number_of_actions(daemon, caplog, monkeypatch):
+    monkeypatch.setattr(command_credentials, "_REPORTED_LIMIT", 3)
+    command = {"action_kind": "command"}
+
+    def logged(*labels):
+        caplog.clear()
+        for label in labels:
+            assert credential_entries(label, command) == _unlisted(*BOTH)
+        return [record.args[0] for record in caplog.records if record.name == LOGGER]
+
+    assert logged("a", "b", "c", "a", "c") == ["a", "b", "c"]
+    # A fourth takes the place of the one said longest ago, which is then said again.
+    assert logged("d", "b", "c", "d") == ["d"]
+    assert logged("a", "c") == ["a"]
+    assert len(command_credentials._reported) == 3
+
+
+def test_an_action_that_lists_everything_is_not_remembered(daemon, monkeypatch, caplog):
+    listed = {"action_kind": "command", "action_pass_env": BOTH}
+    assert credential_entries("Schedule 'x'", listed) == []
+    assert command_credentials._reported == {}
+    # What appears, goes and appears again is said each time it appears.
+    for _ in range(2):
+        monkeypatch.setenv("MADE_UP_API_KEY", VALUE)
+        assert credential_entries("Schedule 'x'", listed) == _unlisted("MADE_UP_API_KEY")
+        monkeypatch.delenv("MADE_UP_API_KEY")
+        assert credential_entries("Schedule 'x'", listed) == []
+    assert len([r for r in caplog.records if r.name == LOGGER]) == 2
+
+
 def test_a_stored_list_that_is_not_names_lists_nothing(daemon):
     """A row edited by hand is read as far as it can be; the run is never stopped by it."""
     for stored in ("GH_TOKEN", {"GH_TOKEN": 1}, [None, 3]):

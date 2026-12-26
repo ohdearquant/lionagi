@@ -1,10 +1,10 @@
 # ADR-0159: The operations and a flow over the runtime
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: partial; `act`, `communicate`, `interpret`, `operate`, `parse`, `ReAct`,
-  `ReActStream` and `run` are on the `Branch` of `lionagi.conversation`, with `on_turn` (D1 to D6). An MCP
-  server's tools (D4), the flow (D7) and the change of D9 are not
+- **Implementation-status**: partial; the operations are on the `Branch` of `lionagi.conversation`, with
+  `on_turn`, and the flow and the registered functions on its `Session` (D1 to D7). An MCP server's tools (D4)
+  and the change of D9 are not
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -82,17 +82,50 @@ name the model was not offered, or with arguments that are not valid, reaches no
 request and a response that says why, as in the other operations.
 
 **How a run ends without an answer.** `run` takes `max_turns`, 100 when it is left out. A run also ends after
-three turns in a row that held neither text nor a call, and when the conversation is over the tokens it may
-hold, which are the model's `max_input_tokens`, or 200,000. Each raises an `ExecutionError` that says which. A
-conversation that is over them from the start is refused before the model is asked. A tool that fails is a
-result the model reads. A callback that raises, and a store that does not take a write, end the run with that
-error.
+three turns in a row that gave neither a call nor an answer. That is an empty turn, one with text that may have
+been meant as a call, which the model is asked about once, and such a turn cut off at the output limit. And it
+ends when the conversation is over the tokens it may hold: the model's `max_input_tokens`, or 200,000 when it
+names none. The count is the runtime's own estimate. A program on a wider window sets `max_input_tokens`, and on
+a narrower one the provider may refuse first. Each raises an `ExecutionError` that says which. A conversation
+that is over them from the start is refused before the model is asked. A tool that fails is a result the model
+reads. A callback that raises, and a store that does not take a write, end the run with that error.
 
 **A command-line agent's turn holds its place in `concurrency_limit` until it ends**, also while it waits for a
-tool or for the program. A call to the same model made by one of those tools, or by the program on the run's
-Branch, takes no second place. One the program makes on another Branch as it handles a message takes one. With
-`concurrency_limit=1` it would wait for the run, and the run for the program, so such a program needs a limit of
-two or more.
+tool or for the program. It lends that place to one call at a time to the same model that one of those tools
+makes, or the program, on any Branch, as it handles a message of the run. The others take places of their own, so
+the limit holds and `concurrency_limit=1` is enough. On the run's Branch the program's call is known by the
+Branch. On another it is known by the context it is made in, which is lost in two cases: on Python 3.11 a program
+reads the messages through `asyncio.wait_for`, or it hands a message to a task it started before. Its call on
+another Branch then takes a place of its own. With a limit of one it would wait for the run, and the run for the
+program, so such a program needs two or more.
+
+## Amendment 3 (2026-12-26): what writing a flow on the new Session settled
+
+`Session.flow` and `flow_stream` do what D7 says. Five points were open.
+
+**Where a program hears what a clone says (D6).** `on_turn` belongs to one Branch. An operation that runs on the
+flow's Branch, or on a Branch it names, is heard by that Branch's callback. A clone the flow makes has none: what
+it was asked and what it said are in its store, the flow's. They are written before the operation ends, so before
+`on_operation_ended` is called for it and before an operation that depends on it begins. When the store does not
+take a write the flow stops with a `StoreError`: what is under way is cancelled and nothing else begins. So a
+program that must not go on unrecorded gives the Session a store that lasts.
+
+**Which Branches keep their runs in the Session's store (D7).** D7 names those the Session makes. A Branch the
+program made without a store shares it too from when it joins the Session, as it shares the Session's memory. If
+it has run before that, it keeps the store those runs are in. A clone the caller makes has a store of its own
+until it joins a Session, so one that `Session.split` makes shares the Session's. A Branch that leaves a Session
+keeps the store its runs are in.
+
+**A call that a hook of the flow makes on the flow's Branch is a step of the flow.** The flow waits for the hook,
+so the call does not wait for the flow. A call made inside an operation is a step of that operation, and a flow
+run inside one is a flow with a row of its own.
+
+**A program that reads `flow_stream` is not part of the flow.** What D2 says of an operation that gives items
+one at a time does not hold here, because a flow goes on while its events are read. A call the program makes on
+the flow's Branch meanwhile waits until the flow is over, like any other.
+
+**What the row of a flow holds.** Its output is the names of the operations that completed, that failed and that
+were skipped. An operation has the name its graph gives it, or the beginning of its id.
 
 ## Context
 
@@ -258,7 +291,7 @@ events and result. What changes is where its work is recorded and which Branch a
 
 - `Session.flow` and `flow_stream` open a flow's row in the Session's store and close it with the flow's
   outcome. `Session(store=...)` names the store. One that is not given is private and in memory, and the
-  Branches the Session makes share it. The row ends `success` when `flow` returns, and `failed`,
+  Branches the Session makes share it. **Amended by Amendment 3:** so does each that joins without one. The row ends `success` when `flow` returns, and `failed`,
   `timed_out` or `cancelled` when it raises. A failed operation in a flow that returned is `failed` on
   its own row.
 - Each operation is a run (D2) and a step of the flow, in the order the operations began, with the
@@ -266,7 +299,7 @@ events and result. What changes is where its work is recorded and which Branch a
   and is in the flow's result, as today.
 - A Branch the flow clones keeps its runs in the flow's store. ADR-0158 D8 gives a clone a store of its
   own, and that stays for a clone the caller makes. A Branch the caller gave another store keeps it, and
-  its runs there name the flow.
+  its runs there name the flow. **Amendment 3** says who hears what a clone says.
 - Placement is ADR-0145 Amendment 3's: two or more root operations that can run at the same time each get
   a clone, and operations on one Branch run one at a time.
 - A flow is one admission on its Branch. An independent call on that Branch waits until the flow ends.

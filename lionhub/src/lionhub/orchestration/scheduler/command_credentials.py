@@ -23,8 +23,20 @@ __all__ = ("credential_entries",)
 _log = logging.getLogger("lionagi.studio.scheduler.command_credentials")
 
 # What the log last said about each action, by its label and its list, so a schedule that fires
-# every minute is named once and again only when what it receives changes.
+# every minute is named once and again only when what it receives changes. An action with
+# nothing to say is not kept, and past the limit the one said longest ago is forgotten.
 _reported: dict[tuple[str, tuple[str, ...]], object] = {}
+_REPORTED_LIMIT = 1024
+
+
+def _is_new(key: tuple[str, tuple[str, ...]], said: object) -> bool:
+    if _reported.get(key) == said:
+        return False
+    _reported.pop(key, None)
+    _reported[key] = said
+    if len(_reported) > _REPORTED_LIMIT:
+        del _reported[next(iter(_reported))]
+    return True
 
 
 def credential_entries(label: str, action: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -49,16 +61,17 @@ def credential_entries(label: str, action: Mapping[str, Any]) -> list[dict[str, 
         # A ConfigurationError is written to name paths only. Another error's text could quote
         # the settings file, which can hold values, so only its type is kept.
         reason = str(exc) if isinstance(exc, ConfigurationError) else type(exc).__name__
-        if _reported.get(key) != reason:
-            _reported[key] = reason
+        if _is_new(key, reason):
             _log.warning("Which credentials %s receives could not be checked: %s", label, reason)
         return [{"kind": "credentials_unchecked", "reason": reason}]
-    if _reported.get(key, ()) != names and names:
+    if not names:
+        _reported.pop(key, None)
+        return []
+    if _is_new(key, names):
         _log.warning(
             "%s starts a command with credentials it does not list: %s. A later release removes "
             "them before the command starts; the ones named in passEnv (action_pass_env) stay.",
             label,
             ", ".join(names),
         )
-    _reported[key] = names
-    return [{"kind": "unlisted_credentials", "names": list(names)}] if names else []
+    return [{"kind": "unlisted_credentials", "names": list(names)}]

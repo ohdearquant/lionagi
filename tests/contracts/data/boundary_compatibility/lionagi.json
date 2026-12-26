@@ -45,7 +45,7 @@
       "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"check_project_settings_file\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"merge_settings_layers\",\n    \"project_search_dirs\",\n    \"project_search_root\",\n    \"settings_layers\",\n    \"user_settings_path\",\n)"
     ],
     "lionagi/_state_refusal.py": [
-      "__all__ = (\n    \"StateCompatibilityRefused\",\n    \"refusal_in\",\n    \"unrecorded\",\n)"
+      "__all__ = (\n    \"StateCompatibilityRefused\",\n    \"refusal_in\",\n    \"unrecorded\",\n    \"unrecorded_in\",\n)"
     ],
     "lionagi/_types.py": [
       "_lazy_type_cache: dict[str, object] = {}",
@@ -159,7 +159,8 @@
     "lionagi/_state_refusal.py": [
       "StateCompatibilityRefused",
       "refusal_in",
-      "unrecorded"
+      "unrecorded",
+      "unrecorded_in"
     ],
     "lionagi/config.py": [
       "AccountConfigError",

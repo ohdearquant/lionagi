@@ -23,8 +23,9 @@ _HERE = Path(__file__).resolve().parent
 # descriptor number of its own (`test_leak_filters`), so such a leak is never the runtime's. pytest
 # words each as `Exception ignored in:
 # <object>`, and a filter's message cannot hold a colon, so `.` stands for it. Python 3.14 words
-# them `Exception ignored while finalizing database connection <object>`, `... while calling
-# deallocator <function>` and `... while finalizing file <object>`, so those wordings are listed too.
+# them `Exception ignored while finalizing database connection <object>`, `... finalizing socket
+# <object>`, `... finalizing file <object>` and `... while calling deallocator <function>`, so those
+# wordings are listed too.
 # Any other unraisable error stays an error, a file opened by its path among them. The runtime's own
 # SQLite stores are closed when each test ends (`_close_stores`).
 _DELETERS = (
@@ -42,6 +43,8 @@ _LEAKED = (
         )
     ),
     "ignore:Exception ignored while finalizing database connection <sqlite3\\.Connection "
+    ":pytest.PytestUnraisableExceptionWarning",
+    r"ignore:Exception ignored while finalizing socket <socket\.socket "
     ":pytest.PytestUnraisableExceptionWarning",
     rf"ignore:Exception ignored while calling deallocator <function {_DELETERS}\.__del__ "
     ":pytest.PytestUnraisableExceptionWarning",
