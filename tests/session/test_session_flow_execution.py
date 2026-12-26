@@ -277,6 +277,15 @@ class TestEdgeCasesAndErrors:
         message_ids = [m.id for m in messages]
         assert len(message_ids) == len(set(message_ids))
 
+    def test_every_branch_is_meant_when_none_is_named(self):
+        session = Session()
+        assert list(session.to_df().columns) and len(session.to_df()) == 0
+        for branch in (session.default_branch, session.new_branch()):
+            branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
+
+        assert len(session.concat_messages()) == len(session.concat_messages([])) == 2
+        assert len(session.to_df()) == 2
+
     def test_to_df_conversion(self):
         session = Session()
         branch = make_mock_branch("TestBranch")

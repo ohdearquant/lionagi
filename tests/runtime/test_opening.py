@@ -9,7 +9,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from lionagi.runtime import Actor, Entry, Kind, Prepared, Profile, RunRequest, StoreError, Success
+from lionagi.runtime import (
+    Actor,
+    Entry,
+    Image,
+    Kind,
+    Prepared,
+    Profile,
+    RunRequest,
+    StoreError,
+    Success,
+)
 from lionagi.runtime.actor import _ACTORS, Handle, Inbound
 from tests.runtime.stores import store as fresh_store
 
@@ -208,6 +218,68 @@ def test_a_store_refuses_a_reference_to_what_it_does_not_hold():
     for run in runs[1:]:
         assert asyncio.run(actor.store.messages(run.id)) == []
         assert asyncio.run(actor.store.result(run.id))["replays"] is None
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        conversation("q", "b"),  # another answer
+        (Entry(0, Kind.INPUT, "q"), Entry(1, Kind.INPUT, "a")),  # the same words, of the other side
+    ],
+)
+def test_a_store_refuses_a_replay_that_ends_on_another_entry(history):
+    actor = Actor("o", store=fresh_store())
+    runs = opened(actor)
+    one = ask(actor, lambda run: Prepared(inputs=("q",)), reply="a")
+    given = Prepared(history=history, inputs=("next",), replays=one.id, replayed=2)
+    with pytest.raises(
+        StoreError, match=f"replays 2 entries of run {one.id}, whose entry at seq 1 is another"
+    ) as e:
+        ask(actor, lambda run: given)
+    assert e.value.kind == "invalid"
+    assert asyncio.run(actor.store.messages(runs[-1].id)) == []
+    assert asyncio.run(actor.store.result(runs[-1].id))["replays"] is None
+
+
+def test_a_replayed_image_is_compared_whole_and_its_messages_are_not():
+    actor = Actor("o", store=fresh_store())
+    url = "data:image/png;base64,AAAA"
+
+    def seen(detail, *ids):
+        return Entry(0, Kind.INPUT, ("what is it", Image(url, detail)), meta={"messages": ids})
+
+    async def backend(messages):
+        return "a"
+
+    backend.images = True
+
+    def run(**given):
+        request = RunRequest(prepare=lambda run: Prepared(**given))
+        return asyncio.run(actor.run(PLAIN, request, backend))
+
+    one = run(inputs=(seen("low").content,))
+    with pytest.raises(StoreError, match="whose entry at seq 0 is another"):
+        run(history=(seen("high"),), inputs=("next",), replays=one.id, replayed=1)
+    two = run(history=(seen("low", "m1"),), inputs=("next",), replays=one.id, replayed=1)
+    assert asyncio.run(actor.store.result(two.id))["replays"] == one.id
+    three = run(history=(seen("low"),), inputs=("next",), replays=two.id, replayed=1)
+    # the first question is two runs away by now
+    with pytest.raises(StoreError, match="whose entry at seq 0 is another"):
+        run(history=(seen("high"),), inputs=("next",), replays=three.id, replayed=1)
+    assert run(history=(seen("low"),), inputs=("next",), replays=three.id, replayed=1).output == "a"
+
+
+def test_two_runs_that_replay_each_other_hold_no_entry_to_replay():
+    store = fresh_store()
+    one = ask(Actor("o", store=store), lambda run: Prepared(inputs=("q",)))
+    for name, other in (("a", "b"), ("b", "a")):  # rows no run writes: a file changed by hand
+        bare = SimpleNamespace(id=name, actor=one.actor, profile=one.profile, bounds={})
+        asyncio.run(store.open(bare))
+        cols = {"replays": other, "replayed": 1}
+        asyncio.run(store._tx(lambda t, name=name, cols=cols: t.set_run(name, cols), write=True))
+    given = Prepared(history=conversation("q"), replays="a", replayed=1)
+    with pytest.raises(StoreError, match="replays 1 entries of run a, whose entry at seq 0"):
+        ask(Actor("other", store=store), lambda run: given)
 
 
 def test_the_reference_is_written_once_with_the_first_entries():

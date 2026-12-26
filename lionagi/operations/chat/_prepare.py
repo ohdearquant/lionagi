@@ -141,6 +141,11 @@ def _build_instruction(
         to_exclude.add("snapshot_dir")
 
     params = param.to_dict(exclude=to_exclude)
+    if isinstance(instruction, Instruction):
+        # an empty default is nothing the caller gave, and would erase what the instruction holds
+        params = {k: v for k, v in params.items() if v}
+        if "images" not in params and params.get("image_detail") == "auto":
+            del params["image_detail"]
     params["sender"] = param.sender or branch.user or "user"
     params["recipient"] = param.recipient or branch.id
     params["instruction"] = instruction
