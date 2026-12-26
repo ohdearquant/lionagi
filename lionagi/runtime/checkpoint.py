@@ -19,7 +19,7 @@ from typing import Any, get_args
 from pydantic import BaseModel
 
 from .actor import Reason, Result
-from .record import Directive, Entry, Kind, Op
+from .record import Directive, Entry, Image, Kind, Op, parts_of
 
 __all__ = (
     "KINDS",
@@ -46,7 +46,17 @@ LAZY = 400
 
 _OPS = get_args(Op)
 _REASONS = get_args(Reason)
-_KEEP = ("inbound", "origin", "reply", "execution", "request", "returned", "unread", "refused")
+_KEEP = (
+    "inbound",
+    "origin",
+    "reply",
+    "execution",
+    "request",
+    "returned",
+    "unread",
+    "refused",
+    "limited",
+)
 
 
 class CheckpointError(Exception):
@@ -80,8 +90,12 @@ class Checkpoint:
 
 
 def entry_row(e: Entry) -> dict:
-    """One entry as the log writes it: a result as its five fields, everything else as it is."""
+    """One entry as the log writes it: a result as its five fields, an input that holds images as a list
+    of its parts under a row marked `parts`, everything else as it is."""
     content: Any = e.content
+    parts = parts_of(content) if e.kind is Kind.INPUT else None
+    if parts is not None:
+        content = [p if isinstance(p, str) else {"image": p.url, "detail": p.detail} for p in parts]
     if e.kind is Kind.RESULT and hasattr(content, "spec"):
         content = {
             "spec": content.spec,
@@ -114,6 +128,7 @@ def entry_row(e: Entry) -> dict:
         "alias": e.alias,
         "meta": meta,
         "content": content,
+        **({"parts": True} if parts is not None else {}),
     }
 
 
@@ -121,7 +136,8 @@ def entry_of(row: dict) -> Entry | None:
     """A log row (the chat log's `entry_row`, ADR-0156 D2) back as a record entry: a result as Result,
     the inbound marks, each result's execution fact and its two captures (the request the handler
     entered, its return before the after hooks), a refused turn's reason,
-    the context directives and a program's computed values kept, the seq as it was; None for a row of
+    the mark of a reply cut at the output limit, the ids of the messages an entry was compiled from, the
+    context directives and a program's computed values kept, the seq as it was; None for a row of
     another kind (a USAGE row, or another app's: the log, not the record)."""
     if row["kind"] not in Kind.__members__:
         return None
@@ -133,6 +149,10 @@ def entry_of(row: dict) -> Entry | None:
         if content.get("reason") not in (None, *_REASONS):
             content = {**content, "reason": None}
         content = Result(**content)
+    elif row.get("parts") is True:
+        content = tuple(
+            p if isinstance(p, str) else Image(p["image"], p["detail"]) for p in content
+        )
     # `execution`: whether a result's handler was called; an older log has none, which says nothing
     kept = row.get("meta") or {}
     meta = {k: v for k, v in kept.items() if k in _KEEP}
@@ -151,6 +171,8 @@ def entry_of(row: dict) -> Entry | None:
         it; a directive with no op is malformed, and `directive` raises on it."""
         return "op" not in d or d["op"] in _OPS
 
+    if isinstance(ids := kept.get("messages"), list | tuple):
+        meta["messages"] = tuple(str(i) for i in ids)
     if isinstance(d := kept.get("directive"), dict) and known(d):
         meta["directive"] = directive(d)
     if isinstance(

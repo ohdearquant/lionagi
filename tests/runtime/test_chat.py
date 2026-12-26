@@ -137,6 +137,31 @@ def test_a_given_first_message_is_not_asked_for():
     assert [e.content for e in run.record if e.kind is Kind.INPUT] == ["hi"]
 
 
+def test_a_resumed_conversation_tells_only_its_own_messages_as_inbound():
+    """A replayed message keeps the turn it came in, a number the resumed run reaches again: the notice
+    of that turn names the message that has just arrived, never the one answered before."""
+    actor, profile = talker()
+    asked = asks("hi", "how many?", None)
+    first = asyncio.run(chat(actor, profile, scripted("Hello.", "Two."), asked, say=lambda e: None))
+    seen = []
+    inner = scripted("Hello again.", "Three.")
+
+    async def backend(messages):
+        seen.append(messages)
+        return await inner(messages)
+
+    actor, profile = talker()
+    asked = asks("I am back", "and now?", None)
+    history = first.record.entries
+    run = asyncio.run(
+        chat(actor, profile, backend, asked, say=lambda e: None, history=history),
+    )
+    old, new = [e for e in run.record if e.meta.get("inbound")]
+    assert (old.content, new.content) == ("how many?", "and now?") and old.turn == new.turn == 2
+    told = [row for row in seen[1][-1].content.splitlines() if "request from console" in row]
+    assert [row.split(":")[0].strip() for row in told] == [new.name]
+
+
 def test_a_notice_reaches_the_model_as_inbound_in_the_first_turn():
     seen = []
 

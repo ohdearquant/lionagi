@@ -20,6 +20,9 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Collection
+
+from lionagi.runtime.record import IMAGE_TOKENS
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
 # at least the eight characters `_redact` matches by, so a shorter value cannot turn ordinary text into
@@ -500,6 +503,10 @@ def _scrubbed(value: object, key: str, windows: dict[int, frozenset[str]]) -> tu
 # count the provider's own count of the same request calibrates the estimate from: a fixed per-request
 # overhead weighs most on a small one
 _COUNTED = ("system", "systemInstruction", "messages", "input", "contents", "tools")
+# the ones that hold the conversation, and so its images, and how each protocol marks an image
+_CONVERSATION = ("messages", "input", "contents")
+_IMAGE_TYPES = ("image", "image_url", "input_image")
+_IMAGE_KEYS = ("inlineData", "fileData")
 _CALIBRATION_FLOOR = 4_000
 # the most provider tokens per token counted here that a provider's report raises the estimate to:
 # `o200k_base` spends a few bytes of ordinary text on a token and no tokenizer counts more than a token
@@ -526,6 +533,23 @@ def _count(text: str) -> int:
     return len(encoding.encode(text, disallowed_special=()))
 
 
+def _without_images(messages: list[dict]) -> tuple[list[dict], int]:
+    """A body's messages with their images left out, and how many there were."""
+    out, images = [], 0
+    for m in messages:
+        key = "parts" if "parts" in m else "content"
+        if isinstance(blocks := m.get(key), list):
+            kept = [
+                b
+                for b in blocks
+                if b.get("type") not in _IMAGE_TYPES and not any(k in b for k in _IMAGE_KEYS)
+            ]
+            images += len(blocks) - len(kept)
+            m = {**m, key: kept}
+        out.append(m)
+    return out, images
+
+
 def _input_estimate(body: dict, ceiling: int, scale: float) -> tuple[int | None, int]:
     """The body's input as counted, and the estimate checked against `ceiling` (lionagi ADR-0130,
     ADR-0157): `o200k_base` tokens over the body's system, messages and tools as JSON text, times
@@ -535,14 +559,23 @@ def _input_estimate(body: dict, ceiling: int, scale: float) -> tuple[int | None,
     of an ordinary turn calibrates the estimate before a turn near the ceiling needs it. Until the
     provider has counted a request the scale is 1.0, so the first request is checked by the count here
     alone, and one the provider counts higher can pass the ceiling (ADR-0130 D3, amended): the ceiling
-    bounds the estimate, which the provider's counts raise toward its own."""
-    text = json.dumps([body[k] for k in _COUNTED if body.get(k) is not None], ensure_ascii=False)
+    bounds the estimate, which the provider's counts raise toward its own.
+
+    An image is no text to count: each adds `IMAGE_TOKENS` (ADR-0158 D7). The count of a body that holds
+    one is None, since the provider's own count of it includes what the images cost."""
+    held = {k: body[k] for k in _COUNTED if body.get(k) is not None}
+    images = 0
+    for k in _CONVERSATION:
+        if k in held:
+            held[k], n = _without_images(held[k])
+            images += n
+    text = json.dumps(list(held.values()), ensure_ascii=False)
     size = len(text.encode())
-    bound = math.ceil(size * scale)
+    bound = math.ceil(size * scale) + images * IMAGE_TOKENS
     if size < _CALIBRATION_FLOOR and bound <= ceiling:
         return None, bound
     counted = _count(text)
-    return counted, math.ceil(counted * scale)
+    return None if images else counted, math.ceil(counted * scale) + images * IMAGE_TOKENS
 
 
 def _over_ceiling(estimate: int, ceiling: int, scale: float) -> str:
@@ -553,7 +586,7 @@ def _over_ceiling(estimate: int, ceiling: int, scale: float) -> str:
     return (
         f"the request was refused before sending: its input is estimated at {estimate:,} tokens, over"
         f" the model's input ceiling of {ceiling:,} (o200k_base tokens over the system, messages and"
-        f" tools{scaled})"
+        f" tools{scaled}, and {IMAGE_TOKENS:,} for each image)"
     )
 
 
@@ -599,6 +632,17 @@ def _retries(value: object) -> None:
     made at all."""
     if type(value) is not int or value < 0:
         raise ValueError(f"retries is an int of 0 or more, not {value!r:.40}")
+
+
+def _extra(value: object, written: Collection[str], what: str = "extra") -> None:
+    """Refuses a caller's own request fields the backend cannot send beside its own: a field it writes
+    itself, and `stream`, since an answer is read whole."""
+    if not isinstance(value, dict) or not all(isinstance(name, str) for name in value):
+        raise TypeError(f"{what} is a dict of request fields by name")
+    if taken := sorted(set(value) & set(written)):
+        raise ValueError(f"{what} names {', '.join(taken)}, which the backend writes itself")
+    if value.get("stream"):
+        raise ValueError(f"{what} asks for a stream, and an answer is read whole")
 
 
 def _past(deadline: float) -> str:

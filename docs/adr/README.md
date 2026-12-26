@@ -135,6 +135,8 @@ its area block.
   coordination boundary
 - [ADR-0018](ADR-0018-turn-scoped-branch-execution-state.md) — Turn-scoped Branch execution state
 - 0019-0020 — unused (intentional gaps)
+- [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) — Branch and Session over the runtime
+  (sequential number; see Numbering)
 
 ### operations (0021-0026)
 
@@ -149,6 +151,8 @@ its area block.
   API-model legs (sequential number; see Numbering)
 - [ADR-0137](ADR-0137-failed-rounds-and-the-output-limit-on-api-model-legs.md) — Failed
   rounds and the output limit on API-model legs (sequential number; see Numbering)
+- [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) — The operations and a flow
+  over the runtime (sequential number; see Numbering)
 
 ### service-providers (0027-0032)
 

@@ -108,6 +108,7 @@ from lionagi.backends.claude_code import (
     _Point,
     _prefix,
     _prompt,
+    _refuse_images,
     _Step,
     _transcript,
 )
@@ -319,6 +320,7 @@ class Codex:
         return argv
 
     async def __call__(self, messages: list[Message]) -> str:
+        _refuse_images(messages, CodexError)
         prompt = _transcript(messages).encode()
         usage_total: Counter = Counter()
         notes: list[str] = []
@@ -719,6 +721,7 @@ class CodexSession(Codex):
             )
 
     async def __call__(self, messages: list[Message]) -> str:
+        _refuse_images(messages, CodexError)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
         run = messages[0].run if messages else None

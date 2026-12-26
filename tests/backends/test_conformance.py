@@ -45,7 +45,7 @@ from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS, Catalog, Model
 from lionagi.backends.codex import Codex, CodexSession
 from lionagi.backends.credentials import Environment, Key
-from lionagi.runtime import Actor, Message, Profile, RunRequest
+from lionagi.runtime import Actor, Image, Message, Profile, RunRequest
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
 from lionagi.runtime.runstore import MemoryStore
@@ -1209,6 +1209,25 @@ def test_a_count_the_calibration_does_not_read_leaves_the_estimate_as_it_was(
     )
     model = backend.make(retries=0, max_input_tokens=10 * counted)
     assert _call(model, text)
+    model.max_input_tokens = counted  # admitted only at the scale it started at
+    assert _call(model, text)
+
+
+def test_the_providers_count_of_a_request_with_an_image_leaves_the_estimate_as_it_was(
+    monkeypatch, backend
+):
+    text = "word " * 5000
+    counted = _counted(backend, text)
+    provider, _ = _serve(
+        monkeypatch,
+        backend,
+        Ok(backend.answer("<lvar v>x</lvar>", 2 * counted)),  # what the picture cost is in it
+        Ok(backend.answer("<lvar v>y</lvar>", counted)),
+    )
+    model = backend.make(retries=0, max_input_tokens=10 * counted)
+    picture = Image("data:image/png;base64,iVBORw0KGgo=")
+    assert asyncio.run(model([Message("user", text, parts=(text, picture))]))
+    assert "iVBORw0KGgo=" in provider.requests[0].data.decode()
     model.max_input_tokens = counted  # admitted only at the scale it started at
     assert _call(model, text)
 

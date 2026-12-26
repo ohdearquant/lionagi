@@ -82,6 +82,27 @@ def test_system_without_context_blocks_preserves_existing_guidance():
     assert kwargs["messages"][0]["content"] == "Guidance: SYSTEM\nInstruction: task"
 
 
+@pytest.mark.parametrize("system", [None, "SYSTEM"])
+def test_results_of_tools_run_before_the_first_instruction_are_sent(system):
+    """A tool that ran before the first chat leaves results and no instruction in the history."""
+    branch = Branch(system=system)
+    request = branch.msgs.create_action_request(function="lookup", arguments={"q": "rate"})
+    response = branch.msgs.create_action_response(action_request=request, action_output="RESULT-1")
+    branch.msgs.messages.include(request)
+    branch.msgs.messages.include(response)
+
+    _ins, kwargs, _ = _prepare_run_kwargs(
+        branch, "what did it say?", ChatParam(context=["CALLER-CONTEXT"])
+    )
+
+    (message,) = kwargs["messages"]
+    text = message["content"]
+    assert text.count("RESULT-1") == 1
+    assert text.count("CALLER-CONTEXT") == 1
+    assert "Instruction: what did it say?" in text
+    assert text.startswith("Guidance: SYSTEM\n") is (system is not None)
+
+
 async def test_prepare_run_kwargs_accepts_compaction_of_earliest_instruction():
     branch = Branch(system="System policy")
     branch.msgs.add_message(instruction="old task")

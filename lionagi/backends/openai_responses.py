@@ -17,7 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from lionagi.runtime.actor import Message
+from lionagi.runtime.record import Image
 
+from ._transport import _extra
 from .credentials import CredentialProvider, Environment
 from .openrouter import ChatCompletions, _post_by, _refuse_set, _roled
 
@@ -44,23 +46,31 @@ class OpenAIResponses(ChatCompletions):
     def _check_protocol(self) -> None:
         _refuse_set(self, ("provider", "stop", "url", "routing", "limit_field", "tools"))
 
+    def _check_extra(self, extra: object) -> None:
+        written = ("model", "input", "max_output_tokens", "store", "temperature", "reasoning")
+        _extra(extra, written)
+
     def body(self, messages: list[Message]) -> dict:
-        body: dict = {
-            "model": self.model,
-            "input": _roled(messages),
-            "max_output_tokens": self.max_tokens,
-            "store": False,
-        }
+        body: dict = {"model": self.model, "input": _roled(messages, _part), "store": False}
+        if self.max_tokens is not None:
+            body["max_output_tokens"] = self.max_tokens
         if self.temperature is not None:
             body["temperature"] = self.temperature
         if self.reasoning is not None:
             body["reasoning"] = self.reasoning
-        return body
+        return body | (self.extra or {})
 
     def _send(
         self, by: float | None, payload: bytes, key: str | None, timeout: float
     ) -> dict | None:
         return _post_by(by, payload, key, timeout, URL, False, read=_completion)
+
+
+def _part(part: str | Image) -> dict:
+    """One part of an input that holds images, as the protocol writes it."""
+    if isinstance(part, str):
+        return {"type": "input_text", "text": part}
+    return {"type": "input_image", "image_url": part.url, "detail": part.detail}
 
 
 def _completion(data: object) -> dict | None:

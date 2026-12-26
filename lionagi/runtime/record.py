@@ -7,6 +7,7 @@ sees is a view folded from context directives plus the defaults.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
@@ -14,6 +15,11 @@ from typing import Any, Literal, get_args
 
 __all__ = (
     "Kind",
+    "Detail",
+    "IMAGE_TOKENS",
+    "Image",
+    "parts_of",
+    "parts_text",
     "Entry",
     "Op",
     "Directive",
@@ -34,6 +40,64 @@ class Kind(Enum):
 # A leading underscore: the record's names and the model's aliases never collide (an alias starting
 # with `_` is refused), so `_r6` is entry 6 whatever the model called its sixth command.
 _PREFIX = {Kind.INPUT: "_in", Kind.SYSTEM: "_sys", Kind.TEXT: "_m", Kind.RESULT: "_r"}
+
+
+Detail = Literal["auto", "low", "high"]
+_DETAILS = get_args(Detail)
+# what one image adds to a size measured in tokens. A provider charges by the picture's own size, which its
+# address does not tell: Anthropic's most is 1,568 for a picture on most models and 4,784 on the newest
+IMAGE_TOKENS = 1_600
+_ADDRESS = re.compile(r"https?://[^\s\x00-\x1f\x7f/?#]+[^\s\x00-\x1f\x7f]*", re.IGNORECASE)
+_PICTURE = re.compile(r"data:image/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+={0,2}")
+
+
+@dataclass(frozen=True, repr=False)
+class Image:
+    """One image of an input (ADR-0158 D7): the http(s) address it is at, which the provider fetches, or
+    the picture itself as `data:image/<png, jpeg, gif or webp>;base64,...`. `detail` is how closely the
+    model is asked to look, for a provider that has such a setting."""
+
+    url: str
+    detail: Detail = "auto"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.url, str) or not (
+            _PICTURE.fullmatch(self.url) or _ADDRESS.fullmatch(self.url)
+        ):
+            raise ValueError(
+                "an image is an http(s) address or data:image/<png, jpeg, gif or webp>;base64,..., "
+                f"not {repr(self.url)[:80]}"
+            )
+        if self.detail not in _DETAILS:
+            raise ValueError(f"image detail {self.detail!r} is not one of {', '.join(_DETAILS)}")
+
+    def __repr__(
+        self,
+    ) -> str:  # a picture's own data is long, and an error or a log would hold it whole
+        url = self.url if len(self.url) <= 80 else self.url[:79] + "…"
+        return f"Image({url!r}, detail={self.detail!r})"
+
+    @property
+    def data(self) -> tuple[str, str] | None:
+        """The media type and the base64 text of a picture given itself; None for an address."""
+        head, given, data = self.url.partition(";base64,")
+        if not given or not head.startswith("data:"):
+            return None
+        media = head.removeprefix("data:")
+        return "image/jpeg" if media == "image/jpg" else media, data
+
+
+def parts_of(content: Any) -> tuple[str | Image, ...] | None:
+    """An input's content as its parts when one of them is an image; None for text, and for any other
+    value, which the model is sent as text."""
+    if not isinstance(content, list | tuple) or not any(isinstance(p, Image) for p in content):
+        return None
+    return tuple(p if isinstance(p, str | Image) else str(p) for p in content)
+
+
+def parts_text(parts: Iterable[str | Image]) -> str:
+    """The text of an input's parts, its images left out."""
+    return "\n\n".join(p for p in parts if isinstance(p, str) and p.strip())
 
 
 @dataclass(frozen=True)
@@ -90,6 +154,10 @@ class Record:
         self.run_id = run_id
         self._entries: list[Entry] = []
         self._aliases: dict[str, int] = {}
+        # kept as entries land, so a view is built without reading the whole record again: each entry
+        # as a view shows it whole, and the entries that carry a directive
+        self._whole: list[ViewEntry] = []
+        self._carriers: list[Entry] = []
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -109,6 +177,8 @@ class Record:
     def append(
         self, kind: Kind, content: Any, *, alias: str | None = None, turn: int = 0, **meta
     ) -> Entry:
+        """The entry, as it lands. A directive it carries is in `meta` here: the view reads none
+        written into an entry's `meta` later."""
         if alias is not None and alias.startswith(
             "_"
         ):  # the record's namespace, present and future names
@@ -127,6 +197,9 @@ class Record:
             seq=len(self._entries), kind=kind, content=content, alias=alias, turn=turn, meta=meta
         )
         self._entries.append(entry)
+        self._whole.append(ViewEntry(entry))
+        if "directive" in meta or "consumed" in meta:
+            self._carriers.append(entry)
         if alias is not None:
             self._aliases[alias] = entry.seq
         return entry
@@ -181,7 +254,7 @@ def directives(record: Record, consumed: Iterable[Directive] = ()) -> list[Direc
     entry stands over them (ADR-0155/D3); record order settles the rest. `consumed`: hides not on the
     record yet, the ones the notification being written will carry, folded as they will be."""
     out: list[tuple[int, int, Directive]] = [(d.at, 0, d) for d in consumed]
-    for e in record:
+    for e in record._carriers:
         if e.kind in (Kind.RESULT, Kind.SYSTEM):
             out += [(d.at, 0, d) for d in e.meta.get("consumed") or () if isinstance(d, Directive)]
             d = e.meta.get("directive")
@@ -206,11 +279,14 @@ def fold(
     fold event (the view past its budget, ADR-0154/C2) is a `hide` directive on the notification
     that announces it, so it happens once and replays like any other.
     """
+    found = directives(record, consumed)
+    if not found:
+        return list(record._whole)
     entries = record.entries
     hidden: set[int] = set()
     spans: list[tuple[str, set[int]]] = []  # each summary's text and the entries it still replaces
 
-    for d in directives(record, consumed):
+    for d in found:
         seqs = d.seqs
         if seqs is None:
             seqs = [e.seq for ref in d.refs if (e := record.get(ref)) is not None]
@@ -239,11 +315,11 @@ def fold(
             summaries.setdefault(min(members), []).append(text)
 
     view: list[ViewEntry] = []
-    for e in entries:
+    for e, whole in zip(entries, record._whole, strict=True):
         for text in summaries.get(e.seq, ()):
             view.append(ViewEntry(entry=e, summary=text))
         if e.seq not in hidden:
-            view.append(ViewEntry(entry=e))
+            view.append(whole)
         elif e.seq not in summarized:
             view.append(ViewEntry(entry=e, hidden=True))
     return view

@@ -15,7 +15,9 @@ import urllib.parse
 from dataclasses import dataclass
 
 from lionagi.runtime.actor import Message
+from lionagi.runtime.record import Image
 
+from ._transport import _extra
 from .anthropic import _EMPTY
 from .credentials import CredentialProvider, Environment
 from .openrouter import ChatCompletions, _post_by, _refuse_set
@@ -49,8 +51,9 @@ _COUNTS = (
 @dataclass
 class Gemini(ChatCompletions):
     """One model behind Google's `generateContent` endpoint. `reasoning` is the protocol's own
-    `thinkingConfig` table, such as `{"thinkingLevel": "low"}`. The key is read for Google's own address,
-    so `url` is not a setting."""
+    `thinkingConfig` table, such as `{"thinkingLevel": "low"}`, and an `extra` with a `generationConfig`
+    adds to the one this backend writes, such as `{"generationConfig": {"topP": 0.9}}`. The key is read
+    for Google's own address, so `url` is not a setting."""
 
     credentials: CredentialProvider | None = Environment("GEMINI_API_KEY")
     url: str = URL
@@ -58,6 +61,15 @@ class Gemini(ChatCompletions):
 
     def _check_protocol(self) -> None:
         _refuse_set(self, ("provider", "url", "routing", "limit_field", "tools"))
+
+    def _check_extra(self, extra: object) -> None:
+        _extra(extra, ("contents", "systemInstruction"))
+        if "generationConfig" in extra:  # type: ignore[operator]  # `_extra` let only a dict through
+            _extra(
+                extra["generationConfig"],  # type: ignore[index]
+                ("maxOutputTokens", "temperature", "stopSequences", "thinkingConfig"),
+                "extra's generationConfig",
+            )
 
     def body(self, messages: list[Message]) -> dict:
         """The request for the view: the head as `systemInstruction`, the rest as contents, one for each
@@ -67,22 +79,24 @@ class Gemini(ChatCompletions):
         contents: list[dict] = []
         for m in messages[1:] if headed else messages:
             role = "model" if m.role == "assistant" else "user"
-            part = {"text": m.content if m.content.strip() else _EMPTY}
+            parts = [_part(p) for p in m.parts or (m.content if m.content.strip() else _EMPTY,)]
             if contents and contents[-1]["role"] == role:
-                contents[-1]["parts"].append(part)
+                contents[-1]["parts"] += parts
             else:
-                contents.append({"role": role, "parts": [part]})
-        config: dict = {"maxOutputTokens": self.max_tokens}
+                contents.append({"role": role, "parts": parts})
+        config: dict = {} if self.max_tokens is None else {"maxOutputTokens": self.max_tokens}
         if self.temperature is not None:
             config["temperature"] = self.temperature
         if self.stop:
             config["stopSequences"] = self.stop
         if self.reasoning is not None:
             config["thinkingConfig"] = self.reasoning
+        extra = dict(self.extra or {})
+        config |= extra.pop("generationConfig", {})
         body: dict = {"contents": contents, "generationConfig": config}
         if headed and messages[0].content.strip():
             body["systemInstruction"] = {"parts": [{"text": messages[0].content}]}
-        return body
+        return body | extra
 
     def _send(
         self, by: float | None, payload: bytes, key: str | None, timeout: float
@@ -91,6 +105,17 @@ class Gemini(ChatCompletions):
         return _post_by(
             by, payload, key, timeout, url, False, header="x-goog-api-key", read=_completion
         )
+
+
+def _part(part: str | Image) -> dict:
+    """One part of a content. The request has no detail for one image, so an `Image`'s is not sent; an
+    address goes without its media type, which it does not tell and the protocol does not require."""
+    if isinstance(part, str):
+        return {"text": part}
+    if part.data is None:
+        return {"fileData": {"fileUri": part.url}}
+    media, data = part.data
+    return {"inlineData": {"mimeType": media, "data": data}}
 
 
 def _completion(data: object) -> dict | None:
