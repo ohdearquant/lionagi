@@ -3,8 +3,9 @@
 - **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: partial; the operations are on the `Branch` of `lionagi.conversation`, with
-  `on_turn`, and the flow and the registered functions on its `Session` (D1 to D7). An MCP server's tools (D4)
-  and the change of D9 are not
+  `on_turn` and the tools of MCP servers, and the flow and the registered functions on its `Session` (D1 to
+  D7), and 1.x warns of each row of D8 and of Amendments 1 and 4 (`lionagi/_removed.py::REMOVED`). The change of
+  D9 is not
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -96,8 +97,12 @@ makes, or the program, on any Branch, as it handles a message of the run. The ot
 the limit holds and `concurrency_limit=1` is enough. On the run's Branch the program's call is known by the
 Branch. On another it is known by the context it is made in, which is lost in two cases: on Python 3.11 a program
 reads the messages through `asyncio.wait_for`, or it hands a message to a task it started before. Its call on
-another Branch then takes a place of its own. With a limit of one it would wait for the run, and the run for the
-program, so such a program needs two or more.
+another Branch then takes a place of its own. With a limit of one it waits for the run, and the run for the
+program, until the model's `timeout` ends the agent's turn: an hour unless it is set. The call is answered then,
+and the next message the program asks for raises the agent's error, which says that it did not answer in time. A
+program that bounds its own call sees a `TimeoutError` before that. So such a program needs a limit of two or
+more. The test is `test_a_call_that_has_lost_the_run_waits_for_the_agents_time_to_be_up` in
+`tests/conversation/test_run.py`.
 
 ## Amendment 3 (2026-12-26): what writing a flow on the new Session settled
 
@@ -126,6 +131,53 @@ the flow's Branch meanwhile waits until the flow is over, like any other.
 
 **What the row of a flow holds.** Its output is the names of the operations that completed, that failed and that
 were skipped. An operation has the name its graph gives it, or the beginning of its id.
+
+## Amendment 4 (2026-12-26): what writing `load_mcp_tools` settled
+
+`load_mcp_tools` does what D4 says and takes 1.x's arguments. Seven points were open.
+
+**A tool has the name and the schema it has in 1.x**, `mcp__<server>__<tool>` with the server's own JSON schema,
+so a request that offers it is the one 1.x sends. The rule on which tools of a server are taken is 1.x's too. When
+one tool of a server is refused, the server is.
+
+**What a tool returns is its text.** Structured content is returned when there is no text. 1.x reads one part of
+text in the same way. Of several parts it returns a list of objects of a package that 2.0 does not have; here
+they are one text.
+
+**What is allowed is said in the call.** Without `mcp_security` nothing is started or reached, as in 1.x. There is
+no policy for the whole process, and no pool of connections that two callers share. Every server the call names is
+checked before any is started. They are started together, and when one fails none is left running. What a server
+the program starts finds in its environment is decided as in 1.x: the program's own variables without the
+credentials of other services, those named in `pass_env`, and `env`. A name that looks like a credential
+(`MCPSecurityConfig.env_denylist_patterns`: `API_KEY`, `PASSWORD` and others) is then left out wherever it came
+from, `pass_env` and `env` included, unless `filter_sensitive_env` is false. So `pass_env` can give a server
+`HF_TOKEN` and cannot give it `SOME_API_KEY`.
+
+**A server runs until the caller closes it.** The call returns a list with a `close`, which is also an
+`async with`. Without either, the server is stopped when the event loop it was started in ends. A server that
+ended by itself is started again by the next call of one of its tools. The call that was under way fails and is
+not sent again, because it may have run.
+
+**A configuration is not a tool.** D4 names an MCP server's configuration among what `tools=` and
+`register_tools` take. Neither has a place to say what is allowed, so a configuration given there is refused with a
+`TypeError` that names `load_mcp_tools`.
+
+**What is read of a configured server** is `command`, `args`, `cwd`, `env`, `pass_env`, `url`, `headers` and
+`timeout`. 1.x does not send `headers`. An address must be https, so `headers` are sent over nothing else. It is
+spoken to over streamable HTTP. 1.x speaks the older HTTP with server-sent events to an address whose path has the
+segment `sse`.
+
+**The class that says what is allowed** is `lionagi.MCPSecurityConfig`. 1.x has it in `lionagi.service.connections`,
+which 2.0.0 does not have. 1.6.0 has it at the root too, so the call can be written there as 2.0.0 takes it.
+
+**Four more rows for D8**, on the terms of the others:
+
+| Removed in 2.0.0 | Use instead | 1.6.0 warns |
+|---|---|---|
+| an MCP server's configuration given as a tool: a dict, or `Tool(mcp_config=...)` | `load_mcp_tools` | when it is registered |
+| `MCPConnectionPool`, with its policy for the whole process, and `create_mcp_tool` | `load_mcp_tools(mcp_security=...)`, and `close` on what it returns | when a program calls `create_mcp_tool` or the pool's `set_security_config`, `load_config`, `get_client` or `cleanup` |
+| `MCPSecurityConfig` of `lionagi.service.connections` | `lionagi.MCPSecurityConfig` | when it is imported from there |
+| an MCP server that speaks only HTTP with server-sent events | the server's streamable HTTP address, or its command | when 1.x connects to one |
 
 ## Context
 
@@ -224,7 +276,7 @@ release notes say so.
 
 A function, a pydantic model, a `Handler` or an MCP server's configuration given to `tools=` or
 `register_tools` becomes a handler of the Branch's actor (ADR-0158 D8; **Amended by Amendment 1:** the
-Branch keeps it and gives it to the actor with each call). `act`, and an operation that
+Branch keeps it and gives it to the actor with each call; **by Amendment 4:** a configuration is refused). `act`, and an operation that
 runs what a model asked for, calls it through `Actor.call`, so the arguments are validated, the
 privileges checked and the actor's hooks heard, and the result is on the operation's run.
 
@@ -298,7 +350,8 @@ events and result. What changes is where its work is recorded and which Branch a
   operation's name and the operations whose results it was given. An operation that never ran has no step
   and is in the flow's result, as today.
 - A Branch the flow clones keeps its runs in the flow's store. ADR-0158 D8 gives a clone a store of its
-  own, and that stays for a clone the caller makes. A Branch the caller gave another store keeps it, and
+  own, and that stays for a clone the caller makes. **Amended by Amendment 3:** until it joins a Session.
+  A Branch the caller gave another store keeps it, and
   its runs there name the flow. **Amendment 3** says who hears what a clone says.
 - Placement is ADR-0145 Amendment 3's: two or more root operations that can run at the same time each get
   a clone, and operations on one Branch run one at a time.
@@ -311,7 +364,8 @@ runs in an operation's scope, so what it asks a model is on its run.
 ### D8: what a 1.x program loses, and the warning each loss owes
 
 These rows are added to ADR-0145 D1 beside those of ADR-0158 D9, on the same terms: the next 1.x release
-warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows.
+warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows and
+**Amendment 4** four.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|

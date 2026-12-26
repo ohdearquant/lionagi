@@ -12,7 +12,7 @@ from .endpoint import Endpoint
 from .endpoint_config import EndpointConfig
 from .header_factory import HeaderFactory
 from .match_endpoint import match_endpoint
-from .mcp_wrapper import MCPConnectionPool, MCPSecurityConfig, create_mcp_tool
+from .mcp_wrapper import MCPConnectionPool, create_mcp_tool
 from .provider_config import LazyType, ProviderConfig
 from .registry import (
     EndpointMeta,
@@ -46,6 +46,8 @@ __all__ = (
 )
 
 if TYPE_CHECKING:
+    from lionagi.protocols.action.mcp_config import MCPSecurityConfig
+
     from .provider_catalog import compose_provider_catalog
 
 
@@ -55,6 +57,12 @@ def __getattr__(name: str):
         from .provider_catalog import compose_provider_catalog
 
         return compose_provider_catalog
+    if name == "MCPSecurityConfig":
+        from lionagi._removed import warn_removed_name
+        from lionagi.protocols.action.mcp_config import MCPSecurityConfig
+
+        warn_removed_name("mcp-policy", module=__name__)
+        return MCPSecurityConfig
     if name == "CLIEndpoint":
         warnings.warn(
             f"CLIEndpoint is deprecated and will be removed in lionagi {KEPT_USE_REMOVAL_RELEASE}. "

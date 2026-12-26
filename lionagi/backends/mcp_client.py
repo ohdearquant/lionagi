@@ -17,7 +17,7 @@ import keyword
 import os
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from importlib import metadata
 from typing import Any, ClassVar, Literal, Self, Union
 
@@ -97,6 +97,9 @@ class MCPConnection(ABC):
     """One MCP server, however it is reached: what is asked of it is the same over either transport,
     and each transport says how a message goes out and how its answer comes back."""
 
+    # whether a call's value is the structured content of a tool that gives text beside it, or the text
+    structured: ClassVar[bool] = True
+
     def __init__(self, name: str, *, timeout: float, call_timeout: float | None) -> None:
         _check_server(name)
         self.name = name
@@ -105,6 +108,11 @@ class MCPConnection(ABC):
         self.server: dict[str, Any] = {}  # what the server said of itself when it started
         self._ids = itertools.count(1)
         self._gone: str | None = None  # why the server can no longer be spoken to
+
+    @property
+    def gone(self) -> str | None:
+        """Why the server can no longer be spoken to, or None while it can."""
+        return self._gone
 
     async def __aenter__(self) -> Self:
         return await self.start()
@@ -201,8 +209,8 @@ class MCPConnection(ABC):
 
     async def call(self, tool: str, arguments: Mapping[str, Any]) -> Any:
         """Call `tool`, by the server's own name for it. The value is the tool's structured content
-        when it gives one, else its content as text; a tool that answers as failed raises
-        `MCPToolError` with what it said."""
+        when it gives one, else its content as text (the other way round where `structured` is False);
+        a tool that answers as failed raises `MCPToolError` with what it said."""
         answer = await self.request(
             "tools/call", {"name": tool, "arguments": dict(arguments)}, self.call_timeout
         )
@@ -211,7 +219,7 @@ class MCPConnection(ABC):
         content = _content(answer.get("content"))
         if answer.get("isError"):
             raise MCPToolError(self._without(content))
-        if "structuredContent" in answer:
+        if "structuredContent" in answer and (self.structured or not content):
             return answer["structuredContent"]
         return content
 
@@ -520,7 +528,8 @@ class MCPTool(BaseModel):
     does not take."""
 
     # a key the schema does not name goes to the server, which says whether it takes it
-    model_config = ConfigDict(extra="allow", protected_namespaces=())
+    # a property is read under its attribute's name too, which is how a dumped spec has it
+    model_config = ConfigDict(extra="allow", populate_by_name=True, protected_namespaces=())
     __mcp_schema__: ClassVar[dict[str, Any]] = {"type": "object"}
 
     @classmethod
@@ -570,17 +579,21 @@ def _annotation(schema: Any) -> Any:
 
 def _field_name(key: str, taken: set[str]) -> str:
     """The attribute a property is held under: its own name when Python and pydantic take it, else a
-    made one, with the property's name as its alias either way."""
-    name = key
+    made one that is in none of `taken`, with the property's name as its alias either way.
+
+    A property is read under its attribute's name too, and a schema may leave its extra keys to the
+    caller, so a made name is one no caller writes: an extra key of the same name would be read as
+    this property."""
     if (
-        not key.isidentifier()
-        or keyword.iskeyword(key)
-        or key.startswith(("_", "model_"))
-        or hasattr(BaseModel, key)
+        key.isidentifier()
+        and not keyword.iskeyword(key)
+        and not key.startswith(("_", "model_"))
+        and not hasattr(BaseModel, key)
     ):
-        name = "field"
+        return key
+    name = f"property {key}"
     while name in taken:
-        name += "_"
+        name += " "
     taken.add(name)
     return name
 
@@ -601,7 +614,7 @@ def _spec(server: str, name: str, tool: Mapping[str, Any]) -> type[MCPTool]:
         **{k: {} for k in required if isinstance(k, str) and k not in properties},
     }
     fields: dict[str, Any] = {}
-    taken: set[str] = set()
+    taken = set(named)  # no made name is a property of its own
     for key, prop in named.items():
         about = prop.get("description") if isinstance(prop, Mapping) else None
         field = Field(
@@ -637,13 +650,21 @@ def _caller(client: MCPConnection, tool: str) -> Any:
     return call
 
 
-async def handlers(client: MCPConnection, *, requires: Iterable[str] = ()) -> list[Handler]:
+async def handlers(
+    client: MCPConnection,
+    *,
+    requires: Iterable[str] = (),
+    named: Callable[[Mapping[str, Any]], str] | None = None,
+) -> list[Handler]:
     """A handler for each tool the server advertises, or `MCPError` and none (ADR-0112 D3): a tool
     whose name or schema cannot be taken, or two tools said under one name, refuse the server whole.
 
     Each handler requires the privileges `requires` names. Each is a write (it waits for every earlier
     command of its turn): what a server's tool does is the server's to say, and nothing it says of
-    itself is taken as a promise."""
+    itself is taken as a promise.
+
+    `named`, when given, is asked about each tool as the server lists it. It returns the name the tool
+    is called by, in place of `qualified_name`'s, and what it raises refuses the server whole."""
     if isinstance(requires, str):
         raise TypeError(
             f"requires={requires!r} names privileges one to an item; pass ({requires!r},) for one"
@@ -656,7 +677,7 @@ async def handlers(client: MCPConnection, *, requires: Iterable[str] = ()) -> li
         for tool in listed:
             if not isinstance(tool, Mapping) or not isinstance(tool.get("name"), str):
                 raise MCPError(f"server {client.name!r} advertised a tool with no name")
-            name = qualified_name(client.name, tool["name"])
+            name = named(tool) if named else qualified_name(client.name, tool["name"])
             if name in found:
                 raise MCPError(
                     f"server {client.name!r}: tools {found[name]!r} and {tool['name']!r} would both "

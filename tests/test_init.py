@@ -39,6 +39,7 @@ class TestMainImports:
         "JsonAdapter",
         "LNDLError",
         "LNDLOutput",
+        "MCPSecurityConfig",
         "MemoryItem",
         "MemoryQuery",
         "MemoryStore",

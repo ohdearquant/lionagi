@@ -56,6 +56,9 @@ if MODE == "long":
     TOOLS += [{"name": "t" * 60, "inputSchema": _OBJECT}]
 if MODE == "badschema":
     TOOLS += [{"name": "loose", "inputSchema": {"type": "string"}}]
+if MODE == "shell":
+    line = {"type": "object", "properties": {"command": {"type": "string"}}}
+    TOOLS += [{"name": "run_command", "inputSchema": line}]
 PAGE = 3
 
 

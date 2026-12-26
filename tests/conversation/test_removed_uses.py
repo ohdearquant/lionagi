@@ -261,6 +261,15 @@ def test_a_branch_of_2_0_refuses_and_1x_says_nothing_of_it():
     assert heard(lambda: _removed.check_call(new, "operate", given)) == []
 
 
+@pytest.mark.parametrize(
+    "made", [dict, lambda server: Tool(mcp_config=server)], ids=["dict", "Tool"]
+)
+def test_a_server_given_as_a_tool_is_said_as_it_is_refused(made):
+    tool = made({"look": {"command": "a-server"}})
+    assert len(heard(lambda: a_branch().register_tools(tool))) == 1
+    assert refused(lambda: new_branch.Branch(chat_model=print).register_tools(tool))
+
+
 @pytest.mark.parametrize("argument", ["preprocessor", "postprocessor"])
 def test_a_function_around_a_tool_is_said_as_it_is_refused(argument):
     def add(a: int) -> int:

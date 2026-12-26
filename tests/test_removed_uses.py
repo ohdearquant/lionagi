@@ -11,11 +11,15 @@ import asyncio
 import inspect
 import json
 import linecache
+import sys
 import tempfile
 import typing
 import warnings
 from collections.abc import Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from pydantic import BaseModel, model_validator
@@ -28,7 +32,13 @@ from lionagi.config import settings
 from lionagi.hooks import HookBus, HookPoint
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
-from lionagi.service.connections import Endpoint, EndpointConfig, match_endpoint
+from lionagi.service.connections import (
+    Endpoint,
+    EndpointConfig,
+    MCPConnectionPool,
+    create_mcp_tool,
+    match_endpoint,
+)
 from lionagi.service.connections.api_calling import APICalling
 from lionagi.service.connections.registry import EndpointRegistry, register_endpoint
 from lionagi.service.hooks import HookRegistry
@@ -588,7 +598,100 @@ async def a_tool_the_model_was_not_offered():
     await branch.operate(instruction="go", actions=True, tools=["add"])  # said
 
 
-# ------ names and hooks
+# ------ an MCP server
+
+
+class _Client:
+    """In the place of fastmcp's client: a server with one tool, at any address."""
+
+    def __init__(self, where):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        pass
+
+    def is_connected(self):
+        return True
+
+    async def list_tools(self):
+        schema = {"type": "object", "properties": {"at": {"type": "integer"}}, "required": ["at"]}
+        return [SimpleNamespace(name="look", description="Looks.", inputSchema=schema)]
+
+
+@asynccontextmanager
+async def a_server(path):
+    """The file that names a server at this path of an address, while there is one."""
+    fastmcp = SimpleNamespace(Client=_Client)
+    with tempfile.TemporaryDirectory() as folder, mock.patch.dict(sys.modules, fastmcp=fastmcp):
+        file = Path(folder, ".mcp.json")
+        file.write_text(
+            json.dumps({"mcpServers": {"one": {"url": f"https://server.example{path}"}}})
+        )
+        try:
+            yield str(file)
+        finally:
+            with unwarned():
+                await MCPConnectionPool.cleanup()
+
+
+@use("mcp-sse")
+async def a_server_that_sends_events():
+    async with a_server("/sse") as file:
+        await lionagi.load_mcp_tools(file, mcp_security=lionagi.MCPSecurityConfig.trusted())  # said
+
+
+@use("mcp-descriptor")
+def a_server_as_a_tool():
+    a_branch().register_tools({"look": {"command": "a-server"}})  # said
+
+
+@use("mcp-descriptor")
+def a_tool_that_describes_a_server():
+    a_branch().register_tools(Tool(mcp_config={"look": {"command": "a-server"}}))  # said
+
+
+@use("mcp-pool", name="MCPConnectionPool.set_security_config")
+def a_policy_for_the_whole_process():
+    MCPConnectionPool.set_security_config(MCPConnectionPool._security)  # said
+
+
+@use("mcp-pool", name="MCPConnectionPool.load_config")
+async def servers_for_the_whole_process():
+    async with a_server("/mcp") as file:
+        MCPConnectionPool.load_config(file)  # said
+
+
+@use("mcp-pool", name="MCPConnectionPool.get_client")
+async def a_client_of_the_pool():
+    async with a_server("/mcp"):
+        given = {"url": "https://server.example/mcp"}
+        await MCPConnectionPool.get_client(given, lionagi.MCPSecurityConfig.trusted())  # said
+
+
+@use("mcp-pool", name="MCPConnectionPool.cleanup")
+async def closing_the_pool():
+    await MCPConnectionPool.cleanup()  # said
+
+
+@use("mcp-pool", name="create_mcp_tool")
+def a_function_that_calls_a_server():
+    create_mcp_tool({"command": "a-server"}, "look")  # said
+
+
+@use("mcp-policy", module="lionagi.service.connections")
+def the_policy_from_where_it_was():
+    from lionagi.service.connections import MCPSecurityConfig  # noqa: F401 # said
+
+
+@use("mcp-policy", module="lionagi.service.connections.mcp_wrapper")
+def the_policy_from_the_module_it_was_in():
+    from lionagi.service.connections.mcp_wrapper import MCPSecurityConfig  # noqa: F401 # said
+
+
+# ------ hooks, names and modules
 
 
 @use("hook-chunk")
@@ -679,6 +782,16 @@ async def tools_the_model_was_offered():
     await branch.act({"function": "look", "arguments": {"at": "here"}}, strategy="sequential")
     for arguments in ({}, {"a": 1, "b": 2}):  # the function refuses them in 1.x too
         await branch.act({"function": "add", "arguments": arguments}, suppress_errors=True)
+
+
+@kept
+async def the_tools_of_a_server():
+    from lionagi import MCPSecurityConfig
+
+    async with a_server("/mcp/ssed") as file:
+        tools = await lionagi.load_mcp_tools(file, mcp_security=MCPSecurityConfig.trusted())
+        branch = a_branch(tools=tools)
+    assert list(branch.tools) == ["mcp__one__look"]
 
 
 @kept

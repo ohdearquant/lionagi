@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from .operations.builder import OperationGraphBuilder as Builder
     from .operations.node import Operation
     from .protocols.action.manager import load_mcp_tools
+    from .protocols.action.mcp_config import MCPSecurityConfig
     from .protocols.context_providers import (
         ContextProvider,
         ContextProviderRegistry,
@@ -56,6 +57,7 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "Builder": ("operations.builder", "OperationGraphBuilder"),
     "Operation": ("operations.node", "Operation"),
     "load_mcp_tools": ("protocols.action.manager", "load_mcp_tools"),
+    "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
     "FieldModel": ("models.field_model", "FieldModel"),
     "OperableModel": ("models.operable_model", "OperableModel"),
     "Element": ("protocols.generic.element", "Element"),
@@ -192,6 +194,7 @@ __all__ = (
     "JsonAdapter",
     "LNDLError",
     "LNDLOutput",
+    "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
     "MemoryStore",

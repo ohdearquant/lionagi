@@ -773,6 +773,35 @@ async def test_the_program_asks_the_model_on_another_branch_as_it_handles_a_mess
     assert _chat._HANDLING.get() == ()  # nothing of the run is kept
 
 
+async def test_a_call_that_has_lost_the_run_waits_for_the_agents_time_to_be_up(monkeypatch):
+    """A task the program started before the run takes a place of its own. With a limit of one that is the
+    turn's, so the call is answered when the turn ends, and the run then raises what ended it."""
+
+    async def turn(agent):
+        try:
+            async with asyncio.timeout(0.2):  # as the backend bounds the program it runs
+                return await agent.use("add", a=1)
+        except TimeoutError:
+            raise RuntimeError("the agent did not answer within 0.2s") from None
+
+    agent, asked, said = Agent(monkeypatch, turn), asyncio.Event(), []
+
+    async def aside():
+        await asked.wait()
+        said.append(await Branch(chat_model=agent.model).chat("Aside"))
+
+    helper = asyncio.create_task(aside())
+    async with asyncio.timeout(5):
+        with pytest.raises(RuntimeError, match="did not answer within"):
+            async for message in Branch(chat_model=agent.model, tools=[add]).run("Go", tools=True):
+                if isinstance(message, ActionRequest):
+                    asked.set()
+                    await settle()
+                    assert said == []  # the run waits for the program, and the call for the run
+                    await helper
+    assert said == ["because"] and agent.model._slots._taken == 0
+
+
 async def test_a_run_made_for_a_message_of_another_lends_its_own_place(monkeypatch):
     async def outer(agent):
         return f"{await agent.use('add', a=1)}, so."

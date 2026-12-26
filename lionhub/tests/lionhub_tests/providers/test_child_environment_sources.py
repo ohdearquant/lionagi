@@ -77,7 +77,6 @@ WHOLE_USES = {
 SPAWNS_WITHOUT_ENV = {
     "lionagi/_paths.py::_find_git_root": TOOL,
     "lionagi/backends/credentials.py::Keychain._read": TOOL,
-    "lionagi/handlers/code.py::LocalTree.search": TOOL,
     "lionagi/ln/_group_launcher.py::_start_sentinel": "the launcher's own helper",
     "lionagi/ln/_group_launcher.py::main": "becomes the child, in the environment built for it",
     "lionagi/ln/_proc.py::GroupLaunch.spawn._create": "passes on the env its caller names",

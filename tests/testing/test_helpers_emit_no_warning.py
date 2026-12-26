@@ -33,7 +33,8 @@ def _warnings_of(call):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         result = call()
-    return result, [str(w.message) for w in record]
+    # What another test left open is collected, and said, at any time.
+    return result, [str(w.message) for w in record if w.category is not ResourceWarning]
 
 
 def test_scripted_imodel_emits_no_warning():

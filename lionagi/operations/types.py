@@ -149,7 +149,8 @@ class RunParam(ChatParam):
 
     def __init__(self, **kwargs: Any):
         warn_removed("operation-module", name="RunParam", method="run")
-        # It sets this class's own fields too. `super()` does not find a class dataclass made again.
+        # `Params.__init__` sets every field of the instance's class, so the three above are set too.
+        # `super()` does not find a class dataclass made again.
         ChatParam.__init__(self, **kwargs)
 
 

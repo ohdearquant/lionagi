@@ -84,7 +84,9 @@ def test_a_question_is_answered_by_a_provider(ran):
     [(request, timeout)] = ran.sent
     assert request.full_url == "https://api.anthropic.com/v1/messages" and 599 < timeout <= 600
     assert request.get_header("X-api-key") == KEY and KEY.encode() not in request.data
-    assert "What is 2 + 2?" in str(json.loads(request.data)["messages"])
+    said = json.loads(request.data)
+    assert "What is 2 + 2?" in str(said["messages"])
+    assert "tools" not in said  # the model is offered nothing that could read the key's file
 
 
 def test_a_question_is_answered_by_a_server_at_an_address(ran, monkeypatch):
@@ -96,6 +98,7 @@ def test_a_question_is_answered_by_a_server_at_an_address(ran, monkeypatch):
     assert request.get_header("Authorization") == f"Bearer {KEY}"
     said = json.loads(request.data)
     assert said["model"] == "org/m"  # the server's own name, whole
+    assert "tools" not in said
     assert "Be brief." in str(said["messages"][0]) and "2 + 2" in str(said["messages"][-1])
 
 
