@@ -880,6 +880,7 @@ def test_only_a_function_the_program_registers_has_its_annotations_evaluated(mon
     assert look in read
 
 
+@needs_hub
 def test_a_run_of_an_agent_takes_max_turns_and_a_chat_does_not():
     agent = iModel(**CLAUDE)
     branch, given = a_branch(), {"max_turns": 3}
