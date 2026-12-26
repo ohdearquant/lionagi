@@ -688,7 +688,7 @@ same `parse_tool_target` split the hashing path (`discovery
 expressions could disagree on where a path ends and a callable begins; one
 shared parser can't. Nothing in this module runs at `import lionagi` time.
 
-## lionagi/service/connections/mcp_wrapper.py
+## lionagi/protocols/action/mcp_config.py
 
 Security-critical admission-control gate for MCP (Model Context Protocol) tool descriptors:
 decides whether an externally-supplied MCP tool schema is safe to register, defending
@@ -966,8 +966,8 @@ propertyNames) deny by default for executor-signaling tools instead of admitting
   posture for a strong executor name is DENY unless the schema actively proves itself safe,
   the inverse burden-of-proof from ordinary tools (`executor-identity-with-insufficient-
   schema`).
-- `_SYNTHETIC_MCP_WRAPPER_PARAMETERS` / `is_synthetic_mcp_wrapper_schema()` —
-  `create_mcp_tool()` wraps every MCP tool in `async def mcp_callable(**kwargs)`. When a Tool
+- `_SYNTHETIC_MCP_WRAPPER_PARAMETERS` / `is_synthetic_mcp_wrapper_schema()` (in
+  `lionagi/service/connections/mcp_wrapper.py`) — `create_mcp_tool()` wraps every MCP tool in `async def mcp_callable(**kwargs)`. When a Tool
   is built without an explicit `tool_schema` (e.g. constructed directly rather than via server
   discovery), `function_to_schema()` reflects that wrapper into this exact deterministic
   shape. It carries NO information from the remote server — it's a fixed artifact of the
@@ -983,7 +983,7 @@ propertyNames) deny by default for executor-signaling tools instead of admitting
   control ONLY; does not change transport authorization (MCPSecurityConfig) or
   invocation-time permissions (PermissionPolicy) — those remain separate, independently
   enforced gates.
-- `MCPConnectionPool.load_config()` — returns the server names declared in THIS file only. The
+- `MCPConnectionPool.load_config()` (in `mcp_wrapper.py`) — returns the server names declared in THIS file only. The
   pool accumulates configs ACROSS loads (`_configs` is process-global class state), so callers
   meaning "the servers from the file I just loaded" must use this method's return value rather
   than enumerating `_configs` afterward, since it may contain servers from earlier, unrelated

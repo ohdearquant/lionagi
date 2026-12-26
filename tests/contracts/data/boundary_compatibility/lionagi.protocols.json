@@ -12,6 +12,9 @@
     "lionagi/protocols/action/manager.py": [
       "__all__ = [\"ActionManager\", \"load_mcp_tools\", \"qualified_mcp_name\"]"
     ],
+    "lionagi/protocols/action/mcp_config.py": [
+      "__all__ = (\n    \"MCPSecurityConfig\",\n    \"read_mcp_config\",\n    \"validate_mcp_tool_admission\",\n)"
+    ],
     "lionagi/protocols/action/tool.py": [
       "__all__ = (\n    \"Tool\",\n    \"FuncTool\",\n    \"FuncToolRef\",\n    \"ToolRef\",\n)"
     ],
@@ -147,6 +150,11 @@
       "ActionManager",
       "load_mcp_tools",
       "qualified_mcp_name"
+    ],
+    "lionagi/protocols/action/mcp_config.py": [
+      "MCPSecurityConfig",
+      "read_mcp_config",
+      "validate_mcp_tool_admission"
     ],
     "lionagi/protocols/action/tool.py": [
       "Tool"
