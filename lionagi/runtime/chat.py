@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from lionagi.runtime.actor import Actor, Handle, Inbound, Profile, Run, RunRequest
-from lionagi.runtime.record import Entry, Kind
+from lionagi.runtime.record import Entry, Kind, parts_of
 
 __all__ = ("END", "chat", "line")
 
@@ -116,8 +116,13 @@ async def chat(
 
 
 def line(e: Entry) -> str:
-    """The record's own line for an entry: `[seq name turn] content`, a notice cut at 600 chars."""
-    text = str(e.content)
+    """The record's own line for an entry: `[seq name turn] content`, a notice cut at 600 chars and an
+    image as `[image]`."""
+    parts = parts_of(e.content)
+    if parts is None:
+        text = str(e.content)
+    else:
+        text = " ".join(p if isinstance(p, str) else "[image]" for p in parts)
     if e.kind is Kind.SYSTEM:
         text = text[:600]
     head = f"[{e.seq:>3} {e.name:>6} t{e.turn}]"

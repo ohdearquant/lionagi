@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, get_args, runtime_checkable
 
 from .checkpoint import entry_of, entry_row, row_json
-from .record import Entry, Kind, ViewEntry
+from .record import Entry, Kind, ViewEntry, parts_of, parts_text
 
 __all__ = (
     "CallStatus",
@@ -138,14 +138,20 @@ class RunStore(Protocol):
 
 def message_row(e: Entry) -> dict:
     """An entry as a message row: its role, its text as the model read it, and the whole entry as
-    `raw`, which `history` reads back."""
+    `raw`, which `history` reads back. An input's images are in `raw` alone."""
     row = entry_row(e)
     d = row["meta"].get("directive")
+    if isinstance(e.content, str):
+        text = e.content
+    elif "parts" in row:
+        text = parts_text(parts_of(e.content))
+    else:
+        text = row_json(row["content"])
     return {
         "seq": e.seq,
         "role": _ROLE[e.kind],
         "kind": e.kind.value,
-        "text": e.content if isinstance(e.content, str) else row_json(row["content"]),
+        "text": text,
         "raw": row_json(row),
         "turn": e.turn,
         "alias": e.alias,

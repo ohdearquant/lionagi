@@ -50,7 +50,18 @@ from .lndl import (
 )
 from .lndl import check as check_script
 from .lndl import read as read_script
-from .record import Directive, Entry, Kind, Record, ViewEntry, fold
+from .record import (
+    IMAGE_TOKENS,
+    Directive,
+    Entry,
+    Image,
+    Kind,
+    Record,
+    ViewEntry,
+    fold,
+    parts_of,
+    parts_text,
+)
 from .spec import Operable, Spec, field_keys, render_guidance, spec_name
 
 __all__ = (
@@ -117,6 +128,9 @@ class Message:
     # a stand-in for entries the view no longer shows whole: a placeholder or a summary. A session that
     # still holds the entry under this name holds more than the view, which it may keep (lion1 ADR-0009/C4)
     folded: bool = False
+    # the whole input when it holds images, its texts and its images in their places (ADR-0158 D7);
+    # `content` is its texts alone. Empty for every other message
+    parts: tuple[str | Image, ...] = ()
 
     def __post_init__(self) -> None:
         if self.role not in _ROLES:
@@ -182,7 +196,8 @@ class SessionPlan:
 
 Backend = Callable[[list[Message]], "Awaitable[str] | str"]
 """A chat completion backend: the view in, the model's text out, a `Reply` when it knows the prompt's
-size (lion1 ADR-0009/C1, lion1 ADR-0009/C2)."""
+size (lion1 ADR-0009/C1, lion1 ADR-0009/C2). One that sends a message's images says so with an attribute
+`images = True`; any other is never handed a view that holds one (ADR-0158 D7)."""
 
 
 # --- agents and handlers -----------------------------------------------------------------------
@@ -276,7 +291,8 @@ class ProfileError(Exception):
 
 
 class JobError(Exception):
-    """A job the run refuses before any backend call: its view is over its `context_budget`."""
+    """A job the run refuses before a backend call: its view is over its `context_budget` before the first
+    one, or holds an image and the backend sends none."""
 
 
 class ReplyError(Exception):
@@ -401,7 +417,7 @@ class Prepared:
     written (ADR-0158 D4)."""
 
     history: tuple[Entry, ...] = ()  # as `RunRequest.history`
-    inputs: tuple[str, ...] = ()  # as `RunRequest.inputs`
+    inputs: tuple[str | tuple[str | Image, ...], ...] = ()  # as `RunRequest.inputs`
     meta: dict[str, Any] = field(
         default_factory=dict
     )  # what the inputs' entries carry beside their text
@@ -414,7 +430,8 @@ class Prepared:
 
 @dataclass(frozen=True, kw_only=True)  # every field by name: the bounds are many and read alike
 class RunRequest:
-    inputs: tuple[str, ...] = ()
+    # what the model is asked, each a text, or the texts and images of one input in their order
+    inputs: tuple[str | tuple[str | Image, ...], ...] = ()
     emits: tuple[
         Spec, ...
     ] = ()  # what OUT{} fills; empty: OUT{} ends the run with its dereferenced fields
@@ -626,14 +643,16 @@ class Run:
         return time.monotonic() - self.started
 
     def resolve(self, name: str) -> Any:
-        """Dereference a pointer: an alias or a runtime name. KeyError when nothing has that name."""
+        """Dereference a pointer: an alias or a runtime name. An input that holds images is its text.
+        KeyError when nothing has that name."""
         if name in self.values:
             return self.values[name][1]
         entry = self.record.get(name)
         if entry is not None:
             if entry.kind is Kind.RESULT:
                 return entry.content.value if entry.content.ok else entry.content
-            return entry.content
+            parts = parts_of(entry.content)
+            return entry.content if parts is None else parts_text(parts)
         raise KeyError(name)
 
     def known(self, name: str) -> bool:
@@ -1057,6 +1076,11 @@ class Actor:
                 view = self._fold(run)
                 messages = self._render(run, subset, view)
                 call = None
+                if getattr(backend, "images", False) is not True and any(m.parts for m in messages):
+                    raise JobError(
+                        "the conversation holds an image, and this run's backend "
+                        f"({_model(backend)}) sends none: it was not called"
+                    )
                 await self.store.flush(
                     run
                 )  # every entry so far is a row before this call goes (C1)
@@ -2909,7 +2933,8 @@ def _typename(value: Any) -> str:
 
 
 def _tokens(messages: list[Message]) -> int:
-    return sum(len(m.content) for m in messages) // 4
+    images = sum(isinstance(p, Image) for m in messages for p in m.parts)
+    return sum(len(m.content) for m in messages) // 4 + images * IMAGE_TOKENS
 
 
 def _shown(view: list[ViewEntry]) -> set[int]:
@@ -2972,23 +2997,36 @@ def _whole(run: Run, e: Entry) -> Message:
 
 
 def _message(run: Run, e: Entry) -> Message:
-    if run.profile.language == "plain" and e.kind is Kind.INPUT:  # as written: no name, no label
-        return Message("user", _text(e.content), name=e.name, run=run.id)
+    if e.kind is Kind.INPUT:
+        return _asked(run, e)
     if e.kind is Kind.SYSTEM:
         # the runtime's own fold rides a notification; a session-keeping backend reads the mark
         fold_mark = "fold" if isinstance(e.meta.get("directive"), Directive) else None
         return Message("system", e.content, name=e.name, spec=fold_mark, run=run.id)
     if e.kind is Kind.TEXT:
         return Message("assistant", e.content, name=e.name, run=run.id)
-    if e.kind is Kind.RESULT:
-        res: Result = e.content
-        body = _text(res.value) if res.ok else f"error: {res.error}"
-        # the command that landed; a failed one left the view as it was. A session-keeping backend reads
-        # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
-        spec = res.spec if res.ok else None
-        text = f"[{e.name} {e.alias} {res.spec}] {body}"
-        return Message("user", text, name=e.name, spec=spec, run=run.id)
-    label = e.name
-    if e.meta.get("inbound"):
-        label += f" from {e.meta['origin']}"
-    return Message("user", f"[{label}] {_text(e.content)}", name=e.name, run=run.id)
+    res: Result = e.content
+    body = _text(res.value) if res.ok else f"error: {res.error}"
+    # the command that landed; a failed one left the view as it was. A session-keeping backend reads
+    # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
+    spec = res.spec if res.ok else None
+    text = f"[{e.name} {e.alias} {res.spec}] {body}"
+    return Message("user", text, name=e.name, spec=spec, run=run.id)
+
+
+def _asked(run: Run, e: Entry) -> Message:
+    """An input as the model is sent it: as written in a plain chat, and under its name in a run that
+    acts. Its images stay in their places among its texts."""
+    label = ""
+    if run.profile.language != "plain":
+        sender = f" from {e.meta['origin']}" if e.meta.get("inbound") else ""
+        label = f"[{e.name}{sender}] "
+    parts = parts_of(e.content)
+    if parts is None:
+        return Message("user", label + _text(e.content), name=e.name, run=run.id)
+    parts = tuple(p for p in parts if isinstance(p, Image) or p.strip())  # blank text is refused
+    if label and isinstance(parts[0], str):
+        parts = (label + parts[0], *parts[1:])
+    elif label:
+        parts = (label.rstrip(), *parts)
+    return Message("user", parts_text(parts), name=e.name, run=run.id, parts=parts)

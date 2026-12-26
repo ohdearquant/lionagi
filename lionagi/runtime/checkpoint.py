@@ -19,7 +19,7 @@ from typing import Any, get_args
 from pydantic import BaseModel
 
 from .actor import Reason, Result
-from .record import Directive, Entry, Kind, Op
+from .record import Directive, Entry, Image, Kind, Op, parts_of
 
 __all__ = (
     "KINDS",
@@ -90,8 +90,12 @@ class Checkpoint:
 
 
 def entry_row(e: Entry) -> dict:
-    """One entry as the log writes it: a result as its five fields, everything else as it is."""
+    """One entry as the log writes it: a result as its five fields, an input that holds images as a list
+    of its parts under a row marked `parts`, everything else as it is."""
     content: Any = e.content
+    parts = parts_of(content) if e.kind is Kind.INPUT else None
+    if parts is not None:
+        content = [p if isinstance(p, str) else {"image": p.url, "detail": p.detail} for p in parts]
     if e.kind is Kind.RESULT and hasattr(content, "spec"):
         content = {
             "spec": content.spec,
@@ -124,6 +128,7 @@ def entry_row(e: Entry) -> dict:
         "alias": e.alias,
         "meta": meta,
         "content": content,
+        **({"parts": True} if parts is not None else {}),
     }
 
 
@@ -144,6 +149,10 @@ def entry_of(row: dict) -> Entry | None:
         if content.get("reason") not in (None, *_REASONS):
             content = {**content, "reason": None}
         content = Result(**content)
+    elif row.get("parts") is True:
+        content = tuple(
+            p if isinstance(p, str) else Image(p["image"], p["detail"]) for p in content
+        )
     # `execution`: whether a result's handler was called; an older log has none, which says nothing
     kept = row.get("meta") or {}
     meta = {k: v for k, v in kept.items() if k in _KEEP}

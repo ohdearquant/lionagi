@@ -118,6 +118,8 @@ class ClaudeCode:
     calls: list[dict] = field(
         default_factory=list
     )  # the CLI's result envelope per call, minus the text
+    # the CLI's --effort (low, medium, high, xhigh, max); None = its default
+    effort: str | None = field(default=None, kw_only=True)
     _release: _Release = field(default_factory=_Release, repr=False)
 
     def __post_init__(self) -> None:
@@ -126,10 +128,13 @@ class ClaudeCode:
             raise ClaudeCodeError("claude CLI not found on PATH")
 
     async def __call__(self, messages: list[Message]) -> Reply:
+        _refuse_images(messages, ClaudeCodeError)
         program, note = await self._release.check(self.cli, self.env, self.unmeasured)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         prompt = _transcript(messages[1:] if system else messages)
         args = ["--max-turns", "1"]
+        if self.effort:
+            args += ["--effort", self.effort]
         if system:
             args += ["--system-prompt", system]
         try:
@@ -258,6 +263,7 @@ class ClaudeCodeSession:
             raise ClaudeCodeError("claude CLI not found on PATH")
 
     async def __call__(self, messages: list[Message]) -> Reply:
+        _refuse_images(messages, ClaudeCodeError)
         program, note = await self._release.check(self.cli, self.env, self.unmeasured)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
@@ -892,6 +898,15 @@ def _prompt(messages: list[Message]) -> str:
     return (
         _transcript(messages) if any(m.role == "assistant" for m in messages) else _plain(messages)
     )
+
+
+def _refuse_images(messages: list[Message], error: type[RuntimeError]) -> None:
+    """Refuses a view that holds an image before anything is started: the program is handed text, and an
+    image left out would be answered for as if it had been seen (ADR-0158 D7)."""
+    if any(m.parts for m in messages):
+        raise error(
+            "the conversation holds an image, and this backend hands its program text alone"
+        )
 
 
 def _plain(messages: list[Message]) -> str:

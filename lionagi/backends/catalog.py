@@ -23,6 +23,8 @@ from typing import Any
 
 from .anthropic import Anthropic
 from .credentials import Environment
+from .gemini import Gemini
+from .openai_responses import OpenAIResponses
 from .openrouter import ChatCompletions, OpenRouter
 
 __all__ = (
@@ -75,6 +77,8 @@ class Provider:
     factory: Callable[..., Any]
     aliases: tuple[str, ...] = ()
     models: Mapping[str, Model] = field(default_factory=dict)
+    # whether the provider refuses a request that names no output limit
+    limit_required: bool = False
 
     def __post_init__(self):
         if not callable(self.factory):
@@ -162,14 +166,16 @@ class Catalog:
         The name splits at its first '/', so a model that carries its own slash, as OpenRouter's
         `deepseek/deepseek-v4` does, is kept whole. The output limit sent is the model's ceiling where
         the catalog names one and DEFAULT_MAX_TOKENS where it does not; a `max_tokens` the caller
-        passes is sent as asked, and refused when it is over the ceiling. The input ceiling the
-        backend refuses a request over is the model's context window, None where the catalog names
-        none; a `max_input_tokens` the caller passes is used as asked, and refused when it is over
-        the window, and `max_input_tokens=None` checks nothing (lionagi ADR-0130 D1). The ceiling bounds
-        an estimate, `o200k_base` tokens times the provider's own count per token as learned from the
-        requests it has answered, so a first request the provider counts higher can pass. Where the window
-        holds the output as well as the input, a ceiling at the window leaves no room for the answer:
-        a caller that wants that room passes a ceiling under the window by the output it expects."""
+        passes is sent as asked, and refused when it is over the ceiling. `max_tokens=None` sends no
+        limit, so the provider's own applies, except to a provider that requires one, which is sent
+        the default (lionagi ADR-0158 D2). The input ceiling the backend refuses a request over is the
+        model's context window, None where the catalog names none; a `max_input_tokens` the caller
+        passes is used as asked, and refused when it is over the window, and `max_input_tokens=None`
+        checks nothing (lionagi ADR-0130 D1). The ceiling bounds an estimate, `o200k_base` tokens times
+        the provider's own count per token as learned from the requests it has answered, so a first
+        request the provider counts higher can pass. Where the window holds the output as well as the
+        input, a ceiling at the window leaves no room for the answer: a caller that wants that room
+        passes a ceiling under the window by the output it expects."""
         if model is None:
             name, _, model = name.partition("/") if isinstance(name, str) else (name, "", "")
         if not isinstance(model, str) or not model.strip():
@@ -184,14 +190,16 @@ class Catalog:
                 "build ChatCompletions with its url and its credentials"
             )
         facts = provider.model(model)
-        asked = options.pop("max_tokens", None)
-        if asked is not None and (type(asked) is not int or asked <= 0):
-            raise CatalogError(f"max_tokens is a positive int, not {asked!r}")
-        if asked is not None and facts.max_output is not None and asked > facts.max_output:
+        default = facts.max_output or DEFAULT_MAX_TOKENS
+        limit = options.pop("max_tokens", default)
+        if limit is None:
+            limit = default if provider.limit_required else None
+        elif type(limit) is not int or limit <= 0:
+            raise CatalogError(f"max_tokens is a positive int or None, not {limit!r}")
+        elif facts.max_output is not None and limit > facts.max_output:
             raise CatalogError(
-                f"{provider.key}/{model}: max_tokens {asked} is over the model's ceiling of {facts.max_output}"
+                f"{provider.key}/{model}: max_tokens {limit} is over the model's ceiling of {facts.max_output}"
             )
-        limit = asked if asked is not None else facts.max_output or DEFAULT_MAX_TOKENS
         window = facts.context_window
         ceiling = options.pop("max_input_tokens", window)
         if ceiling is not None and (type(ceiling) is not int or ceiling <= 0):
@@ -250,6 +258,42 @@ _ANTHROPIC_MODELS = {
 }
 
 
+# input tokens each OpenAI model accepts, carried from lionagi 1.x's table for that provider
+_OPENAI_MODELS = {
+    "gpt-6.1-sol": Model(context_window=1050000),
+    "gpt-6.1-terra": Model(context_window=1050000),
+    "gpt-6-astra": Model(context_window=1050000),
+    "gpt-6-sol": Model(context_window=1050000),
+    "gpt-6-luna": Model(context_window=1050000),
+    "gpt-5.5": Model(context_window=1000000),
+    "gpt-5.4-mini": Model(context_window=1000000),
+    "gpt-5.4": Model(context_window=1048576),
+    "gpt-5": Model(context_window=1000000),
+    "gpt-4.1-mini": Model(context_window=1000000),
+    "gpt-4.1-nano": Model(context_window=1000000),
+    "gpt-4.1": Model(context_window=1000000),
+    "gpt-4o-mini": Model(context_window=128000),
+    "gpt-4o": Model(context_window=128000),
+    "gpt-4-turbo": Model(context_window=128000),
+    "gpt-4": Model(context_window=128000),
+    "o4-mini": Model(context_window=200000),
+    "o3-mini": Model(context_window=200000),
+    "o3": Model(context_window=200000),
+    "o1-pro": Model(context_window=200000),
+    "o1-mini": Model(context_window=128000),
+    "o1": Model(context_window=200000),
+}
+
+
+# input tokens each Gemini model accepts, carried from lionagi 1.x's table for that provider
+_GEMINI_MODELS = {
+    "gemini-3.8-flash": Model(context_window=1048576),
+    "gemini-2.5-flash": Model(context_window=1048576),
+    "gemini-2.5-pro": Model(context_window=1048576),
+    "gemini-2.0-flash": Model(context_window=1048576),
+}
+
+
 def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[..., ChatCompletions]:
     """The OpenAI-compatible backend for one server: its endpoint, the variable its key is read from
     (None for a server that takes no key), and any setting it needs beyond the defaults."""
@@ -257,12 +301,18 @@ def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[...
     return partial(ChatCompletions, url=url, routing=False, credentials=credentials, **settings)
 
 
-# the backends offered (ADR-0157 D7, D9): Anthropic's Messages endpoint, and one chat-completions
-# server per provider, each at the endpoint and key variable lionagi 1.x used for it
+# the backends offered (ADR-0157 D7, D9): Anthropic's Messages endpoint, OpenAI's Responses endpoint,
+# Google's Gemini endpoint, and one chat-completions server per other provider, at the endpoint and key
+# variable lionagi 1.x used for it
 CATALOG = Catalog(
     providers=(
-        Provider(key="openrouter", factory=OpenRouter, models=_OPENROUTER_MODELS),
-        Provider(key="anthropic", factory=Anthropic, models=_ANTHROPIC_MODELS),
+        Provider(
+            key="openrouter",
+            aliases=("open-router",),
+            factory=OpenRouter,
+            models=_OPENROUTER_MODELS,
+        ),
+        Provider(key="anthropic", factory=Anthropic, models=_ANTHROPIC_MODELS, limit_required=True),
         Provider(
             key="openai",
             # its newer models take the output limit only under this name
@@ -272,6 +322,8 @@ CATALOG = Catalog(
                 limit_field="max_completion_tokens",
             ),
         ),
+        Provider(key="openai_responses", factory=OpenAIResponses, models=_OPENAI_MODELS),
+        Provider(key="gemini", aliases=("gemini-api",), factory=Gemini, models=_GEMINI_MODELS),
         Provider(
             key="deepseek",
             factory=_compatible("https://api.deepseek.com/v1/chat/completions", "DEEPSEEK_API_KEY"),
@@ -282,7 +334,7 @@ CATALOG = Catalog(
         ),
         Provider(
             key="nvidia_nim",
-            aliases=("nvidia",),
+            aliases=("nvidia", "nim"),
             factory=_compatible(
                 "https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_NIM_API_KEY"
             ),
