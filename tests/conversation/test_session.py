@@ -315,6 +315,7 @@ def test_the_messages_of_the_branches_come_together_each_once(kinds):
     assert [m.id for m in session.concat_messages([two.id, one])] == [ids[1], ids[0], ids[2]]
     assert [m.id for m in session.concat_messages([one])] == [ids[0], ids[2]]
     assert session.concat_messages().item_type == {RoledMessage}
+    assert len(session.concat_messages([])) == len(session.to_df([])) == 0  # none is not all
     assert len(session.to_df()) == 3 and len(session.to_df([one.id])) == 2
     with pytest.raises(ValueError, match="Branch does not exist"):
         session.concat_messages([one, kinds.Branch()])

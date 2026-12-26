@@ -349,7 +349,7 @@ class Session(Node, Relational):
             _warn_inert_param("concat_messages", "exclude_clone")
         if exclude_load is not None:
             _warn_inert_param("concat_messages", "exclude_load")
-        branches = list(branches or self.branches)
+        branches = list(self.branches if branches is None else branches)
 
         if any(i not in self.branches for i in branches):
             raise ValueError("Branch does not exist.")

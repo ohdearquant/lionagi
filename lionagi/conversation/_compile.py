@@ -132,13 +132,14 @@ def compile_chat(
     blocks: Sequence[str] = (),
     model: Any = None,
 ) -> Compiled:
-    """The messages of `progression`, or of the Branch's own view, then `instruction`.
+    """The messages of `progression`, which may be none, or else of the Branch's own view, then `instruction`.
 
     The system message is shown at the head of the first instruction. When that one has `plain_content`,
     which is shown as it is and in place of everything else the instruction holds, the model does not see
     the system message, as in 1.x.
 
-    `blocks` are what the context providers gathered for this call. `model` says how much of a tool's
+    `blocks` are what the context providers gathered for this call. They are shown before the guidance, or
+    before the plain content of an instruction that has it. `model` says how much of a tool's
     result it is shown (`tool_result_max_chars`).
     """
     projection = _projection_session(branch, model)
@@ -146,7 +147,7 @@ def compile_chat(
     entries: list[_Entry] = []
     results: list[ActionResponse] = []
     asked = False  # whether the message before is an instruction, itself shown or not
-    for uid in progression or branch.progression:
+    for uid in branch.progression if progression is None else progression:
         message = stored[uid]
         if isinstance(message, ActionResponse):
             results.append(message)

@@ -283,8 +283,8 @@ class TestEdgeCasesAndErrors:
         for branch in (session.default_branch, session.new_branch()):
             branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
 
-        assert len(session.concat_messages()) == len(session.concat_messages([])) == 2
-        assert len(session.to_df()) == 2
+        assert len(session.concat_messages()) == len(session.to_df()) == 2
+        assert len(session.concat_messages([])) == len(session.to_df([])) == 0
 
     def test_to_df_conversion(self):
         session = Session()

@@ -1,6 +1,7 @@
 """`iModel`, the way to name a model (ADR-0158 D6)."""
 
 import json
+import traceback
 from types import SimpleNamespace
 
 import pytest
@@ -368,6 +369,18 @@ def test_a_description_is_plain_data_and_comes_back():
     for given in ({}, {"model": "codex/gpt-6-luna-high"}, {"model": "anthropic/claude-opus-5-5"}):
         made = iModel(**given)
         assert iModel.from_dict(made.to_dict()).to_dict() == made.to_dict()
+
+
+@pytest.mark.parametrize("user", ["someone:a-made-up-word", "a-made-up-word"])
+@pytest.mark.parametrize("provider", ["openai", "mine", "anthropic", "gemini", "codex"])
+def test_no_model_has_an_address_with_a_user_in_it(provider, user, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
+    given = {"model": "m", "openai_compatible": provider == "mine"}
+    with pytest.raises(ValueError) as refused:
+        iModel(provider=provider, base_url=f"https://{user}@gateway.example/v1", **given)
+    assert "a-made-up-word" not in "".join(traceback.format_exception(refused.value))
+    if provider in ("openai", "mine"):  # it is the user that is refused there
+        iModel(provider=provider, base_url="https://gateway.example/v1", **given)
 
 
 def test_a_stored_address_is_sent_no_key_it_was_not_given(monkeypatch):

@@ -92,7 +92,7 @@ def outcome(make):
 
 
 def in_1x(b, asked, shown, blocks, model):
-    param = ChatParam(**({"progression": shown} if shown else {}))
+    param = ChatParam(**({} if shown is None else {"progression": shown}))
     _, request, *_ = _prepare_run_kwargs(
         b, asked, param, ins=asked, context_blocks=blocks, imodel=model
     )
@@ -110,13 +110,28 @@ def test_plain_content_is_shown_in_place_of_the_system_message():
     after = b.msgs.create_instruction(instruction="two")
     model = SimpleNamespace(tool_result_max_chars=None)
     for made in (in_1x, compiled):
-        assert made(b, plain, [], None, model) == [("user", "just this")]
-        assert "You are x." in made(b, after, [], None, model)[0][1]
+        assert made(b, plain, None, None, model) == [("user", "just this")]
+        assert "You are x." in made(b, after, None, None, model)[0][1]
     b.messages.include(plain)
     b.messages.include(AssistantResponse.from_response("yes"))
     for made in (in_1x, compiled):
-        said = [text for _, text in made(b, after, [], None, model)]
+        said = [text for _, text in made(b, after, None, None, model)]
         assert said[:2] == ["just this", "yes"] and "You are x." not in said[2]
+
+
+def test_an_empty_progression_shows_no_earlier_message():
+    b = OldBranch()
+    b.messages.include(b.msgs.create_instruction(instruction="before"))
+    b.messages.include(AssistantResponse.from_response("yes"))
+    asked = b.msgs.create_instruction(instruction="now")
+    plain = SimpleNamespace(tool_result_max_chars=None)
+    cached = SimpleNamespace(
+        tool_result_max_chars=None, endpoint=SimpleNamespace(places_prompt_cache=True)
+    )
+    for made, model in ((in_1x, plain), (in_1x, cached), (compiled, plain)):
+        said = str(made(b, asked, [], None, model))
+        assert "now" in said and "before" not in said
+        assert "before" in str(made(b, asked, None, None, model))
 
 
 @pytest.mark.parametrize("hundred", range(6))
@@ -126,8 +141,9 @@ def test_the_request_is_the_one_1x_makes(hundred):
         r = random.Random(seed)
         b = conversation(r)
         asked = instruction(r, b.msgs.create_instruction)
-        shown = [uid for uid in b.msgs.progression if r.random() < 0.6] if r.random() < 0.3 else []
-        if r.random() < 0.2:
+        shown = [uid for uid in b.msgs.progression if r.random() < 0.6]
+        shown = r.choice([None, None, None, None, shown, shown, []])
+        if shown and r.random() < 0.2:
             r.shuffle(shown)
         blocks = r.choice([None, [], ["block one"], ["block a", "block b\nc"], ["  "]])
         model = SimpleNamespace(tool_result_max_chars=r.choice([None, None, 1024, 2048]))

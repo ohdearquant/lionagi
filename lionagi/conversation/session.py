@@ -285,8 +285,9 @@ class Session(Node, Relational):
     # --- all the messages ---------------------------------------------------------------------
 
     def concat_messages(self, branches: Iterable[ID.Ref] | None = None) -> Pile[RoledMessage]:
-        """The messages of `branches`, or of all of them, Branch after Branch and each message once."""
-        chosen = list(branches or self.branches)
+        """The messages of `branches`, or of all of them when none are given, Branch after Branch and each
+        message once."""
+        chosen = list(self.branches if branches is None else branches)
         if any(branch not in self.branches for branch in chosen):
             raise ValueError("Branch does not exist.")
         found = {m.id: m for branch in chosen for m in self.branches[branch].messages}

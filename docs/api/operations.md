@@ -65,7 +65,7 @@ from lionagi.operations.types import ChatParam
 | `recipient` | `SenderRecipient` | `None` | Message recipient identity |
 | `response_format` | `type[BaseModel] \| dict` | `None` | Structured output schema |
 | `structure` | `type[Structure] \| str \| None` | `None` | Structure class or string selector used to render the response format in the instruction |
-| `progression` | `ID.RefSeq` | `None` | Custom message ordering |
+| `progression` | `ID.RefSeq` | `None` | The earlier messages to show, in order. An empty list shows none; left out, the Branch's own are shown |
 | `tool_schemas` | `list[dict]` | `None` | Raw tool schemas (override registered tools) |
 | `images` | `list` | `None` | Image inputs |
 | `image_detail` | `"low" \| "high" \| "auto"` | `None` | Image resolution hint |
