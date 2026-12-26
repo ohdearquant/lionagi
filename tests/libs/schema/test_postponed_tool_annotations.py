@@ -136,6 +136,8 @@ def test_postponed_types_are_inferred_independently_without_evaluation(monkeypat
 NUMBER, TEXT, NULL = ({"type": name} for name in ("number", "string", "null"))
 MAYBE = {"anyOf": [NUMBER, NULL]}
 ONE_OF = {"anyOf": [{"enum": ["a", 2]}, NUMBER]}
+OBJECT, TRUTH = {"type": "object"}, {"type": "boolean"}
+ANYTHING = {"anyOf": [TEXT, NUMBER, TRUTH, OBJECT, {"type": "array", "items": {}}, NULL]}
 
 
 def array(items, count=None, order=None):
@@ -165,7 +167,6 @@ class Item:
         ("Literal['a', 'b']", {**TEXT, "enum": ["a", "b"]}),
         ("Literal['a'] | None", {"anyOf": [{**TEXT, "enum": ["a"]}, NULL]}),
         ("Literal['a', 1, None]", {"enum": ["a", 1, None]}),
-        ("Literal[b'a']", TEXT),  # JSON has no bytes
         ("Annotated[int | None, 'how many']", MAYBE),
         ("list", array({})),
         ("list[int]", array(NUMBER)),
@@ -189,10 +190,16 @@ class Item:
         ("list[tuple[int, str]]", array(array({"anyOf": [NUMBER, TEXT]}, 2, "number, string"))),
         ("dict[str, int]", {"type": "object"}),
         ("typing.Dict[str, int]", {"type": "object"}),
-        # No information is what a parameter without an annotation has.
-        ("Any", TEXT),
-        ("typing.Any", TEXT),
-        ("Any | None", TEXT),
+        ("Any", ANYTHING),
+        ("typing.Any", ANYTHING),
+        ("Any | None", ANYTHING),
+        ("Optional[Any]", ANYTHING),
+        ("Union[Any, Literal[b'a']]", ANYTHING),
+        # What JSON has no value for is sent as a parameter without an annotation is.
+        ("Literal[b'a']", TEXT),
+        ("Literal[b'a'] | int", TEXT),
+        ("list[Literal[b'a']]", array({})),
+        ("tuple[int, Literal[b'a']]", array({}, 2, "number, anything")),
     ],
 )
 @pytest.mark.parametrize("postponed", [False, True])
@@ -205,6 +212,33 @@ def test_a_typing_construct_gives_a_json_schema(spelled, schema, postponed):
     params = function_to_schema(names["sample"])["function"]["parameters"]
     assert params["properties"] == {"item": {"description": None, **schema}}
     assert params["required"] == ["item"]
+
+
+def test_a_schema_is_the_callers_to_change():
+    def sample(item: typing.Any):
+        pass
+
+    def given():
+        return function_to_schema(sample)["function"]["parameters"]["properties"]["item"]
+
+    given()["anyOf"].clear()
+    assert given() == {"description": None, **ANYTHING}
+
+
+def test_a_deeply_nested_tuple_is_read_once():
+    nested = int
+    for _ in range(60):
+        nested = tuple[nested, str]
+
+    def sample(item):
+        pass
+
+    sample.__annotations__["item"] = nested
+    schema = function_to_schema(sample)["function"]["parameters"]["properties"]["item"]
+    for _ in range(60):
+        assert schema["minItems"] == 2
+        schema = schema["items"]["anyOf"][0]
+    assert schema == NUMBER
 
 
 def test_the_order_of_a_tuple_is_said_after_what_the_docstring_says():

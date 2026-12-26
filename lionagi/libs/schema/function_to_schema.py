@@ -127,46 +127,48 @@ def _read(annotation: Any) -> tuple[str | None, tuple[Any, ...]]:
     return name, get_args(annotation) or empty
 
 
-def _any_of(annotations: tuple[Any, ...]) -> dict[str, Any]:
+def _any_of(schemas: list[dict[str, Any] | None]) -> dict[str, Any] | None:
+    if {} in schemas:
+        return {}
+    if None in schemas:
+        return None
     options: list[dict[str, Any]] = []
-    for annotation in annotations:
-        schema = _schema_of(annotation)
-        if not schema:
-            return {}
+    for schema in schemas:
         options += [one for one in schema.get("anyOf", [schema]) if one not in options]
     return options[0] if len(options) == 1 else {"anyOf": options}
 
 
-def _schema_of(annotation: Any) -> dict[str, Any]:
-    """The JSON schema of the values an annotation allows, empty where it says nothing."""
+def _schema_of(annotation: Any) -> dict[str, Any] | None:
+    """The JSON schema of the values an annotation allows: empty where it allows all, None where it cannot be read."""
     name, args = _read(annotation)
     if name == "Annotated" and args:
         return _schema_of(args[0])
     if name == "Union" and args:
-        return _any_of(args)
+        return _any_of([_schema_of(arg) for arg in args])
     if name == "Optional" and args:
-        return _any_of((args[0], None))
+        return _any_of([_schema_of(args[0]), {"type": "null"}])
     if name == "Literal" and args:
         kinds = {py_json_msp.get(type(value).__name__) for value in args}
         if None in kinds:  # a value JSON does not have, such as bytes
-            return {}
+            return None
         kind = {"type": kinds.pop()} if len(kinds) == 1 else {}
         return {**kind, "enum": list(args)}
     if name in ("tuple", "Tuple") and args and not _is_ellipsis(args[-1]):
         return _fixed_array(() if args == _NO_ITEMS else args)
     if name in ("list", "tuple", "List", "Tuple"):
-        return {"type": "array", "items": _schema_of(args[0]) if args else {}}
-    if name in (None, "Any"):
+        return {"type": "array", "items": (_schema_of(args[0]) if args else None) or {}}
+    if name == "Any":
         return {}
-    return {"type": py_json_msp.get(name, name)}
+    return {"type": py_json_msp.get(name, name)} if name else None
 
 
 def _fixed_array(places: tuple[Any, ...]) -> dict[str, Any]:
     """An array with one item for each place. What goes where is said in words: `prefixItems` would say it,
     but Gemini takes no such field, and every provider takes a description."""
     count = {"minItems": len(places), "maxItems": len(places)}
-    schema = {"type": "array", "items": _any_of(places) if places else {}, **count}
-    said = [_in_words(_schema_of(place)) for place in places]
+    schemas = [_schema_of(place) for place in places]
+    schema = {"type": "array", "items": (_any_of(schemas) if schemas else None) or {}, **count}
+    said = [_in_words(one or {}) for one in schemas]
     if len(set(said)) > 1:
         schema["description"] = "in this order: " + ", ".join(said)
     return schema
@@ -178,6 +180,21 @@ def _in_words(schema: dict[str, Any]) -> str:
     if "enum" in schema:
         return " or ".join(json.dumps(value) for value in schema["enum"])
     return schema.get("type", "anything")
+
+
+def _anything() -> dict[str, Any]:
+    """Every kind of value JSON has. An empty schema says the same, but Gemini documents a parameter's type as
+    required."""
+    return {
+        "anyOf": [
+            {"type": "string"},
+            {"type": "number"},
+            {"type": "boolean"},
+            {"type": "object"},
+            {"type": "array", "items": {}},
+            {"type": "null"},
+        ]
+    }
 
 
 def _is_ellipsis(argument: Any) -> bool:
@@ -213,7 +230,9 @@ def function_to_schema(
     if not request_options:
         for name, param in sig.parameters.items():
             annotated = param.annotation is not inspect.Parameter.empty
-            schema = (_schema_of(param.annotation) if annotated else {}) or {"type": "string"}
+            schema = _schema_of(param.annotation) if annotated else None
+            if not schema:
+                schema = {"type": "string"} if schema is None else _anything()
             param_description = parametert_description.get(name)
             if order := schema.get("description"):
                 param_description = f"{param_description} ({order})" if param_description else order
