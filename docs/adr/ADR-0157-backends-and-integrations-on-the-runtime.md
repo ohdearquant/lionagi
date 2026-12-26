@@ -1,15 +1,15 @@
 # ADR-0157: Backends and integrations on the runtime
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial: sub-steps 3a to 3d of D7
 - **Area**: service-providers
 - **Date**: 2026-12-20
 - **Relations**: decides step 3 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
   D5, D8 and D9 and Amendment 1 A3 and A7; amends [ADR-0151](ADR-0151-the-language.md) C4 for a
   backend built for native tool calls (D3); restates lion1's records 0009 (backends), 0011 (the box
   and the coding tools), 0023 (the web tools) and 0028 (the Messages backend and the API-key
-  accounts), held under `docs/lion1-adr/`; carries over the designs D5 names, each row of the table
+  accounts), each held under `docs/lion1-adr/` until its sub-step landed (D8); carries over the designs D5 names, each row of the table
   under D9 saying where; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md),
   [ADR-0149](ADR-0149-the-run.md), [ADR-0151](ADR-0151-the-language.md) and
   [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)

@@ -17,6 +17,7 @@ from lionagi.ln import (
     to_list,
 )
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
+from lionagi.ln.types import Undefined
 from lionagi.operations.schema.structure import Structure
 from lionagi.protocols.types import AssistantResponse
 
@@ -284,8 +285,10 @@ async def parse(
         # parse failure, and an unparsed fallback would let the caller go on as if it were.
         raise
     except Exception as e:
-        from lionagi._state_refusal import refusal_in
+        from lionagi._state_refusal import refusal_in, unrecorded
 
+        if unrecorded(e):
+            raise
         refusal = refusal_in(e)
         if refusal is not None:
             # The store refused a write the repair turn made (ADR-0128 D6): the run stops rather
@@ -346,6 +349,25 @@ def _extract_lndl(text: str, operable: "Operable") -> Any:
     return text
 
 
+def _by_field(reply: Any, response_format: Any, params: dict[str, Any]) -> dict[str, Any]:
+    """The reply under the names of the fields it is matched to.
+
+    A field that a reply leaves out keeps the default its model declares. It is given `fill_value` when it
+    has no default, when a value to fill with was named, and when the reply has none of the fields.
+    """
+    keys = response_format.model_fields if isinstance(response_format, type) else response_format
+    if not is_pydantic_model_class(response_format) or params.get("fill_value") is not None:
+        return fuzzy_validate_mapping(reply, keys, **params)
+    found = fuzzy_validate_mapping(reply, keys, **{**params, "fill_value": Undefined})
+    left_out = [name for name, value in found.items() if value is Undefined]
+    for name in left_out:
+        if keys[name].is_required() or len(left_out) == len(keys):
+            found[name] = None
+        else:
+            del found[name]
+    return found
+
+
 def _validate_dict_or_model(
     text: str,
     response_format: type[BaseModel] | dict | Any,
@@ -359,29 +381,13 @@ def _validate_dict_or_model(
             fuzzy_match_params = FuzzyMatchKeysParams(**fuzzy_match_params)
 
         d_ = extract_json(text, fuzzy_parse=True, return_one_if_single=False)
-        dict_, keys_ = None, None
+        dict_ = None
         if d_:
             dict_ = to_list(d_, flatten=True)[0]
         if isinstance(fuzzy_match_params, FuzzyMatchKeysParams):
-            keys_ = (
-                response_format.model_fields
-                if isinstance(response_format, type)
-                else response_format
-            )
-            dict_ = fuzzy_validate_mapping(dict_, keys_, **fuzzy_match_params.to_dict())
+            dict_ = _by_field(dict_, response_format, fuzzy_match_params.to_dict())
         elif fuzzy_match_params:
-            keys_ = (
-                response_format.model_fields
-                if isinstance(response_format, type)
-                else response_format
-            )
-            dict_ = fuzzy_validate_mapping(
-                dict_,
-                keys_,
-                handle_unmatched="force",
-                fill_value=None,
-                strict=False,
-            )
+            dict_ = _by_field(dict_, response_format, {"handle_unmatched": "force"})
         if is_pydantic_model_class(response_format):
             # Isolated from the extraction steps above: by here the JSON was
             # recovered, so anything raised is the schema rejecting the data.

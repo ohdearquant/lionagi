@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import stat
 import time
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,6 +34,8 @@ from .store import (
     OperatorValidationError,
 )
 from .types import OperatorAttachment
+
+_log = logging.getLogger("lionagi.studio.operator.attachments")
 
 _ATTACHMENT_MISSING = "Operator attachment not found."
 _SWEEP_BATCH = 100
@@ -222,7 +225,7 @@ class OperatorAttachments:
     ) -> OperatorAttachment:
         try:
             conversation_id = (await self.store.get_conversation(conversation_id))["id"]
-            limits = OperatorAttachmentLimits.from_environment()
+            limits = _configured_limits()
             key = str(self.store.path())
             staging = _Staging(conversation_id)
             uploads = _STAGING.setdefault(key, [])
@@ -261,6 +264,7 @@ class OperatorAttachments:
         except FileNotFoundError as exc:
             raise OperatorNotFoundError(_ATTACHMENT_MISSING) from exc
         except (OSError, ValueError) as exc:
+            _log.warning("Could not store an Operator attachment.", exc_info=exc)
             raise OperatorStoreError("Could not store the Operator attachment.") from exc
 
     async def _register(
@@ -358,6 +362,9 @@ class OperatorAttachments:
             try:
                 await run_sync(_unlink_file, self.root, row)
             except OSError as exc:
+                # The record is gone but the bytes are still stored, so this is not a success.
+                # The sweep tries the file again once it is old enough.
+                _log.warning("Could not remove an Operator attachment file.", exc_info=exc)
                 raise OperatorStoreError("Could not remove the Operator attachment file.") from exc
 
     async def sweep(self, *, now: float | None = None) -> None:
@@ -376,7 +383,7 @@ class OperatorAttachments:
                 ).fetchall()
                 await db.commit()
                 for row in expired:
-                    await run_sync(_unlink_file, self.root, row)
+                    await _sweep_file(_unlink_file, self.root, row)
                 if len(expired) < _SWEEP_BATCH:
                     break
 
@@ -407,9 +414,26 @@ class OperatorAttachments:
                     referenced = {row[0] for row in retained}
                     for (conversation, name), path in zip(batch, paths, strict=True):
                         if path not in referenced:
-                            await run_sync(
+                            await _sweep_file(
                                 _unlink_older_file, self.root, conversation, name, cutoff
                             )
+
+
+def _configured_limits() -> OperatorAttachmentLimits:
+    """The configured limits; a setting that is not usable is reported by its name."""
+    try:
+        return OperatorAttachmentLimits.from_environment()
+    except ValueError as exc:
+        _log.warning("Refused an Operator attachment: %s", exc)
+        raise OperatorStoreError(f"Operator attachments are misconfigured: {exc}") from exc
+
+
+async def _sweep_file(unlink: Callable[..., None], *args: object) -> None:
+    """Remove one file, logging a failure so that it does not keep the sweep from the others."""
+    try:
+        await run_sync(unlink, *args)
+    except OSError as exc:
+        _log.warning("The sweep could not remove an Operator attachment file.", exc_info=exc)
 
 
 def _publish_file(directory: int, temporary: str, attachment_id: str) -> None:

@@ -53,6 +53,7 @@ WHOLE_USES = {
     _AGENT + "factory.py::create_agent": NOT_A_SPAWN,
     _AGENT + "interactive_sessions.py::resume_session": NOT_A_SPAWN,
     _AGENT + "subscription_accounts.py::logins_dir": NOT_A_SPAWN,
+    "lionhub/src/lionhub/orchestration/scheduler/command_credentials.py::credential_entries": NOT_A_SPAWN,
     _PROVIDERS + "_cli_subprocess.py::claude_code_auth_env": NOT_A_SPAWN,
     _PROVIDERS + "_subagent_admission.py::admit_subagent": NOT_A_SPAWN,
     _PROVIDERS + "_subagent_admission.py::subagent_admission_status": NOT_A_SPAWN,
@@ -76,7 +77,6 @@ WHOLE_USES = {
 SPAWNS_WITHOUT_ENV = {
     "lionagi/_paths.py::_find_git_root": TOOL,
     "lionagi/backends/credentials.py::Keychain._read": TOOL,
-    "lionagi/handlers/code.py::LocalTree.search": TOOL,
     "lionagi/ln/_group_launcher.py::_start_sentinel": "the launcher's own helper",
     "lionagi/ln/_group_launcher.py::main": "becomes the child, in the environment built for it",
     "lionagi/ln/_proc.py::GroupLaunch.spawn._create": "passes on the env its caller names",

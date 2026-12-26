@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, JsonValue
 
+from lionagi._removed import warn_removed
 from lionagi.ln import AlcallParams
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import ModelConfig, Params
@@ -146,6 +147,12 @@ class RunParam(ChatParam):
     persist_dir: str | Path = LIONAGI_HOME / "logs" / "runs"
     snapshot_dir: str | Path | None = None
 
+    def __init__(self, **kwargs: Any):
+        warn_removed("operation-module", name="RunParam", method="run")
+        # `Params.__init__` sets every field of the instance's class, so the three above are set too.
+        # `super()` does not find a class dataclass made again.
+        ChatParam.__init__(self, **kwargs)
+
 
 @dataclass(slots=True, frozen=True, init=False, eq=False)
 class InterpretParam(MorphParam):
@@ -180,6 +187,8 @@ class ActionParam(MorphParam):
     strategy: Literal["concurrent", "sequential"] = "concurrent"
     suppress_errors: bool = True
     verbose_action: bool = False
+    # The names a model was offered, of which it may ask for no other. None when it is not said.
+    offered: frozenset[str] | None = None
 
 
 class Middle(Protocol):

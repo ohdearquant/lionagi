@@ -27,6 +27,7 @@ def _warns(message: str) -> bool:
     [
         "<function BaseEventLoop.__del__ at 0x10f3a2e80>",
         "<socket.socket fd=7, family=1, type=1, proto=0>",
+        "<function _SelectorTransport.__del__ at 0x10f3a2e80>",
     ],
 )
 def test_a_loop_or_a_socket_another_module_leaked_is_ignored(obj):
@@ -38,7 +39,6 @@ def test_a_loop_or_a_socket_another_module_leaked_is_ignored(obj):
     "obj",
     [
         "<function Bad.__del__ at 0x10f3a2e80>",
-        "<function _SelectorTransport.__del__ at 0x10f3a2e80>",
         "<coroutine object run at 0x10f3a2e80>",
     ],
 )

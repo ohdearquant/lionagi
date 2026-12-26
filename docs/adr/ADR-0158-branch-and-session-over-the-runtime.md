@@ -1,8 +1,13 @@
 # ADR-0158: Branch and Session over the runtime
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial; parts 4a to 4e are in, so `lionagi.conversation` holds `Branch`,
+  `Session` and `iModel`, and 1.x warns of each row of D9 and of Amendment 1 (`lionagi/_removed.py::REMOVED`).
+  The change that moves the public names is not. P2's
+  measurement repeated on the runtime: the 400 chats hold 3.49 MB in the in-memory store, where they held
+  206 MB, and take 2.40 MB in a SQLite file, where they took 338 MB. The Branch of D5 compares with its last
+  4 runs, `_RUNS_KEPT` in `lionagi/conversation/branch.py`
 - **Area**: session-branch
 - **Date**: 2026-12-25
 - **Relations**: decides step 4 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -13,6 +18,35 @@
   its D3 on where native tool calling is chosen; depends on
   [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
   [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
+
+## Amendment 1 (2026-12-26): what comparing the two classes found
+
+D9's rows came from reading the code. For the warnings a test compares the classes themselves
+(`tests/conversation/test_removed_uses.py`): every public name and argument, every provider and endpoint of the
+1.x catalog, every option of a command-line agent, and the kinds of address a program may give. It fails when
+2.0.0 refuses something and 1.x does not say so, and when 1.x warns of something 2.0.0 takes. It found the losses
+below, which are added to D9 on the same terms: 1.6.0, the next 1.x release, warns of each before 2.0.0 is out.
+
+| Removed in 2.0.0 | Use instead | 1.6.0 warns |
+|---|---|---|
+| the providers `lattice` and `ag2`, and the `generate` endpoint of Ollama | a backend given as `chat_model`; `base_url=` with `openai_compatible=True` for a server that speaks the OpenAI chat protocol | when the model is made |
+| a path other than `chat` at a server given by `base_url=` | `chat/completions` there; a backend given as `chat_model` for another path | when the model is made |
+| a `base_url=` with a query, a fragment or a user in it, or of another machine over plain http | an https address, or a port of this machine forwarded to that one; a server on this machine is still taken over plain http | when the model is made |
+| an `iModel` that names no model, for a provider other than the one the settings name | `model=` | when the model is made |
+| `retry_config` and `circuit_breaker` | `max_retries=` | when either is given |
+| the options of `claude_code` and `codex` beyond the model, the effort, `timeout`, `env` and the program itself, such as `permission_mode`, `allowed_tools`, `mcp_config` and `sandbox` | the tools of the Branch, which 2.0.0 offers the agent; the agent runs with none of its own, and `codex` in its read-only sandbox | when one is given, to the model or to a call |
+| `api_key=`, `base_url=` and `max_input_tokens=` for a command-line agent, which has a login, a server and a window of its own | a key or an address in `env=` | when one is given |
+| the `iModel` attributes `calls_sent`, `executor`, `exit_hook`, `hook_registry`, `input_cap_refusal`, `input_token_scale`, `provider_catalog`, `provider_session_id`, `request_options` and `streaming_process_func`, and `endpoint`, which is an `Endpoint` in 1.x and the endpoint's name in 2.0.0 | `model_name`, `is_cli` and `provider_metadata`, which stay | when a program reads or sets one |
+| the arguments of `iModel.to_dict`, and `provider_catalog=` and `allow_local_network=` of `iModel.from_dict`, with `provider_catalog=` of `Branch.from_dict` | the call without them | when one is given |
+| `lookup_context_window`, `get_context_window` and `get_token_budget`, and the option `context_window` | `max_input_tokens=` on the model, and `Branch.token_budget` | when called or given |
+
+**Two warnings of 1.5.0 are withdrawn.** One said that 2.0.0 stops selecting an endpoint by the provider's name,
+and the other that it stops reading a model's window from the catalog. 2.0.0 does both. The first is what D6 asks
+for. A program that followed either and passes `provider_catalog=` is told to leave it out again.
+
+**Whose use a warning is about.** It names the program's own line, also where the use is found deep in a call, and
+it is said only of the program's own uses. lionagi's are not the program's to change. Neither are those of the hub,
+Studio and `li`, which ship with 1.x and leave with it.
 
 ## Context
 
@@ -155,7 +189,9 @@ how many of the entries of that run's history open this one. The store writes on
 them, and `history` reads the others through the reference. The reference is about storage and says
 nothing about lineage. `continues` keeps its meaning, the edge of an explicit resume, and a run has one
 of the two or neither. The two fields are written with the run's first entries, in one write, and a
-store refuses a reference to a run it does not hold or to more entries than it has.
+store refuses a reference to a run it does not hold or to more entries than it has. The writer also gives
+the last entry it replays, and a store that holds another at that place, by its kind or its content,
+refuses the write.
 
 A Branch passes the reference when the conversation it compiled begins with entries an earlier run
 holds, up to the first one that differs. That conversation is compiled from messages, so it holds
@@ -215,7 +251,8 @@ an `Endpoint`. Both were right for a 2.0 made of the 1.x service layer. In liona
 core's own, so the name resolves with no argument, and it holds neither the hub's manifest nor
 `Endpoint`. What ADR-0145 D1 removes stays removed: the hub is never searched for a provider, and a
 plugin adds none by itself. The next 1.x release says this in place of the present text, and warns a
-caller who passes `provider_catalog=` or an `Endpoint`.
+caller who passes `provider_catalog=` or an `Endpoint`. **Amended by Amendment 1:** a caller who passes
+neither is told nothing.
 
 ### D7: an input may hold images
 
@@ -263,7 +300,9 @@ How the ones with a counterpart in the runtime are carried:
   `emit`, `authorize` and the capabilities keep their rules, and `Session.observe`, `route` and `gate`
   theirs. The runtime's bus stays the actor's own and is not the Session's.
 - **Cloning and loading.** A clone has its own actor, its own store and a copy of the messages, and
-  shares no run. `to_dict` writes the messages, the model descriptions and the metadata, and no run:
+  shares no run. **Amended by [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)
+  Amendment 3:** the store is its own until it joins a Session, and a clone a flow makes has the flow's.
+  `to_dict` writes the messages, the model descriptions and the metadata, and no run:
   a store keeps those.
 
 ### D9: what a 1.x program loses, and the warning each loss owes
@@ -271,7 +310,7 @@ How the ones with a counterpart in the runtime are carried:
 ADR-0145 D1 is a closed list, and its D3 asks for a warning in a released 1.x for each loss. These rows
 are added to that list. ADR-0157 D9 decided most of them without naming the warning. None of these
 warnings is in 1.5.0, so they ship in the next 1.x release, and the 2.0.0 candidate waits for that
-release.
+release. **Amendment 1** adds ten rows.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|

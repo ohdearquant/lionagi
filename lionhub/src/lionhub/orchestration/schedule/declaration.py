@@ -128,6 +128,17 @@ class CommandTarget(BaseModel):
     kind: Literal["command"]
     executable: str
     args: list[str] = Field(default_factory=list)
+    # A list of variable names, checked by normalize_pass_env and not by type: a type error
+    # quotes what was written, and a key pasted here must not be printed.
+    passEnv: Any = None  # noqa: N815 - matches the YAML document's camelCase field
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        # Left out when empty, so a document without it keeps its digest.
+        data = handler(self)
+        if not self.passEnv:
+            data.pop("passEnv", None)
+        return data
 
 
 Target = Annotated[
@@ -554,7 +565,10 @@ def _resolve_command_target(target: CommandTarget) -> dict[str, Any]:
         _validate_action_command,
         _validate_command_allowlisted,
     )
-    from lionhub.orchestration.schedule.validation import _svc_validate_command_args
+    from lionhub.orchestration.schedule.validation import (
+        _svc_validate_command_args,
+        normalize_pass_env,
+    )
 
     _validate_action_command(target.executable)
     _validate_command_allowlisted(target.executable)
@@ -563,7 +577,11 @@ def _resolve_command_target(target: CommandTarget) -> dict[str, Any]:
     # author-written, the point of a command runner. Flag safety for a
     # `{{var}}` element is enforced against the rendered value at fire time.
     _svc_validate_command_args(list(target.args))
-    return {"kind": "command", "executable": target.executable, "args": list(target.args)}
+    resolved = {"kind": "command", "executable": target.executable, "args": list(target.args)}
+    pass_env = normalize_pass_env(target.passEnv, "target.passEnv", action_kind="command")
+    if pass_env is not None:
+        resolved["passEnv"] = pass_env
+    return resolved
 
 
 def _resolve_target(target: Target, manifest_dir: Path, cwd: Path) -> dict[str, Any]:
@@ -660,6 +678,7 @@ def _to_db_fields(
         "action_playbook": None,
         "action_command": None,
         "action_command_args": [],
+        "action_pass_env": None,
         "action_flow_yaml": None,
     }
 
@@ -703,6 +722,7 @@ def _to_db_fields(
     elif resolved_target["kind"] == "command":
         fields["action_command"] = resolved_target["executable"]
         fields["action_command_args"] = resolved_target["args"]
+        fields["action_pass_env"] = resolved_target.get("passEnv")
 
     return fields
 
@@ -886,6 +906,19 @@ class PlanEntry:
     claimed_updated_at: float | None = None
     # (stored, declared) action_model when an UPDATE changes it.
     model_change: tuple[str | None, str | None] | None = None
+    # (gained, lost) credential names when a CREATE or an UPDATE changes the list.
+    pass_env_change: tuple[list[str], list[str]] | None = None
+
+
+def _pass_env_change(
+    row: dict[str, Any] | None, resolved: ResolvedMember
+) -> tuple[list[str], list[str]] | None:
+    """The credential names this member's list gains and loses against the stored *row*."""
+    stored = set((row or {}).get("action_pass_env") or ())
+    declared = set(resolved.db_fields.get("action_pass_env") or ())
+    if stored == declared:
+        return None
+    return sorted(declared - stored), sorted(stored - declared)
 
 
 # The columns that record the parts of a declared row's name. Every write of a member
@@ -1024,6 +1057,7 @@ _LAUNCH_READERS: dict[str, tuple[frozenset[str] | None, frozenset[str] | None]] 
     # to the spec file it passes. No other kind consults them at all.
     "action_command": (frozenset({"command"}), None),
     "action_command_args": (frozenset({"command"}), None),
+    "action_pass_env": (frozenset({"command"}), None),
     "action_flow_yaml": (frozenset({"flow_yaml"}), None),
     # The fire registers a terminal callback on the invocation it spawns; only
     # both halves together register anything, which _adopt_comparable reads.
@@ -1335,6 +1369,9 @@ def _adopt_comparable(name: str, schedule: dict[str, Any], value: Any) -> Any:
         # A row may store no list at all; the launch and the export read that as
         # no arguments, and a member always declares a list.
         return list(value or [])
+    if name == "action_pass_env":
+        # The launch reads the names as a set, and an empty list as none.
+        return sorted(set(value)) if value else None
     return value
 
 
@@ -1411,6 +1448,53 @@ async def _adopt_spec_differences(
         ):
             differences.append((name, current, declared))
     return differences
+
+
+def _live_column_differences(row: dict[str, Any], member: ScheduleMember) -> list[str]:
+    """The columns in which a managed row would launch differently from its stored spec.
+
+    The columns are compiled again from the resolution stored with *member* at the last
+    write, never from the profile, flow file or manifest it was read from, so a change to
+    one of those is not a difference. A column no launch of the row reads is not compared.
+    Names only: a column can hold a credential. Raises ``ValueError`` for a row whose
+    stored resolution cannot be compiled.
+    """
+    stored = row.get("resolved_target")
+    try:
+        trigger, target, execution = stored["trigger"], stored["target"], stored["execution"]
+        expected = _to_db_fields(
+            trigger, target, member, Path(execution["cwd"]), execution["project"]
+        )
+        expected["resolved_timezone"] = trigger.get("timezone")
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ValueError("the row stores no usable resolution to compare with") from exc
+    instant = expected.get("next_fire_at")
+    if (
+        instant is not None
+        and row.get("next_fire_at") is None
+        and instant <= time.time()
+        and (
+            row.get("missed_fire_policy") == "skip" or (row.get("last_fired_at") or 0.0) >= instant
+        )
+    ):
+        # A one-shot whose instant has passed, fired then or skipped, has no instant left and may
+        # be disabled. One cleared while its instant is ahead has lost its run, whatever it fired
+        # before: a write that gives it a new instant keeps the old `last_fired_at`.
+        del expected["next_fire_at"], expected["enabled"]
+    if target["kind"] == "playbook" and "prompt" not in target and row.get("action_prompt") == "":
+        # An older spec could not record an empty play input.
+        del expected["action_prompt"]
+    declared = {**row, **expected}
+    names = {
+        name
+        for name, value in expected.items()
+        if _adopt_comparable(name, row, row.get(name)) != _adopt_comparable(name, declared, value)
+    }
+    names.update(name for name, _ in _adopt_undeclared_values(row))
+    if _digest_of(stored) != row.get("resolved_digest"):
+        # The stored resolution is itself read at launch, for a playbook's arguments.
+        names.add("resolved_target")
+    return sorted(names)
 
 
 async def _adopt_undeclarable(
@@ -1835,7 +1919,14 @@ async def build_plan(
                 else None
             )
             if candidate is None:
-                plan.append(PlanEntry(qualified, "CREATE", resolved=resolved))
+                plan.append(
+                    PlanEntry(
+                        qualified,
+                        "CREATE",
+                        resolved=resolved,
+                        pass_env_change=_pass_env_change(None, resolved),
+                    )
+                )
                 continue
             plan.append(
                 await _adopt_plan_entry(
@@ -1943,6 +2034,7 @@ async def build_plan(
                     model_change=(
                         (stored_model, declared_model) if stored_model != declared_model else None
                     ),
+                    pass_env_change=_pass_env_change(existing_row, resolved),
                 )
             )
 

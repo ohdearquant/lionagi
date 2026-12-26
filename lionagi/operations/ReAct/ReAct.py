@@ -13,12 +13,11 @@ from lionagi._provider_errors import ProviderError
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.models.field_model import FieldModel
+from lionagi.protocols.messages._context import _react_context
 from lionagi.service._prompt_cache import cache_intent
-from lionagi.service.imodel import iModel
 
 from .._defaults import make_parse_param
 from .._turn_origin import TurnOrigin
-from ..chat._prepare import _react_context
 from ..fields import Instruct
 from ..types import ActionParam, ChatParam, HandleValidation, InterpretParam, ParseParam
 from .utils import Analysis, ReActAnalysis
@@ -26,9 +25,32 @@ from .utils import Analysis, ReActAnalysis
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from lionagi.service.imodel import iModel
     from lionagi.session.branch import Branch
 
 B = TypeVar("B", bound=type[BaseModel])
+
+
+def _merge_instruct(
+    instruct: "Instruct | dict[str, Any] | None",
+    instruction=None,
+    guidance=None,
+    context=None,
+) -> dict:
+    """Normalize instruct to a dict, overlaying loose instruction fields."""
+    if isinstance(instruct, Instruct):
+        merged = instruct.to_dict()
+    elif instruct:
+        merged = dict(instruct)
+    else:
+        merged = {}
+    if instruction is not None:
+        merged["instruction"] = instruction
+    if guidance is not None:
+        merged["guidance"] = guidance
+    if context is not None:
+        merged["context"] = context
+    return merged
 
 
 def _react_options(arguments: dict[str, Any], *, verbose_analysis: bool) -> dict[str, Any]:
@@ -64,7 +86,7 @@ async def ReAct(  # noqa: N802  # public name is the ReAct acronym
     interpret_domain: str | None = None,
     interpret_style: str | None = None,
     interpret_sample: str | None = None,
-    interpret_model: iModel | None = None,
+    interpret_model: "iModel | None" = None,
     interpret_kwargs: dict | None = None,
     tools: Any = None,
     tool_schemas: Any = None,
@@ -77,11 +99,12 @@ async def ReAct(  # noqa: N802  # public name is the ReAct acronym
     response_kwargs: dict | None = None,
     display_as: Literal["json", "yaml"] = "yaml",
     return_analysis: bool = False,
-    analysis_model: iModel | None = None,
+    analysis_model: "iModel | None" = None,
     verbose_analysis: bool = False,
     verbose_length: int | None = None,
     include_token_usage_to_model: bool = True,
     continue_after_failed_response: bool = False,
+    between_rounds: Callable[["Branch", int], Awaitable[str | None]] | None = None,
     **kwargs,
 ):
     """ReAct reasoning loop with legacy API - wrapper around ReAct_v1."""
@@ -102,7 +125,7 @@ async def ReAct(  # noqa: N802  # public name is the ReAct acronym
         branch,
         **prepared,
         return_analysis=return_analysis,
-        between_rounds=kwargs.get("between_rounds"),
+        between_rounds=between_rounds,
     )
 
 
@@ -115,7 +138,7 @@ def prepare_react_kw(  # noqa: N802
     interpret_domain: str | None = None,
     interpret_style: str | None = None,
     interpret_sample: str | None = None,
-    interpret_model: iModel | None = None,
+    interpret_model: "iModel | None" = None,
     interpret_kwargs: dict | None = None,
     tools: Any = None,
     tool_schemas: Any = None,
@@ -127,7 +150,7 @@ def prepare_react_kw(  # noqa: N802
     max_extensions: int | None = 3,
     response_kwargs: dict | None = None,
     display_as: Literal["json", "yaml"] = "yaml",
-    analysis_model: iModel | None = None,
+    analysis_model: "iModel | None" = None,
     verbose_analysis: bool = False,
     verbose_length: int | None = None,
     include_token_usage_to_model: bool = True,
@@ -164,7 +187,7 @@ def prepare_react_kw(  # noqa: N802
     # only on extension rounds. The first round is where the model answers
     # `extension_needed`, so withholding schemas there lets it conclude it has no
     # tools, answer False, and end the loop before the round that would show it any.
-    if tools is not None or tool_schemas is not None or branch.acts.registry:
+    if tools is not None or tool_schemas is not None or branch._action_manager.registry:
         from ..act.act import _get_default_call_params
 
         action_param = ActionParam(
@@ -181,7 +204,7 @@ def prepare_react_kw(  # noqa: N802
         handle_validation="return_value",
     )
 
-    resp_ctx = response_kwargs or {}
+    resp_ctx = dict(response_kwargs or {})
     if response_format:
         resp_ctx["response_format"] = response_format
 
@@ -410,7 +433,7 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
     # call runs with the context in `_react_context`, and the request's own preparation
     # shows it once: where the history it renders, read in that same pass, first shows an
     # instruction carrying it, leaving it out of the later ones and of the current turn
-    # in that request alone (chat/_prepare.py). Stored instructions keep it, for any
+    # in that request alone. Stored instructions keep it, for any
     # other request that renders them. When that history holds none (a progression fixed
     # by the caller or curated during the run, a carrier the renderer drops, or one a
     # tool, a context provider or a final clear took away), the call attaches the context
@@ -644,8 +667,10 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
         # round's reply is not its answer.
         raise
     except Exception as exc:
-        from lionagi._state_refusal import refusal_in  # noqa: PLC0415
+        from lionagi._state_refusal import refusal_in, unrecorded  # noqa: PLC0415
 
+        if unrecorded(exc):  # the store did not take what the call did: that is no answer either
+            raise
         # The call's own path can wrap the refusal in a task group, so it is looked up however
         # deeply nested rather than read off the outermost error alone.
         refusal = refusal_in(exc)

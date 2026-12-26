@@ -3,6 +3,7 @@
 
 """Tests for lionagi.operations.act.act — _act, act, prepare_act_kw, strategies."""
 
+from typing import ClassVar
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -195,6 +196,36 @@ async def test_act_suppress_errors_false_reraises():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("depth", [0, 1, 2])
+async def test_a_write_the_store_did_not_take_is_raised_however_it_is_wrapped(depth):
+    from lionagi.runtime.runstore import StoreError
+
+    def lose(x: int) -> int:
+        error = StoreError("the disk is full", "invalid")
+        for _ in range(depth):
+            error = ExceptionGroup("several", [ValueError("other"), error])
+        raise error
+
+    branch = _make_branch_with_tool(lose)
+
+    with pytest.raises(ExceptionGroup if depth else StoreError):
+        await branch.act({"function": "lose", "arguments": {"x": 1}}, suppress_errors=True)
+    assert not branch.msgs.action_responses
+
+
+async def test_failures_that_are_not_the_store_s_are_answered_when_they_come_in_a_group():
+    import lionagi.runtime.runstore  # noqa: F401 -- there to be asked
+
+    def fail(x: int) -> int:
+        raise ExceptionGroup("several", [ValueError("one"), KeyError("two")])
+
+    branch = _make_branch_with_tool(fail)
+    await branch.act({"function": "fail", "arguments": {"x": 1}}, suppress_errors=True)
+
+    (answer,) = branch.msgs.action_responses
+    assert "several" in answer.content.output["error"]
+
+
 async def test_act_pre_hook_denial_surfaces_as_observable_error_not_silent_none():
     """A denied tool-pre hook must not read as a silent successful `None`
     result -- ActionManager.invoke() captures the denial as FAILED status
@@ -380,6 +411,64 @@ async def test_act_call_that_names_no_function_raises_when_errors_are_not_suppre
     responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
     assert len(responses) == 1
     assert "names no function" in responses[0].output["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
+async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(strategy):
+    from pydantic import BaseModel, model_serializer
+
+    ran: list = []
+
+    def add(a: int) -> int:
+        """Adds."""
+        ran.append(("add", a))
+        return a
+
+    def drop(a: int) -> int:
+        """Drops."""
+        ran.append(("drop", a))
+        return a
+
+    class OverTheRuntime(Branch):
+        _over_runtime: ClassVar[bool] = True  # as the Branch of lionagi.conversation says it is
+
+    branch = OverTheRuntime()
+    branch.register_tools([add, drop])
+    given = {"action_call_params": _get_default_call_params(), "tools": True, "strategy": strategy}
+    asked = [{"function": name, "arguments": {"a": 1}} for name in ("drop", "add")]
+
+    refused, answered = await act(branch, asked, ActionParam(**given, offered=frozenset({"add"})))
+    said = "drop is not a tool this turn was offered; the tools are: add"
+    assert ran == [("add", 1)] and answered.output == 1
+    assert (refused.function, refused.arguments) == ("drop", {"a": 1})
+    assert refused.output == {"error": said}
+    assert said in [
+        m.output.get("error")
+        for m in branch.messages
+        if m.__class__.__name__ == "ActionResponse" and isinstance(m.output, dict)
+    ]
+
+    class Given(BaseModel):
+        a: int
+        b: int = 2
+
+    class Unread(Given):
+        @model_serializer
+        def _never(self):
+            raise RuntimeError("not to be read")
+
+    only = ActionParam(**given, offered=frozenset({"add"}))
+    for arguments, kept in ((Given(a=1), {"a": 1}), (Unread(a=1), {}), ("a=1", {})):
+        (refused,) = await act(branch, {"function": "drop", "arguments": arguments}, only)
+        assert (refused.arguments, refused.output) == (kept, {"error": said})
+
+    none = ActionParam(**given, offered=frozenset(), suppress_errors=False)
+    with pytest.raises(ValueError, match="the tools are: none$"):
+        await act(branch, asked[1], none)
+    ran.clear()
+    await act(branch, asked, ActionParam(**given))  # nothing said of what was offered
+    assert sorted(ran) == [("add", 1), ("drop", 1)]
 
 
 @pytest.mark.asyncio

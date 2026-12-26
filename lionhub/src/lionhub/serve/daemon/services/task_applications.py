@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import bindparam, text
 from sqlalchemy.types import JSON
 
+from lionhub.orchestration.schedule.validation import normalize_pass_env
 from lionhub.orchestration.scheduler import capabilities
 from lionhub.orchestration.scheduler.admit import (
     DEFAULT_KEY_CONCURRENCY,
@@ -100,6 +101,9 @@ def _validate(app: TaskApplication) -> str:
         )
     if not isinstance(app.args, dict):
         raise ValueError(f"args must be a dict, got {type(app.args).__name__}")
+    normalize_pass_env(
+        app.args.get("action_pass_env"), "args.action_pass_env", action_kind=normalized_kind
+    )
     return normalized_kind
 
 

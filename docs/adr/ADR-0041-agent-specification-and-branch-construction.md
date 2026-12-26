@@ -7,11 +7,109 @@
   Proposed; Amendment 13 (2026-12-04) Accepted; Amendment 14 (2026-12-05) Accepted; Amendment 15
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
   Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted;
-  Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Accepted
+  Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Accepted; Amendment 21 (2026-12-25)
+  Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 21 (2026-12-25) — a scheduled command names the credentials it needs
+
+**Status: Accepted.** The release that reports is implemented. The release that removes is not.
+
+A schedule's `command` action starts a program with a copy of the Studio daemon's environment. Two
+things are removed from the copy today: the state-store settings, and the Studio token with every
+`LIONAGI_REMOTE_*` variable. Every other credential the daemon holds still reaches the program, such
+as a provider key, `GH_TOKEN` or a cloud key (#4571). Amendments 3 and 17 keep those from a coding
+command and left scheduled commands out. This amendment brings scheduled commands in. It does so over
+two releases, because a schedule that works today may depend on a key that nobody wrote down.
+
+Decision:
+
+- **A command action lists the credentials it needs.** The key is `passEnv`, on the command target of
+  a schedule document. It is a list of exact variable names under the rules Amendment 18 sets for
+  `pass_env`: a name that does not match in full is refused by field and position, without quoting it,
+  and a repeated name counts once. It takes names only, never values. The schedule's row keeps the
+  list in one new nullable column, `action_pass_env`, and `li schedule create` takes
+  `--action-pass-env NAME`, which may be repeated. A Studio launch and a queued task accept
+  `action_pass_env` beside `action_command`. A chained command action has its own list and takes
+  nothing from the action before it. An absent or empty list is left out of the document's digest, so
+  a schedule set that is already applied plans as unchanged.
+- **Which variables need listing.** The credentials a coding command loses: a declared name, a name
+  that matches a sensitive-name pattern, and a name in the third-party catalog. The same functions
+  decide it. Any other variable passes as it does today, `BASH_ENV` and `ENV` included.
+- **What no list can grant.** The state-store settings, the Studio token and `LIONAGI_REMOTE_*`. A
+  list that holds one is refused when the schedule is written. At launch they are removed whatever
+  the row says.
+- **Who can add a name.** Whoever writes the command, since the list is part of the same row or request
+  and nothing adds to it afterwards. For a schedule, that is someone with write access to the state
+  store, or a caller the Studio's write routes accept. For a Studio launch, it is the caller whose
+  request names the command, on a write route with the same check. No route takes a queued task, so
+  for one it is someone with write access to the state store. In all three, that person already
+  chooses the program with its arguments and its folder, among the programs the daemon's
+  `LIONAGI_SCHEDULER_COMMAND_ALLOWLIST` permits, which is checked again each time a command line is
+  built. The names no list can grant, above, are refused or removed on all three.
+  Committing a document changes no schedule. Its `passEnv` counts once such a person applies it, and so
+  that a change to a committed file is not applied unseen, `li schedule apply` prints each name a
+  schedule's list gains or loses, for a new schedule too, and with `--dry-run` as well. An `apply` that
+  runs by itself from a repository lets everyone who can change that repository add a name, as it
+  already lets them change the command.
+- **The first release reports.** The command receives what it receives today. When that includes a
+  credential it does not list, the names go to two places. The run's own record gets an entry
+  `{"kind": "unlisted_credentials", "names": [...]}` in `status_evidence_refs` on every such run, and
+  `li schedule runs` and `li status` print it, so the owner of one schedule needs no access to the
+  daemon's log. The daemon's log gets one warning with the schedule's name and the variable names, the
+  first time after the daemon starts and again when the set changes. The warning says that a later
+  release removes them and that `passEnv` keeps them. Neither place holds a value.
+- **A later release removes.** No sooner than the minor release after the one that reports, a
+  credential the command does not list is removed before the program starts. The run's record then
+  holds the removed names under the kind `withheld_credentials`, because a program that fails for want
+  of a key often does not say which one.
+- **When the names cannot be known.** Amendment 3 refuses to work from a partial set when the settings
+  file cannot be read or its secret lookup section is invalid. In the first release the command still
+  runs, and its record says that the check could not be made and why. Once the release removes, the
+  command does not start and the run fails with that error.
+- **Where it applies.** Every command action, whether a schedule fired it, a queued task ran it or
+  Studio launched it. All of them start in
+  `lionhub/src/lionhub/orchestration/scheduler/subprocess.py::spawn_and_wait`, where today's two
+  removals are made. The check reads the environment those removals leave, and its entry is on the
+  run's record before the program starts. So a run that fails before its program starts has the entry
+  too, and no later change of the run's status drops it. Actions of the other kinds start `li`, and
+  Amendment 20 covers the agents `li` starts. Hooks, terminal notifications and secret resolvers keep
+  their policies.
+
+This closes inheritance and nothing else. The command runs as the daemon's user, so it can still read
+any file, and any keychain item, that user can.
+
+Considered and not chosen:
+
+- **Remove at once.** Any schedule that relies on an inherited key would stop working on upgrade, and
+  the first sign would be a failed run.
+- **Pass only listed names, as Amendment 20 does for an agent.** An agent's needs can be written down
+  once per provider. A scheduled command is any program its operator chose, so each schedule would have
+  to list ordinary settings too, and a missing one is not a credential leak.
+- **Let the document set values.** A schedule document is a file people commit. It should not be a
+  place to write a key.
+- **A daemon setting that caps which names a list may hold.** It would add a step and no boundary.
+  Whoever can write a schedule can already have the daemon's user run a permitted program with any
+  arguments, or an agent, and that user can read what the daemon holds.
+
+Tests, with made-up values in the daemon's environment and a stub program that prints the names it can
+see:
+
+| Case | First release | Once it removes |
+|---|---|---|
+| No list; `OPENAI_API_KEY`, `GH_TOKEN` and `EDITOR` are set | All three arrive; the record and the log name the first two | `EDITOR` arrives; the record names the other two as withheld |
+| `passEnv: [GH_TOKEN]`, same environment | All three arrive; only `OPENAI_API_KEY` is named | `GH_TOKEN` and `EDITOR` arrive; `OPENAI_API_KEY` is named as withheld |
+| A listed name that is not set | Nothing arrives under it and nothing is reported | Same |
+| A list with `LIONAGI_STUDIO_AUTH_TOKEN` or a `LIONAGI_REMOTE_*` name | Refused when written, and not passed from a row that holds it | Same |
+| Two runs with the same undeclared names, then one with another | Three records; two log lines | Three records |
+| A run that fails before its program starts | Its record has the entry | Same |
+| Unreadable settings file | The run starts; its record gives the reason | The run fails with the reason; no process starts |
+| A chained command after a command with a list | Judged by its own list | Same |
+| A document that adds `GH_TOKEN` to a list | `apply --dry-run` prints the name and writes nothing; `apply` prints it and writes it | Same |
+| A schedule set applied before this change | `apply --dry-run` reports it unchanged | Same |
 
 ## Amendment 20 (2026-12-24) — a child agent inherits a named list of variables
 

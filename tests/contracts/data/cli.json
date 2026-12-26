@@ -2771,6 +2771,17 @@
             },
             {
               "option_strings": [
+                "--action-pass-env"
+              ],
+              "dest": "action_pass_env",
+              "required": false,
+              "nargs": null,
+              "default": null,
+              "choices": null,
+              "help": "Name of a credential variable the command needs from the daemon's environment, repeatable (command actions only). The name only, never a value. A run's record names the credentials of the daemon's environment that the command does not list; a later release removes those before it starts."
+            },
+            {
+              "option_strings": [
                 "--project"
               ],
               "dest": "project",
@@ -2855,7 +2866,7 @@
               "nargs": null,
               "default": null,
               "choices": null,
-              "help": "Chain action to fire when this run exits 0, as a JSON object (allowed keys: kind/action_kind, model, prompt, agent, playbook, on_success, on_fail). WARNING \u2014 shallow merge: the chain child is built as {**this_schedule, **on_success}, so any key you omit is INHERITED from this schedule, including on_success/on_fail themselves. A 2-level chain must set the inner level's own \"on_success\": null explicitly, or the chain keeps re-firing at each depth (capped, but rarely what you want). Example value: {\"prompt\": \"notify done\", \"on_success\": null}"
+              "help": "Chain action to fire when this run exits 0, as a JSON object (allowed keys: kind/action_kind, model, prompt, agent, playbook, pass_env, on_success, on_fail). WARNING \u2014 shallow merge: the chain child is built as {**this_schedule, **on_success}, so any key you omit is INHERITED from this schedule, including on_success/on_fail themselves; only pass_env is not. A 2-level chain must set the inner level's own \"on_success\": null explicitly, or the chain keeps re-firing at each depth (capped, but rarely what you want). Example value: {\"prompt\": \"notify done\", \"on_success\": null}"
             },
             {
               "option_strings": [
@@ -2961,6 +2972,17 @@
               "default": false,
               "choices": null,
               "help": "Convert chain-free legacy rows (managed_by is null, i.e. rows predating the declaration layer) instead of declaration/cli-managed rows. A row with on_success/on_fail is reported BLOCKED and omitted."
+            },
+            {
+              "option_strings": [
+                "--check-live"
+              ],
+              "dest": "check_live",
+              "required": false,
+              "nargs": 0,
+              "default": false,
+              "choices": null,
+              "help": "Also compare each row's live columns with the spec stored for it. A row that would launch differently is reported DRIFTED with the names of the columns, never their values; one that cannot be compared is reported UNCHECKED. The document still holds the spec."
             },
             {
               "option_strings": [

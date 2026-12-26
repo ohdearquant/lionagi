@@ -11,11 +11,15 @@ under either path.
 
 from __future__ import annotations
 
+import sys
+
 from lionagi.ln.concurrency._compat import BaseExceptionGroup
 
 __all__ = (
     "StateCompatibilityRefused",
     "refusal_in",
+    "unrecorded",
+    "unrecorded_in",
 )
 
 
@@ -61,3 +65,17 @@ def refusal_in(error: BaseException | None) -> StateCompatibilityRefused | None:
             if found is not None:
                 return found
     return None
+
+
+def unrecorded(error: BaseException) -> bool:
+    """Whether a call failed because the store of its runs did not take what the call wrote."""
+    return unrecorded_in(error) is not None
+
+
+def unrecorded_in(error: BaseException | None) -> BaseException | None:
+    """The failure of a store of runs that *error* is, or carries beside others inside exception groups.
+    Only what :mod:`lionagi.conversation` runs is kept in one, so nothing is loaded to ask."""
+    if isinstance(error, BaseExceptionGroup):
+        return next((e for e in map(unrecorded_in, error.exceptions) if e is not None), None)
+    store = sys.modules.get("lionagi.runtime.runstore")
+    return error if store is not None and isinstance(error, store.StoreError) else None

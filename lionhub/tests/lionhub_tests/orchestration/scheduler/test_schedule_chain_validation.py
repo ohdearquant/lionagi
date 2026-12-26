@@ -222,6 +222,7 @@ def test_merge_applies_every_allowed_key():
         "prompt": "next",
         "agent": "next-agent",
         "playbook": "next-playbook",
+        "pass_env": ["NEXT_TOKEN"],
         "on_success": nested,
         "on_fail": {"prompt": "recover", "on_fail": None},
     }
@@ -234,6 +235,7 @@ def test_merge_applies_every_allowed_key():
     assert merged["action_prompt"] == "next"
     assert merged["action_agent"] == "next-agent"
     assert merged["action_playbook"] == "next-playbook"
+    assert merged["action_pass_env"] == ["NEXT_TOKEN"]
     assert merged["on_success"] is nested
     assert merged["on_fail"] == {"prompt": "recover", "on_fail": None}
     assert parent["on_success"] == {"prompt": "old"}, "the parent schedule is not modified"

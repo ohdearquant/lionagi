@@ -143,7 +143,7 @@ Use when you need history building without tool invocation.
 | `instruction` | `Instruction \| JsonValue` | `None` | User message |
 | `guidance` | `JsonValue` | `None` | Additional guidance |
 | `context` | `JsonValue` | `None` | Prompt context |
-| `plain_content` | `str` | `None` | Bypass instruction formatting |
+| `plain_content` | `str` | `None` | Sent as it is, in place of the formatted instruction. In the first instruction it also takes the place of the system message |
 | `response_format` | `type[BaseModel]` | `None` | Parse output into Pydantic model |
 | `request_fields` | `dict \| list[str]` | `None` | Request specific fields from model |
 | `num_parse_retries` | `int` | `3` | Parse retry attempts |

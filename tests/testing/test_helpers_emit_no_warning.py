@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""lionagi's test helpers build or name their endpoints, so none of them warns its caller
-about the automatic endpoint selection that lionagi 2.0.0 removes: the caller could not
-change that selection.
+"""lionagi's test helpers build their endpoints themselves, so what they use of 1.x is not said to
+their caller, who could not change it.
 
 The legacy factory selects from the bundled catalog, which lionhub ships, so its tests are
 skipped when lionhub cannot be imported; the scripted helpers need only the core.
@@ -14,9 +13,9 @@ import warnings
 
 import pytest
 
-from lionagi.service.connections.registry import _NO_CATALOG_REASON
-from lionagi.testing import LionAGIMockFactory, TestBranch, scripted_imodel
+from lionagi.testing import TestBranch, scripted_imodel
 from lionagi.testing._endpoint import ScriptedEndpoint
+from lionagi.testing._legacy import LionAGIMockFactory
 
 try:
     import lionhub.providers  # noqa: F401
@@ -30,48 +29,46 @@ needs_hub = pytest.mark.skipif(
 )
 
 
-def _selection_warnings(call):
+def _warnings_of(call):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         result = call()
-    selection = [w for w in record if _NO_CATALOG_REASON in str(w.message)]
-    return result, selection
+    # What another test left open is collected, and said, at any time.
+    return result, [str(w.message) for w in record if w.category is not ResourceWarning]
 
 
-def test_scripted_imodel_emits_no_selection_warning():
-    model, selection = _selection_warnings(
+def test_scripted_imodel_emits_no_warning():
+    model, said = _warnings_of(
         lambda: scripted_imodel([{"type": "text", "content": "hi"}], temperature=0.2)
     )
 
-    assert selection == []
+    assert said == []
     assert isinstance(model.endpoint, ScriptedEndpoint)
     assert model.model_name == "scripted-test"
     # A keyword iModel does not take still configures the endpoint.
     assert model.endpoint.config.kwargs["temperature"] == 0.2
 
 
-def test_test_branch_emits_no_selection_warning():
-    branch, selection = _selection_warnings(lambda: TestBranch.from_text("hi"))
+def test_test_branch_emits_no_warning():
+    branch, said = _warnings_of(lambda: TestBranch.from_text("hi"))
 
-    assert selection == []
+    assert said == []
     assert isinstance(TestBranch.scripted(branch), ScriptedEndpoint)
 
 
 @needs_hub
-def test_create_mocked_imodel_emits_no_selection_warning():
-    model, selection = _selection_warnings(
+def test_create_mocked_imodel_emits_no_warning():
+    model, said = _warnings_of(
         lambda: LionAGIMockFactory.create_mocked_imodel(provider="openai", model="gpt-4o-mini")
     )
 
-    assert selection == []
+    assert said == []
     assert model.endpoint.config.provider == "openai"
 
 
 @needs_hub
-def test_create_mocked_branch_emits_no_selection_warning():
-    branch, selection = _selection_warnings(
-        lambda: LionAGIMockFactory.create_mocked_branch(response="hello")
-    )
+def test_create_mocked_branch_emits_no_warning():
+    branch, said = _warnings_of(lambda: LionAGIMockFactory.create_mocked_branch(response="hello"))
 
-    assert selection == []
+    assert said == []
     assert branch.chat_model is branch.parse_model

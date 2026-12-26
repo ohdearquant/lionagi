@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 
+from lionagi._removed import warn_removed
 from lionagi.ln.concurrency import maybe_await
 from lionagi.ln.types import Enum
 from lionagi.session.signal import Signal
@@ -123,6 +124,8 @@ class HookBus:
 
     def on(self, point: HookPoint | str, handler: HookHandler) -> None:
         point = _normalize_point(point)
+        if point is HookPoint.API_STREAM_CHUNK:
+            warn_removed("hook-chunk")
         if point in DORMANT_POINTS:
             warnings.warn(
                 f"Registering a handler on HookPoint.{point.name} ({point.value!r}), which has "

@@ -314,6 +314,12 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "Subscript(value=Name(id='Protocol', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())",
     ): "``Protocol[T]``, a protocol parameterized by a type",
     (
+        "lionagi.conversation._mcp",
+        "MCPTools",
+        "class-base-subscript",
+        "Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='Tool', ctx=Load()), ctx=Load())",
+    ): "``list[Tool]``, a list parameterized by a type",
+    (
         "lionhub.integrations.postgres_adapter",
         "create_lionagi_async_postgres_adapter.<locals>.LionAGIAsyncPostgresAdapter",
         "class-base-subscript",
@@ -549,6 +555,12 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-authority-assignment",
         "Attribute(value=Name(id='driver_connection', ctx=Load()), attr='__class__', ctx=Store())",
     ): "a connection object taking a runtime subclass",
+    (
+        "lionagi._removed",
+        "_leaves_with",
+        "class-authority-assignment",
+        "Attribute(value=Name(id='value', ctx=Load()), attr='__class__', ctx=Store())",
+    ): "a module taking a class that warns when a name is read from it",
     # A class whose base is a function parameter: the scan cannot see the class the
     # parameter holds, and each declares no hash authority of its own:
     (
@@ -558,7 +570,7 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "Name(id='cls', ctx=Load())",
     ): "a subclass of a caller-supplied connection class",
     (
-        "lionagi.testing.helpers",
+        "lionagi.testing._legacy",
         "IModelKwargCaptor.fresh.<locals>._Local",
         "class-base-unresolved",
         "Name(id='cls', ctx=Load())",
@@ -610,7 +622,7 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "lionagi.backends.mcp_client",
         "MCPTool",
         "model-config-value",
-        "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='allow')), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
+        "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='allow')), keyword(arg='populate_by_name', value=Constant(value=True)), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
     ): "an MCP tool's spec, which protects no field name",
     (
         "lionagi.backends.mcp_client",
@@ -618,6 +630,14 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "model-config-value",
         "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='forbid')), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
     ): "an MCP tool's spec, which protects no field name",
+    # A descriptor keeps the value where the attribute was, in the instance's own dictionary,
+    # which the scan reads as a class's:
+    (
+        "lionagi._removed",
+        "OldAttribute.__set__",
+        "class-dictionary-write",
+        "Subscript(value=Attribute(value=Name(id='instance', ctx=Load()), attr='__dict__', ctx=Load()), slice=Attribute(value=Name(id='self', ctx=Load()), attr='name', ctx=Load()), ctx=Store())",
+    ): "an instance attribute set by the descriptor of its own name",
     # An attribute assignment whose owner is not a plain name; here each increments a
     # counter field on an object held in a dict slot:
     (

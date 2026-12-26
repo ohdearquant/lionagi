@@ -1,19 +1,19 @@
 {
   "package_exports": {
     "lionagi/runtime/__init__.py": [
-      "from .actor import (\n    Actor,\n    Backend,\n    Context,\n    Continue,\n    Exhausted,\n    Handle,\n    Handler,\n    Inbound,\n    Message,\n    Profile,\n    ProfileError,\n    Refused,\n    Reply,\n    Result,\n    Run,\n    RunRequest,\n    Stopped,\n    Success,\n)",
+      "from .actor import (\n    Actor,\n    Backend,\n    Context,\n    Continue,\n    Exhausted,\n    Handle,\n    Handler,\n    Inbound,\n    Message,\n    Prepared,\n    Profile,\n    ProfileError,\n    Refused,\n    Reply,\n    Result,\n    Run,\n    RunRequest,\n    Stopped,\n    Success,\n)",
       "from .bus import Bus, Event",
       "from .lndl import Lact, LNDLError, Lvar, Out, Pointer, Program, parse",
-      "from .record import Directive, Entry, Kind, Record, fold",
+      "from .record import Directive, Entry, Image, Kind, Record, fold",
       "from .runstore import MemoryStore, RunStore, SqliteStore, StoreError",
       "from .spec import Operable, Spec, render_guidance, spec_name",
-      "__all__ = (\n    \"Actor\",\n    \"Backend\",\n    \"Bus\",\n    \"Context\",\n    \"Continue\",\n    \"Directive\",\n    \"Entry\",\n    \"Event\",\n    \"Exhausted\",\n    \"MemoryStore\",\n    \"RunStore\",\n    \"SqliteStore\",\n    \"StoreError\",\n    \"Handle\",\n    \"Handler\",\n    \"Inbound\",\n    \"Kind\",\n    \"LNDLError\",\n    \"Lact\",\n    \"Lvar\",\n    \"Message\",\n    \"Out\",\n    \"Pointer\",\n    \"Profile\",\n    \"ProfileError\",\n    \"Refused\",\n    \"Reply\",\n    \"Program\",\n    \"Operable\",\n    \"Record\",\n    \"Result\",\n    \"Run\",\n    \"RunRequest\",\n    \"Spec\",\n    \"Stopped\",\n    \"Success\",\n    \"fold\",\n    \"parse\",\n    \"render_guidance\",\n    \"spec_name\",\n)"
+      "__all__ = (\n    \"Actor\",\n    \"Backend\",\n    \"Bus\",\n    \"Context\",\n    \"Continue\",\n    \"Directive\",\n    \"Entry\",\n    \"Event\",\n    \"Exhausted\",\n    \"MemoryStore\",\n    \"RunStore\",\n    \"SqliteStore\",\n    \"StoreError\",\n    \"Handle\",\n    \"Handler\",\n    \"Image\",\n    \"Inbound\",\n    \"Kind\",\n    \"LNDLError\",\n    \"Lact\",\n    \"Lvar\",\n    \"Message\",\n    \"Out\",\n    \"Pointer\",\n    \"Prepared\",\n    \"Profile\",\n    \"ProfileError\",\n    \"Refused\",\n    \"Reply\",\n    \"Program\",\n    \"Operable\",\n    \"Record\",\n    \"Result\",\n    \"Run\",\n    \"RunRequest\",\n    \"Spec\",\n    \"Stopped\",\n    \"Success\",\n    \"fold\",\n    \"parse\",\n    \"render_guidance\",\n    \"spec_name\",\n)"
     ],
     "lionagi/runtime/_child.py": [
       "__all__ = (\"Child\", \"start\")"
     ],
     "lionagi/runtime/actor.py": [
-      "__all__ = (\n    \"Role\",\n    \"Message\",\n    \"Reply\",\n    \"reported_cost\",\n    \"SessionPlan\",\n    \"Backend\",\n    \"Language\",\n    \"Profile\",\n    \"HandlerFn\",\n    \"BeforeFn\",\n    \"AfterFn\",\n    \"Effect\",\n    \"Handler\",\n    \"ProfileError\",\n    \"JobError\",\n    \"Reason\",\n    \"Result\",\n    \"Success\",\n    \"Continue\",\n    \"Spent\",\n    \"Exhausted\",\n    \"Refused\",\n    \"Stopped\",\n    \"Outcome\",\n    \"RunRequest\",\n    \"Handle\",\n    \"Inbound\",\n    \"Run\",\n    \"Context\",\n    \"ContextHide\",\n    \"ContextShow\",\n    \"ContextSummarize\",\n    \"RunMore\",\n    \"DEFAULT_HANDLERS\",\n    \"Output\",\n    \"Actor\",\n)"
+      "__all__ = (\n    \"Role\",\n    \"Message\",\n    \"Reply\",\n    \"reported_cost\",\n    \"SessionPlan\",\n    \"Backend\",\n    \"Language\",\n    \"Profile\",\n    \"HandlerFn\",\n    \"BeforeFn\",\n    \"AfterFn\",\n    \"Effect\",\n    \"Handler\",\n    \"ProfileError\",\n    \"JobError\",\n    \"ReplyError\",\n    \"Reason\",\n    \"Result\",\n    \"Success\",\n    \"Continue\",\n    \"Spent\",\n    \"Exhausted\",\n    \"Refused\",\n    \"Stopped\",\n    \"Outcome\",\n    \"Ending\",\n    \"ending_of\",\n    \"error_text\",\n    \"Prepared\",\n    \"RunRequest\",\n    \"Handle\",\n    \"Inbound\",\n    \"Run\",\n    \"Context\",\n    \"ContextHide\",\n    \"ContextShow\",\n    \"ContextSummarize\",\n    \"RunMore\",\n    \"DEFAULT_HANDLERS\",\n    \"Output\",\n    \"Actor\",\n)"
     ],
     "lionagi/runtime/bus.py": [
       "__all__ = (\n    \"Event\",\n    \"Handler\",\n    \"Bus\",\n)"
@@ -34,10 +34,10 @@
       "__all__ = (\"Cast\", \"FlowError\", \"Step\", \"Flow\", \"Ended\", \"flow_from\", \"read\", \"render\", \"run_flow\")"
     ],
     "lionagi/runtime/lndl.py": [
-      "__all__ = (\n    \"LNDLError\",\n    \"Pointer\",\n    \"Lvar\",\n    \"Lact\",\n    \"pointers_in\",\n    \"Aliases\",\n    \"Out\",\n    \"Program\",\n    \"parse_call\",\n    \"parse_call_noting\",\n    \"stray_tags\",\n    \"parse_out\",\n    \"spans\",\n    \"plain\",\n    \"parse\",\n    \"guidance\",\n    \"LIMIT\",\n    \"Repair\",\n    \"REPAIRS\",\n    \"EvalError\",\n    \"UnknownCommand\",\n    \"Command\",\n    \"Value\",\n    \"Branch\",\n    \"Output\",\n    \"Node\",\n    \"Script\",\n    \"read\",\n    \"pointers\",\n    \"check\",\n    \"Env\",\n    \"evaluate\",\n    \"program_guidance\",\n)"
+      "__all__ = (\n    \"LNDLError\",\n    \"Pointer\",\n    \"Lvar\",\n    \"Lact\",\n    \"pointers_in\",\n    \"Aliases\",\n    \"Out\",\n    \"Program\",\n    \"parse_call\",\n    \"parse_call_noting\",\n    \"stray_tags\",\n    \"parse_out\",\n    \"spans\",\n    \"plain\",\n    \"prose\",\n    \"parse\",\n    \"guidance\",\n    \"LIMIT\",\n    \"Repair\",\n    \"REPAIRS\",\n    \"EvalError\",\n    \"UnknownCommand\",\n    \"Command\",\n    \"Value\",\n    \"Branch\",\n    \"Output\",\n    \"Node\",\n    \"Script\",\n    \"read\",\n    \"pointers\",\n    \"check\",\n    \"Env\",\n    \"evaluate\",\n    \"program_guidance\",\n)"
     ],
     "lionagi/runtime/record.py": [
-      "__all__ = (\n    \"Kind\",\n    \"Entry\",\n    \"Op\",\n    \"Directive\",\n    \"Record\",\n    \"ViewEntry\",\n    \"directives\",\n    \"fold\",\n)"
+      "__all__ = (\n    \"Kind\",\n    \"Detail\",\n    \"IMAGE_TOKENS\",\n    \"Image\",\n    \"parts_of\",\n    \"parts_text\",\n    \"Entry\",\n    \"Op\",\n    \"Directive\",\n    \"Record\",\n    \"ViewEntry\",\n    \"directives\",\n    \"fold\",\n)"
     ],
     "lionagi/runtime/runstore.py": [
       "__all__ = (\n    \"CallStatus\",\n    \"ErrorKind\",\n    \"StoreError\",\n    \"RunStore\",\n    \"message_row\",\n    \"MemoryStore\",\n    \"SqliteStore\",\n)"
@@ -65,10 +65,12 @@
       "JobError",
       "Message",
       "Output",
+      "Prepared",
       "Profile",
       "ProfileError",
       "Refused",
       "Reply",
+      "ReplyError",
       "Result",
       "Run",
       "RunMore",
@@ -76,6 +78,8 @@
       "SessionPlan",
       "Stopped",
       "Success",
+      "ending_of",
+      "error_text",
       "reported_cost"
     ],
     "lionagi/runtime/bus.py": [
@@ -136,6 +140,7 @@
       "pointers",
       "pointers_in",
       "program_guidance",
+      "prose",
       "read",
       "spans",
       "stray_tags"
@@ -143,11 +148,14 @@
     "lionagi/runtime/record.py": [
       "Directive",
       "Entry",
+      "Image",
       "Kind",
       "Record",
       "ViewEntry",
       "directives",
-      "fold"
+      "fold",
+      "parts_of",
+      "parts_text"
     ],
     "lionagi/runtime/runstore.py": [
       "MemoryStore",

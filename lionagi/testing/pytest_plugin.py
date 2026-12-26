@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from lionagi._removed import warn_removed
+
 from ._branch import TestBranch
 from ._endpoint import ScriptedEndpoint
 from ._legacy import LionAGIMockFactory
@@ -19,10 +21,16 @@ from .loaders import TestDataLoader
 # ─────────────────────────── helper-class fixtures ────────────────────────
 
 
+def _leaves(name: str) -> type[LionAGIMockFactory]:
+    """The mock factory, with word that 2.0.0 has neither it nor the fixture `name` made from it."""
+    warn_removed("testing-name", passed_on=True, name=f"pytest_plugin.{name}")
+    return LionAGIMockFactory
+
+
 @pytest.fixture
 def mock_factory() -> type[LionAGIMockFactory]:
     """Legacy mock factory class — for tests that already use it."""
-    return LionAGIMockFactory
+    return _leaves("mock_factory")
 
 
 @pytest.fixture
@@ -67,24 +75,21 @@ def sample_error_scenarios(test_data_loader: TestDataLoader) -> dict[str, Any]:
 
 
 @pytest.fixture
-def mocked_branch(mock_factory):
+def mocked_branch():
     """Branch with an AsyncMock-backed iModel. Returns a plain text response."""
-    return mock_factory.create_mocked_branch()
+    return _leaves("mocked_branch").create_mocked_branch()
 
 
 @pytest.fixture
-def make_mocked_branch(mock_factory) -> Callable[..., Any]:
+def make_mocked_branch() -> Callable[..., Any]:
     """Canonical factory fixture: replaces every per-file ``make_mocked_branch_for_*``.
     Returns a callable forwarding kwargs to ``LionAGIMockFactory.create_mocked_branch``."""
-
-    def _create_branch(**kwargs: Any):
-        return mock_factory.create_mocked_branch(**kwargs)
-
-    return _create_branch
+    return _leaves("make_mocked_branch").create_mocked_branch
 
 
 @pytest.fixture
-def mocked_error_branch(mock_factory):
+def mocked_error_branch():
+    mock_factory = _leaves("mocked_error_branch")
     error_response = mock_factory.create_error_response_mock(
         error_message="Test API Error", error_code="test_error"
     )

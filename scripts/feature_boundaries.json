@@ -37,6 +37,10 @@
       "layer": "contracts",
       "owner": "errors"
     },
+    "lionagi._removed": {
+      "layer": "foundation",
+      "owner": "compatibility"
+    },
     "lionagi._runs": {
       "layer": "sdk",
       "owner": "runs"
@@ -149,6 +153,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.gemini": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.markup": {
       "layer": "adapter",
       "owner": "backends"
@@ -165,6 +173,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends.openai_responses": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends.openrouter": {
       "layer": "adapter",
       "owner": "backends"
@@ -172,6 +184,78 @@
     "lionagi.config": {
       "layer": "sdk",
       "owner": "configuration"
+    },
+    "lionagi.conversation": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._budget": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._chat": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._clone": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._compile": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._flow": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._mcp": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._models": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._notices": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._operation": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._run": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._saved": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._slots": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._tools": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation._turns": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation.branch": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation.model": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
+    "lionagi.conversation.session": {
+      "layer": "sdk",
+      "owner": "conversation"
     },
     "lionagi.handlers": {
       "layer": "adapter",
@@ -685,6 +769,10 @@
       "layer": "sdk",
       "owner": "tools"
     },
+    "lionagi.protocols.action.mcp_config": {
+      "layer": "sdk",
+      "owner": "tools"
+    },
     "lionagi.protocols.action.tool": {
       "layer": "sdk",
       "owner": "tools"
@@ -762,6 +850,10 @@
       "owner": "memory_contracts"
     },
     "lionagi.protocols.messages": {
+      "layer": "sdk",
+      "owner": "messages"
+    },
+    "lionagi.protocols.messages._context": {
       "layer": "sdk",
       "owner": "messages"
     },

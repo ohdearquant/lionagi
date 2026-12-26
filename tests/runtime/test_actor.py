@@ -207,6 +207,19 @@ class Echo(BaseModel):
     text: str
 
 
+@pytest.fixture
+def ahead(monkeypatch):
+    """Moves the clock a run and its event loop read. A test spends a time budget by it, so what has to start
+    within the budget does, however long a busy machine takes to start it."""
+    real, moved = time.monotonic, [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: real() + moved[0])
+
+    def move(seconds: float) -> None:
+        moved[0] += seconds
+
+    return move
+
+
 def _echo_actor(name: str) -> Actor:
     actor = Actor(name, store=fresh_store())
 
@@ -1734,6 +1747,8 @@ def test_a_reply_stopped_at_the_output_limit_is_told_the_limit_once_and_not_no_l
     assert "stopped at the output limit" in sys_entries[1]
     assert "no LNDL" not in sys_entries[1]
     assert "stopped at the output limit" not in sys_entries[2] and "no LNDL" in sys_entries[2]
+    # its notification says it, so the entry does not; a plain chat, which has none, marks the entry
+    assert all("limited" not in e.meta for e in run.record if e.kind is Kind.TEXT)
 
 
 @pytest.mark.parametrize(
@@ -1791,21 +1806,19 @@ class Nap(BaseModel):
     seconds: float
 
 
-def test_a_handler_running_at_the_deadline_is_cancelled_with_the_one_waiting_on_it():
+def test_a_handler_running_at_the_deadline_is_cancelled_with_the_one_waiting_on_it(ahead):
     actor = _echo_actor("b-between")
 
     @actor.handler(Nap)
     async def nap(req: Nap, ctx) -> str:
+        ahead(60)  # it has started, and now the budget runs out
         await asyncio.sleep(req.seconds)
         return "rested"
 
-    # the budget is 0.5 s, not 0.05: the nap must START before the deadline, and a hosted runner has
-    # stalled a run's start past 0.05 s (measured: the nap refused as spent); locally the start is
-    # under 2 ms over 50 runs, so 0.5 s is ten times the stall seen and the test still ends at 0.5 s
     run = asyncio.run(
         actor.run(
             Profile("p"),
-            RunRequest(inputs=("go",), max_turns=3, time_budget=0.5),
+            RunRequest(inputs=("go",), max_turns=3, time_budget=60),
             scripted("<lact a1>nap(seconds=2)</lact><lact a2>echo(text=*a1)</lact>"),
         )
     )
@@ -2092,9 +2105,9 @@ def test_a_grant_of_time_while_the_turns_commands_settle_moves_the_deadline_they
 
 
 @pytest.mark.parametrize("effect", ["pure", "write"])
-def test_a_command_queued_behind_a_held_grant_in_a_tag_turn_never_enters_its_handler(effect):
+def test_a_command_queued_behind_a_held_grant_in_a_tag_turn_never_enters_its_handler(effect, ahead):
     def extend(run, bound, amount, reason) -> bool:
-        time.sleep(0.7)  # a synchronous grant: the settle's deadline passes under it, unfired
+        ahead(61)  # a synchronous grant: the settle's deadline passes under it, unfired
         return True
 
     ran: list[float] = []
@@ -2108,20 +2121,20 @@ def test_a_command_queued_behind_a_held_grant_in_a_tag_turn_never_enters_its_han
         return req.seconds
 
     turn = '<lact m1>run.more(bound="time_budget", amount=5, reason="held")</lact><lact n1>nap(seconds=0)</lact>'
-    request = RunRequest(inputs=("go",), max_turns=1, time_budget=0.5, extend=extend)
+    request = RunRequest(inputs=("go",), max_turns=1, time_budget=60, extend=extend)
     run = asyncio.run(actor.run(Profile("p"), request, scripted(turn)))
     # n1 reaches its handler after the grant raised the bound and before the settle's cut lands, side by
     # side with m1 or behind it as a write: the settle's fired deadline, not the raised bound, decides it
-    assert run.resolve("m1") == "time_budget raised from 0.5 to 5.5"
-    assert ran == [] and run.bounds["time_budget"] == 5.5
+    assert run.resolve("m1") == "time_budget raised from 60 to 65.0"
+    assert ran == [] and run.bounds["time_budget"] == 65
     assert ("n1", HALTED) in run.refused
     assert "n1" in seen  # the halt is checked after the before hooks, as a spent budget is (S6)
 
 
 @pytest.mark.parametrize("out", ["names-the-grant", "names-nothing"])
-def test_a_command_an_out_turn_leaves_out_of_its_wait_is_refused_after_a_late_grant(out):
+def test_a_command_an_out_turn_leaves_out_of_its_wait_is_refused_after_a_late_grant(out, ahead):
     def extend(run, bound, amount, reason) -> bool:
-        time.sleep(0.7)  # a synchronous grant: the deadline passes under it
+        ahead(61)  # a synchronous grant: the deadline passes under it
         return True
 
     async def accept(run, fields):
@@ -2142,11 +2155,11 @@ def test_a_command_an_out_turn_leaves_out_of_its_wait_is_refused_after_a_late_gr
         '<lact m1>run.more(bound="time_budget", amount=5, reason="held")</lact>'
         f"<lact n1>nap(seconds=0)</lact> OUT{{answer: {named}}}"
     )
-    request = RunRequest(inputs=("go",), max_turns=1, time_budget=0.5, extend=extend, accept=accept)
+    request = RunRequest(inputs=("go",), max_turns=1, time_budget=60, extend=extend, accept=accept)
     run = asyncio.run(actor.run(Profile("p"), request, scripted(turn)))
     # OUT{} waits only for what it names, so n1 is in no wait when the grant lands after the deadline: the
     # grant raises the bound for what follows the turn, and n1, still pending, never enters its handler
-    assert run.bounds["time_budget"] == 5.5 and ran == []
+    assert run.bounds["time_budget"] == 65 and ran == []
     assert ("n1", HALTED) in run.refused
 
 
@@ -2172,7 +2185,7 @@ def test_a_settle_cancelled_while_it_waits_leaves_no_time_limit_on_the_run():
     assert asyncio.run(main()) == (1, set())
 
 
-def test_a_grant_of_time_during_the_reap_gives_it_no_deadline_so_a_cleanup_runs_to_its_end():
+def test_a_grant_of_time_during_the_reap_gives_it_no_deadline_so_a_cleanup_runs_to_its_end(ahead):
     actor = _echo_actor("b-reap-grant")
     cleaned: list[str] = []
 
@@ -2181,6 +2194,7 @@ def test_a_grant_of_time_during_the_reap_gives_it_no_deadline_so_a_cleanup_runs_
         try:
             await asyncio.sleep(100)
         except asyncio.CancelledError:  # the accepted output ended the run: this is its reap
+            ahead(59.9)
             ask = actor_module.RunMore(bound="time_budget", amount=0.01, reason="to clean up")
             await actor_module._more(
                 ask, ctx
@@ -2193,7 +2207,7 @@ def test_a_grant_of_time_during_the_reap_gives_it_no_deadline_so_a_cleanup_runs_
     turn = '<lact n1>nap(seconds=0)</lact><lact e1>echo(text="x")</lact>OUT{done: {summary: *e1, files: []}}'
     run = asyncio.run(
         actor.run(
-            Profile("p"), RunRequest(inputs=("go",), emits=(Done,), time_budget=0.5), scripted(turn)
+            Profile("p"), RunRequest(inputs=("go",), emits=(Done,), time_budget=60), scripted(turn)
         )
     )
     # the reap cancels what the output did not name and waits for it, however long it takes
@@ -2403,12 +2417,13 @@ class Hang(BaseModel):
     pass
 
 
-def _hanging_actor(name: str, started: list[asyncio.Task]) -> Actor:
+def _hanging_actor(name: str, started: list[asyncio.Task], then=lambda: None) -> Actor:
     actor = _echo_actor(name)
 
     @actor.handler(Hang, effect="pure")  # the hangs run side by side: what the reap sees through
     async def hang(req: Hang, ctx) -> str:
         started.append(asyncio.current_task())
+        then()
         await asyncio.Event().wait()
         return "never"
 
@@ -2496,16 +2511,16 @@ def test_a_defect_in_a_command_out_did_not_name_is_raised_before_the_run_returns
     )  # no closure: the run did not end by an outcome
 
 
-def test_a_deadline_on_the_last_turn_ends_the_run_by_time_not_by_turns():
+def test_a_deadline_on_the_last_turn_ends_the_run_by_time_not_by_turns(ahead):
     from lionagi.runtime import Exhausted
 
     started: list[asyncio.Task] = []
-    actor = _hanging_actor("t-last-turn-deadline", started)
-    request = RunRequest(inputs=("go",), max_turns=1, time_budget=0.5)  # the hang must start first
+    actor = _hanging_actor("t-last-turn-deadline", started, lambda: ahead(60))
+    request = RunRequest(inputs=("go",), max_turns=1, time_budget=60)
 
     async def go():
         run = await asyncio.wait_for(
-            actor.run(Profile("p"), request, scripted("<lact h1>hang()</lact>")), 5
+            actor.run(Profile("p"), request, scripted("<lact h1>hang()</lact>")), 100
         )
         assert run.pending == {} and started[0].done()
         return run
@@ -2603,23 +2618,23 @@ def test_a_cancel_during_a_defects_reap_ends_the_run_cancelled_with_the_defect_a
     assert run.record.get("h1").content.reason == "cancelled"
 
 
-def test_a_command_that_never_returns_is_cancelled_at_the_deadline_and_the_run_ends_by_time():
+def test_a_command_that_never_returns_is_cancelled_at_the_deadline_and_the_run_ends_by_time(ahead):
     from lionagi.runtime import Exhausted
 
     started: list[asyncio.Task] = []
-    actor = _hanging_actor("t-deadline", started)
-    request = RunRequest(inputs=("go",), max_turns=5, time_budget=0.5)  # the hang must start first
+    actor = _hanging_actor("t-deadline", started, lambda: ahead(60))
+    request = RunRequest(inputs=("go",), max_turns=5, time_budget=60)
 
     async def go():
         # without the deadline the turn's settle waits on h1 forever
         run = await asyncio.wait_for(
-            actor.run(Profile("p"), request, scripted("<lact h1>hang()</lact>")), 5
+            actor.run(Profile("p"), request, scripted("<lact h1>hang()</lact>")), 100
         )
         assert run.pending == {} and started[0].done()
         return run
 
     run = asyncio.run(go())
-    assert run.outcome == Exhausted(1, "time") and 0.5 <= run.elapsed < 2
+    assert run.outcome == Exhausted(1, "time") and 60 <= run.elapsed < 100
     h1 = run.record.get("h1")
     assert h1.content.reason == "cancelled" and h1.meta["execution"] == "completion unknown"
     assert run.record.entries[-1].content.splitlines()[1:3] == [

@@ -63,6 +63,8 @@ class FunctionCalling(Event):
     """Executes a Tool's callable asynchronously with optional pre/postprocessing."""
 
     _final_check: _FinalCheck | None = PrivateAttr(default=None)
+    # what runs the call in place of this class, where the tool's manager has its own way to
+    _runner: Callable[[Any], Awaitable[Any]] | None = PrivateAttr(default=None)
 
     func_tool: Tool = Field(
         ...,
@@ -101,6 +103,8 @@ class FunctionCalling(Event):
 
     async def _invoke(self) -> Any:
         """Execute the tool callable with pre/postprocessors; called by Event.invoke()."""
+        if self._runner is not None:
+            return await self._runner(self)
 
         if self.func_tool.preprocessor:
             if is_coro_func(self.func_tool.preprocessor):

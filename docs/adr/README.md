@@ -151,6 +151,8 @@ its area block.
   API-model legs (sequential number; see Numbering)
 - [ADR-0137](ADR-0137-failed-rounds-and-the-output-limit-on-api-model-legs.md) — Failed
   rounds and the output limit on API-model legs (sequential number; see Numbering)
+- [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) — The operations and a flow
+  over the runtime (sequential number; see Numbering)
 
 ### service-providers (0027-0032)
 

@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, PrivateAttr
 
 from lionagi._errors import ExecutionError, OperationError
+from lionagi._removed import check_call
 from lionagi.protocols.types import ID, Event, Node
 
 BranchOperations = Literal[
@@ -87,12 +88,14 @@ class Operation(Node, Event):
 
         self.branch_id = branch.id
 
+        request = self.request
+        check_call(branch, self.operation, request, passed_on=True)
         if self.operation == "ReActStream":
             res = []
-            async for i in meth(**self.request):
+            async for i in meth(**request):
                 res.append(i)
             return res
-        return await meth(**self.request)
+        return await meth(**request)
 
 
 def create_operation(

@@ -1,0 +1,229 @@
+"""What a chat shows its model, compiled from the Branch's messages (ADR-0158 D3).
+
+The text is the one lionagi 1.x sends for the same call (D2): a tool's result goes into the context of the
+instruction after it, answers side by side are one answer, of instructions side by side the first is
+shown, and the system text and the context providers' blocks open the first instruction. Nothing stored
+is changed: a message the compile has to change is a copy, and any other renders through its own cache.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from lionagi._errors import EmptyOutgoingContentError
+from lionagi.libs.schema.minimal_yaml import minimal_yaml
+from lionagi.protocols.messages import (
+    ActionResponse,
+    AssistantResponse,
+    AssistantResponseContent,
+    Instruction,
+    InstructionContent,
+)
+from lionagi.protocols.messages._context import _carries_context, _shown_once, _without_context
+from lionagi.protocols.messages._result_projection import _projection_session, _ProjectionSession
+from lionagi.protocols.messages._result_render import _ResultItem, _ToolResultTail
+from lionagi.protocols.messages.message import Message, MessageContent
+from lionagi.runtime.record import Image
+
+__all__ = ("Compiled", "Turn", "compile_chat")
+
+
+@dataclass(frozen=True, slots=True)
+class Turn:
+    """One message of the request, and the ids of the Branch's messages it was compiled from."""
+
+    role: Literal["user", "assistant"]
+    content: str | tuple[str | Image, ...]
+    messages: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Compiled:
+    """The conversation before the current instruction, and what the current instruction asks. `inputs`
+    is empty when that instruction renders nothing and carried nothing to render."""
+
+    history: tuple[Turn, ...]
+    inputs: tuple[Turn, ...]
+
+
+class _Entry:
+    """A stored message as it stands, or a copy of its content once the compile has changed it."""
+
+    __slots__ = ("_copy", "_source", "ids")
+
+    def __init__(self, source: Message, *, copy: MessageContent | None = None) -> None:
+        self._source = source
+        self._copy = copy
+        self.ids: tuple[str, ...] = (str(source.id),)
+
+    @property
+    def content(self) -> Any:
+        return self._source.content if self._copy is None else self._copy
+
+    @property
+    def answered(self) -> bool:
+        return isinstance(self.content, AssistantResponseContent)
+
+    def change(self, **updates: Any) -> Any:
+        if self._copy is None:
+            self._copy = _as_history(self._source.content, updates)
+        else:
+            self._copy = self._copy.with_updates(**updates)
+        return self._copy
+
+    def render(self) -> str | list[dict[str, Any]]:
+        if self._copy is not None:
+            rendered = self._copy.rendered
+        else:
+            content = self._source.content
+            kind = "prepared_assistant" if self.answered else "prepared_instruction"
+            rendered = self._source._render_cached(kind, lambda: _as_history(content, {}).rendered)
+        # whitespace alone says nothing, and some providers refuse a whole request for an empty text
+        return "" if isinstance(rendered, str) and not rendered.strip() else rendered
+
+
+def _as_history(content: Any, updates: dict[str, Any]) -> Any:
+    """An instruction already answered asks for no format and offers no tool any more."""
+    if isinstance(content, InstructionContent):
+        updates = {"tool_schemas": [], "response_format": None, **updates}
+    return content.with_updates(**updates) if updates else content
+
+
+def _with_results(
+    entry: _Entry, results: list[ActionResponse], projection: _ProjectionSession | None
+) -> None:
+    """Puts the results that came before an instruction into its context, each value once."""
+    content = entry.content
+    context = content.prompt_context
+    held, added = list(context), []
+    for message in dict.fromkeys(results):
+        item = _ResultItem.collect(message, projection)
+        if item.value not in held:
+            held.append(item.value)
+            added.append(item)
+    if added and type(content) is InstructionContent and not content.plain_content:
+        held = [*context, _ToolResultTail(added)]  # each rendered once, on its own message
+    entry.change(prompt_context=held)
+    entry.ids = (*(str(message.id) for message in results), *entry.ids)
+
+
+def _guidance(content: InstructionContent) -> str:
+    value = content.guidance or ""
+    return value if isinstance(value, str) else minimal_yaml(value).strip()
+
+
+def _parts(rendered: str | list[dict[str, Any]]) -> str | tuple[str | Image, ...]:
+    if isinstance(rendered, str):
+        return rendered
+    return tuple(
+        part["text"]
+        if part["type"] == "text"
+        else Image(part["image_url"]["url"], part["image_url"]["detail"] or "auto")
+        for part in rendered
+    )
+
+
+def compile_chat(
+    branch: Any,
+    instruction: Instruction,
+    *,
+    progression: Iterable[Any] | None = None,
+    blocks: Sequence[str] = (),
+    model: Any = None,
+) -> Compiled:
+    """The messages of `progression`, which may be none, or else of the Branch's own view, then `instruction`.
+
+    The system message is shown at the head of the first instruction. When that one has `plain_content`,
+    which is shown as it is and in place of everything else the instruction holds, the model does not see
+    the system message, as in 1.x.
+
+    `blocks` are what the context providers gathered for this call. They are shown before the guidance, or
+    before the plain content of an instruction that has it. `model` says how much of a tool's
+    result it is shown (`tool_result_max_chars`).
+    """
+    projection = _projection_session(branch, model)
+    stored, system = branch.msgs.messages, branch.msgs.system
+    entries: list[_Entry] = []
+    results: list[ActionResponse] = []
+    asked = False  # whether the message before is an instruction, itself shown or not
+    once, shown = _shown_once(), False  # what a loop shows in the first instruction that has it
+    for uid in branch.progression if progression is None else progression:
+        message = stored[uid]
+        if isinstance(message, ActionResponse):
+            results.append(message)
+        elif isinstance(message, AssistantResponse):
+            if message.metadata.get("says_nothing"):
+                pass  # a turn of an acting run that held calls alone
+            elif entries and entries[-1].answered:
+                last = entries[-1]
+                said = (last.content.assistant_response, message.content.assistant_response)
+                last.change(assistant_response="\n\n".join(said))
+                last.ids = (*last.ids, str(message.id))
+            else:
+                entries.append(_Entry(message))
+            asked = False
+        elif isinstance(message, Instruction):
+            if not asked:
+                entry = _Entry(message)
+                if once and _carries_context(message, once):
+                    if shown:
+                        entry.change(prompt_context=_without_context(message, once))
+                    shown = True
+                if results:
+                    _with_results(entry, results, projection)
+                entries.append(entry)
+            results, asked = [], True
+
+    current = _Entry(instruction, copy=instruction.content)
+    if shown and _carries_context(instruction, once):
+        current.change(prompt_context=_without_context(instruction, once))
+    if results:
+        _with_results(current, results, projection)
+    entries.append(current)
+
+    block = "\n".join(blocks)
+    if system is not None:
+        head = entries[0]
+        if not isinstance(head.content, InstructionContent):
+            raise ValueError("First message in progression must be an Instruction or System")
+        text, guidance = system.rendered, _guidance(head.content)
+        opening = "\n\n".join(p for p in (text, block, guidance) if p) if block else text + guidance
+        head.change(guidance=opening)
+        head.ids = (str(system.id), *head.ids)
+        if not head.content.plain_content:  # plain content is shown in place of the guidance
+            block = ""
+
+    turns: list[Turn] = []
+    before_current = 0
+    for entry in entries:
+        rendered = entry.render()
+        if entry is current:
+            before_current = len(turns)
+            if not rendered:
+                _check_nothing_asked(instruction.content)
+        if not rendered:
+            continue
+        content = entry.content
+        if block and isinstance(content, InstructionContent):
+            if content.plain_content:
+                content = entry.change(plain_content=f"{block}\n{content.plain_content}")
+            else:
+                guidance = _guidance(content)
+                content = entry.change(guidance=f"{block}\n{guidance}" if guidance else block)
+            rendered, block = content.rendered, ""
+        turns.append(Turn("assistant" if entry.answered else "user", _parts(rendered), entry.ids))
+    return Compiled(tuple(turns[:before_current]), tuple(turns[before_current:]))
+
+
+def _check_nothing_asked(content: InstructionContent) -> None:
+    """An instruction that renders nothing is left out only when it asked nothing: a request that lost
+    what the caller wrote is not sent."""
+    if content.instruction or content.plain_content or content.images:
+        raise EmptyOutgoingContentError(
+            "Refusing to call the model: the current instruction rendered empty, though it holds "
+            f"content (instruction_len={len(content.instruction or '')}, "
+            f"plain_content_len={len(content.plain_content or '')}, "
+            f"has_images={bool(content.images)}). It was lost while the request was assembled."
+        )

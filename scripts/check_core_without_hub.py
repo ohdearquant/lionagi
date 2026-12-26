@@ -13,7 +13,8 @@ script reads it and fails when:
 
 A failure counts as caused by lionhub when lionhub was refused while that test ran, or when the
 refusal is in the failure's own text (an import error while collecting the module). Failures with
-another cause are left to the ordinary test job.
+another cause are left to the ordinary test job. The failures of a module that is not on the list
+are printed last, as the run saw them.
 
 ``--control`` checks the check: taking a listed module off the list, and adding a module that
 needs the hub but is not listed, must each produce a failure.
@@ -91,6 +92,16 @@ def problems(needing: set[str], listed: list[str], base: list[str] | None = None
     return found
 
 
+def quoted(report: dict, modules: set[str]) -> list[str]:
+    """What the report quotes of the failures of ``modules``, line by line."""
+    held = report.get("quoted") or {}
+    lines: list[str] = []
+    for module in sorted(modules):
+        for failure in held.get(module, ()):
+            lines += [f"--- {failure['test']}", *failure["text"].splitlines()]
+    return lines
+
+
 def control(needing: set[str], listed: list[str]) -> list[str]:
     """Run the comparison on two planted changes and return each one it failed to catch."""
     missed: list[str] = []
@@ -148,6 +159,8 @@ def main(argv: list[str] | None = None) -> int:
         print("core-without-hub: the modules that need lionhub in this run:")
         for module in sorted(needing):
             print(f"    {module}")
+        for line in quoted(report, needing - set(listed)):
+            print(line)
 
     if args.control:
         missed = control(needing, listed)

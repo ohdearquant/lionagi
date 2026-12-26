@@ -39,7 +39,7 @@ async def _create_legacy_row(row: dict) -> None:
 
 
 def _export_args(**overrides) -> types.SimpleNamespace:
-    base = {"legacy": False, "output": None, "report": None}
+    base = {"legacy": False, "check_live": False, "output": None, "report": None}
     base.update(overrides)
     return types.SimpleNamespace(**base)
 
@@ -265,3 +265,51 @@ def test_legacy_export_reapplies_unchanged_as_its_own_set(temp_db_path, agent_pr
         == 0
     )
     assert asyncio.run(_rows()) == after
+
+
+_CHECKED_SET = """\
+apiVersion: lionagi.io/v1alpha1
+kind: ScheduleSet
+metadata: {name: demo, project: demo}
+schedules:
+  nightly:
+    trigger:
+      cron: {expression: "0 2 * * *", timezone: UTC}
+    target: {kind: agent, profile: reviewer, prompt: check things}
+"""
+
+
+def test_check_live_exits_partial_on_a_changed_row(temp_db_path, agent_profile, capsys):
+    import asyncio
+
+    from lionhub.orchestration.schedule.declaration import apply_schedule_set
+    from lionhub.serve.cli.main import main
+    from lionhub.serve.cli.schedule import EXIT_EXPORT_PARTIAL
+
+    async def _apply():
+        async with StateDB() as db:
+            await apply_schedule_set(db, parse_schedule_set(_CHECKED_SET), agent_profile)
+
+    async def _change():
+        async with StateDB() as db:
+            [row] = await db.list_schedules()
+            await db.update_schedule(row["id"], action_prompt="PLANTED")
+
+    asyncio.run(_apply())
+    assert main(["schedule", "export", "--check-live"]) == 0
+    asyncio.run(_change())
+    assert main(["schedule", "export"]) == 0
+    capsys.readouterr()
+    assert main(["schedule", "export", "--check-live"]) == EXIT_EXPORT_PARTIAL
+    captured = capsys.readouterr()
+    assert "DRIFTED  demo/nightly" in captured.err
+    assert "PLANTED" not in captured.out + captured.err
+
+
+def test_check_live_is_refused_on_legacy_rows(capsys):
+    from lionhub.serve.cli.main import main
+
+    with pytest.raises(SystemExit) as refused:
+        main(["schedule", "export", "--legacy", "--check-live"])
+    assert refused.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err

@@ -19,7 +19,7 @@ from typing import Any, get_args
 from pydantic import BaseModel
 
 from .actor import Reason, Result
-from .record import Directive, Entry, Kind, Op
+from .record import Directive, Entry, Image, Kind, Op, parts_of
 
 __all__ = (
     "KINDS",
@@ -44,9 +44,23 @@ WHYS = ("threshold", "end", "manual")
 # restore; a kind the taker names eager is always inline
 LAZY = 400
 
+# what a row holds of a value json cannot write for its depth
+_DEPTH = 100
+_TOO_DEEP = "<nested too deeply to write>"
+
 _OPS = get_args(Op)
 _REASONS = get_args(Reason)
-_KEEP = ("inbound", "origin", "reply", "execution", "request", "returned", "unread", "refused")
+_KEEP = (
+    "inbound",
+    "origin",
+    "reply",
+    "execution",
+    "request",
+    "returned",
+    "unread",
+    "refused",
+    "limited",
+)
 
 
 class CheckpointError(Exception):
@@ -80,8 +94,12 @@ class Checkpoint:
 
 
 def entry_row(e: Entry) -> dict:
-    """One entry as the log writes it: a result as its five fields, everything else as it is."""
+    """One entry as the log writes it: a result as its five fields, an input that holds images as a list
+    of its parts under a row marked `parts`, everything else as it is."""
     content: Any = e.content
+    parts = parts_of(content) if e.kind is Kind.INPUT else None
+    if parts is not None:
+        content = [p if isinstance(p, str) else {"image": p.url, "detail": p.detail} for p in parts]
     if e.kind is Kind.RESULT and hasattr(content, "spec"):
         content = {
             "spec": content.spec,
@@ -114,6 +132,7 @@ def entry_row(e: Entry) -> dict:
         "alias": e.alias,
         "meta": meta,
         "content": content,
+        **({"parts": True} if parts is not None else {}),
     }
 
 
@@ -121,7 +140,8 @@ def entry_of(row: dict) -> Entry | None:
     """A log row (the chat log's `entry_row`, ADR-0156 D2) back as a record entry: a result as Result,
     the inbound marks, each result's execution fact and its two captures (the request the handler
     entered, its return before the after hooks), a refused turn's reason,
-    the context directives and a program's computed values kept, the seq as it was; None for a row of
+    the mark of a reply cut at the output limit, the ids of the messages an entry was compiled from, the
+    context directives and a program's computed values kept, the seq as it was; None for a row of
     another kind (a USAGE row, or another app's: the log, not the record)."""
     if row["kind"] not in Kind.__members__:
         return None
@@ -133,6 +153,10 @@ def entry_of(row: dict) -> Entry | None:
         if content.get("reason") not in (None, *_REASONS):
             content = {**content, "reason": None}
         content = Result(**content)
+    elif row.get("parts") is True:
+        content = tuple(
+            p if isinstance(p, str) else Image(p["image"], p["detail"]) for p in content
+        )
     # `execution`: whether a result's handler was called; an older log has none, which says nothing
     kept = row.get("meta") or {}
     meta = {k: v for k, v in kept.items() if k in _KEEP}
@@ -151,6 +175,8 @@ def entry_of(row: dict) -> Entry | None:
         it; a directive with no op is malformed, and `directive` raises on it."""
         return "op" not in d or d["op"] in _OPS
 
+    if isinstance(ids := kept.get("messages"), list | tuple):
+        meta["messages"] = tuple(str(i) for i in ids)
     if isinstance(d := kept.get("directive"), dict) and known(d):
         meta["directive"] = directive(d)
     if isinstance(
@@ -230,23 +256,31 @@ def jsonable(value: Any) -> Any:
     """The `default=` of every JSON write of a log row and of a checkpoint: a pydantic model as its
     `model_dump(mode="json")`, whatever that is (an object of its fields, computed ones included, a
     list or a scalar), so a replay reads that JSON; anything else, or a model with a field JSON cannot
-    hold, as its str."""
+    hold, as its str, and an object whose str raises as the name of its type."""
     if isinstance(value, BaseModel):
         try:
             return value.model_dump(mode="json")
         except ValueError:  # pydantic's serialization error: a field of a type it cannot write
             pass
-    return str(value)
+    return _text(value)
+
+
+def _text(value: Any) -> str:
+    try:
+        return str(value)
+    except Exception:  # its own __str__ raised: the row is written all the same
+        return f"<{type(value).__name__}>"
 
 
 def row_json(value: Any, **kw: Any) -> str:
     """`value` as a row's JSON, `kw` passed to `json.dumps`: what JSON cannot hold, `jsonable` writes as
     its str (ADR-0156 D2), and a key JSON cannot hold (one that is not a string or a number) and a value
     holds itself are written the same way, each as its str, so the row is written and the run or the
-    chat goes on. A replay reads that part back as the str, as it reads anything else `jsonable` wrote."""
+    chat goes on. A replay reads that part back as the str, as it reads anything else `jsonable` wrote.
+    Of a value nested too deeply to write, what lies under `_DEPTH` levels is written as `_TOO_DEEP`."""
     try:
         return json.dumps(value, default=jsonable, **kw)
-    except (TypeError, ValueError):  # ValueError: a value that holds itself
+    except (TypeError, ValueError, RecursionError):  # ValueError: a value that holds itself
         return json.dumps(_carried(value, frozenset()), default=jsonable, **kw)
 
 
@@ -254,7 +288,9 @@ def _carried(value: Any, path: frozenset[int]) -> Any:
     if not isinstance(value, dict | list | tuple):
         return value
     if id(value) in path:  # the value holds itself here
-        return str(value)
+        return _text(value)
+    if len(path) == _DEPTH:
+        return _TOO_DEEP
     inner = path | {id(value)}
     if isinstance(value, dict):
         return {(k if _key(k) else str(k)): _carried(v, inner) for k, v in value.items()}

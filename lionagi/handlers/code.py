@@ -25,6 +25,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
+from lionagi.handlers.shell import _env
 from lionagi.runtime.actor import Context, Handler
 
 __all__ = (
@@ -192,6 +193,7 @@ class LocalTree:
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=_env(),  # as a shell line is given it: none of this process's credentials
         )
 
         async def matches() -> tuple[bytes, bool]:

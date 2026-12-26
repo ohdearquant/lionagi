@@ -247,6 +247,7 @@ def test_old_name_is_the_new_module_and_warns_once(old, new):
     message = str(deprecations[0].message)
     row = _moved._row(old)
     assert old in message and new in message and row.removed_in in message
+    assert message.endswith(_moved.HUB_STAYS)
     assert deprecations[0].filename == __file__
 
 
@@ -1248,7 +1249,8 @@ def test_the_operator_parent_forwards_its_three_names_with_one_warning():
         "True",
         "1",
         "lionagi.studio.operator moved to lionagi_studio.operator; the old import path is "
-        "removed in lionagi 2.0.0. Import from lionagi_studio.operator instead.",
+        "removed in lionagi 2.0.0. Import from lionagi_studio.operator instead. "
+        f"{_moved.HUB_STAYS}",
         "<string> 6",
         "AttributeError",
     ], out

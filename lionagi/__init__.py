@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from .operations.builder import OperationGraphBuilder as Builder
     from .operations.node import Operation
     from .protocols.action.manager import load_mcp_tools
+    from .protocols.action.mcp_config import MCPSecurityConfig
     from .protocols.context_providers import (
         ContextProvider,
         ContextProviderRegistry,
@@ -56,6 +57,7 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "Builder": ("operations.builder", "OperationGraphBuilder"),
     "Operation": ("operations.node", "Operation"),
     "load_mcp_tools": ("protocols.action.manager", "load_mcp_tools"),
+    "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
     "FieldModel": ("models.field_model", "FieldModel"),
     "OperableModel": ("models.operable_model", "OperableModel"),
     "Element": ("protocols.generic.element", "Element"),
@@ -116,7 +118,7 @@ def _lndl_root_name(name: str):
     import importlib
     import warnings
 
-    from ._moved import _row
+    from ._moved import HUB_STAYS, _row
 
     row = _row(f"{__name__}.lndl")
     try:
@@ -127,7 +129,7 @@ def _lndl_root_name(name: str):
     value = getattr(module, name)
     warnings.warn(
         f"lionagi.{name} is deprecated and will be removed in lionagi {row.removed_in}; "
-        f"import {name} from {row.new} instead.",
+        f"import {name} from {row.new} instead. {HUB_STAYS}",
         DeprecationWarning,
         stacklevel=3,
     )
@@ -155,6 +157,12 @@ def __getattr__(name: str):
         return value
     if name in _LNDL_ROOT_NAMES:
         return _lndl_root_name(name)
+    if name in ("Broadcaster", "HookRegistry", "HookedEvent"):
+        from ._removed import warn_removed_name
+
+        warn_removed_name("root-name", name=name)
+        # Not kept in the module, so each line that takes the name is told.
+        return lazy_import(name, _LAZY_MAP, __name__, {"__package__": __name__})
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 
@@ -186,6 +194,7 @@ __all__ = (
     "JsonAdapter",
     "LNDLError",
     "LNDLOutput",
+    "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
     "MemoryStore",

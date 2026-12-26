@@ -58,6 +58,7 @@ __all__ = (
     "parse_out",
     "spans",
     "plain",
+    "prose",
     "parse",
     "guidance",
     "LIMIT",
@@ -882,6 +883,13 @@ def plain(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+def prose(text: str) -> str:
+    """The reply without its LNDL, otherwise as it was written: code in it keeps its indentation. A reply
+    with no construct is returned whole."""
+    cuts = spans(text)
+    return _splice(text, ((start, end, "") for start, end in cuts)).strip() if cuts else text
+
+
 def parse(text: str) -> Program:
     """Every construct in the text, in order. Raises `LNDLError` on the first one that cannot be read;
     the error carries the repairs the readings before it applied, so they are counted (ADR-0155/D2)."""
@@ -959,10 +967,13 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
     return Program(lvars=lvars, lacts=lacts, out=out, problems=problems, repairs=repairs)
 
 
-def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = None) -> str:
+def guidance(
+    outputs: tuple[str, ...] = (), commands: Iterable[str] | None = None, *, answer: bool = False
+) -> str:
     """The LNDL section of the system prompt; `outputs` names what OUT{} may fill, for the example.
     `commands` is the profile's subset: the context commands are described only when it has them (a
-    profile is told nothing about a command it cannot run, ADR-0148/C5); None means all."""
+    profile is told nothing about a command it cannot run, ADR-0148/C5); None means all. With `answer`
+    the run ends with a turn of plain text, so OUT{} is not described."""
     o = outputs[0] if outputs else "name"
     has = (lambda name: True) if commands is None else set(commands).__contains__
     curating = (
@@ -974,18 +985,21 @@ def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = Non
     )
     return (
         # The opening claims nothing false: the parser reads a tag wherever it stands.
-        "You act by writing LNDL in your reply. Three constructs, where `a1` stands for "
+        f"You act by writing LNDL in your reply. {'Two' if answer else 'Three'} constructs, where `a1` stands for "
         "an alias you pick (a bare word, written right after the tag name):\n"
         "  <lvar a1>value</lvar>                       name a value so you can point at it later\n"
         "  <lact a1>name(field=value, ...)</lact>      ask for something to happen; `name` is one of the "
         "commands listed below; arguments are literals or pointers like *a1\n"
-        f"  OUT{{{o}: [a1, ...]}}"
-        + " "
-        * max(1, 28 - len(o))
-        + "finish: the aliases fill the named output "
-        f"(this run's outputs: {', '.join(outputs) if outputs else 'listed below'}); a single-field output "
-        f"also takes a literal, OUT{{{o}: 3}}, and any output takes a dict literal of its fields, "
-        f"OUT{{{o}: {{field: value, ...}}}}\n"
+        + (
+            ""
+            if answer
+            else f"  OUT{{{o}: [a1, ...]}}"
+            + " " * max(1, 28 - len(o))
+            + "finish: the aliases fill the "
+            f"named output (this run's outputs: {', '.join(outputs) if outputs else 'listed below'}); a "
+            f"single-field output also takes a literal, OUT{{{o}: 3}}, and any output takes a dict "
+            f"literal of its fields, OUT{{{o}: {{field: value, ...}}}}\n"
+        )
         # the concrete example names commands only when the profile has them (ADR-0148/C5: a command
         # outside the subset is never presented); otherwise the shape is shown with placeholder names
         + (
@@ -1006,11 +1020,17 @@ def guidance(outputs: tuple[str, ...] = (), commands: Iterable[str] | None = Non
         "Your view is the record: everything stays in it where it landed, addressable by name, until "
         "you hide it or the view outgrows its budget, when the runtime folds the oldest results to "
         f"placeholders once.{curating}\n"
-        "A turn without OUT{} runs every <lact> and continues; their results arrive in the next system "
-        "notification under their aliases. A turn with OUT{} runs every <lact> too, but OUT{} waits only "
-        "for what it names or points at: once it is accepted the run ends and any <lact> not finished is "
-        "cancelled.\n"
-        "A command's alias is unique for the whole run; a value declared again under its alias rebinds it. "
+        + (
+            "A turn with a <lact> runs every one in it and continues; their results arrive in the next "
+            "system notification under their aliases. A turn with text and no <lact> is your answer: it "
+            "ends the run.\n"
+            if answer
+            else "A turn without OUT{} runs every <lact> and continues; their results arrive in the next "
+            "system notification under their aliases. A turn with OUT{} runs every <lact> too, but OUT{} "
+            "waits only for what it names or points at: once it is accepted the run ends and any <lact> not "
+            "finished is cancelled.\n"
+        )
+        + "A command's alias is unique for the whole run; a value declared again under its alias rebinds it. "
         "Tags are siblings; a complete tag quoted inside a value stays text."
     )
 

@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from lionagi.service.connections.registry import _NO_CATALOG_REASON
 from lionhub.serve.cli.doctor import (
     _STUDIO_READINESS_URL_DEFAULT,
     _check_core_deps,
@@ -135,7 +134,7 @@ def test_account_probe_selects_its_endpoint_from_the_composed_catalog(monkeypatc
 
     assert result == "probed"
     assert probed == [(endpoint_class, "primary")]
-    assert [w for w in record if _NO_CATALOG_REASON in str(w.message)] == []
+    assert [w for w in record if "lionagi 2.0.0 removes" in str(w.message)] == []
 
 
 # _looks_editable

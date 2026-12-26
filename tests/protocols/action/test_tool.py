@@ -129,6 +129,13 @@ def test_tool_minimum_acceptable_fields():
     )
 
 
+def test_the_rest_of_the_arguments_is_required_by_no_name():
+    def find(x, *places, y=1, **options):
+        return x
+
+    assert Tool(func_callable=find).minimum_acceptable_fields == {"x"}
+
+
 def test_tool_strict_func_call():
 
     def sample_func(a: int) -> int:

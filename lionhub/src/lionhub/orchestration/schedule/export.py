@@ -35,6 +35,7 @@ from lionhub.orchestration.schedule.declaration import (
     ScheduleSetMetadata,
     Target,
     Trigger,
+    _live_column_differences,
     _resolve_playbook_target,
     resolve_member,
     row_cron_timezone,
@@ -70,7 +71,7 @@ def is_managed_row(row: dict[str, Any]) -> bool:
 @dataclass
 class ExportReportLine:
     qualified_name: str
-    status: str  # "READY" | "BLOCKED"
+    status: str  # "READY" | "BLOCKED", and with a live check "DRIFTED" | "UNCHECKED"
     message: str | None = None
 
 
@@ -168,6 +169,7 @@ def _reusable_target_fields(row: dict[str, Any]) -> dict[str, Any]:
         "action_playbook",
         "action_command",
         "action_command_args",
+        "action_pass_env",
         "action_flow_yaml",
     )
     return {k: row[k] for k in keys if row.get(k) not in (None, "", [])}
@@ -291,7 +293,12 @@ def _convert_legacy_target(row: dict[str, Any], *, flows_dir: Path, manifest_dir
     if not executable:
         raise ValueError("action_kind='command' row has no action_command")
     args = [str(a) for a in (row.get("action_command_args") or [])]
-    return CommandTarget(kind="command", executable=executable, args=args)
+    return CommandTarget(
+        kind="command",
+        executable=executable,
+        args=args,
+        passEnv=row.get("action_pass_env") or None,
+    )
 
 
 def _build_legacy_member(
@@ -464,8 +471,21 @@ def convert_legacy_rows(
     return docs, lines
 
 
+def _live_check(row: dict[str, Any], member: ScheduleMember) -> tuple[str, str | None]:
+    """The report status and message for a row compared with its stored spec."""
+    try:
+        names = _live_column_differences(row, member)
+    except ValueError as exc:
+        return "UNCHECKED", str(exc)
+    if names:
+        return "DRIFTED", f"live columns differ from the stored spec: {', '.join(names)}"
+    return "READY", None
+
+
 def build_managed_export_document(
     rows: list[dict[str, Any]],
+    *,
+    check_live: bool = False,
 ) -> tuple[list[ScheduleSetDocument], list[ExportReportLine]]:
     """Re-serialize every declaration/cli-managed row's persisted
     ``authored_spec`` back into ``ScheduleSet`` documents -- one per distinct
@@ -473,7 +493,9 @@ def build_managed_export_document(
     mixed-project export still round-trips every row's original qualified
     name exactly. Within each document, a row whose own project matches is
     keyed by its local (prefix-stripped) name so re-applying reconstructs
-    its original qualified name (see ``_member_key``)."""
+    its original qualified name (see ``_member_key``). The document always says
+    what the spec says; *check_live* also reports a row that would launch
+    differently as ``DRIFTED``, and one that cannot be compared as ``UNCHECKED``."""
     lines: list[ExportReportLine] = []
     ready: list[tuple[dict[str, Any], ScheduleMember]] = []
     # (index into `lines`, row, member) for every provisional READY line, so
@@ -520,7 +542,9 @@ def build_managed_export_document(
     docs, reconstructed = _group_into_documents(ready, rows, base_name="export")
     for index, row, member in pending_ready:
         note = _ready_note(row, member, reconstructed[row["name"]])
-        lines[index] = ExportReportLine(row["name"], "READY", note)
+        status, finding = _live_check(row, member) if check_live else ("READY", None)
+        message = "; ".join(part for part in (finding, note) if part) or None
+        lines[index] = ExportReportLine(row["name"], status, message)
     return docs, lines
 
 
@@ -565,5 +589,9 @@ def format_report(lines: list[ExportReportLine]) -> str:
     ]
     ready = sum(1 for line in lines if line.status == "READY")
     blocked = sum(1 for line in lines if line.status == "BLOCKED")
-    out.append(f"{ready} ready, {blocked} blocked")
+    summary = f"{ready} ready, {blocked} blocked"
+    for status in ("DRIFTED", "UNCHECKED"):
+        if count := sum(1 for line in lines if line.status == status):
+            summary += f", {count} {status.lower()}"
+    out.append(summary)
     return "\n".join(out) + "\n"

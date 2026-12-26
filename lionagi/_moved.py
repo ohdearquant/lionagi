@@ -32,6 +32,7 @@ from typing import NamedTuple
 
 __all__ = (
     "ATTRIBUTE_FORWARDING_ROWS",
+    "HUB_STAYS",
     "MOVED",
     "Moved",
     "install",
@@ -41,6 +42,11 @@ __all__ = (
 )
 
 _LIONAGI_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# said beside each new path, because no 2.x release has it
+HUB_STAYS = (
+    "lionhub, Studio and li ship with lionagi 1.x: a program that needs them stays on lionagi<2."
+)
 
 
 class Moved(NamedTuple):
@@ -427,7 +433,7 @@ class _AliasLoader(importlib.abc.Loader):
             return
         message = (
             f"{old_name} moved to {self._new_name}; the old import path is removed "
-            f"in lionagi {self._row.removed_in}. Import from {self._new_name} instead."
+            f"in lionagi {self._row.removed_in}. Import from {self._new_name} instead. {HUB_STAYS}"
         )
         if command_line:
             warnings.warn_explicit(

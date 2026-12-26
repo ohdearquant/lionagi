@@ -539,14 +539,7 @@ def test_an_endpoint_a_healthy_provider_does_not_declare_routes_to_the_generic_e
     _install(monkeypatch, alpha)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        # Selecting without a provider catalog is deprecated; test_automatic_selection_warning.py
-        # pins that warning, and any other warning still fails this test.
-        warnings.filterwarnings(
-            "ignore",
-            message=f".*{re.escape(registry_module._NO_CATALOG_REASON)}",
-            category=DeprecationWarning,
-        )
-        result = match_endpoint("alpha", "undeclared/endpoint")
+        result = EndpointRegistry.match("alpha", "undeclared/endpoint")
     assert type(result) is Endpoint
     assert result.config.provider == "alpha"
     assert "b" not in calls
@@ -1232,7 +1225,7 @@ def test_a_missing_hub_fails_a_request_that_asks_for_the_generic_endpoint(monkey
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         with pytest.raises(MissingFeatureError) as raised:
-            match_endpoint("my-own-host", "chat/completions", **extra)
+            EndpointRegistry.match("my-own-host", "chat/completions", **extra)
     failure = raised.value
     assert (failure.feature, failure.provider, failure.missing_distribution) == (
         "providers",

@@ -9,7 +9,6 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.service.connections._provider_compat import default_provider_catalog
 from lionagi.service.connections.api_calling import APICalling
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.connections.endpoint_config import EndpointConfig
@@ -85,14 +84,7 @@ class LionAGIMockFactory:
         status: EventStatus = EventStatus.COMPLETED,
         api_key: str = "test_key",
     ) -> iModel:
-        # The bundled catalog is passed by name, so the helper selects the same endpoint the
-        # automatic selection did without warning its caller about that selection.
-        mock_model = iModel(
-            provider=provider,
-            model=model,
-            api_key=api_key,
-            provider_catalog=default_provider_catalog(),
-        )
+        mock_model = iModel(provider=provider, model=model, api_key=api_key)
 
         if responses:
             response_iter = iter(responses)
@@ -169,4 +161,55 @@ class LionAGIMockFactory:
         )
 
 
-__all__ = ("LionAGIMockFactory", "oai_chat_endpoint_config")
+class IModelKwargCaptor:
+    """Drop-in ``iModel`` replacement that records constructor kwargs into ``captor.captures``."""
+
+    captures: list[dict[str, Any]] = []
+
+    def __init__(self, **kwargs: Any) -> None:
+        type(self).captures.append(kwargs)
+
+    @classmethod
+    def fresh(cls) -> type[IModelKwargCaptor]:
+        """Return a subclass with its own ``captures`` list."""
+
+        class _Local(cls):
+            captures: list[dict[str, Any]] = []
+
+        return _Local
+
+
+class MockClaudeCode:
+    """Mock agentic model returning task/research/default dict shapes based on the last user message."""
+
+    def __init__(self, name: str = "mock") -> None:
+        self.name = name
+        self.call_count = 0
+
+    async def __call__(self, messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+        self.call_count += 1
+        last_msg = messages[-1]["content"] if messages else ""
+        text = str(last_msg).lower()
+        if "generate tasks" in text:
+            return {
+                "content": "I'll generate 3 research tasks",
+                "instruct_model": [
+                    {"instruction": "Research A", "context": "ctx_a"},
+                    {"instruction": "Research B", "context": "ctx_b"},
+                    {"instruction": "Research C", "context": "ctx_c"},
+                ],
+            }
+        if "research" in text:
+            return {
+                "content": f"Research complete for: {last_msg}",
+                "findings": ["finding1", "finding2"],
+            }
+        return {"content": f"Processed: {last_msg}"}
+
+
+__all__ = (
+    "IModelKwargCaptor",
+    "LionAGIMockFactory",
+    "MockClaudeCode",
+    "oai_chat_endpoint_config",
+)

@@ -12,13 +12,12 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from lionhub.orchestration.spawn import AgentProfile, split_run_deadline
 
-from .test_agent_resume_on_timeout import _wire_agent_stubs
+from .test_agent_resume_on_timeout import _make_branch_json, _wire_agent_stubs
 
 
 @pytest.mark.parametrize(
@@ -52,6 +51,28 @@ def test_a_timeout_names_its_deadline_without_a_trailing_fraction(timeout, text)
     assert _timed_out_after(timeout) == text
 
 
+class _Clock:
+    """The agent module's `time`: `monotonic` reads `now`, every other name is the real module's."""
+
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+
+def test_the_clock_replaces_monotonic_and_nothing_else():
+    clock = _Clock(100.0)
+
+    assert clock.monotonic() == 100.0
+    assert clock.time is time.time
+    assert clock.perf_counter is time.perf_counter
+    assert time.monotonic() != 100.0
+
+
 def _wire_slow_turns(
     monkeypatch,
     tmp_path: Path,
@@ -62,16 +83,13 @@ def _wire_slow_turns(
     import lionhub.serve.cli.agent as agent_mod
 
     # Patching time.monotonic itself would also change the event loop's clock.
-    elapsed = 0.0
-    monkeypatch.setattr(
-        agent_mod, "time", SimpleNamespace(time=time.time, monotonic=lambda: elapsed)
-    )
+    clock = _Clock()
+    monkeypatch.setattr(agent_mod, "time", clock)
 
     def expire(index):
-        nonlocal elapsed
         timeout = turn_timeouts[index]
         assert timeout is not None and timeout > 0
-        elapsed += timeout
+        clock.now += timeout
         raise TimeoutError
 
     _, _, turn_timeouts = _wire_agent_stubs(
@@ -83,9 +101,8 @@ def _wire_slow_turns(
         original = getattr(agent_mod, name)
 
         def spend(*args, **kwargs):
-            nonlocal elapsed
             monkeypatch.setattr(agent_mod, name, original)
-            elapsed += seconds
+            clock.now += seconds
             return original(*args, **kwargs)
 
         monkeypatch.setattr(agent_mod, name, spend)
@@ -283,6 +300,41 @@ async def test_a_continuation_whose_window_is_spent_ends_without_a_turn(monkeypa
     assert _deadlines(records) == [expected, expected]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_setup_that_spends_the_first_share_ends_the_run_with_nothing_to_continue(
+    monkeypatch, tmp_path, caplog, resumed
+):
+    """No turn started, so no branch was saved for a continuation or for `-c` to pick up.
+
+    A run that resumes a saved branch ends the same way: a continuation would go on from the
+    earlier work and never see this run's prompt.
+    """
+    import lionhub.serve.cli.agent as agent_mod
+
+    turn_timeouts, records = _wire_slow_turns(
+        monkeypatch,
+        tmp_path,
+        _four_second_run_with_a_continuation(),
+        spend_once=("build_deadline_preamble", 2.5),
+    )
+    pointers: list[tuple] = []
+    monkeypatch.setattr(agent_mod, "save_last_branch_pointer", lambda *ids: pointers.append(ids))
+    resume = None
+    if resumed:
+        resume, saved = _make_branch_json(tmp_path / "earlier")
+        monkeypatch.setattr(agent_mod, "find_branch", lambda _id: (None, saved))
+
+    result = await agent_mod._run_agent(None, "hello", agent_name="builder", resume=resume)
+
+    assert result[3] == "timed_out"
+    assert turn_timeouts == []
+    assert _deadlines(records) == [{"seconds": 4, "origin": "profile", "legs": [2.0, 2.0]}]
+    assert pointers == []
+    assert "agent timed out after 2s, before its first turn started" in caplog.text
+    assert "[auto-resume]" not in caplog.text
+
+
 # ---- the deadline one attempt is held to ---------------------------------------------------
 
 
@@ -346,7 +398,7 @@ def test_a_slow_handoff_leaves_only_the_unspent_window_at_continuation_start(mon
     # The first second elapsed and the handoff took another five eighths of a second.
     entered_at = 101.625
     continuation = first.continuation(entered_at=entered_at)
-    monkeypatch.setattr(agent_mod, "time", SimpleNamespace(monotonic=lambda: entered_at))
+    monkeypatch.setattr(agent_mod, "time", _Clock(entered_at))
 
     assert continuation.time_left() == 0.375
 
@@ -368,9 +420,9 @@ def test_the_time_left_counts_down_to_the_attempts_end_and_refuses_a_spent_share
     deadline = agent_mod._RunDeadline.first_attempt(
         entered_at=100.0, seconds=300, origin="profile", arm_continuation=True
     )
-    monkeypatch.setattr(agent_mod, "time", SimpleNamespace(monotonic=lambda: 150.0))
+    monkeypatch.setattr(agent_mod, "time", _Clock(150.0))
     assert deadline.time_left() == 190.0
     # A share spent to the instant is spent: the run loop reads a timeout of zero as none.
-    monkeypatch.setattr(agent_mod, "time", SimpleNamespace(monotonic=lambda: 340.0))
+    monkeypatch.setattr(agent_mod, "time", _Clock(340.0))
     with pytest.raises(TimeoutError, match="deadline passed"):
         deadline.time_left()

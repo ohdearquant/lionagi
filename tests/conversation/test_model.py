@@ -1,0 +1,486 @@
+"""`iModel`, the way to name a model (ADR-0158 D6)."""
+
+import json
+import traceback
+from types import SimpleNamespace
+
+import pytest
+from pydantic import BaseModel, SecretStr
+
+from lionagi.backends import CATALOG, CatalogError
+from lionagi.backends.credentials import Environment, Key
+from lionagi.conversation.model import iModel
+from lionagi.runtime.actor import Message
+
+ASKED = [Message(role="system", content="S"), Message(role="user", content="hi")]
+VARIABLES = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
+
+
+@pytest.fixture(autouse=True)
+def _no_keys(monkeypatch):
+    for name in VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def body(made, /, **options):
+    return made.backend(options).body(ASKED)
+
+
+# naming
+
+
+@pytest.mark.parametrize(
+    ("given", "provider", "model"),
+    [
+        ({"model": "openai/gpt-4.1-nano"}, "openai", "gpt-4.1-nano"),
+        ({"provider": "openai", "model": "gpt-4o"}, "openai", "gpt-4o"),
+        ({"model": "gpt-4o"}, "openai", "gpt-4o"),  # the settings name the provider
+        ({}, "openai", "gpt-4.1-mini"),  # and the model
+        ({"provider": "openai"}, "openai", "gpt-4.1-mini"),
+        ({"model": "openrouter/deepseek/deepseek-v4"}, "openrouter", "deepseek/deepseek-v4"),
+        ({"provider": "open-router", "model": "a/b"}, "openrouter", "a/b"),
+        ({"provider": "nim", "model": "meta/llama"}, "nvidia_nim", "meta/llama"),
+        ({"provider": "anthropic", "model": "claude-opus-5-5"}, "anthropic", "claude-opus-5-5"),
+        ({"model": "ollama/deepseek-r1:1.5b"}, "ollama", "deepseek-r1:1.5b"),
+        (
+            {"provider": "openai", "endpoint": "response", "model": "gpt-4o"},
+            "openai_responses",
+            "gpt-4o",
+        ),
+        ({"provider": "anthropic", "endpoint": "messages", "model": "m"}, "anthropic", "m"),
+    ],
+)
+def test_a_model_is_named_the_ways_1x_names_it(given, provider, model):
+    made = iModel(**given)
+    assert (made.provider, made.model, made.model_name) == (provider, model, model)
+    assert not made.is_cli
+    assert made.backend().model == model
+
+
+def test_the_first_four_arguments_keep_their_places():
+    made = iModel("openai", "http://localhost:8080/v1", "chat", "a.made.up.key", model="m")
+    assert made.backend().url == "http://localhost:8080/v1/chat/completions"
+    assert made.backend().credentials() == Key(
+        "a.made.up.key", source="the api_key given to iModel"
+    )
+
+
+def test_a_wrong_name_fails_where_the_model_is_named():
+    with pytest.raises(CatalogError, match="no provider 'nope' in this catalog"):
+        iModel(model="nope/m")
+    with pytest.raises(ValueError, match="no model named for groq"):
+        iModel(provider="groq")
+    with pytest.raises(ValueError, match="a model is named by text"):
+        iModel(model=" ")
+    with pytest.raises(ValueError, match="openai has no endpoint 'embeddings'"):
+        iModel(provider="openai", endpoint="embeddings", model="m")
+    with pytest.raises(TypeError, match="takes the name of an endpoint"):
+        iModel(provider="openai", endpoint=object(), model="m")
+    with pytest.raises(CatalogError, match=r"'exa' is not in lionagi 2: use the web tools"):
+        iModel(provider="exa", endpoint="chat", model="m")
+    with pytest.raises(CatalogError, match="'pi' is not in lionagi 2: lionagi 1.x runs it"):
+        iModel(provider="pi", model="m")
+
+
+# another server
+
+
+def test_a_known_provider_at_another_address_is_sent_that_providers_requests(monkeypatch):
+    made = iModel(provider="openai", base_url="http://localhost:8080/v1/", model="my-model")
+    backend = made.backend()
+    assert backend.url == "http://localhost:8080/v1/chat/completions"
+    assert backend.credentials is None  # no key is set, and none is made up
+    assert body(made, max_tokens=5)["max_completion_tokens"] == 5
+    monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
+    again = iModel(provider="openai", base_url="https://gateway.example/v1", model="m").backend()
+    assert again.credentials == Environment("OPENAI_API_KEY")
+    whole = iModel(
+        provider="openai", base_url="https://gateway.example/v1/chat/completions", model="m"
+    )
+    assert whole.backend().url == "https://gateway.example/v1/chat/completions"
+
+
+def test_openrouters_key_is_never_sent_to_another_address(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "a.made.up.key")
+    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+        iModel(provider="openrouter", base_url="https://gateway.example/v1", model="m")
+
+
+def test_a_provider_the_catalog_does_not_hold_needs_to_be_said_to_be_compatible():
+    given = {"base_url": "http://127.0.0.1:8000/v1", "model": "meta-llama/Llama-3.1-8B"}
+    with pytest.raises(
+        ValueError, match="'meta-llama' is no provider the catalog holds: pass openai_"
+    ):
+        iModel(**given)
+    with pytest.raises(ValueError, match="'vllm' is no provider the catalog holds"):
+        iModel(provider="vllm", **given)
+    named = iModel(provider="vllm", openai_compatible=True, **given)
+    assert (named.provider, named.model) == ("vllm", "meta-llama/Llama-3.1-8B")
+    unnamed = iModel(openai_compatible=True, **given)  # its models keep a slash of their own
+    assert unnamed.model == "meta-llama/Llama-3.1-8B"
+    assert unnamed.backend().credentials is None and unnamed.backend().routing is False
+    keyed = iModel(openai_compatible=True, api_key="EMPTY", **given)
+    assert keyed.backend().credentials().value == "EMPTY"
+
+
+def test_an_address_that_cannot_be_used_is_refused_when_the_model_is_named():
+    with pytest.raises(ValueError, match="url is an https address, or http to a loopback"):
+        iModel(provider="openai", base_url="http://gateway.example/v1", model="m")
+    with pytest.raises(ValueError, match="no query and no fragment"):
+        iModel(provider="openai", base_url="https://gateway.example/v1?k=v", model="m")
+    for provider in ("anthropic", "gemini", "openai_responses"):
+        with pytest.raises(ValueError, match=f"{provider} is called at its own address"):
+            iModel(provider=provider, base_url="https://gateway.example/v1", model="m")
+
+
+# keys
+
+
+def test_a_key_is_the_text_a_variables_name_or_a_function(monkeypatch):
+    monkeypatch.setenv("MY_KEY", "a.made.up.key")
+    held = iModel(model="openai/m", api_key="MY_KEY").backend().credentials
+    assert held == Environment("MY_KEY")
+    for given in ("another.key", SecretStr("another.key")):
+        assert (
+            iModel(model="openai/m", api_key=given).backend().credentials().value == "another.key"
+        )
+
+    async def ask():
+        return "asked.for"
+
+    assert iModel(model="openai/m", api_key=ask).backend().credentials is ask
+    for none in (None, ""):
+        own = iModel(model="openai/m", api_key=none).backend().credentials
+        assert own == Environment("OPENAI_API_KEY")
+    with pytest.raises(TypeError, match="api_key is a key, the name"):
+        iModel(model="openai/m", api_key=3)
+
+
+def test_a_key_is_never_shown_or_written():
+    made = iModel(model="openai/m", api_key="a.made.up.key", temperature=0.2)
+    shown = [repr(made), repr(made.backend()), json.dumps(made.to_dict()), repr(vars(made))]
+    assert not [text for text in shown if "made.up" in text]
+
+
+# options
+
+
+def test_a_plain_request_holds_what_1x_sends_and_no_limit_unless_one_is_asked_for():
+    messages = [{"role": "system", "content": "S"}, {"role": "user", "content": "hi"}]
+    assert body(iModel(model="openai/gpt-4o")) == {"model": "gpt-4o", "messages": messages}
+    responses = iModel(provider="openai", endpoint="responses", model="m")
+    assert body(responses) == {"model": "m", "input": messages, "store": False}
+    assert body(iModel(model="gemini/m"))["generationConfig"] == {}
+    # Anthropic refuses a request without one
+    assert body(iModel(model="anthropic/m"))["max_tokens"] == 32768
+
+
+def test_an_option_is_the_backends_setting_or_a_field_of_the_request():
+    made = iModel(model="openai/m", temperature=0.2, timeout=9, max_retries=1, seed=7, stop="X")
+    backend = made.backend({"top_p": 0.5})
+    assert (backend.temperature, backend.timeout, backend.retries) == (0.2, 9, 1)
+    sent = backend.body(ASKED)
+    assert (sent["temperature"], sent["seed"], sent["top_p"], sent["stop"]) == (0.2, 7, 0.5, ["X"])
+    assert "timeout" not in sent and "max_retries" not in sent
+    assert "top_p" not in body(made)  # an option of one chat is that chat's
+
+
+def test_an_option_of_one_chat_goes_over_the_models_and_none_takes_it_back():
+    made = iModel(model="openai/m", temperature=0.2, seed=7)
+    sent = body(made, temperature=0.9, seed=None, model="other")
+    assert (sent["temperature"], sent["model"]) == (0.9, "other") and "seed" not in sent
+    assert "temperature" not in body(made, temperature=None)
+    assert body(made)["seed"] == 7
+
+
+def test_a_providers_own_names_reach_the_setting_they_stand_for():
+    for name in ("max_tokens", "max_completion_tokens"):
+        assert body(iModel(model="openai/m", **{name: 5}))["max_completion_tokens"] == 5
+    assert body(iModel(model="groq/m", max_tokens=5))["max_tokens"] == 5
+    responses = iModel(provider="openai", endpoint="response", model="m", max_output_tokens=5)
+    assert body(responses)["max_output_tokens"] == 5
+    claude = iModel(model="anthropic/m", max_tokens=5, stop_sequences=["X"], top_k=3)
+    sent = body(claude)
+    assert (sent["max_tokens"], sent["stop_sequences"], sent["top_k"]) == (5, ["X"], 3)
+    # a server that is not OpenRouter may have a `reasoning` of its own
+    assert body(iModel(model="groq/m", reasoning={"a": 1}))["reasoning"] == {"a": 1}
+    gemini = iModel(model="gemini/m", max_tokens=5, generationConfig={"topP": 0.9})
+    assert body(gemini)["generationConfig"] == {"maxOutputTokens": 5, "topP": 0.9}
+
+
+def test_prompt_caching_is_on_for_anthropic_unless_it_is_turned_off():
+    def marks(**options):
+        return json.dumps(body(iModel(model="anthropic/m", **options))).count("cache_control")
+
+    assert marks() == marks(prompt_caching=True) == 2
+    assert marks(prompt_caching=False) == 0
+    assert "prompt_caching" not in body(iModel(model="openai/m", prompt_caching=True))
+
+
+@pytest.mark.parametrize(
+    ("options", "error", "match"),
+    [
+        ({"messages": []}, ValueError, "extra names messages, which the backend writes itself"),
+        ({"stream": True}, ValueError, "extra asks for a stream"),
+        ({"tools": [{}]}, ValueError, "extra names tools"),
+        ({"hook_registry": {}}, TypeError, "hook_registry is not an option .* attach a hook bus"),
+        ({"limit_requests": 5}, TypeError, "concurrency_limit bounds the calls"),
+        ({"provider_catalog": {}}, TypeError, "give the Branch a backend"),
+        (
+            {"liveness_timeout": 5},
+            TypeError,
+            "liveness_timeout is not .* the `timeout` of the model",
+        ),
+        ({"idle_timeout": 5}, TypeError, "idle_timeout is not .* the `timeout` of the model"),
+        ({"default_headers": {"a": "b"}}, TypeError, "a setting of a 1.x connection"),
+        ({"url": "https://x"}, TypeError, "url is not an option of a request"),
+        ({"cache_control": True}, TypeError, "lionagi 2 keeps none"),
+    ],
+)
+def test_an_option_that_cannot_be_sent_is_refused_when_the_model_is_named(options, error, match):
+    with pytest.raises(error, match=match):
+        iModel(model="openai/m", **options)
+    with pytest.raises(error, match=match):
+        iModel(model="openai/m").backend(options)
+
+
+def test_a_1x_argument_left_at_none_is_no_option():
+    made = iModel(model="openai/m", hook_registry=None, limit_requests=None, headers=None)
+    assert made.options == {}
+
+
+def test_numbers_that_bound_something_are_checked():
+    for name in ("max_input_tokens", "concurrency_limit"):
+        for bad in (0, True, 2.0, "5"):
+            with pytest.raises(ValueError, match=f"{name} is an integer of 1 or more"):
+                iModel(model="openai/m", **{name: bad})
+    with pytest.raises(ValueError, match="tool_result_max_chars is an integer of 1024 or more"):
+        iModel(model="openai/m", tool_result_max_chars=1000)
+
+
+def test_a_call_may_take_as_long_as_in_1x_unless_the_model_says_otherwise(tmp_path):
+    for name in ("openai/m", "anthropic/m", "gemini/m"):
+        assert iModel(model=name).backend().timeout == 600
+    agent = iModel(model="codex/m", cli=str(tmp_path / "agent"))
+    assert agent.backend().timeout == 3600 and agent.backend({"timeout": 9}).timeout == 9
+
+
+def test_the_input_ceiling_is_the_callers_and_none_is_checked_without_one():
+    assert iModel(model="anthropic/claude-opus-5-5").backend().max_input_tokens is None
+    assert iModel(model="openai/m", max_input_tokens=900).backend().max_input_tokens == 900
+
+
+# one backend per run
+
+
+def test_each_run_has_its_own_calls_and_what_a_run_learned_is_kept():
+    made = iModel(model="openai/m")
+    first, second = made.backend(), made.backend()
+    first.calls.append({})
+    assert second.calls == [] and made.backend().calls == []
+    first._input_scale = 1.4
+    made.learned(first)
+    made.learned(second)  # which counted nothing
+    assert made.backend()._input_scale == 1.4
+    made.learned(lambda messages: "")  # any backend may be a function
+
+
+def test_native_tools_offers_the_profiles_specs_and_only_where_it_can():
+    class Look(BaseModel):
+        """Looks."""
+
+        at: str
+
+    made = iModel(model="openai/m", native_tools=True)
+    assert "tools" not in body(made)
+    assert made.backend(specs=(Look,)).body(ASKED)["tools"][0]["type"] == "function"
+    assert "tools" not in iModel(model="openai/m").backend(specs=(Look,)).body(ASKED)
+    with pytest.raises(ValueError, match="native_tools is not offered for anthropic"):
+        iModel(model="anthropic/m", native_tools=True)
+
+
+# command-line agents
+
+
+def test_a_command_line_agent_is_named_without_its_program_being_there(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    for name in ("claude_code", "claude-code", "claude"):
+        made = iModel(provider=name, model="sonnet")
+        assert (made.provider, made.model, made.is_cli) == ("claude_code", "sonnet", True)
+    for name in ("codex", "openai-codex"):
+        assert iModel(provider=name).provider == "codex"
+    with pytest.raises(RuntimeError, match="claude CLI not found on PATH"):
+        iModel(provider="claude").backend()
+
+
+def test_a_command_line_agents_model_may_end_in_an_effort(tmp_path):
+    program = str(tmp_path / "agent")
+    made = iModel(model="codex/gpt-6-luna-high", cli=program)
+    assert (made.model, made.options["effort"]) == ("gpt-6-luna", "high")
+    assert made.backend().effort == "high" and made.backend().cli == program
+    given = iModel(model="claude_code/opus-xhigh", effort="low", cli=program)
+    assert (given.model, given.backend().effort) == ("opus", "low")
+    assert iModel(provider="codex", reasoning_effort="max").options == {"effort": "max"}
+    # a provider's model is sent as it is written
+    assert iModel(model="openai/some-model-high").model == "some-model-high"
+
+
+def test_a_command_line_agent_refuses_what_it_does_not_take():
+    with pytest.raises(
+        TypeError, match="ClaudeCode does not take top_p; it takes cli, effort, env"
+    ):
+        iModel(provider="claude", top_p=0.5)
+    for given in ({"base_url": "https://x"}, {"max_input_tokens": 5}, {"native_tools": True}):
+        with pytest.raises(ValueError, match="is a command-line agent and takes no"):
+            iModel(provider="codex", **given)
+    with pytest.raises(ValueError, match="codex signs in by itself"):
+        iModel(provider="codex", api_key="a.made.up.key")
+    with pytest.raises(ValueError, match="codex has no endpoint 'responses'"):
+        iModel(provider="codex", endpoint="responses")
+
+
+def test_three_calls_of_an_agent_go_at_once_unless_the_model_says_otherwise():
+    assert iModel(provider="codex")._slots.limit == 3
+    assert iModel(provider="codex", concurrency_limit=1)._slots.limit == 1
+    assert iModel(model="openai/m")._slots is None  # a provider bounds its own
+
+
+def test_what_a_run_read_of_the_agents_program_is_kept(tmp_path):
+    made = iModel(provider="codex", cli=str(tmp_path / "agent"))
+    ran = made.backend()
+    ran._file, ran._stamp = "/a/file", (1, 2)
+    made.learned(ran)
+    assert (made.backend()._file, made.backend()._stamp) == ("/a/file", (1, 2))
+
+
+# written and read back
+
+
+def test_a_description_is_plain_data_and_comes_back():
+    made = iModel(
+        provider="openai",
+        endpoint="response",
+        model="m",
+        max_input_tokens=9_000,
+        concurrency_limit=2,
+        provider_metadata={"a": 1},
+        temperature=0.2,
+        top_p=0.9,
+    )
+    data = json.loads(json.dumps(made.to_dict()))
+    assert data["options"] == {"temperature": 0.2, "top_p": 0.9}
+    back = iModel.from_dict(data)
+    assert back.to_dict() == made.to_dict() and back.id == made.id
+    assert back.backend().body(ASKED) == made.backend().body(ASKED)
+    for given in ({}, {"model": "codex/gpt-6-luna-high"}, {"model": "anthropic/claude-opus-5-5"}):
+        made = iModel(**given)
+        assert iModel.from_dict(made.to_dict()).to_dict() == made.to_dict()
+
+
+@pytest.mark.parametrize("user", ["someone:a-made-up-word", "a-made-up-word"])
+@pytest.mark.parametrize("provider", ["openai", "mine", "anthropic", "gemini", "codex"])
+def test_no_model_has_an_address_with_a_user_in_it(provider, user, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
+    given = {"model": "m", "openai_compatible": provider == "mine"}
+    with pytest.raises(ValueError) as refused:
+        iModel(provider=provider, base_url=f"https://{user}@gateway.example/v1", **given)
+    assert "a-made-up-word" not in "".join(traceback.format_exception(refused.value))
+    if provider in ("openai", "mine"):  # it is the user that is refused there
+        iModel(provider=provider, base_url="https://gateway.example/v1", **given)
+
+
+def test_a_stored_address_is_sent_no_key_it_was_not_given(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
+    made = iModel(provider="openai", base_url="https://gateway.example/v1", model="m")
+    data = made.to_dict()
+    assert made.backend().credentials == Environment("OPENAI_API_KEY")
+    assert iModel.from_dict(data).backend().credentials is None
+    assert iModel.from_dict(data).copy().backend().credentials is None
+    named = iModel.from_dict(data, api_key="OPENAI_API_KEY")
+    assert named.backend().credentials == Environment("OPENAI_API_KEY")
+    moved = iModel.from_dict(data, base_url="https://api.openai.com/v1")
+    assert moved.backend().credentials == Environment("OPENAI_API_KEY")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"provider": "openai", "model": "m", "options": {"base_url": "https://gateway.example"}},
+        {"provider": "openai", "model": "m", "options": {"api_key": "PATH"}},
+        {"provider": "openai", "model": "m", "api_key": "PATH"},
+        {"provider": "codex", "options": {"cli": "/some/program"}},
+        {"provider": "codex", "options": {"env": {"A": "B"}}},
+        {"endpoint": "chat", "model": "m", "processor_config": {}},
+    ],
+)
+def test_a_description_chooses_no_key_and_no_program(data):
+    with pytest.raises(ValueError, match="not an iModel's description"):
+        iModel.from_dict(data)
+
+
+def test_nothing_of_the_machine_is_written(tmp_path):
+    made = iModel(
+        provider="claude",
+        cli=str(tmp_path / "agent"),
+        env={"SOME_TOKEN": "a.made.up.key"},
+        effort="low",
+    )
+    assert made.to_dict()["options"] == {"effort": "low"}
+    assert "made.up" not in repr(made)
+
+
+def test_a_copy_is_the_same_model_under_its_own_id():
+    made = iModel(model="openai/m", api_key="a.made.up.key", temperature=0.2, concurrency_limit=1)
+    other = made.copy()
+    assert other.id != made.id and other.backend().credentials().value == "a.made.up.key"
+    assert {**other.to_dict(), "id": 0, "created_at": 0} == {
+        **made.to_dict(),
+        "id": 0,
+        "created_at": 0,
+    }
+    assert other._slots is not made._slots
+
+
+def test_a_copy_may_share_the_count_of_its_calls_and_no_agents_session():
+    made = iModel(model="openai/m", concurrency_limit=1)
+    assert made.copy(share_executor=True)._slots is made._slots
+    assert made.copy(False, True)._slots is made._slots  # the places 1.x gave them
+    with pytest.raises(TypeError, match="share_session is not in lionagi 2"):
+        made.copy(share_session=True)
+
+
+def test_a_copy_knows_what_its_model_learned():
+    made = iModel(model="openai/m")
+    made.learned(SimpleNamespace(_input_scale=1.5))
+    assert made.copy().backend()._input_scale == 1.5
+
+
+@pytest.mark.asyncio
+async def test_a_model_may_be_used_as_a_context():
+    async with iModel(model="openai/m") as made:
+        assert made.backend().model == "m"
+
+
+def test_every_provider_of_the_catalog_can_be_named():
+    for row in CATALOG.providers:
+        assert iModel(provider=row.key, model="m").provider == row.key
+
+
+def test_a_1x_argument_with_the_value_1x_gives_it_is_no_option():
+    given = {"exit_hook": False, "capacity_refresh_time": 60, "cache_control": False}
+    model = iModel(provider="openai", model="m", api_key="a.made.up.key", **given)
+    assert not given.keys() & model.options.keys()
+    for name, value in {
+        "exit_hook": True,
+        "capacity_refresh_time": 61,
+        "cache_control": True,
+    }.items():
+        with pytest.raises((TypeError, ValueError), match=name):
+            iModel(provider="openai", model="m", api_key="a.made.up.key", **{name: value})
+
+
+async def test_a_model_is_closed_as_in_1x_and_goes_on():
+    model = iModel(provider="openai", model="m", api_key="a.made.up.key")
+    await model.close()
+    await model.close()
+    assert model.backend().model == "m"

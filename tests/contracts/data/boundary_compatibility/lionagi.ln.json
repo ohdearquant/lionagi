@@ -54,7 +54,7 @@
       "_lazy = LazyInit()"
     ],
     "lionagi/ln/_utils.py": [
-      "__all__ = (\n    \"acreate_path\",\n    \"async_synchronized\",\n    \"coerce_created_at\",\n    \"copy\",\n    \"create_path\",\n    \"extract_types\",\n    \"get_bins\",\n    \"import_module\",\n    \"is_import_installed\",\n    \"is_pydantic_model_class\",\n    \"is_same_dtype\",\n    \"is_union_type\",\n    \"load_type_from_string\",\n    \"now_utc\",\n    \"parse_duration\",\n    \"register_type_prefix\",\n    \"short_id\",\n    \"synchronized\",\n    \"to_uuid\",\n    \"union_members\",\n    \"unwrap_optional\",\n)"
+      "__all__ = (\n    \"acreate_path\",\n    \"async_synchronized\",\n    \"coerce_created_at\",\n    \"copy\",\n    \"create_path\",\n    \"extract_types\",\n    \"get_bins\",\n    \"import_module\",\n    \"is_import_installed\",\n    \"is_pydantic_model_class\",\n    \"is_same_dtype\",\n    \"is_union_type\",\n    \"load_type_from_string\",\n    \"now_utc\",\n    \"parse_duration\",\n    \"quick_factory\",\n    \"register_type_prefix\",\n    \"short_id\",\n    \"synchronized\",\n    \"to_uuid\",\n    \"union_members\",\n    \"unwrap_optional\",\n)"
     ],
     "lionagi/ln/concurrency/__init__.py": [
       "from ._compat import BaseExceptionGroup, ExceptionGroup",
@@ -231,6 +231,7 @@
       "load_type_from_string",
       "now_utc",
       "parse_duration",
+      "quick_factory",
       "register_type_prefix",
       "short_id",
       "synchronized",

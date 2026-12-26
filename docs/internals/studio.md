@@ -757,6 +757,9 @@ allows ten conversations to use their full default byte allowance.
 The total and conversation limits account for registered rows. A refused
 total-budget write reports `attachment_storage_full`. The independent file
 sweep handles temporary and final files left behind by interrupted writes.
+A file it cannot remove is logged and tried again on the next pass, and the
+rest of the pass goes on. A setting that is not a positive integer refuses the
+upload with an error that names it.
 
 ## lionhub/src/lionhub/orchestration/schedule/declaration.py
 
@@ -1021,6 +1024,18 @@ declaration it adopted (`owner_key`, `managed_by`, `spec_version`,
 `resolved_digest`, `authored_spec`, `resolved_target`, and `resolved_timezone`,
 the zone the row was recorded firing in, confirmed only when the scheduler runs
 in that zone), and the next plan reports `UNCHANGED`.
+
+`--check-live` (`_live_column_differences`) compares each managed row with the spec
+stored for it. A plan cannot show this: it compares the declaration with the digest
+stored at the last write, so a row whose columns were changed since then still plans
+`UNCHANGED`. The expected columns are compiled again from the row's own
+`resolved_target`, so an edited profile, flow file or playbook is not a difference,
+and a column no launch of the row reads is not compared. A row that differs is
+`DRIFTED`, with the names of the columns and never their values; a row with no
+usable stored resolution is `UNCHECKED`. Both exit 2, as a `BLOCKED` row does, and
+both rows stay in the document, which says what the spec says. A one-shot that has
+fired, or was skipped once its instant passed, is not a difference; one whose instant
+is cleared while it is still ahead is.
 
 ## apps/studio/backend/src/lionagi_studio/services/playbooks.py
 

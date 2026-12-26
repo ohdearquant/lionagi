@@ -349,6 +349,16 @@ def test_a_write_the_response_does_not_split_is_priced_at_the_requests_ttl(monke
     backend = Anthropic(model="claude-haiku-5-5", ttl="5m")
     asyncio.run(backend([Message("user", "hi", name="j")]))
     assert backend.calls[-1]["total_cost_usd"] == pytest.approx((1000 * 0.20 + 3 * 0.50) / 1e6)
+    # a request that asked for no cache has a price while nothing was written, and none for a write
+    # nobody gave a life
+    for written, cost in ((0, (4 * 0.10 + 3 * 0.50) / 1e6), (1000, None)):
+        usage = {**unsplit, "input_tokens": 4, "cache_creation_input_tokens": written}
+        monkeypatch.setattr(mod, "_post", _answers(_ok("x", usage=usage)))
+        backend = Anthropic(model="claude-haiku-5-5", ttl=None)
+        asyncio.run(backend([Message("user", "hi", name="j")]))
+        call = backend.calls[-1]
+        assert call["total_cost_usd"] == (cost if cost is None else pytest.approx(cost))
+        assert call["cost_complete"] is (cost is not None)
 
 
 def test_a_view_refused_before_any_request_lands_an_envelope_with_zero_attempts(monkeypatch):

@@ -2214,6 +2214,14 @@
             "description": "action-kind=command argv, as a JSON array of {{var}} templates rendered from trigger_context at fire time, e.g. '[\"review-pr\", \"--pr\", \"{{pr_number}}\"]'.",
             "x-flag": "--action-command-args"
           },
+          "action_pass_env": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Name of a credential variable the command needs from the daemon's environment, repeatable (command actions only). The name only, never a value. A run's record names the credentials of the daemon's environment that the command does not list; a later release removes those before it starts.",
+            "x-flag": "--action-pass-env"
+          },
           "project": {
             "type": "string",
             "description": "Project this schedule's runs are recorded under. Defaults to the project detected from the execution root.",
@@ -2252,7 +2260,7 @@
           },
           "on_success": {
             "type": "string",
-            "description": "Chain action to fire when this run exits 0, as a JSON object (allowed keys: kind/action_kind, model, prompt, agent, playbook, on_success, on_fail). WARNING \u2014 shallow merge: the chain child is built as {**this_schedule, **on_success}, so any key you omit is INHERITED from this schedule, including on_success/on_fail themselves. A 2-level chain must set the inner level's own \"on_success\": null explicitly, or the chain keeps re-firing at each depth (capped, but rarely what you want). Example value: {\"prompt\": \"notify done\", \"on_success\": null}",
+            "description": "Chain action to fire when this run exits 0, as a JSON object (allowed keys: kind/action_kind, model, prompt, agent, playbook, pass_env, on_success, on_fail). WARNING \u2014 shallow merge: the chain child is built as {**this_schedule, **on_success}, so any key you omit is INHERITED from this schedule, including on_success/on_fail themselves; only pass_env is not. A 2-level chain must set the inner level's own \"on_success\": null explicitly, or the chain keeps re-firing at each depth (capped, but rarely what you want). Example value: {\"prompt\": \"notify done\", \"on_success\": null}",
             "x-flag": "--on-success"
           },
           "on_fail": {
@@ -2343,6 +2351,12 @@
             "default": false,
             "x-flag": "--legacy"
           },
+          "check_live": {
+            "type": "boolean",
+            "description": "Also compare each row's live columns with the spec stored for it. A row that would launch differently is reported DRIFTED with the names of the columns, never their values; one that cannot be compared is reported UNCHECKED. The document still holds the spec.",
+            "default": false,
+            "x-flag": "--check-live"
+          },
           "output": {
             "type": "string",
             "description": "Write the ScheduleSet YAML here (default: stdout).",
@@ -2354,7 +2368,16 @@
             "x-flag": "--report"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-mutually-exclusive": [
+          {
+            "parameters": [
+              "legacy",
+              "check_live"
+            ],
+            "required": false
+          }
+        ]
       }
     },
     "schedule get": {

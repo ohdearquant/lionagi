@@ -3960,6 +3960,20 @@ _ADOPT_TABLE_CASES = {
             "ERROR",
         ),
     ],
+    "action_pass_env": [
+        (
+            "a list only a command launch reads",
+            _AGENT_CRON,
+            ("agent", "cron", {"action_pass_env": ["GH_TOKEN"]}),
+            "ADOPT",
+        ),
+        (
+            "a credential the member does not list",
+            ("command", "cron", ""),
+            ("command", "cron", {"action_pass_env": ["GH_TOKEN"]}),
+            "ERROR",
+        ),
+    ],
     "threshold_config": [
         (
             "a metric threshold the fire path evaluates",

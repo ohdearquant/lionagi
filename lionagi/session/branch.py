@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
+from lionagi._removed import check_call, check_logs, check_tool, unwarned, warn_removed
 from lionagi.config import settings
 from lionagi.ln import AlcallParams
+from lionagi.ln._utils import quick_factory
 from lionagi.ln.types import Unset
 from lionagi.models.field_model import FieldModel
 from lionagi.operations._api_hooks import _durable_identifier
@@ -103,28 +105,6 @@ def _strip_capability_block(text: str) -> str:
     return (text[:start] + text[end + len(CAP_END) :]).strip()
 
 
-def _merge_instruct(
-    instruct: "Instruct | dict[str, Any] | None",
-    instruction=None,
-    guidance=None,
-    context=None,
-) -> dict:
-    """Normalize instruct to a dict, overlaying loose instruction fields."""
-    if isinstance(instruct, Instruct):
-        merged = instruct.to_dict()
-    elif instruct:
-        merged = dict(instruct)
-    else:
-        merged = {}
-    if instruction is not None:
-        merged["instruction"] = instruction
-    if guidance is not None:
-        merged["guidance"] = guidance
-    if context is not None:
-        merged["context"] = context
-    return merged
-
-
 class Branch(Element, Relational):
     """Conversation branch: facade over message, action, model, and log managers."""
 
@@ -144,18 +124,18 @@ class Branch(Element, Relational):
     _prompt_cache_tail_skip: Any = PrivateAttr(None)
     _hooks: Any = PrivateAttr(None)
     _persist_message_update: Any = PrivateAttr(None)
-    _pending_hook_bus_entries: list = PrivateAttr(default_factory=list)
+    _pending_hook_bus_entries: list = PrivateAttr(default=[])
     _hook_bus_synced_to: Any = PrivateAttr(None)
     _hook_bus_synced_count: int = PrivateAttr(0)
-    _hook_bus_registered: list = PrivateAttr(default_factory=list)
+    _hook_bus_registered: list = PrivateAttr(default=[])
     _memory: MemoryStore | None = PrivateAttr(None)
     _owning_session_id: Any = PrivateAttr(None)
     _capabilities: Any = PrivateAttr(None)
     _loop_control: "LoopControl | None" = PrivateAttr(None)
-    _signal_tasks: list = PrivateAttr(default_factory=list)
+    _signal_tasks: list = PrivateAttr(default=[])
     _context_providers: "ContextProviderRegistry | None" = PrivateAttr(None)
     _last_context_report: ContextVar[Any] = PrivateAttr(
-        default_factory=lambda: ContextVar("last_context_report", default=None)
+        default_factory=quick_factory(lambda: ContextVar("last_context_report", default=None))
     )
     _last_context_report_fallback: Any = PrivateAttr(None)
     # Calls running on this Branch, a call part of another included; see _IndependentCall.
@@ -268,6 +248,7 @@ class Branch(Element, Relational):
 
     @property
     def acts(self) -> ActionManager:
+        warn_removed("branch-acts")
         return self._action_manager
 
     @property
@@ -295,6 +276,7 @@ class Branch(Element, Relational):
 
     @property
     def logs(self) -> Pile[Log]:
+        check_logs(self._log_manager.logs)
         return self._log_manager.logs
 
     @property
@@ -626,14 +608,15 @@ class Branch(Element, Relational):
         else:
             parse_model = self.parse_model.copy() if self.parse_model.is_cli else self.parse_model
 
-        branch_clone = Branch(
-            user=self.user,
-            messages=cloned_messages,
-            tools=tools,
-            chat_model=chat_model,
-            parse_model=parse_model,
-            metadata={"clone_from": self},
-        )
+        with unwarned():  # its tools were looked at when this Branch was given them
+            branch_clone = Branch(
+                user=self.user,
+                messages=cloned_messages,
+                tools=tools,
+                chat_model=chat_model,
+                parse_model=parse_model,
+                metadata={"clone_from": self},
+            )
         # Reuse the system already cloned in record order; constructing a second system
         # would shift full-record indexes and break index-only result recovery.
         branch_clone.msgs.system = system
@@ -714,6 +697,13 @@ class Branch(Element, Relational):
         if isinstance(tools, LionTool):
             tools = tools.to_tool()
         self._action_manager.register_tool(tools, update=update)
+        if not isinstance(tools, Tool):
+            name = (
+                next(iter(tools)) if isinstance(tools, dict) else getattr(tools, "__name__", None)
+            )
+            tools = self._action_manager.registry.get(name)
+        if tools is not None:
+            check_tool(tools)
 
     def register_tools(self, tools: FuncTool | list[FuncTool] | LionTool, update: bool = False):
         tools = [tools] if not isinstance(tools, list) else tools
@@ -755,21 +745,23 @@ class Branch(Element, Relational):
         update: bool = False,
         **kwargs,
     ):
+        warn_removed("branch-connect")
         if not imodel:
-            imodel = iModel(
-                provider=provider,
-                base_url=base_url,
-                endpoint=endpoint,
-                endpoint_params=endpoint_params,
-                api_key=api_key,
-                queue_capacity=queue_capacity,
-                capacity_refresh_time=capacity_refresh_time,
-                interval=interval,
-                limit_requests=limit_requests,
-                limit_tokens=limit_tokens,
-                invoke_with_endpoint=invoke_with_endpoint,
-                **kwargs,
-            )
+            with unwarned():
+                imodel = iModel(
+                    provider=provider,
+                    base_url=base_url,
+                    endpoint=endpoint,
+                    endpoint_params=endpoint_params,
+                    api_key=api_key,
+                    queue_capacity=queue_capacity,
+                    capacity_refresh_time=capacity_refresh_time,
+                    interval=interval,
+                    limit_requests=limit_requests,
+                    limit_tokens=limit_tokens,
+                    invoke_with_endpoint=invoke_with_endpoint,
+                    **kwargs,
+                )
 
         if not update and name in self.tools:
             raise ValueError(f"Tool with name '{name}' already exists.")
@@ -869,6 +861,8 @@ class Branch(Element, Relational):
         on. A model given here replaces the stored one. Stored data that does not validate
         is refused naming each field and the reason, none of the stored values.
         """
+        if provider_catalog is not None:
+            warn_removed("imodel-catalog")
         # Copy first: the pops below would otherwise strip messages, chat_model,
         # and log_config out of the caller's snapshot, so it could not be reused
         # for a retry, comparison, or a second restoration.
@@ -942,9 +936,11 @@ class Branch(Element, Relational):
         )
 
     def dump_logs(self, clear: bool = True, persist_path=None):
+        check_logs(self._log_manager.logs)
         self._log_manager.dump(clear=clear, persist_path=persist_path)
 
     async def adump_logs(self, clear: bool = True, persist_path=None):
+        check_logs(self._log_manager.logs)
         await self._log_manager.adump(clear=clear, persist_path=persist_path)
 
     async def __aenter__(self):
@@ -1042,6 +1038,13 @@ class Branch(Element, Relational):
         **kwargs,
     ) -> str | tuple[Instruction, AssistantResponse]:
         """Invoke the chat model. Does not auto-add messages to the branch."""
+        check_call(
+            self,
+            "chat",
+            kwargs,
+            imodel=imodel,
+            include_token_usage_to_model=include_token_usage_to_model,
+        )
         from lionagi.operations.chat.chat import ChatParam, chat
 
         async with _IndependentCall(self):
@@ -1078,6 +1081,7 @@ class Branch(Element, Relational):
         """
         from lionagi.operations._turn_origin import TurnOrigin
 
+        check_call(self, "chat_and_record", kwargs)
         kwargs.pop("return_ins_res_message", None)
         async with _IndependentCall(self):
             turn_origin = TurnOrigin.unset().mint_if_unset()
@@ -1087,6 +1091,27 @@ class Branch(Element, Relational):
             await self.msgs.a_add_message(instruction=ins)
             await self.msgs.a_add_message(assistant_response=res)
             return res.response
+
+    async def _turn(
+        self,
+        instruction: Instruction | JsonValue,
+        param: Any,
+        *,
+        record: bool = False,
+        defaults: dict[str, Any] | None = None,
+    ) -> tuple[Instruction, AssistantResponse]:
+        """One model turn of an operation: what was asked and the answer, added to the branch with
+        ``record``. ``defaults`` are request options the caller's own go over."""
+        from lionagi.operations.chat.chat import chat
+
+        if defaults:
+            given = {} if param._is_sentinel(param.imodel_kw) else param.imodel_kw
+            param = param.with_updates(imodel_kw={**defaults, **given})
+        ins, res = await chat(self, instruction, param, return_ins_res_message=True)
+        if record:
+            await self.msgs.a_add_message(instruction=ins)
+            await self.msgs.a_add_message(assistant_response=res)
+        return ins, res
 
     async def parse(
         self,
@@ -1152,6 +1177,7 @@ class Branch(Element, Relational):
         }
         if kwargs:
             _pms.update(kwargs)
+        check_call(self, "operate", _pms)
         from lionagi.operations.operate.operate import operate, prepare_operate_kw
 
         async with _IndependentCall(self):
@@ -1186,6 +1212,7 @@ class Branch(Element, Relational):
             if k not in ("self", "_pms", "kwargs") and v is not None
         }
         _pms.update(kwargs)
+        check_call(self, "communicate", _pms)
 
         from lionagi.operations.communicate.communicate import (
             communicate,
@@ -1226,6 +1253,7 @@ class Branch(Element, Relational):
             if k not in ("self", "_pms", "kwargs") and v is not None
         }
         _pms.update(kwargs)
+        check_call(self, "interpret", _pms)
 
         from lionagi.operations.interpret.interpret import (
             interpret,
@@ -1260,11 +1288,26 @@ class Branch(Element, Relational):
         analysis_model: iModel | None = None,
         verbose: bool = False,
         verbose_length: int | None = None,
-        include_token_usage_to_model: bool = True,
+        include_token_usage_to_model: bool | None = None,
         **kwargs,
     ):
-        """Multi-step think-act-observe loop with optional interpretation and extensions."""
-        from lionagi.operations.ReAct.ReAct import ReAct, _react_options
+        """Multi-step think-act-observe loop with optional interpretation and extensions.
+
+        The model is told how much of its context is used unless ``include_token_usage_to_model``
+        is False.
+        """
+        check_call(
+            self,
+            "ReAct",
+            kwargs,
+            analysis_model=analysis_model,
+            interpret_kwargs=interpret_kwargs,
+            response_kwargs=response_kwargs,
+            include_token_usage_to_model=include_token_usage_to_model,
+        )
+        if include_token_usage_to_model is None:
+            include_token_usage_to_model = True
+        from lionagi.operations.ReAct.ReAct import ReAct, _merge_instruct, _react_options
 
         instruct = _merge_instruct(instruct, instruction, guidance, context)
         kwargs_filtered = {
@@ -1304,10 +1347,31 @@ class Branch(Element, Relational):
         verbose: bool = False,
         display_as: Literal["json", "yaml"] = "yaml",
         verbose_length: int | None = None,
-        include_token_usage_to_model: bool = True,
+        include_token_usage_to_model: bool | None = None,
         **kwargs,
     ) -> AsyncGenerator:
-        from lionagi.operations.ReAct.ReAct import ReActStream, _react_options, prepare_react_kw
+        """``ReAct``, giving each round's analysis as it is made."""
+        check_call(
+            self,
+            "ReActStream",
+            kwargs,
+            analysis_model=analysis_model,
+            interpret_kwargs=interpret_kwargs,
+            response_kwargs=response_kwargs,
+            include_token_usage_to_model=include_token_usage_to_model,
+        )
+        if include_token_usage_to_model is None:
+            include_token_usage_to_model = True
+        from lionagi.operations.ReAct.ReAct import (
+            ReActStream,
+            _merge_instruct,
+            _react_options,
+            prepare_react_kw,
+        )
+
+        # The loop's own two, which no provider knows as an option of a request.
+        between_rounds = kwargs.pop("between_rounds", None)
+        keep_going = kwargs.pop("continue_after_failed_response", False)
 
         instruct_dict = _merge_instruct(instruct, instruction, guidance, context)
         kw = prepare_react_kw(
@@ -1315,10 +1379,11 @@ class Branch(Element, Relational):
             instruct_dict,
             instruction_fallback=str(instruct),
             **_react_options(locals(), verbose_analysis=verbose),
+            continue_after_failed_response=keep_going,
             imodel_kw=kwargs,
         )
 
-        stream = ReActStream(self, **kw)
+        stream = ReActStream(self, **kw, between_rounds=between_rounds)
         async with _IndependentCall(self, stream=True) as call:
             while True:
                 try:
@@ -1353,6 +1418,15 @@ class Branch(Element, Relational):
         **kwargs,
     ) -> "AsyncGenerator[RoledMessage, None]":
         """Stream messages from a CLI endpoint."""
+        check_call(
+            self,
+            "run",
+            kwargs,
+            chat_model=chat_model,
+            stream_persist=stream_persist,
+            persist_dir=persist_dir,
+            snapshot_dir=snapshot_dir,
+        )
         from lionagi.operations.run.run import run as _run
         from lionagi.operations.types import RunParam
 

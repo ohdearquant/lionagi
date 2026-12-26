@@ -353,6 +353,17 @@ def test_gh_token_is_denied_only_when_declared(declared):
     assert parent["GH_TOKEN"] == "synthetic-account-key"
 
 
+def test_an_unlisted_credential_is_named_whatever_the_case_of_its_declaration():
+    from lionhub.tools.command_env import unlisted_credential_names
+
+    parent = {"My_Account": "synthetic", "KEEP": "unchanged"}
+    found = [
+        unlisted_credential_names(parent, declared_names=("my_account",), listed=listed)
+        for listed in ((), ("my_account",), ("My_Account",))
+    ]
+    assert found == [("My_Account",), ("My_Account",), ()]
+
+
 @pytest.mark.parametrize("granted", [False, True], ids=["default", "exact-startup-grant"])
 def test_shell_startup_names_require_an_exact_operator_grant(granted):
     from lionhub.tools.command_env import scrub_command_env

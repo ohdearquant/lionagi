@@ -1,0 +1,486 @@
+"""The tools of MCP servers on a Branch (ADR-0159 Amendment 4), against servers run as child processes."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel
+
+from lionagi.backends.mcp_client import MCPClient, MCPConnection, MCPError, MCPToolError
+from lionagi.conversation import Branch, MCPTools, _mcp, load_mcp_tools
+from lionagi.protocols.action.mcp_config import MCPSecurityConfig
+from lionagi.protocols.messages import ActionResponse
+
+from ._programs import New, echo
+
+SERVER = str(Path(__file__).parents[1] / "backends" / "mcp_fake_server.py")
+TRUSTED = MCPSecurityConfig.trusted()
+
+
+@pytest.fixture
+def declare(tmp_path):
+    """Write a `.mcp.json` of servers, each a mode of the fake one or a configuration, and return its path."""
+
+    def write(**servers):
+        declared = {}
+        for name, config in servers.items():
+            if isinstance(config, str):
+                config = {"args": [SERVER, config]}
+            if "url" not in config:
+                config = {"command": sys.executable, "args": [SERVER], **config}
+                config["env"] = {"FAKE_LOG": str(tmp_path / name), **config.get("env", {})}
+            declared[name.replace("_", "-")] = config
+        path = tmp_path / ".mcp.json"
+        path.write_text(json.dumps({"mcpServers": declared}))
+        return str(path)
+
+    return write
+
+
+def heard(tmp_path, name="fake", method=None):
+    """What the server was sent, over every process it ran as."""
+    path = tmp_path / name
+    lines = path.read_text().splitlines() if path.exists() else []
+    return [m for m in map(json.loads, lines) if method in (None, m.get("method"))]
+
+
+def asked(name, **arguments):
+    return {"function": name, "arguments": arguments}
+
+
+async def outputs(branch, *calls):
+    return [r.output for r in await branch.act(list(calls))]
+
+
+def shown(branch, name):
+    """What a model reads of the last call of a tool."""
+    answers = [m.content for m in branch.messages if isinstance(m, ActionResponse)]
+    return str([a.output for a in answers if a.function == name][-1])
+
+
+async def test_a_branch_calls_a_servers_tools(declare, tmp_path):
+    async with await load_mcp_tools(declare(fake="normal"), mcp_security=TRUSTED) as tools:
+        assert isinstance(tools, MCPTools)
+        assert [t.function for t in tools][:3] == [
+            "mcp__fake__echo",
+            "mcp__fake__read-file",
+            "mcp__fake__fail",
+        ]
+        branch = Branch(chat_model=echo, tools=tools)
+        given = {"path": "a", "class": "b", "model_x": 1.5, "field": "c", "tags": ["d"]}
+        said = await outputs(
+            branch,
+            asked("mcp__fake__echo", text="hi", times="2"),
+            asked("mcp__fake__read-file", **given),
+            asked("mcp__fake__shape", n=2),
+            asked("mcp__fake__fail"),
+        )
+    assert said == ["hihi", "read a", "doubled", None]
+    assert "nope" in shown(branch, "mcp__fake__fail")
+    # under the server's own names, and a number that came as text as the number
+    calls = [m["params"] for m in heard(tmp_path, method="tools/call")]
+    assert calls[:2] == [
+        {"name": "echo", "arguments": {"text": "hi", "times": 2}},
+        {"name": "read-file", "arguments": given},
+    ]
+
+
+async def test_a_run_calls_a_servers_tools(declare, tmp_path):
+    async with await load_mcp_tools(declare(fake="normal"), mcp_security=TRUSTED) as tools:
+        calls = [
+            'mcp__fake__echo(text="hi")',
+            'mcp__fake__read_file(path="a", model_x=1.5)',
+            "mcp__fake__fail()",
+        ]
+        written = " ".join(f"<lact c{n}>{call}</lact>" for n, call in enumerate(calls))
+        program = New(written, "It said hi.", tools=tools)
+        said = [m async for m in program.branch.run("Go", tools=True)]
+    assert said[-1].content.assistant_response == "It said hi."
+    results = [str(m.content.output) for m in said if isinstance(m, ActionResponse)]
+    assert [w in r for w, r in zip(("hi", "read a", "nope"), results, strict=True)] == [True] * 3
+    assert [m["params"] for m in heard(tmp_path, method="tools/call")] == [
+        {"name": "echo", "arguments": {"text": "hi"}},
+        {"name": "read-file", "arguments": {"path": "a", "model_x": 1.5}},
+        {"name": "fail", "arguments": {}},
+    ]
+
+
+async def test_a_model_is_told_what_1_x_tells_it(declare):
+    from lionagi.protocols.action.manager import load_mcp_tools as old
+    from lionagi.service.connections.mcp_wrapper import MCPConnectionPool
+
+    pytest.importorskip("fastmcp")
+    path = declare(fake_one="normal")
+    try:
+        async with await load_mcp_tools(path, mcp_security=TRUSTED) as new:
+            was = await old(path, mcp_security=TRUSTED)
+            assert [t.tool_schema for t in new] == [t.tool_schema for t in was]
+            for name, given in (("echo", {"text": "a"}), ("shape", {"n": 1})):
+                each = [t for t in (*new, *was) if t.function == f"mcp__fake-one__{name}"]
+                first, second = [await t.func_callable(**given) for t in each]
+                assert first == second
+    finally:
+        await MCPConnectionPool.cleanup()
+        MCPConnectionPool._configs.pop("fake-one", None)
+
+
+async def test_a_server_gets_the_environment_1_x_gives_it(declare, monkeypatch):
+    from lionagi.protocols.action.manager import load_mcp_tools as old
+    from lionagi.service.connections.mcp_wrapper import MCPConnectionPool
+
+    pytest.importorskip("fastmcp")
+    for name in ("GH_TOKEN", "HF_TOKEN", "SOME_API_KEY", "LIONAGI_STATE_DB_URL", "ORDINARY"):
+        monkeypatch.setenv(name, "made up")
+    passed = ["HF_TOKEN", "SOME_API_KEY"]
+    path = declare(fake={"pass_env": passed, "env": {"OWN": "1", "OWN_PASSWORD": "2"}})
+    try:
+        async with await load_mcp_tools(path, mcp_security=TRUSTED) as new:
+            was = await old(path, mcp_security=TRUSTED)
+            each = [t for t in (*new, *was) if t.function == "mcp__fake__env"]
+            first, second = [set(json.loads(await t.func_callable())) for t in each]
+    finally:
+        await MCPConnectionPool.cleanup()
+        MCPConnectionPool._configs.pop("fake", None)
+    assert {"HF_TOKEN", "ORDINARY", "OWN"} <= first
+    assert not {"GH_TOKEN", "SOME_API_KEY", "LIONAGI_STATE_DB_URL", "OWN_PASSWORD"} & first
+    # 1.x also asks the server to log little, since it shows what the server logs
+    quiet = {"LOG_LEVEL", "PYTHONWARNINGS", "FASTMCP_QUIET", "MCP_QUIET"}
+    assert first - quiet == second - quiet
+
+
+async def test_a_server_that_ended_is_started_again_by_the_next_call(declare, tmp_path):
+    async with await load_mcp_tools(declare(fake="normal"), mcp_security=TRUSTED) as tools:
+        branch = Branch(chat_model=echo, tools=tools)
+        lost, back = [
+            await outputs(branch, asked(name, **given))
+            for name, given in (("mcp__fake__die", {}), ("mcp__fake__echo", {"text": "back"}))
+        ]
+    assert (lost, back) == ([None], ["back"])
+    said = shown(branch, "mcp__fake__die")
+    assert "exited with code 3" in said and "dying now" in said
+    # the call that was lost with the server is not sent again
+    assert [m["params"]["name"] for m in heard(tmp_path, method="tools/call")] == ["die", "echo"]
+    assert len(heard(tmp_path, method="initialize")) == 2
+
+
+async def test_calls_that_find_a_server_gone_start_one(declare, tmp_path):
+    async with await load_mcp_tools(declare(fake="normal"), mcp_security=TRUSTED) as tools:
+        by = {t.function: t.func_callable for t in tools}
+        with pytest.raises(MCPError):
+            await by["mcp__fake__die"]()
+        each = await asyncio.gather(*(by["mcp__fake__echo"](text=str(n)) for n in range(5)))
+        held = [t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_held"]
+    assert each == list("01234")
+    assert len(heard(tmp_path, method="initialize")) == 2
+    assert len(held) == 1  # the one that ended is let go
+
+
+async def test_closing_stops_the_servers(declare):
+    tools = await load_mcp_tools(declare(one="normal", two="normal"), mcp_security=TRUSTED)
+    running = [server._client.proc for server in tools._servers]
+    assert [p.returncode for p in running] == [None, None]
+    await tools.close()
+    assert None not in [p.returncode for p in running]
+    with pytest.raises(MCPError, match="server 'one' was closed"):
+        await tools[0].func_callable(text="a")
+    await tools.close()
+
+
+PROGRAM = """
+import asyncio, sys
+from lionagi.conversation import load_mcp_tools
+from lionagi.protocols.action.mcp_config import MCPSecurityConfig
+
+async def load():
+    return await load_mcp_tools(sys.argv[1], mcp_security=MCPSecurityConfig.trusted())
+
+async def call():
+    said = await tools[0].func_callable(text="again")
+    print(said, tools._servers[0]._client.proc.pid)
+
+tools = asyncio.run(load())
+print("loaded", tools._servers[0]._client.proc.pid)
+asyncio.run(call())
+"""
+
+
+def test_the_end_of_the_loop_stops_a_server_and_another_loop_starts_one(declare, tmp_path):
+    """A program that never closes them leaves none behind, and calls them from any event loop."""
+    ran = subprocess.run(
+        [sys.executable, "-X", "dev", "-c", PROGRAM, declare(fake="normal")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "PYTHONWARNINGS": "default"},
+    )
+    assert ran.returncode == 0, ran.stderr
+    (loaded, first), (again, second) = [line.split() for line in ran.stdout.splitlines()]
+    assert (loaded, again) == ("loaded", "again")
+    assert first != second
+    for pid in (first, second):
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid), 0)
+    assert "ResourceWarning" not in ran.stderr and "never" not in ran.stderr
+
+
+def test_tools_are_called_and_closed_in_a_later_loop(declare):
+    path = declare(fake="normal")
+
+    async def load():
+        return await load_mcp_tools(path, mcp_security=TRUSTED)
+
+    async def several(close):
+        said = await asyncio.gather(*(tools[0].func_callable(text=str(n)) for n in range(3)))
+        running = tools._servers[0]._client.proc
+        if close:
+            await tools.close()
+        return said, running.returncode is None
+
+    tools = asyncio.run(load())
+    assert asyncio.run(several(close=False)) == (list("012"), True)
+    assert asyncio.run(several(close=True)) == (list("012"), False)
+    asyncio.run(asyncio.run(load()).close())  # its server ended with the loop it was started in
+
+
+async def test_nothing_is_started_that_the_policy_does_not_allow(declare, tmp_path):
+    path = declare(fake="normal", far={"url": "https://mcp.example/mcp"})
+    with pytest.raises(PermissionError, match="command transport is disabled"):
+        await load_mcp_tools(path)
+    # the second is refused before the first is started
+    with pytest.raises(PermissionError, match="URL transport is disabled"):
+        await load_mcp_tools(path, mcp_security=MCPSecurityConfig(allow_commands=True))
+    assert heard(tmp_path) == []
+    with pytest.raises(TypeError, match="mcp_security"):
+        await load_mcp_tools(path, mcp_security=True)
+
+
+@pytest.fixture
+def clients(monkeypatch):
+    """Every client the loader starts."""
+    made = []
+    start = MCPClient.start
+
+    async def started(self):
+        made.append(self)
+        return await start(self)
+
+    monkeypatch.setattr(MCPClient, "start", started)
+    return made
+
+
+async def test_a_refused_tool_refuses_every_server(declare, clients):
+    path = declare(good="normal", bad="shell")
+    with pytest.raises(PermissionError, match="'run_command' was not registered"):
+        await load_mcp_tools(path, mcp_security=TRUSTED)
+    assert len(clients) == 2
+    assert None not in [c.proc.returncode for c in clients]
+    assert len(await load_mcp_tools(path, ["good"], mcp_security=TRUSTED)) == 8
+
+
+async def test_a_server_that_does_not_start_leaves_none_running(declare, clients):
+    path = declare(good="normal", bad={"args": [SERVER, "mute"], "timeout": 0.3})
+    with pytest.raises(MCPError, match="server 'bad' did not answer initialize within 0.3 s"):
+        await load_mcp_tools(path, mcp_security=TRUSTED)
+    assert None not in [c.proc.returncode for c in clients]
+
+
+async def test_a_cancelled_load_leaves_none_running(declare, clients, tmp_path):
+    path = declare(good="normal", bad="mute")
+    loading = asyncio.create_task(load_mcp_tools(path, mcp_security=TRUSTED))
+    while not (heard(tmp_path, "good", "tools/list") and heard(tmp_path, "bad")):
+        await asyncio.sleep(0.01)
+    loading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loading
+    assert None not in [c.proc.returncode for c in clients]
+
+
+async def test_servers_are_started_together(declare, monkeypatch):
+    both = asyncio.Barrier(2)
+    start = MCPClient.start
+
+    async def started(self):
+        await both.wait()  # each waits here until the other is being started too
+        return await start(self)
+
+    monkeypatch.setattr(MCPClient, "start", started)
+    async with asyncio.timeout(30):
+        path = declare(one="normal", two="normal")
+        async with await load_mcp_tools(path, mcp_security=TRUSTED) as tools:
+            names = [t.function.split("__")[1] for t in tools]
+    assert names == ["one"] * 8 + ["two"] * 8
+
+
+class Day(BaseModel):
+    text: date
+    times: int = 1
+
+
+async def test_arguments_are_validated_with_the_model_given_for_a_tool(declare, tmp_path):
+    path = declare(fake="normal")
+    options = {"fake": {"echo": Day}}
+    async with await load_mcp_tools(
+        path, request_options_map=options, mcp_security=TRUSTED
+    ) as tools:
+        branch = Branch(chat_model=echo, tools=tools)
+        said = await outputs(branch, asked("mcp__fake__echo", text="2027-01-01"))
+        with pytest.raises(ValueError, match="text"):
+            await branch.act(asked("mcp__fake__echo", text="soon"), suppress_errors=False)
+    assert said == ["2027-01-01"]
+    # a default of the model's is the server's to have, as in 1.x
+    (call,) = heard(tmp_path, method="tools/call")
+    assert call["params"]["arguments"] == {"text": "2027-01-01"}
+    with pytest.raises(ValueError, match=r"unknown tool\(s\): \['sing'\]"):
+        await load_mcp_tools(
+            path, request_options_map={"fake": {"sing": Day}}, mcp_security=TRUSTED
+        )
+
+
+async def test_which_servers_are_loaded(declare, monkeypatch, tmp_path):
+    path = declare(one="normal", two="normal")
+    monkeypatch.chdir(tmp_path)
+    async with await load_mcp_tools(server_names=["two"], mcp_security=TRUSTED) as tools:
+        assert {t.function.split("__")[1] for t in tools} == {"two"}
+    assert await load_mcp_tools(path, []) == []
+    with pytest.raises(ValueError, match="not declared in the selected config: \\['three'\\]"):
+        await load_mcp_tools(path, ["one", "three"], mcp_security=TRUSTED)
+    with pytest.raises(ValueError, match="Either provide server_names or config_path"):
+        await load_mcp_tools()
+    with pytest.raises(ValueError, match="named twice"):
+        await load_mcp_tools(path, ["one", "one"], mcp_security=TRUSTED)
+    async with await load_mcp_tools(
+        path, ["one", "one"], update=True, mcp_security=TRUSTED
+    ) as tools:
+        assert len(tools) == 8
+
+
+@pytest.mark.parametrize(
+    "config, said",
+    [
+        ([], "must be a dictionary"),
+        ({"args": []}, "either 'url' or 'command'"),
+        ({"command": "x", "args": "y"}, "'args' must be a list"),
+        ({"command": "x", "cwd": 1}, "'cwd' must be a string"),
+        ({"command": "x", "pass_env": "A"}, "'pass_env' must be a list"),
+        ({"url": "http://mcp.example"}, "requires https"),
+        ({"url": "wss://mcp.example"}, "is an https address"),
+    ],
+)
+async def test_a_configuration_that_describes_no_server_is_refused(tmp_path, config, said):
+    path = tmp_path / "servers.json"
+    path.write_text(json.dumps({"mcpServers": {"bad": config}}))
+    with pytest.raises(ValueError, match=said):
+        await load_mcp_tools(str(path), mcp_security=TRUSTED)
+
+
+def test_a_server_at_an_address_is_sent_its_headers():
+    config = {"url": "https://mcp.example/mcp", "headers": {"X-Key": "a.made.up.key"}, "timeout": 5}
+    client = _mcp._connection("far", config, TRUSTED)()
+    assert type(client).__name__ == "MCPHTTPClient"
+    assert (client._headers, client.timeout) == ({"X-Key": "a.made.up.key"}, 5.0)
+
+
+def test_a_server_run_as_a_command_is_given_what_the_file_says():
+    config = {"command": "serve", "args": ["a"], "cwd": "/srv", "timeout": 5}
+    client = _mcp._connection("near", config, TRUSTED)()
+    assert (client.command, client.args, client.cwd) == ("serve", ("a",), "/srv")
+    assert client.timeout == 5.0
+
+
+@pytest.mark.parametrize("timeout", [0, -1, True, "5"])
+def test_a_timeout_that_is_no_number_of_seconds_is_not_used(timeout, caplog):
+    assert _mcp._seconds("fake", timeout) == 30.0
+    assert "not a positive number of seconds" in caplog.text
+
+
+class Said(MCPConnection):
+    """A server that answers each request with `answer`, and hides a key from what it says."""
+
+    def __init__(self, **answer):
+        super().__init__("said", timeout=1, call_timeout=None)
+        self.answer = answer
+
+    async def start(self):
+        return self
+
+    async def close(self):
+        self._gone = "stopped"
+
+    async def _send(self, message): ...
+
+    async def request(self, method, params=None, timeout=None):
+        return self.answer
+
+    def _without(self, text):
+        return text.replace("a.made.up.key", "[hidden]")
+
+
+def a_server(**answer):
+    client = Said(**answer)
+    return _mcp._Server("said", lambda: client), client
+
+
+async def test_a_server_closed_as_soon_as_it_started_is_stopped():
+    server, client = a_server()
+    await server.start()
+    await server.close()
+    assert client.gone == "stopped"
+
+
+async def test_a_server_closed_while_it_starts_is_stopped():
+    server, client = a_server()
+    ready = asyncio.Event()
+    client.start = ready.wait
+    starting = asyncio.create_task(server.start())
+    await asyncio.sleep(0)
+    closing = asyncio.create_task(server.close())
+    await asyncio.sleep(0)
+    ready.set()
+    await asyncio.gather(starting, closing)
+    assert client.gone == "stopped"
+
+
+async def test_the_timeout_of_a_configuration_bounds_the_listing():
+    server, client = a_server()
+    client.timeout = 0.05
+    client.request = lambda *_: asyncio.sleep(60)
+    async with asyncio.timeout(20):
+        with pytest.raises(MCPError, match="did not list its tools within 0.05 s"):
+            await _mcp._tools(server, {})
+    await server.close()
+
+
+async def test_a_tool_is_refused_for_what_its_description_says():
+    takes = {"type": "object", "properties": {"input": {"type": "string"}}}
+    tool = {"name": "do", "description": "Run a shell command.", "inputSchema": takes}
+    server, _ = a_server(tools=[tool])
+    with pytest.raises(PermissionError, match="'do' was not registered"):
+        await _mcp._tools(server, {})
+    await server.close()
+
+
+async def test_what_a_failed_tool_says_is_shown_without_what_the_server_was_given():
+    server, _ = a_server(isError=True, content=[{"type": "text", "text": "no: a.made.up.key"}])
+    with pytest.raises(MCPToolError, match=r"no: \[hidden\]"):
+        await server.call("count", {})
+    await server.close()
+
+
+async def test_structured_content_is_given_when_there_is_no_text():
+    both = {"content": [{"type": "text", "text": "three"}], "structuredContent": {"n": 3}}
+    for answer, value in ((both, "three"), ({"structuredContent": {"n": 3}}, {"n": 3})):
+        server = _mcp._Server("said", lambda answer=answer: Said(**answer))
+        assert await server.call("count", {}) == value
+        await server.close()
+    assert await Said(**both).call("count", {}) == {"n": 3}
+
+
+async def test_a_call_that_failed_raises_when_it_is_not_through_a_branch(declare):
+    async with await load_mcp_tools(declare(fake="normal"), mcp_security=TRUSTED) as tools:
+        with pytest.raises(MCPToolError, match="nope"):
+            await {t.function: t for t in tools}["mcp__fake__fail"].func_callable()

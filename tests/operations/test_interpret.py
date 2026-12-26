@@ -22,3 +22,11 @@ async def test_interpret_basic():
     )
     assert refined_prompt == "mocked_response_string"
     assert len(branch.messages) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("given", "sent"), [({}, 0.1), ({"temperature": 0.7}, 0.7)])
+async def test_interpret_asks_at_a_low_temperature_unless_told_another(given, sent):
+    branch = make_mocked_branch_for_interpret()
+    await branch.interpret("User's raw input", **given)
+    assert branch.chat_model.invoke.call_args.kwargs["temperature"] == sent

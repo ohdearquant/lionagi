@@ -58,7 +58,7 @@ class MessageManager(Manager):
 
     def __init__(
         self,
-        messages: list[Message] | None = None,
+        messages: Pile[Message] | list[Message] | dict[str, Any] | None = None,
         progression: Progression | None = None,
         system: System | None = None,
         on_message_added: list | None = None,
@@ -70,7 +70,7 @@ class MessageManager(Manager):
         # of the pile's ids can reconcile it. Additions are reported through _on_message_added.
         self._on_pile_rewritten: list = []
         m_ = []
-        if isinstance(messages, list):
+        if isinstance(messages, list | Pile):
             for i in messages:
                 if isinstance(i, dict):
                     i = Message.from_dict(i)

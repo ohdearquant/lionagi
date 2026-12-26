@@ -17,7 +17,8 @@ read the start time, read group membership and an ownership marker, then read
 the start time again. If the two start-time reads disagree, the pid was
 reissued to a different process somewhere in between, and the whole
 observation is discarded as `"unknown"` — never treated as evidence about the
-original process or its group.
+original process or its group. When the second read finds the process gone, it
+ended in between, and the answer is `"gone"`.
 
 `process_create_time()` itself returns one of three states, and the
 distinction matters to every caller:

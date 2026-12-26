@@ -376,6 +376,10 @@ def _render_human(view: dict[str, Any]) -> str:
                 if isinstance(ev, dict):
                     ev_label = ev.get("label") or ev.get("kind") or "evidence"
                     ref = ev.get("path") or ev.get("id") or ev.get("ref") or ""
+                    if ev_label == "unlisted_credentials":
+                        ref = ", ".join(map(str, ev.get("names") or ()))
+                    elif ev_label == "credentials_unchecked":
+                        ref = ev.get("reason") or ""
                     lines.append(f"    {ev_label}: {ref}")
                 else:
                     lines.append(f"    {ev}")

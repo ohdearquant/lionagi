@@ -33,6 +33,14 @@ def _is_chain_decision_ref(value: object) -> bool:
     return isinstance(value, Mapping) and value.get("kind") == "chain_decision"
 
 
+def _is_credential_entry(value: object) -> bool:
+    """Whether an evidence entry says what credentials a command received unlisted."""
+    return isinstance(value, Mapping) and value.get("kind") in (
+        "unlisted_credentials",
+        "credentials_unchecked",
+    )
+
+
 def _chain_decision_selection(value: object) -> str | None:
     """Return the selected branch of a usable v1 schedule-run decision."""
     if not isinstance(value, dict) or not _is_chain_decision_ref(value):

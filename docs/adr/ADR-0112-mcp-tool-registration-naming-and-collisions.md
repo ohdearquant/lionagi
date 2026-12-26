@@ -566,11 +566,11 @@ ADR is **narrowed, not discharged**:
 - The request-options clause is discharged by D5, at the registry layer.
 - The **dependency-direction clause is untouched and remains open in full**, and it is
   larger than a single site. `manager.py` imports from
-  `lionagi.service.connections.mcp_wrapper` at **nine** places (`lionagi/protocols/action/manager.py` `from lionagi.service.connections.mcp_wrapper import MCPSecurityConfig`, `lionagi/protocols/action/manager.py::ActionManager.register_tool`, `lionagi/protocols/action/manager.py::ActionManager._validate_prebuilt_mcp_tool_admission`,
-  `lionagi/protocols/action/manager.py::ActionManager.register_mcp_server`, `lionagi/protocols/action/manager.py::ActionManager.load_mcp_config`, `lionagi/protocols/action/manager.py::load_mcp_tools`, `lionagi/protocols/action/manager.py::_bind_mcp_transport`) — one under `TYPE_CHECKING` and eight lazily
-  inside function bodies. The lazy form defers the import; it does not remove the
+  `lionagi.service.connections.mcp_wrapper` at **eight** places (`lionagi/protocols/action/manager.py::ActionManager.register_tool`, `lionagi/protocols/action/manager.py::ActionManager._validate_prebuilt_mcp_tool_admission`,
+  `lionagi/protocols/action/manager.py::ActionManager.register_mcp_server`, `lionagi/protocols/action/manager.py::ActionManager.load_mcp_config`, `lionagi/protocols/action/manager.py::load_mcp_tools`, `lionagi/protocols/action/manager.py::_bind_mcp_transport`), all lazily
+  inside function bodies; the one under `TYPE_CHECKING` now reads `lionagi.protocols.action.mcp_config`. The lazy form defers the import; it does not remove the
   dependency, which is what 0011's clause is about. The service-factory design remains
-  the standing answer for that clause, and its cost is nine call sites rather than the
+  the standing answer for that clause, and its cost is eight call sites rather than the
   one this document's own reasoning would have suggested.
 
 D1 and D5 are not placeholders and should not be re-implemented in a service factory

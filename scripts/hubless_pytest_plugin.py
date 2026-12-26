@@ -10,7 +10,8 @@ has a ``lionhub/`` directory that a later finder would import as a namespace pac
 
 Each test report carries how many refusals happened while its test ran. With the environment
 variable named by ``REPORT_ENV`` set, the controlling process writes one JSON report there when
-the session ends; ``scripts/check_core_without_hub.py`` reads it.
+the session ends; ``scripts/check_core_without_hub.py`` reads it. The report quotes the first
+failures of each module that needs the hub, so the check can print them for one that is not listed.
 """
 
 from __future__ import annotations
@@ -64,6 +65,11 @@ FINDER = _install()
 
 _START = pytest.StashKey[int]()
 
+#: How many failures of one module the report quotes, and how much of each: its end, where
+#: pytest puts the error.
+_QUOTED = 2
+_QUOTED_CHARACTERS = 3000
+
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):
@@ -102,6 +108,7 @@ def pytest_sessionfinish(session, exitstatus):
     stats = getattr(reporter, "stats", {}) if reporter is not None else {}
     modules: dict[str, dict[str, int]] = {}
     seen: dict[str, set[str]] = {}
+    quoted: dict[str, list[dict[str, str]]] = {}
     for outcome in ("passed", "failed", "error", "skipped", "xfailed", "xpassed"):
         for report in stats.get(outcome, ()):
             nodeid = getattr(report, "nodeid", None)
@@ -116,10 +123,14 @@ def pytest_sessionfinish(session, exitstatus):
                 entry["failures"] += 1
                 if _caused_by_hub(report):
                     entry["hub_failures"] += 1
+                    if len(held := quoted.setdefault(module, [])) < _QUOTED:
+                        text = str(getattr(report, "longrepr", "") or "")
+                        held.append({"test": nodeid, "text": text[-_QUOTED_CHARACTERS:]})
     document = {
         "refused": REFUSED_ROOT,
         "exit_code": int(exitstatus),
         "modules": dict(sorted(modules.items())),
+        "quoted": dict(sorted(quoted.items())),
     }
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)

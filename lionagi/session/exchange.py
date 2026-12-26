@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import PrivateAttr
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError
+from lionagi.ln._utils import quick_factory
 from lionagi.ln.concurrency import gather, sleep
 from lionagi.protocols.generic import Element, Flow, Pile, Progression
 from lionagi.protocols.messages import Message
@@ -31,11 +32,11 @@ class Exchange(Element):
     """Async message router; each entity gets a Flow with outbox and per-sender inboxes."""
 
     flows: Pile[Flow[Message, Progression]] = None  # type: ignore
-    _owner_index: dict[UUID, UUID] = PrivateAttr(default_factory=dict)
+    _owner_index: dict[UUID, UUID] = PrivateAttr(default={})
     _stop: bool = PrivateAttr(default=False)
     _run_started: bool = PrivateAttr(default=False)
-    _in_flight: dict[UUID, list[Message]] = PrivateAttr(default_factory=dict)
-    _in_flight_lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _in_flight: dict[UUID, list[Message]] = PrivateAttr(default={})
+    _in_flight_lock: threading.RLock = PrivateAttr(default_factory=quick_factory(threading.RLock))
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

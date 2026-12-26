@@ -620,6 +620,21 @@ def test_a_search_that_runs_past_its_time_is_stopped(tmp_path, monkeypatch):
     assert time.monotonic() - began < 5
 
 
+def test_the_search_program_is_given_none_of_this_processs_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "value-not-for-the-child")
+    monkeypatch.setenv("TZ", "UTC")
+    shows = tmp_path / "rg"
+    shows.write_text("#!/bin/sh\nenv\n")
+    shows.chmod(0o755)
+    root = tmp_path / "tree"
+    root.mkdir()
+    tree = LocalTree(root)
+    tree.rg = str(shows)
+    given = asyncio.run(tree.search("x", ".", None))
+    assert "TZ=UTC" in given.splitlines()  # the names a program needs do arrive
+    assert "ANTHROPIC_API_KEY" not in given and "value-not-for-the-child" not in given
+
+
 def test_a_search_that_fails_on_one_file_keeps_the_matches_it_found(tmp_path, store, engine):
     if os.geteuid() == 0:
         pytest.skip("root reads a file whatever its mode")

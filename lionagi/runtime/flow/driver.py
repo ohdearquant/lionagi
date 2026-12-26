@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from lionagi.runtime import Actor, Profile, Refused, RunRequest
+from lionagi.runtime.actor import ending_of, error_text
 from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import RunStore
@@ -297,11 +298,12 @@ async def _one(
     accept: Callable[[Any, Any], str | None] | None = None,
 ) -> _Item:
     """One run under the step's profile, its step row written with its run row (ADR-0156 D5). A run that
-    raises is closed by the actor as `stopped`; it is this step's failure, never the flow's crash. So is
+    raises is closed by the actor as what ended it; it is this step's failure, never the flow's crash. So is
     an error after the run ended (its box's end): the item keeps the run's outcome beside the error. A run
     that ended refused carries what its output was refused for."""
     run = None
     error = None
+    ending = "failed"
     try:
         async with cast(step.profile) as (actor, profile, backend):
             off = actor.bus.subscribe(
@@ -315,9 +317,9 @@ async def _one(
             finally:
                 off()
     except Exception as e:
-        error = f"{type(e).__name__}: {e}"
+        error, ending = f"{type(e).__name__}: {e}", ending_of(e)
     if run is None:
-        return _Item(row["name"], "stopped", None, None, error)
+        return _Item(row["name"], ending, None, None, error)
     if error is None and isinstance(run.outcome, Refused):
         error = run.outcome.why
     outcome = type(run.outcome).__name__.lower() if run.outcome is not None else "stopped"
@@ -343,6 +345,7 @@ async def run_flow(
     flow_id = uuid.uuid4().hex
     done: dict[str, tuple[Any, Any]] = {}
     outcome, output, failed = "stopped", None, None
+    error: str | None = None
     pending: BaseException | None = None
     idx = 0
     step: Step | None = None
@@ -408,23 +411,24 @@ async def run_flow(
             outcome, output = "success", done[flow.output][1]
     except (
         BaseException
-    ) as e:  # a cancel or an interrupt: the flow closes stopped at the step it was on
+    ) as e:  # a cancel or an interrupt: the flow closes as cancelled, at the step it was on
         if not _answered(
             opening
         ):  # no row the store said it opened: the open's own end goes on as it is
             raise
         failed = failed or (step.name if step is not None else None)
         output = {"failed": failed, "error": type(e).__name__}
+        outcome, error = ending_of(e), error_text(e)
         pending = e
         if (
             not told
-        ):  # an interrupt the open carried: the row it opened is given, as it closes stopped
+        ):  # an interrupt the open carried: the row it opened is given, as it closes cancelled
             told = True
             opened(f"flow {flow.name}", flow_id)
         raise
     finally:
         if _answered(opening):
-            close = asyncio.ensure_future(store.close_flow(flow_id, outcome, output))
+            close = asyncio.ensure_future(store.close_flow(flow_id, outcome, output, error=error))
             await _carried(close, flow_id, "close", pending)
     return Ended(flow_id, outcome, output, failed)
 

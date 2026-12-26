@@ -233,7 +233,10 @@ timed-out turn ends within 1 second of its deadline. That second does not cover
 what follows the turn: stopping the provider's process after the cancel, writing
 the run's final records, and with `--resume-on-timeout` the handoff to the
 continuation. The handoff is spent from the continuation's window, so the
-continuation's turn still ends by the run's deadline.
+continuation's turn still ends by the run's deadline. When setup alone spends the
+first attempt's share, no turn has started and there is nothing to continue: the
+run ends `timed_out` without a continuation, and `-c` still names the branch it
+named before.
 
 A completion marker keeps a run going until its task is done. Each time a turn
 ends normally, `li agent` reads the first 1 MiB of `--completion-file`, a relative

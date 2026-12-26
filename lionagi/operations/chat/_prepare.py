@@ -10,6 +10,7 @@ from pydantic import JsonValue
 
 from lionagi._errors import EmptyOutgoingContentError
 from lionagi.ln._to_list import to_list
+from lionagi.ln.types import is_sentinel
 from lionagi.protocols.messages import (
     ActionResponse,
     AssistantResponse,
@@ -17,6 +18,7 @@ from lionagi.protocols.messages import (
     MessageRole,
     System,
 )
+from lionagi.protocols.messages._context import _carries_context, _shown_once, _without_context
 from lionagi.protocols.messages._result_projection import _projection_session
 from lionagi.protocols.messages._result_render import _ResultItem, _ToolResultTail
 from lionagi.protocols.messages.assistant_response import AssistantResponseContent
@@ -28,11 +30,6 @@ from ..types import ChatParam, RunParam
 if TYPE_CHECKING:
     from lionagi.protocols.context_providers import ProviderReport
     from lionagi.session.branch import Branch
-
-# ReAct's caller context while one of its later calls runs (ReAct.py). That call's request shows
-# the context once: `_prepare_run_kwargs`, in the same pass that renders the history, leaves it out
-# of every rendered instruction after the first one carrying it, the current turn included.
-_react_context: ContextVar[list[Any] | None] = ContextVar("_react_context", default=None)
 
 
 @dataclass
@@ -141,53 +138,16 @@ def _build_instruction(
         to_exclude.add("snapshot_dir")
 
     params = param.to_dict(exclude=to_exclude)
+    if isinstance(instruction, Instruction):
+        # an empty default is nothing the caller gave, and would erase what the instruction holds
+        params = {k: v for k, v in params.items() if v}
+        if "images" not in params and params.get("image_detail") == "auto":
+            del params["image_detail"]
     params["sender"] = param.sender or branch.user or "user"
     params["recipient"] = param.recipient or branch.id
     params["instruction"] = instruction
 
     return branch.msgs.create_instruction(**params)
-
-
-def _render_context(context: Sequence[Any]) -> list[str]:
-    """Each context item as an instruction renders it, an entry of its context list."""
-    from lionagi.libs.schema.minimal_yaml import minimal_yaml
-
-    return [minimal_yaml([value]) for value in context]
-
-
-def _held_context(instruction: Instruction) -> list[str]:
-    """The instruction's context items as it renders them, through its render cache.
-
-    The cache renders afresh whenever the content changed in place or holds a value whose
-    change it cannot observe, the rule the history's own rendering follows, so a stored
-    context changed in place is read as it renders now.
-    """
-    held = instruction.content.prompt_context
-    return instruction._render_cached("context_items", lambda: _render_context(held))
-
-
-def _carries_context(instruction: Instruction, shown: Sequence[str]) -> bool:
-    """Whether the instruction, rendered now, shows every one of these rendered context items.
-
-    An instruction renders the context it was sent with as a list, one entry per item,
-    unless plain content replaces its rendering. Each item has to render as the same text
-    as a different item the instruction holds, so ``True`` does not stand in for ``1``
-    nor ``0.0`` for ``-0.0``, and a context that repeats an item is carried only by an
-    instruction that holds it as often. A value that cannot be rendered answers no.
-    """
-    if instruction.content.plain_content:
-        return False
-    try:
-        if len(instruction.content.prompt_context) < len(shown):
-            return False
-        held = _held_context(instruction)
-        for text in shown:
-            if text not in held:
-                return False
-            held.remove(text)
-    except Exception:
-        return False
-    return True
 
 
 def _history_carriers(branch: "Branch", progression: Sequence, shown: Sequence[str]) -> list[int]:
@@ -211,17 +171,6 @@ def _history_carriers(branch: "Branch", progression: Sequence, shown: Sequence[s
             carriers.append(i)
         previous = msg
     return carriers
-
-
-def _without_context(instruction: Instruction, shown: Sequence[str]) -> list[Any]:
-    """The instruction's context with the items rendered as ``shown`` left out, one held
-    item per shown item; only for an instruction that carries them."""
-    held = list(instruction.content.prompt_context)
-    rendered = _held_context(instruction)
-    for text in shown:
-        k = rendered.index(text)
-        del rendered[k], held[k]
-    return held
 
 
 def _prepare_run_kwargs(
@@ -252,6 +201,13 @@ def _prepare_run_kwargs(
     return _render_merged(branch, ins, param, projection, context_blocks, _use_render_cache)
 
 
+def _progression(branch, param):
+    """The messages shown before the instruction: those the call names, which may be none, or the Branch's."""
+    if param.progression is None or is_sentinel(param.progression):
+        return branch.progression
+    return param.progression
+
+
 def _turn_history(branch, progression, ins):
     """Return history and the current instruction content with request-local ReAct context removal."""
     # Put the caller's ReAct context at its first rendered occurrence. Omit it
@@ -259,12 +215,7 @@ def _turn_history(branch, progression, ins):
     # so other requests can still render the stored instructions.
     current = ins.content
     leave_out = set()
-    shown = None
-    if context := _react_context.get():
-        try:
-            shown = _render_context(context)
-        except Exception:
-            shown = None  # An unrenderable item is safer kept twice than silently lost.
+    shown = _shown_once()
     if shown is not None:
         carriers = _history_carriers(branch, progression, shown)
         if carriers:
@@ -368,7 +319,7 @@ def _render_entries(entries, ins, use_cache):
 
 def _render_merged(branch, ins, param, projection, context_blocks, use_cache):
     """Compile results into instruction context and fold system text into the first turn."""
-    history, current = _turn_history(branch, param.progression or branch.progression, ins)
+    history, current = _turn_history(branch, _progression(branch, param), ins)
     pending = []
     entries = []
 
@@ -464,7 +415,7 @@ def _render_placed(branch, ins, param, projection, context_blocks, use_cache, in
     schemas = [] if _no_tool_section.get() else branch.acts.schema_list
     registered = frozenset(name for schema in schemas if (name := _tool_name(schema)))
     tool_section = minimal_yaml({"Tools": schemas}).strip() if schemas else None
-    progression = param.progression or branch.progression
+    progression = _progression(branch, param)
     history, current = _turn_history(branch, progression, ins)
     frozen = _frozen_projection(branch)
     pending = []

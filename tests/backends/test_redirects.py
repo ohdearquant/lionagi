@@ -21,6 +21,8 @@ from lionagi.backends import (
     AnthropicError,
     ChatCompletions,
     ChatCompletionsError,
+    Gemini,
+    OpenAIResponses,
     _transport,
 )
 from lionagi.backends import anthropic as anthropic_mod
@@ -94,8 +96,10 @@ def test_the_messages_backend_follows_no_redirect_so_the_key_reaches_no_other_ho
             retries=0,
         ),
         lambda: Anthropic(model="claude-made-up", credentials=lambda: KEY, retries=0),
+        lambda: OpenAIResponses(model="m", credentials=lambda: KEY, retries=0),
+        lambda: Gemini(model="m", credentials=lambda: KEY, retries=0),
     ],
-    ids=["chat-completions", "messages"],
+    ids=["chat-completions", "messages", "responses", "gemini"],
 )
 def test_a_redirected_call_ends_as_a_failed_attempt_with_the_key_sent_once(hosts, make):
     backend = make()

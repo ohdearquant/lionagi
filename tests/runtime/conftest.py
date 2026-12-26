@@ -3,6 +3,7 @@ stores, and under the settings the runtime's suite has always kept: a warning fa
 its property tests search as widely as the run asks."""
 
 import gc
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,19 +15,22 @@ _HERE = Path(__file__).resolve().parent
 
 # What a garbage collection during a runtime test finalizes for another module in a shared run: an
 # event loop, a socket or a SQLite connection left open there (`with sqlite3.connect(...)` commits
-# and does not close, and from Python 3.13 an unclosed connection reports when it is collected), and
-# a child process another module started with asyncio and left unclosed: its transport, its pipes'
-# transports and the pipe files, opened from a descriptor number (any file another module opened
-# by number reads the same and is ignored with them, as any socket or connection is). The runtime
-# starts no child process and holds no descriptor number of its own (`test_leak_filters`), so such
-# a leak is never the runtime's. pytest words each as `Exception ignored in:
+# and does not close, and from Python 3.13 an unclosed connection reports when it is collected), the
+# transport asyncio puts round a socket, and a child process another module started with asyncio and
+# left unclosed: its transport, its pipes' transports and the pipe files, opened from a descriptor
+# number (any file another module opened by number reads the same and is ignored with them, as any
+# socket or connection is). The runtime starts no child process, opens no socket and holds no
+# descriptor number of its own (`test_leak_filters`), so such a leak is never the runtime's. pytest
+# words each as `Exception ignored in:
 # <object>`, and a filter's message cannot hold a colon, so `.` stands for it. Python 3.14 words
-# them `Exception ignored while finalizing database connection <object>`, `... while calling
-# deallocator <function>` and `... while finalizing file <object>`, so those wordings are listed too.
+# them `Exception ignored while finalizing database connection <object>`, `... finalizing socket
+# <object>`, `... finalizing file <object>` and `... while calling deallocator <function>`, so those
+# wordings are listed too.
 # Any other unraisable error stays an error, a file opened by its path among them. The runtime's own
 # SQLite stores are closed when each test ends (`_close_stores`).
 _DELETERS = (
-    r"(BaseEventLoop|BaseSubprocessTransport|_UnixReadPipeTransport|_UnixWritePipeTransport)"
+    r"(BaseEventLoop|BaseSubprocessTransport|_SelectorTransport|_UnixReadPipeTransport"
+    r"|_UnixWritePipeTransport)"
 )
 _LEAKED = (
     *(
@@ -39,6 +43,8 @@ _LEAKED = (
         )
     ),
     "ignore:Exception ignored while finalizing database connection <sqlite3\\.Connection "
+    ":pytest.PytestUnraisableExceptionWarning",
+    r"ignore:Exception ignored while finalizing socket <socket\.socket "
     ":pytest.PytestUnraisableExceptionWarning",
     rf"ignore:Exception ignored while calling deallocator <function {_DELETERS}\.__del__ "
     ":pytest.PytestUnraisableExceptionWarning",
@@ -64,6 +70,16 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.filterwarnings("error"))
             if shared:
                 item.add_marker(pytest.mark.filterwarnings(*_LEAKED))
+
+
+@pytest.fixture(autouse=True)
+def _default_recursion_limit():
+    """Some tests nest a value or a program too deeply for the interpreter's default limit. Another test in
+    the same process may have loaded a module that raises it for good, as jedi does, which IPython loads."""
+    was = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)
+    yield
+    sys.setrecursionlimit(was)
 
 
 @pytest.fixture(autouse=True)

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel
 
 from lionagi._errors import ConfigurationError
+from lionagi._removed import check_tool_call
 from lionagi.ln import AlcallParams
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.generic.event import EventStatus
@@ -41,11 +42,45 @@ def _result_text(result: object) -> str:
         return _OUTPUT_TOO_DEEP
 
 
+async def _not_made(
+    branch: "Branch", name: str | None, arguments: object, error: str, suppress_errors: bool
+) -> ActionResponseModel:
+    """Record a call that names nothing it may call, with an error for its result."""
+    if name is not None and isinstance(arguments, BaseModel):  # no name: they are not read
+        try:
+            arguments = arguments.model_dump(exclude_unset=True)
+        except Exception:  # what cannot be read is left out of the refusal
+            arguments = {}
+    args = arguments if isinstance(arguments, dict) else {}
+    await _refused(branch, name, args, error)
+    if not suppress_errors:
+        raise ValueError(error)
+    return ActionResponseModel(function=name or "", arguments=args, output={"error": error})
+
+
+async def _refused(branch: "Branch", name: str | None, args: dict, error: str) -> ActionResponse:
+    branch._log_manager.log(
+        {"error": error, "function": name, "arguments": args, "branch": str(branch.id)}
+    )
+    request = ActionRequest(
+        content={"function": name or "", "arguments": args}, sender=branch.id, recipient=branch.id
+    )
+    await branch.msgs.a_add_message(action_request=request)
+    return await branch.msgs.a_add_message(
+        action_request=request,
+        action_output={"error": error, "function": name, "arguments": args},
+        sender=branch.id,
+        recipient=branch.id,
+    )
+
+
 async def _act(
     branch: "Branch",
     action_request: BaseModel | dict | ActionRequest,
     suppress_errors: bool = False,
     verbose_action: bool = False,
+    offered: frozenset[str] | None = None,
+    ran: list | None = None,
 ):
     _request = action_request
     if isinstance(action_request, ActionRequest):
@@ -72,26 +107,22 @@ async def _act(
         # A model can send a call whose function is null or blank. Nothing can be invoked, and
         # a request message needs a name, so the call is recorded under an empty name with an
         # error result: the next round reads what was wrong instead of the run failing.
-        _args = _request["arguments"] if isinstance(_request["arguments"], dict) else {}
         error = "the call names no function; call a tool from tool_schemas by its name"
-        branch._log_manager.log(
-            {"error": error, "function": None, "arguments": _args, "branch": str(branch.id)}
+        return await _not_made(branch, None, _request["arguments"], error, suppress_errors)
+
+    if (
+        offered is not None
+        and _request["function"] not in offered
+        and getattr(type(branch), "_over_runtime", False)
+    ):
+        # Refused before the tool is looked up, so no gate and no hook hears of it.
+        names = ", ".join(sorted(offered)) or "none"
+        error = (
+            f"{_request['function']} is not a tool this turn was offered; the tools are: {names}"
         )
-        unnamed = ActionRequest(
-            content={"function": "", "arguments": _args},
-            sender=branch.id,
-            recipient=branch.id,
+        return await _not_made(
+            branch, _request["function"], _request["arguments"], error, suppress_errors
         )
-        await branch.msgs.a_add_message(action_request=unnamed)
-        await branch.msgs.a_add_message(
-            action_request=unnamed,
-            action_output={"error": error, "function": None, "arguments": _args},
-            sender=branch.id,
-            recipient=branch.id,
-        )
-        if not suppress_errors:
-            raise ValueError(error)
-        return ActionResponseModel(function="", arguments=_args, output={"error": error})
 
     if isinstance(_request["arguments"], BaseModel):
         # FunctionCalling uses the same dump. Unset model fields reach neither
@@ -172,7 +203,13 @@ async def _act(
             # into the denial or the action history either.
             _args = {}
             _request = {"function": _request["function"], "arguments": _args}
-            action_request = ActionRequest(content=_request, sender=branch.id, recipient=branch.id)
+            if (
+                not isinstance(action_request, ActionRequest)
+                or action_request not in branch.messages
+            ):
+                action_request = ActionRequest(
+                    content=_request, sender=branch.id, recipient=branch.id
+                )
             return await denied_response()
     if not await branch.authorize(
         ToolInvocation(
@@ -225,6 +262,8 @@ async def _act(
                     str(failure) if failure else f"Action {_tool_name!r} failed without an error"
                 )
             raise failure
+        if ran is not None:
+            ran.append((func_call.func_tool, _request["arguments"]))
 
         if _hooks is not None:
             from lionagi.hooks.bus import HookPoint
@@ -239,7 +278,7 @@ async def _act(
             )
 
     except Exception as e:
-        from lionagi._state_refusal import refusal_in
+        from lionagi._state_refusal import refusal_in, unrecorded
         from lionagi.protocols.action.function_calling import _SessionGateDeniedError
         from lionagi.protocols.action.gate import GateDeniedError
 
@@ -251,6 +290,9 @@ async def _act(
             # TOOL_POST handler made: the run stops rather than recording it as a tool error,
             # and the refusal leaves as itself so a caller's check finds it.
             raise refusal  # noqa: B904 -- raised as found, keeping its own cause
+        # The call may have run, so it is not told to the model as one that failed.
+        if unrecorded(e):
+            raise
         if isinstance(e, (GateDeniedError, ActionGovernanceDeniedError)) and not isinstance(
             e, _SessionGateDeniedError
         ):
@@ -390,25 +432,32 @@ async def act(
     action_param: ActionParam,
 ) -> list[ActionResponse]:
     """Execute action requests with ActionParam."""
-
+    ran: list = []
     match action_param.strategy:
         case "concurrent":
-            return await _concurrent_act(
+            results = await _concurrent_act(
                 branch,
                 action_request,
                 action_param.action_call_params,
                 suppress_errors=action_param.suppress_errors,
                 verbose_action=action_param.verbose_action,
+                offered=action_param.offered,
+                ran=ran,
             )
         case "sequential":
-            return await _sequential_act(
+            results = await _sequential_act(
                 branch,
                 action_request,
                 suppress_errors=action_param.suppress_errors,
                 verbose_action=action_param.verbose_action,
+                offered=action_param.offered,
+                ran=ran,
             )
         case _:
             raise ConfigurationError("Invalid strategy. Choose 'concurrent' or 'sequential'.")
+    for tool, arguments in ran:  # here and not in the task of each call, which has no caller
+        check_tool_call(tool, arguments, action_param.offered)
+    return results
 
 
 async def _concurrent_act(
@@ -417,11 +466,13 @@ async def _concurrent_act(
     call_params: AlcallParams,
     suppress_errors: bool = True,
     verbose_action: bool = False,
+    offered: frozenset[str] | None = None,
+    ran: list | None = None,
 ) -> list:
     """Execute actions concurrently using AlcallParams."""
 
     async def _wrapper(req):
-        return await _act(branch, req, suppress_errors, verbose_action)
+        return await _act(branch, req, suppress_errors, verbose_action, offered, ran)
 
     action_request_list = action_request if isinstance(action_request, list) else [action_request]
 
@@ -433,11 +484,13 @@ async def _sequential_act(
     action_request: list | ActionRequest | BaseModel | dict,
     suppress_errors: bool = True,
     verbose_action: bool = False,
+    offered: frozenset[str] | None = None,
+    ran: list | None = None,
 ) -> list:
     """Execute actions sequentially."""
     action_request = action_request if isinstance(action_request, list) else [action_request]
     results = []
     for req in action_request:
-        result = await _act(branch, req, suppress_errors, verbose_action)
+        result = await _act(branch, req, suppress_errors, verbose_action, offered, ran)
         results.append(result)
     return results

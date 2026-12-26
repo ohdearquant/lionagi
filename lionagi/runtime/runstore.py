@@ -11,6 +11,11 @@ host's store may be remote. A store keeps these rules, and a host's store keeps 
   opening and closing, `(run, turn, attempt)` for a model call. A retry with the same key and the same
   content is the same write; the same key with other content is refused as a conflict;
 - one call writes a given record at most once, and a write that is refused writes nothing;
+- a run may open with entries another run of the store holds (`Run.replays` and `Run.replayed`, ADR-0158
+  D5). The reference is written with the run's first entries, in one write, and one to a run the store
+  does not hold, or to more entries than its history has, is refused. `history` reads through it;
+- a run closes in the word of its outcome, or, when an error or a cancellation ended it, as `failed`,
+  `timed_out` or `cancelled` with that error's name and text (`Run.ending` and `Run.error`);
 - entries are appended and never rewritten. The record is the durable account of a run; the bus's
   events are notifications and are not stored.
 
@@ -30,7 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, get_args, runtime_checkable
 
 from .checkpoint import entry_of, entry_row, row_json
-from .record import Entry, Kind, ViewEntry
+from .record import Entry, Kind, ViewEntry, parts_of, parts_text
 
 __all__ = (
     "CallStatus",
@@ -51,7 +56,16 @@ _T = TypeVar("_T")
 # cut, a call that raised or that the run's end left open
 CallStatus = Literal["ok", "refused", "cut", "failed"]
 _CALL_STATUSES = get_args(CallStatus)
-_OUTCOMES = ("success", "continue", "exhausted", "refused", "stopped")
+_OUTCOMES = (
+    "success",
+    "continue",
+    "exhausted",
+    "refused",
+    "stopped",
+    "failed",
+    "timed_out",
+    "cancelled",
+)
 _ROLE = {Kind.INPUT: "user", Kind.SYSTEM: "system", Kind.TEXT: "assistant", Kind.RESULT: "tool"}
 
 
@@ -111,7 +125,9 @@ class RunStore(Protocol):
         self, flow_id: str, name: str, actor: str, *, trigger: list[str] | None = None
     ) -> None: ...
 
-    async def close_flow(self, flow_id: str, outcome: str, output: Any) -> None: ...
+    async def close_flow(
+        self, flow_id: str, outcome: str, output: Any, *, error: str | None = None
+    ) -> None: ...
 
     async def steps(self, flow_run_id: str) -> list[dict]: ...
 
@@ -122,14 +138,20 @@ class RunStore(Protocol):
 
 def message_row(e: Entry) -> dict:
     """An entry as a message row: its role, its text as the model read it, and the whole entry as
-    `raw`, which `history` reads back."""
+    `raw`, which `history` reads back. An input's images are in `raw` alone."""
     row = entry_row(e)
     d = row["meta"].get("directive")
+    if isinstance(e.content, str):
+        text = e.content
+    elif "parts" in row:
+        text = parts_text(parts_of(e.content))
+    else:
+        text = row_json(row["content"])
     return {
         "seq": e.seq,
         "role": _ROLE[e.kind],
         "kind": e.kind.value,
-        "text": e.content if isinstance(e.content, str) else row_json(row["content"]),
+        "text": text,
         "raw": row_json(row),
         "turn": e.turn,
         "alias": e.alias,
@@ -153,7 +175,8 @@ class _Rows(Protocol):
     def set_run(self, run_id: str, cols: dict) -> None: ...
     def message(self, session_id: str, seq: int) -> dict | None: ...
     def put_message(self, row: dict) -> None: ...
-    def messages(self, session_id: str) -> list[dict]: ...
+    def messages(self, session_id: str, below: int | None = None) -> list[dict]: ...
+    def last_seq(self, session_id: str) -> int | None: ...
     def call(self, call_id: str) -> dict | None: ...
     def last_call(self, session_id: str, turn: int) -> dict | None: ...
     def calls(self, session_id: str) -> list[dict]: ...
@@ -183,7 +206,10 @@ def _open_run(t: _Rows, row: dict, step: dict | None, now: int) -> None:
         t.put_run(
             {
                 **row,
+                "replays": None,
+                "replayed": None,
                 "outcome": None,
+                "error": None,
                 "cost": None,
                 "turns": None,
                 "output": None,
@@ -218,6 +244,67 @@ def _held_run(t: _Rows, run_id: str) -> dict:
     if held is None:
         raise StoreError(f"run {run_id} is not in this store", "not_found")
     return held
+
+
+def _holds(t: _Rows, run_id: str) -> int:
+    """How many entries a run's history has: up to the last it wrote or, with none of its own, what it
+    opened with, all of the run it continues or what it replays."""
+    named = set()
+    while (last := t.last_seq(run_id)) is None:
+        held = _held_run(t, run_id)
+        if held["continues"] is None or run_id in named:  # met twice: `history` refuses that chain
+            return held["replayed"] or 0
+        named.add(run_id)
+        run_id = held["continues"]
+    return last + 1
+
+
+def _entry_at(t: _Rows, run_id: str, seq: int) -> dict | None:
+    """The row a run's history has at `seq`: its own, or the one of the run it opened with. Most often
+    the first read answers, as a conversation goes on from the end of the run before."""
+    named = set()
+    while (row := t.message(run_id, seq)) is None and run_id not in named:
+        named.add(run_id)
+        held = _held_run(t, run_id)
+        run_id = held["continues"] or held["replays"] or run_id
+    return row
+
+
+def _said(row: dict) -> tuple[str, Any]:
+    raw = json.loads(row["raw"])
+    return raw["kind"], raw["content"]
+
+
+def _link(t: _Rows, held: dict, run: Run, first: int) -> bool:
+    """Whether the reference is still to be written on the run's row, refused when it cannot stand
+    (ADR-0158 D5). `first`: the seq of the first entry the run writes itself. Of the entries replayed
+    the last is compared with the one the store has there: what it says, not the turn it came in or the
+    messages it was compiled from, which are the conversation's own."""
+    run_id, replays, replayed = run.id, run.replays, run.replayed
+    if held["replays"] is not None:
+        if differs := _differs(held, {"replays": replays, "replayed": replayed}):
+            raise StoreError(
+                f"run {run_id} replays another run already, with another {', '.join(differs)}",
+                "conflict",
+            )
+        return False
+    if first != replayed:
+        raise StoreError(
+            f"run {run_id} replays {replayed} entries of run {replays} and its own begin at {first}",
+            "invalid",
+        )
+    if replayed > (has := _holds(t, replays)):
+        raise StoreError(
+            f"run {run_id} replays {replayed} entries of run {replays}, which has {has}", "invalid"
+        )
+    there, own = _entry_at(t, replays, replayed - 1), message_row(run.record.entries[replayed - 1])
+    if there is None or _said(there) != _said(own):
+        raise StoreError(
+            f"run {run_id} replays {replayed} entries of run {replays}, whose entry at seq "
+            f"{replayed - 1} is another",
+            "invalid",
+        )
+    return True
 
 
 class _TableStore:
@@ -261,18 +348,19 @@ class _TableStore:
             }
         now = _now()
         await self._tx(lambda t: _open_run(t, row, step_row, now), write=True)
-        run.store_flushed = len(run.request.history) if continues is not None else 0
 
     async def flush(self, run: Run) -> int:
         """Every entry appended since the last flush, as message rows, in one write; how many rows were
         new. A row the store holds already is the same write again when it is the same row, and refuses
-        the whole flush when it is not."""
-        end = len(run.record)
-        rows = [message_row(e) for e in run.record.entries[run.store_flushed : end]]
+        the whole flush when it is not. The first flush of a run that replays another's entries writes
+        the reference with them."""
+        first, end = run.store_flushed, len(run.record)
+        rows = [message_row(e) for e in run.record.entries[first:end]]
         now = _now()
 
         def write(t: _Rows) -> int:
-            _held_run(t, run.id)
+            held_run = _held_run(t, run.id)
+            link = run.replays is not None and _link(t, held_run, run, first)
             new = []
             for r in rows:
                 held = t.message(run.id, r["seq"])
@@ -283,6 +371,8 @@ class _TableStore:
                         f"run {run.id} holds another entry at seq {r['seq']} (its {', '.join(differs)})",
                         "conflict",
                     )
+            if link:
+                t.set_run(run.id, {"replays": run.replays, "replayed": run.replayed})
             for r in new:
                 t.put_message({"session_id": run.id, **r, "created": now})
             return len(new)
@@ -379,8 +469,10 @@ class _TableStore:
     async def close(self, run: Run) -> None:
         """What is left to write, then the outcome. Closing again with the same outcome is the same write."""
         await self.flush(run)
+        ended = type(run.outcome).__name__.lower() if run.outcome is not None else run.ending
         closing = {
-            "outcome": type(run.outcome).__name__.lower() if run.outcome is not None else "stopped",
+            "outcome": ended or "stopped",
+            "error": run.error,
             # a cost the run read as spent (NaN) has no figure
             "cost": run.cost if math.isfinite(run.cost) else None,
             "turns": run.turn,
@@ -390,23 +482,30 @@ class _TableStore:
         await self._tx(lambda t: _close_run(t, run.id, closing, now), write=True)
 
     async def history(self, run_id: str) -> tuple[Entry, ...]:
-        """The entries a run that continues `run_id` replays, in seq order: the entries of that run after
-        those of every run its `continues` chain names, oldest first. A run of the chain the store does
-        not hold is `not_found`; a chain that comes back to a run is `invalid`."""
+        """Every entry of `run_id`'s record, in seq order, which is what a run that continues it replays:
+        its own after those it opened with, read from the run it continues, whole, or from the run it
+        replays, as many as it replays, and so on back. A run of the chain the store does not hold is
+        `not_found`; a chain that comes back to a run is `invalid`."""
 
         def read(t: _Rows) -> list[list[dict]]:
             runs: list[list[dict]] = []
-            named: list[str] = []
+            named: dict[str, None] = {}  # in the order met
             at: str | None = run_id
+            below: int | None = (
+                None  # the least any run on the way replays: past it, not this record's
+            )
             while at is not None:
                 if at in named:
                     raise StoreError(
                         f"run {at} continues itself through {' <- '.join(named)}", "invalid"
                     )
-                named.append(at)
+                named[at] = None
                 held = _held_run(t, at)
-                runs.append(t.messages(at))
+                runs.append(t.messages(at, below))
                 at = held["continues"]
+                if held["replays"] is not None:
+                    at, replayed = held["replays"], held["replayed"]
+                    below = replayed if below is None else min(below, replayed)
             return runs
 
         entries = []
@@ -434,10 +533,13 @@ class _TableStore:
         now = _now()
         await self._tx(lambda t: _open_run(t, row, None, now), write=True)
 
-    async def close_flow(self, flow_id: str, outcome: str, output: Any) -> None:
+    async def close_flow(
+        self, flow_id: str, outcome: str, output: Any, *, error: str | None = None
+    ) -> None:
         """The flow's outcome and output, no cost and no turn of its own: those are its steps' rows."""
         closing = {
             "outcome": outcome,
+            "error": error,
             "cost": None,
             "turns": 0,
             "output": row_json(output) if output is not None else None,
@@ -450,7 +552,8 @@ class _TableStore:
         return await self._tx(lambda t: t.steps(flow_run_id), write=False)
 
     async def messages(self, session_id: str) -> list[dict]:
-        """A run's message rows, in seq order."""
+        """The message rows a run wrote itself, in seq order; those it opened with are under the run its
+        row names, and `history` reads them all."""
         return await self._tx(lambda t: t.messages(session_id), write=False)
 
     async def result(self, run_id: str) -> dict:
@@ -483,9 +586,12 @@ class _MemoryRows:
     def put_message(self, row: dict) -> None:
         self.s._messages.setdefault(row["session_id"], {})[row["seq"]] = dict(row)
 
-    def messages(self, session_id: str) -> list[dict]:
+    def messages(self, session_id: str, below: int | None = None) -> list[dict]:
         box = self.s._messages.get(session_id, {})
-        return [dict(box[k]) for k in sorted(box)]
+        return [dict(box[k]) for k in sorted(box) if below is None or k < below]
+
+    def last_seq(self, session_id: str) -> int | None:
+        return max(self.s._messages.get(session_id, ()), default=None)
 
     def call(self, call_id: str) -> dict | None:
         held = self.s._calls.get(call_id)
@@ -496,11 +602,12 @@ class _MemoryRows:
         return self.call(call_id) if call_id is not None else None
 
     def calls(self, session_id: str) -> list[dict]:
-        mine = [c for c in self.s._calls.values() if c["session_id"] == session_id]
+        mine = self.s._calls_of.get(session_id, ())
         return [dict(c) for c in sorted(mine, key=lambda c: (c["turn"], c["attempt"]))]
 
     def put_call(self, row: dict) -> None:
-        self.s._calls[row["id"]] = dict(row)
+        held = self.s._calls[row["id"]] = dict(row)
+        self.s._calls_of.setdefault(row["session_id"], []).append(held)
         self.s._last_calls[row["session_id"], row["turn"]] = row["id"]
 
     def set_call(self, call_id: str, cols: dict) -> None:
@@ -515,13 +622,12 @@ class _MemoryRows:
         return [dict(box[k]) for k in sorted(box)]
 
     def put_step(self, row: dict) -> None:
-        self.s._steps.setdefault(row["flow_run_id"], {})[row["idx"]] = dict(row)
+        held = self.s._steps.setdefault(row["flow_run_id"], {})[row["idx"]] = dict(row)
+        self.s._steps_of.setdefault(row["run_id"], []).append(held)
 
     def set_step_outcome(self, run_id: str, outcome: str) -> None:
-        for box in self.s._steps.values():
-            for st in box.values():
-                if st["run_id"] == run_id:
-                    st["outcome"] = outcome
+        for st in self.s._steps_of.get(run_id, ()):
+            st["outcome"] = outcome
 
 
 class MemoryStore(_TableStore):
@@ -536,6 +642,9 @@ class MemoryStore(_TableStore):
             tuple[str, int], str
         ] = {}  # a turn's newest call: attempts only go up
         self._steps: dict[str, dict[int, dict]] = {}
+        # the same rows found by their run, so a run's open and close read no other run's
+        self._calls_of: dict[str, list[dict]] = {}
+        self._steps_of: dict[str, list[dict]] = {}
 
     async def _tx(self, fn: Callable[[_Rows], _T], *, write: bool) -> _T:
         return fn(_MemoryRows(self))
@@ -544,8 +653,8 @@ class MemoryStore(_TableStore):
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, actor TEXT, profile TEXT NOT NULL, bounds TEXT,
-    trigger TEXT, continues TEXT, outcome TEXT, cost REAL, turns INTEGER, output TEXT,
-    started INTEGER NOT NULL, ended INTEGER
+    trigger TEXT, continues TEXT, replays TEXT, replayed INTEGER, outcome TEXT, error TEXT, cost REAL,
+    turns INTEGER, output TEXT, started INTEGER NOT NULL, ended INTEGER
 );
 CREATE TABLE IF NOT EXISTS messages (
     session_id TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT NOT NULL,
@@ -562,7 +671,11 @@ CREATE TABLE IF NOT EXISTS steps (
     flow_run_id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT, profile TEXT, run_id TEXT NOT NULL,
     inputs_from TEXT, outcome TEXT, PRIMARY KEY (flow_run_id, idx)
 );
+CREATE INDEX IF NOT EXISTS steps_by_run ON steps (run_id);
 """
+
+
+_MOST = 2**63 - 1  # SQLite's largest integer: no seq reaches it
 
 
 class _SqliteRows:
@@ -603,8 +716,17 @@ class _SqliteRows:
     def put_message(self, row: dict) -> None:
         self._insert("messages", row)
 
-    def messages(self, session_id: str) -> list[dict]:
-        return self._all("SELECT * FROM messages WHERE session_id = ? ORDER BY seq", session_id)
+    def messages(self, session_id: str, below: int | None = None) -> list[dict]:
+        return self._all(
+            "SELECT * FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq",
+            session_id,
+            _MOST if below is None else below,
+        )
+
+    def last_seq(self, session_id: str) -> int | None:
+        return self._one("SELECT MAX(seq) AS seq FROM messages WHERE session_id = ?", session_id)[
+            "seq"
+        ]
 
     def call(self, call_id: str) -> dict | None:
         return self._one("SELECT * FROM calls WHERE id = ?", call_id)

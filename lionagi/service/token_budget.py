@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from lionagi._removed import warn_removed
+
 if TYPE_CHECKING:
     from lionagi.service.connections.provider_catalog import ProviderCatalog
     from lionagi.session.branch import Branch
@@ -29,14 +31,14 @@ def lookup_context_window(
     lower-cased form is a provider key of the catalog; an alias or any other name is no hint.
 
     ``provider_catalog`` is used as given; when it is None the installed provider hub's catalog
-    is loaded, and a window found in it comes with a ``DeprecationWarning`` saying that
-    lionagi 2.0.0 no longer loads it; the estimate comes without one. A hub
-    that is missing or cannot be loaded raises the loader's typed error
+    is loaded. A hub that is missing or cannot be loaded raises the loader's typed error
     (``MissingFeatureError``, ``ProviderContractVersionError`` or ``ProviderActivationError``)
     rather than answering with the estimate.
+
+    lionagi 2.0.0 removes it: ``Branch.token_budget`` has the window of the Branch's model.
     """
-    bundled = provider_catalog is None
-    if bundled:
+    warn_removed("context-window", names="lookup_context_window")
+    if provider_catalog is None:
         from lionagi.service.connections._provider_compat import default_provider_catalog
 
         provider_catalog = default_provider_catalog()
@@ -46,13 +48,7 @@ def lookup_context_window(
     if provider is not None and provider.lower() not in provider_keys:
         provider = None
     window = provider_catalog.context_window(model_name, provider)
-    if window is None:
-        return _DEFAULT_CONTEXT_WINDOW
-    if bundled:
-        from lionagi.service.connections.registry import _warn_automatic_context_window
-
-        _warn_automatic_context_window(model_name)
-    return window
+    return _DEFAULT_CONTEXT_WINDOW if window is None else window
 
 
 @dataclass(frozen=True)
@@ -82,9 +78,9 @@ def get_context_window(branch: Branch) -> int:
     """Resolve context window: endpoint config > provider lookup > default (128k).
 
     The provider lookup reads the catalog the branch's chat model was built with
-    (``provider_catalog``). A model built without one uses the installed provider hub's catalog,
-    with the deprecation warning :func:`lookup_context_window` gives.
+    (``provider_catalog``). A model built without one uses the installed provider hub's catalog.
     """
+    warn_removed("context-window", names="get_context_window")
     try:
         endpoint = branch.chat_model.endpoint
         if getattr(endpoint.config, "context_window", None):
@@ -111,6 +107,7 @@ def get_context_window(branch: Branch) -> int:
 
 def get_token_budget(branch: Branch) -> TokenBudget:
     """Calculate current token budget for a branch."""
+    warn_removed("context-window", names="get_token_budget")
     from lionagi.service.token_calculator import TokenCalculator
 
     limit = get_context_window(branch)
