@@ -361,10 +361,30 @@ def test_a_step_whose_box_fails_stops_the_flow_and_no_later_step_opens():
     assert (ended.outcome, ended.failed) == ("stopped", "a")
     assert ended.output == {
         "failed": "a",
-        "outcome": "stopped",
+        "outcome": "failed",
         "error": "RuntimeError: no such profile",
     }
     assert asyncio.run(store.steps(ended.id)) == []
+
+
+def test_a_step_whose_run_an_error_ends_is_in_the_flows_output_as_its_row_has_it():
+    store = MemoryStore()
+
+    @asynccontextmanager
+    async def cast(profile):
+        def backend(messages):
+            raise TimeoutError("no answer in time")
+
+        yield Actor("flow-clerk", store=store), Profile(profile), backend
+
+    ended = asyncio.run(run_flow(store, TWO_STEPS, {}, cast))
+    # the flow stopped itself at the step, and names no error of its own
+    row = asyncio.run(store.result(ended.id))
+    assert (ended.outcome, row["outcome"], row["error"]) == ("stopped", "stopped", None)
+    (step,) = asyncio.run(store.steps(ended.id))
+    assert (ended.output["outcome"], step["outcome"]) == ("timed_out", "timed_out")
+    assert ended.output["error"] == "TimeoutError: no answer in time"
+    assert asyncio.run(store.result(step["run_id"]))["error"] == ended.output["error"]
 
 
 class Paced(MemoryStore):
@@ -404,8 +424,8 @@ class Paced(MemoryStore):
     async def open_flow(self, *args, **kwargs):
         await self._paced("open", lambda: super(Paced, self).open_flow(*args, **kwargs))
 
-    async def close_flow(self, *args):
-        await self._paced("close", lambda: super(Paced, self).close_flow(*args))
+    async def close_flow(self, *args, **kwargs):
+        await self._paced("close", lambda: super(Paced, self).close_flow(*args, **kwargs))
 
 
 TWO_STEPS = Flow("f", (Step("a", "w", "go"), Step("b", "w", "{a.text}")), "b")
@@ -443,7 +463,7 @@ def flow_id(note: str) -> str:
     return re.match(r"flow ([0-9a-f]{32}): ", note).group(1)
 
 
-def test_the_first_interrupt_in_the_open_lets_it_finish_gives_its_id_and_closes_its_row_stopped():
+def test_the_first_interrupt_in_the_open_lets_it_finish_gives_its_id_and_closes_its_row_cancelled():
     store = Paced("open", cancels=1)
     raised, told = drive(store)
     assert isinstance(raised, asyncio.CancelledError) and notes(raised) == []
@@ -451,10 +471,8 @@ def test_the_first_interrupt_in_the_open_lets_it_finish_gives_its_id_and_closes_
     ((what, fid),) = told
     assert what == "flow f" and asyncio.run(store.steps(fid)) == []
     row = asyncio.run(store.result(fid))
-    assert row["outcome"] == "stopped" and json.loads(row["output"]) == {
-        "failed": None,
-        "error": "CancelledError",
-    }
+    assert (row["outcome"], row["error"]) == ("cancelled", "CancelledError")
+    assert json.loads(row["output"]) == {"failed": None, "error": "CancelledError"}
 
 
 def test_a_second_interrupt_in_the_open_cuts_it_and_says_its_row_may_stay_open():
@@ -517,16 +535,14 @@ def test_a_second_interrupt_in_the_close_cuts_it_and_says_its_row_may_stay_open(
     assert asyncio.run(store.result(fid)).get("outcome") is None
 
 
-def test_an_interrupt_in_a_step_closes_the_flow_stopped_at_that_step():
+def test_an_interrupt_in_a_step_closes_the_flow_cancelled_at_that_step():
     store = Paced("none")
     raised, told = drive(store, caster(store, DONE, interrupts=lambda: store.task))
     assert isinstance(raised, asyncio.CancelledError) and notes(raised) == []
     fid = told[0][1]
     row = asyncio.run(store.result(fid))
-    assert row["outcome"] == "stopped" and json.loads(row["output"]) == {
-        "failed": "a",
-        "error": "CancelledError",
-    }
+    assert (row["outcome"], row["error"]) == ("cancelled", "CancelledError")
+    assert json.loads(row["output"]) == {"failed": "a", "error": "CancelledError"}
 
 
 def test_a_close_the_store_refuses_goes_on_as_itself():

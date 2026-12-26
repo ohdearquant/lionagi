@@ -46,7 +46,17 @@ LAZY = 400
 
 _OPS = get_args(Op)
 _REASONS = get_args(Reason)
-_KEEP = ("inbound", "origin", "reply", "execution", "request", "returned", "unread", "refused")
+_KEEP = (
+    "inbound",
+    "origin",
+    "reply",
+    "execution",
+    "request",
+    "returned",
+    "unread",
+    "refused",
+    "limited",
+)
 
 
 class CheckpointError(Exception):
@@ -121,7 +131,8 @@ def entry_of(row: dict) -> Entry | None:
     """A log row (the chat log's `entry_row`, ADR-0156 D2) back as a record entry: a result as Result,
     the inbound marks, each result's execution fact and its two captures (the request the handler
     entered, its return before the after hooks), a refused turn's reason,
-    the context directives and a program's computed values kept, the seq as it was; None for a row of
+    the mark of a reply cut at the output limit, the ids of the messages an entry was compiled from, the
+    context directives and a program's computed values kept, the seq as it was; None for a row of
     another kind (a USAGE row, or another app's: the log, not the record)."""
     if row["kind"] not in Kind.__members__:
         return None
@@ -151,6 +162,8 @@ def entry_of(row: dict) -> Entry | None:
         it; a directive with no op is malformed, and `directive` raises on it."""
         return "op" not in d or d["op"] in _OPS
 
+    if isinstance(ids := kept.get("messages"), list | tuple):
+        meta["messages"] = tuple(str(i) for i in ids)
     if isinstance(d := kept.get("directive"), dict) and known(d):
         meta["directive"] = directive(d)
     if isinstance(

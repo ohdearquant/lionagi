@@ -1,19 +1,19 @@
 {
   "package_exports": {
     "lionagi/runtime/__init__.py": [
-      "from .actor import (\n    Actor,\n    Backend,\n    Context,\n    Continue,\n    Exhausted,\n    Handle,\n    Handler,\n    Inbound,\n    Message,\n    Profile,\n    ProfileError,\n    Refused,\n    Reply,\n    Result,\n    Run,\n    RunRequest,\n    Stopped,\n    Success,\n)",
+      "from .actor import (\n    Actor,\n    Backend,\n    Context,\n    Continue,\n    Exhausted,\n    Handle,\n    Handler,\n    Inbound,\n    Message,\n    Prepared,\n    Profile,\n    ProfileError,\n    Refused,\n    Reply,\n    Result,\n    Run,\n    RunRequest,\n    Stopped,\n    Success,\n)",
       "from .bus import Bus, Event",
       "from .lndl import Lact, LNDLError, Lvar, Out, Pointer, Program, parse",
       "from .record import Directive, Entry, Kind, Record, fold",
       "from .runstore import MemoryStore, RunStore, SqliteStore, StoreError",
       "from .spec import Operable, Spec, render_guidance, spec_name",
-      "__all__ = (\n    \"Actor\",\n    \"Backend\",\n    \"Bus\",\n    \"Context\",\n    \"Continue\",\n    \"Directive\",\n    \"Entry\",\n    \"Event\",\n    \"Exhausted\",\n    \"MemoryStore\",\n    \"RunStore\",\n    \"SqliteStore\",\n    \"StoreError\",\n    \"Handle\",\n    \"Handler\",\n    \"Inbound\",\n    \"Kind\",\n    \"LNDLError\",\n    \"Lact\",\n    \"Lvar\",\n    \"Message\",\n    \"Out\",\n    \"Pointer\",\n    \"Profile\",\n    \"ProfileError\",\n    \"Refused\",\n    \"Reply\",\n    \"Program\",\n    \"Operable\",\n    \"Record\",\n    \"Result\",\n    \"Run\",\n    \"RunRequest\",\n    \"Spec\",\n    \"Stopped\",\n    \"Success\",\n    \"fold\",\n    \"parse\",\n    \"render_guidance\",\n    \"spec_name\",\n)"
+      "__all__ = (\n    \"Actor\",\n    \"Backend\",\n    \"Bus\",\n    \"Context\",\n    \"Continue\",\n    \"Directive\",\n    \"Entry\",\n    \"Event\",\n    \"Exhausted\",\n    \"MemoryStore\",\n    \"RunStore\",\n    \"SqliteStore\",\n    \"StoreError\",\n    \"Handle\",\n    \"Handler\",\n    \"Inbound\",\n    \"Kind\",\n    \"LNDLError\",\n    \"Lact\",\n    \"Lvar\",\n    \"Message\",\n    \"Out\",\n    \"Pointer\",\n    \"Prepared\",\n    \"Profile\",\n    \"ProfileError\",\n    \"Refused\",\n    \"Reply\",\n    \"Program\",\n    \"Operable\",\n    \"Record\",\n    \"Result\",\n    \"Run\",\n    \"RunRequest\",\n    \"Spec\",\n    \"Stopped\",\n    \"Success\",\n    \"fold\",\n    \"parse\",\n    \"render_guidance\",\n    \"spec_name\",\n)"
     ],
     "lionagi/runtime/_child.py": [
       "__all__ = (\"Child\", \"start\")"
     ],
     "lionagi/runtime/actor.py": [
-      "__all__ = (\n    \"Role\",\n    \"Message\",\n    \"Reply\",\n    \"reported_cost\",\n    \"SessionPlan\",\n    \"Backend\",\n    \"Language\",\n    \"Profile\",\n    \"HandlerFn\",\n    \"BeforeFn\",\n    \"AfterFn\",\n    \"Effect\",\n    \"Handler\",\n    \"ProfileError\",\n    \"JobError\",\n    \"Reason\",\n    \"Result\",\n    \"Success\",\n    \"Continue\",\n    \"Spent\",\n    \"Exhausted\",\n    \"Refused\",\n    \"Stopped\",\n    \"Outcome\",\n    \"RunRequest\",\n    \"Handle\",\n    \"Inbound\",\n    \"Run\",\n    \"Context\",\n    \"ContextHide\",\n    \"ContextShow\",\n    \"ContextSummarize\",\n    \"RunMore\",\n    \"DEFAULT_HANDLERS\",\n    \"Output\",\n    \"Actor\",\n)"
+      "__all__ = (\n    \"Role\",\n    \"Message\",\n    \"Reply\",\n    \"reported_cost\",\n    \"SessionPlan\",\n    \"Backend\",\n    \"Language\",\n    \"Profile\",\n    \"HandlerFn\",\n    \"BeforeFn\",\n    \"AfterFn\",\n    \"Effect\",\n    \"Handler\",\n    \"ProfileError\",\n    \"JobError\",\n    \"ReplyError\",\n    \"Reason\",\n    \"Result\",\n    \"Success\",\n    \"Continue\",\n    \"Spent\",\n    \"Exhausted\",\n    \"Refused\",\n    \"Stopped\",\n    \"Outcome\",\n    \"Ending\",\n    \"Prepared\",\n    \"RunRequest\",\n    \"Handle\",\n    \"Inbound\",\n    \"Run\",\n    \"Context\",\n    \"ContextHide\",\n    \"ContextShow\",\n    \"ContextSummarize\",\n    \"RunMore\",\n    \"DEFAULT_HANDLERS\",\n    \"Output\",\n    \"Actor\",\n)"
     ],
     "lionagi/runtime/bus.py": [
       "__all__ = (\n    \"Event\",\n    \"Handler\",\n    \"Bus\",\n)"
@@ -65,10 +65,12 @@
       "JobError",
       "Message",
       "Output",
+      "Prepared",
       "Profile",
       "ProfileError",
       "Refused",
       "Reply",
+      "ReplyError",
       "Result",
       "Run",
       "RunMore",

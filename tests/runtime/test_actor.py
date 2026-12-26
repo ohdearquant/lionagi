@@ -1734,6 +1734,8 @@ def test_a_reply_stopped_at_the_output_limit_is_told_the_limit_once_and_not_no_l
     assert "stopped at the output limit" in sys_entries[1]
     assert "no LNDL" not in sys_entries[1]
     assert "stopped at the output limit" not in sys_entries[2] and "no LNDL" in sys_entries[2]
+    # its notification says it, so the entry does not; a plain chat, which has none, marks the entry
+    assert all("limited" not in e.meta for e in run.record if e.kind is Kind.TEXT)
 
 
 @pytest.mark.parametrize(
