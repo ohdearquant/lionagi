@@ -180,6 +180,8 @@ class ActionParam(MorphParam):
     strategy: Literal["concurrent", "sequential"] = "concurrent"
     suppress_errors: bool = True
     verbose_action: bool = False
+    # The names a model was offered, of which it may ask for no other. None when it is not said.
+    offered: frozenset[str] | None = None
 
 
 class Middle(Protocol):

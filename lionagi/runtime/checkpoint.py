@@ -44,6 +44,10 @@ WHYS = ("threshold", "end", "manual")
 # restore; a kind the taker names eager is always inline
 LAZY = 400
 
+# what a row holds of a value json cannot write for its depth
+_DEPTH = 100
+_TOO_DEEP = "<nested too deeply to write>"
+
 _OPS = get_args(Op)
 _REASONS = get_args(Reason)
 _KEEP = (
@@ -252,23 +256,31 @@ def jsonable(value: Any) -> Any:
     """The `default=` of every JSON write of a log row and of a checkpoint: a pydantic model as its
     `model_dump(mode="json")`, whatever that is (an object of its fields, computed ones included, a
     list or a scalar), so a replay reads that JSON; anything else, or a model with a field JSON cannot
-    hold, as its str."""
+    hold, as its str, and an object whose str raises as the name of its type."""
     if isinstance(value, BaseModel):
         try:
             return value.model_dump(mode="json")
         except ValueError:  # pydantic's serialization error: a field of a type it cannot write
             pass
-    return str(value)
+    return _text(value)
+
+
+def _text(value: Any) -> str:
+    try:
+        return str(value)
+    except Exception:  # its own __str__ raised: the row is written all the same
+        return f"<{type(value).__name__}>"
 
 
 def row_json(value: Any, **kw: Any) -> str:
     """`value` as a row's JSON, `kw` passed to `json.dumps`: what JSON cannot hold, `jsonable` writes as
     its str (ADR-0156 D2), and a key JSON cannot hold (one that is not a string or a number) and a value
     holds itself are written the same way, each as its str, so the row is written and the run or the
-    chat goes on. A replay reads that part back as the str, as it reads anything else `jsonable` wrote."""
+    chat goes on. A replay reads that part back as the str, as it reads anything else `jsonable` wrote.
+    Of a value nested too deeply to write, what lies under `_DEPTH` levels is written as `_TOO_DEEP`."""
     try:
         return json.dumps(value, default=jsonable, **kw)
-    except (TypeError, ValueError):  # ValueError: a value that holds itself
+    except (TypeError, ValueError, RecursionError):  # ValueError: a value that holds itself
         return json.dumps(_carried(value, frozenset()), default=jsonable, **kw)
 
 
@@ -276,7 +288,9 @@ def _carried(value: Any, path: frozenset[int]) -> Any:
     if not isinstance(value, dict | list | tuple):
         return value
     if id(value) in path:  # the value holds itself here
-        return str(value)
+        return _text(value)
+    if len(path) == _DEPTH:
+        return _TOO_DEEP
     inner = path | {id(value)}
     if isinstance(value, dict):
         return {(k if _key(k) else str(k)): _carried(v, inner) for k, v in value.items()}

@@ -325,9 +325,10 @@ async def test_branch_react_forwards_shared_options_and_owns_its_controls(monkey
     branch = Branch()
     original = {"instruction": "old"}
     merged = {"instruction": "new", "guidance": "", "context": []}
-    extras = {"provider_option": marker, "between_rounds": marker}
+    extras = {"provider_option": marker}
+    controls = {"between_rounds": marker, "continue_after_failed_response": True}
     aliases = {"verbose_analysis": True, "verbose_action": True}
-    call_kw = {**merged, **extras, **aliases, **options}
+    call_kw = {**merged, **extras, **controls, **aliases, **options}
     if streaming:
         results = [item async for item in branch.ReActStream(original, **call_kw)]
     else:
@@ -336,10 +337,9 @@ async def test_branch_react_forwards_shared_options_and_owns_its_controls(monkey
         options, verbose_analysis=False, instruction_fallback=str(original if streaming else merged)
     )
     expected["imodel_kw"] = extras | aliases if streaming else extras
-    if not streaming:
-        expected["continue_after_failed_response"] = False
+    expected["continue_after_failed_response"] = True
     prepare.assert_called_once_with(branch, merged, **expected)
-    assert stream_calls[0].get("between_rounds") is (None if streaming else marker)
+    assert stream_calls[0]["between_rounds"] is marker
     assert results == [marker]
     assert original == {"instruction": "old"}
 
@@ -358,3 +358,15 @@ async def test_react_collector_forwards_complete_stream_signature(monkeypatch):
     monkeypatch.setattr(module, "ReActStream", stream)
     assert await module.ReAct_v1(**arguments, return_analysis=True) == ["final"]
     assert calls == [arguments]
+
+
+def test_react_leaves_the_response_kwargs_it_is_given_as_they_were():
+    from lionagi.operations.ReAct.ReAct import prepare_react_kw
+    from lionagi.operations.ReAct.utils import Analysis
+
+    given = {"clear_messages": True}
+    made = prepare_react_kw(
+        Branch(), {"instruction": "one"}, response_kwargs=given, response_format=Analysis
+    )
+    assert made["resp_ctx"] == {"clear_messages": True, "response_format": Analysis}
+    assert given == {"clear_messages": True}

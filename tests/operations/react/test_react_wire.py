@@ -14,22 +14,20 @@ import json
 
 import httpx
 import pytest
+import yaml
 
 from lionagi._errors import ExecutionError
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.operations._defaults import make_parse_param
 from lionagi.operations.chat import _prepare
-from lionagi.operations.chat._prepare import (
-    _carries_context,
-    _history_carriers,
-    _render_context,
-)
+from lionagi.operations.chat._prepare import _history_carriers
 from lionagi.operations.ReAct.ReAct import ReActStream
 from lionagi.operations.ReAct.utils import ReActAnalysis
 from lionagi.operations.types import ChatParam
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.progression import Progression
-from lionagi.protocols.messages import AssistantResponse, Instruction
+from lionagi.protocols.messages import AssistantResponse, Instruction, _context
+from lionagi.protocols.messages._context import _carries_context, _render_context
 from lionagi.service.connections.endpoint import Endpoint
 from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
@@ -203,17 +201,31 @@ def test_a_request_shows_the_context_where_its_history_first_does():
     current = Instruction(content={"instruction": "and now?", "context": [{"menu": MARKER}]})
     param = ChatParam.from_branch(branch)
 
-    token = _prepare._react_context.set([{"menu": MARKER}])
+    token = _context._react_context.set([{"menu": MARKER}])
     try:
         _, kw, _ = _prepare._prepare_run_kwargs(branch, current, param, ins=current)
     finally:
-        _prepare._react_context.reset(token)
+        _context._react_context.reset(token)
 
     contents = [m["content"] for m in kw["messages"]]
     assert [MARKER in c for c in contents] == [True, False, False, False, False, False, False]
     assert "question 3" in contents[4] and "a distinctive result" in contents[4]
     assert all({"menu": MARKER} in m.content.prompt_context for m in held)
     assert {"menu": MARKER} in current.content.prompt_context
+
+
+def test_a_context_that_cannot_be_rendered_is_left_out_of_nothing():
+    class Silent:
+        def __repr__(self):
+            raise ValueError("no text")
+
+    token = _context._react_context.set([Silent()])
+    try:
+        with pytest.raises(yaml.YAMLError):
+            _render_context([Silent()])
+        assert _context._shown_once() is None
+    finally:
+        _context._react_context.reset(token)
 
 
 @pytest.mark.asyncio
@@ -481,11 +493,11 @@ def test_an_instruction_the_progression_holds_takes_the_action_results_after_it_
     branch.msgs.add_message(action_request=request, action_output={"value": "a distinctive result"})
     param = ChatParam.from_branch(branch, progression=[m.id for m in branch.msgs.messages])
 
-    token = _prepare._react_context.set([{"menu": MARKER}])
+    token = _context._react_context.set([{"menu": MARKER}])
     try:
         _, kw, _ = _prepare._prepare_run_kwargs(branch, earlier, param, ins=earlier)
     finally:
-        _prepare._react_context.reset(token)
+        _context._react_context.reset(token)
 
     # The action results after the instruction fold into the turn sent again, which leaves
     # out the context the history's copy of that instruction already shows.
@@ -941,9 +953,9 @@ def test_a_second_check_over_an_unchanged_history_renders_no_held_context_again(
     shown = _render_context([{"menu": MARKER}])
     assert _history_carriers(branch, branch.progression, shown) == []
     rendered = []
-    render = _prepare._render_context
+    render = _context._render_context
     monkeypatch.setattr(
-        _prepare, "_render_context", lambda context: rendered.append(context) or render(context)
+        _context, "_render_context", lambda context: rendered.append(context) or render(context)
     )
 
     assert _history_carriers(branch, branch.progression, shown) == []

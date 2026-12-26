@@ -103,28 +103,6 @@ def _strip_capability_block(text: str) -> str:
     return (text[:start] + text[end + len(CAP_END) :]).strip()
 
 
-def _merge_instruct(
-    instruct: "Instruct | dict[str, Any] | None",
-    instruction=None,
-    guidance=None,
-    context=None,
-) -> dict:
-    """Normalize instruct to a dict, overlaying loose instruction fields."""
-    if isinstance(instruct, Instruct):
-        merged = instruct.to_dict()
-    elif instruct:
-        merged = dict(instruct)
-    else:
-        merged = {}
-    if instruction is not None:
-        merged["instruction"] = instruction
-    if guidance is not None:
-        merged["guidance"] = guidance
-    if context is not None:
-        merged["context"] = context
-    return merged
-
-
 class Branch(Element, Relational):
     """Conversation branch: facade over message, action, model, and log managers."""
 
@@ -1088,6 +1066,27 @@ class Branch(Element, Relational):
             await self.msgs.a_add_message(assistant_response=res)
             return res.response
 
+    async def _turn(
+        self,
+        instruction: Instruction | JsonValue,
+        param: Any,
+        *,
+        record: bool = False,
+        defaults: dict[str, Any] | None = None,
+    ) -> tuple[Instruction, AssistantResponse]:
+        """One model turn of an operation: what was asked and the answer, added to the branch with
+        ``record``. ``defaults`` are request options the caller's own go over."""
+        from lionagi.operations.chat.chat import chat
+
+        if defaults:
+            given = {} if param._is_sentinel(param.imodel_kw) else param.imodel_kw
+            param = param.with_updates(imodel_kw={**defaults, **given})
+        ins, res = await chat(self, instruction, param, return_ins_res_message=True)
+        if record:
+            await self.msgs.a_add_message(instruction=ins)
+            await self.msgs.a_add_message(assistant_response=res)
+        return ins, res
+
     async def parse(
         self,
         text: str,
@@ -1264,7 +1263,7 @@ class Branch(Element, Relational):
         **kwargs,
     ):
         """Multi-step think-act-observe loop with optional interpretation and extensions."""
-        from lionagi.operations.ReAct.ReAct import ReAct, _react_options
+        from lionagi.operations.ReAct.ReAct import ReAct, _merge_instruct, _react_options
 
         instruct = _merge_instruct(instruct, instruction, guidance, context)
         kwargs_filtered = {
@@ -1307,7 +1306,16 @@ class Branch(Element, Relational):
         include_token_usage_to_model: bool = True,
         **kwargs,
     ) -> AsyncGenerator:
-        from lionagi.operations.ReAct.ReAct import ReActStream, _react_options, prepare_react_kw
+        from lionagi.operations.ReAct.ReAct import (
+            ReActStream,
+            _merge_instruct,
+            _react_options,
+            prepare_react_kw,
+        )
+
+        # The loop's own two, which no provider knows as an option of a request.
+        between_rounds = kwargs.pop("between_rounds", None)
+        keep_going = kwargs.pop("continue_after_failed_response", False)
 
         instruct_dict = _merge_instruct(instruct, instruction, guidance, context)
         kw = prepare_react_kw(
@@ -1315,10 +1323,11 @@ class Branch(Element, Relational):
             instruct_dict,
             instruction_fallback=str(instruct),
             **_react_options(locals(), verbose_analysis=verbose),
+            continue_after_failed_response=keep_going,
             imodel_kw=kwargs,
         )
 
-        stream = ReActStream(self, **kw)
+        stream = ReActStream(self, **kw, between_rounds=between_rounds)
         async with _IndependentCall(self, stream=True) as call:
             while True:
                 try:

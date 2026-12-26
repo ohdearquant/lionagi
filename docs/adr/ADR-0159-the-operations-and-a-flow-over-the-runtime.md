@@ -2,7 +2,8 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial; `Actor.work` and `Actor.call(handler=...)` (D2, D4) are in, and the
+  operations reach a Branch through `Branch._turn` (D1)
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -12,6 +13,53 @@
   and adds rows to ADR-0145 D1; carries out ADR-0145 Amendment 3; keeps
   [ADR-0022](ADR-0022-composed-branch-operation-pipeline.md) and
   [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md)
+
+## Amendment 1 (2026-12-26): what writing the operations on the new Branch settled
+
+`act`, `communicate`, `parse`, `interpret`, `operate`, `ReAct` and `ReActStream` were written on the new
+Branch and run against the tests 1.x has for them. The decisions below leave seven points open or put them
+another way.
+
+**A run the program drives is given a profile (D2).** It is `actor.work(profile, request)`. The request says
+what was asked (`inputs`) and what the store is told (`trigger`, `step`). One that says more, such as a bound
+or an earlier run to go on from, is refused, because no model takes a turn in this run.
+
+**An operation called inside a chat is a step of it (D2).** A hook or a context provider may call an operation
+on the Branch whose request it is helping to prepare. A chat's run takes no tool call, so the operation gets a
+run of its own, a step of the chat's. It does not wait for the Branch, since the chat waits for it.
+
+**An operation that gives items one at a time holds the Branch (D2).** `ReActStream` does, from its first item
+until the last is given or the iterator is closed. Closing it early cancels what is running and ends the row
+`cancelled`; for `run`, D5 stands. While the program handles an item, the operation waits for the program. A
+call the program makes on the Branch then, from whichever task, is part of the operation and runs at once. If
+it waited for the operation, neither would go on, and 1.x runs such a program today.
+
+**The tools stay on the Branch (D4, ADR-0158 D8).** They are not registered on the actor. The Branch keeps
+them, under any name 1.x allows, and hands the actor what runs with each call:
+`actor.call(run, name, arguments, handler=...)`. The path is D4's. The arguments are validated, the privileges
+checked, the actor's hooks heard, and the result is on the run. `Branch.actor` is the way to those hooks. The
+caller of `act` receives the object the tool returned, and the run holds a copy. The tool gets its own copy of
+the arguments, and arguments nested too deeply to copy are refused as invalid. What lies deeper than 100
+levels in a value is written to the store as a marker. A `Tool` still describes a function, so the row of
+ADR-0158 D9 that names it is about `Branch.acts` and `ActionManager` only.
+
+**What `on_turn` is told (D6).** A turn also has `message`, the message the Branch keeps, with its guidance,
+context and images. `text` is what was asked in the caller's own words, or the answer as the Branch keeps it:
+where an answer was written again in the form asked for, that is the second one. `usage` and `cost` are of the
+call that answered, and the call that wrote it again is a step with its own. The callback is given to one
+Branch. A clone, and a Branch read from a saved form, have none.
+
+**The two timeouts of D8's third row** are refused on every operation and on a model, not only on `run`.
+
+**Four more rows for D8**, on the terms of the others: 1.6.0, the next 1.x release, warns of each before
+2.0.0 is out.
+
+| Removed in 2.0.0 | Use instead | 1.6.0 warns |
+|---|---|---|
+| a Session's observer of `APICalling`, which hears each model call | `HookPoint.API_POST_CALL` on the hook bus, or `Branch.logs` | when `Session.observe` is given `APICalling` |
+| `operative=` and `exclude_fields=` on `operate` | `response_format=`; 1.x made an operative of its own and left no field out | when `operate` is given either |
+| `verbose_analysis=` and `verbose_action=` on `ReAct` and `ReActStream` | `verbose=` | when either is given |
+| a tool whose annotations cannot be resolved or have no JSON schema | annotations that resolve, or `Tool(request_options=...)` with a pydantic model, which also serves a function that takes `**kwargs` | when the tool is registered, naming the function and the parameter |
 
 ## Context
 
@@ -67,7 +115,7 @@ asks a model, reads the reply, runs a tool, asks again. The runtime gains the se
 amends ADR-0149 D1:
 
 ```python
-async with actor.work(request) as run:  # the row is written, the run is live
+async with actor.work(profile, request) as run:  # the row is written, the run is live
     result = await actor.call(run, "search", {"query": "..."})  # one RESULT on its record
     run.output = answer
 ```
@@ -85,7 +133,8 @@ async with actor.work(request) as run:  # the row is written, the run is live
   `parse`, is part of the outer one's run and opens none. This is ADR-0158 D4's rule for a nested chat.
   On another Branch it is a run of its own.
 - Calls on one Branch still take turns. An operation holds the Branch from its admission until its
-  messages are recorded.
+  messages are recorded. **Amended by Amendment 1:** one that gives items one at a time holds it until the
+  last, and a call made on the Branch while the program handles an item is part of the operation.
 
 ### D3: an operation sends what it sends in 1.x
 
@@ -108,7 +157,8 @@ release notes say so.
 ### D4: a tool call goes through the actor
 
 A function, a pydantic model, a `Handler` or an MCP server's configuration given to `tools=` or
-`register_tools` becomes a handler of the Branch's actor (ADR-0158 D8). `act`, and an operation that
+`register_tools` becomes a handler of the Branch's actor (ADR-0158 D8; **Amended by Amendment 1:** the
+Branch keeps it and gives it to the actor with each call). `act`, and an operation that
 runs what a model asked for, calls it through `Actor.call`, so the arguments are validated, the
 privileges checked and the actor's hooks heard, and the result is on the operation's run.
 
@@ -164,7 +214,7 @@ before the model is asked, then the model's, or for a run with tools each of the
 results are in. Calls are awaited, one at a time and in order. A callback that raises ends the operation
 with that error: no request is sent when it raises on the user's turn, and the operation returns nothing
 when it raises on the model's, so a program that must not go on unrecorded does not. `chat` records nothing
-and tells it nothing.
+and tells it nothing. **Amended by Amendment 1:** a turn also has the `message` the Branch keeps.
 
 ### D7: a flow is a run, and each operation in it is a step
 
@@ -193,7 +243,7 @@ runs in an operation's scope, so what it asks a model is on its run.
 ### D8: what a 1.x program loses, and the warning each loss owes
 
 These rows are added to ADR-0145 D1 beside those of ADR-0158 D9, on the same terms: the next 1.x release
-warns of each, and the 2.0.0 candidate waits for that release.
+warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|

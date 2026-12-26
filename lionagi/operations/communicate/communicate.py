@@ -106,12 +106,7 @@ async def communicate(
     if clear_messages:
         branch.msgs.clear_messages()
 
-    from ..chat.chat import chat
-
-    ins, res = await chat(branch, instruction, chat_param, return_ins_res_message=True)
-
-    await branch.msgs.a_add_message(instruction=ins)
-    await branch.msgs.a_add_message(assistant_response=res)
+    ins, res = await branch._turn(instruction, chat_param, record=True)
 
     if skip_validation:
         return res.response

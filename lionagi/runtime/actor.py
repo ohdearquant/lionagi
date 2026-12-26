@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import dataclasses
 import functools
 import inspect
@@ -23,7 +24,7 @@ import unicodedata
 import uuid
 import weakref
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
@@ -405,6 +406,10 @@ _BOUNDS: dict[str, float | None] = {
     "context_budget": 200_000,
     "max_refusals": 3,
 }
+
+
+# what of a request a run the program drives takes: the rest is about a model's turns
+_WORKED = ("inputs", "trigger", "step")
 
 
 def _grant(run: Run, bound: str, amount: float, reason: str) -> bool:
@@ -963,14 +968,23 @@ class Actor:
         return handle
 
     async def call(
-        self, run: Run, name: str, args: dict[str, Any], *, alias: str = "call"
+        self,
+        run: Run,
+        name: str,
+        args: dict[str, Any],
+        *,
+        alias: str = "call",
+        handler: Handler | None = None,
     ) -> Result:
         """One command from outside the model's text: a command-line agent's tool call, which reaches
         the run's handlers over MCP (lionagi ADR-0157 D6). It takes every command's path (the
         profile's names, validation, the privilege check, the before hooks, the handler, the after
         hooks) and lands one RESULT on the run's record, which is returned. The entry is named
         *alias*, suffixed with the record's next seq while the record, a running command or a value
-        holds that name. A cancel while it runs lands the command as cancelled and is raised on."""
+        holds that name. A cancel while it runs lands the command as cancelled and is raised on.
+
+        With `handler`, that is what runs under *name*, whatever this actor has there: a program that
+        keeps its commands itself registers none (ADR-0159 D4)."""
         if self.runs.get(run.id) is not run:
             raise ValueError(f"run {run.id} is not a live run of {self.name}")
         if alias.startswith("_"):
@@ -987,7 +1001,7 @@ class Actor:
         if task is None:
             raise RuntimeError("Actor.call runs inside a task")
         run.pending[chosen] = task  # the name is held while it runs: a twin takes the next one
-        await self._perform(run, la, self.subset(run.profile), admitted)
+        await self._perform(run, la, self.subset(run.profile), admitted, handler)
         entry = run.record.get(chosen)
         if entry is None or not isinstance(entry.content, Result):
             return Result(
@@ -1021,21 +1035,7 @@ class Actor:
         subset = self.subset(profile)
         if request.prepare is None:
             self._replay(run, Prepared(history=request.history, inputs=request.inputs))
-        self.runs[run.id] = (
-            run  # live from here: a history that does not replay leaves no run behind
-        )
-        self.bus.emit("run.started", run=run.id, actor=self.name, profile=profile.name)
-        try:
-            await self.store.open(
-                run,
-                trigger=list(request.trigger) or None,
-                continues=request.continues,
-                step=request.step,
-            )
-        except BaseException:  # no rows: the run never started, and it is not left behind
-            self.runs.pop(run.id, None)
-            raise
-
+        await self._open(run)  # live from here: a history that does not replay leaves no run behind
         call = None
         try:
             if request.prepare is not None:
@@ -1340,40 +1340,100 @@ class Actor:
             await _reap(run)
             run.record.append(Kind.SYSTEM, _closure(run), turn=run.turn)
         except BaseException as e:
-            # a backend that raised ends this run; whoever queued work here and is waiting on the
-            # answer hears that, with the error, or its own command waits forever. The run has no
-            # outcome (ADR-0149/C4): the Continue a settled turn left is not its end
-            run.outcome = None
-            try:
-                cancelled = await _reaped(run)
-            finally:
-                self.runs.pop(run.id, None)
-                self._deliver(run, error=e)
-            run.ending, run.error = "cancelled" if cancelled else _ending(e), _named(e)
-            # the open call and the run close as what they are (C2, C5); a store that fails here does not
-            # hide what ended the run
-            try:
-                if call is not None:
-                    why = f"{type(e).__name__}: {e}"
-                    await self.store.call_close(run, call, status="failed", error=why)
-                await self.store.close(run)
-            except Exception:  # noqa: S110 -- the error that ended the run is the one raised below
-                pass
-            if cancelled and not isinstance(e, asyncio.CancelledError):
-                raise asyncio.CancelledError from e
+            await self._broken(run, e, call)
             raise
-        finally:
-            for _alias, answer in run.asked.values():
-                if not answer.done():
-                    answer.cancel()
+        await self._completed(run)
+        return run
 
+    @contextlib.asynccontextmanager
+    async def work(self, profile: Profile, request: RunRequest) -> AsyncIterator[Run]:
+        """A run the program drives and no model does (ADR-0159 D2): its row is written before the body and
+        closed after it. In the body `call` runs one command on it, and a model's turn is a run of its own
+        that names this one in its `step`. The run ends as `Success` with what the body left in
+        `run.output`, or by the error that left the body, which is raised on. A call still running when the
+        body ends is cancelled.
+
+        The run takes no turn and has no bound. Its request says what was asked (`inputs`) and what the
+        store is told (`trigger`, `step`); one that says more is refused."""
+        self.check(profile)
+        said = [
+            f.name
+            for f in dataclasses.fields(request)
+            if f.name not in _WORKED and getattr(request, f.name) != f.default
+        ]
+        if said:
+            raise ValueError(
+                f"{', '.join(said)}: a run the program drives asks no model, and its request takes "
+                f"{', '.join(_WORKED)}"
+            )
+        run = Run(self, profile, request)
+        run.bounds = dict.fromkeys(run.bounds)
+        self._replay(run, Prepared(inputs=request.inputs))
+        await self._open(run)
+        try:
+            yield run
+            await _reap(run)
+            run.outcome = Success(run.output)
+            run.record.append(Kind.SYSTEM, _closure(run), turn=run.turn)
+        except BaseException as e:
+            await self._broken(run, e)
+            raise
+        await self._completed(run)
+
+    # how a run opens and closes, whoever drives it
+
+    async def _open(self, run: Run) -> None:
+        request = run.request
+        self.runs[run.id] = run
+        self.bus.emit("run.started", run=run.id, actor=self.name, profile=run.profile.name)
+        try:
+            await self.store.open(
+                run,
+                trigger=list(request.trigger) or None,
+                continues=request.continues,
+                step=request.step,
+            )
+        except BaseException:  # no rows: the run never started, and it is not left behind
+            self.runs.pop(run.id, None)
+            raise
+
+    async def _broken(self, run: Run, error: BaseException, call: str | None = None) -> None:
+        """Closes a run an error ended, and the call it had open. The caller raises the error on, unless a
+        cancel arrived meanwhile, which is raised here from it."""
+        # whoever queued work here and is waiting on the answer hears that, with the error, or its own
+        # command waits forever. The run has no outcome (ADR-0149/C4): the Continue a settled turn left is
+        # not its end
+        run.outcome = None
+        try:
+            cancelled = await _reaped(run)
+        finally:
+            self.runs.pop(run.id, None)
+            self._deliver(run, error=error)
+            _unasked(run)
+        run.ending, run.error = (
+            "cancelled" if cancelled is not None else _ending(error),
+            _named(error),
+        )
+        # the open call and the run close as what they are (C2, C5); a store that fails here does not
+        # hide what ended the run
+        try:
+            if call is not None:
+                why = f"{type(error).__name__}: {error}"
+                await self.store.call_close(run, call, status="failed", error=why)
+            await self.store.close(run)
+        except Exception:  # noqa: S110 -- the error that ended the run is the one the caller hears
+            pass
+        if cancelled is not None and not isinstance(error, asyncio.CancelledError):
+            raise cancelled from error
+
+    async def _completed(self, run: Run) -> None:
+        _unasked(run)
         await self.store.close(run)
         self.runs.pop(run.id, None)
         self._deliver(run)
         self.bus.emit(
             "run.completed", run=run.id, outcome=type(run.outcome).__name__, turns=run.turn
         )
-        return run
 
     # pieces of a turn
 
@@ -1590,7 +1650,12 @@ class Actor:
         )
 
     async def _perform(
-        self, run: Run, la: Lact, subset: Operable, admitted: asyncio.Future[None]
+        self,
+        run: Run,
+        la: Lact,
+        subset: Operable,
+        admitted: asyncio.Future[None],
+        handler: Handler | None = None,
     ) -> None:
         """One command, from request to RESULT. Every exit takes the alias out of `pending` and leaves
         a RESULT: a handler's error, a validator's own exception and a cancellation (recorded, then
@@ -1599,22 +1664,22 @@ class Actor:
             admitted
         )  # set once the whole turn is in `pending`; already set under the default factory
         self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name)
-        cancelled = False
+        cancelled: asyncio.CancelledError | None = None
         provenance: dict[
             str, Any
         ] = {}  # the request the handler entered and its return, once reached
         try:
             try:
-                result, directive = await self._execute(run, la, subset, provenance)
-            except asyncio.CancelledError:
+                result, directive = await self._execute(run, la, subset, provenance, handler)
+            except asyncio.CancelledError as e:
                 result = Result(
                     la.name, False, error="cancelled before it finished", reason="cancelled"
                 )
-                directive, cancelled = None, True
+                directive, cancelled = None, e
             # whether the handler was called, never read off a reason a handler or a hook can write
             if la.alias not in run.entered:
                 execution, told = "not executed", run.refused
-            elif cancelled:
+            elif cancelled is not None:
                 execution, told = "completion unknown", run.unknown
             else:
                 execution, told = "started", run.failed
@@ -1671,18 +1736,23 @@ class Actor:
             run.thunks.pop(la.alias, None)  # refused before its arguments were computed
             run.entered.discard(la.alias)
             run.halts.pop(la.alias, None)
-        if cancelled:
-            raise asyncio.CancelledError
+        if cancelled is not None:
+            raise cancelled  # the one that arrived: a timeout knows its own by what it says
 
     async def _execute(
-        self, run: Run, la: Lact, subset: Operable, provenance: dict[str, Any]
+        self,
+        run: Run,
+        la: Lact,
+        subset: Operable,
+        provenance: dict[str, Any],
+        handler: Handler | None,
     ) -> tuple[Result, Directive | None]:
-        if la.name not in subset:
+        if handler is None and la.name not in subset:
             run.misnamed.append(_nearest(la.name, subset.names()))
             return Result(
                 la.name, False, error=f"unknown command {la.name!r}", reason="unknown"
             ), None
-        handler = self.handlers[la.name]
+        handler = handler or self.handlers[la.name]
         prior = [run.pending[a] for a in run.waits.get(la.alias, ()) if a in run.pending]
         if prior:  # the effect wait (C6); a command it waits for settles itself, however it ends
             await asyncio.wait(prior)
@@ -2780,6 +2850,13 @@ async def _waited(task: asyncio.Future) -> Any:
     return task.result()
 
 
+def _unasked(run: Run) -> None:
+    """No answer another actor still owes this run is waited for past its end."""
+    for _alias, answer in run.asked.values():
+        if not answer.done():
+            answer.cancel()
+
+
 async def _reap(run: Run) -> None:
     """At the run's end, whatever is still pending is cancelled and waited for, so its cancelled
     RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C1); every
@@ -2790,16 +2867,17 @@ async def _reap(run: Run) -> None:
     await _settle(run, list(run.tasks), by_deadline=False)
 
 
-async def _reaped(run: Run) -> bool:
+async def _reaped(run: Run) -> asyncio.CancelledError | None:
     """The abort's reap, seen through whatever else cancels the run meanwhile: a second cancel is held
     until the reap is done, so no command task outlives the run and its cancelled RESULT is on the
-    record. True when one arrived."""
-    reap, cancelled = asyncio.ensure_future(_reap(run)), False
+    record. It is returned when one arrived."""
+    reap = asyncio.ensure_future(_reap(run))
+    cancelled: asyncio.CancelledError | None = None
     while not reap.done():
         try:
             await asyncio.wait((reap,))  # never a shield: see `_waited`
-        except asyncio.CancelledError:
-            cancelled = True
+        except asyncio.CancelledError as e:
+            cancelled = e
     reap.result()
     return cancelled
 

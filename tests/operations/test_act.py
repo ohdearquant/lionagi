@@ -383,6 +383,45 @@ async def test_act_call_that_names_no_function_raises_when_errors_are_not_suppre
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
+async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(strategy):
+    ran: list = []
+
+    def add(a: int) -> int:
+        """Adds."""
+        ran.append(("add", a))
+        return a
+
+    def drop(a: int) -> int:
+        """Drops."""
+        ran.append(("drop", a))
+        return a
+
+    branch = Branch()
+    branch.register_tools([add, drop])
+    given = {"action_call_params": _get_default_call_params(), "tools": True, "strategy": strategy}
+    asked = [{"function": name, "arguments": {"a": 1}} for name in ("drop", "add")]
+
+    refused, answered = await act(branch, asked, ActionParam(**given, offered=frozenset({"add"})))
+    said = "drop is not a tool this turn was offered; the tools are: add"
+    assert ran == [("add", 1)] and answered.output == 1
+    assert (refused.function, refused.arguments) == ("drop", {"a": 1})
+    assert refused.output == {"error": said}
+    assert said in [
+        m.output.get("error")
+        for m in branch.messages
+        if m.__class__.__name__ == "ActionResponse" and isinstance(m.output, dict)
+    ]
+
+    none = ActionParam(**given, offered=frozenset(), suppress_errors=False)
+    with pytest.raises(ValueError, match="the tools are: none$"):
+        await act(branch, asked[1], none)
+    ran.clear()
+    await act(branch, asked, ActionParam(**given))  # nothing said of what was offered
+    assert sorted(ran) == [("add", 1), ("drop", 1)]
+
+
+@pytest.mark.asyncio
 async def test_act_batch_with_a_nameless_call_still_runs_the_named_call():
     """The batch a ReAct round sends: one call without a name beside one with a name."""
     from lionagi.operations.fields import ActionRequestModel

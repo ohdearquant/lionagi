@@ -198,7 +198,7 @@ async def operate(
 
     # get_tool_schema returns {"tools": [...]}, but Instruction.tool_schemas expects a flat list — unwrap.
     if tools := (action_param.tools or True) if action_param else None:
-        tool_schemas = branch.acts.get_tool_schema(tools=tools)
+        tool_schemas = branch._action_manager.get_tool_schema(tools=tools)
         if isinstance(tool_schemas, dict):
             tool_schemas = tool_schemas.get("tools", [])
         _cctx = _cctx.with_updates(tool_schemas=tool_schemas)
