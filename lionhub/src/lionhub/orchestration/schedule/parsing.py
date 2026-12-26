@@ -968,9 +968,11 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
             "Examples:\n"
             "  li schedule export --legacy --output schedules.yaml\n"
             "  li schedule export --output schedules.yaml\n"
+            "  li schedule export --check-live --output schedules.yaml\n"
             "\n"
-            "Exit codes: 0 all rows READY, 2 some rows BLOCKED (document and "
-            "report are still emitted -- see stderr/--report), 1 hard failure.\n"
+            "Exit codes: 0 all rows READY, 2 some rows BLOCKED, DRIFTED or "
+            "UNCHECKED (document and report are still emitted -- see "
+            "stderr/--report), 1 hard failure.\n"
             "A row spanning multiple projects is split into one document per "
             "project so every original qualified name round-trips exactly; "
             "with --output, extra projects are written to sibling "
@@ -981,7 +983,8 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    export_p.add_argument(
+    export_rows = export_p.add_mutually_exclusive_group()
+    export_rows.add_argument(
         "--legacy",
         action="store_true",
         help=(
@@ -989,6 +992,16 @@ def add_schedule_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
             "predating the declaration layer) instead of declaration/cli-"
             "managed rows. A row with on_success/on_fail is reported BLOCKED "
             "and omitted."
+        ),
+    )
+    export_rows.add_argument(
+        "--check-live",
+        action="store_true",
+        help=(
+            "Also compare each row's live columns with the spec stored for it. "
+            "A row that would launch differently is reported DRIFTED with the "
+            "names of the columns, never their values; one that cannot be "
+            "compared is reported UNCHECKED. The document still holds the spec."
         ),
     )
     export_p.add_argument(

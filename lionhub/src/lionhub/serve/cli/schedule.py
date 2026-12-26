@@ -614,7 +614,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     """`li schedule export` — convert rows into ScheduleSet document(s), one
     per distinct project when the export spans more than one. Read-only:
     never opens a write transaction against the database. Exit code 2 (not
-    0/1) when any row was BLOCKED -- see EXIT_EXPORT_PARTIAL."""
+    0/1) when any row is not READY -- see EXIT_EXPORT_PARTIAL."""
     from lionhub.orchestration.schedule.export import (
         build_managed_export_document,
         convert_legacy_rows,
@@ -642,7 +642,9 @@ def _cmd_export(args: argparse.Namespace) -> int:
                     flows_dir=flows_dir,
                     manifest_dir=manifest_dir,
                 )
-            return build_managed_export_document([r for r in rows if is_managed_row(r)])
+            return build_managed_export_document(
+                [r for r in rows if is_managed_row(r)], check_live=args.check_live
+            )
 
     docs, lines = asyncio.run(_run())
 
@@ -681,8 +683,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     else:
         print(report_text, file=sys.stderr, end="")
 
-    has_blocked = any(line.status == "BLOCKED" for line in lines)
-    return EXIT_EXPORT_PARTIAL if has_blocked else 0
+    return EXIT_EXPORT_PARTIAL if any(line.status != "READY" for line in lines) else 0
 
 
 def _quick_create_trigger(args: argparse.Namespace) -> Any:

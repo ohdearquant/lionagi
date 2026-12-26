@@ -465,6 +465,34 @@ def test_apply_dry_run_reports_the_plan_and_writes_nothing(store):
         }
 
 
+def test_export_counts_the_rows_whose_live_columns_differ_from_their_spec(store):
+    from lionhub.state.db import StateDB
+
+    tmp_path, write = store
+    [(_, _, schedule_id)] = _rows(
+        result_of("schedule.apply", {"file": write(_VALID_SET.format(cwd=tmp_path))})
+    )
+
+    async def _change():
+        async with StateDB(tmp_path / "home" / "state.db") as db:
+            await db.update_schedule(schedule_id, action_prompt="PLANTED")
+
+    def _counts(data):
+        return {k: v for k, v in data.items() if k.endswith("_count")}
+
+    clean = {"ready_count": 1, "blocked_count": 0, "drifted_count": 0, "unchecked_count": 0}
+    assert _counts(result_of("schedule.export", {"check_live": True})) == clean
+    asyncio.run(_change())
+    checked = result_of("schedule.export", {"check_live": True})
+    assert _counts(checked) == {**clean, "ready_count": 0, "drifted_count": 1}
+    [line] = checked["report"]
+    assert line["status"] == "DRIFTED"
+    assert "action_prompt" in line["message"]
+    assert "PLANTED" not in json.dumps(checked)
+    # Without the check the answer is the one it always was.
+    assert _counts(result_of("schedule.export")) == {"ready_count": 1, "blocked_count": 0}
+
+
 def test_apply_names_the_row_it_wrote_and_later_plans_name_the_same_row(store):
     tmp_path, write = store
     path = write(_VALID_SET.format(cwd=tmp_path))
