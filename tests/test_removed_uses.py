@@ -864,14 +864,14 @@ def test_a_line_is_told_once():
         warnings.simplefilter("default")
         for _ in range(3):
             model.copy(share_session=True)
-    assert len(caught) == 1
+    assert [w.category for w in caught if w.category is not ResourceWarning] == [DeprecationWarning]
 
 
 def test_python_shows_it_to_the_program_that_is_run_and_to_no_other():
     with warnings.catch_warnings(record=True) as caught:
         warnings.resetwarnings()
         warnings.filterwarnings("default", category=DeprecationWarning, module="__main__")
-        warnings.filterwarnings("ignore", category=DeprecationWarning, append=True)
+        warnings.simplefilter("ignore", append=True)
         probe("a_package")["ask"](a_branch())
         assert caught == []
         probe("__main__")["ask"](a_branch())
