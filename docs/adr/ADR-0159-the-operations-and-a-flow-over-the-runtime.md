@@ -2,9 +2,9 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: partial; `act`, `communicate`, `interpret`, `operate`, `parse`, `ReAct` and
-  `ReActStream` are on the `Branch` of `lionagi.conversation`, with `on_turn` (D1 to D4 and D6). An MCP
-  server's tools (D4), `run` (D5), the flow (D7) and the change of D9 are not
+- **Implementation-status**: partial; `act`, `communicate`, `interpret`, `operate`, `parse`, `ReAct`,
+  `ReActStream` and `run` are on the `Branch` of `lionagi.conversation`, with `on_turn` (D1 to D6). An MCP
+  server's tools (D4), the flow (D7) and the change of D9 are not
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -62,6 +62,37 @@ Branch. A clone, and a Branch read from a saved form, have none.
 | `operative=` and `exclude_fields=` on `operate` | `response_format=`; 1.x made an operative of its own and left no field out | when `operate` is given either |
 | `verbose_analysis=` and `verbose_action=` on `ReAct` and `ReActStream` | `verbose=` | when either is given |
 | a tool whose annotations cannot be resolved or have no JSON schema | annotations that resolve, or `Tool(request_options=...)` with a pydantic model, which also serves a function that takes `**kwargs` | when the tool is registered, naming the function and the parameter |
+
+## Amendment 2 (2026-12-26): what writing `Branch.run` settled
+
+`Branch.run` does what D5 says. Five points were open.
+
+**One message for each of the model's turns.** An acting run records each turn as one `AssistantResponse`, which
+also keeps what the call used. A turn that held calls and no text has a message without text, and a later
+request leaves that message out. A command-line agent makes its calls while its turn is under way, so its
+requests and responses come before the text of the turn.
+
+**A call is made once the program asks for the message after its request.** A program that closes the iterator
+at an `ActionRequest` ends the run with that call not made, as one that closes it at the instruction ends it
+with the model not asked. Closing it during a command-line agent's turn ends the turn.
+
+**Each call is an `act` of the Branch, and a step of the run.** What is around a call is D4's, and its result is
+on the step. The acting run's own record holds the command and what the model read of the result. A call for a
+name the model was not offered, or with arguments that are not valid, reaches no tool. It is on the Branch as a
+request and a response that says why, as in the other operations.
+
+**How a run ends without an answer.** `run` takes `max_turns`, 100 when it is left out. A run also ends after
+three turns in a row that held neither text nor a call, and when the conversation is over the tokens it may
+hold, which are the model's `max_input_tokens`, or 200,000. Each raises an `ExecutionError` that says which. A
+conversation that is over them from the start is refused before the model is asked. A tool that fails is a
+result the model reads. A callback that raises, and a store that does not take a write, end the run with that
+error.
+
+**A command-line agent's turn holds its place in `concurrency_limit` until it ends**, also while it waits for a
+tool or for the program. A call to the same model made by one of those tools, or by the program on the run's
+Branch, takes no second place. One the program makes on another Branch as it handles a message takes one. With
+`concurrency_limit=1` it would wait for the run, and the run for the program, so such a program needs a limit of
+two or more.
 
 ## Context
 
@@ -199,7 +230,9 @@ only with a command-line agent, and shows that agent using its own tools. In 2.0
   waits. A run request gains `answer`: the first turn with text and no command ends the run as
   `Success`, with the text as its output.
 
-Closing the iterator early ends the run as `stopped`. What was yielded stays recorded.
+Closing the iterator early ends the run as `stopped`. What was yielded stays recorded. **Amended by
+Amendment 2:** a call is made once the program asks for the message after its request, and a command-line
+agent's calls come before the text of their turn.
 
 The tools a model is offered are the ones named in this call and nothing else. A program that keeps its
 history in another process over MCP calls that process itself. It does not pass that connection in

@@ -64,6 +64,12 @@ class Tools(ActionManager):
             tool = made.tool.function
         return super()._get_tool_schema(tool, auto_register=auto_register, update=update)
 
+    def command(self, tool: Tool) -> _Command:
+        command = self._commands.get(tool.function)
+        if command is None or command.tool is not tool:  # a plugin's, made for this call
+            command = _command(tool)
+        return command
+
     def match_tool(self, action_request: Any) -> FunctionCalling:
         calling = super().match_tool(action_request)
         calling._runner = self._call
@@ -85,9 +91,7 @@ class Tools(ActionManager):
         from ._chat import actor_of, inside
 
         tool = calling.func_tool
-        command = self._commands.get(tool.function)
-        if command is None or command.tool is not tool:  # a plugin's, made for this call
-            command = _command(tool)
+        command = self.command(tool)
         returned: list[Any] = []
         raised: list[Exception] = []
 

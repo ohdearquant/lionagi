@@ -154,10 +154,12 @@ def compile_chat(
         if isinstance(message, ActionResponse):
             results.append(message)
         elif isinstance(message, AssistantResponse):
-            if entries and entries[-1].answered:
+            if message.metadata.get("says_nothing"):
+                pass  # a turn of an acting run that held calls alone
+            elif entries and entries[-1].answered:
                 last = entries[-1]
-                before, after = last.content.assistant_response, message.content.assistant_response
-                last.change(assistant_response=f"{before}\n\n{after}")
+                said = (last.content.assistant_response, message.content.assistant_response)
+                last.change(assistant_response="\n\n".join(said))
                 last.ids = (*last.ids, str(message.id))
             else:
                 entries.append(_Entry(message))

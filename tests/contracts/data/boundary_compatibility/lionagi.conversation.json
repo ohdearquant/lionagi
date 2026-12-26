@@ -16,7 +16,7 @@
       "__all__ = (\"TokenBudget\", \"context_window\", \"token_budget\")"
     ],
     "lionagi/conversation/_chat.py": [
-      "__all__ = (\"Admission\", \"Held\", \"actor_of\", \"admitted\", \"chat\", \"inside\", \"lent\", \"working\")"
+      "__all__ = (\n    \"Admission\",\n    \"Held\",\n    \"Watched\",\n    \"actor_of\",\n    \"admitted\",\n    \"answer_of\",\n    \"backend_of\",\n    \"chat\",\n    \"entered\",\n    \"failed\",\n    \"held\",\n    \"inside\",\n    \"lent\",\n    \"log\",\n    \"opening\",\n    \"working\",\n)"
     ],
     "lionagi/conversation/_clone.py": [
       "__all__ = (\"cloned\",)"
@@ -31,7 +31,10 @@
       "__all__ = (\"Notices\",)"
     ],
     "lionagi/conversation/_operation.py": [
-      "__all__ = (\"operation\", \"streamed\")"
+      "__all__ = (\"Feed\", \"announced\", \"given\", \"operation\", \"streamed\")"
+    ],
+    "lionagi/conversation/_run.py": [
+      "__all__ = (\"run\",)"
     ],
     "lionagi/conversation/_saved.py": [
       "__all__ = (\"made\", \"stored\")"
@@ -43,7 +46,7 @@
       "__all__ = (\"Tools\",)"
     ],
     "lionagi/conversation/_turns.py": [
-      "__all__ = (\"ToolCall\", \"Turn\", \"answered\", \"asked\", \"over\", \"requested\", \"words\")"
+      "__all__ = (\n    \"ToolCall\",\n    \"Turn\",\n    \"answered\",\n    \"asked\",\n    \"called\",\n    \"over\",\n    \"requested\",\n    \"tell\",\n    \"turn_of\",\n    \"words\",\n)"
     ],
     "lionagi/conversation/branch.py": [
       "__all__ = (\"Branch\",)"
@@ -64,11 +67,19 @@
     "lionagi/conversation/_chat.py": [
       "Admission",
       "Held",
+      "Watched",
       "actor_of",
       "admitted",
+      "answer_of",
+      "backend_of",
       "chat",
+      "entered",
+      "failed",
+      "held",
       "inside",
       "lent",
+      "log",
+      "opening",
       "working"
     ],
     "lionagi/conversation/_clone.py": [
@@ -87,8 +98,15 @@
       "Notices"
     ],
     "lionagi/conversation/_operation.py": [
+      "Feed",
+      "announced",
+      "given",
       "operation",
       "streamed"
+    ],
+    "lionagi/conversation/_run.py": [
+      "ToolError",
+      "run"
     ],
     "lionagi/conversation/_saved.py": [
       "made",
@@ -105,8 +123,11 @@
       "Turn",
       "answered",
       "asked",
+      "called",
       "over",
       "requested",
+      "tell",
+      "turn_of",
       "words"
     ],
     "lionagi/conversation/branch.py": [
