@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 import urllib.error
+import urllib.request
 
 import pytest
 
@@ -152,6 +153,53 @@ def test_a_real_response_sent_slowly_over_a_socket_is_cut_at_the_timeout():
         stop.set()
         sender.join(5)
         ours.close()
+        theirs.close()
+
+
+class _Joined(_transport._BoundSocket):
+    """One end of a socket pair, as the connection a request goes out on."""
+
+    def setsockopt(self, *_):  # a pair takes no TCP option
+        pass
+
+
+_FRAMES = {
+    "length": b"Content-Length: 11\r\n\r\nhello again",
+    "chunks": b"Transfer-Encoding: chunked\r\n\r\n6\r\nhello \r\n5\r\nagain\r\n0\r\n\r\n",
+    "close": b"\r\nhello again",
+}
+
+
+@pytest.mark.parametrize("status", [b"200 OK", b"400 Bad Request"])
+@pytest.mark.parametrize("framed", list(_FRAMES))
+def test_a_response_is_read_whole_on_a_connection_that_closes_with_it(monkeypatch, framed, status):
+    # urllib gives its own hold on the socket up once the headers are in, so the last byte closes it
+    ours, theirs = socket.socketpair()
+    joined = _Joined(ours.family, ours.type, ours.proto, ours.detach())
+    monkeypatch.setattr(_transport, "_bound_connection", lambda *_: joined)
+
+    def server():
+        said = b""
+        while not said.endswith(b"\r\n\r\n{}"):
+            said += theirs.recv(65_536)
+        theirs.sendall(b"HTTP/1.1 " + status + b"\r\n" + _FRAMES[framed])
+        if framed == "close":
+            theirs.close()
+
+    sender = threading.Thread(target=server, daemon=True)
+    sender.start()
+    ends = time.monotonic() + 5.0
+    try:
+        try:
+            resp = _transport._open(urllib.request.Request("http://127.0.0.1:1", b"{}"), 5.0)
+        except urllib.error.HTTPError as refusal:
+            resp = refusal
+        with resp:
+            assert resp.status == int(status[:3])
+            assert _transport._read_by(resp, ends, 5.0) == b"hello again"
+        assert joined.fileno() == -1
+    finally:
+        sender.join(5)
         theirs.close()
 
 

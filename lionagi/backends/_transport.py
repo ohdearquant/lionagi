@@ -396,13 +396,14 @@ def _read_by(resp, ends: float, timeout: float) -> bytes:
     sends a few bytes at a time keeps one `read()` going as long as it likes, and the worker thread the
     request runs on with it, past the request's timeout and the call's deadline. Read here a read at a
     time, each read's wait cut to what is left of the request's time; past it, `TimeoutError`."""
-    sock = _socket(resp)
     parts: list[bytes] = []
     while True:
         left = ends - time.monotonic()
         if left <= 0:
             raise TimeoutError(f"the response did not arrive in full within {timeout:g} s")
-        if sock is not None:
+        # asked each time: a response that gives its length lets go of its socket, and closes it, with
+        # the read that takes its last byte
+        if (sock := _socket(resp)) is not None:
             sock.settimeout(left)
         try:
             part = resp.read1(_CHUNK)
