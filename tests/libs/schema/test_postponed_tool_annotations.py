@@ -135,10 +135,14 @@ def test_postponed_types_are_inferred_independently_without_evaluation(monkeypat
 
 NUMBER, TEXT, NULL = ({"type": name} for name in ("number", "string", "null"))
 MAYBE = {"anyOf": [NUMBER, NULL]}
+ONE_OF = {"anyOf": [{"enum": ["a", 2]}, NUMBER]}
 
 
-def array(items):
-    return {"type": "array", "items": items}
+def array(items, count=None, order=None):
+    schema = {"type": "array", "items": items}
+    if count is not None:
+        schema |= {"minItems": count, "maxItems": count}
+    return schema | {"description": f"in this order: {order}"} if order else schema
 
 
 class Item:
@@ -172,8 +176,17 @@ class Item:
         ("list[list[str]] | None", {"anyOf": [array(array(TEXT)), NULL]}),
         ("list[Any]", array({})),
         ("tuple[int, ...]", array(NUMBER)),
-        ("tuple[int, str]", array({"anyOf": [NUMBER, TEXT]})),
-        ("Tuple[()]", array({})),
+        ("tuple", array({})),
+        ("Tuple", array({})),
+        ("tuple[()]", array({}, 0)),
+        ("Tuple[()]", array({}, 0)),
+        ("tuple[int]", array(NUMBER, 1)),
+        ("tuple[int, int]", array(NUMBER, 2)),
+        ("tuple[int, str]", array({"anyOf": [NUMBER, TEXT]}, 2, "number, string")),
+        ("typing.Tuple[str, int]", array({"anyOf": [TEXT, NUMBER]}, 2, "string, number")),
+        ("tuple[int | None, Any]", array({}, 2, "number or null, anything")),
+        ("tuple[Literal['a', 2], int]", array(ONE_OF, 2, '"a" or 2, number')),
+        ("list[tuple[int, str]]", array(array({"anyOf": [NUMBER, TEXT]}, 2, "number, string"))),
         ("dict[str, int]", {"type": "object"}),
         ("typing.Dict[str, int]", {"type": "object"}),
         # No information is what a parameter without an annotation has.
@@ -190,5 +203,19 @@ def test_a_typing_construct_gives_a_json_schema(spelled, schema, postponed):
     exec(compile(source, "<sample>", "exec", **flags), names)
     assert isinstance(names["sample"].__annotations__["item"], str) is postponed
     params = function_to_schema(names["sample"])["function"]["parameters"]
-    assert params["properties"] == {"item": {**schema, "description": None}}
+    assert params["properties"] == {"item": {"description": None, **schema}}
     assert params["required"] == ["item"]
+
+
+def test_the_order_of_a_tuple_is_said_after_what_the_docstring_says():
+    def sample(pair: tuple[str, int], point: tuple[float, float]):
+        """Looks up.
+
+        Args:
+            pair: a name and an age
+            point: where it is
+        """
+
+    given = function_to_schema(sample)["function"]["parameters"]["properties"]
+    assert given["pair"]["description"] == "a name and an age (in this order: string, number)"
+    assert given["point"]["description"] == "where it is"

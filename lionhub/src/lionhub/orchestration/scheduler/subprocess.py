@@ -33,7 +33,6 @@ from lionagi.ln._proc import (
     _group_has_members,
     _marker_matches,
     _RecordedWorkerIdentity,
-    env_without_state_db_url,
     kill_group_now,
     live_group_members,
     safe_pgid_value,
@@ -66,7 +65,7 @@ from lionhub.orchestration.schedule.parsing import (
     _VALID_ACTION_KINDS,  # noqa: F401
     _validate_identifier,  # noqa: F401
 )
-from lionhub.tools.command_env import withhold_studio_credentials
+from lionhub.tools.command_env import without_reserved_variables
 
 _log = logging.getLogger("lionagi.studio.scheduler.subprocess")
 
@@ -700,12 +699,8 @@ async def spawn_and_wait(
 
     base_env = {**(os.environ if env is None else env), "LIONAGI_INVOCATION_ID": invocation_id}
     if action_kind == "command":
-        # A command is an arbitrary program, often run by another interpreter with its own
-        # lionagi; see env_without_state_db_url. Every `li` child keeps the URL, so its run
-        # records into the daemon's store.
-        base_env = env_without_state_db_url(base_env)
-        # Nor is it handed a Studio token, with which it could call the daemon's write routes.
-        withhold_studio_credentials(base_env)
+        # Every `li` child keeps the store's URL, so its run records into the daemon's store.
+        base_env = without_reserved_variables(base_env)
     env, group_marker = prepare_process_group_env(base_env)
 
     # DEBUG only: argv carries the whole prompt and any argument a caller passed, newlines included.

@@ -12632,6 +12632,20 @@
             ],
             "title": "Action Command Args"
           },
+          "action_pass_env": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Pass Env"
+          },
           "on_success": {
             "anyOf": [
               {
@@ -13391,6 +13405,20 @@
               }
             ],
             "title": "Action Command Args"
+          },
+          "action_pass_env": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Pass Env"
           },
           "action_cwd": {
             "anyOf": [
@@ -14442,6 +14470,20 @@
               }
             ],
             "title": "Action Command Args"
+          },
+          "action_pass_env": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Pass Env"
           },
           "on_success": {
             "anyOf": [

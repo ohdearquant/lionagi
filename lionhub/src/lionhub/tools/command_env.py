@@ -16,7 +16,9 @@ __all__ = (
     "credential_env_names",
     "normalize_command_env_allowlist",
     "scrub_command_env",
+    "unlisted_credential_names",
     "withhold_studio_credentials",
+    "without_reserved_variables",
 )
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -45,6 +47,20 @@ def withhold_studio_credentials(env: dict[str, str]) -> dict[str, str]:
     for name in withheld:
         del env[name]
     return withheld
+
+
+def without_reserved_variables(env: Mapping[str, str]) -> dict[str, str]:
+    """Copy *env* without the variables a scheduled command never receives.
+
+    These are the state-store settings and the Studio credentials. A command is an arbitrary
+    program, often run by another interpreter with its own lionagi, so it is handed neither the
+    daemon's store nor a token for the daemon's write routes. No schedule can list them.
+    """
+    from lionagi.ln._proc import env_without_state_db_url
+
+    kept = env_without_state_db_url(env)
+    withhold_studio_credentials(kept)
+    return kept
 
 
 def _literal_names(names: Iterable[str], *, label: str) -> tuple[str, ...]:
@@ -124,6 +140,25 @@ def credential_env_names(
     ):
         names.update(_literal_names(supplied, label="credential metadata"))
     return frozenset(name.upper() for name in names)
+
+
+def unlisted_credential_names(
+    env: Mapping[str, str], *, declared_names: Iterable[str], listed: Iterable[str] = ()
+) -> tuple[str, ...]:
+    """The names in *env* that hold a credential and that *listed* does not name, sorted.
+
+    A credential is what :func:`scrub_command_env` removes from a coding command: a declared name,
+    a third-party token name or a name matching the shared sensitive-name patterns, compared
+    without regard to case. *listed* matches only the exact name. The shell startup names that
+    function also removes hold no credential and are left out.
+    """
+    declared = frozenset(
+        name.upper() for name in _literal_names(declared_names, label="credential metadata")
+    )
+    kept = _env._scrub_env(
+        env, denied=declared | _env._THIRD_PARTY_TOKEN_NAMES, granted=frozenset(listed)
+    )
+    return tuple(sorted(name for name in env if name not in kept))
 
 
 def scrub_command_env(

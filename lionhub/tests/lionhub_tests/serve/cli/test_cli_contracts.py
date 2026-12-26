@@ -167,6 +167,7 @@ SCHEDULE_CREATE_HELP_FLAGS = [
     "--action-command",
     "--action-command-args",
     "--action-kind",
+    "--action-pass-env",
     "--agent",
     "--cron",
     "--cwd",

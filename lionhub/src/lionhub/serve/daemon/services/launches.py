@@ -24,7 +24,9 @@ from lionhub.orchestration.schedule.action_validation import (
     _validate_engine_options,
 )
 from lionhub.orchestration.schedule.execution_root import _is_usable_execution_root
+from lionhub.orchestration.schedule.validation import PassEnvField, normalize_pass_env
 from lionhub.orchestration.scheduler import settings as config
+from lionhub.orchestration.scheduler.command_credentials import credential_entries
 from lionhub.orchestration.scheduler.subprocess import (
     GroupEnd,
     _run_to_end,
@@ -156,6 +158,7 @@ def _validate_request(data: dict[str, Any]) -> leg_host.LegLaunch | None:
         command_args = data.get("action_command_args")
         if command_args is not None and not isinstance(command_args, list):
             raise ValueError("action_command_args must be a list of strings")
+    normalize_pass_env(data.get("action_pass_env"), "action_pass_env", action_kind=kind)
     return leg
 
 
@@ -179,6 +182,7 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
         "action_flow_yaml": data.get("action_flow_yaml"),
         "action_command": data.get("action_command"),
         "action_command_args": data.get("action_command_args") or [],
+        "action_pass_env": data.get("action_pass_env"),
     }
     cwd = data.get("action_cwd")
     metadata = {"cwd": cwd} if cwd else {}
@@ -268,6 +272,9 @@ async def launch(data: dict[str, Any]) -> dict[str, Any]:
             cwd=cwd,
             leg=leg,
             pins=pins,
+            evidence_refs=credential_entries(
+                f"Launched command {data.get('action_command')!r}", schedule_dict
+            ),
         )
     except BaseException:
         # Releasing is done once whichever path comes first, so this cannot undo a pin the
@@ -318,6 +325,7 @@ async def launch_detached_argv(
     cwd: str | None = None,
     leg: leg_host.LegLaunch | None = None,
     pins: leg_files.BlobPins | None = None,
+    evidence_refs: list[dict[str, Any]] | None = None,
 ) -> str:
     """Record and supervise one already-validated argv launch.
 
@@ -325,7 +333,7 @@ async def launch_detached_argv(
     the process starts in (``None`` inherits the daemon's own). This helper owns
     the shared launch admission cap, canonical invocation row, detached task
     retention, cancellation lookup, and terminal status update. *pins*, if given,
-    are released when the launched task ends.
+    are released when the launched task ends. *evidence_refs* go on the new row.
     """
     if not argv or any(not isinstance(token, str) or "\x00" in token for token in argv):
         raise ValueError("argv must be a non-empty list of NUL-free string tokens")
@@ -353,6 +361,7 @@ async def launch_detached_argv(
                     "started_at": now,
                     "status": "running",
                     "node_metadata": _with_action_kind(node_metadata, action_kind),
+                    "status_evidence_refs": evidence_refs,
                 }
             )
 
@@ -648,6 +657,7 @@ class LaunchRequest(BaseModel):
     action_extra_args: list[str] | None = None
     action_command: str | None = None
     action_command_args: list[str] | None = None
+    action_pass_env: PassEnvField = None
     action_cwd: str | None = None
     action_repo: str | None = None
     action_head: str | None = None

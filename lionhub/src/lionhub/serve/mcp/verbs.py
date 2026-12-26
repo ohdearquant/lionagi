@@ -676,6 +676,7 @@ _REGISTERED: tuple[Verb, ...] = (
             "flow_yaml",
             "action_command",
             "action_command_args",
+            "action_pass_env",
             "project",
             "cwd",
             "description",

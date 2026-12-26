@@ -3,6 +3,7 @@
 
 import ast
 import inspect
+import json
 from types import UnionType
 from typing import Any, ForwardRef, Literal, get_args, get_origin
 
@@ -28,6 +29,8 @@ py_json_msp = {
 _GENERICS = frozenset(
     ("Annotated", "Dict", "List", "Optional", "Tuple", "Union", "dict", "list", "tuple")
 )
+# What `tuple[()]` is given, to tell it from a bare `tuple`.
+_NO_ITEMS = ((),)
 
 
 class FunctionSchema(SchemaModel):
@@ -98,7 +101,7 @@ def _read_spelling(node: ast.AST) -> tuple[str | None, tuple[Any, ...]]:
         args = tuple(node.slice.elts) if isinstance(node.slice, ast.Tuple) else (node.slice,)
         if name == "Literal":
             return name, tuple(ast.literal_eval(arg) for arg in args)
-        return (name, args) if name in _GENERICS else (None, ())
+        return (name, args or _NO_ITEMS) if name in _GENERICS else (None, ())
     return _last_name(node), ()
 
 
@@ -120,7 +123,8 @@ def _read(annotation: Any) -> tuple[str | None, tuple[Any, ...]]:
         return "None", ()
     origin = get_origin(annotation) or annotation
     name = "Union" if origin is UnionType else getattr(origin, "__name__", None)
-    return name, get_args(annotation)
+    empty = _NO_ITEMS if origin is tuple and hasattr(annotation, "__args__") else ()
+    return name, get_args(annotation) or empty
 
 
 def _any_of(annotations: tuple[Any, ...]) -> dict[str, Any]:
@@ -148,12 +152,32 @@ def _schema_of(annotation: Any) -> dict[str, Any]:
             return {}
         kind = {"type": kinds.pop()} if len(kinds) == 1 else {}
         return {**kind, "enum": list(args)}
+    if name in ("tuple", "Tuple") and args and not _is_ellipsis(args[-1]):
+        return _fixed_array(() if args == _NO_ITEMS else args)
     if name in ("list", "tuple", "List", "Tuple"):
-        items = tuple(arg for arg in args if not _is_ellipsis(arg))
-        return {"type": "array", "items": _any_of(items) if items else {}}
+        return {"type": "array", "items": _schema_of(args[0]) if args else {}}
     if name in (None, "Any"):
         return {}
     return {"type": py_json_msp.get(name, name)}
+
+
+def _fixed_array(places: tuple[Any, ...]) -> dict[str, Any]:
+    """An array with one item for each place. What goes where is said in words: `prefixItems` would say it,
+    but Gemini takes no such field, and every provider takes a description."""
+    count = {"minItems": len(places), "maxItems": len(places)}
+    schema = {"type": "array", "items": _any_of(places) if places else {}, **count}
+    said = [_in_words(_schema_of(place)) for place in places]
+    if len(set(said)) > 1:
+        schema["description"] = "in this order: " + ", ".join(said)
+    return schema
+
+
+def _in_words(schema: dict[str, Any]) -> str:
+    if "anyOf" in schema:
+        return " or ".join(_in_words(one) for one in schema["anyOf"])
+    if "enum" in schema:
+        return " or ".join(json.dumps(value) for value in schema["enum"])
+    return schema.get("type", "anything")
 
 
 def _is_ellipsis(argument: Any) -> bool:
@@ -191,6 +215,8 @@ def function_to_schema(
             annotated = param.annotation is not inspect.Parameter.empty
             schema = (_schema_of(param.annotation) if annotated else {}) or {"type": "string"}
             param_description = parametert_description.get(name)
+            if order := schema.get("description"):
+                param_description = f"{param_description} ({order})" if param_description else order
 
             # Assuming all parameters are required for simplicity
             parameters["required"].append(name)
