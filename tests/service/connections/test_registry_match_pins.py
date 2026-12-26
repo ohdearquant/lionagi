@@ -163,10 +163,10 @@ def _mixed_case(name: str) -> str:
 
 
 def _resolve(provider: str, endpoint: str, **kwargs):
-    """Call ``match_endpoint`` and return the result with every warning raised."""
+    """What the registry selects, with every warning raised."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        result = match_endpoint(provider=provider, endpoint=endpoint, **kwargs)
+        result = EndpointRegistry.match(provider, endpoint, **kwargs)
     return result, list(caught)
 
 
@@ -335,10 +335,8 @@ def test_padded_provider_is_not_found(provider):
 
 
 def test_padded_provider_with_base_url_warns_and_routes_generic():
-    with pytest.warns(DeprecationWarning, match="provider ' openai' is not registered"):
-        result = match_endpoint(
-            provider=" openai", endpoint="chat/completions", base_url=CUSTOM_BASE_URL
-        )
+    with pytest.warns(DeprecationWarning, match="reaching ' openai', a provider it does not know"):
+        result = EndpointRegistry.match(" openai", "chat/completions", base_url=CUSTOM_BASE_URL)
     assert type(result) is Endpoint
     # The registry lookup keeps the padding, so the name is unregistered; the
     # endpoint config then strips and lower-cases the name it stores.
@@ -744,11 +742,9 @@ def test_endpoint_is_compared_exactly(endpoint):
 @pytest.mark.parametrize("endpoint", ["chat", ""])
 def test_unknown_provider_with_base_url_warns_and_routes_generic(endpoint):
     with pytest.warns(
-        DeprecationWarning, match=f"provider '{UNKNOWN_PROVIDER}' is not registered"
+        DeprecationWarning, match=f"reaching '{UNKNOWN_PROVIDER}', a provider it does not know"
     ) as record:
-        result = match_endpoint(
-            provider=UNKNOWN_PROVIDER, endpoint=endpoint, base_url=CUSTOM_BASE_URL
-        )
+        result = EndpointRegistry.match(UNKNOWN_PROVIDER, endpoint, base_url=CUSTOM_BASE_URL)
     assert len(record) == 1
     assert record[0].filename == __file__
     assert type(result) is Endpoint

@@ -65,18 +65,18 @@ def test_log_tool_use_names_the_removal_release_at_the_awaiting_line():
 
 def test_implicit_openai_compatible_fallback_names_the_removal_release():
     pytest.importorskip("lionhub.providers.manifest")  # the registry reads the provider catalog
-    from lionagi.service.connections import match_endpoint
+    from lionagi import iModel
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        match_endpoint(
-            provider="unregistered-provider", endpoint="chat", base_url="http://127.0.0.1:9/v1"
-        )
+        iModel(provider="unregistered-provider", model="m", base_url="http://127.0.0.1:9/v1")
 
-    assert "openai_compatible=True" in str(_naming(caught, REMOVED).message)
+    warning = _naming(caught, REMOVED)
+    assert "openai_compatible=True" in str(warning.message)
+    assert warning.filename == __file__
 
 
-def test_implicit_openai_compatible_fallback_warns_through_branch_connect():
+def test_branch_connect_gives_one_warning_for_itself_and_the_model_it_makes():
     pytest.importorskip("lionhub.providers.manifest")
     branch = TestBranch.from_text("unused")
 
@@ -89,7 +89,7 @@ def test_implicit_openai_compatible_fallback_warns_through_branch_connect():
             name="unregistered_tool",
         )
 
-    assert "openai_compatible=True" in str(_naming(caught, REMOVED).message)
+    assert "Branch.connect" in str(_naming(caught, REMOVED).message)
 
 
 @pytest.mark.parametrize(

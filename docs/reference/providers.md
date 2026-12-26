@@ -19,9 +19,10 @@ registration or a provider plugin. The provider and the model are all it needs:
 model = iModel(provider="openai", model="gpt-4.1-mini")
 ```
 
-Version 1.5.0 warned of this form and advised a catalog. lionagi 2.0.0 keeps the form, so the warning is
-withdrawn, and a program that followed it can leave the argument out again. `provider_catalog=` limits the
-selection to a catalog the program composes:
+`provider_catalog=` limits the selection to a catalog the program composes, and `endpoint=` takes an
+`Endpoint` instance. lionagi 2.0.0 keeps the form above and removes these two, so each emits a
+`DeprecationWarning`. Version 1.5.0 warned of the form above and advised a catalog; a program that
+followed it can leave the argument out again.
 
 ```python
 from lionagi import iModel

@@ -88,7 +88,10 @@ def test_no_two_instances_share_a_private_container_or_lock(cls, names):
     [(Pile, "_lock"), (Flow, "_lock"), (Graph, "_lock"), (Exchange, "_in_flight_lock")],
 )
 def test_one_thread_may_take_the_lock_twice(cls, name):
-    assert type(getattr(cls(), name)) is type(threading.RLock())
+    lock = getattr(cls(), name)
+    with lock:
+        assert lock.acquire(blocking=False)
+        lock.release()
 
 
 @pytest.mark.parametrize(

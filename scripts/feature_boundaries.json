@@ -37,6 +37,10 @@
       "layer": "contracts",
       "owner": "errors"
     },
+    "lionagi._removed": {
+      "layer": "foundation",
+      "owner": "compatibility"
+    },
     "lionagi._runs": {
       "layer": "sdk",
       "owner": "runs"

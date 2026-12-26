@@ -18,15 +18,16 @@
   "package_exports": {
     "lionagi/testing/__init__.py": [
       "from __future__ import annotations",
+      "from typing import TYPE_CHECKING, Any",
       "from ._branch import TestBranch, scripted_imodel",
-      "from ._endpoint import ENV_SCRIPT_PATH, ScriptedEndpoint",
+      "from ._endpoint import ENV_SCRIPT_PATH",
       "from ._env import (\n    DEFAULT_SCRIPTED_MODEL,\n    ENV_MODEL,\n    ENV_PROVIDER,\n    SCRIPTED_PROVIDER,\n    is_scripted_provider_active,\n    resolve_script_path,\n    scripted_env,\n    subprocess_env,\n)",
-      "from ._legacy import LionAGIMockFactory, oai_chat_endpoint_config",
       "from ._script import ScriptExhaustedError, ScriptModel",
       "from ._types import (\n    ErrorResponse,\n    RecordedCall,\n    ResponseEntry,\n    StreamChunkSpec,\n    StreamResponse,\n    StructuredResponse,\n    TextResponse,\n    ToolCallResponse,\n    WhenMatcher,\n)",
-      "from .helpers import (\n    AsyncTestHelpers,\n    IModelKwargCaptor,\n    MockClaudeCode,\n    MockElement,\n    TestDataHelpers,\n    ValidationHelpers,\n)",
+      "from .helpers import (\n    AsyncTestHelpers,\n    MockElement,\n    TestDataHelpers,\n    ValidationHelpers,\n)",
       "from .loaders import (\n    TestDataLoader,\n    get_api_response,\n    get_conversation,\n    get_error_scenario,\n    load_test_data,\n)",
-      "__all__ = (\n    # Scripted infrastructure\n    \"ENV_MODEL\",\n    \"ENV_PROVIDER\",\n    \"ENV_SCRIPT_PATH\",\n    \"DEFAULT_SCRIPTED_MODEL\",\n    \"SCRIPTED_PROVIDER\",\n    \"ScriptedEndpoint\",\n    \"ScriptExhaustedError\",\n    \"ScriptModel\",\n    \"TestBranch\",\n    \"is_scripted_provider_active\",\n    \"resolve_script_path\",\n    \"scripted_env\",\n    \"scripted_imodel\",\n    \"subprocess_env\",\n    # Response entry types\n    \"ErrorResponse\",\n    \"RecordedCall\",\n    \"ResponseEntry\",\n    \"StreamChunkSpec\",\n    \"StreamResponse\",\n    \"StructuredResponse\",\n    \"TextResponse\",\n    \"ToolCallResponse\",\n    \"WhenMatcher\",\n    # Legacy\n    \"LionAGIMockFactory\",\n    \"oai_chat_endpoint_config\",\n    # Helpers\n    \"AsyncTestHelpers\",\n    \"IModelKwargCaptor\",\n    \"MockClaudeCode\",\n    \"MockElement\",\n    \"TestDataHelpers\",\n    \"TestDataLoader\",\n    \"ValidationHelpers\",\n    \"get_api_response\",\n    \"get_conversation\",\n    \"get_error_scenario\",\n    \"load_test_data\",\n)"
+      "__all__ = (\n    # Scripted infrastructure\n    \"ENV_MODEL\",\n    \"ENV_PROVIDER\",\n    \"ENV_SCRIPT_PATH\",\n    \"DEFAULT_SCRIPTED_MODEL\",\n    \"SCRIPTED_PROVIDER\",\n    \"ScriptedEndpoint\",\n    \"ScriptExhaustedError\",\n    \"ScriptModel\",\n    \"TestBranch\",\n    \"is_scripted_provider_active\",\n    \"resolve_script_path\",\n    \"scripted_env\",\n    \"scripted_imodel\",\n    \"subprocess_env\",\n    # Response entry types\n    \"ErrorResponse\",\n    \"RecordedCall\",\n    \"ResponseEntry\",\n    \"StreamChunkSpec\",\n    \"StreamResponse\",\n    \"StructuredResponse\",\n    \"TextResponse\",\n    \"ToolCallResponse\",\n    \"WhenMatcher\",\n    # Legacy\n    \"LionAGIMockFactory\",\n    \"oai_chat_endpoint_config\",\n    # Helpers\n    \"AsyncTestHelpers\",\n    \"IModelKwargCaptor\",\n    \"MockClaudeCode\",\n    \"MockElement\",\n    \"TestDataHelpers\",\n    \"TestDataLoader\",\n    \"ValidationHelpers\",\n    \"get_api_response\",\n    \"get_conversation\",\n    \"get_error_scenario\",\n    \"load_test_data\",\n)",
+      "def __getattr__(name: str) -> Any:\n    if name not in _REMOVED:\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n    from importlib import import_module\n\n    from lionagi._removed import warn_removed_name\n\n    warn_removed_name(\"testing-name\", name=name)\n    return getattr(import_module(f\".{_REMOVED[name]}\", __name__), name)"
     ],
     "lionagi/testing/_branch.py": [
       "__all__ = (\"TestBranch\", \"scripted_imodel\")"

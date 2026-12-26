@@ -22,6 +22,7 @@ from lionagi._provider_errors import (
     WorkerLivenessError,
     classify_provider_error,
 )
+from lionagi._removed import warn_removed
 from lionagi.ln import acreate_path, json_dumps
 from lionagi.ln._json_dump import _to_json_value
 from lionagi.ln.concurrency import current_time, fail_after, run_sync
@@ -619,6 +620,7 @@ async def run(
     Emits at most one terminal signal (RunEnd or RunFailed) per call when an
     observer is attached; see docs/internals/providers.md#run-lifecycle-signal-ordering.
     """
+    warn_removed("operation-module", name="run", method="run")
     if not param._is_sentinel(param.imodel):
         branch.chat_model = param.imodel
 
@@ -792,6 +794,13 @@ async def run(
         ):
             from lionagi.config import settings as _app_settings  # noqa: PLC0415
 
+            _set = [
+                name
+                for name in ("LIONAGI_WORKER_LIVENESS_TIMEOUT", "LIONAGI_WORKER_IDLE_TIMEOUT")
+                if name in _app_settings.model_fields_set
+            ]
+            if _set:
+                warn_removed("run-timeouts", passed_on=True, names=" and ".join(_set))
             if _liveness_timeout is None and not _liveness_timeout_explicit:
                 _liveness_timeout = _app_settings.LIONAGI_WORKER_LIVENESS_TIMEOUT
             if _idle_timeout is None and not _idle_timeout_explicit:
@@ -814,6 +823,7 @@ async def run(
             idle_timeout=_idle_timeout,
         )
         _stream_gen_closed = False
+        _own_tools_said = False
 
         async def _close_stream_gen() -> None:
             """Close once so call-final metadata exists before response persistence."""
@@ -871,6 +881,9 @@ async def run(
                                 text_parts.append(chunk.content)
 
                         case "tool_use":
+                            if not _own_tools_said:
+                                _own_tools_said = True
+                                warn_removed("run-own-tools", passed_on=True)
                             if res := await _flush_response(tool_call=True):
                                 _check_control(branch)
                                 yield res
@@ -1082,6 +1095,7 @@ async def run_and_collect(
     skip_validation: bool = False,
 ) -> Any:
     """Middle-protocol implementation for CLI endpoints: stream via run(), accumulate assistant text, optionally parse."""
+    warn_removed("operation-module", name="run_and_collect", method="operate")
     if clear_messages:
         branch.msgs.clear_messages()
 

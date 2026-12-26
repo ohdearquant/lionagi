@@ -3,6 +3,7 @@
 
 """Tests for lionagi.operations.act.act — _act, act, prepare_act_kw, strategies."""
 
+from typing import ClassVar
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -429,7 +430,10 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
         ran.append(("drop", a))
         return a
 
-    branch = Branch()
+    class OverTheRuntime(Branch):
+        _over_runtime: ClassVar[bool] = True  # as the Branch of lionagi.conversation says it is
+
+    branch = OverTheRuntime()
     branch.register_tools([add, drop])
     given = {"action_call_params": _get_default_call_params(), "tools": True, "strategy": strategy}
     asked = [{"function": name, "arguments": {"a": 1}} for name in ("drop", "add")]

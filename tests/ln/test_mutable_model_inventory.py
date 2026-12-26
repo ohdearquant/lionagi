@@ -618,6 +618,14 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "model-config-value",
         "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='forbid')), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
     ): "an MCP tool's spec, which protects no field name",
+    # A descriptor keeps the value where the attribute was, in the instance's own dictionary,
+    # which the scan reads as a class's:
+    (
+        "lionagi._removed",
+        "OldAttribute.__set__",
+        "class-dictionary-write",
+        "Subscript(value=Attribute(value=Name(id='instance', ctx=Load()), attr='__dict__', ctx=Load()), slice=Attribute(value=Name(id='self', ctx=Load()), attr='name', ctx=Load()), ctx=Store())",
+    ): "an instance attribute set by the descriptor of its own name",
     # An attribute assignment whose owner is not a plain name; here each increments a
     # counter field on an object held in a dict slot:
     (

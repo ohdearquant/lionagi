@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import JsonValue
 
 from lionagi._errors import ExecutionError
+from lionagi._removed import warn_removed
 from lionagi.protocols.generic import EventStatus
 from lionagi.protocols.messages import AssistantResponse, Instruction
 from lionagi.service.connections.agentic_endpoint import _turn_continuation
@@ -47,6 +48,7 @@ async def chat(
     chat_param: ChatParam,
     return_ins_res_message: bool = False,
 ) -> tuple[Instruction, AssistantResponse] | str:
+    warn_removed("operation-module", name="chat", method="chat")
     # Built synchronously, no I/O — the guard below must run before context
     # providers get a chance to run their (potentially side-effecting) gather,
     # mirroring run()'s ordering (operations/run/run.py).

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 if TYPE_CHECKING:
     from lionagi.protocols.action.mcp_config import MCPSecurityConfig
 
+from lionagi._removed import warn_removed
 from lionagi.protocols._concepts import Manager
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages.action_request import ActionRequest
@@ -68,6 +69,7 @@ class ActionManager(Manager):
     """Registers function-based tools and invokes them from ActionRequests."""
 
     def __init__(self, *args: FuncTool, **kwargs) -> None:
+        warn_removed("action-manager")
         super().__init__()
         self.registry: dict[str, Tool] = {}
         self._tool_pre_hooks: list[ToolPreHook] = []

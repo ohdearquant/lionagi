@@ -17,6 +17,7 @@ from pydantic import Field, JsonValue, PrivateAttr, field_serializer, model_vali
 from typing_extensions import Self
 
 from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi._removed import check_call, check_observed
 from lionagi.protocols.memory import InMemoryStore, MemoryStore
 from lionagi.protocols.types import (
     ID,
@@ -134,6 +135,7 @@ class Session(Node, Relational):
         meth = b.get_operation(operation)
         if meth is None:
             raise ValueError(f"Unknown operation: {operation!r}")
+        check_call(b, operation, kwargs, passed_on=True)
         return await meth(**kwargs)
 
     @property
@@ -170,6 +172,7 @@ class Session(Node, Relational):
         role: str | None = None,
     ) -> Any:
         """Subscribe a handler to AND-composed conditions. Usable as a decorator."""
+        check_observed(keys)
         return self.observer.observe(*keys, handler=handler, role=role)
 
     def route(self, condition: Callable, *, into: str) -> "SessionObserver":

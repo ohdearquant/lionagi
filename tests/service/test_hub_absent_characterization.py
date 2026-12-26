@@ -246,8 +246,7 @@ import logging
 import warnings
 
 from lionagi._feature_errors import MissingFeatureError
-from lionagi.service.connections.match_endpoint import match_endpoint
-from lionagi.service.connections.registry import ProviderNotFoundError
+from lionagi.service.connections.registry import EndpointRegistry, ProviderNotFoundError
 
 records = []
 
@@ -270,7 +269,7 @@ with warnings.catch_warnings(record=True) as caught:
         ("openai", {}),
     ):
         try:
-            endpoint = match_endpoint(provider=provider, endpoint="chat/completions", **extra)
+            endpoint = EndpointRegistry.match(provider, "chat/completions", **extra)
         except MissingFeatureError as exc:
             out["attempts"].append(
                 [
@@ -287,7 +286,7 @@ with warnings.catch_warnings(record=True) as caught:
             out["attempts"].append(["selected", provider, type(endpoint).__name__])
 out["deprecations"] = [warning.category.__name__ for warning in caught]
 out["warnings"] = [record.getMessage() for record in records]
-scripted = match_endpoint(provider="scripted", endpoint="")
+scripted = EndpointRegistry.match("scripted", "")
 out["scripted"] = type(scripted).__name__
 print(json.dumps(out))
 """,

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi._removed import check_observed
 from lionagi.ln.concurrency import Lock, maybe_await
 from lionagi.ln.types import Filter, RoleFilter, TypeFilter, all_of
 from lionagi.protocols._concepts import Observer
@@ -319,6 +320,7 @@ class SessionObserver(Observer):
         role: str | None = None,
     ) -> Any:
         """Subscribe a handler to AND-composed conditions. Usable as a decorator."""
+        check_observed(keys)
         keys_list = list(keys)
         if handler is None and len(keys_list) >= 2 and _looks_like_handler(keys_list[-1]):
             handler = keys_list.pop()  # type: ignore

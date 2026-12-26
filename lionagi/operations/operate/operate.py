@@ -208,10 +208,10 @@ async def operate(
         if isinstance(tool_schemas, dict):
             tool_schemas = tool_schemas.get("tools", [])
         _cctx = _cctx.with_updates(tool_schemas=tool_schemas)
-        if _over_runtime(branch):  # fixed before the model is asked, whatever is registered later
-            schemas = [tool_schemas] if isinstance(tool_schemas, dict) else tool_schemas
-            offered = frozenset(schema["function"]["name"] for schema in schemas)
-            action_param = action_param.with_updates(offered=offered)
+        # fixed before the model is asked, whatever is registered later
+        schemas = [tool_schemas] if isinstance(tool_schemas, dict) else tool_schemas
+        offered = frozenset(schema["function"]["name"] for schema in schemas)
+        action_param = action_param.with_updates(offered=offered)
 
     model_class = None
     if chat_param.response_format is not None:

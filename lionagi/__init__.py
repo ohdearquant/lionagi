@@ -155,6 +155,12 @@ def __getattr__(name: str):
         return value
     if name in _LNDL_ROOT_NAMES:
         return _lndl_root_name(name)
+    if name in ("Broadcaster", "HookRegistry", "HookedEvent"):
+        from ._removed import warn_removed_name
+
+        warn_removed_name("root-name", name=name)
+        # Not kept in the module, so each line that takes the name is told.
+        return lazy_import(name, _LAZY_MAP, __name__, {"__package__": __name__})
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 

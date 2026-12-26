@@ -14,6 +14,14 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from lionagi._errors import CredentialMissingError, InputTokenCapError
+from lionagi._removed import (
+    OldAttribute,
+    check_model,
+    check_saved_model,
+    listening,
+    unwarned,
+    warn_removed,
+)
 from lionagi.ln import is_coro_func, now_utc
 from lionagi.ln.concurrency import shield
 from lionagi.ln.concurrency._compat import BaseExceptionGroup, ExceptionGroup
@@ -392,6 +400,17 @@ def _terminal_stream_error(api_call: APICalling) -> BaseException | None:
 class iModel:  # noqa: N801
     """Provider endpoint wrapper with rate-limiting, hooks, and streaming."""
 
+    # lionagi 2.0.0 has none of these, or has another thing by the name
+    calls_sent = OldAttribute()
+    endpoint = OldAttribute()
+    executor = OldAttribute()
+    exit_hook = OldAttribute()
+    hook_registry = OldAttribute()
+    input_cap_refusal = OldAttribute()
+    input_token_scale = OldAttribute()
+    provider_catalog = OldAttribute()
+    streaming_process_func = OldAttribute()
+
     def __init__(
         self,
         provider: str | None = None,
@@ -427,6 +446,7 @@ class iModel:  # noqa: N801
         ``provider`` but selects none of its endpoints for ``endpoint`` raises
         ``ProviderNotFoundError``, whatever ``openai_compatible`` or ``base_url`` say.
         """
+        given = {**locals(), "kwargs": dict(kwargs)} if listening(passed_on=True) else None
         self.id = None
         self.created_at = None
         if max_input_tokens is not None and (
@@ -553,6 +573,8 @@ class iModel:  # noqa: N801
             self.endpoint.config.provider = provider
         if base_url:
             self.endpoint.config.base_url = base_url
+        if given is not None:
+            check_model(self, given)
 
         if queue_capacity is None:
             queue_capacity = self.endpoint.DEFAULT_QUEUE_CAPACITY if self.endpoint.is_cli else 100
@@ -593,6 +615,7 @@ class iModel:  # noqa: N801
         post_invoke_event_hook_params: dict | None = None,
         **kwargs,
     ) -> APICalling:
+        warn_removed("imodel-call", name="create_event")
         h_ev = None
         if self.hook_registry._can_handle(ht_=HookEventTypes.PreEventCreate):
             h_ev = HookEvent(
@@ -692,6 +715,7 @@ class iModel:  # noqa: N801
         self, include_token_usage_to_model: bool = False, **kwargs
     ) -> APICalling:
         """Construct an APICalling from endpoint-specific payload."""
+        warn_removed("imodel-call", name="create_api_calling")
         if self.input_cap_refusal is not None:
             raise self.input_cap_refusal
         # Auto-inject session_id for CLI endpoint resume
@@ -759,6 +783,7 @@ class iModel:  # noqa: N801
 
     async def process_chunk(self, chunk) -> Any:
         """Process a streaming data chunk. Override for custom handling."""
+        warn_removed("imodel-call", name="process_chunk")
         processed = None
         chunk_type = type(chunk)
         chunk_key = None
@@ -922,6 +947,7 @@ class iModel:  # noqa: N801
 
         Cleanup BaseExceptions outside Exception, including cancellation, propagate unchanged.
         """
+        warn_removed("imodel-call", name="stream")
         validation_details = None
         try:
             async with aclosing(self._stream_impl(api_call=api_call, **kw)) as chunks:
@@ -1064,6 +1090,7 @@ class iModel:  # noqa: N801
 
         Cleanup BaseExceptions outside Exception, including cancellation, propagate unchanged.
         """
+        warn_removed("imodel-call", name="invoke")
         validation_details = None
         try:
             return await self._invoke_impl(api_call=api_call, **kw)
@@ -1213,6 +1240,7 @@ class iModel:  # noqa: N801
 
     @property
     def request_options(self) -> type[BaseModel] | None:
+        warn_removed("imodel-attribute", name="request_options")
         return self.endpoint.request_options
 
     async def __aenter__(self) -> iModel:
@@ -1228,6 +1256,8 @@ class iModel:  # noqa: N801
         """Create a new iModel with the same config but a fresh ID. See
         docs/internals/service-layer.md#copy-and-runtime-state for what state
         is/isn't shared with the copy. The copy keeps this model's provider catalog."""
+        if share_session:
+            warn_removed("share-session")
         endpoint_cls = type(self.endpoint)
         # Drain before the deep copy so no runtime-only state (child env, bound
         # callbacks) rides along duplicated; see
@@ -1251,18 +1281,19 @@ class iModel:  # noqa: N801
                 new_endpoint.session_id = self.endpoint.session_id
         # served_model reports this model's last call. A copy is a new model (a new
         # id) that has made none; from_dict restores the same model, so it keeps it.
-        new = iModel(
-            endpoint=new_endpoint,
-            provider_metadata={
-                k: v for k, v in self.provider_metadata.items() if k != "served_model"
-            },
-            streaming_process_func=self.streaming_process_func,
-            hook_registry=self.hook_registry,
-            exit_hook=self.exit_hook,
-            max_input_tokens=self.max_input_tokens,
-            tool_result_max_chars=self.tool_result_max_chars,
-            **self.executor.config,
-        )
+        with unwarned():
+            new = iModel(
+                endpoint=new_endpoint,
+                provider_metadata={
+                    k: v for k, v in self.provider_metadata.items() if k != "served_model"
+                },
+                streaming_process_func=self.streaming_process_func,
+                hook_registry=self.hook_registry,
+                exit_hook=self.exit_hook,
+                max_input_tokens=self.max_input_tokens,
+                tool_result_max_chars=self.tool_result_max_chars,
+                **self.executor.config,
+            )
         # The constructor refuses a catalog beside an Endpoint instance, so the copy is given
         # the catalog here instead.
         new.provider_catalog = self.provider_catalog
@@ -1273,9 +1304,23 @@ class iModel:  # noqa: N801
 
     def to_dict(
         self,
-        include_request_options: bool = False,
-        include_processor_config: bool = True,
+        include_request_options: bool | None = None,
+        include_processor_config: bool | None = None,
     ) -> dict:
+        """The model as a dictionary: with ``include_request_options`` its request model too, and
+        without ``include_processor_config``, which is True when left out, not its limits."""
+        names = [
+            name
+            for name, value in (
+                ("include_request_options", include_request_options),
+                ("include_processor_config", include_processor_config),
+            )
+            if value is not None
+        ]
+        if names:
+            warn_removed("imodel-to-dict", names=", ".join(f"{name}=" for name in names))
+        if include_processor_config is None:
+            include_processor_config = True
         endpoint = self.endpoint.to_dict()
         if not include_request_options and isinstance(endpoint.get("config"), dict):
             endpoint["config"].pop("request_options", None)
@@ -1326,6 +1371,10 @@ class iModel:  # noqa: N801
         own session; its ``reported_session_id`` stays None until the stream reports an id. A
         stored value that is no lowercase UUID, or that another CLI stored, restores nothing.
         """
+        if allow_local_network is not None:
+            warn_removed("imodel-connection", names="allow_local_network=")
+        if provider_catalog is not None:
+            warn_removed("imodel-catalog")
         endpoint = Endpoint.from_dict(
             data.get("endpoint", {}),
             base_url=base_url,
@@ -1395,15 +1444,16 @@ class iModel:  # noqa: N801
             }
         else:
             stored_metadata = None
-        model = cls(
-            endpoint=e1,
-            provider_metadata=stored_metadata,
-            id=data.get("id"),
-            created_at=data.get("created_at"),
-            max_input_tokens=data.get("max_input_tokens"),
-            tool_result_max_chars=data.get("tool_result_max_chars"),
-            **{name: stored_limits[name] for name in _EXECUTOR_LIMITS if name in stored_limits},
-        )
+        with unwarned():
+            model = cls(
+                endpoint=e1,
+                provider_metadata=stored_metadata,
+                id=data.get("id"),
+                created_at=data.get("created_at"),
+                max_input_tokens=data.get("max_input_tokens"),
+                tool_result_max_chars=data.get("tool_result_max_chars"),
+                **{name: stored_limits[name] for name in _EXECUTOR_LIMITS if name in stored_limits},
+            )
         # The constructor refuses a catalog beside an Endpoint instance, so it is set here.
         model.provider_catalog = provider_catalog
         scale = data.get("input_token_scale")
@@ -1415,10 +1465,12 @@ class iModel:  # noqa: N801
         ):
             # A resumed run keeps what its provider has already shown about its counts.
             model.input_token_scale = float(scale)
+        check_saved_model(model, data)
         return model
 
     @property
     def provider_session_id(self):
+        warn_removed("imodel-attribute", name="provider_session_id")
         if self.is_cli:
             return self.endpoint.session_id
         return self.provider_metadata.get("session_id")

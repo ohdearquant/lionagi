@@ -65,6 +65,7 @@ ROOT_MODULES = {
     "lionagi._moved": ("foundation", "compatibility"),
     "lionagi._paths": ("foundation", "path_configuration"),
     "lionagi._provider_errors": ("contracts", "errors"),
+    "lionagi._removed": ("foundation", "compatibility"),
     "lionagi._settings": ("sdk", "configuration"),
     "lionagi._state_refusal": ("contracts", "errors"),
     "lionagi._types": ("foundation", "types"),
