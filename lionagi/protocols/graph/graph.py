@@ -15,6 +15,7 @@ from pydantic import (
 from typing_extensions import Self
 
 from lionagi._errors import ItemExistsError, RelationError
+from lionagi.ln._utils import quick_factory
 from lionagi.ln._utils import synchronized as _graph_synchronized
 
 from .._concepts import Relational
@@ -33,9 +34,9 @@ __all__ = ("Graph",)
 class Graph(Element, Relational, Generic[T]):
     """Directed graph of Nodes and Edges with adjacency mapping."""
 
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
-    _predecessor_cache: dict = PrivateAttr(default_factory=dict)
-    _successor_cache: dict = PrivateAttr(default_factory=dict)
+    _lock: threading.RLock = PrivateAttr(default_factory=quick_factory(threading.RLock))
+    _predecessor_cache: dict = PrivateAttr(default={})
+    _successor_cache: dict = PrivateAttr(default={})
 
     internal_nodes: Pile[T] = Field(
         default_factory=lambda: Pile(item_type={Node}, strict_type=False),

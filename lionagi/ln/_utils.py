@@ -7,6 +7,7 @@ import contextlib
 import copy as _copy
 import importlib
 import importlib.util
+import inspect
 import math
 import re
 import types
@@ -53,6 +54,7 @@ __all__ = (
     "load_type_from_string",
     "now_utc",
     "parse_duration",
+    "quick_factory",
     "register_type_prefix",
     "short_id",
     "synchronized",
@@ -64,6 +66,22 @@ __all__ = (
 
 def now_utc() -> datetime:
     return datetime.now(UTC)
+
+
+def quick_factory(factory: Callable[[], T]) -> Callable[[], T]:
+    """``factory`` for the ``default_factory`` of a pydantic ``PrivateAttr``, called at less cost.
+
+    At each construction of a model pydantic inspects the signature of every such factory, to learn
+    whether it takes the validated data. For a class or a lambda that costs far more than making the
+    lock or the list. The function returned here carries its signature, so there is nothing to work out.
+    An empty set, list or dict needs no factory: pydantic copies a mutable default for each instance.
+    """
+
+    def make() -> T:
+        return factory()
+
+    make.__signature__ = inspect.Signature()  # type: ignore[attr-defined]
+    return make
 
 
 def short_id(n: int = 12) -> str:

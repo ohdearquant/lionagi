@@ -37,7 +37,7 @@ from lionagi.runtime.actor import (
     Stopped,
 )
 from lionagi.runtime.record import Entry, Kind
-from lionagi.runtime.runstore import StoreError
+from lionagi.runtime.runstore import MemoryStore, StoreError
 
 from . import _turns
 from ._compile import Compiled, compile_chat
@@ -46,6 +46,8 @@ from ._slots import Slots
 from .model import iModel
 
 if TYPE_CHECKING:
+    from lionagi.runtime.runstore import RunStore
+
     from ._operation import Feed
     from .branch import Branch
 
@@ -65,6 +67,7 @@ __all__ = (
     "lent",
     "log",
     "opening",
+    "store_of",
     "working",
 )
 
@@ -438,7 +441,7 @@ async def chat(
 
         request = RunRequest(prepare=prepare, step=admission.step(_PLAIN.name))
         try:
-            run = await actor_of(branch).run(
+            run = await actor_of(branch, runs=True).run(
                 _PLAIN, request, backend, stop=lambda: feed is not None and feed.closed
             )
         except BaseException as error:
@@ -467,12 +470,20 @@ async def chat(
         return answer
 
 
-def actor_of(branch: Branch) -> Actor:
+def store_of(branch: Branch) -> RunStore:
+    """Where the runs of a Branch go: its own store, else its Session's, else one in memory."""
+    if branch._store is not None:
+        return branch._store
+    return MemoryStore() if branch._store_from is None else branch._store_from()
+
+
+def actor_of(branch: Branch, *, runs: bool = False) -> Actor:
+    """The actor of a Branch, made when it is first asked for. `runs` is for a call that opens a run, after
+    which the Branch keeps its store. Until then it takes the one of the Session it joins."""
     if branch._actor is None:
-        store = branch._store
-        if store is None and branch._store_from is not None:
-            store = branch._store_from()
-        branch._actor = Actor(f"branch-{branch.id}", store=store)
+        branch._actor = Actor(f"branch-{branch.id}", store=store_of(branch))
+    if runs:
+        branch._ran = True
     return branch._actor
 
 

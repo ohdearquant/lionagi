@@ -16,7 +16,7 @@
       "__all__ = (\"TokenBudget\", \"context_window\", \"token_budget\")"
     ],
     "lionagi/conversation/_chat.py": [
-      "__all__ = (\n    \"Admission\",\n    \"Held\",\n    \"Watched\",\n    \"actor_of\",\n    \"admitted\",\n    \"answer_of\",\n    \"backend_of\",\n    \"chat\",\n    \"entered\",\n    \"failed\",\n    \"held\",\n    \"inside\",\n    \"lent\",\n    \"log\",\n    \"opening\",\n    \"working\",\n)"
+      "__all__ = (\n    \"Admission\",\n    \"Held\",\n    \"Watched\",\n    \"actor_of\",\n    \"admitted\",\n    \"answer_of\",\n    \"backend_of\",\n    \"chat\",\n    \"entered\",\n    \"failed\",\n    \"held\",\n    \"inside\",\n    \"lent\",\n    \"log\",\n    \"opening\",\n    \"store_of\",\n    \"working\",\n)"
     ],
     "lionagi/conversation/_clone.py": [
       "__all__ = (\"cloned\",)"
@@ -83,6 +83,7 @@
       "lent",
       "log",
       "opening",
+      "store_of",
       "working"
     ],
     "lionagi/conversation/_clone.py": [

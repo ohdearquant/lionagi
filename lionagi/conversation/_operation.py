@@ -48,7 +48,7 @@ async def operation(
             return await call()
         profile, text = Profile(f"operation.{name}"), words(asked)
         request = RunRequest(inputs=(text,) if text else (), step=admission.step(profile.name))
-        async with actor_of(branch).work(profile, request) as run:
+        async with actor_of(branch, runs=True).work(profile, request) as run:
             with working(admission, run) as admission:
                 try:
                     run.output = await call()

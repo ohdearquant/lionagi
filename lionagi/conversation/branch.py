@@ -140,6 +140,7 @@ class Branch(Element, Relational):
     _store: RunStore | None = PrivateAttr(None)
     _store_from: Callable[[], RunStore] | None = PrivateAttr(None)  # the Session's, without one
     _actor: Actor | None = PrivateAttr(None)
+    _ran: bool = PrivateAttr(False)  # whether a run was opened, so its store is the one to keep
     _earlier: deque[Held] = PrivateAttr(default_factory=lambda: deque(maxlen=_RUNS_KEPT))
     _turns: Slots = PrivateAttr(default_factory=lambda: Slots(1))
     _lent: list[tuple[Admission, Slots]] = PrivateAttr(default_factory=list)

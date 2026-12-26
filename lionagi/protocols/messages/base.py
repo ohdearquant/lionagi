@@ -6,8 +6,7 @@ from uuid import UUID
 
 from lionagi.ln.types import Enum
 
-from .._concepts import Observable
-from ..generic.element import ID, Element
+from ..generic.element import ID, Element, _is_observable
 
 __all__ = (
     "MessageRole",
@@ -55,7 +54,7 @@ def validate_sender_recipient(value: Any, /) -> SenderRecipient:
     if isinstance(value, UUID):
         return value
 
-    if isinstance(value, Observable):
+    if _is_observable(value):
         return value.id
 
     if value is None:

@@ -140,7 +140,7 @@ class _Acting:
         self._unmade: list[tuple[str, dict[str, Any], str]] = []  # what no tool was called for
         self._error: Exception | None = None  # what ends the run, though a model could go on
 
-        mine = actor_of(branch)
+        mine = actor_of(branch, runs=True)
         self._actor = Actor(f"{mine.name}-run", store=mine.store, bus=mine.bus)
         self._actor.sections.append(self._between)
         self._tools: dict[str, str] = {}  # a command's name to its tool's

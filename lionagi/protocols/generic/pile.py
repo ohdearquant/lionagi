@@ -20,13 +20,12 @@ from typing_extensions import Self, override
 from lionagi._errors import ItemExistsError, ItemNotFoundError, ValidationError
 from lionagi.adapters._base import Adaptable, AsyncAdaptable
 from lionagi.ln import is_same_dtype, is_union_type, union_members
-from lionagi.ln._utils import async_synchronized, synchronized
+from lionagi.ln._utils import async_synchronized, quick_factory, synchronized
 from lionagi.ln.concurrency import Lock as ConcurrencyLock
 from lionagi.ln.concurrency import sleep as _concurrency_sleep
 from lionagi.utils import UNDEFINED, to_list
 
-from .._concepts import Observable
-from .element import ID, Collective, E, Element, validate_order
+from .element import ID, Collective, E, Element, _is_observable, validate_order
 from .progression import Progression
 
 D = TypeVar("D")
@@ -152,7 +151,7 @@ def _validate_progression(value: Any, collections: dict[UUID, T], /) -> Progress
 
 def _validate_collections(value: Any, item_type: set | None, strict_type: bool, /) -> dict[str, T]:
     # Don't drop falsy Observables (e.g. empty Progression/Pile with len()==0).
-    if not value and not isinstance(value, Observable):
+    if not value and not _is_observable(value):
         return {}
 
     value = to_list_type(value)
@@ -176,7 +175,7 @@ def _validate_collections(value: Any, item_type: set | None, strict_type: bool, 
                         expected=f"One of {item_type} or the subclasses",
                     )
         else:
-            if not isinstance(i, Observable):
+            if not _is_observable(i):
                 raise ValueError(f"Invalid pile item {i}")
 
         result[i.id] = i
@@ -217,8 +216,8 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     # _lock is an RLock: sync methods reenter each other (update -> include,
     # exclude -> pop) and async bodies call @synchronized siblings while the
     # wrapper already holds it.
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
-    _async_lock: ConcurrencyLock = PrivateAttr(default_factory=ConcurrencyLock)
+    _lock: threading.RLock = PrivateAttr(default_factory=quick_factory(threading.RLock))
+    _async_lock: ConcurrencyLock = PrivateAttr(default_factory=quick_factory(ConcurrencyLock))
 
     @classmethod
     def _validate_before(cls, data: dict[str, Any]) -> dict[str, Any]:

@@ -248,24 +248,57 @@ async def test_a_branch_with_a_store_of_its_own_keeps_its_runs_there():
 
 
 def test_a_branch_without_a_store_shares_the_sessions():
-    ran, own = Branch(), Branch(store=Kept())
-    before = ran.actor.store
-    joined = Branch()
-    session = Session(branches=[joined, ran, own])
+    joined, own = Branch(), Branch(store=Kept())
+    session = Session(branches=[joined, own])
     assert joined.actor.store is session.store
     assert session.new_branch().actor.store is session.store
     assert session.split(joined).actor.store is session.store
-    assert ran.actor.store is before and own.actor.store is own._store
-    left = session.new_branch()
-    session.remove_branch(left)
-    session.remove_branch(joined)
-    assert left.actor.store is not session.store
-    assert joined.actor.store is session.store  # where its runs are
+    assert own.actor.store is own._store
     assert Session().store is not session.store
     given = Kept()
     assert Session(store=given).default_branch.actor.store is given
     with pytest.raises(TypeError, match="store keeps runs"):
         Session(store="runs.db")
+
+
+async def a_chat(branch):
+    await branch.chat("one")
+
+
+async def a_call(branch):
+    await branch.act({"function": "look", "arguments": {}})
+
+
+async def a_run(branch):
+    async for _ in branch.run("one", tools=True, chat_model=lambda view: "seen"):
+        pass
+
+
+def look():
+    return "seen"
+
+
+@pytest.mark.parametrize("first", [a_chat, a_call, a_run])
+async def test_the_first_run_of_a_branch_settles_its_store(first):
+    def a_branch(**given):
+        return Branch(chat_model=echo, tools=[look], **given)
+
+    ran, asked, own = a_branch(), a_branch(), a_branch(store=Kept())
+    await first(ran)
+    before, given = ran.actor.store, own.actor.store
+    actor = asked.actor  # for a hook, before it has run
+    session, other = Session(branches=[ran, asked, own]), Session()
+    assert ran.actor.store is before and own.actor.store is given
+    assert asked.actor is actor and actor.store is session.store
+
+    session.remove_branch(asked)
+    assert actor.store not in (session.store, other.store)  # it said nothing in either
+    other.include_branches(asked)
+    assert actor.store is other.store
+    await first(asked)
+    other.remove_branch(asked)
+    session.include_branches(asked)
+    assert asked.actor is actor and actor.store is other.store  # where its run is
 
 
 # --- who waits for a flow --------------------------------------------------------------------------

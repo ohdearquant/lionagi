@@ -231,7 +231,7 @@ class Message(Node, Sendable):
     _content_type: ClassVar[type] = MessageContent
 
     content: Any = None
-    _render_cache: dict[str, tuple[Any, int | tuple, Any]] = PrivateAttr(default_factory=dict)
+    _render_cache: dict[str, tuple[Any, int | tuple, Any]] = PrivateAttr(default={})
     # Memoized "fully JSON-safe" verdict, keyed by (content identity, tracked
     # revision) — see `_content_is_render_safe`. Only ever holds a *safe*
     # verdict; an unsafe (untracked-mutable) verdict is never cached.

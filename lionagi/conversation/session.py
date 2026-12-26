@@ -49,6 +49,15 @@ def _pile(branches: Iterable[Branch] = ()) -> Pile[Branch]:
     return Pile(collections=list(branches), item_type={Branch}, strict_type=False)
 
 
+def _take_store(branch: Branch) -> None:
+    """Gives an actor that was asked for before the first run, for a hook say, the store it would be made
+    with now."""
+    if branch._actor is not None and not branch._ran:
+        from ._chat import store_of
+
+        branch._actor.store = store_of(branch)
+
+
 class Session(Node, Relational):
     """Branches that work together, one of them the default.
 
@@ -168,6 +177,7 @@ class Session(Node, Relational):
             if branch._memory is None:
                 branch._memory = self.memory
             branch._store_from = lambda: self.store
+            _take_store(branch)
             branch._operations = self._operations
             if not self.exchange.has(branch.id):
                 self.exchange.register(branch.id)
@@ -230,6 +240,7 @@ class Session(Node, Relational):
         self.exchange.unregister(gone.id)
         gone._owning_session_id = None
         gone._observer = gone._store_from = None
+        _take_store(gone)
         gone._operations = {}
         gone.attach_hook_bus(None)
         if gone.user == self.id:
