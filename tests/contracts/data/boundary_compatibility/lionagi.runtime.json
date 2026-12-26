@@ -34,7 +34,7 @@
       "__all__ = (\"Cast\", \"FlowError\", \"Step\", \"Flow\", \"Ended\", \"flow_from\", \"read\", \"render\", \"run_flow\")"
     ],
     "lionagi/runtime/lndl.py": [
-      "__all__ = (\n    \"LNDLError\",\n    \"Pointer\",\n    \"Lvar\",\n    \"Lact\",\n    \"pointers_in\",\n    \"Aliases\",\n    \"Out\",\n    \"Program\",\n    \"parse_call\",\n    \"parse_call_noting\",\n    \"stray_tags\",\n    \"parse_out\",\n    \"spans\",\n    \"plain\",\n    \"parse\",\n    \"guidance\",\n    \"LIMIT\",\n    \"Repair\",\n    \"REPAIRS\",\n    \"EvalError\",\n    \"UnknownCommand\",\n    \"Command\",\n    \"Value\",\n    \"Branch\",\n    \"Output\",\n    \"Node\",\n    \"Script\",\n    \"read\",\n    \"pointers\",\n    \"check\",\n    \"Env\",\n    \"evaluate\",\n    \"program_guidance\",\n)"
+      "__all__ = (\n    \"LNDLError\",\n    \"Pointer\",\n    \"Lvar\",\n    \"Lact\",\n    \"pointers_in\",\n    \"Aliases\",\n    \"Out\",\n    \"Program\",\n    \"parse_call\",\n    \"parse_call_noting\",\n    \"stray_tags\",\n    \"parse_out\",\n    \"spans\",\n    \"plain\",\n    \"prose\",\n    \"parse\",\n    \"guidance\",\n    \"LIMIT\",\n    \"Repair\",\n    \"REPAIRS\",\n    \"EvalError\",\n    \"UnknownCommand\",\n    \"Command\",\n    \"Value\",\n    \"Branch\",\n    \"Output\",\n    \"Node\",\n    \"Script\",\n    \"read\",\n    \"pointers\",\n    \"check\",\n    \"Env\",\n    \"evaluate\",\n    \"program_guidance\",\n)"
     ],
     "lionagi/runtime/record.py": [
       "__all__ = (\n    \"Kind\",\n    \"Detail\",\n    \"IMAGE_TOKENS\",\n    \"Image\",\n    \"parts_of\",\n    \"parts_text\",\n    \"Entry\",\n    \"Op\",\n    \"Directive\",\n    \"Record\",\n    \"ViewEntry\",\n    \"directives\",\n    \"fold\",\n)"
@@ -138,6 +138,7 @@
       "pointers",
       "pointers_in",
       "program_guidance",
+      "prose",
       "read",
       "spans",
       "stray_tags"

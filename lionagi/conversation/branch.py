@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import warnings
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from contextlib import aclosing
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
@@ -814,6 +814,61 @@ class Branch(Element, Relational):
             self, text, domain, style, interpret_model=named(interpret_model, made=True), **kwargs
         )
         return await operation(self, "interpret", text, lambda: interpret(self, **prepared))
+
+    async def run(
+        self,
+        instruction: Instruction | JsonValue = "",
+        *,
+        tools: str | Iterable[str] | bool | None = None,
+        max_turns: int | None = None,
+        chat_model: Model | None = None,
+        guidance: JsonValue = None,
+        context: JsonValue = None,
+        sender: SenderRecipient | None = None,
+        recipient: SenderRecipient | None = None,
+        images: list[Any] | None = None,
+        image_detail: Literal["low", "high", "auto"] | None = None,
+        response_format: type[BaseModel] | BaseModel | None = None,
+        **kwargs: Any,
+    ) -> AsyncGenerator[RoledMessage, None]:
+        """Asks the model, and gives each message once the Branch has it: the instruction, then the answer.
+
+        With `tools`, the names of tools the Branch has or True for all of them, the model may call those. It
+        has one turn after the other, and the first that calls nothing is its answer. A turn is given as what
+        it says, without the calls it makes, and each call as a request and then a response. A call is made
+        once the message after its request is asked for. The run raises when it ends without an answer, which
+        it does after `max_turns` turns, 100 when left out.
+
+        The Branch is held until the last message is given or this is closed, and a call made on it meanwhile
+        is part of the run. Closing this ends the run, and what was given stays. Any other keyword is an
+        option of the requests.
+        """
+        from ._run import run
+
+        def asked() -> Instruction:
+            return self.msgs.create_instruction(
+                instruction=instruction,
+                guidance=guidance,
+                context=context,
+                sender=sender or self.user or "user",
+                recipient=recipient or self.id,
+                response_format=response_format,
+                images=images or None,
+                image_detail=image_detail or ("auto" if images else None),
+            )
+
+        _refuse_1x("run", kwargs)
+        made = run(
+            self,
+            asked,
+            tools=tools,
+            model=named(chat_model, made=True),
+            options=kwargs,
+            max_turns=max_turns,
+        )
+        async with aclosing(made) as messages:
+            async for message in messages:
+                yield message
 
     async def act(
         self,

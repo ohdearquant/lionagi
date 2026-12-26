@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any
 
 from lionagi._errors import ExecutionError
@@ -25,7 +26,16 @@ from lionagi.protocols.messages import (
     Instruction,
     MessageRole,
 )
-from lionagi.runtime.actor import Actor, Message, Prepared, Profile, ReplyError, Run, RunRequest
+from lionagi.runtime.actor import (
+    Actor,
+    Message,
+    Prepared,
+    Profile,
+    ReplyError,
+    Run,
+    RunRequest,
+    Stopped,
+)
 from lionagi.runtime.record import Entry, Kind
 from lionagi.runtime.runstore import StoreError
 
@@ -36,9 +46,27 @@ from ._slots import Slots
 from .model import iModel
 
 if TYPE_CHECKING:
+    from ._operation import Feed
     from .branch import Branch
 
-__all__ = ("Admission", "Held", "actor_of", "admitted", "chat", "inside", "lent", "working")
+__all__ = (
+    "Admission",
+    "Held",
+    "Watched",
+    "actor_of",
+    "admitted",
+    "answer_of",
+    "backend_of",
+    "chat",
+    "entered",
+    "failed",
+    "held",
+    "inside",
+    "lent",
+    "log",
+    "opening",
+    "working",
+)
 
 _PLAIN = Profile("chat", language="plain")
 
@@ -47,12 +75,23 @@ class Admission:
     """One independent call on a Branch, with the calls made inside it. `run` is the call's run once that is
     open; a chat made inside the call is a step of that run and does not wait for the call it is part of.
     `work` is that run while an operation drives it, which is where a tool is called. `answered` are the
-    model's turns that were recorded, until the program is told of them.
+    model's turns that were recorded, until the program is told of them. `asking` is the place among its
+    model's calls that a turn under way holds, when the model may call tools in it.
 
     A chat's run takes no tool call. An operation made inside a chat, by a hook or a context provider, is a
     step of that chat with a run of its own, and has an admission of its own inside the chat's, `outer`."""
 
-    __slots__ = ("_lock", "answered", "branch", "calls", "outer", "run", "steps", "work")
+    __slots__ = (
+        "_lock",
+        "answered",
+        "asking",
+        "branch",
+        "calls",
+        "outer",
+        "run",
+        "steps",
+        "work",
+    )
 
     def __init__(self, branch: Branch, outer: Admission | None = None) -> None:
         self.branch = branch
@@ -60,6 +99,7 @@ class Admission:
         self.run: str | None = None
         self.work: Run | None = None
         self.answered: deque[_turns.Turn] = deque()
+        self.asking: Any = None
         self.calls = 0  # running now, on whatever thread
         self.steps = 0
         self._lock = threading.Lock()
@@ -115,7 +155,7 @@ async def admitted(branch: Branch) -> AsyncIterator[Admission]:
     held.enter()
     try:
         async with turns:
-            with _entered(admission):
+            with entered(admission):
                 yield admission
     finally:
         held.leave()
@@ -130,7 +170,7 @@ def inside(branch: Branch) -> Admission | None:
 
 
 @contextmanager
-def _entered(admission: Admission) -> Iterator[None]:
+def entered(admission: Admission) -> Iterator[None]:
     call = _Call(admission)
     token = _INSIDE.set((*_INSIDE.get(), call))
     try:
@@ -161,7 +201,7 @@ def working(admission: Admission, run: Run) -> Iterator[Admission]:
         admission = Admission(admission.branch, admission.outer or admission)
     admission.run, admission.work = run.id, run
     try:
-        with _entered(admission):
+        with entered(admission):
             yield admission
     finally:  # one started in it may outlive it, and the run takes no more calls
         admission.work = None
@@ -187,12 +227,14 @@ class Held:
         return count
 
 
-class _Watched:
-    """The backend of one chat. It takes a place among its model's calls, and keeps what the backend reported
-    of the call and what the call raised."""
+class Watched:
+    """The backend of one run. It takes a place among its model's calls, and keeps what the backend reported
+    of the call and what the call raised. `admission` is that of a run whose model may call tools: a call to
+    the same model that one of those makes has the place of the turn it is made in, which waits for it."""
 
     def __init__(self, backend: Any, model: Any) -> None:
         self.backend = backend
+        self.admission: Admission | None = None
         self.called = False
         self.error: Exception | None = None
         self.latency_ms: float | None = None
@@ -204,7 +246,10 @@ class _Watched:
         return getattr(self.backend, name)
 
     async def __call__(self, messages: list[Message]) -> Any:
-        async with self._slots:
+        around = any(c.running and c.admission.asking is self._slots for c in _INSIDE.get())
+        async with nullcontext() if around else self._slots:
+            if self.admission is not None:
+                self.admission.asking = self._slots
             self.called = True
             started = time.monotonic()
             before = len(self._reported())
@@ -218,6 +263,8 @@ class _Watched:
                 self.error = e
                 raise
             finally:
+                if self.admission is not None:
+                    self.admission.asking = None
                 self.latency_ms = (time.monotonic() - started) * 1000
                 calls = self._reported()
                 self.envelope = dict(calls[-1]) if len(calls) > before else _said(self.reply)
@@ -256,6 +303,72 @@ def _count(*given: Any) -> int | None:
     return next((n for n in given if type(n) is int and n >= 0), None)
 
 
+def backend_of(model: Any, options: Mapping[str, Any] | None, **run: Any) -> Any:
+    """A backend for one run of `model`, which may be a backend itself. `run` is what `iModel.backend` takes."""
+    if isinstance(model, iModel):
+        return model.backend(options, **run)
+    if options:
+        raise TypeError(
+            f"{', '.join(options)}: a backend given as the model takes its options when it is made"
+        )
+    return model
+
+
+async def opening(
+    branch: Branch,
+    admission: Admission,
+    instruction: Instruction,
+    notices: Notices,
+    *,
+    model: Any,
+    progression: Iterable[Any] | None = None,
+    submitted: bool = True,
+    record: bool = False,
+    feed: Feed | None = None,
+) -> Prepared:
+    """What a run of the Branch is shown first. The hook bus hears of the instruction, and when it is recorded
+    `on_turn` does. A program that follows the run is given it as soon as it is on the Branch."""
+    if submitted:
+        await notices.submitted(instruction)
+    if record:
+        await _turns.asked(branch, admission, instruction)
+    if feed is not None:
+        await branch.msgs.a_add_message(instruction=instruction)
+        feed.put(instruction)
+        if not await feed.taken():  # the model is not asked
+            text = _turns.words(instruction)
+            return Prepared(inputs=(text,) if text else ())
+        progression = [uid for uid in branch.progression if uid != instruction.id]
+    blocks = await _blocks(branch, instruction)
+    # before the compile, so a handler that curates the view shapes the request it precedes
+    await notices.before()
+    return await _prepared(
+        branch,
+        compile_chat(branch, instruction, progression=progression, blocks=blocks, model=model),
+    )
+
+
+async def failed(
+    branch: Branch,
+    model: Any,
+    run: Run | None,
+    backend: Watched,
+    notices: Notices,
+    error: BaseException,
+) -> bool:
+    """Tells of what ended a run, and says whether the model's call failed rather than something of ours."""
+    refused = error is backend.error or isinstance(error, ReplyError)
+    if backend.called:
+        log(branch, model, run, backend)
+    await notices.after(
+        "failed" if refused else "error",
+        error=error,
+        latency_ms=backend.latency_ms,
+        tokens=backend.tokens,
+    )
+    return refused
+
+
 async def chat(
     branch: Branch,
     instruction: Instruction,
@@ -265,23 +378,19 @@ async def chat(
     options: Mapping[str, Any] | None = None,
     submitted: bool = True,
     record: bool = False,
+    feed: Feed | None = None,
 ) -> AssistantResponse:
     """The model's answer to `instruction` after the messages of `progression`, or of the Branch's view.
 
     `options` are for this call, over the model's own. `submitted` says the instruction is a person's or a
     program's own words, which the hook bus is told once. With `record`, the instruction and the answer are
-    the Branch's next two messages once there is an answer, and `on_turn` is told of both.
+    the Branch's next two messages once there is an answer, and `on_turn` is told of both. With `feed` too,
+    the instruction is there before the model is asked, and the feed's program is given each. There is no
+    answer when it closes the feed instead of taking one.
     """
     async with admitted(branch) as admission:
         model = branch.chat_model if model is None else model
-        if isinstance(model, iModel):
-            backend = _Watched(model.backend(options), model)
-        elif options:
-            raise TypeError(
-                f"{', '.join(options)}: a backend given as the model takes its options when it is made"
-            )
-        else:
-            backend = _Watched(model, model)
+        backend = Watched(backend_of(model, options), model)
         notices = Notices(branch, model)
         opened: list[Run] = []
 
@@ -289,49 +398,48 @@ async def chat(
             opened.append(run)
             if admission.run is None:
                 admission.run = run.id
-            if submitted:
-                await notices.submitted(instruction)
-            if record:
-                await _turns.asked(branch, admission, instruction)
-            blocks = await _blocks(branch, instruction)
-            # before the compile, so a handler that curates the view shapes the request it precedes
-            await notices.before()
-            return await _prepared(
+            if feed is not None:
+                feed.admission = admission
+            return await opening(
                 branch,
-                compile_chat(
-                    branch, instruction, progression=progression, blocks=blocks, model=model
-                ),
+                admission,
+                instruction,
+                notices,
+                model=model,
+                progression=progression,
+                submitted=submitted,
+                record=record,
+                feed=feed,
             )
 
         request = RunRequest(prepare=prepare, step=admission.step(_PLAIN.name))
         try:
-            run = await actor_of(branch).run(_PLAIN, request, backend)
-        except BaseException as error:
-            refused = error is backend.error or isinstance(error, ReplyError)
-            if backend.called:
-                _log(branch, model, opened[0], backend)
-            await notices.after(
-                "failed" if refused else "error",
-                error=error,
-                latency_ms=backend.latency_ms,
-                tokens=backend.tokens,
+            run = await actor_of(branch).run(
+                _PLAIN, request, backend, stop=lambda: feed is not None and feed.closed
             )
-            if refused:
+        except BaseException as error:
+            ran = opened[0] if opened else None
+            if await failed(branch, model, ran, backend, notices, error):
                 raise ExecutionError(f"API call failed: {error}") from error
             raise
         finally:
             if isinstance(model, iModel):
                 model.learned(backend.backend)
+        if isinstance(run.outcome, Stopped):
+            return None
         await notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
-        _log(branch, model, run, backend)
-        branch._earlier.appendleft(_held(run))
-        answer = _answer(branch, run, backend)
+        log(branch, model, run, backend)
+        branch._earlier.appendleft(held(run))
+        answer = answer_of(branch, run.id, backend, run.output)
         if record:
-            await branch.msgs.a_add_message(instruction=instruction)
+            if feed is None:
+                await branch.msgs.a_add_message(instruction=instruction)
             await branch.msgs.a_add_message(assistant_response=answer)
             _turns.answered(branch, admission, answer, model)
             if admission.work is None:  # else the operation tells, when the turn is over
                 await _turns.over(branch, admission)
+        if feed is not None:
+            feed.put(answer)
         return answer
 
 
@@ -398,18 +506,13 @@ async def _replayed(branch: Branch, history: tuple[Entry, ...]) -> tuple[str | N
     return None, 0
 
 
-def _held(run: Run) -> Held:
-    return Held(
-        run.id,
-        tuple(
-            (e.kind, e.content, e.meta.get("messages"))
-            for e in run.record.entries
-            if e.kind in (Kind.INPUT, Kind.TEXT)
-        ),
-    )
+def held(run: Run) -> Held:
+    """The conversation it began with, and of a chat the answer too."""
+    said = takewhile(lambda e: e.kind in (Kind.INPUT, Kind.TEXT), run.record.entries)
+    return Held(run.id, tuple((e.kind, e.content, e.meta.get("messages")) for e in said))
 
 
-def _log(branch: Branch, model: Any, run: Run, backend: _Watched) -> None:
+def log(branch: Branch, model: Any, run: Run, backend: Watched) -> None:
     """One log per model call: what the backend reported of it and the ids that lead to what was sent."""
     names = {"provider": getattr(model, "provider", None), "model": getattr(model, "model", None)}
     branch._log_manager.log(
@@ -417,14 +520,15 @@ def _log(branch: Branch, model: Any, run: Run, backend: _Watched) -> None:
     )
 
 
-def _answer(branch: Branch, run: Run, backend: _Watched) -> AssistantResponse:
-    text, envelope = run.output, backend.envelope
-    metadata: dict[str, Any] = {"model_response": envelope, "run": run.id}
+def answer_of(branch: Branch, run: str, backend: Watched, text: str) -> AssistantResponse:
+    """The message that keeps `text`, what the reply says to a reader."""
+    said, envelope = backend.reply, backend.envelope
+    metadata: dict[str, Any] = {"model_response": envelope, "run": run}
     if getattr(backend.reply, "limited", False):
         metadata["stopped_at_output_limit"] = True
-    if not text or text.isspace():
+    if not said or said.isspace():
         metadata["reply_evidence"] = {
-            "text_present": bool(text),
+            "text_present": bool(said),
             "tool_call": bool(envelope.get("tool_calls")),
         }
     return AssistantResponse(

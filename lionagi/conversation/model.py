@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
@@ -26,6 +26,9 @@ from lionagi.backends.openrouter import ChatCompletions
 from lionagi.runtime.spec import Spec
 
 from ._slots import Slots
+
+if TYPE_CHECKING:
+    from lionagi.runtime.actor import Actor
 
 __all__ = ("iModel",)
 
@@ -202,17 +205,25 @@ class iModel:  # noqa: N801
         return self.model or ""
 
     def backend(
-        self, options: Mapping[str, Any] | None = None, *, specs: Sequence[Spec] = ()
+        self,
+        options: Mapping[str, Any] | None = None,
+        *,
+        specs: Sequence[Spec] = (),
+        actor: Actor | None = None,
     ) -> Any:
         """A backend for one run, with a list of calls of its own: the model's options with `options`
         over them, a None taking one back. `specs` are the profile's, offered as the provider's own
-        tools when the model was made with `native_tools`."""
+        tools when the model was made with `native_tools`. `actor` is whose run it is, when the model may
+        act in it: a command-line agent calls the run's commands while it is at work on its turn."""
         if self._base is None:  # made when first needed, since it looks for the agent's program
             self._base = self._command_line()(
                 model=self.model, cli=self.options.get("cli"), timeout=_COMMAND_LINE_TIMEOUT
             )
         merged = {**self.options, **_given_options(options or {})}
         made = replace(_configured(self._base, merged), calls=[])
+        if actor is not None and self.is_cli:
+            of = {f.name: getattr(made, f.name) for f in fields(made) if f.init}
+            return self._command_line(acts=True)(**of, actor=actor)
         if self.native_tools and specs:
             made = replace(made, tools=tuple(specs))
         if hasattr(made, "_input_scale"):
@@ -363,14 +374,14 @@ class iModel:  # noqa: N801
             self.options.setdefault("effort", parts[2].lower())
         return model
 
-    def _command_line(self) -> type[Any]:
+    def _command_line(self, *, acts: bool = False) -> type[Any]:
         if self.provider == "codex":
-            from lionagi.backends.codex import Codex
+            from lionagi.backends.codex import Codex, CodexSession
 
-            return Codex
-        from lionagi.backends.claude_code import ClaudeCode
+            return CodexSession if acts else Codex
+        from lionagi.backends.claude_code import ClaudeCode, ClaudeCodeSession
 
-        return ClaudeCode
+        return ClaudeCodeSession if acts else ClaudeCode
 
 
 # what `to_dict` writes beside the options

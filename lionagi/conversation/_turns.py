@@ -21,7 +21,18 @@ if TYPE_CHECKING:
     from ._chat import Admission
     from .branch import Branch
 
-__all__ = ("ToolCall", "Turn", "answered", "asked", "over", "requested", "words")
+__all__ = (
+    "ToolCall",
+    "Turn",
+    "answered",
+    "asked",
+    "called",
+    "over",
+    "requested",
+    "tell",
+    "turn_of",
+    "words",
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -83,7 +94,7 @@ async def asked(branch: Branch, admission: Admission, instruction: Instruction) 
     if branch._on_turn is None:
         return
     await over(branch, admission)  # the model's turn before it has all its results by now
-    await _tell(
+    await tell(
         branch,
         Turn(
             role="user",
@@ -97,20 +108,22 @@ async def asked(branch: Branch, admission: Admission, instruction: Instruction) 
 
 def answered(branch: Branch, admission: Admission, answer: AssistantResponse, model: Any) -> None:
     """Keeps the model's turn to be told of once it is over: an operation may still run what it calls."""
-    if branch._on_turn is None:
-        return
+    if branch._on_turn is not None:
+        admission.answered.append(turn_of(answer, admission.run, model))
+
+
+def turn_of(answer: AssistantResponse, run: str, model: Any) -> Turn:
+    """The model's turn that `answer` keeps, without the calls it made."""
     said = answer.metadata["model_response"]
-    admission.answered.append(
-        Turn(
-            role="assistant",
-            text=answer.response,
-            run=admission.run,
-            ended=time.time(),
-            message=answer,
-            model=said.get("model") or getattr(model, "model", None),
-            usage=said.get("usage"),
-            cost=said.get("total_cost_usd"),
-        )
+    return Turn(
+        role="assistant",
+        text=answer.response,
+        run=run,
+        ended=time.time(),
+        message=answer,
+        model=said.get("model") or getattr(model, "model", None),
+        usage=said.get("usage"),
+        cost=said.get("total_cost_usd"),
     )
 
 
@@ -120,7 +133,7 @@ async def over(branch: Branch, admission: Admission) -> None:
         turn = admission.answered.popleft()
         # as it is by now: an operation may have had the answer written again
         text, calls = turn.message.response, _calls(branch, turn.message)
-        await _tell(branch, replace(turn, text=text, calls=calls))
+        await tell(branch, replace(turn, text=text, calls=calls))
 
 
 def _calls(branch: Branch, answer: AssistantResponse) -> tuple[ToolCall, ...]:
@@ -132,16 +145,19 @@ def _calls(branch: Branch, answer: AssistantResponse) -> tuple[ToolCall, ...]:
             return tuple(reversed(found))
         message = branch.messages[uid]
         if isinstance(message, ActionResponse):
-            held = message.content
-            result, error = held.output, held.error
-            if error is None and _failed(held):
-                result, error = None, held.output["error"]
-            found.append(
-                ToolCall(name=held.function, arguments=held.arguments, result=result, error=error)
-            )
+            found.append(called(message))
         elif not isinstance(message, ActionRequest):
             found.clear()
     return ()
+
+
+def called(answer: ActionResponse) -> ToolCall:
+    """The call that `answer` is the result of."""
+    held = answer.content
+    result, error = held.output, held.error
+    if error is None and _failed(held):
+        result, error = None, held.output["error"]
+    return ToolCall(name=held.function, arguments=held.arguments, result=result, error=error)
 
 
 def _failed(held: ActionResponseContent) -> bool:
@@ -155,7 +171,7 @@ def _failed(held: ActionResponseContent) -> bool:
     )
 
 
-async def _tell(branch: Branch, turn: Turn) -> None:
+async def tell(branch: Branch, turn: Turn) -> None:
     """One at a time and in order. What the callback raises is raised here."""
     here = asyncio.current_task()
     if branch._hearing is here:

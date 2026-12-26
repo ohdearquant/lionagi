@@ -51,6 +51,13 @@ async def _not_made(
         except Exception:  # what cannot be read is left out of the refusal
             arguments = {}
     args = arguments if isinstance(arguments, dict) else {}
+    await _refused(branch, name, args, error)
+    if not suppress_errors:
+        raise ValueError(error)
+    return ActionResponseModel(function=name or "", arguments=args, output={"error": error})
+
+
+async def _refused(branch: "Branch", name: str | None, args: dict, error: str) -> ActionResponse:
     branch._log_manager.log(
         {"error": error, "function": name, "arguments": args, "branch": str(branch.id)}
     )
@@ -58,15 +65,12 @@ async def _not_made(
         content={"function": name or "", "arguments": args}, sender=branch.id, recipient=branch.id
     )
     await branch.msgs.a_add_message(action_request=request)
-    await branch.msgs.a_add_message(
+    return await branch.msgs.a_add_message(
         action_request=request,
         action_output={"error": error, "function": name, "arguments": args},
         sender=branch.id,
         recipient=branch.id,
     )
-    if not suppress_errors:
-        raise ValueError(error)
-    return ActionResponseModel(function=name or "", arguments=args, output={"error": error})
 
 
 async def _act(
@@ -193,7 +197,13 @@ async def _act(
             # into the denial or the action history either.
             _args = {}
             _request = {"function": _request["function"], "arguments": _args}
-            action_request = ActionRequest(content=_request, sender=branch.id, recipient=branch.id)
+            if (
+                not isinstance(action_request, ActionRequest)
+                or action_request not in branch.messages
+            ):
+                action_request = ActionRequest(
+                    content=_request, sender=branch.id, recipient=branch.id
+                )
             return await denied_response()
     if not await branch.authorize(
         ToolInvocation(

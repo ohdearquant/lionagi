@@ -44,6 +44,9 @@ class Notices:
             )
 
     async def before(self) -> None:
+        """Told once until the call it is before is over."""
+        if self._open:
+            return
         await self._tell("API_PRE_CALL", **self._names())
         self._open = True
 

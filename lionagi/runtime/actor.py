@@ -460,6 +460,9 @@ class RunRequest:
     # input on the actor and returns True, or returns False and the run ends Stopped. With it set, a
     # turn without LNDL is a reply, not idleness.
     wait: Callable[[Run], Awaitable[bool]] | None = None
+    # the first turn with text and no command ends the run as `Success`, the text its output (ADR-0159 D5).
+    # The model is told so in place of OUT{}. In the core language, and without `emits`, `accept` or `wait`
+    answer: bool = False
     # with `wait`: a turn whose commands all landed is the reply too (the work was done on the model's own
     # tools; the turn carried what goes through the runtime). Off, only a turn without commands replies:
     # a console reads a command's result back before it answers the person.
@@ -1027,6 +1030,16 @@ class Actor:
                 f"profile {profile.name!r} is plain, so its model is told of no output, and the request "
                 "names one (`emits` or `accept`)"
             )
+        if request.answer and (
+            profile.language != "core"
+            or request.emits
+            or request.accept is not None
+            or request.wait is not None
+        ):
+            raise ValueError(
+                f"`answer` ends a run with its model's text: profile {profile.name!r} is "
+                f"{profile.language}, and it takes core, with no `emits`, `accept` or `wait`"
+            )
         if request.prepare is not None and (request.inputs or request.history):
             raise ValueError(
                 "a request with `prepare` takes its inputs and its history from it, and names none itself"
@@ -1140,7 +1153,9 @@ class Actor:
                     run.floor = beyond if run.floor is None else min(run.floor, beyond)
                 previous = run.record.latest(Kind.TEXT)
                 said: dict[str, Any] = {"refused": refused} if refused else {}
-                if plain and limited:  # no notification says it, so the entry does
+                if limited and (
+                    plain or request.answer
+                ):  # no notification may say it: the entry does
                     said["limited"] = True
                 m = run.record.append(Kind.TEXT, text, turn=turn_no, **said)
                 run.same_turns = (
@@ -1193,6 +1208,7 @@ class Actor:
                     self.bus.emit("turn.retry", run=run.id, turn=turn_no, error=str(e))
                     continue
                 run.idle_note = None
+                noted = len(run.refused)
                 for var in () if isinstance(program, Script) else program.lvars:
                     # a call written in a value tag runs nothing; say so by name
                     call = _CALL_SHAPED.match(var.value)
@@ -1206,6 +1222,14 @@ class Actor:
                         )
                 for problem in program.problems:
                     run.refused.append(("turn", problem))
+                if request.answer and program.out is not None:
+                    program = dataclasses.replace(program, out=None)
+                    run.refused.append(
+                        (
+                            "OUT",
+                            "this run fills no output; a turn with text and no command is the answer",
+                        )
+                    )
                 failed = None
                 if isinstance(program, Script):
                     walk = _Walk(self, run, subset, m.seq)
@@ -1231,7 +1255,19 @@ class Actor:
                     tasks = self._dispatch(run, program, subset)
                 # what the turn set going: a command started or OUT{} reached, a refused call aside
                 ran = bool(tasks) or program.out is not None
-                if request.wait is not None and not acted and not limited:
+                if request.answer and not acted:
+                    answer = lndl.prose(text)
+                    stray = lndl.stray_tags(text, subset.names())
+                    doubted = bool(stray) or len(run.refused) > noted
+                    # text that may have been meant as a command is asked about once, then taken as it
+                    # is. Cut at the output limit it may be the start of one, so it is not taken
+                    if answer.strip() and not (doubted and (limited or not run.idle_turns)):
+                        run.output, run.outcome = answer, Success(answer)
+                        break
+                    run.idle_turns += 1
+                    if not limited:
+                        run.idle_note = _unanswered(stray, doubted)
+                elif request.wait is not None and not acted and not limited:
                     run.replied = True  # the reply; the other side speaks next
                 elif not spoke or (limited and not ran):
                     # a reply stopped at the output limit is no finished answer: one that set nothing
@@ -1664,7 +1700,7 @@ class Actor:
         await (
             admitted
         )  # set once the whole turn is in `pending`; already set under the default factory
-        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name)
+        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name, args=la.args)
         cancelled: asyncio.CancelledError | None = None
         provenance: dict[
             str, Any
@@ -2264,7 +2300,10 @@ class Actor:
             return [Message("system", head, run=run.id), *shown] if head.strip() else shown
         if run.guidance is None:
             outputs = tuple(spec_name(s) for s in run.request.emits)
-            language = lndl.guidance if run.profile.language == "core" else program_guidance
+            if run.request.answer:
+                language = functools.partial(lndl.guidance, answer=True)
+            else:
+                language = lndl.guidance if run.profile.language == "core" else program_guidance
             parts = [
                 run.profile.system.strip(),
                 language(outputs, commands=subset),
@@ -2280,6 +2319,23 @@ class Actor:
 
     def _fold(self, run: Run, consumed: tuple[Directive, ...] = ()) -> list[ViewEntry]:
         return fold(run.record, protect_input=not run.request.fold_inputs, consumed=consumed)
+
+
+def _unanswered(stray: list[str], doubted: bool) -> str:
+    """What a model whose text would have ended its run is told when it did not."""
+    if not doubted:
+        return (
+            "your last turn held no command and no text; a turn with text and no command is your answer "
+            "and ends the run"
+        )
+    tag = (
+        f"<{stray[0]}> is not a command call, write <lact a1>{stray[0]}(...)</lact>; "
+        if stray
+        else ""
+    )
+    return (
+        f"your last turn was not taken as your answer: {tag}if it was your answer, write it again"
+    )
 
 
 def _model(backend: Any) -> str:

@@ -213,6 +213,10 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._run": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._saved": {
       "layer": "sdk",
       "owner": "conversation"
