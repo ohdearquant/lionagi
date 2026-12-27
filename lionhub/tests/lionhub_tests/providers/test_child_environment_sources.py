@@ -76,7 +76,6 @@ WHOLE_USES = {
 #: a provider's program.
 SPAWNS_WITHOUT_ENV = {
     "lionagi/_paths.py::_find_git_root": TOOL,
-    "lionagi/backends/credentials.py::Keychain._read": TOOL,
     "lionagi/ln/_group_launcher.py::_start_sentinel": "the launcher's own helper",
     "lionagi/ln/_group_launcher.py::main": "becomes the child, in the environment built for it",
     "lionagi/ln/_proc.py::GroupLaunch.spawn._create": "passes on the env its caller names",
@@ -106,7 +105,6 @@ NOT_PASSED = {
     "LIONAGI_OPERATOR_*": "set for the Studio operator's own child",
     "LIONAGI_NOTIFY_*": "set for one notification command",
     "LIONAGI_MCP_*": "settings of the MCP server, and values it sets on one process",
-    "LIONAGI_TOOLS_*": "set for one tool bridge",
     "LIONAGI_HOOK_*": "set for one hook command",
     "LIONAGI_HOOKS_DISPATCH_FAIL_OPEN": "a setting of the hook dispatcher",
     "LIONAGI_AGENT_DEPTH": "set on every child after the list",

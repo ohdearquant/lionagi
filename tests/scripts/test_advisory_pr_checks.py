@@ -87,17 +87,17 @@ TRIGGERS = {
         "pull_request": {"types": PULL_REQUEST_TYPES, "branches": ["main", "master"]},
     },
     "typecheck.yml": {
-        "push": {"branches": ["main", "develop"], "paths-ignore": ["**/*.ipynb"]},
+        "push": {"branches": ["main", "develop", "release/1.x"], "paths-ignore": ["**/*.ipynb"]},
         "pull_request": {
             "types": PULL_REQUEST_TYPES,
-            "branches": ["main", "develop"],
+            "branches": ["main", "develop", "release/1.x"],
             "paths-ignore": ["**/*.ipynb"],
         },
     },
     "issue-links.yml": {
         "pull_request": {
             "types": ["opened", "edited", "reopened", "synchronize", "ready_for_review"],
-            "branches": ["main", "develop"],
+            "branches": ["main", "develop", "release/1.x"],
         },
     },
 }
@@ -1293,7 +1293,6 @@ CI_GATE_CONDITIONAL_GATES = {
     "minimal-import": "imports",
     "compat-deps": "compat",
     "lionrs": "lionrs",
-    "runtime": "runtime",
     "core-without-hub": "code",
 }
 
@@ -1402,16 +1401,6 @@ CI_CHANGES_FILTERS = {
         ".github/workflows/ci.yml",
     ],
     "lionrs": ["lionrs/**", ".github/workflows/ci.yml"],
-    "runtime": [
-        "lionagi/runtime/**",
-        "lionagi/__init__.py",
-        "tests/runtime/**",
-        "tests/conftest.py",
-        "tests/_shared_conftest.py",
-        "pyproject.toml",
-        "uv.lock",
-        ".github/workflows/ci.yml",
-    ],
 }
 CI_CHANGES_OUTPUTS = {
     **{name: f"${{{{ steps.filter.outputs.{name} }}}}" for name in CI_CHANGES_FILTERS},
@@ -1498,25 +1487,25 @@ def test_the_changes_job_keeps_its_path_filters() -> None:
 
 def test_the_changes_job_keeps_its_outputs() -> None:
     # The aggregate reads each conditional job's flag from these outputs. An output
-    # written as a constant (`runtime: 'false'`) reports the inputs unchanged on every
+    # written as a constant (`lionrs: 'false'`) reports the inputs unchanged on every
     # pull request, so the job skips and the skip is accepted.
     assert _parse(_ci_gate_text())["jobs"]["changes"]["outputs"] == CI_CHANGES_OUTPUTS
 
 
 def test_the_changes_job_outputs_pin_refuses_a_constant() -> None:
-    old = "      runtime: ${{ steps.filter.outputs.runtime }}\n"
+    old = "      lionrs: ${{ steps.filter.outputs.lionrs }}\n"
     assert _ci_gate_text().count(old) == 1
-    text = _ci_gate_text().replace(old, "      runtime: 'false'\n", 1)
+    text = _ci_gate_text().replace(old, "      lionrs: 'false'\n", 1)
     assert _parse(text)["jobs"]["changes"]["outputs"] != CI_CHANGES_OUTPUTS
 
 
 def test_a_repeated_filter_name_is_refused(tmp_path: Path) -> None:
     # The filters are a YAML document of their own inside the step; a second
-    # `runtime:` key would silently replace the first under a lenient parser.
-    old = "          runtime:\n"
+    # `lionrs:` key would silently replace the first under a lenient parser.
+    old = "          lionrs:\n"
     assert _ci_gate_text().count(old) == 1
     text = _ci_gate_text().replace(
-        old, "          runtime:\n            - 'docs/**'\n          runtime:\n", 1
+        old, "          lionrs:\n            - 'docs/**'\n          lionrs:\n", 1
     )
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
@@ -1528,14 +1517,13 @@ def test_a_repeated_filter_name_is_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "            - 'lionagi/runtime/**'\n",
         "            - 'apps/studio/**'\n",
         "            - 'uv.lock'\n",
         "            - 'docs/adr/**'\n",
         "            - 'lionrs/**'\n",
         "            - 'lionhub/tests/lionhub_tests/state/conftest.py'\n",
     ],
-    ids=["runtime", "studio", "imports", "adr", "lionrs", "compat"],
+    ids=["studio", "imports", "adr", "lionrs", "compat"],
 )
 def test_the_changes_job_pin_refuses_a_dropped_path(path: str, tmp_path: Path) -> None:
     # One arm per filter, so dropping a path from any of them is caught: a path
@@ -1694,15 +1682,15 @@ def test_no_hard_gate_may_fail_skip_or_cancel_the_aggregate(
     ("results", "outputs", "expected"),
     [
         pytest.param({}, {}, 0, id="all-success"),
-        pytest.param({"runtime": "skipped"}, {"runtime": "true"}, 1, id="conditional-changed-skip"),
+        pytest.param({"lionrs": "skipped"}, {"lionrs": "true"}, 1, id="conditional-changed-skip"),
         pytest.param(
-            {"runtime": "cancelled"}, {"runtime": "true"}, 1, id="conditional-changed-cancel"
+            {"lionrs": "cancelled"}, {"lionrs": "true"}, 1, id="conditional-changed-cancel"
         ),
         pytest.param(
-            {"runtime": "failure"}, {"runtime": "true"}, 1, id="conditional-changed-failure"
+            {"lionrs": "failure"}, {"lionrs": "true"}, 1, id="conditional-changed-failure"
         ),
         pytest.param(
-            {"runtime": "failure"}, {"runtime": "false"}, 1, id="conditional-unchanged-failure"
+            {"lionrs": "failure"}, {"lionrs": "false"}, 1, id="conditional-unchanged-failure"
         ),
         pytest.param({}, None, 1, id="changes-output-missing"),
     ],

@@ -12,16 +12,14 @@ the terminal with the `li` CLI: single agents, parallel fan-outs, and DAG
 flows where an orchestrator plans specialist workers. Built continuously
 since 2023.
 
-> **Direction.** lionagi's underlying architecture is migrating towards lion1,
-> a runtime that now lives in this package as `lionagi.runtime`, while lionagi
-> stays the package you install and import. The migration is backward compatible: public imports, supported call
-> shapes and return types stay as they are, and new capabilities arrive as
-> additions. Removing a public name or behavior, or changing what a default
-> install can do, needs its own versioned compatibility decision. lionagi v1.0
-> is planned for around the end of October 2026. The
-> [roadmap](docs/roadmap.md) sets out the seven steps and the compatibility
-> terms, and
-> [ADR-0125](docs/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md)
+> **Direction.** This is lionagi 1.x, kept on the `release/1.x` branch. It gets
+> security fixes and fixes for data loss for at least six months after lionagi
+> 2.0.0 is released. `lionhub`, Lion Studio and the `li` command ship with 1.x:
+> a program that needs them stays on `lionagi<2`. lionagi 2.0 is developed on the
+> main branch. 1.6.0 warns about the uses that 2.0.0 removes, and names the line
+> of your program and what to use instead. The [roadmap](docs/roadmap.md) says how
+> to prepare, and
+> [ADR-0147](docs/adr/ADR-0147-lionagi-2-on-the-lion1-kernel.md)
 > records the decision.
 
 [Docs](https://ohdearquant.github.io/lionagi/) |
@@ -234,7 +232,7 @@ Perplexity, Groq, OpenRouter): [Providers reference](docs/reference/providers.md
 | [Cookbook](docs/cookbook/) | 5 runnable scenarios: codebase audit, research synthesis, multi-model pipeline, team coordination, resumable background run |
 | [API Reference](docs/api/) | `branch.operate`, `branch.ReAct`, `iModel`, `Session` |
 | [Architecture (DeepWiki)](https://deepwiki.com/ohdearquant/lionagi) | Auto-generated architecture walkthrough |
-| [Roadmap](docs/roadmap.md) | Migration towards lion1, compatibility terms, v1.0 target |
+| [Roadmap](docs/roadmap.md) | The 1.x and 2.0 release lines, and how to prepare for 2.0 |
 | [Contributing](docs/contributing.md) | Dev setup, PR workflow |
 
 ## Optional Extras

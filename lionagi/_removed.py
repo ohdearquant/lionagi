@@ -133,6 +133,10 @@ REMOVED: dict[str, tuple[str, str]] = {
         "an iModel of {provider} that names no model",
         "pass model= when it is made",
     ),
+    "account-routing": (
+        "ANTHROPIC_ACCOUNTS, which spreads calls over accounts with monthly budgets",
+        "unset it and give the model one account's key as api_key=; lionagi 1.x keeps it",
+    ),
     "agent-option": (
         "{names} of {provider}",
         "2.0.0 gives the agent the tools of the Branch and takes model, effort, timeout and env; "
@@ -199,6 +203,7 @@ REMOVED: dict[str, tuple[str, str]] = {
         "MCP servers that speak HTTP with server-sent events",
         "give the server's address for streamable HTTP, or its command",
     ),
+    "flow-loop": ("a flow under {library}", "run it under asyncio, which runs all of 2.0.0"),
     # ADR-0159 Amendment 5
     "service-name": ("lionagi.{name}", f"lionagi.iModel stays; {_FUNCTION}"),
     "persist-refusal": (
@@ -222,6 +227,7 @@ _CARRIERS = (
     "pydantic",
     "pydantic_core",
     "threading",
+    "trio",
 )
 # The packages that ship with 1.x beside this one, which are those the old names lead to.
 _HUB = frozenset(row.new.partition(".")[0] for row in MOVED) - {"lionagi"}
@@ -511,6 +517,8 @@ def check_model(model: Any, given: Mapping[str, Any]) -> None:
     elif base_url and not _reachable(base_url):
         say("imodel-address")
 
+    if provider == "anthropic" and endpoint._account_routing_enabled():
+        say("account-routing")
     if not endpoint.is_cli and not options.get("model"):
         from lionagi.config import settings
 

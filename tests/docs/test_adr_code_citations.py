@@ -55,6 +55,21 @@ ADR_DIR = REPO_ROOT / "docs" / "adr"
 # pin, and the pins are exempt from the list below.
 EDIT_RECORD = "edits/ADR-0126-amendment-9-edits.md"
 
+# The records also describe lionagi 2. Its code is on the main branch and not in the 1.x line.
+ON_MAIN = (
+    "lionagi/backends/",
+    "lionagi/conversation/",
+    "lionagi/handlers/",
+    "lionagi/runtime/",
+    "tests/backends/",
+    "tests/conversation/",
+    "tests/handlers/",
+    "tests/runtime/",
+    "examples/one_chat.py",
+    "scripts/measure_cli_release.py",
+    "tests/scripts/test_measure_cli_release.py",
+)
+
 # Python pins outside the edit record, by record file (relative to docs/adr). A pin is allowed
 # while the cited code has no symbol at the head in that file, or while the sentence says
 # where the code stood at the pinned commit. A new pin fails
@@ -466,6 +481,8 @@ def check_symbols_exist(
     cited: dict[str, set[str]] = {}
     for name, line, m in symbol_tokens(records):
         path, qual = m.group("path"), m.group("name")
+        if path.startswith(ON_MAIN):
+            continue
         listed = m.group(0) in planned.get(name, ())
         cited.setdefault(name, set()).add(m.group(0))
         if path not in cache:
@@ -533,6 +550,8 @@ def check_quotes_unique(records: dict[str, str], source: Source) -> list[str]:
     problems: list[str] = []
     for name, line, m in quote_tokens(records, source):
         path, quote = m.group("path"), m.group("quote")
+        if path.startswith(ON_MAIN):
+            continue
         text = source.head_text(path)
         if text is None:
             problems.append(f"{name}:{line}: {path} is not a tracked file")
@@ -656,7 +675,7 @@ def check_module_paths_exist(records: dict[str, str], source: Source) -> list[st
     return [
         f"{name}:{line}: {path} is not a tracked file"
         for name, line, path in module_tokens(records, source)
-        if path not in tracked
+        if path not in tracked and not path.startswith(ON_MAIN)
     ]
 
 
