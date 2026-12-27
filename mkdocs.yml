@@ -1,6 +1,6 @@
 site_name: LionAGI
 site_description: A Python library for programs that work with language models
-site_url: https://ohdearquant.github.io/lionagi/
+site_url: https://ohdearquant.github.io/lionagi/2.0/
 repo_url: https://github.com/ohdearquant/lionagi
 repo_name: ohdearquant/lionagi
 edit_uri: edit/main/docs/

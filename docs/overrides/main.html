@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 
+{% block announce %}
+  These pages are for lionagi 2.0, a beta. <code>pip install lionagi</code> installs 1.x:
+  <a href="https://ohdearquant.github.io/lionagi/">read the 1.x docs</a>.
+{% endblock %}
+
 {% block extrahead %}
   {{ super() }}
   <link rel="icon" href="{{ 'assets/lionagi-mark.svg' | url }}" type="image/svg+xml">

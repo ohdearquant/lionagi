@@ -2,11 +2,19 @@
 
 ## Two lines
 
-**2.x** is the core library on the `lionagi.runtime` package, developed on `main`.
+| | 1.x | 2.x |
+|--|--|--|
+| Install | `pip install lionagi` | `pip install "lionagi>=2.0.0b1"` |
+| Now | the default, 1.6.0 | a beta, 2.0.0b1 |
+| From 2.0.0, planned for March 2027 | `pip install "lionagi<2"` | the default, `pip install lionagi` |
+
+**2.x** is the core library on the `lionagi.runtime` package, developed on `main`. New features go here. More betas
+may follow, and a name or an argument may still change before 2.0.0.
 [ADR-0147](adr/ADR-0147-lionagi-2-on-the-lion1-kernel.md) records why.
 
 **1.x** carries `lionhub`, Lion Studio and the `li` command beside the 1.x core. It is kept with fixes on the
-`release/1.x` branch until at least 2027-07-01.
+`release/1.x` branch for at least six months after 2.0.0 is final, and until at least 2027-09-30. 1.6.0
+warns of each use that 2.0.0 does not have. A program that is to stay on 1.x should require `lionagi<2`.
 
 ## After 2.0.0
 
