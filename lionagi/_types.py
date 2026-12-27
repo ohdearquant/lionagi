@@ -8,6 +8,8 @@ _SOURCE_MODULES = ("operations.fields", "models", "protocols.types")
 
 def __getattr__(name: str):
     value = _find(name)
+    if name.startswith("_"):
+        return value
     from lionagi._removed import LEFT, warn_removed_name
 
     instead = (

@@ -317,3 +317,4 @@ settings = AppSettings()
 AppSettings._instance = settings
 
 module_leaves(__name__)
+del module_leaves

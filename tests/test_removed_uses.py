@@ -1059,6 +1059,12 @@ def test_what_python_reads_about_a_method_is_not_said():
     assert not heard(lambda: inspect.getdoc(Branch.clone) and None)
 
 
+def test_a_module_that_leaves_answers_as_a_module():
+    assert not hasattr(importlib.import_module("lionagi.models"), "__module__")
+    assert not hasattr(lionagi.types, "__module__")
+    assert heard(lambda: lionagi.types.__all__) == []
+
+
 def test_a_name_that_stays_in_a_module_others_leave_is_not_said():
     def program():
         from lionagi.config import settings  # noqa: F401

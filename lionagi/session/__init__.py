@@ -49,3 +49,4 @@ __all__ = [
 ]
 
 module_leaves(__name__)
+del module_leaves

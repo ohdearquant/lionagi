@@ -547,6 +547,8 @@ class _Leaving(ModuleType):
     that takes it. lionagi's own functions read the names of their module without coming by here."""
 
     def __getattribute__(self, name: str) -> Any:
+        if name == "__module__":  # this class has one, and a module has none
+            raise AttributeError(f"module {self.__name__!r} has no attribute {name!r}")
         value = super().__getattribute__(name)
         if name.startswith("_") or isinstance(value, ModuleType):
             return value

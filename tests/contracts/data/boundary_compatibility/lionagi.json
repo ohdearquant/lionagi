@@ -52,7 +52,7 @@
     ],
     "lionagi/_types.py": [
       "_lazy_type_cache: dict[str, object] = {}",
-      "def __getattr__(name: str):\n    value = _find(name)\n    from lionagi._removed import LEFT, warn_removed_name\n\n    instead = (\n        LEFT[\"lionagi.protocols.types\"].get(name)\n        or LEFT[\"lionagi.models\"].get(name)\n        or \"import it from lionagi.operations.fields\"\n    )\n    warn_removed_name(\"name\", name=name, module=\"lionagi.types\", instead=instead)\n    return value"
+      "def __getattr__(name: str):\n    value = _find(name)\n    if name.startswith(\"_\"):\n        return value\n    from lionagi._removed import LEFT, warn_removed_name\n\n    instead = (\n        LEFT[\"lionagi.protocols.types\"].get(name)\n        or LEFT[\"lionagi.models\"].get(name)\n        or \"import it from lionagi.operations.fields\"\n    )\n    warn_removed_name(\"name\", name=name, module=\"lionagi.types\", instead=instead)\n    return value"
     ],
     "lionagi/settings.py": [
       "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"check_project_settings_file\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"merge_settings_layers\",\n    \"project_search_dirs\",\n    \"project_search_root\",\n    \"settings_layers\",\n    \"user_settings_path\",\n)",
