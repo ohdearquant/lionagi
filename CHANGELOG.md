@@ -205,6 +205,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `Branch.dump_logs` and `Branch.adump_logs` take `persist_path` as text. Only a `Path` worked.
 
+- `python -m lionagi.migration convert` refuses a file that is nested too deeply to read, or whose text no UTF-8 file
+  can hold, and converts the others. It stopped there without a report. It also converts a dict written with
+  `to_dict(mode="db")`, which it called unchanged and 2.0.0 could not load.
+
 ### Security
 
 - An interactive session started or resumed with `li session` no longer inherits every variable of
