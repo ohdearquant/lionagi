@@ -20,15 +20,16 @@ result = await session.flow(builder.get_graph(), max_concurrent=2)
 assert result["operation_results"][report] == "Costs fell and sales rose."
 ```
 
-An operation is the name of a Branch's method, such as `communicate`, `operate` or `ReAct`, and its arguments. What
-the operations before it gave is in the `context` of its instruction.
+An operation is the name of a Branch's method, such as `communicate`, `operate` or `ReAct`, and its arguments. `run`
+gives messages one at a time and cannot be one: call it in [your own operation](#your-own-operations). What the
+operations before it gave is in the `context` of its instruction.
 
 `depends_on` left out chains the operation after the one added before it. `depends_on=[]` says it depends on
 nothing, which is what lets several start together.
 
 ## Which Branch an operation runs on
 
-`branch=` names one, and operations on the same Branch share its conversation and run one at a time. Without it, an
+`branch=` takes a Branch of the Session, or its id. Operations on the same Branch share its conversation and run one at a time. Without it, an
 operation that depends on others runs on a clone of the flow's Branch.
 
 ## What a flow returns
@@ -36,7 +37,8 @@ operation that depends on others runs on a clone of the flow's Branch.
 | Key | Holds |
 |---|---|
 | `operation_results` | each operation's result, by its id |
-| `completed_operations`, `failed_operations`, `skipped_operations` | ids |
+| `completed_operations` | the ids of those that ran, the failed ones too |
+| `failed_operations`, `skipped_operations` | ids |
 | `final_context` | the context the operations shared |
 | `operation_branches` | the Branch each one ran on |
 

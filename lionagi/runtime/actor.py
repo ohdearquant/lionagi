@@ -108,6 +108,7 @@ __all__ = (
     "DEFAULT_HANDLERS",
     "Output",
     "Actor",
+    "seen_through",
 )
 
 # --- what a backend sees ---------------------------------------------------------------------
@@ -1460,8 +1461,13 @@ class Actor:
             "cancelled" if cancelled is not None else ending_of(error),
             error_text(error),
         )
-        # the open call and the run close as what they are (C2, C5); a store that fails here does not
-        # hide what ended the run
+        cancelled = await seen_through(self._close_broken(run, error, call)) or cancelled
+        if cancelled is not None and not isinstance(error, asyncio.CancelledError):
+            raise cancelled from error
+
+    async def _close_broken(self, run: Run, error: BaseException, call: str | None) -> None:
+        """The open call and the run close as what they are (C2, C5). A store that fails here does not hide
+        what ended the run."""
         try:
             if call is not None:
                 why = f"{type(error).__name__}: {error}"
@@ -1469,17 +1475,17 @@ class Actor:
             await self.store.close(run)
         except Exception:  # noqa: S110 -- the error that ended the run is the one the caller hears
             pass
-        if cancelled is not None and not isinstance(error, asyncio.CancelledError):
-            raise cancelled from error
 
     async def _completed(self, run: Run) -> None:
         _unasked(run)
-        await self.store.close(run)
+        cancelled = await seen_through(self.store.close(run))
         self.runs.pop(run.id, None)
         self._deliver(run)
         self.bus.emit(
             "run.completed", run=run.id, outcome=type(run.outcome).__name__, turns=run.turn
         )
+        if cancelled is not None:
+            raise cancelled
 
     # pieces of a turn
 
@@ -2947,14 +2953,21 @@ async def _reaped(run: Run) -> asyncio.CancelledError | None:
     """The abort's reap, seen through whatever else cancels the run meanwhile: a second cancel is held
     until the reap is done, so no command task outlives the run and its cancelled RESULT is on the
     record. It is returned when one arrived."""
-    reap = asyncio.ensure_future(_reap(run))
+    return await seen_through(_reap(run))
+
+
+async def seen_through(work: Awaitable[Any]) -> asyncio.CancelledError | None:
+    """Waits until `work` is over, whatever cancels the caller meanwhile, and answers the last such cancel
+    for the caller to raise. A cancel scope cancels its task again at every wait, so one that ends a run
+    would also cut the write that closes the run's row."""
+    task = asyncio.ensure_future(work)
     cancelled: asyncio.CancelledError | None = None
-    while not reap.done():
+    while not task.done():
         try:
-            await asyncio.wait((reap,))  # never a shield: see `_waited`
+            await asyncio.wait((task,))  # never a shield: see `_waited`
         except asyncio.CancelledError as e:
             cancelled = e
-    reap.result()
+    task.result()
     return cancelled
 
 

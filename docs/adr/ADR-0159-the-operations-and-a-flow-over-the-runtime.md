@@ -237,8 +237,8 @@ Branch now has them:
 - **Privileges** (ADR-0148). A handler that requires one was refused on every Branch, and nothing could grant it.
   `Branch(privileges=...)` names what the Branch may do. Its operations and runs have those and no other, a clone has
   the same, and they are not saved with the Branch. A Branch that names none has none.
-- **The commands that move the view** (ADR-0154). A run that has shown its model more than about 60,000 tokens takes
-  the oldest results out and tells the model that `context.show` brings one back. That command was not offered, so what
+- **The commands that move the view** (ADR-0154). A run that has shown its model more than about 60,000 tokens
+  (**Amendment 9:** or half of what the model may hold, when that is less) takes the oldest results out and tells the model that `context.show` brings one back. That command was not offered, so what
   was read early could not be read again. `run` with tools offers `context.hide`, `context.show` and
   `context.summarize` beside the tools. They act on what the model is shown and on nothing else, so this does not
   change what D5 says of tools. The run's record has them, and the messages of the Branch do not.
@@ -307,6 +307,27 @@ Nothing else in the package used `psutil`, so it is no longer required. Both are
 |---|---|---|
 | `prepare_process_group_env`, `observe_process_group_leader`, `capture_group_witnesses`, `terminate_process_group` and `aterminate_process_group` of `lionagi.ln` | a command started with `start_new_session=True`, whose group ends with `os.killpg` | when it is imported or read from `lionagi.ln` |
 | `OperationManager` of `lionagi.operations.manager` | `Session.register_operation` | when it is imported or read from its module |
+
+## Amendment 9 (2026-12-27): small models, cancelled runs and a store that is full
+
+Three things the record says did not hold in every case. None changes what a 1.x program loses.
+
+**A run on a model with a small limit folds in time (ADR-0154).** The view was folded past 60,000 tokens whatever the
+model may hold. A model whose `max_input_tokens` is less than that ended the run before anything was taken out.
+`Branch.run` now folds past half of the model's limit when that is less than 60,000. The runtime's own default is
+unchanged.
+
+**What ends is closed in its store, whatever cancels meanwhile (D2, D7).** A cancelled run waited for its commands
+through a second cancel (ADR-0149 C4), and the write that closes its row did not. A cancel scope of `anyio`, which a
+flow uses for its operations, cancels again at every wait. So a cancelled flow had its own row closed and left the
+rows of its operations open. The runtime now sees these writes through as it does the commands: the row is written
+first and the cancel is raised after it. A cancel that comes as a run or a flow closes no longer cuts the write. A
+store that never answers holds the caller for as long, so a store over a network has a time limit of its own.
+
+**What a store does not take is a `StoreError` (Amendment 3).** `SqliteStore` raised `sqlite3.OperationalError` when
+its file was locked or the disk was full, and a flow read that as the failure of one operation and went on. It raises
+`StoreError` with the kind `unavailable`, which is new, so the flow stops. A store of a program's own does the same:
+any other error it raises is the operation's.
 
 ## Context
 

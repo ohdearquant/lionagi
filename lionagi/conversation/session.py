@@ -329,7 +329,7 @@ class Session(Node, Relational):
         until it is over: another call there waits.
 
         The flow is a run in `store` and each operation a step of it. What a clone says is told to no
-        `on_turn`; its runs are in the store. The flow stops with a `StoreError` when a run cannot be recorded.
+        `on_turn`; its runs are in the store. The flow stops when the store raises a `StoreError`.
         """
         from lionagi.operations.flow import flow
 

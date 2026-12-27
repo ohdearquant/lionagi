@@ -85,8 +85,12 @@ was recorded stays on the Branch.
 
 ## Long runs
 
-In a long run the oldest results are taken out of what the model is shown, and it is told how to bring one back. The
-Branch and its store keep all of them.
+In a long run the oldest results are taken out of what the model is shown, and it is told how to bring one back. This
+begins at about 60,000 tokens, or at half of the model's `max_input_tokens` when that is less. The Branch and its
+store keep all of them.
+
+The next call on the Branch begins with the whole conversation again. After a very long run that may be more than the
+model takes, and the call is refused before it is sent. Go on with a new Branch and give it what it needs.
 
 ## Read what was recorded
 
