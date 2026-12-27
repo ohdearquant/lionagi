@@ -31,29 +31,3 @@ repos:
       - id: markdownlint-cli2
         args: ["--config", ".markdownlint.jsonc"]
         files: ^(docs/|README\.md|AGENT\.md|CLAUDE\.md|CONTRIBUTING\.md|CHANGELOG\.md)
-
-  # Studio frontend: ESLint (Next.js + TS) + Prettier on staged files.
-  # Skipped if node_modules/ is absent (e.g. fresh checkout); enable with:
-  #   pnpm install --prefix apps/studio/frontend
-  - repo: local
-    hooks:
-      - id: studio-frontend-eslint
-        name: studio-frontend-eslint
-        language: system
-        entry: apps/studio/frontend/scripts/precommit-eslint.sh
-        files: ^apps/studio/frontend/.*\.(ts|tsx|js|jsx|mjs|cjs)$
-        exclude: ^apps/studio/frontend/(node_modules|\.next|out|dist)/
-        pass_filenames: true
-      - id: studio-frontend-prettier
-        name: studio-frontend-prettier
-        language: system
-        entry: apps/studio/frontend/scripts/precommit-prettier.sh
-        files: ^apps/studio/frontend/.*\.(ts|tsx|js|jsx|mjs|cjs|mts|json|css|md|html)$
-        exclude: ^apps/studio/frontend/(node_modules|\.next|out|dist)/
-        pass_filenames: true
-      - id: marketplace-lint
-        name: marketplace-lint
-        language: system
-        entry: scripts/ci.sh lint-marketplace
-        files: ^(marketplace/|\.claude-plugin/)
-        pass_filenames: false

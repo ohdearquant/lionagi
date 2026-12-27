@@ -1239,33 +1239,17 @@
     }
   },
   "requirements": {
-    "ag2": {
-      "layer": "adapter",
-      "owner": "provider_ag2"
-    },
     "aiocache": {
       "layer": "sdk",
       "owner": "model_invocation"
-    },
-    "aiosqlite": {
-      "layer": "adapter",
-      "owner": "state"
     },
     "anyio": {
       "layer": "foundation",
       "owner": "concurrency"
     },
-    "asyncpg": {
-      "layer": "adapter",
-      "owner": "state"
-    },
     "authlib": {
       "layer": "root",
       "owner": "dependency_constraints"
-    },
-    "croniter": {
-      "layer": "root",
-      "owner": "studio"
     },
     "cryptography": {
       "layer": "root",
@@ -1274,10 +1258,6 @@
     "dnspython": {
       "layer": "root",
       "owner": "dependency_constraints"
-    },
-    "fastapi": {
-      "layer": "root",
-      "owner": "studio"
     },
     "fastmcp": {
       "layer": "root",
@@ -1302,14 +1282,6 @@
     "joserfc": {
       "layer": "root",
       "owner": "dependency_constraints"
-    },
-    "json-repair": {
-      "layer": "foundation",
-      "owner": "serialization"
-    },
-    "markdown-it-py": {
-      "layer": "adapter",
-      "owner": "provider_openai"
     },
     "mcp": {
       "layer": "root",
@@ -1343,14 +1315,6 @@
       "layer": "sdk",
       "owner": "graph"
     },
-    "numpy": {
-      "layer": "adapter",
-      "owner": "ruvector"
-    },
-    "ollama": {
-      "layer": "adapter",
-      "owner": "provider_ollama"
-    },
     "opentelemetry-api": {
       "layer": "root",
       "owner": "dependency_constraints"
@@ -1382,10 +1346,6 @@
     "pydantic-settings": {
       "layer": "sdk",
       "owner": "configuration"
-    },
-    "pydapter": {
-      "layer": "adapter",
-      "owner": "state"
     },
     "pygments": {
       "layer": "root",
@@ -1443,17 +1403,9 @@
       "layer": "root",
       "owner": "development"
     },
-    "ruvector": {
-      "layer": "adapter",
-      "owner": "ruvector"
-    },
     "sniffio": {
       "layer": "foundation",
       "owner": "concurrency"
-    },
-    "sqlalchemy": {
-      "layer": "adapter",
-      "owner": "state"
     },
     "starlette": {
       "layer": "root",
@@ -1492,10 +1444,6 @@
     "urllib3": {
       "layer": "root",
       "owner": "dependency_constraints"
-    },
-    "uvicorn": {
-      "layer": "root",
-      "owner": "studio"
     },
     "xmltodict": {
       "layer": "adapter",

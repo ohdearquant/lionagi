@@ -5,141 +5,22 @@ development, and pre-commit. Workflows select a command and set policy through
 environment variables.
 The main CI and release test matrices run pytest through it. Other steps
 call pytest directly, among them the documentation contract tests in CI and in
-the docs deploy, the serial performance tests, the compatibility-mode tests,
-the lion1 package jobs, the agent workbench image test, and the release repair
-path for older tags.
+the docs deploy, the serial performance tests and the `lionagi.runtime` jobs.
 
-## Release images
+## Release
 
-The Release workflow resolves one published `v<version>` release to a full
-commit SHA. Its test matrix, wheel publisher and container build all check out
-that SHA. The tag must match the source package's version. A new release event
-also requires the tag to match the event's commit; it can publish a wheel that
-does not exist on PyPI yet. For release events, the image job waits for the
-wheel publisher to finish, then checks PyPI for a non-yanked wheel. A failed
-publisher result does not skip that check: an upload can reach PyPI even when
-the client reports failure or a retry reports an existing file. The source and
-test jobs must still succeed. A missing or yanked wheel prevents image publication.
-A failed upload job still leaves the overall workflow failed even if its image
-is subsequently published.
+The Release workflow resolves the published `v<version>` release to a full commit
+SHA. The tag must match the source package's version and the event's commit. The
+test matrix runs `scripts/ci.sh test-python` at that tag on Python 3.11 through
+3.14, with the same selection as CI's non-coverage lane, and the wheel is built
+from the same SHA after every leg has passed. A failed upload leaves the run red;
+rerun the release-event run to try the upload again.
 
-Release events run `scripts/ci.sh test-python` at the resolved tag using the
-same selection as CI's non-coverage lane. Tags with major version 1 or higher
-test Python 3.11 through 3.14. Historical 0.x tags test Python 3.10 through 3.14.
-That selection excludes tests from the dedicated performance and quarantine
-lanes. Each leg pins uv to its matrix interpreter.
-
-To repair a missing container image, dispatch `release.yml` **from the default
-branch**, with the published version as its `version` input, without `v`. The
-current workflow helpers run from the dispatch commit, while the build context
-comes from the released commit. A repair does not run the wheel publisher. It
-also retains that release's Dockerfile; package, frontend or Dockerfile changes
-require a new release rather than republishing changed source under an old tag.
-The rebuild still resolves its base images, apt packages and Python dependencies
-on the dispatch day, so a repaired image matches the released one in the source
-it builds from, not byte for byte. The image job waits on the test job, so a
-repair also reruns the released commit's test matrix and a red test there blocks
-the image repair. Manual repairs use the historical pytest path (Python 3.10–3.13 for a 0.x tag,
-3.11–3.14 from 1.0.0) so they can run against tags that predate the current test setup.
-The manual repair requires all of:
-
-- A published, non-draft GitHub release with the exact version tag.
-- A matching package version in the released `pyproject.toml`.
-- A non-yanked wheel for that exact version on PyPI.
-- A successful `deploy` job and `Publish package to PyPI` step in a release-event
-  run of `release.yml` at the same tag and commit. Earlier successful attempts
-  count when a later retry fails because the wheel was already uploaded.
-
-The last check uses retained Actions history as evidence that the repository's
-release workflow published this commit: it reads the run's workflow path, job
-name and step name, and it does not compare that run's workflow file against the
-default branch. It is not a cryptographic attestation of wheel contents: it
-relies on that workflow testing and uploading its run's source. Missing or
-expired publication history refuses a manual repair; it does not prevent a new
-release event from publishing normally. A release whose wheel never reached PyPI
-is the other case: rerun its release-event run so the deploy job retries the
-wheel upload, and the image job runs after it. A moved tag without matching
-publication evidence is refused. If an upload reached PyPI
-but no attempt recorded a successful upload, a default-branch repair is refused
-with `no successful release workflow wheel upload binds this tag to its commit`.
-This refusal depends on the missing upload record alone, so it applies whether or
-not that release's image job also failed, for example during Buildx setup.
-Dispatching a repair cannot recover this case. For release-event
-runs that already include this workflow version, rerun the original release-event
-workflow to retry its image job while GitHub still permits a rerun. That path
-compares the tag with the recorded event commit and source package version, then
-checks the actual PyPI wheel, without requiring a successful upload-step
-conclusion. If wheel upload is retried after PyPI accepted it, the duplicate
-upload can still fail and leave the run red even when the image publishes.
-An older run does not gain this recovery behavior by rerunning:
-[reruns retain their original workflow and commit](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
-and are subject to GitHub's rerun limits.
-
-The default-branch dispatch check is a process guard inside the workflow and
-helper code. With that code unchanged, a branch dispatch is rejected before
-tests, and the image is built from the release commit. A maintainer able to
-change the workflow or helper can remove the guard; this is not an external
-default-branch deployment restriction. No GitHub environment rule is assumed.
-The guard constrains only the copy of the workflow it runs in: a principal with
-branch-push and workflow-dispatch rights can run a branch copy of `release.yml`
-that publishes arbitrary content under an existing version tag and `latest`, and
-that copy's jobs can still reach the repository secrets the release path uses.
-The guard binds the published source to the released commit only for the
-workflow on the default branch.
-Both paths trust this repository's publication workflow and do not prove that
-PyPI wheel bytes equal the checked-out source.
-
-The docker job uses the shared `lion-studio-image` concurrency group with
-`cancel-in-progress: false` and a 60-minute timeout. The source/PyPI revalidation,
-image push, and registry verification occupy one slot, so an older repair cannot
-make its latest-tag decision before a newer image job and then overwrite that
-job's push. With this default concurrency
-configuration, GitHub keeps at most one pending job in the group; a newly
-queued job can cancel and replace an older pending job even though
-`cancel-in-progress` is false. The displaced release can therefore finish red
-without publishing an image. The daily `Image matches PyPI` workflow detects a
-missing current-version image or stale `latest`. Rerun the displaced release-event
-run (Actions, then the run, then `Re-run all jobs`) to recover its image while
-reruns remain available. That control also reruns the run's `deploy` job, which
-re-attempts `twine upload`; when PyPI already has the wheel the duplicate upload
-can fail and leave the run red even though the image publishes (see the
-duplicate-upload caveat above). If a manual repair was displaced, dispatch it
-again from the default branch when its evidence is retained.
-Avoid overlapping recovery dispatches so they do not replace another pending job.
-See
-[GitHub's concurrency behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-The daily check compares the version PyPI currently serves; it does not detect
-every missing older-version image, so check a displaced older release separately.
-
-Inside that slot, the workflow rechecks the source binding and PyPI version
-before building. It publishes the version tag, and updates `latest` only when
-PyPI reports that version as its current default at revalidation. The push
-replaces that version tag if it already exists; nothing reads the registry first,
-so treat the dispatch as a rebuild for a version, not only as a repair, and
-expect the tag's digest to change. PyPI's version index can lag a fresh upload,
-so a release whose own version is not yet the version PyPI reports as current
-leaves `latest` untouched on that run; the daily `Image matches PyPI` check names
-`latest` as stale, and a later image run whose revalidation reads the advanced
-version moves it. Nothing schedules that run: it is the next release's image
-job or a manual default-branch dispatch for that version. Older versions and
-prereleases that PyPI does not select therefore leave `latest` alone. This
-serializes these image jobs, not external publishers or wheel publication; PyPI
-can advance while an image builds, before its newer image job runs.
-
-The image carries its version and source SHA as OCI labels. Before releasing
-the concurrency slot, verification compares registry manifest digests with the
-digest returned by this run's image build, including `latest` when published.
-A pre-existing version tag cannot make a failed build pass. The separate
-`verify-image` job rejects skipped, cancelled or failed docker jobs, and requires
-successful digest verification and a valid build digest. The in-slot registry
-verifier runs only after the image build was attempted, preserving an earlier
-source or wheel refusal as the cause of failure. The final gate does not reread
-tags after releasing the slot. A later image publication cannot invalidate an earlier
-run's completed registry check.
-
-`tests/scripts/test_release_image.py` exercises the production resolver with
-mock GitHub/PyPI metadata, verifies workflow source wiring, and runs the registry
-verification shell with mock HTTP responses. These checks do not publish images.
+Releases of the 1.x line are made from the `release/1.x` branch, whose own Release
+workflow also publishes the Studio container image. GitHub starts scheduled and
+deployment workflows from the default branch only, so three workflows that serve
+1.x are kept here: `image-matches-pypi.yml`, `studio-vercel-deploy.yml` and
+`studio-post-deploy-smoke.yml`.
 
 ## Test lanes
 
@@ -149,19 +30,6 @@ requests run Python 3.11 and 3.14. The full set also runs on pushes to `main` an
 branch shows on the pull request that takes that branch into `main`.
 Manual runs of the required workflow can request 3.11 and 3.14 only.
 Python 3.11 carries coverage on pushes and manual runs, never on pull requests.
-
-Each Python version runs as three jobs, one per shard of the suite, because a
-hosted runner has two physical cores and the whole suite in one job took 26 to
-39 minutes. `scripts/test_shards.py` defines the shards: `tests` runs `tests/`,
-`lionhub` runs the lionhub `serve` and `orchestration` test trees, and `rest`
-runs every other configured test root with those directories ignored, so a test
-directory added later runs in `rest` without an edit. Each shard checks its own
-JUnit report against its own collection, and `ci-gate` requires the `test` job,
-which succeeds only when every shard does. `tests/scripts/test_test_shards.py`
-fails when a test file lands in no shard or in two, or when the matrix in
-`ci.yml` stops naming every shard. On a 3.11 push each shard uploads its own
-coverage report and Codecov merges them for the commit. A pull request into `main`
-and a push run twelve test jobs, any other pull request six. `scripts/ci.sh test-python --shard <name>` runs one shard locally.
 
 The required marker expression is:
 
@@ -186,20 +54,9 @@ The separate `quarantine` job runs only `flaky_quarantine` tests on Python 3.12.
 It is `continue-on-error` and intentionally absent from `ci-gate`; its result is
 visible but cannot block a merge. `performance` and `publish` are not among
 `ci-gate`'s needs either. `ci-gate` is fail-closed for every job it needs: each
-hard gate must succeed, and the six path-filtered gates (Studio Docker, minimal
-import, no eager heavies, compatibility mode on dependency versions, lionrs and
-lion1) may skip only when the `changes` job succeeded and reported their inputs
-unchanged.
-
-The `compat-deps` job runs `tests/state/test_compatibility_*.py` against pinned
-aiosqlite and SQLAlchemy releases instead of the versions in `uv.lock`, because
-`pyproject.toml` admits more than the locked pair and compatibility mode installs
-its SQLite authorizer through both libraries. It syncs the lock, replaces the two
-packages with the row's versions, and asserts the versions the interpreter
-reports before pytest starts; every later `uv run` there passes `--no-sync`, as
-a sync would restore the locked versions. SQLAlchemy 2.1 requires Python 3.11 or
-later, so the rows that use it start at 3.11. Add a row when either library
-releases a version inside the supported range that no row covers.
+hard gate must succeed, and the two path-filtered gates (`minimal-import` and
+`runtime`) may skip only when the `changes` job succeeded and reported their
+inputs unchanged.
 
 ## Quarantine lifecycle
 
@@ -341,8 +198,7 @@ runs from, and `.env` under `LIONAGI_HOME`, which the redirect above points at t
 test home; the repo keeps none of them, and no test module loads a `.env` of its own
 except `tests/test_home_dotenv.py`, which writes the test home's `.env`, removes it
 afterwards, and skips rather than replace one a `LIONAGI_TEST_HOME` already holds. `test_an_exported_store_url_reaches_neither_the_suite_nor_its_children`
-checks the removal from outside, opening the default store in a child process
-for each spelling, and
+checks the removal from outside for two spellings, and
 `test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run`
 checks the refusal.
 

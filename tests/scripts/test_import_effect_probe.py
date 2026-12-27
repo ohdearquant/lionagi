@@ -134,22 +134,6 @@ class ObserverTests(unittest.TestCase):
             with self.subTest(mode=mode, flags=flags):
                 self.assertEqual(probe.open_access(mode, flags), expected)
 
-    def test_checkout_lionhub_source_precedes_installed_package(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "checkout"
-            checkout_package = root / "lionhub" / "src" / "lionhub"
-            checkout_package.mkdir(parents=True)
-            (checkout_package / "__init__.py").write_text("", encoding="utf-8")
-            installed = Path(directory) / "installed"
-            installed_package = installed / "lionhub"
-            installed_package.mkdir(parents=True)
-            (installed_package / "__init__.py").write_text("", encoding="utf-8")
-            paths = probe.checkout_paths(str(root)) + [str(installed)]
-            self.assertEqual(paths[:2], [str(root), str(root / "lionhub" / "src")])
-            spec = importlib.machinery.PathFinder.find_spec("lionhub", paths)
-            self.assertEqual(Path(spec.origin), checkout_package / "__init__.py")
-            self.assertEqual(probe.checkout_paths(str(installed)), [str(installed)])
-
     def test_read_under_explicit_root_and_callsite(self):
         self.observer.audit("open", ("/nonexistent-account/source/reader.py", "r", os.O_RDONLY))
         event = self.observer.events[-1]

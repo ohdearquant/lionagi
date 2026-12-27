@@ -1,6 +1,0 @@
-{
-  "attachment_protocol": 1,
-  "requires": {
-    "lionagi": ">=1.0.0,<2.0"
-  }
-}

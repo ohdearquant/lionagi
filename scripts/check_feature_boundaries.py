@@ -76,19 +76,12 @@ def module_files(root: Path) -> dict[str, Path]:
 
 
 def lionhub_targets(root: Path) -> set[str]:
-    """Enumerate graph targets without assigning or scanning their source."""
-    base = root / "lionhub" / "src"
-    package = base / "lionhub"
-    if not package.is_dir():
-        raise ManifestError("lionhub graph target tree is missing")
+    """The modules of lionhub that lionagi's move table and lazy imports name. Their source is on the 1.x branch."""
     names = {"lionhub"}
-    for path in sorted(package.rglob("*.py")):
-        parts = list(path.relative_to(base).with_suffix("").parts)
-        if parts[-1] == "__init__":
-            parts.pop()
-        names.add(".".join(parts))
-        for count in range(1, len(parts)):
-            names.add(".".join(parts[:count]))
+    for path in sorted((root / "lionagi").rglob("*.py")):
+        for name in re.findall(r"\blionhub(?:\.[a-z_0-9]+)+", path.read_text(encoding="utf-8")):
+            parts = name.split(".")
+            names.update(".".join(parts[:count]) for count in range(1, len(parts) + 1))
     return names
 
 

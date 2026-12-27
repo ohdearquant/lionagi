@@ -176,10 +176,6 @@ cython_debug/
 performance_results.json
 coverage.json
 
-# Studio frontend build artifacts
-apps/studio/frontend/.next/
-apps/studio/frontend/node_modules/
-
 # Consultation / review artifacts (not source of truth)
 DESIGN_REVIEW*.txt
 ADR_REVIEW*.txt
@@ -196,4 +192,3 @@ codex_review_*.md
 /fleet-*.png
 /fleet-*.md
 
-.pnpm-store/

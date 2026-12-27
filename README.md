@@ -263,7 +263,7 @@ multi-agent orchestration:
 claude /plugin marketplace add ohdearquant/lionagi
 ```
 
-Full plugin list: [marketplace/README.md](marketplace/README.md).
+Full plugin list: [marketplace/README.md](https://github.com/ohdearquant/lionagi/blob/release/1.x/marketplace/README.md).
 
 ## Community
 

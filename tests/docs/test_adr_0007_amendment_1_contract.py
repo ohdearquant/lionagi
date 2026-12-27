@@ -548,7 +548,6 @@ def test_header_carries_the_required_implementation_status() -> None:
 # --- what the record says the code does today ------------------------------
 
 _PREPARE = "lionagi/operations/chat/_prepare.py"
-_CONTEXT = "lionhub/src/lionhub/tools/context/context.py"
 _BRANCH = "lionagi/session/branch.py"
 _PROVIDERS = "lionagi/protocols/context_providers.py"
 _CODEX = "lionhub/src/lionhub/providers/openai/codex.py"
@@ -583,52 +582,13 @@ def test_the_empty_content_guard_tests_the_current_turn() -> None:
     )
 
 
-def test_eviction_path_and_its_metadata_key_are_where_cited() -> None:
-    _in_symbol(
-        _CONTEXT,
-        "ContextTool.bind._ensure_cp",
-        'if "current_progression" not in branch.metadata:',
-        'branch.metadata["current_progression"] = cp',
-    )
-    _in_symbol(
-        _CONTEXT,
-        "ContextTool.bind.context_tool",
-        'if action == "evict":',
-        "cp.exclude(uids)",
-        'if action == "evict_action_results":',
-        "cp.exclude(to_evict)",
-    )
+def test_the_eviction_metadata_key_is_read_where_cited() -> None:
     _in_symbol(
         _BRANCH,
         "Branch.progression",
         "agent-managed subset",
         'cp = self.metadata.get("current_progression")',
     )
-
-
-def test_compaction_path_replaces_a_span_with_one_summary() -> None:
-    _in_symbol(
-        _CONTEXT,
-        "ContextTool.bind.context_tool",
-        'if action == "compact":',
-        "[CONTEXT COMPACTION]",
-        "cp.insert(summary_at, note.id)",
-        "cp.exclude(collapse)",
-    )
-
-
-def test_codex_omission_markers_are_the_three_cited_shapes() -> None:
-    _in_symbol(_CODEX, "_cut_text", "[output truncated:", "characters omitted here]")
-    _in_symbol(
-        _CODEX,
-        "_bounded_leaves",
-        "items not shown]",
-        'note = "[omitted]"',
-        "keys not shown",
-    )
-    # The file-change echo repeats the mapping's shape; its payload is the
-    # ``{"omitted": ...}`` entry the amendment now names as its own shape.
-    _in_symbol(_CODEX, "_bounded_changes", '{"omitted":', "changes not shown")
 
 
 def test_amendment_counts_three_codex_marker_shapes_and_cites_each() -> None:
@@ -682,10 +642,6 @@ def test_react_context_removal_is_listed_in_the_starting_state() -> None:
         "_without_context(ins, shown)",
         "_without_context(msg, shown) if i in leave_out else None",
     )
-
-
-def test_the_file_change_echo_call_site_is_where_cited() -> None:
-    _in_symbol(_CODEX, "stream_codex_cli", "_bounded_changes(changes)")
 
 
 def test_amendment_cites_the_value_error_guard_by_symbol() -> None:
@@ -756,11 +712,6 @@ def test_the_registry_and_counters_are_where_cited() -> None:
     _in_symbol(
         _BRANCH, "Branch.last_context_report", "def last_context_report(self):", "``skipped``"
     )
-    _in_symbol(
-        "lionhub/src/lionhub/serve/cli/monitor.py",
-        "_format_khive_injection_line",
-        '"blocks_injected",',
-    )
 
 
 def test_the_untyped_authority_and_budget_shapes_are_where_cited() -> None:
@@ -779,11 +730,6 @@ def test_the_untyped_authority_and_budget_shapes_are_where_cited() -> None:
         "return lookup_context_window(",
     )
     _in_symbol(budget, "get_token_budget", "def get_token_budget(branch: Branch)")
-    _in_symbol(
-        "lionhub/src/lionhub/agent/nudge.py",
-        "NudgeEngine._build_context",
-        "get_token_budget(self.branch)",
-    )
     assert "the model-window lookup" in _normalized(_amendment_body())
 
 

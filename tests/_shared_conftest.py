@@ -108,10 +108,6 @@ for _name in [
 ]:
     del os.environ[_name]
 
-# A suite run by an agent lionagi started inherits that agent's depth, and lionagi reads it once
-# at import, so it goes before anything imports lionagi; _outside_any_agent below covers the rest.
-os.environ.pop("LIONAGI_AGENT_DEPTH", None)
-
 # The provider layer reads $CODEX_HOME (global codex config and config
 # profiles). Tests must never see the developer's real ~/.codex OR an
 # externally exported CODEX_HOME: a machine-local model_reasoning_effort would
@@ -196,21 +192,6 @@ def _keep_the_interpreter_default_sigpipe():
             signal.signal(signal.SIGPIPE, previous)
 
 
-@pytest.fixture(autouse=True)
-def _no_child_env_notice():
-    """The child_env notice is logged by whichever launch comes first in the process, so any test
-    that reads the log could find it. Yields a call that lets it through, for a test of the notice."""
-    import logging
-
-    def drop(record):
-        return not str(record.msg).startswith("child_env: under mode allow-list")
-
-    log = logging.getLogger("lionagi.providers._cli_subprocess")
-    log.addFilter(drop)
-    yield lambda: log.removeFilter(drop)
-    log.removeFilter(drop)
-
-
 # Hypothesis: coverage instrumentation (5-10x slowdown) makes the default
 # 200ms deadline trip on async property tests. Register a "ci" profile with
 # no deadline and load it whenever coverage is active or CI=true.
@@ -263,102 +244,6 @@ def write_plugin(plugin_home):
         return bundle
 
     return _write
-
-
-@pytest.fixture(autouse=True)
-def _outside_any_agent(monkeypatch: pytest.MonkeyPatch):
-    """Run every test as if the suite had been started by hand, outside any agent.
-
-    A suite an agent runs inherits that agent's depth and runs under its
-    process, so every test that starts a CLI child in this process would be refused as a nested
-    agent. Tests of that refusal set their own depth and ancestry. A test that starts lionagi in
-    a subprocess is not covered: the child reads its real ancestry and, under an agent, is
-    refused, which is the behaviour, not a fault of the test.
-    """
-    # setenv first so teardown also removes a depth a test's stamp writes straight into
-    # os.environ: delenv alone records nothing to restore when the name was absent.
-    monkeypatch.setenv("LIONAGI_AGENT_DEPTH", "0")
-    monkeypatch.delenv("LIONAGI_AGENT_DEPTH")
-    try:
-        from lionhub.providers import _subagent_admission
-    except ImportError:
-        # Without the hub nothing in this process starts a CLI agent, so no admission state
-        # is left to clear.
-        return
-
-    monkeypatch.setattr(_subagent_admission, "_INHERITED_AGENT_DEPTH", 0)
-    monkeypatch.setattr(_subagent_admission, "_ancestor_agent_depth", lambda: (0, None))
-    monkeypatch.setattr(_subagent_admission, "_child_agent_depth", 1)
-
-
-@pytest.fixture(autouse=True)
-def _contain_the_frontend_dist_variable(monkeypatch: pytest.MonkeyPatch):
-    """Stop the CLI's frontend-dist path from following every later test.
-
-    ``studio/cli.py`` sets ``LIONAGI_STUDIO_FRONTEND_DIST`` directly in
-    ``os.environ`` on the production start path -- correctly, since the app
-    reads it at import to decide whether to mount the SPA. But a test that
-    drives that path leaves the variable set for every later test in the same
-    worker, and those tests then build an app with the SPA mounted without
-    asking for one.
-
-    The failures that causes do not look like leakage. The SPA's 404 handler
-    answers unrouted paths with the shell at 200, and mounting it registers an
-    extra route, so what shows up is a traversal assertion getting 200 instead
-    of 404 in one file and a route-count baseline off by one in another --
-    both far from the test that actually set the variable, and both dependent
-    on execution order, so neither reproduces when its own file is run alone.
-
-    This removes an inherited value before each test. If the name was already
-    absent, ``delenv`` records no original value to restore, so a later raw
-    write to ``os.environ`` must be cleaned up by that test. Tests that want
-    the SPA mounted should use ``monkeypatch.setenv`` so teardown restores the
-    prior value.
-    """
-    monkeypatch.delenv("LIONAGI_STUDIO_FRONTEND_DIST", raising=False)
-
-
-@pytest.fixture(autouse=True)
-def _no_child_sandbox_by_default(monkeypatch: pytest.MonkeyPatch):
-    """Keep the CLI child sandbox out of tests that do not ask for it.
-
-    The sandbox is on by default, so every Claude Code argv would gain a ``--settings`` flag
-    and a ``claude --version`` probe, and the policy would be read from the developer's own
-    ``~/.lionagi/settings.yaml``. This makes the settings source answer "disabled" for each
-    test. Tests of the sandbox itself pass their settings explicitly or restore the real
-    source.
-    """
-    try:
-        import importlib
-
-        child_sandbox = importlib.import_module("lionhub.agent.child_sandbox")
-    except ImportError:
-        return
-    monkeypatch.setattr(
-        child_sandbox, "_global_settings", lambda: {"child_sandbox": {"enabled": False}}
-    )
-
-
-@pytest.fixture(autouse=True)
-def _close_the_scheduler_store():
-    """Close the store connection the process-wide scheduler keeps open.
-
-    Any schedule write opens it, and only a daemon shutdown closes it. Left open, its worker
-    thread outlives the test's event loop and can fail an unrelated test later on.
-    """
-    yield
-    engine = sys.modules.get("lionhub.orchestration.scheduler.engine")
-    service = getattr(getattr(engine, "scheduler", None), "_svc", None)
-    if getattr(service, "_db", None) is None:
-        return
-    import asyncio
-
-    # A loop of its own: asyncio.run would clear the thread's current loop for later tests.
-    loop = asyncio.new_event_loop()
-    try:
-        loop.run_until_complete(service.close())
-    finally:
-        loop.close()
 
 
 @pytest.fixture(autouse=True)
@@ -438,21 +323,6 @@ def ensure_fake_lionagi(monkeypatch):
     sys.modules["lionagi.protocols.graph"] = graph_mod
     sys.modules["lionagi.protocols.graph.node"] = node_mod
     yield
-
-
-@pytest.fixture(scope="session")
-def mod_paths():
-    """Resolve module paths from env vars (UUT_CHUNK_MOD, UUT_API_MOD, UUT_SCHEMA_MOD)."""
-    import os
-
-    return {
-        "chunk_mod": os.getenv("UUT_CHUNK_MOD", "lionhub.tools.chunking.chunk"),
-        "api_mod": os.getenv("UUT_API_MOD", "lionhub.tools.chunking.process"),
-        "schema_mod": os.getenv(
-            "UUT_SCHEMA_MOD",
-            "lionagi.libs.schema.load_pydantic_model_from_schema",
-        ),
-    }
 
 
 # =============================================================================

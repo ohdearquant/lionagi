@@ -87,17 +87,6 @@ def test_published_digest_names_the_mapping_file(mapping):
     assert (mapping.source_release, mapping.target_release) == ("1.5.0", "2.0.0")
 
 
-def test_mapping_file_matches_its_generator():
-    result = subprocess.run(
-        [sys.executable, "scripts/generate_migration_mapping.py", "--check"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 def test_module_runs_as_a_file_on_its_own(tmp_path):
     shutil.copy(PACKAGE / "convert.py", tmp_path)
     shutil.copy(PACKAGE / conv.MAPPING_FILE, tmp_path)

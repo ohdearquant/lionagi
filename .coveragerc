@@ -4,12 +4,9 @@ parallel = true
 concurrency = thread,multiprocessing
 omit =
     tests/*
-    lionhub/src/lionhub/serve/cli/*
     lionagi/service/connections/providers/*
     lionagi/service/third_party/*
     lionagi/operations/_visualize_graph.py
-    lionhub/src/lionhub/tools/file/reader.py
-    lionhub/src/lionhub/tools/types.py
     lionagi/_types.py
     lionagi/version.py
 

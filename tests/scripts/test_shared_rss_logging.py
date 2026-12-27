@@ -56,8 +56,6 @@ def test_shared_hook_probe(request, pytestconfig):
             "-q",
             "--skip-missing-deps",
             __file__,
-            "lionhub/tests/lionhub_tests/serve/cli/test_machine_envelope.py",
-            "apps/studio/backend/tests/lionagi_studio_tests/server/test_served_version_tracks_the_package.py",
             str(probe),
             "-k",
             "test_shared_hook_probe",

@@ -56,10 +56,9 @@ def test_quarantine_manifest_parses_metadata_and_signature_delimiters(tmp_path: 
     ("nodeid", "valid"),
     [
         ("tests/example/test_case.py::test_one", True),
-        ("lionhub/tests/example/test_case.py::test_one", True),
-        ("lionhub/tests/../other/test_case.py::test_one", False),
-        ("lionhub/test/example.py::test_one", False),
-        ("lionhub/tests/example/test_case.py", False),
+        ("tests/../other/test_case.py::test_one", False),
+        ("test/example.py::test_one", False),
+        ("tests/example/test_case.py", False),
     ],
 )
 def test_quarantine_requires_a_test_under_a_test_root(tmp_path, nodeid, valid):
@@ -324,52 +323,6 @@ def test_ci_gate_runs_and_reads_its_inputs_regardless_of_dependency_results() ->
 
     assert gate["if"].strip() == "${{ always() }}"
     assert gate["steps"][0]["env"]["NEEDS_CONTEXT"].strip() == "${{ toJSON(needs) }}"
-
-
-def test_the_studio_filter_covers_every_input_to_the_studio_image() -> None:
-    # studio-docker may skip when the studio filter reports no image-relevant
-    # change, so a build input the filter does not match is a path to a green
-    # gate over an image that would not build. The inputs are derived from the
-    # Dockerfile itself rather than restated here, plus the context-control
-    # file, which is an input precisely because it decides what the build
-    # context contains: a root .dockerignore excluding a COPY source makes the
-    # build fail while matching none of the source paths.
-    import re
-
-    import yaml
-
-    jobs = yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]
-    filters = yaml.safe_load(jobs["changes"]["steps"][1]["with"]["filters"])
-    studio_rules = filters["studio"]
-
-    def covered(path: str) -> bool:
-        for rule in studio_rules:
-            if rule == path:
-                return True
-            if rule.endswith("/**") and path.startswith(rule[:-2]):
-                return True
-        return False
-
-    dockerfile = (REPO_ROOT / "apps/studio/Dockerfile").read_text()
-    sources: list[str] = []
-    for line in dockerfile.splitlines():
-        m = re.match(r"^COPY\s+(?!--from)(.+)$", line.strip())
-        if not m:
-            continue
-        # Everything but the destination; a trailing glob is not a path.
-        parts = m.group(1).split()[:-1]
-        sources.extend(p for p in parts if not p.endswith("*"))
-
-    assert sources, "no COPY sources parsed from the Studio Dockerfile"
-    uncovered = [s for s in sources if not covered(s)]
-    assert not uncovered, f"Studio image inputs not matched by the studio filter: {uncovered}"
-
-    # Not a COPY source, and the reason it must be listed anyway: it changes
-    # what every COPY source resolves to.
-    assert covered(".dockerignore"), (
-        "a root .dockerignore is a Studio image input — it decides what the "
-        "build context contains — and must trigger the studio filter"
-    )
 
 
 def _extract_gate_parts() -> tuple[str, list[str], dict[str, str]]:
@@ -713,26 +666,6 @@ def test_collected_ids_match_junit_address_fields(tmp_path: Path) -> None:
         (file, f"{module}.TestGroup", "test_values[first]"),
         (file, f"{module}.TestGroup", "test_values[second]"),
     }
-
-
-def test_docs_job_always_guard_survives_upstream_changes_failure() -> None:
-    # Regression: `docs` gained `needs: changes` (so its ADR-check steps can
-    # read `needs.changes.outputs.adr`) with no job-level `if:`. Under GitHub
-    # Actions default semantics, a job with `needs:` and no `if:` runs only
-    # when the needed job succeeds -- so a failed, skipped, or cancelled
-    # `changes` silently skipped `docs`, including its documentation contract,
-    # strict build, markdownlint and link-check steps, none of which read that
-    # output. The job-level guard must therefore NOT depend on the `changes`
-    # job's result; only the ADR steps are output-gated.
-    workflow = CI_WORKFLOW.read_text()
-    docs_job = workflow.split("  docs:", 1)[1].split("  test:", 1)[0]
-
-    assert "needs: changes" in docs_job
-    assert "if: ${{ !cancelled() }}" in docs_job
-    assert "needs.changes.result" not in docs_job
-    # The ADR steps remain gated on the output, so they skip (rather than
-    # fail) when `changes` produced no output.
-    assert docs_job.count("if: needs.changes.outputs.adr == 'true'") >= 1
 
 
 def test_no_checkout_leaves_the_token_in_git_config() -> None:

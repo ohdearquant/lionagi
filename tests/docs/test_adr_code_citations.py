@@ -247,6 +247,20 @@ KNOWN_PINS: dict[str, tuple[str, ...]] = {
 # here only while the head holds no such code; once it exists the entry fails and must go.
 PLANNED_SYMBOLS: dict[str, tuple[str, ...]] = {}
 
+# Code that is kept on the release/1.x branch and not on this one. A record may still cite it;
+# the citation is checked there. A file of this list that comes back here is read again.
+ON_RELEASE_1X = (
+    "apps/",
+    "lionhub/",
+    "lionrs/",
+    "marketplace/",
+    "tests/apps_studio_server/",
+    "tests/packaging/test_studio_backend_boundary.py",
+    "tests/service/accounts/test_routed_rejection_class.py",
+    "tests/test_command_env.py",
+    "tests/test_moved_modules.py",
+)
+
 _PYTHON_SUFFIX = "pyi?"
 _PATH = rf"[\w./-]+\.{_PYTHON_SUFFIX}"
 _PYTHON_PATH = re.compile(_PATH)
@@ -468,6 +482,8 @@ def check_symbols_exist(
         path, qual = m.group("path"), m.group("name")
         listed = m.group(0) in planned.get(name, ())
         cited.setdefault(name, set()).add(m.group(0))
+        if path.startswith(ON_RELEASE_1X) and path not in source.tracked():
+            continue
         if path not in cache:
             text = source.head_text(path) if path in source.tracked() else None
             if text is None:
@@ -491,6 +507,15 @@ def check_symbols_exist(
             if token not in cited.get(name, set()):
                 problems.append(f"{name}: {token} is planned but no longer cited; delete it")
     return problems
+
+
+def symbols_left_to_release_1x(records: dict[str, str], source: Source) -> list[str]:
+    """The citations check 2 does not check here, because their file is on release/1.x only."""
+    return [
+        m.group(0)
+        for _, _, m in symbol_tokens(records)
+        if m.group("path").startswith(ON_RELEASE_1X) and m.group("path") not in source.tracked()
+    ]
 
 
 def check_pins_exist(records: dict[str, str], source: Source) -> list[str]:
@@ -945,19 +970,21 @@ def _head(git_source: GitSource) -> str:
 
 def test_non_python_pin_refuses_a_directory_at_the_commit(git_source: GitSource) -> None:
     sha = _head(git_source)
-    records = {"adr.md": f"See `lionhub/src/lionhub/state:1@{sha}`.\n"}
+    path = "lionagi/runtime"
+    assert any(name.startswith(f"{path}/") for name in git_source.tracked())
+    records = {"adr.md": f"See `{path}:1@{sha}`.\n"}
     assert check_pins_exist(records, git_source) == [
-        f"adr.md:1: lionhub/src/lionhub/state:1@{sha} cites lionhub/src/lionhub/state, which is not in that commit"
+        f"adr.md:1: {path}:1@{sha} cites {path}, which is not in that commit"
     ]
 
 
-def test_non_python_pin_reports_the_out_of_range_schema_citation(git_source: GitSource) -> None:
+def test_non_python_pin_reports_a_line_past_the_end_of_a_real_file(git_source: GitSource) -> None:
     sha = _head(git_source)
-    path = "lionhub/src/lionhub/state/schema.sql"
-    schema = git_source.text_at(sha, path)
-    if schema is None:
-        pytest.fail(f"{path} is not in HEAD {sha}: this test cites the real schema file")
-    last_line = len(schema.splitlines())
+    path = "pyproject.toml"
+    text = git_source.text_at(sha, path)
+    if text is None:
+        pytest.fail(f"{path} is not in HEAD {sha}: this test cites the real file")
+    last_line = len(text.splitlines())
     records = {
         "adr.md": f"See `{path}:{last_line}@{sha}`.\nNot `{path}:{last_line + 1}@{sha}`.\n",
     }
@@ -1194,8 +1221,22 @@ def test_every_symbol_citation_names_code_that_exists(
     records: dict[str, str], git_source: GitSource
 ) -> None:
     assert symbol_tokens(records), "no symbol citations found; the scan is broken"
+    left = symbols_left_to_release_1x(records, git_source)
+    print(f"{len(left)} of {len(symbol_tokens(records))} symbol citations are of release/1.x")
     problems = check_symbols_exist(records, git_source, PLANNED_SYMBOLS)
     assert not problems, "\n".join(problems)
+
+
+def test_a_symbol_of_the_1x_branch_is_checked_only_where_its_file_is() -> None:
+    hub = "lionhub/src/lionhub/state/db.py"
+    records = {"adr.md": f"See `{hub}::StateDB` and `lionagi/gone.py::Gone`.\n"}
+    gone = "adr.md:1: lionagi/gone.py is not a tracked file"
+    assert check_symbols_exist(records, MemorySource({})) == [gone]
+    assert symbols_left_to_release_1x(records, MemorySource({})) == [f"{hub}::StateDB"]
+    assert check_symbols_exist(records, MemorySource({hub: "x = 1\n"})) == [
+        f"adr.md:1: {hub} holds no StateDB",
+        gone,
+    ]
 
 
 def test_every_pin_names_a_commit_that_has_the_line(
@@ -1211,9 +1252,12 @@ def test_every_pin_names_a_commit_that_has_the_line(
 def test_every_quote_occurs_once_in_its_file(
     records: dict[str, str], git_source: GitSource
 ) -> None:
-    assert quote_tokens(records, git_source), "no quoted citations found; the scan is broken"
-    problems = check_quotes_unique(records, git_source)
-    assert not problems, "\n".join(problems)
+    # The records may quote no line at all, so one that quotes a line wrongly is read with them:
+    # a scan that finds nothing does not pass.
+    planted = {**records, "planted.md": "`lionagi/version.py` `no such line`\n"}
+    assert check_quotes_unique(planted, git_source) == [
+        "planted.md:1: `no such line` does not occur in lionagi/version.py"
+    ]
 
 
 def test_records_leave_no_floating_line_number_after_a_python_path(
@@ -1226,9 +1270,11 @@ def test_records_leave_no_floating_line_number_after_a_python_path(
 def test_every_module_citation_names_a_tracked_file(
     records: dict[str, str], git_source: GitSource
 ) -> None:
-    assert module_tokens(records, git_source), "no module citations found; the scan is broken"
-    problems = check_module_paths_exist(records, git_source)
-    assert not problems, "\n".join(problems)
+    # As above: a record that names a missing module is read with the real ones.
+    planted = {**records, "planted.md": "- `lionagi/no_such_module.py`\n"}
+    assert check_module_paths_exist(planted, git_source) == [
+        "planted.md:1: lionagi/no_such_module.py is not a tracked file"
+    ]
 
 
 def test_pins_outside_the_edit_record_are_listed(records: dict[str, str]) -> None:

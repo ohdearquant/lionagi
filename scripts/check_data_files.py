@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 STREAM_FILE_PREFIXES = ("benchmarks/", "lionagi/testing/data/")
 LARGE_JSON_EXCEPTIONS = frozenset(
     {
-        "apps/studio/frontend/package-lock.json",
         "benchmarks/comparisons/benchmark_results_20251015_141023.json",
         "tests/contracts/data/cli.json",
         "tests/contracts/data/http.json",

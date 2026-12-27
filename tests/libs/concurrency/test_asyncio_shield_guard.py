@@ -1,4 +1,4 @@
-"""No code under lionagi/ or lionhub/src/ calls ``asyncio.shield`` except the helper.
+"""No code under lionagi/ calls ``asyncio.shield`` except the helper.
 
 On CPython 3.14.7 and 3.14.8, ``asyncio.shield`` reports the inner future's failure to the
 event loop's exception handler when the awaiting caller was cancelled first, and the default
@@ -12,7 +12,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SOURCE_TREES = ("lionagi", "lionhub/src")
+SOURCE_TREES = ("lionagi",)
 HELPER_NAME = "shield_quietly"
 HELPER_MODULE = "lionagi/ln/concurrency/errors.py"
 # The runtime imports nothing of lionagi outside itself (ADR-0147 Amendment 1 A1, enforced by
@@ -103,19 +103,18 @@ def _names_in(relative: str) -> set[str]:
     return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
 
 
-def test_scan_finds_the_helper_module_and_reads_both_source_trees():
+def test_scan_finds_the_helper_module_and_reads_the_source_tree():
     definers, _ = _scan()
 
     assert definers == [HELPER_MODULE]
     scanned = [path.relative_to(ROOT).as_posix() for path in _source_files()]
     assert any(path.startswith("lionagi/") for path in scanned)
-    assert any(path.startswith("lionhub/src/") for path in scanned)
     # Only the standalone runtime is left out, and it exists to be left out.
     assert not any(path.startswith(STANDALONE) for path in scanned)
     assert any((ROOT / STANDALONE).rglob("*.py"))
     # Sites known to shield an awaitable are reached by the walk and use the helper.
-    assert HELPER_NAME in _names_in("lionhub/src/lionhub/state/lifecycle/reconciler.py")
-    assert HELPER_NAME in _names_in("lionhub/src/lionhub/providers/_cli_subprocess.py")
+    assert HELPER_NAME in _names_in("lionagi/ln/_proc.py")
+    assert HELPER_NAME in _names_in("lionagi/service/hooks/hooked_event.py")
 
 
 def test_detector_reports_every_spelling_of_asyncio_shield():
