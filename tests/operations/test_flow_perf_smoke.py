@@ -46,12 +46,11 @@ import time
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.flow import flow
 from lionagi.operations.node import Operation
-from lionagi.protocols.types import EventStatus
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
+from lionagi.protocols.generic.event import EventStatus
 
 N_NODES = 1000
 

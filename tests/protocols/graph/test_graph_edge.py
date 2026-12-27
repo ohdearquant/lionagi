@@ -2,7 +2,8 @@ import pytest
 from pydantic import ConfigDict
 
 from lionagi._errors import RelationError
-from lionagi.protocols.types import Edge, EdgeCondition, Graph
+from lionagi.protocols.graph.edge import EdgeCondition
+from lionagi.protocols.graph.graph import Edge, Graph
 
 from .helpers import create_test_node
 

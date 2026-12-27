@@ -7,7 +7,7 @@ from typing import Annotated, Optional, Union
 
 import pytest
 
-from lionagi.utils import copy, create_path, is_same_dtype, union_members
+from lionagi.ln import copy, create_path, is_same_dtype, union_members
 
 # create_path rejects backslash and existing file without overwrite
 

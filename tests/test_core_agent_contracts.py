@@ -13,7 +13,7 @@ import pickle
 import pytest
 import yaml
 
-from lionagi import _settings
+from lionagi import settings
 from lionagi.protocols.action import gate as core_gate
 
 
@@ -108,7 +108,7 @@ def test_core_reader_merges_only_the_nearest_project(tmp_path, monkeypatch, expl
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
     monkeypatch.chdir(work)
 
-    actual = _settings.load_settings(work if explicit_project else None)
+    actual = settings.load_settings(work if explicit_project else None)
 
     assert actual == {"items": ["global", "nearest"], "mode": "project"}
 
@@ -123,7 +123,7 @@ def test_core_reader_global_only_never_reads_malformed_project(tmp_path, monkeyp
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
-    assert _settings.load_settings(project, include_project=False) == {"user": True}
+    assert settings.load_settings(project, include_project=False) == {"user": True}
 
 
 @pytest.mark.parametrize("malformed_layer", ["global", "project"])
@@ -138,4 +138,4 @@ def test_core_reader_keeps_yaml_errors_visible(tmp_path, monkeypatch, malformed_
     monkeypatch.setenv("LIONAGI_HOME", str(home / ".lionagi"))
 
     with pytest.raises(yaml.YAMLError):
-        _settings.load_settings(project)
+        settings.load_settings(project)

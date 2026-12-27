@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel
 
+from lionagi import Branch, Session
 from lionagi.hooks.bus import HookBus, HookPoint, HookSignal, StopHook
 from lionagi.operations.act.act import _act
 from lionagi.operations.fields import ActionResponseModel
@@ -29,9 +30,7 @@ from lionagi.protocols.action.tool_hooks import (
 )
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionResponse
-from lionagi.session.branch import Branch
 from lionagi.session.observer import SessionObserver
-from lionagi.session.session import Session
 from lionagi.session.signal import GateDenied, Signal
 
 # Every test that reaches ActionManager.match_tool runs the plugin-shadow lookup,

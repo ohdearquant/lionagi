@@ -9,9 +9,9 @@ import asyncio
 
 import pytest
 
+from lionagi import Session
 from lionagi.protocols.messages.instruction import InstructionContent
 from lionagi.session.observer import SessionObserver
-from lionagi.session.session import Session
 from lionagi.session.signal import StructuredOutput
 
 # InstructionContent dict response_format survives serialization
@@ -306,7 +306,7 @@ class TestBranchStateRegressions:
         """
         import copy
 
-        from lionagi.session.branch import Branch
+        from lionagi import Branch
 
         s = Session()
         b = s.new_branch()
@@ -323,7 +323,7 @@ class TestBranchStateRegressions:
         """Branch.from_dict must not strip fields out of the caller's snapshot."""
         import copy
 
-        from lionagi.session.branch import Branch
+        from lionagi import Branch
 
         s = Session()
         b = s.new_branch()
@@ -339,7 +339,7 @@ class TestBranchStateRegressions:
     async def test_asplit_clones_under_message_lock(self, monkeypatch):
         """asplit must clone via aclone (holds the message snapshot lock), not
         the bare sync clone path that can race a concurrent message removal."""
-        from lionagi.session.branch import Branch
+        from lionagi import Branch
 
         s = Session()
         b = s.new_branch()

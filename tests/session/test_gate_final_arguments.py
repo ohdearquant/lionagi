@@ -9,6 +9,7 @@ from functools import cached_property
 import pytest
 from pydantic import BaseModel, ConfigDict, PrivateAttr, computed_field, field_serializer
 
+from lionagi import Branch, Session
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.ln.concurrency import sleep
 from lionagi.operations.act._gate_arguments import _binding_key
@@ -16,9 +17,7 @@ from lionagi.operations.act.act import _act
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
-from lionagi.session.session import Session
 from lionagi.session.signal import GateDenied
 
 

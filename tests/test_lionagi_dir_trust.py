@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from lionagi import _lionagi_dir_trust as trust
-from lionagi._settings import load_settings
+from lionagi.settings import load_settings
 
 
 @pytest.fixture

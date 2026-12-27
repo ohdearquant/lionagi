@@ -126,9 +126,7 @@ jobs:
         for module in (
             "lionagi",
             "lionagi.operations.flow",
-            "lionagi.session.branch",
-            "lionagi.session.session",
-            "lionagi.service.imodel",
+            "lionagi.session",
             "lionagi.runtime",
             "lionagi.backends",
             "lionagi.handlers",

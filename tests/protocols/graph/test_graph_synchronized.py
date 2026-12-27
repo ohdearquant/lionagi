@@ -6,7 +6,7 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from lionagi.protocols.types import Edge, Graph, Node
+from lionagi.protocols.graph.graph import Edge, Graph, Node
 
 
 class TestGraphSynchronizedAddNode:

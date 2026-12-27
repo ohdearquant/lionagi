@@ -9,7 +9,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -231,7 +231,7 @@ def system_info() -> dict[str, Any]:
         "platform": platform.platform(),
         "anyio": dep_version("anyio"),
         "orjson": dep_version("orjson"),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "cpu_probe_seconds": cpu_probe(),
         **lionagi_provenance(),
     }
@@ -284,7 +284,7 @@ def main() -> None:
     if args.output:
         out_path = Path(args.output)
     else:
-        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         out_dir = Path(__file__).parent / "results"
         out_path = out_dir / f"fuzzy-{ts}.json"
     save_results(payload, out_path)

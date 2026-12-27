@@ -1,7 +1,7 @@
 import pytest
 
 from lionagi._errors import RelationError
-from lionagi.protocols.types import Edge, Graph
+from lionagi.protocols.graph.graph import Edge, Graph
 
 from .helpers import create_test_node
 

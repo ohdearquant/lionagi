@@ -1,8 +1,0 @@
-# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
-# SPDX-License-Identifier: Apache-2.0
-
-"""The path `iModel` had in 1.x. Data saved by 1.x names it."""
-
-from .imodel import iModel
-
-__all__ = ("iModel",)

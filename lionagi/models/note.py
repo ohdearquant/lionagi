@@ -9,8 +9,8 @@ from typing_extensions import override
 
 from lionagi.libs.nested import deep_update, flatten, nget, npop, nset, unflatten
 from lionagi.ln import copy, to_dict
+from lionagi.ln.types import Undefined
 from lionagi.ln.types._sentinel import _compat_is_sentinel
-from lionagi.utils import UNDEFINED
 
 IndicesType = str | int | tuple[str | int, ...]
 
@@ -80,7 +80,7 @@ class Note(BaseModel):
 
     # --- core path operations ---
 
-    def get(self, indices: list[str | int] | str | int, /, default: Any = UNDEFINED) -> Any:
+    def get(self, indices: list[str | int] | str | int, /, default: Any = Undefined) -> Any:
         """Get value at path; return default if missing (raise KeyError if no default)."""
         return nget(self.content, _to_indices(indices), default)
 
@@ -88,7 +88,7 @@ class Note(BaseModel):
         """Deep set value at path; auto-creates intermediate containers."""
         nset(self.content, _to_indices(indices), value)
 
-    def pop(self, indices: list[str | int] | str | int, /, default: Any = UNDEFINED) -> Any:
+    def pop(self, indices: list[str | int] | str | int, /, default: Any = Undefined) -> Any:
         """Remove and return value at path."""
         return npop(self.content, _to_indices(indices), default)
 

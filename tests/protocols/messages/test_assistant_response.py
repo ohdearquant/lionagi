@@ -9,7 +9,7 @@ from lionagi.protocols.messages.assistant_response import (
     AssistantResponseContent,
     parse_assistant_response,
 )
-from lionagi.protocols.types import MessageRole
+from lionagi.protocols.messages.base import MessageRole
 
 
 class AnthropicTextContent(BaseModel):

@@ -9,7 +9,7 @@ variable takes nothing from a project directory that ``li lionagi-dir trust`` ha
 refuses, naming the file, and never skips the file to carry on without it.
 
 The record and the setting live in the user settings file, ``settings.yaml`` in ``LIONAGI_HOME``
-(``lionagi._settings.user_settings_path``). Only the CLI's trust step writes the record. The
+(``lionagi.settings.user_settings_path``). Only the CLI's trust step writes the record. The
 user-level ``~/.lionagi`` is never gated.
 
 The MCP server, ``li`` and the profiles and playbooks they read ship with lionagi 1.x. Here the check
@@ -64,7 +64,7 @@ class UntrustedLionagiDirError(Exception):
 
 
 def _user_settings_path() -> Path:
-    from lionagi._settings import user_settings_path
+    from lionagi.settings import user_settings_path
 
     return user_settings_path()
 

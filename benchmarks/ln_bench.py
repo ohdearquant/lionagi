@@ -8,7 +8,7 @@ import sys
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,12 +17,12 @@ import anyio
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
 _sym = soft_import("lionagi.ln", ["alcall", "bcall", "to_list"])
-_sym.update(soft_import("lionagi.ln._hash", ["hash_dict"]))
+_sym.update(soft_import("lionagi.ln._hash", ["hash_obj"]))
 _sym.update(soft_import("lionagi.ln._json_dump", ["json_dumps"]))
 alcall = _sym["alcall"]
 bcall = _sym["bcall"]
 to_list = _sym["to_list"]
-hash_dict = _sym["hash_dict"]
+hash_obj = _sym["hash_obj"]
 json_dumps = _sym["json_dumps"]
 
 
@@ -136,7 +136,7 @@ def scenario_hash_dict_complex_1000() -> Callable[[], Coroutine[Any, Any, Any]]:
             "mix": [{"i": i, "t": (i, str(i))} for i in range(50)],
         }
         for _ in range(1000):
-            hash_dict(obj)
+            hash_obj(obj)
 
     return _run
 
@@ -180,7 +180,7 @@ _SCENARIO_SPECS: list[
         scenario_to_list_flatten_unique_2000_mixed,
         ("to_list",),
     ),
-    ("hash_dict_complex_1000", scenario_hash_dict_complex_1000, ("hash_dict",)),
+    ("hash_dict_complex_1000", scenario_hash_dict_complex_1000, ("hash_obj",)),
     ("json_dumps_medium_1000", scenario_json_dumps_medium_1000, ("json_dumps",)),
 ]
 
@@ -204,7 +204,7 @@ def system_info() -> dict[str, Any]:
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "anyio": dep_version("anyio"),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "cpu_probe_seconds": cpu_probe(),
         **lionagi_provenance(),
     }
@@ -262,7 +262,7 @@ def main() -> None:
     if args.output:
         out_path = Path(args.output)
     else:
-        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         out_dir = Path(__file__).parent / "results"
         out_path = out_dir / f"ln-{ts}-{args.backend}.json"
     save_results(payload, out_path)

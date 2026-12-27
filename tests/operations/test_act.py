@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from lionagi import Branch
 from lionagi.operations.act.act import (
     _act,
     _get_default_call_params,
@@ -18,7 +19,6 @@ from lionagi.operations.act.act import (
 from lionagi.operations.fields import ActionResponseModel
 from lionagi.operations.types import ActionParam
 from lionagi.protocols.messages import ActionRequest
-from lionagi.session.branch import Branch
 
 # Helpers
 

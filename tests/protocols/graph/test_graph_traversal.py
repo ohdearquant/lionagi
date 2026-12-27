@@ -1,6 +1,7 @@
 import pytest
 
-from lionagi.protocols.types import Edge, Graph, Pile
+from lionagi.protocols.generic.pile import Pile
+from lionagi.protocols.graph.graph import Edge, Graph
 
 from .helpers import create_test_node
 

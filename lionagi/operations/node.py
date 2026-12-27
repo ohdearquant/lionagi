@@ -5,7 +5,9 @@ from uuid import UUID
 from pydantic import BaseModel, Field, PrivateAttr
 
 from lionagi._errors import ExecutionError, OperationError
-from lionagi.protocols.types import ID, Event, Node
+from lionagi.protocols.generic.element import ID
+from lionagi.protocols.generic.event import Event
+from lionagi.protocols.graph.graph import Node
 
 BranchOperations = Literal[
     "chat",

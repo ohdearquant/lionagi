@@ -7,9 +7,9 @@ import sys
 
 import pytest
 
+from lionagi import Branch
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.operations.act.act import _act
-from lionagi.session.branch import Branch
 
 
 def _nested_value(depth: int, leaf: str):

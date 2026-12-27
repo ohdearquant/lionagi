@@ -319,7 +319,7 @@ def test_dataclass_equality_is_structural_not_hash_based(monkeypatch):
 
     import lionagi.ln._hash as legacy_hash
 
-    monkeypatch.setattr(legacy_hash, "hash_dict", lambda _value: 0)
+    monkeypatch.setattr(legacy_hash, "hash_obj", lambda _value: 0)
     first = Context(values=[1])
     second = Context(values=[1])
     assert first == second

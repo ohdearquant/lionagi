@@ -4,10 +4,10 @@
 
 import pytest
 
+from lionagi import Branch
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.operations.act.act import _act
 from lionagi.protocols.messages.action_response import _OUTPUT_TOO_DEEP
-from lionagi.session.branch import Branch
 
 
 @pytest.fixture(autouse=True)

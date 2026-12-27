@@ -17,7 +17,7 @@ def visualize_graph(
     save_path: str | None = None,
 ):
     """Visualize an executed or in-progress operation graph; reads node status from builder._executed."""
-    from lionagi.utils import is_import_installed
+    from lionagi.ln import is_import_installed
 
     if not is_import_installed("matplotlib"):
         raise ImportError(

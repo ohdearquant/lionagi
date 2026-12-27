@@ -157,7 +157,7 @@ def _unexpected_hash(_value):
 
 def test_generic_dataclass_dedup_uses_values_without_hashing(monkeypatch):
     monkeypatch.setattr(DataClass, "__hash__", _unexpected_hash)
-    monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_dict", _unexpected_hash)
+    monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_obj", _unexpected_hash)
     first, duplicate, distinct = MutableContext([1]), MutableContext([1]), MutableContext([2])
     result = to_list([first, [duplicate, distinct], first], flatten=True, unique=True)
     assert len(result) == 2
@@ -465,12 +465,12 @@ def test_a_cyclic_struct_reports_unhashable_from_its_content_key():
     recursion limit before the content hash can walk it, so the content key reports the
     same unhashable ``TypeError`` a cyclic container reports and the equality path
     takes it."""
-    from lionagi.ln import hash_dict
+    from lionagi.ln import hash_obj
 
     cyclic = _CyclicStruct()
     cyclic.child = cyclic
     with pytest.raises(TypeError, match="cannot key a cyclic or too deeply nested"):
-        hash_dict(cyclic)
+        hash_obj(cyclic)
     assert to_list([cyclic, cyclic], flatten=True, unique=True) == [cyclic]
 
 
@@ -529,25 +529,25 @@ def test_structural_hash_of_a_cyclic_value_reports_unhashable():
     descending to the recursion limit, the same failure a value reports when it cannot
     be keyed."""
 
-    from lionagi.ln import hash_dict
+    from lionagi.ln import hash_obj
 
     for cyclic in (_cyclic_mapping(),):
         with pytest.raises(TypeError, match="cyclic"):
-            hash_dict(cyclic)
+            hash_obj(cyclic)
     self_referencing: list = []
     self_referencing.append(self_referencing)
     with pytest.raises(TypeError, match="cyclic"):
-        hash_dict(self_referencing)
+        hash_obj(self_referencing)
 
 
 def test_structural_hash_of_a_value_that_repeats_a_shared_object_is_unchanged():
     """A value that holds the same object twice without holding itself is not cyclic:
     its representation is built, and it equals the representation of a copy."""
 
-    from lionagi.ln import hash_dict
+    from lionagi.ln import hash_obj
 
     shared = [1, 2]
-    assert hash_dict({"a": shared, "b": shared}) == hash_dict({"a": [1, 2], "b": [1, 2]})
+    assert hash_obj({"a": shared, "b": shared}) == hash_obj({"a": [1, 2], "b": [1, 2]})
 
 
 def test_dedup_falls_back_to_equality_when_a_model_cannot_be_keyed():
@@ -905,12 +905,12 @@ def test_a_writable_memoryview_field_of_a_frozen_model_falls_back_to_equality():
 def test_a_memoryview_is_keyed_by_the_bytes_it_holds():
     """A memoryview's string is its address, so keying by it would split views that
     compare equal; its content key is the one its bytes have, writable or read-only."""
-    from lionagi.ln import hash_dict
+    from lionagi.ln import hash_obj
 
     first, second = _memoryviews()
-    assert hash_dict({"v": first}) == hash_dict({"v": second}) == hash_dict({"v": b"ab"})
-    assert hash_dict({"v": memoryview(b"ab")}) == hash_dict({"v": b"ab"})
-    assert hash_dict({"v": first}) != hash_dict({"v": memoryview(bytearray(b"ba"))})
+    assert hash_obj({"v": first}) == hash_obj({"v": second}) == hash_obj({"v": b"ab"})
+    assert hash_obj({"v": memoryview(b"ab")}) == hash_obj({"v": b"ab"})
+    assert hash_obj({"v": first}) != hash_obj({"v": memoryview(bytearray(b"ba"))})
 
 
 def test_a_writable_memoryview_content_compares_by_identity():
@@ -1031,19 +1031,19 @@ def test_a_memoryview_content_key_follows_the_shape_and_values_it_compares_by():
     its format, so it then has the content key those bytes have; a view of another shape
     or of other values has another key, and a released view, which equals only itself,
     is keyed without being read."""
-    from lionagi.ln import hash_dict
+    from lionagi.ln import hash_obj
 
     _, short_view, _ = _byte_views()
-    assert hash_dict({"v": short_view}) == hash_dict({"v": b"ab"})
+    assert hash_obj({"v": short_view}) == hash_obj({"v": b"ab"})
     doubles = memoryview(array("d", [1.0, 2.0]).tobytes()).cast("d")
     assert doubles == b"\x01\x02"
-    assert hash_dict({"v": doubles}) == hash_dict({"v": b"\x01\x02"})
+    assert hash_obj({"v": doubles}) == hash_obj({"v": b"\x01\x02"})
     square, wide = memoryview(b"abcd").cast("B", (2, 2)), memoryview(b"abcd").cast("H")
     assert square != b"abcd" and wide != b"abcd"
-    assert hash_dict({"v": square}) != hash_dict({"v": b"abcd"})
-    assert hash_dict({"v": wide}) != hash_dict({"v": b"abcd"})
+    assert hash_obj({"v": square}) != hash_obj({"v": b"abcd"})
+    assert hash_obj({"v": wide}) != hash_obj({"v": b"abcd"})
     released = _released_view()
-    assert hash_dict({"v": released}) == hash_dict({"v": released})
+    assert hash_obj({"v": released}) == hash_obj({"v": released})
 
 
 class FailingSerializer(BaseModel):
@@ -1060,12 +1060,12 @@ def test_a_model_serializer_error_propagates_instead_of_reading_as_unhashable():
     """Only the serializer's refusal of a model that holds itself reads as an unhashable
     state; any other error from a model's own serializer is a defect in it and propagates
     from the base equality and from the content key."""
-    from lionagi.ln import hash_dict
+    from lionagi.ln import hash_obj
 
     with pytest.raises(ValueError, match="a broken serializer"):
         _ = MutableContext([FailingSerializer()]) == MutableContext([FailingSerializer()])
     with pytest.raises(ValueError, match="a broken serializer"):
-        hash_dict({"v": FailingSerializer()})
+        hash_obj({"v": FailingSerializer()})
 
 
 def _view_pairs():
@@ -1125,17 +1125,17 @@ def test_a_memoryview_field_follows_memoryview_equality(left, right):
     holding it has the same equality and hash as one holding any view it equals. Views
     that compare unequal compare unequal, have other hashes, and are two values under
     deduplication."""
-    from lionagi.ln import hash_dict
+    from lionagi.ln import hash_obj
 
     if left != right:
         assert Meta("k", left) != Meta("k", right)
         assert hash(Meta("k", left)) != hash(Meta("k", right))
-        assert hash_dict({"v": left}) != hash_dict({"v": right})
+        assert hash_obj({"v": left}) != hash_obj({"v": right})
         assert len(to_list([Meta("k", left), Meta("k", right)], flatten=True, unique=True)) == 2
         return
     assert Meta("k", left) == Meta("k", right)
     assert hash(Meta("k", left)) == hash(Meta("k", right))
-    assert hash_dict({"v": left}) == hash_dict({"v": right})
+    assert hash_obj({"v": left}) == hash_obj({"v": right})
     assert MutableContext([left]) == MutableContext([right])
     assert len(to_list([Meta("k", left), Meta("k", right)], flatten=True, unique=True)) == 1
     assert (
@@ -1221,7 +1221,7 @@ def test_generic_model_buckets_retain_hash_partition_and_equality_confirmation(
         calls.append(value)
         return 0 if collide else (value["value"] if kind == "mapping" else value.value)
 
-    monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_dict", bucket)
+    monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_obj", bucket)
     values = [factory(i) for i in range(20)]
     duplicates = [factory(i) for i in range(20)]
     result = to_list(values + duplicates, flatten=True, unique=True)
@@ -1243,7 +1243,7 @@ def test_generic_model_buckets_retain_hash_partition_and_equality_confirmation(
 )
 def test_operation_dedup_does_not_hash_models(monkeypatch, model, attribute):
     monkeypatch.setattr(HashableModel, "__hash__", _unexpected_hash)
-    monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_dict", _unexpected_hash)
+    monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_obj", _unexpected_hash)
     first, duplicate, distinct = (model(**{attribute: value}) for value in ("a", "a", "b"))
     result = fields._validate_listable_field(None, [first, [None, duplicate, distinct], first])
     assert len(result) == 2

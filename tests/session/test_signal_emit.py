@@ -11,7 +11,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 import lionagi.operations.operate.operate as op_mod
-from lionagi.session.session import Session
+from lionagi import Session
 from lionagi.session.signal import (
     RunEnd,
     RunFailed,
@@ -156,7 +156,7 @@ async def test_operate_run_failed_on_exception(monkeypatch):
 
 async def test_standalone_branch_operate_no_emit(monkeypatch):
     # A branch with no session/observer must not raise and must not emit.
-    from lionagi.session.branch import Branch
+    from lionagi import Branch
 
     b = Branch()
 

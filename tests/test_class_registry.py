@@ -720,3 +720,58 @@ class TestMessagePileRoundTrip:
         types_by_id = {v.id: type(v) for v in restored.collections.values()}
         assert types_by_id[system_msg.id] is System
         assert types_by_id[instruction_msg.id] is Instruction
+
+
+# What 1.x saved under a module that is gone
+
+
+@pytest.mark.parametrize(
+    ("saved_as", "name"),
+    [
+        ("lionagi.session.branch.Branch", "Branch"),
+        ("lionagi.session.session.Session", "Session"),
+        ("Branch", "Branch"),
+        ("Session", "Session"),
+    ],
+)
+def test_the_class_of_a_1x_branch_or_session_is_found(saved_as, name):
+    import lionagi
+    from lionagi._class_registry import get_class
+
+    assert get_class(saved_as) is getattr(lionagi, name)
+
+
+def test_a_pile_that_holds_a_1x_branch_loads():
+    from lionagi import Branch, Pile
+
+    branch = Branch(system="be brief", name="kept")
+    saved = Pile(collections=[branch]).to_dict()
+    (item,) = saved["collections"]
+    item["metadata"]["lion_class"] = "lionagi.session.branch.Branch"
+
+    (loaded,) = Pile.from_dict(saved)
+
+    assert type(loaded) is Branch
+    assert (loaded.id, loaded.name) == (branch.id, "kept")
+    assert loaded.system.rendered == branch.system.rendered
+
+
+def test_a_1x_branch_is_found_in_a_process_that_has_loaded_none():
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from lionagi._class_registry import get_class\n"
+        "assert 'lionagi.conversation.branch' not in sys.modules\n"
+        "print(get_class('lionagi.session.branch.Branch').__module__)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        env=dict(os.environ),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.stdout.strip() == "lionagi.conversation.branch", done.stderr

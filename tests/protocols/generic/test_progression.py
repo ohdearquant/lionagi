@@ -8,7 +8,8 @@ import pytest
 from pydantic import Field
 
 from lionagi._errors import ItemNotFoundError
-from lionagi.protocols.types import ID, Element, Progression
+from lionagi.protocols.generic.element import ID, Element
+from lionagi.protocols.generic.progression import Progression
 from lionagi.testing import MockElement
 
 

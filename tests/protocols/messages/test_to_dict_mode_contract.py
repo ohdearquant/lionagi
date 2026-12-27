@@ -11,9 +11,9 @@ from lionagi.protocols.messages.assistant_response import (
     AssistantResponse,
     AssistantResponseContent,
 )
+from lionagi.protocols.messages.base import MessageRole
 from lionagi.protocols.messages.instruction import Instruction, InstructionContent
 from lionagi.protocols.messages.system import System, SystemContent
-from lionagi.protocols.types import MessageRole
 
 MODES = ["python", "json", "db"]
 

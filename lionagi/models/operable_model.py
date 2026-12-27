@@ -11,7 +11,7 @@ from pydantic_core import PydanticUndefined
 from typing_extensions import Self, override
 
 from lionagi.ln import is_same_dtype
-from lionagi.utils import UNDEFINED
+from lionagi.ln.types import Undefined
 
 from ._build_model import build_model_type
 from .field_model import FieldModel
@@ -115,7 +115,7 @@ class OperableModel(HashableModel):
     @override
     def __getattr__(self, field_name: str) -> Any:
         if field_name == "extra_field" or field_name in self.all_fields:
-            return self.__dict__.get(field_name, UNDEFINED)
+            return self.__dict__.get(field_name, Undefined)
         raise AttributeError(f"Field {field_name} not found in object fields.")
 
     @override
@@ -136,12 +136,12 @@ class OperableModel(HashableModel):
     def __delattr__(self, field_name):
         if field_name in self.extra_fields:
             if self.extra_fields[field_name].default not in [
-                UNDEFINED,
+                Undefined,
                 PydanticUndefined,
             ]:
                 setattr(self, field_name, self.extra_fields[field_name].default)
                 return
-            if self.extra_fields[field_name].default_factory is not UNDEFINED:
+            if self.extra_fields[field_name].default_factory is not Undefined:
                 setattr(
                     self,
                     field_name,
@@ -156,7 +156,7 @@ class OperableModel(HashableModel):
         dict_ = self.model_dump()
         dict_.update(self._serialize_extra_fields(self.extra_fields))
         logger.debug("OperableModel.to_dict(): %s", dict_)
-        return {k: v for k, v in dict_.items() if v is not UNDEFINED}
+        return {k: v for k, v in dict_.items() if v is not Undefined}
 
     @property
     def all_fields(self) -> dict[str, FieldInfo]:
@@ -169,10 +169,10 @@ class OperableModel(HashableModel):
         self,
         field_name: FieldName,
         /,
-        value: Any = UNDEFINED,
-        annotation: type = UNDEFINED,
-        field_obj: FieldInfo = UNDEFINED,
-        field_model: FieldModel = UNDEFINED,
+        value: Any = Undefined,
+        annotation: type = Undefined,
+        field_obj: FieldInfo = Undefined,
+        field_model: FieldModel = Undefined,
         **kwargs,
     ) -> None:
         if field_name in self.all_fields:
@@ -191,10 +191,10 @@ class OperableModel(HashableModel):
         self,
         field_name: FieldName,
         /,
-        value: Any = UNDEFINED,
-        annotation: type = UNDEFINED,
-        field_obj: FieldInfo = UNDEFINED,
-        field_model: FieldModel = UNDEFINED,
+        value: Any = Undefined,
+        annotation: type = Undefined,
+        field_obj: FieldInfo = Undefined,
+        field_model: FieldModel = Undefined,
         **kwargs,
     ) -> None:
         if "default" in kwargs and "default_factory" in kwargs:
@@ -241,11 +241,11 @@ class OperableModel(HashableModel):
         if not field_obj.annotation:
             field_obj.annotation = Any
 
-        if value is UNDEFINED:
+        if value is Undefined:
             if field_name in self.all_fields:
-                if self.__dict__.get(field_name, UNDEFINED) is not UNDEFINED:
+                if self.__dict__.get(field_name, Undefined) is not Undefined:
                     value = self.__dict__.get(field_name)
-            if getattr(self, field_name, UNDEFINED) is not UNDEFINED:
+            if getattr(self, field_name, Undefined) is not Undefined:
                 value = getattr(self, field_name)
             elif field_obj.default is not PydanticUndefined:
                 value = field_obj.default
@@ -299,7 +299,7 @@ class OperableModel(HashableModel):
         self,
         field_name: FieldName,
         attr: str,
-        default: Any = UNDEFINED,
+        default: Any = Undefined,
         /,
     ) -> Any:
         all_fields = self.all_fields
@@ -312,16 +312,16 @@ class OperableModel(HashableModel):
 
         field_obj = all_fields[field_name]
 
-        value = getattr(field_obj, attr, UNDEFINED)
-        if value is not UNDEFINED:
+        value = getattr(field_obj, attr, Undefined)
+        if value is not Undefined:
             return value
         else:
             if isinstance(field_obj.json_schema_extra, dict):
-                value = field_obj.json_schema_extra.get(attr, UNDEFINED)
-                if value is not UNDEFINED:
+                value = field_obj.json_schema_extra.get(attr, Undefined)
+                if value is not Undefined:
                     return value
 
-        if default is not UNDEFINED:
+        if default is not Undefined:
             return default
         else:
             raise AttributeError(

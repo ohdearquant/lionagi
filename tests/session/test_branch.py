@@ -1,11 +1,9 @@
 import pytest
 from pydantic import BaseModel
 
+from lionagi import Branch
 from lionagi.protocols.generic.progression import Progression
-from lionagi.protocols.types import (
-    MessageRole,
-)
-from lionagi.session.branch import Branch
+from lionagi.protocols.messages.base import MessageRole
 
 
 def test_branch_init_system_message():

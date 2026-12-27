@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import pytest
 
+from lionagi import Session
 from lionagi.operations import flow
 from lionagi.operations.builder import OperationGraphBuilder
-from lionagi.session.session import Session
 
 
 def _session_with_ops(**ops):
     """A Session whose default branch resolves the given named operations."""
-    from lionagi.session.branch import Branch
+    from lionagi import Branch
 
     session = Session()
     branch = Branch(name="root")
@@ -207,7 +207,7 @@ async def test_a_rejecting_gate_names_the_reason_code_its_dependents_carry(reaso
 async def test_a_node_restored_skipped_by_a_gate_keeps_the_code_it_recorded():
     """A resumed flow restores a gate's dependent already SKIPPED; the dependent after it
     carries the code the first run recorded, the default included."""
-    from lionagi.protocols.types import EventStatus
+    from lionagi.protocols.generic.event import EventStatus
 
     for recorded in ("not_selected", "upstream_gate_reject"):
         executed: list[str] = []
@@ -242,7 +242,7 @@ async def test_a_node_restored_skipped_by_a_gate_keeps_the_code_it_recorded():
 async def test_a_node_restored_skipped_for_a_failure_names_no_gate():
     """A node skipped because a predecessor failed carries no gate id, so a resume
     never reads its skip as a gate's."""
-    from lionagi.protocols.types import EventStatus
+    from lionagi.protocols.generic.event import EventStatus
 
     executed: list[str] = []
     session = _session_with_ops(**_make_ops(executed, verdict="approve"))

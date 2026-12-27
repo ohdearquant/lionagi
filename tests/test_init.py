@@ -116,13 +116,6 @@ class TestMainImports:
         assert hasattr(ln, "import_module")
         assert hasattr(ln, "types")
 
-    def test_types_module_import(self):
-        from lionagi import types
-
-        assert types is not None
-        # Should be the _types module
-        assert hasattr(types, "__name__")
-
     def test_version_import(self):
         """Test that __version__ is importable and is a string."""
         from lionagi import __version__

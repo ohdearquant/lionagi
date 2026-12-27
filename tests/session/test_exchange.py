@@ -7,7 +7,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from lionagi.session import Exchange, Message
+from lionagi.protocols.messages import Message
+from lionagi.session import Exchange
 
 
 class TestExchangeCreation:

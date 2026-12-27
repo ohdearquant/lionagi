@@ -2,7 +2,7 @@
 
 from pydantic import ConfigDict, Field
 
-from lionagi.protocols.types import Node
+from lionagi.protocols.graph.graph import Node
 
 
 class GraphNode(Node):

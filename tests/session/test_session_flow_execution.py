@@ -8,15 +8,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from lionagi import Branch, Session, iModel
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.edge import Edge
 from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.messages import Instruction
-from lionagi.service.imodel import iModel
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 
 def make_mock_branch(name: str = "TestBranch") -> Branch:

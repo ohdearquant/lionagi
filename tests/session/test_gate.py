@@ -11,12 +11,11 @@ a ``GateDenied`` audit signal. With no gate set, behaviour is unchanged.
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations.act.act import _act
 from lionagi.operations.fields import ActionResponseModel
-from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
 from lionagi.session.observer import SessionObserver
-from lionagi.session.session import Session
 from lionagi.session.signal import GateDenied
 
 

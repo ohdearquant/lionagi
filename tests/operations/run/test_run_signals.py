@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
+from lionagi import Session
 from lionagi.ln.types import Operable, Spec
 from lionagi.operations._observe import attempt_extract as _attempt_extract
 from lionagi.operations._observe import emit_message as _emit_message_signal
@@ -16,7 +17,6 @@ from lionagi.protocols.messages import (
     AssistantResponse,
 )
 from lionagi.protocols.messages.assistant_response import AssistantResponseContent
-from lionagi.session.session import Session
 
 
 class Finding(BaseModel):
@@ -266,7 +266,7 @@ async def test_tool_stats_aggregation():
 
 
 async def test_standalone_branch_emit_noop():
-    from lionagi.session.branch import Branch
+    from lionagi import Branch
 
     b = Branch()
     b.capabilities = _grant()

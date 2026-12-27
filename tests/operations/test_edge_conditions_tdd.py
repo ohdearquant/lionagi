@@ -9,13 +9,12 @@ from uuid import uuid4
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations.flow import flow
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 # TEST FIXTURES AND HELPERS
 

@@ -13,7 +13,7 @@ import threading
 import pytest
 
 from lionagi._errors import RelationError
-from lionagi.protocols.types import Edge, Graph, Node
+from lionagi.protocols.graph.graph import Edge, Graph, Node
 from tests.protocols.graph._graph_fixtures import complex_graph as complex_graph
 
 

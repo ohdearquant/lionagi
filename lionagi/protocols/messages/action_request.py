@@ -5,8 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from lionagi.ln import copy
-from lionagi.utils import to_dict
+from lionagi.ln import copy, to_dict
 
 from .base import _coerce_id_field, _unwrap_action_data
 from .message import Message, MessageContent, MessageRole

@@ -5,13 +5,12 @@
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations.act.act import _act
 from lionagi.operations.fields import ActionResponseModel
 from lionagi.protocols.action.gate import GateResult
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
-from lionagi.session.session import Session
 from lionagi.session.signal import GateDenied
 from tests._gate_results import built_around_construction
 

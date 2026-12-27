@@ -5,7 +5,7 @@
 
 import pytest
 
-from lionagi.protocols.types import Edge, Graph, Node
+from lionagi.protocols.graph.graph import Edge, Graph, Node
 
 
 @pytest.fixture

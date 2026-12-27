@@ -32,7 +32,6 @@ __all__ = (
     "MAX_HASH_INPUT_BYTES",
     "compute_chain_hash",
     "compute_hash",
-    "hash_dict",
     "hash_fd",
     "hash_file",
     "hash_obj",
@@ -245,10 +244,6 @@ def hash_obj(data: Any, strict: bool = False) -> int:
             f"Representation type: {type(hashable_repr).__name__}. "
             f"Original error: {e}"
         ) from e
-
-
-# Backward-compatible alias
-hash_dict = hash_obj
 
 
 MAX_HASH_INPUT_BYTES = 10 * 1024 * 1024

@@ -8,17 +8,17 @@ from __future__ import annotations
 import anyio
 import pytest
 
+from lionagi import Session
 from lionagi.operations import FlowEvent, flow_stream
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.node import create_operation
 from lionagi.protocols.flow_requests import SpawnRequest
 from lionagi.protocols.graph.edge import Edge
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.session import Session
 
 
 def _session(**ops):
-    from lionagi.session.branch import Branch
+    from lionagi import Branch
 
     s = Session()
     b = Branch(name="root")

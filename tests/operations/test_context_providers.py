@@ -7,8 +7,8 @@ blocks into the first message without ever touching the durable record."""
 
 import pytest
 
+from lionagi import Branch
 from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
-from lionagi.session.branch import Branch
 
 # Stub providers
 

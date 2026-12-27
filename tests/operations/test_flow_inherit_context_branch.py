@@ -10,12 +10,11 @@ refused before an operation runs (ADR-0023 Amendment 2).
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi._errors import OperationError
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.flow import DependencyAwareExecutor, flow
-from lionagi.protocols.types import EventStatus
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
+from lionagi.protocols.generic.event import EventStatus
 
 
 def _branch(name: str) -> Branch:

@@ -313,12 +313,12 @@ class TestOperableModelSerialize:
         assert "points" in td
 
     def test_to_dict_excludes_undefined(self):
-        from lionagi.utils import UNDEFINED
+        from lionagi.ln.types import Undefined
 
         m = OperableModel()
         m.add_field("maybe", annotation=str)
         d = m.to_dict()
-        assert d.get("maybe") is not UNDEFINED
+        assert d.get("maybe") is not Undefined
 
     def test_all_fields_excludes_internal(self):
         m = OperableModel()

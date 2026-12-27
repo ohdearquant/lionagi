@@ -16,7 +16,9 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel
 
+from lionagi import Branch, Session
 from lionagi.hooks.bus import HookBus, HookPoint
+from lionagi.ln.types import Unset
 from lionagi.operations.act.act import _act
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.registry import PluginRegistry
@@ -30,10 +32,7 @@ from lionagi.protocols.action.tool_hooks import (
 )
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
-from lionagi.session.session import Session
-from lionagi.utils import Unset
 
 PLUGIN_MANIFEST = """\
 name: greeter

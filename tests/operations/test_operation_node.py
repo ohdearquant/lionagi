@@ -11,9 +11,9 @@ import pytest
 from anyio import get_cancelled_exc_class
 from pydantic import BaseModel
 
+from lionagi import Branch
 from lionagi.operations.node import BranchOperations, Operation
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.session.branch import Branch
 
 
 # Test fixtures and utilities

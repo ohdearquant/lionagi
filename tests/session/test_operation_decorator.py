@@ -5,9 +5,8 @@
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations.builder import OperationGraphBuilder
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@
 
 import warnings
 
-from lionagi.session.branch import Branch
+from lionagi import Branch
 
 
 def _deprecations(caught):

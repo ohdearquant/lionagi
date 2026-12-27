@@ -83,8 +83,13 @@ final. The entries say what differs from 1.6.0.
   image. They are maintained on the `release/1.x` branch and ship with lionagi 1.x. A program that needs one stays on
   `lionagi<2`.
 
-- `lionagi.service`, but `iModel`: endpoints, `CLIEndpoint`, rate limits, hook registries, embeddings, and the search,
-  image and audio endpoints. `Branch.acts`, `Branch.connect`, `MCPConnectionPool` and `create_mcp_tool` leave with it.
+- `lionagi.service`: endpoints, `CLIEndpoint`, rate limits, hook registries, embeddings, and the search, image and audio
+  endpoints. `Branch.acts`, `Branch.connect`, `MCPConnectionPool` and `create_mcp_tool` leave with it. `iModel` is
+  imported from `lionagi`.
+
+- The modules that passed on names from elsewhere: `lionagi.session.branch`, `lionagi.session.session`, `lionagi.utils`,
+  `lionagi.types` and `lionagi.protocols.types`, with the second names `UNDEFINED` and `hash_dict`. A Branch or a
+  Session that 1.x saved still loads. `docs/migration/1.x-to-2.0.0-code.md` says where each name is.
 
 - The process-group functions of `lionagi.ln`, such as `terminate_process_group`, and `OperationManager`. Start a
   command with `start_new_session=True` and end its group with `os.killpg`. Register an operation on a Session.

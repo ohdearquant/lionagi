@@ -17,7 +17,7 @@ from lionagi.libs.validate.common_field_validators import (
     validate_same_dtype_flat_list,
     validate_str_str_dict,
 )
-from lionagi.utils import UNDEFINED
+from lionagi.ln.types import Undefined
 
 
 class DummyCls:
@@ -92,8 +92,8 @@ class TestValidateSameDtypeFlatList:
         assert result == []
 
     def test_undefined_returns_default(self):
-        """Test UNDEFINED returns default empty list."""
-        result = validate_same_dtype_flat_list(DummyCls, UNDEFINED, str)
+        """Test Undefined returns default empty list."""
+        result = validate_same_dtype_flat_list(DummyCls, Undefined, str)
         assert result == []
 
     def test_empty_dict_returns_default(self):
@@ -227,8 +227,8 @@ class TestValidateDictKwargsParams:
         assert result == {}
 
     def test_undefined_returns_empty_dict(self):
-        """Test UNDEFINED returns empty dict."""
-        result = validate_dict_kwargs_params(DummyCls, UNDEFINED)
+        """Test Undefined returns empty dict."""
+        result = validate_dict_kwargs_params(DummyCls, Undefined)
         assert result == {}
 
     def test_empty_list_returns_empty_dict(self):
@@ -290,9 +290,9 @@ class TestValidateCallable:
         assert result is None
 
     def test_undefined_with_undefined_able(self):
-        """Test UNDEFINED is allowed with undefind_able=True."""
-        result = validate_callable(DummyCls, UNDEFINED, undefind_able=True)
-        assert result is UNDEFINED
+        """Test Undefined is allowed with undefind_able=True."""
+        result = validate_callable(DummyCls, Undefined, undefind_able=True)
+        assert result is Undefined
 
     def test_none_without_undefined_able(self):
         """Test None raises error with undefind_able=False."""

@@ -3,9 +3,10 @@
 import pytest
 
 from lionagi._errors import RelationError
+from lionagi.protocols.generic.pile import Pile
 from lionagi.protocols.graph.edge import EdgeCondition
+from lionagi.protocols.graph.graph import Edge, Graph
 from lionagi.protocols.graph.node import Node
-from lionagi.protocols.types import Edge, Graph, Pile
 
 from .helpers import create_test_node
 

@@ -17,6 +17,10 @@ registration into `LION_CLASS_REGISTRY` for Node subclasses, and (b) makes
 every built-in class directly attribute-lookupable on its module, without
 scanning the filesystem.
 
+The last two entries are the modules of `Branch` and `Session`. 1.x saved those as
+`lionagi.session.branch.Branch` and `lionagi.session.session.Session`, modules that
+2.0.0 does not have, and the short-name lookup finds the classes where they are now.
+
 `get_class` resolves a name in this order: `LION_CLASS_REGISTRY`, a dotted path
 whose module is already imported (read from the module's namespace, so a
 module-level `__getattr__` is not called), a dotted path under an allowed

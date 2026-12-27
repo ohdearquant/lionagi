@@ -9,11 +9,10 @@ from __future__ import annotations
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations import flow
 from lionagi.operations.builder import OperationGraphBuilder
-from lionagi.protocols.types import EventStatus
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
+from lionagi.protocols.generic.event import EventStatus
 
 
 def _session_with_ops(**ops):

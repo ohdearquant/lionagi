@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 import lionagi._paths as paths_module
-from lionagi._settings import find_project_settings_file
+from lionagi.settings import find_project_settings_file
 
 
 def _settings_file(directory):

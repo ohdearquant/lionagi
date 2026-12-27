@@ -5,9 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from lionagi.session.branch import Branch
+from lionagi import Branch, Session
 from lionagi.session.control import LoopBreak, LoopControl, LoopDirective
-from lionagi.session.session import Session
 from lionagi.session.signal import StructuredOutput
 
 # LoopDirective / LoopControl / LoopBreak construction

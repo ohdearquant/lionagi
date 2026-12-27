@@ -11,16 +11,16 @@ from typing import Any
 
 import pytest
 
+from lionagi import Session
 from lionagi.operations import Operation, flow
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.node import create_operation
 from lionagi.protocols.flow_requests import SpawnRequest
-from lionagi.session.session import Session
 
 
 def _session_with_ops(**ops):
     """A Session whose default branch resolves the given named operations."""
-    from lionagi.session.branch import Branch
+    from lionagi import Branch
 
     session = Session()
     branch = Branch(name="root")
@@ -198,7 +198,7 @@ async def test_dependent_spawn_runs_after_emitter():
 @pytest.mark.asyncio
 async def test_spawn_branch_setup_fires_with_operation_and_cloned_branch():
     """spawn_branch_setup(operation, cloned_branch) must run for every reactively-spawned node right after its branch clone is created -- the seam cli/orchestrate/flow.py uses to retarget a CLI-backed chat_model's writable workspace to the spawn's own artifact dir. The stamped spawn_id must already be on the operation's metadata by the time the callback fires."""
-    from lionagi.session.branch import Branch
+    from lionagi import Branch
 
     async def spawner(**kw):
         return SpawnRequest(instruction="follow-up", independent=True)
@@ -505,9 +505,9 @@ def test_duplicate_request_recorded_as_dropped_spawn():
 def test_a_spawn_is_cloned_from_its_emitters_branch_unless_it_is_independent(independent):
     """A dependent spawn continues the branch of the node that asked for it, and an
     independent one starts from the session's default branch."""
+    from lionagi import Branch
     from lionagi.operations.flow import ReactiveExecutor
     from lionagi.protocols.graph.graph import Graph
-    from lionagi.session.branch import Branch
 
     class _DummyTG:
         def start_soon(self, *a, **k):
@@ -764,9 +764,9 @@ async def test_a_spawn_that_asks_to_inherit_context_is_refused(inherit, independ
 def test_inject_refuses_an_operation_that_asks_to_inherit_context(own_branch):
     """inject() returns False before the graph changes, records why and schedules nothing,
     whether or not the operation names a branch of its own."""
+    from lionagi import Branch
     from lionagi.operations.flow import ReactiveExecutor
     from lionagi.protocols.graph.graph import Graph
-    from lionagi.session.branch import Branch
 
     class _DummyTG:
         def start_soon(self, *a, **k):

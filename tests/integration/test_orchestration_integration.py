@@ -70,8 +70,8 @@ def test_on_bus_spawn_is_async():
 
 def test_session_has_hooks_property():
     """Session.hooks must lazily return a HookBus bound to session.observer."""
+    from lionagi import Session
     from lionagi.hooks import HookBus
-    from lionagi.session.session import Session
 
     session = Session()
 
@@ -90,8 +90,8 @@ def test_session_has_hooks_property():
 
 def test_session_hooks_identity_stable():
     """Accessing session.hooks multiple times returns the same bus."""
+    from lionagi import Session
     from lionagi.hooks import HookBus
-    from lionagi.session.session import Session
 
     session = Session()
     bus1 = session.hooks
@@ -102,9 +102,8 @@ def test_session_hooks_identity_stable():
 
 def test_branch_gets_hooks_from_session():
     """include_branches must propagate session._hooks to each added branch."""
+    from lionagi import Branch, Session
     from lionagi.hooks import HookBus
-    from lionagi.session.branch import Branch
-    from lionagi.session.session import Session
 
     session = Session()
     # Initialise the hook bus on the session BEFORE adding the branch
@@ -122,8 +121,7 @@ def test_branch_gets_hooks_from_session():
 
 def test_branch_gets_hooks_when_added_after_bus_init():
     """Branches added after hooks init must receive the already-created bus."""
-    from lionagi.session.branch import Branch
-    from lionagi.session.session import Session
+    from lionagi import Branch, Session
 
     session = Session()
     bus = session.hooks  # create bus first
@@ -219,8 +217,8 @@ def test_hook_bus_lifecycle_integration():
        persists nothing
     3. The bus is bound to the observer
     """
+    from lionagi import Session
     from lionagi.hooks import DEFAULT_HOOKS, HookBus, HookPoint
-    from lionagi.session.session import Session
 
     session = Session()
     bus = session.hooks
@@ -238,8 +236,8 @@ def test_hook_bus_lifecycle_integration():
 
 def test_hook_bus_handlers_for_returns_shallow_copy():
     """handlers_for() must return a copy so callers cannot mutate the bus state."""
+    from lionagi import Session
     from lionagi.hooks import HookPoint
-    from lionagi.session.session import Session
 
     session = Session()
     bus = session.hooks

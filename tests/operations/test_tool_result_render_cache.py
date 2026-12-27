@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import orjson
 import pytest
 
+from lionagi import Branch
 from lionagi.conversation._compile import compile_chat
 from lionagi.libs.schema.minimal_yaml import MinimalDumper
 from lionagi.protocols.messages import ActionResponse
-from lionagi.session.branch import Branch
 
 
 def _branch():

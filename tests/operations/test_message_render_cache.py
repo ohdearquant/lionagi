@@ -9,7 +9,7 @@ import orjson
 import pytest
 from pydantic import BaseModel, Field
 
-from lionagi.session.branch import Branch
+from lionagi import Branch
 
 
 class _SelectionResponse(BaseModel):

@@ -2,10 +2,10 @@
 
 import pytest
 
+from lionagi import Branch
 from lionagi._errors import ItemNotFoundError
 from lionagi.protocols.generic.progression import Progression
-from lionagi.protocols.types import Instruction, MessageManager
-from lionagi.session.branch import Branch
+from lionagi.protocols.messages.manager import Instruction, MessageManager
 
 
 def _add(manager, text):
