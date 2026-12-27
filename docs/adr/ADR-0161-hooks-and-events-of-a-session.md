@@ -1,6 +1,6 @@
 # ADR-0161: Hooks and events of a Session
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: implemented; what D5 lists is on the `release/1.x` branch alone
 - **Area**: hooks
@@ -145,8 +145,8 @@ The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `i
 
 - **A tool call is told once.** In `run` the model's command and the `act` that makes the call are two commands of the
   runtime. The Branch's bus has the one of the `act`, and the model's own when no tool was called for it. A call that is
-  turned away before the runtime has it, because no tool the model was offered has its name, its arguments do not fit or
-  `ActionManager` refuses it, is told as a refused one, and its `run` is None.
+  over before the runtime has it is told as one that was not executed, and its `run` is None: no tool the model was offered has
+  its name, its arguments do not fit, `ActionManager` refuses it, or its run ends first.
 
 - **A run that was told to start is told to be over**, once: as `run.completed`, also when it was told to stop, or as
   `run.failed` when an error ended it or it was cancelled. The runtime told nothing of the second until this record. `ending`
@@ -188,12 +188,12 @@ not asked to answer.
 
 That is less than `prompt.submit` did, and a guard that moves to `on_turn` has to know where it is not asked:
 
-- `chat` keeps nothing on the Branch, so it is no turn.
+- `chat`, `interpret` and `parse` keep nothing on the Branch, so what they ask is no turn.
 - `ReAct(interpret=True)` has a model rewrite the instruction first. That call has the user's text, and it is made before the turn.
 - A clone has no `on_turn`, and a flow runs operations on clones.
 
-What every request passes is the model. A function given as `chat_model` is called with the messages of each one, on a clone too, and can
-raise instead of asking the provider. The reference shows it. Such a Branch has the options of the function and not those of an
+What every request passes is a model. A function given as one is called with the messages of each request to it, on a clone too, and can
+raise instead of asking the provider. It is not called when a call names another model, with `imodel` or `chat_model`, or for what a `parse_model` is asked: each needs its own. The reference shows it. Such a Branch has the options of the function and not those of an
 `iModel`.
 
 What is given up: `on_turn` is told of the conversation and not of every message. An `ActionRequest` and its response arrive as
@@ -259,7 +259,7 @@ Amendment 10 says for the others, before the final release.
 - A `before` that changes the arguments: the tool is given the changed ones.
 - The arguments of a call are in `bus.events(pattern)` and in no saved Session, Branch or log file.
 - Two Branches in one Session: each event has the id of its own Branch.
-- An `on_turn` that raises on the user's turn: the model is not asked to answer it. The three ways past it in D3 are tested as such, and
+- An `on_turn` that raises on the user's turn: the model is not asked to answer it. The ways past it in D3 are tested as such, and
   a function as the model is called in each.
 - A call that goes to no tool is told once, with the reason.
 - The kinds in the reference are those the code emits.

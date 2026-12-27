@@ -7,14 +7,18 @@ from contextlib import aclosing
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 from lionagi.backends import openrouter
 from lionagi.conversation import Branch, Session, iModel
 from lionagi.operations.node import create_operation
+from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
+from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime import Result
 from lionagi.runtime.record import Kind
+from lionagi.session.control import LoopDirective
 
 from ._programs import Kept, New, echo
 from .test_flow import asks, calls, graph
@@ -37,6 +41,19 @@ class Deletes:
             return f"deleted {path}"
 
         return delete
+
+
+class Answer(BaseModel):
+    text: str
+
+
+class Unreadable(BaseModel):
+    """Arguments that cannot be written down."""
+
+    def model_dump(self, mode="python", **_):
+        if mode == "json":  # for the run's record
+            return {}
+        raise RuntimeError("no")
 
 
 def request(path="notes.txt"):
@@ -220,9 +237,9 @@ async def test_what_on_turn_raises_at_a_prompt_keeps_the_model_from_being_asked(
     assert made.sent == [] and told(session, "model.") == []
 
 
-@pytest.mark.parametrize("way", ["chat", "rewriting", "clone"])
+@pytest.mark.parametrize("way", ["chat", "interpret", "parse", "rewriting", "clone"])
 async def test_what_on_turn_is_not_asked_about(way):
-    """Three ways a prompt reaches a model past it. A function as the model hears them all."""
+    """The ways a prompt reaches a model past it. A function as the model hears them all."""
     heard = []
 
     def told_of(turn):
@@ -230,16 +247,43 @@ async def test_what_on_turn_is_not_asked_about(way):
 
     def model(messages):
         heard.append(str(messages))
-        return "Hello."
+        return '{"text": "Hello."}'
 
     branch = Branch(chat_model=model, on_turn=told_of)
     if way == "chat":
         await branch.chat("Tell me.")
+    elif way == "interpret":
+        await branch.interpret("Tell me.")
+    elif way == "parse":
+        await branch.parse(
+            "Tell me.", response_format=Answer, max_retries=1, handle_validation="return_none"
+        )
     elif way == "clone":
         await branch.clone().communicate("Tell me.")
     else:
         with pytest.raises(PermissionError):
             await branch.ReAct({"instruction": "Tell me."}, interpret=True)
+    assert len(heard) == 1 and "Tell me." in heard[0]
+
+
+@pytest.mark.parametrize("way", ["chat", "communicate", "parse"])
+async def test_a_function_as_the_model_hears_no_request_to_another_model(way):
+    heard = []
+
+    def guarded(messages):
+        raise PermissionError("not that")
+
+    def other(messages):
+        heard.append(str(messages))
+        return '{"text": "Hello."}'
+
+    branch = Branch(chat_model=guarded, parse_model=other)
+    if way == "parse":
+        await branch.parse("Tell me.", response_format=Answer)
+    elif way == "chat":
+        await branch.chat("Tell me.", imodel=other)
+    else:
+        await branch.communicate("Tell me.", chat_model=other)
     assert len(heard) == 1 and "Tell me." in heard[0]
 
 
@@ -316,6 +360,8 @@ async def test_a_run_tells_of_calls_that_no_tool_was_there_for():
         ("delete", {}, "invalid"),
         ("nothing", {"x": 1}, "unknown"),
         ("", {}, "invalid"),
+        ("delete", Unreadable(), "invalid"),
+        (["delete"], {}, "invalid"),
     ],
 )
 async def test_a_call_that_goes_to_no_tool_is_told_once(function, arguments, reason):
@@ -330,10 +376,67 @@ async def test_a_call_that_goes_to_no_tool_is_told_once(function, arguments, rea
     asked = {"function": function, "arguments": arguments}
     await branch.act(asked, suppress_errors=True)
     requested, settled = session.bus.events("command.")
-    call = {"branch": str(branch.id), "run": None, "name": function}
-    assert requested.payload == {**call, "alias": function or "call", "args": arguments}
+    name = function if isinstance(function, str) else ""
+    call = {"branch": str(branch.id), "run": None, "name": name, "alias": name or "call"}
+    args = arguments if isinstance(arguments, dict) else {}
+    assert requested.payload == {**call, "args": args}
     ended = {"ok": False, "reason": reason, "execution": "not executed"}
-    assert settled.payload == {**call, "alias": function or "call", **ended}
+    assert settled.payload == {**call, **ended}
+    assert deletes.gone == []
+
+
+async def test_a_tool_of_a_plugin_is_known_by_its_name(monkeypatch):
+    session, deletes = Session(), Deletes()
+    manager = session.default_branch._action_manager
+    tool = Tool(func_callable=deletes.tool())
+    monkeypatch.setattr(manager, "_resolve_plugin_tool", lambda name: tool)
+    await session.default_branch.act({"function": "delete", "arguments": {}}, suppress_errors=True)
+    assert [e.payload["reason"] for e in session.bus.events("command.settled")] == ["invalid"]
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "failed"])
+async def test_a_call_that_ends_before_the_actor_has_it_is_told_once(monkeypatch, reason):
+    deletes = Deletes()
+    session = Session(default_branch=Branch(tools=[deletes.tool()]))
+    branch = session.default_branch
+    late = reason == "cancelled"
+
+    async def waits(name, given):
+        await asyncio.sleep(60)
+
+    def breaks(tool):
+        raise TypeError("no such tool")
+
+    if late:
+        branch._action_manager.add_tool_pre_hook(waits)
+    else:
+        monkeypatch.setattr(branch._action_manager, "command", breaks)
+    with pytest.raises(TimeoutError if late else TypeError):
+        async with asyncio.timeout(0.05 if late else None):
+            await branch.act(request(), suppress_errors=False)
+    requested, settled = session.bus.events("command.")
+    assert requested.payload["args"] == {"path": "notes.txt"}
+    assert (settled.payload["reason"], settled.payload["execution"]) == (reason, "not executed")
+    assert deletes.gone == []
+
+
+@pytest.mark.parametrize("way", ["close", "cancel"])
+async def test_a_call_the_program_did_not_wait_for_is_told_once(way):
+    deletes = Deletes()
+    made = New('<lact a>delete(path="notes.txt")</lact>', "Done.", tools=[deletes.tool()])
+    session = Session(default_branch=made.branch)
+    async with aclosing(made.branch.run("tidy", tools=True)) as stream:
+        async for message in stream:
+            if isinstance(message, ActionRequest):
+                if way == "close":
+                    break
+                made.branch.control(LoopDirective.CANCEL)
+    requested, settled = session.bus.events("command.")
+    assert requested.payload["args"] == {"path": "notes.txt"}
+    assert (settled.payload["reason"], settled.payload["execution"]) == (
+        "cancelled",
+        "not executed",
+    )
     assert deletes.gone == []
 
 

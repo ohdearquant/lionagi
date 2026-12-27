@@ -152,8 +152,8 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
     key. A function that writes events to a file or sends them somewhere leaves `args` out.
 
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
-tool. `reason` is `unknown` when no tool the model was offered has the name, and `invalid` when the arguments do not fit. `run` is `None` for a call
-turned away before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. `ending` is `failed`, `timed_out` or
+tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit, and
+`cancelled` when its run ended before the call was made. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. `ending` is `failed`, `timed_out` or
 `cancelled`.
 
 ## Messages, and refusing a prompt
@@ -178,11 +178,13 @@ except ValueError as error:
     assert str(error) == "leave the password out"
 ```
 
-It is this Branch's alone, and it is told of the conversation. It is not asked about `chat`, which keeps nothing on the
-Branch, nor about the call of `ReAct(interpret=True)` that rewrites the instruction, and a clone has none, also in a flow.
+It is this Branch's alone, and it is told of the conversation. It is not asked about a request that is no turn of it:
+`chat`, `interpret`, `parse`, and the call of `ReAct(interpret=True)` that rewrites the instruction. A clone has none, also
+in a flow.
 
 What must see every prompt goes around the model. A function given as the model is called with the messages of each
-request, on a clone too, and asks the model itself:
+request, on a clone too, and asks the model itself. It guards the model it is around and no other, so a `parse_model` of the
+Branch, or an `imodel` or `chat_model` that one call names, needs its own:
 
 <!-- the model answers: ["Hello."] -->
 ```python

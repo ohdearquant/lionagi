@@ -215,7 +215,9 @@ class ActionManager(Manager):
         layer entirely. A denying pre-hook fails the call closed (``FunctionCalling``
         ends up ``FAILED``, never raised); tool-post hooks are skipped while a
         cancellation is unwinding. See docs/internals/core.md."""
-        function_calling = self.match_tool(func_call)
+        return await self._make(self.match_tool(func_call))
+
+    async def _make(self, function_calling: FunctionCalling) -> FunctionCalling:
         tool_name = function_calling.function
 
         error: BaseException | None = None

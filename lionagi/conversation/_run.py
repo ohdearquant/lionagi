@@ -324,18 +324,23 @@ class _Acting:
         when it did."""
         from lionagi.operations.act.act import _act
 
-        branch, feed = self._branch, self._feed
-        if self._error is not None or not await feed.taken():
-            return None
-        asked = ActionRequest(
-            content={"function": tool.function, "arguments": arguments},
-            sender=branch.id,
-            recipient=tool.id,
-        )
-        await branch.msgs.a_add_message(action_request=asked)
-        feed.put(asked)
-        if not await feed.taken():
-            return None
+        branch, feed, made = self._branch, self._feed, False
+        try:
+            if self._error is not None or not await feed.taken():
+                return None
+            asked = ActionRequest(
+                content={"function": tool.function, "arguments": arguments},
+                sender=branch.id,
+                recipient=tool.id,
+            )
+            await branch.msgs.a_add_message(action_request=asked)
+            feed.put(asked)
+            if not await feed.taken():
+                return None
+            made = True
+        finally:
+            if not made:  # `_heard` leaves the call to the `act`, and there is none
+                branch._action_manager.not_made(tool.function, _written(arguments), "cancelled")
         await _act(branch, asked, suppress_errors=True)
         answer = branch.messages[asked.content.action_response_id]
         feed.put(answer)
