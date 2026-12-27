@@ -61,7 +61,7 @@ def _model_type_cache_key(
 
 def create_field(spec: Spec) -> FieldInfo:
     """The field a Spec declares; metadata pydantic does not know goes to the schema extra."""
-    flags = {meta.key for meta in spec.metadata if meta.value and meta.key in _MODIFIERS}
+    flags = {meta.key for meta in spec.metadata if meta.key in _MODIFIERS and meta.value}
     annotation = Any
     if not is_sentinel(spec.base_type):
         annotation = spec.base_type

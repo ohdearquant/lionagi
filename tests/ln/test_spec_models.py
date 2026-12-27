@@ -26,6 +26,16 @@ class TestCreateField:
 
         assert field_info.default == "anonymous"
 
+    def test_a_default_without_a_truth_value(self):
+        class Array:
+            def __bool__(self):
+                raise ValueError("the truth value of an array is ambiguous")
+
+        array = Array()
+        spec = Spec(Any, name="weights", default=array)
+
+        assert _pydantic.create_field(spec).default is array
+
     def test_field_with_default_factory(self):
         spec = Spec(list, name="tags", default_factory=list)
         field_info = _pydantic.create_field(spec)
