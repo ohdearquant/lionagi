@@ -570,4 +570,5 @@ a control-flow defect rather than a deliberate storage policy.
 `Pile.dump` and `adump` support JSON-lines, CSV, and Parquet through DataFrame adapters. Those file
 formats are transport conveniences, not a second collection identity model. Parquet requires
 `pyarrow`; DataFrame conversion requires pandas and raises an installation-oriented `ImportError`
-when unavailable.
+when unavailable. From 2.0 a Pile builds the DataFrame itself and has no adapters and no `adapt_*`
+method ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 12).
