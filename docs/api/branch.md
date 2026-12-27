@@ -86,7 +86,7 @@ assert point == Point(x=1, y=2)
 
 ## Copy, save and restore
 
-A clone has a copy of the messages and the same tools and models, and goes its own way:
+A clone has a copy of the messages, the same tools and models, and the `before` and `after` hooks of its actor. It goes its own way:
 
 <!-- the model answers: ["Noted.", "Blue."] -->
 ```python

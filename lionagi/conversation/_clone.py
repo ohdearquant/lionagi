@@ -18,7 +18,7 @@ _KEPT_FOR = ("context_read_results", "context_fold_calls")
 
 
 def cloned(branch: Branch, sender: Any = None) -> Branch:
-    """A Branch with a copy of the messages, the same tools and models, and no run, log or name of the other.
+    """A Branch with a copy of the messages, the same tools, models and hooks, and no run, log or name of the other.
 
     The copies have ids of their own, so what names a message by its id, in the messages or in the metadata,
     is written again to name the copy.
@@ -32,6 +32,10 @@ def cloned(branch: Branch, sender: Any = None) -> Branch:
     made = Branch(user=branch.user, messages=copies, metadata={"clone_from": branch})
     made._models = branch._models.copy()
     made._privileges = branch._privileges
+    if (actor := branch._actor) is not None and (actor.befores or actor.afters):
+        # what refuses a call on the Branch refuses it on a copy, and a flow runs operations on copies
+        made.actor.befores.extend(actor.befores)
+        made.actor.afters.extend(actor.afters)
     if tools := list(branch.tools.values()):
         made.register_tools(tools)
 
