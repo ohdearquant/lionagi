@@ -1,48 +1,102 @@
 name: Deploy Documentation
 
+# One site holds both lines: 1.x, the default install, at its root, and 2.0 under /2.0/.
+# This file is the same on both branches, so a push to either builds the whole site.
 on:
   push:
     branches:
       - main
+      - release/1.x
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
-# gh-deploy force-pushes gh-pages; concurrent runs race on the ref and the
-# loser fails with "cannot lock ref". Only the newest commit's docs matter.
+# The deploy pushes gh-pages; concurrent runs race on the ref and the loser is
+# refused. Only the newest commit's docs matter.
 concurrency:
   group: docs-deploy
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # Runs the code of both branches and of their dependencies, so it holds no token that can write.
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: release/1.x
+          path: v1
           fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: v2
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-          cache: "pip"
 
-      - name: Install dependencies
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Build the 1.x documentation strictly
+        working-directory: v1
         run: |
-          pip install uv
-          uv venv
-          source .venv/bin/activate
-          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> $GITHUB_ENV
-          echo "$GITHUB_WORKSPACE/.venv/bin" >> $GITHUB_PATH
           uv sync --frozen --all-extras
+          uv run --frozen --all-extras pytest -n0 tests/docs
+          uv run --frozen --all-extras mkdocs build --strict --site-dir "$RUNNER_TEMP/site"
 
-      - name: Validate documentation contracts
-        run: uv run pytest -n0 tests/docs
+      - name: Build the 2.0 documentation strictly
+        working-directory: v2
+        run: |
+          uv sync --frozen --all-extras
+          uv run --frozen --all-extras pytest -n0 tests/docs
+          uv run --frozen --all-extras mkdocs build --strict --site-dir "$RUNNER_TEMP/site/2.0"
 
-      - name: Build documentation strictly
-        run: uv run mkdocs build --strict --site-dir /tmp/lionagi-docs-site
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs nothing but git on the files the build made.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gh-pages
+
+      - name: Take away the site that is there
+        run: git rm -r --quiet --ignore-unmatch .
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: .
 
       - name: Deploy documentation
-        run: uv run mkdocs gh-deploy --strict --force
+        run: |
+          test -f index.html && test -f 2.0/index.html
+          touch .nojekyll
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The site is the same."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --message "Deploy documentation"
+          git push origin HEAD:gh-pages
