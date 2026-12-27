@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial: step 1 of D6. The mechanisms of D5 are still there
 - **Area**: hooks
 - **Date**: 2026-12-27
 - **Relations**: extends [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
@@ -91,7 +91,9 @@ def only_reads(run, call, arguments):
 - **The hook raises.** The call is refused. The model reads `refused: <the hook> failed, <class of the exception>`. The text of
   the exception goes on the run's record and not to the model: nobody planned it, and it can hold a path, an argument or a key.
   The runtime shows the text today and changes with this record. An `after` hook that raises is told in the next notice by
-  the same rule. What a hook returns is meant for the model and is shown whole.
+  the same rule. So is a job's `accept`, which is the last hook of `out`. What a hook returns is meant for the model and is
+  shown whole. On the record the text is `hook_failures` of the command's entry; an `out` has no entry of its own, and its
+  text is on the next system entry.
 - **Order.** The hooks of the Session first, then those of the Branch, each in the order they were added. The first
   refusal ends it. A later hook sees the arguments an earlier one left.
 - **More than one, and taking one away.** `Session.gate` held one function and a second call replaced it. Hooks add up. They are in
@@ -100,7 +102,8 @@ def only_reads(run, call, arguments):
 - **A Branch that joins later** has the Session's hooks from then on. The Session holds the list, and the Branch asks it at
   each call. A Branch that leaves loses them.
 - **A clone** takes the hooks of the Branch it is made from, those added to its actor included. A guard does not fall away
-  because a flow clones. A clone of a clone has them too.
+  because a flow clones. A clone of a clone has them too. The Session's hooks are among them, also while the clone is in no
+  Session.
 - **Privileges** are checked before any hook, as in ADR-0152 C4.
 - **After.** The hook is given the result, ok or not. It keeps it by returning None or replaces it with a `Result`. It is not
   called for a call that was refused. If it raises, the result stands.
@@ -134,9 +137,13 @@ Each Branch's actor keeps its bus. A Session hears all of them: what a Branch's 
 | `command.settled` | `run`, `alias`, `name`, `ok`, `reason`, `execution` | `tool.post`, `tool.error`, `GateDenied` |
 | `model.asked` | `model`, `provider` | `api.pre_call` |
 | `model.answered` | `model`, `provider`, `status`, `latency_ms`, `tokens`, `error` | `api.post_call` |
-| `flow.operation.queued`, `.started`, `.completed`, `.failed`, `.skipped`, `.cancelled`, `.paused`, `.awaiting_approval`, `.escalated`, `.spawned` | `operation`, `name` and the fields the signal has today | the `Node...` signals |
+| `flow.operation.queued`, `.started`, `.completed`, `.failed`, `.skipped`, `.cancelled`, `.paused`, `.escalated`, `.spawned` | `operation`, `name` and the fields the signal has today | the `Node...` signals |
 
-The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `inbox.answered`) arrive too.
+The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `inbox.answered`) arrive too. The signal
+`NodeAwaitingApproval` gets no kind: nothing in lionagi emits it (P4).
+
+- **A tool call is told once.** In `run` the model's command and the `act` that makes the call are two commands of the
+  runtime. The Branch's bus has the one of the `act`, and the model's own when no tool was called for it.
 
 - **A refused call** is `command.settled` with `ok` false and `reason` `refused` or `privilege`. The event has the reason's
   kind and not its text. The text is on the run's record.
@@ -149,7 +156,8 @@ The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `i
   with what the code emits.
 - **A handler that raises** stops nothing. The error is in `bus.errors`.
 - **An async handler** is scheduled and not awaited. `await session.bus.drain()` waits for those under way. `flow` and
-  `flow_stream` drain before they return.
+  `flow_stream` drain before they return. A `drain` inside a handler of the same bus returns at once, since it would wait for
+  itself.
 - **The log.** The bus keeps the last 10,000 events, and `bus.events(pattern)` reads them. The observer kept every event for as
   long as the Session lived. The log is in memory only. It is in no saved Session, no store and no export, arguments of
   commands included, unless a subscriber writes it.
@@ -229,7 +237,7 @@ Amendment 10 says for the others, before the final release.
 - A `before` that raises refuses. The model reads the class, the text is on the record and in nothing the model is sent. The same
   for an `after` that raises.
 - A `before` that changes the arguments: the tool is given the changed ones.
-- The arguments of a call are in `bus.log` and in no saved Session, Branch or log file.
+- The arguments of a call are in `bus.events(pattern)` and in no saved Session, Branch or log file.
 - Two Branches in one Session: each event has the id of its own Branch.
 - An `on_turn` that raises on the user's turn: the model is not called.
 - The kinds in the reference are those the code emits.

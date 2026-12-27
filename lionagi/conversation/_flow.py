@@ -101,7 +101,10 @@ async def ran(
 ) -> dict[str, Any]:
     """The result of a flow."""
     async with _recorded(session, branch, executor):
-        return await executor.execute()
+        result = await executor.execute()
+    # once the Branch is free: a handler may use it
+    await session.bus.drain()
+    return result
 
 
 def streaming(
@@ -118,5 +121,6 @@ def streaming(
         ):
             async for event in events:
                 feed.put(event)
+        await session.bus.drain()
 
     return given(feed, work)

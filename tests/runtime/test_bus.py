@@ -471,3 +471,27 @@ def test_events_reads_the_log_through_a_pattern():
     assert [e.kind for e in bus.events("command.")] == ["command.requested", "command.settled"]
     assert [e.kind for e in bus.events("run.completed")] == ["run.completed"]
     assert bus.events("turn.") == []
+
+
+def test_a_handler_that_drains_its_own_bus_does_not_wait_for_itself():
+    async def go():
+        bus, other, done = Bus(), Bus(), []
+
+        async def slow(event):
+            await asyncio.sleep(0)
+            done.append("slow")
+
+        async def drains(event):
+            await bus.drain()
+            await asyncio.create_task(bus.drain())  # a task it starts is its own work too
+            other.emit("b")
+            await other.drain()
+            done.append("drained")
+
+        other.subscribe("b", slow)
+        bus.subscribe("a", drains)
+        bus.emit("a")
+        await asyncio.wait_for(bus.drain(), 5)
+        assert done == ["slow", "drained"] and not bus.errors
+
+    asyncio.run(go())

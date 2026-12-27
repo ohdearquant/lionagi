@@ -166,12 +166,14 @@ class _Acting:
         # made since the turn before was told of, by the order they were asked for in
         self._calls: list[tuple[int, ToolCall]] = []
         self._asked = count()
-        self._args: dict[str, dict[str, Any]] = {}  # of the commands under way, by alias
+        self._requested: dict[str, Event] = {}  # the commands under way, by alias
         self._unmade: list[tuple[str, dict[str, Any], str]] = []  # what no tool was called for
         self._error: Exception | None = None  # what ends the run, though a model could go on
 
         mine = actor_of(branch, runs=True)
-        self._actor = Actor(f"{mine.name}-run", store=mine.store, bus=mine.bus)
+        self._bus = mine.bus
+        self._actor = Actor(f"{mine.name}-run", store=mine.store)
+        self._actor.bus.subscribe("*", self._heard)
         self._actor.sections.append(self._between)
         self._tools: dict[str, str] = {}  # a command's name to its tool's
         specs = []
@@ -217,13 +219,11 @@ class _Acting:
                 step=step,
             )
             profile = Profile("run", specs=frozenset(self._tools) | self._view.keys())
-            unsubscribe = self._actor.bus.subscribe("command.", self._heard)
             try:
                 try:
                     with entered(admission):
                         run = await self._actor.run(profile, request, backend, stop=self._stop)
                 finally:
-                    unsubscribe()
                     if isinstance(model, iModel):
                         model.learned(backend.backend)
                     await self._told()  # the last turn, whatever came after it
@@ -342,20 +342,28 @@ class _Acting:
         return answer
 
     def _heard(self, event: Event) -> None:
-        """Keeps each command that went to no tool, for its name or its arguments."""
-        told, run = event.payload, self._run
-        if run is None or told["run"] != run.id:
+        """Tells the Branch's bus what happens in the run, and keeps each command that went to no tool, for its
+        name or its arguments. One that went to a tool is an `act`, which tells of the call itself."""
+        told = event.payload
+        # a command that moves what the model sees is no call of the conversation
+        if not event.kind.startswith("command.") or told["name"] in self._view:
+            self._bus.emit(event.kind, **told)
             return
         alias, name = told["alias"], told["name"]
         if event.kind == "command.requested":
-            self._args[alias] = told["args"]
+            self._requested[alias] = event
             return
-        args = self._args.pop(alias, {})  # none for one that was cancelled before it began
-        if name in self._view:  # it moves what the model sees, and is no call of the conversation
+        requested = self._requested.pop(alias, None)  # none for one cancelled before it began
+        if told["execution"] != "not executed":
             return
-        if told["execution"] == "not executed" and told["reason"] != "cancelled":
-            why = run.record.get(alias).content.error
-            self._unmade.append((self._tools.get(name, name), _written(args), why))
+        if requested is not None:
+            self._bus.emit(requested.kind, **requested.payload)
+        self._bus.emit(event.kind, **told)
+        if told["reason"] != "cancelled":
+            why = self._run.record.get(alias).content.error
+            self._unmade.append(
+                (self._tools.get(name, name), _written(requested.payload["args"]), why)
+            )
 
     async def _refusals(self) -> None:
         """Records them as any call that is not made: a request, and a response that says why."""

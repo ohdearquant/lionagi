@@ -86,7 +86,8 @@ assert point == Point(x=1, y=2)
 
 ## Copy, save and restore
 
-A clone has a copy of the messages, the same tools and models, and the `before` and `after` hooks of its actor. It goes its own way:
+A clone has a copy of the messages, the same tools and models, and the same
+[`before` and `after` hooks](../reference/agent-hooks.md). It goes its own way:
 
 <!-- the model answers: ["Noted.", "Blue."] -->
 ```python
@@ -122,6 +123,8 @@ register them again. Read back only data you trust.
         - interpret
         - act
         - register_tools
+        - before
+        - after
         - control
         - clone
         - to_dict

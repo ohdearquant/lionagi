@@ -164,6 +164,14 @@ fits. `SessionObserver.authorize` routes through `GateResult`
 lazily-created shared `InMemoryStore` on first access; the only way to give a
 `Session` its own store is the `memory=` constructor parameter.
 
+**`lionagi/conversation/session.py`** (ADR-0161) — `_shared` is the pair of lists
+behind `befores` and `afters`. Each Branch and each clone holds the same pair,
+and its actor asks them ahead of its own at every call, so a hook added later
+holds at once. `joined` in `conversation/_chat.py` ties an actor to them and to
+the Session's bus when the Branch joins or the actor is first made. In `run` the
+model's commands go to a bus of their own, and `_Acting._heard` passes on what the
+`act` of a call does not tell itself, so a call is told once.
+
 **`exchange.py`** — `Exchange.run` does not reset `_stop` on entry: a
 `stop()` issued before the coroutine's first turn must make `run()` return
 immediately rather than clearing the signal and looping forever. Construct a

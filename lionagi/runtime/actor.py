@@ -258,7 +258,8 @@ _PROFILE_NAME = re.compile(
 HandlerFn = Callable[[BaseModel, "Context"], "Awaitable[Any] | Any"]
 # a hook before a command runs, on its own copy of the request: None lets it run, a str refuses it with
 # that reason, a dict or an instance of the spec replaces its arguments, rebuilt from its fields, and a
-# model of another class refuses it; a hook that raises refuses it (a gate that fails admits nothing)
+# model of another class refuses it; a hook that raises refuses it (a gate that fails admits nothing).
+# The model reads what a hook returns, and of what it raises only the class: the text is on the record
 BeforeFn = Callable[
     ["Run", Lact, BaseModel],
     "Awaitable[str | BaseModel | dict | None] | str | BaseModel | dict | None",
@@ -562,6 +563,7 @@ class Run:
         self.hook_errors: list[
             tuple[str, str]
         ] = []  # (alias, what) an after hook raised, this turn
+        self.hook_failures: list[str] = []  # in full, those of an `out`, for the next system entry
         self.consumed: list[Inbound] = []  # inbound items this run took as INPUT
         self.inbox: list[Inbound] = []  # answers addressed to this run, taken at its next turn
         self.asked: dict[str, tuple[str, asyncio.Future]] = {}  # handle id -> (alias, the answer)
@@ -879,6 +881,9 @@ class Actor:
         self.sections: list[Callable[[Run], Awaitable[str | None] | str | None]] = []
         self.befores: list[BeforeFn] = []
         self.afters: list[AfterFn] = []
+        # the before and the after hooks of what this actor is part of, asked ahead of its own. Whoever
+        # gives them keeps the lists, and one added there or taken out counts from the next command on
+        self.shared: tuple[list[BeforeFn], list[AfterFn]] = ([], [])
         for h in DEFAULT_HANDLERS:
             self.register(h)
         _ACTORS[name] = self
@@ -927,7 +932,8 @@ class Actor:
         """A gate on every command, called with the validated request after the privilege check and
         before the handler, in registration order: None lets it run, a str refuses it with that
         reason (the model reads `refused: ...`), a request of the same spec replaces its arguments.
-        A hook that raises refuses the command: a gate that fails admits nothing."""
+        A hook that raises refuses the command: a gate that fails admits nothing. The model reads the
+        class of what it raised, and the text is on the record alone."""
         self.befores.append(fn)
         return fn
 
@@ -1350,7 +1356,7 @@ class Actor:
                     continue
                 # OUT{} is the `out` command: the actor's before hooks see the assembled output, and
                 # the job's `accept` is the last of them, so it judges what they left (ADR-0150/C4)
-                befores = list(self.befores)
+                befores = [*self.shared[0], *self.befores]
                 if request.accept is not None:
 
                     async def judge(run: Run, la: Lact, out: Output, accept=request.accept) -> Any:
@@ -1371,9 +1377,11 @@ class Actor:
 
                     judge.__name__ = _hook_name(request.accept)
                     befores.append(judge)
+                judged: dict[str, Any] = {}
                 result, _ = await self._handle(
-                    run, Lact("OUT", "out", {}), _OUT, Output(fields=run.output), befores, {}
+                    run, Lact("OUT", "out", {}), _OUT, Output(fields=run.output), befores, judged
                 )
+                run.hook_failures += judged.get("hook_failures", ())
                 run.entered.discard("OUT")
                 if not result.ok:  # told as any refusal is, and the run goes on; the turn settles
                     await _settle(run, tasks)
@@ -1391,7 +1399,7 @@ class Actor:
                 run.outcome = Success(run.output)
                 break
             await _reap(run)
-            run.record.append(Kind.SYSTEM, _closure(run), turn=run.turn)
+            run.record.append(Kind.SYSTEM, _closure(run), turn=run.turn, **_hooks_failed(run))
         except BaseException as e:
             await self._broken(run, e, call)
             raise
@@ -1584,7 +1592,7 @@ class Actor:
                 for seq, expr in (run.unread[a],)
             )
             run.bound.clear()
-        run.record.append(Kind.SYSTEM, text, turn=run.turn, **carried)
+        run.record.append(Kind.SYSTEM, text, turn=run.turn, **carried, **_hooks_failed(run))
         if run.turn == 1 and run.context_figure > run.bounds["context_budget"]:
             # over before any backend call: the job is the caller's error, not a run that ended
             raise JobError(
@@ -1835,7 +1843,8 @@ class Actor:
         except Exception as e:  # a validator's own exception: the arguments were not accepted
             error = f"invalid arguments: {type(e).__name__}: {e}"
             return Result(la.name, False, error=error, reason="invalid"), None
-        return await self._handle(run, la, handler, request, self.befores, provenance)
+        befores = [*self.shared[0], *self.befores]
+        return await self._handle(run, la, handler, request, befores, provenance)
 
     async def _handle(
         self,
@@ -1847,8 +1856,9 @@ class Actor:
         provenance: dict[str, Any],
     ) -> tuple[Result, Directive | None]:
         """A validated request, from the privilege check on: every command's path, `out`'s too.
-        `provenance` takes the request the handler entered and its return, once reached."""
-        admitted = await self.gate(run, la, request, handler.requires, befores)
+        `provenance` takes the request the handler entered and its return, once reached, and what a hook
+        raised."""
+        admitted = await self.gate(run, la, request, handler.requires, befores, provenance)
         if isinstance(admitted, Result):
             return admitted, None
         request = admitted
@@ -1904,7 +1914,7 @@ class Actor:
             error = f"the result cannot be captured, {type(e).__name__}: {e}"
             result = Result(la.name, False, error=error, reason="failed")
         provenance["returned"] = dict(vars(result))
-        for hook in self.afters:
+        for hook in [*self.shared[1], *self.afters]:
             try:
                 seen = hook(run, la, _captured(entered), _captured(result))
                 if inspect.isawaitable(seen):
@@ -1912,7 +1922,8 @@ class Actor:
                 if isinstance(seen, Result):
                     seen = _captured(seen)
             except Exception as e:
-                run.hook_errors.append((la.alias, f"{_hook_name(hook)}: {type(e).__name__}: {e}"))
+                _hook_failed(provenance, hook, e)
+                run.hook_errors.append((la.alias, f"{_hook_name(hook)}: {type(e).__name__}"))
                 continue
             if (
                 isinstance(seen, Result) and handler is _OUT
@@ -1931,15 +1942,17 @@ class Actor:
         request: BaseModel,
         requires: frozenset[str],
         befores: list[BeforeFn] | None = None,
+        provenance: dict[str, Any] | None = None,
     ) -> Result | BaseModel:
-        """The privilege check, then the before hooks in registration order (the actor's, or the list
-        handed in: `out` adds the job's `accept` last, ADR-0150/C4): the refusal as the command's
-        Result, else the request the hooks left. A session CLI's own tool call asks it too (lion1 ADR-0009/C6)."""
+        """The privilege check, then the before hooks in registration order (the shared ones and the
+        actor's, or the list handed in: `out` adds the job's `accept` last, ADR-0150/C4): the refusal as
+        the command's Result, else the request the hooks left. A session CLI's own tool call asks it too
+        (lion1 ADR-0009/C6). `provenance` takes the text of what a hook raised."""
         if not requires <= run.profile.privileges:
             missing = sorted(requires - run.profile.privileges)
             return Result(la.name, False, error=f"{la.name} requires {missing}", reason="privilege")
         spec = type(request)
-        for hook in self.befores if befores is None else befores:
+        for hook in [*self.shared[0], *self.befores] if befores is None else befores:
             try:
                 verdict = hook(run, la, _captured(request))
                 if inspect.isawaitable(verdict):
@@ -1949,7 +1962,8 @@ class Actor:
                     fields = verdict if isinstance(verdict, dict) else _fields(verdict)
                     request = spec.model_validate(fields)
             except Exception as e:
-                why = f"refused: {_hook_name(hook)} failed, {type(e).__name__}: {e}"
+                _hook_failed({} if provenance is None else provenance, hook, e)
+                why = f"refused: {_hook_name(hook)} failed, {type(e).__name__}"
                 return Result(la.name, False, error=why, reason="refused")
             if isinstance(verdict, str):
                 return Result(la.name, False, error=f"refused: {verdict}", reason="refused")
@@ -2989,6 +3003,19 @@ def _closure(run: Run) -> str:
 
 def _hook_name(fn: Any) -> str:
     return getattr(fn, "__name__", None) or type(fn).__name__
+
+
+def _hook_failed(provenance: dict[str, Any], hook: Any, e: Exception) -> None:
+    """What a hook raised, in full, for the entry of its command. Nobody planned the text and it can hold a
+    path, an argument or a key, so the model is told the class (ADR-0161 D1)."""
+    said = f"{_hook_name(hook)}: {type(e).__name__}: {e}"
+    provenance.setdefault("hook_failures", []).append(said)
+
+
+def _hooks_failed(run: Run) -> dict[str, Any]:
+    """What hooks raised about an `out`, which has no entry of its own, for the entry about to land."""
+    said, run.hook_failures = run.hook_failures, []
+    return {"hook_failures": said} if said else {}
 
 
 def _validation_text(e: ValidationError) -> str:

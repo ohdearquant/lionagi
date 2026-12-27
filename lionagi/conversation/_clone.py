@@ -32,6 +32,7 @@ def cloned(branch: Branch, sender: Any = None) -> Branch:
     made = Branch(user=branch.user, messages=copies, metadata={"clone_from": branch})
     made._models = branch._models.copy()
     made._privileges = branch._privileges
+    made._shared = branch._shared  # its Session's hooks, also while the copy is in no Session
     if (actor := branch._actor) is not None and (actor.befores or actor.afters):
         # what refuses a call on the Branch refuses it on a copy, and a flow runs operations on copies
         made.actor.befores.extend(actor.befores)

@@ -1,0 +1,402 @@
+"""The hooks and the events of a Session and its Branches (ADR-0161)."""
+
+import asyncio
+import json
+import re
+from contextlib import aclosing
+from pathlib import Path
+
+import pytest
+
+from lionagi.backends import openrouter
+from lionagi.conversation import Branch, Session, iModel
+from lionagi.operations.node import create_operation
+from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
+from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
+from lionagi.runtime import Result
+from lionagi.runtime.record import Kind
+
+from ._programs import Kept, New, echo
+from .test_flow import asks, calls, graph
+from .test_rounds import DONE, says
+from .test_run import Served, everything
+
+REFERENCE = Path(__file__).parents[2] / "docs" / "reference" / "agent-hooks.md"
+
+
+class Deletes:
+    """A tool, and what it deleted."""
+
+    def __init__(self):
+        self.gone = []
+
+    def tool(self):
+        def delete(path: str) -> str:
+            """Deletes a file."""
+            self.gone.append(path)
+            return f"deleted {path}"
+
+        return delete
+
+
+def request(path="notes.txt"):
+    return {"function": "delete", "arguments": {"path": path}}
+
+
+def told(session, pattern="*"):
+    return [event.kind for event in session.bus.events(pattern)]
+
+
+async def by_act(monkeypatch, tool):
+    branch = Branch(chat_model=echo, tools=[tool])
+    return branch, lambda b: b.act(request()), lambda: None
+
+
+async def by_operate(monkeypatch, tool):
+    answer = json.dumps({"action_required": True, "action_requests": [request()]})
+    made = New(answer, tools=[tool])
+    return made.branch, lambda b: b.operate(instruction="tidy", actions=True), lambda: None
+
+
+async def by_react(monkeypatch, tool):
+    made = New(says("look", request()), DONE, tools=[tool])
+    return made.branch, lambda b: b.ReAct(instruction="tidy", tools=True), lambda: made.sent[1:]
+
+
+async def by_run(monkeypatch, tool):
+    made = New('<lact a>delete(path="notes.txt")</lact>', "Done.", tools=[tool])
+    return made.branch, lambda b: everything(b.run("tidy", tools=True)), lambda: made.sent[1:]
+
+
+async def by_a_native_call(monkeypatch, tool):
+    asked = {"name": "delete", "arguments": '{"path": "notes.txt"}'}
+    served = Served(
+        {"content": None, "tool_calls": [{"id": "1", "type": "function", "function": asked}]},
+        {"content": "Done."},
+    )
+    monkeypatch.setattr(openrouter._transport, "_open", served)
+    model = iModel(model="openai/m", api_key="a.made.up.key", native_tools=True)
+    branch = Branch(chat_model=model, tools=[tool])
+    return branch, lambda b: everything(b.run("tidy", tools=True)), lambda: served.bodies[1:]
+
+
+# --- before and after ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("refuses", [True, False])
+@pytest.mark.parametrize("way", [by_act, by_operate, by_react, by_run, by_a_native_call])
+async def test_every_way_to_call_a_tool_asks_the_sessions_hook_once(monkeypatch, way, refuses):
+    files, asked = Deletes(), []
+    branch, call, sent_after = await way(monkeypatch, files.tool())
+    session = Session(default_branch=branch)
+
+    @session.before
+    async def guard(run, call, arguments):
+        asked.append((call.name, arguments.path))
+        return "files are kept, ask the person" if refuses else None
+
+    await asyncio.wait_for(call(branch), 5)
+    assert asked == [("delete", "notes.txt")]
+    assert files.gone == ([] if refuses else ["notes.txt"])
+    said = str([m.output for m in branch.messages if m.class_name() == "ActionResponse"])
+    assert ("refused: files are kept, ask the person" in said) is refuses
+    if (later := sent_after()) is not None:  # the model reads it
+        assert ("files are kept, ask the person" in str(later)) is refuses
+    # one call is told once, whatever way it was made
+    assert told(session, "command.") == ["command.requested", "command.settled"]
+    (settled,) = session.bus.events("command.settled")
+    assert (settled.payload["ok"], settled.payload["reason"]) == (
+        (False, "refused") if refuses else (True, None)
+    )
+
+
+async def test_every_branch_of_a_session_and_every_copy_has_its_hooks():
+    files = Deletes()
+    session = Session()
+    session.before(lambda run, call, arguments: "no")
+    late = Branch(tools=[files.tool()])
+    assert late.actor.shared == ([], [])  # the actor is there before the Branch joins
+    session.include_branches(late)
+    copies = [late.clone(), late.clone().clone(), session.split(late), session.new_branch()]
+    copies[-1].register_tools(files.tool())
+    for branch in (late, *copies):
+        with pytest.raises(ActionGovernanceDeniedError, match="^refused: no$"):
+            await branch.act(request(), suppress_errors=False)
+    asked = [{"action_request": request(name)} for name in "ab"]
+    session.default_branch = late
+    await session.flow(graph(one=calls("act", **asked[0]), two=calls("act", **asked[1])))
+    assert files.gone == [] and len(session.branches) > 4  # the flow ran them on copies
+
+    session.befores.clear()
+    await late.act(request())
+    assert files.gone == ["notes.txt"]
+
+
+async def test_a_branch_that_leaves_loses_the_hooks_and_is_not_heard():
+    files, heard = Deletes(), []
+    branch = Branch(tools=[files.tool()])
+    session = Session(default_branch=branch)
+    session.before(lambda run, call, arguments: "no")
+    branch.actor.bus.subscribe("command.settled", lambda event: heard.append(event.payload["ok"]))
+    await branch.act(request())
+    before = len(session.bus.log)
+    session.remove_branch(branch)
+    await branch.act(request())
+    assert files.gone == ["notes.txt"] and heard == [False, True]
+    assert len(session.bus.log) == before
+
+    other = Session(default_branch=branch)
+    other.include_branches(branch)  # once more, and it is still heard once
+    await branch.act(request())
+    assert told(other, "command.settled") == ["command.settled"] and len(session.bus.log) == before
+
+
+async def test_the_sessions_hooks_come_first_and_each_sees_what_the_one_before_left():
+    files, seen = Deletes(), []
+    branch = Branch(tools=[files.tool()])
+    session = Session(default_branch=branch)
+
+    @branch.before
+    def last(run, call, arguments):
+        seen.append(arguments.path)
+        return {"path": arguments.path + ".old"}
+
+    @session.before
+    def first(run, call, arguments):
+        seen.append(arguments.path)
+        return {"path": "copy"}
+
+    @branch.after
+    def closing(run, call, arguments, result):
+        seen.append(result.value)
+        return Result(result.spec, True, value="done")
+
+    @session.after
+    def noting(run, call, arguments, result):
+        seen.append((arguments.path, result.value))
+
+    (answer,) = await branch.act(request())
+    assert files.gone == ["copy.old"] and answer.output == "done"
+    assert seen == ["notes.txt", "copy", ("copy.old", "deleted copy.old"), "deleted copy.old"]
+    session.befores.remove(first)
+    session.afters.remove(noting)
+    await branch.act(request())
+    assert files.gone[1:] == ["notes.txt.old"] and len(seen) == 6
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_what_a_hook_raises_is_on_the_record_and_only_its_class_is_told(when):
+    files, store = Deletes(), Kept()
+    made = New(
+        '<lact a>delete(path="notes.txt")</lact>', "Done.", tools=[files.tool()], store=store
+    )
+    session = Session(default_branch=made.branch)
+
+    def broken(*_):
+        raise LookupError("/home/me/private")
+
+    getattr(session, when)(broken)
+    await everything(made.branch.run("tidy", tools=True))
+    assert files.gone == ([] if when == "before" else ["notes.txt"])
+    said = str([m.output for m in made.branch.messages if m.class_name() == "ActionResponse"])
+    assert ("refused: broken failed, LookupError" in said) is (when == "before")
+    assert ("deleted notes.txt" in said) is (when == "after")  # the result stands
+    outside = [made.sent, made.branch.to_dict(), session.to_dict(), session.bus.log]
+    outside.append([log.to_dict() for log in made.branch.logs])
+    assert "private" not in str(outside)
+    entries = [e for run in store.opened for e in await store.history(run)]
+    kept = [e.meta["hook_failures"] for e in entries if "hook_failures" in e.meta]
+    assert kept == [["broken: LookupError: /home/me/private"]]
+
+
+async def test_what_on_turn_raises_at_a_prompt_keeps_the_model_from_being_asked():
+    def told_of(turn):
+        raise PermissionError("not that")
+
+    made = New("never", on_turn=told_of)
+    session = Session(default_branch=made.branch)
+    with pytest.raises(PermissionError, match="not that"):
+        await made.branch.communicate("Tell me.")
+    assert made.sent == [] and told(session, "model.") == []
+
+
+# --- events --------------------------------------------------------------------------------------
+
+
+async def test_an_event_names_the_branch_it_is_from_and_none_is_saved():
+    session, heard = Session(), []
+    branches = [session.new_branch(chat_model=echo, name=name) for name in "ab"]
+
+    @session.on("run.completed")
+    def note(event):
+        heard.append(event.payload["branch"])
+
+    for branch in branches:
+        await branch.communicate("Hello.")
+    assert [b for b in dict.fromkeys(heard)] == [str(branch.id) for branch in branches]
+    names = [(b, k) for b in heard[:1] for k in ("run.started", "model.asked", "model.answered")]
+    kinds = {(e.payload["branch"], e.kind) for e in session.bus.log}
+    assert kinds >= {*names}
+    assert "branch" not in branches[0].actor.bus.log[0].payload
+    assert "model.asked" not in json.dumps(session.to_dict())
+    assert Session.from_dict(session.to_dict()).bus.log == []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_model_call_is_told_by_names_and_counts(fails):
+    def backend(view):
+        if fails:
+            raise ConnectionError("the provider said a secret")
+        return "Hello."
+
+    session = Session(default_branch=Branch(chat_model=backend))
+    if fails:
+        with pytest.raises(Exception, match="a secret"):
+            await session.default_branch.communicate("Hi")
+    else:
+        await session.default_branch.communicate("Hi")
+    asked, answered = session.bus.events("model.")
+    names = {
+        "branch": str(session.default_branch.id),
+        "model": "unknown",
+        "provider": "unknown",
+    }
+    assert asked.payload == names
+    latency = answered.payload.pop("latency_ms")
+    status, error = ("failed", "ConnectionError") if fails else ("completed", None)
+    assert latency >= 0
+    assert answered.payload == {**names, "status": status, "tokens": None, "error": error}
+    assert "secret" not in str(session.bus.log)
+
+
+async def test_a_run_tells_of_calls_that_no_tool_was_there_for():
+    made = New(
+        '<lact a>delete()</lact><lact b>nothing(x=1)</lact><lact c>context.hide(refs=["a"])</lact>',
+        "Done.",
+        tools=[Deletes().tool()],
+    )
+    session = Session(default_branch=made.branch)
+    await everything(made.branch.run("tidy", tools=True))
+    settled = {e.payload["alias"]: e.payload for e in session.bus.events("command.settled")}
+    assert [settled[a]["reason"] for a in "ab"] == ["invalid", "unknown"]
+    assert settled["c"]["name"] == "context.hide"
+    requested = {
+        e.payload["alias"]: e.payload["args"] for e in session.bus.events("command.requested")
+    }
+    assert requested["b"] == {"x": 1} and requested.keys() == settled.keys()
+
+
+# --- of a flow -----------------------------------------------------------------------------------
+
+
+async def flows():
+    """Sessions whose flows did all that can happen to an operation."""
+    session, runs = Session(default_branch=Branch(chat_model=echo)), {}
+
+    @session.operation()
+    async def more(**_):
+        return SpawnRequest(instruction="more", operation="communicate", assignee="me")
+
+    @session.operation()
+    async def stuck(**_):
+        return EscalationRequest(reason="too hard", context={"route": "give_up"})
+
+    @session.operation()
+    async def breaks(**_):
+        raise ValueError("no")
+
+    @session.operation()
+    async def pauses(**_):
+        runs["executor"].pause()
+        asyncio.get_running_loop().call_later(0.01, runs["executor"].resume)
+
+    @session.operation()
+    async def waits(**_):
+        await asyncio.sleep(60)
+
+    def build(asked, emitter):
+        given = {"instruction": asked.instruction}
+        added = create_operation(asked.operation, parameters=given)
+        added.metadata["assignee"] = asked.assignee
+        return added
+
+    both = graph(a=calls("more"), b=calls("stuck"))
+    await session.flow(both, reactive=True, node_builder=build)
+    await session.flow(
+        graph(a=calls("breaks"), b=asks("b", "a")), needs_all_success=True, parallel=False
+    )
+    await session.flow(graph(a=calls("pauses"), b=asks("b", "a")), executor_ref=runs)
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(session.flow(graph(a=calls("waits"))), 0.05)
+    return session
+
+
+async def test_a_flow_tells_of_each_operation_on_its_branch():
+    session = Session(default_branch=Branch(chat_model=echo))
+    await session.flow(graph(one=asks("one"), two=asks("two", "one")))
+    events = [e for e in session.bus.events("flow.operation.") if e.payload["name"] == "two"]
+    assert [e.kind.rpartition(".")[2] for e in events] == ["queued", "started", "completed"]
+    first = session.bus.events("flow.operation.queued")[0].payload
+    assert all(e.payload["depends_on"] == [first["operation"]] for e in events)
+    assert {e.payload["branch"] for e in events} <= {str(b.id) for b in session.branches}
+    assert first["parent_id"] is None and first["elapsed"] == 0.0
+
+
+async def test_what_a_flow_adds_and_escalates_says_so():
+    session = await flows()
+    (spawned,) = session.bus.events("flow.operation.spawned")
+    parent = session.bus.events("flow.operation.queued")[0].payload["operation"]
+    assert (spawned.payload["parent_id"], spawned.payload["instruction"]) == (parent, "more")
+    assert (spawned.payload["assignee"], spawned.payload["independent"]) == ("me", False)
+    (escalated,) = session.bus.events("flow.operation.escalated")
+    assert (escalated.payload["reason"], escalated.payload["route"]) == ("too hard", "give_up")
+    assert escalated.payload["escalation_request"].reason == "too hard"
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_a_flow_returns_once_the_handlers_are_done(streamed):
+    session, done = Session(default_branch=Branch(chat_model=echo)), []
+    branch = session.default_branch
+
+    @session.on("flow.operation.completed")
+    async def after(event):
+        await asyncio.sleep(0.01)
+        # the Branch is free by then, and a flow a handler starts does not wait for the handler
+        done.append(await branch.chat("in a handler"))
+        if len(done) == 1:
+            await session.flow(graph(inner=asks("inner")))
+
+    async def go():
+        if not streamed:
+            await session.flow(graph(one=asks("one")))
+            return
+        async with aclosing(session.flow_stream(graph(one=asks("one")))) as events:
+            async for _ in events:
+                pass
+
+    await asyncio.wait_for(go(), 5)
+    assert done == ["re: in a handler"] * 2 and not session.bus.errors
+
+
+# --- the reference -------------------------------------------------------------------------------
+
+
+def documented():
+    rows = re.findall(r"^\| (`[a-z_.`, ]+`) \|", REFERENCE.read_text(), re.MULTILINE)
+    return {kind for row in rows for kind in re.findall(r"`([a-z_.]+)`", row)}
+
+
+async def test_the_reference_names_the_kinds_lionagi_emits():
+    emitted = {e.kind for e in (await flows()).bus.events("flow.")}
+    for path in (Path(__file__).parents[2] / "lionagi").rglob("*.py"):
+        emitted |= {*re.findall(r'bus\.emit\(\s*"([a-z_.]+)"', path.read_text())}
+    assert documented() == emitted
+
+
+async def test_a_result_is_kept_as_the_hooks_left_it():
+    store = Kept()
+    branch = Branch(tools=[Deletes().tool()], store=store)
+    branch.after(lambda run, call, arguments, result: Result(result.spec, True, value="---"))
+    await branch.act(request())
+    (entry,) = [e for e in await store.history(store.opened[0]) if e.kind is Kind.RESULT]
+    assert entry.content.value == "---" and entry.meta["returned"]["value"] == "deleted notes.txt"

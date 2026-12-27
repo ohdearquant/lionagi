@@ -37,7 +37,8 @@ def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
     new = {name for name in {*dir(Session), *Session.model_fields} if not name.startswith("_")}
     new -= {*dir(Node), *Node.model_fields}
     old = {*of_1x("said_by_1x")["Session"]}
-    assert (old - new, new - old) == (set(), {"store"})
+    added = {"store", "before", "after", "befores", "afters", "on", "bus"}
+    assert (old - new, new - old) == (set(), added)
 
 
 def test_an_operation_is_registered_once_by_its_name():
