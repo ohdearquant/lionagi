@@ -95,7 +95,8 @@ summary. A value is never truncated: it stays whole on the record, a pointer awa
 
 Past `view_budget` (60,000 tokens, lion1 ADR-0009/C3) the runtime hides the oldest RESULTs the model has
 seen until the view is near half the budget, by one directive on the notification per crossing. With
-none left the fold stops short (ADR-0150/C2). A RESULT a program consumed is hidden the same way, by
+none left the fold stops short (ADR-0150/C2). **Amended 2026-12-26:** a RESULT that a `context.show` of the
+turn just run brought back is not among them: hidden at that crossing, it would never be read. A RESULT a program consumed is hidden the same way, by
 a directive dated at the consumption ([ADR-0155/C5](ADR-0155-the-program.md)): the one value
 hidden unseen.
 

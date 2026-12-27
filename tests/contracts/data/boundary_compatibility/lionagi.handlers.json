@@ -12,6 +12,9 @@
       "from .web import (\n    Brave,\n    Exa,\n    Firecrawl,\n    Jina,\n    Perplexity,\n    SearchProvider,\n    SearXNG,\n    Tavily,\n    WebError,\n    web,\n)",
       "__all__ = (\n    \"BUILTIN\",\n    \"Brave\",\n    \"Exa\",\n    \"Firecrawl\",\n    \"Jina\",\n    \"LocalTree\",\n    \"Perplexity\",\n    \"SearXNG\",\n    \"SearchProvider\",\n    \"Tavily\",\n    \"Tree\",\n    \"WebError\",\n    \"builtin\",\n    \"function_handler\",\n    \"web\",\n)"
     ],
+    "lionagi/handlers/_host.py": [
+      "__all__ = (\"ToolHost\", \"register\")"
+    ],
     "lionagi/handlers/builtin.py": [
       "__all__ = (\"BUILTIN\", \"builtin\")"
     ],
@@ -29,6 +32,10 @@
     ]
   },
   "public_definitions": {
+    "lionagi/handlers/_host.py": [
+      "ToolHost",
+      "register"
+    ],
     "lionagi/handlers/builtin.py": [
       "builtin"
     ],

@@ -117,7 +117,7 @@ async def test_an_acting_run_closed_before_it_begins_asks_nothing():
     program = New(store=store, tools=[add])
     branch = program.branch
     offered = _run._offered(branch, True)
-    acting = _run._Acting(branch, Feed(), offered, branch.chat_model, None, None)
+    acting = _run._Acting(branch, Feed(), offered, branch.chat_model, None, {})
     acting.close()
     await acting(branch.msgs.create_instruction(instruction="Hello"))
     assert program.sent == [] and await store.outcomes() == ["stopped"]
@@ -586,8 +586,10 @@ async def test_the_providers_own_tool_calls_are_made_the_same_way(monkeypatch):
     seen = await asyncio.wait_for(everything(branch.run("What is 1 + 4?", tools=True, seed=7)), 5)
     assert shown(seen) == [*ADDED, ("result", 5), ("said", "It is 5.")]
     first, _, last = served.bodies
-    (tool,) = first["tools"]
+    tool, *view = first["tools"]
     assert tool["function"]["name"] == "add"
+    names = [other["function"]["name"] for other in view]
+    assert names == ["context__hide", "context__show", "context__summarize"]
     assert tool["function"]["description"].startswith("Adds two numbers.")
     assert tool["function"]["parameters"]["properties"]["a"]["description"] == "the first of them"
     assert first["seed"] == last["seed"] == 7 and "5" in str(last["messages"][-1])

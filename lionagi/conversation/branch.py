@@ -107,6 +107,9 @@ class Branch(Element, Relational):
     a program that keeps the conversation elsewhere never goes on without having kept it. It is this
     Branch's alone: a clone has none, and it is not saved.
 
+    `privileges` are what the Branch may do of what a `Handler` among its tools requires. A call of a tool that
+    requires another is refused. A clone has the same ones, and they are not saved.
+
     The calls on one Branch run one at a time, in the order they were made. Use a Branch each for work that
     is to run at the same time.
     """
@@ -139,6 +142,7 @@ class Branch(Element, Relational):
     # earlier runs whose entries a later one may replay, and whose turn it is
     _store: RunStore | None = PrivateAttr(None)
     _store_from: Callable[[], RunStore] | None = PrivateAttr(None)  # the Session's, without one
+    _privileges: frozenset[str] = PrivateAttr(frozenset())
     _actor: Actor | None = PrivateAttr(None)
     _ran: bool = PrivateAttr(False)  # whether a run was opened, so its store is the one to keep
     _earlier: deque[Held] = PrivateAttr(default_factory=lambda: deque(maxlen=_RUNS_KEPT))
@@ -169,6 +173,7 @@ class Branch(Element, Relational):
         memory: MemoryStore | None = None,
         store: RunStore | None = None,
         on_turn: Callable[[Turn], Any] | None = None,
+        privileges: Iterable[str] = (),
         **kwargs: Any,
     ) -> None:
         super().__init__(user=user, name=name, **kwargs)
@@ -186,6 +191,9 @@ class Branch(Element, Relational):
                 )
 
         self._memory = memory
+        if isinstance(privileges, str):
+            raise TypeError(f"privileges are names, each an item: pass ({privileges!r},) for one")
+        self._privileges = frozenset(privileges)
         self._message_manager = MessageManager(messages=messages)
         self._message_manager._on_message_added.append(self._schedule_emit)
         self._message_manager._on_message_added.append(self._track_message_in_view)
@@ -855,6 +863,8 @@ class Branch(Element, Relational):
         *,
         tools: str | Iterable[str] | bool | None = None,
         max_turns: int | None = None,
+        time_budget: float | None = None,
+        cost_budget: float | None = None,
         chat_model: Model | None = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
@@ -871,9 +881,15 @@ class Branch(Element, Relational):
         has one turn after the other, and the first that calls nothing is its answer. A turn is given as what
         it says, without the calls it makes, and each call as a request and then a response. A call is made
         once the message after its request is asked for. The run raises when it ends without an answer: after
-        `max_turns` turns, 100 when left out, after three in a row that gave neither a call nor an answer, or
-        when the conversation is over the model's `max_input_tokens`, 200,000 when it names none. That count is
-        an estimate, so set the model's own limit where it differs.
+        `max_turns` turns, 100 when left out, after three in a row that gave neither a call nor an answer,
+        after `time_budget` seconds, once its turns have cost `cost_budget` as far as the model says what they
+        cost, or when the conversation is over the model's `max_input_tokens`, 200,000 when it names none. That
+        count is an estimate, so set the model's own limit where it differs. Each turn the model is told what
+        it has used of these. `details["reason"]` of the error names the one that ended the run.
+
+        Calls of tools that only read, as a `Handler` with `effect="read"` says of itself, are made together.
+        Any other waits for the calls before it. In a long run the oldest results are taken out of what the
+        model is shown, and it has commands to bring one back or to hide more.
 
         The Branch is held until the last message is given or this is closed, and a call made on it meanwhile
         is part of the run. Closing this ends the run, and what was given stays. Any other keyword is an
@@ -906,6 +922,8 @@ class Branch(Element, Relational):
             model=named(chat_model, made=True),
             options=kwargs,
             max_turns=max_turns,
+            time_budget=time_budget,
+            cost_budget=cost_budget,
         )
         async with aclosing(made) as messages:
             async for message in messages:

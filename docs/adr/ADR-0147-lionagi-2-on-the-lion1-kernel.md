@@ -102,6 +102,10 @@ code that moves whole migrate whole, and a record a later step still draws on ca
   code that is gone. `docs/lion1-adr/` is a holding folder, never a second set of records: it
   holds exactly those five files and takes no new one, the four of step 3 leave when step 3
   lands, and the folder is removed when step 5 lands. A test fails if it holds any other name.
+  **Amended 2026-12-26:** step 5 has landed. lion1 ADR-0010 is migrated whole as
+  [ADR-0160](ADR-0160-delegation-between-actors.md) and the folder is gone. The script and the test
+  that held each record to its source had only this work and are gone too. The nine migrated records
+  are records like any other from here on, and a later decision is written into the one it changes.
 - Not migrated, removed with their code: lion1 ADR-0012 to ADR-0017, ADR-0020 to ADR-0022,
   ADR-0024, ADR-0027 and ADR-0029, and the parts of ADR-0018, ADR-0019, ADR-0025 and ADR-0026
   that the first bullet does not take (the box, the harness checkpoint, the khive tables, and the

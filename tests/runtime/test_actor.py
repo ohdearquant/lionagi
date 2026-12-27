@@ -458,6 +458,24 @@ def test_the_view_is_append_only_until_the_budget_then_folds_once_to_placeholder
     assert len(run.resolve("a1")) == 800  # hidden, still one name away
 
 
+def test_a_result_just_shown_again_is_not_folded_before_the_model_reads_it():
+    actor = _big_actor("shown-again")
+    turns = [f"<lact a{i}>big()</lact>" for i in range(1, 7)]  # the sixth turn begins with a fold
+    # with these the view crosses its budget again, at the notification after the show
+    again = " ".join(f"<lact b{i}>big()</lact>" for i in range(4))
+    show = f'<lact s>context.show(refs=["a1"])</lact> {again}'
+    request = RunRequest(inputs=("go",), max_turns=9, view_budget=1200)
+    model = scripted(*turns, show, "<lact c>big()</lact>", "<lact d>big()</lact>")
+    run = asyncio.run(actor.run(Profile("p"), request, model))
+    said = {
+        e.turn: e.content for e in run.record if e.content and "<system turn=" in str(e.content)
+    }
+    assert [turn for turn, notice in said.items() if "folded:" in notice] == [6, 8, 9]
+    assert "older entries (_r3 to _r12, " in said[6]
+    assert "older entries (_r15 to _r18, " in said[8]  # and not _r3, older than both
+    assert "older entries (_r3 to " in said[9]  # it was read once, and is old again
+
+
 def test_the_context_line_measures_the_view_it_will_stand_in_not_the_pre_fold_one():
     # `context:` once reported `used` (the pre-fold size) on the same notification that also
     # carries a fold directive, so the model was told nearly double the view it actually got;

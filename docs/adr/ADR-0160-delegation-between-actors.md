@@ -1,21 +1,16 @@
----
-adr: ADR-0010
-status: draft
-liveness: operating (the round trip, a peer ending without answering, a peer whose backend raises, an answer landing early, the ask dropped once read and a request no run took are pinned by tests; no bench exercises the path)
-date: "2026-09-25"
-area: delegation
-kind: new
-depends_on:
-  - "[[ADR-0001-the-actor|ADR-0001]]"
-  - "[[ADR-0002-the-run|ADR-0002]]"
-  - "[[ADR-0005-command-handling|ADR-0005]]"
-  - "[[ADR-0006-the-notification|ADR-0006]]"
-tags:
-  - adr
-  - runtime
----
+# ADR-0160: Delegation between actors
 
-# ADR-0010: Delegation between actors
+- **Status**: Proposed
+- **Kind**: Retrospective
+- **Implementation-status**: implemented; lion1 recorded it as operating (the round trip, a peer ending without answering, a peer whose backend raises, an answer landing early, the ask dropped once read and a request no run took are pinned by tests; no bench exercises the path)
+- **Area**: orchestration
+- **Date**: 2026-09-25
+- **Relations**: migrated whole from lion1's record 0010 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0153](ADR-0153-the-notification.md)
+
+> **Scope here.** C4 is about the runtime, which holds no graph and no scheduler. lionagi's flow graph
+> is a layer above it that runs operations of Branches ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md)
+> D4, [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)), and it stays. The
+> long-running agent and its mail are lion1's, and lionagi has neither.
 
 ## Context
 
@@ -26,12 +21,12 @@ under the alias the model chose. This record fixes how the work moves, how the a
 what the asker hears when it never does, and where the process ends.
 
 The long-running agent's mail is the other layer, and the kernel below both owns who may ask whom.
-The actor holds the inbox ([[ADR-0001-the-actor|ADR-0001]]); the asking command settles by the
-turn's rule ([[ADR-0002-the-run#^c1|ADR-0002/C1]]) with nothing awaited inline
-([[ADR-0005-command-handling#^c2|ADR-0005/C2]]); the notification names what arrived
-([[ADR-0006-the-notification#^c2|ADR-0006/C2]]). Source: `Actor.queue`, `Actor._take_inbox`, the
-handle branch of dispatch, `Actor._deliver` and the `_ACTORS` registry in `src/lion1/actor.py`;
-`notebooks/03_two_actors.ipynb`.
+The actor holds the inbox ([ADR-0148](ADR-0148-the-actor-and-its-privileges.md)); the asking command settles by the
+turn's rule ([ADR-0149/C1](ADR-0149-the-run.md)) with nothing awaited inline
+([ADR-0152/C2](ADR-0152-command-handling-the-bus-and-hooks.md)); the notification names what arrived
+([ADR-0153/C2](ADR-0153-the-notification.md)). Source: `Actor.queue`, `Actor._take_inbox`, the
+handle branch of dispatch, `Actor._deliver` and the `_ACTORS` registry in `lionagi/runtime/actor.py`;
+lion1's `notebooks/03_two_actors.ipynb`.
 
 ## Definitions
 
@@ -56,7 +51,7 @@ handle branch of dispatch, `Actor._deliver` and the `_ACTORS` registry in `src/l
 | #  | statement                                                                 | source                                                                             | if false                                                   |
 | -- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | A1 | Every actor an answer must reach lives in the same process.               | the registry is a module dict; nothing beyond that (assumption)                    | C2's answer path needs an address, not a name (S5)         |
-| A2 | Waiting for an answer is the same wait as waiting for a slow file read.   | the asking command is one dispatched task; the turn gathers it (ADR-0002/C1)       | the asking run needs its own wake rule                     |
+| A2 | Waiting for an answer is the same wait as waiting for a slow file read.   | the asking command is one dispatched task; the turn gathers it (ADR-0149/C1)       | the asking run needs its own wake rule                     |
 | A3 | The peer's whole output is what the asker wants, not the peer's record.   | `_deliver` hands over `run.output` made plain; the example's answer is one Finding | an answer needs a projection, chosen by the asker          |
 
 ## Claims
@@ -113,7 +108,7 @@ A group of actors is a set of handlers that queue to each other; no scheduler st
 actors, and delegation is one round trip on two records. Nothing in this record reaches another
 process.
 
-The long-running agent ([[ADR-0013-the-agent|ADR-0013]]) is the other layer. Mail arrives as one
+The long-running agent (lion1 ADR-0013) is the other layer. Mail arrives as one
 INPUT, the wake's input or one inbound from "the inbox" while a run continues; an answer goes out as
 a `send` command that requires the `comm.send` privilege; every send goes through `Agent.deliver`,
 which charges the thread's hop count before the transport. The gate is code review of anything that
@@ -128,7 +123,7 @@ run draws its id again while a live run holds it. `_deliver` runs when a run end
 when an exception ends it, before the re-raise; it resolves the ask's future, or falls back to the
 origin's inbox.
 
-- **Landing evidence**: five tests in `tests/test_actor.py`: the answer settles the ask with the
+- **Landing evidence**: five tests in `tests/runtime/test_actor.py`: the answer settles the ask with the
   peer's plain output; a peer ending `Exhausted` or whose backend raises settles it failed naming
   why, and the read ask is dropped; an early answer still settles it;
   `test_a_request_no_peer_run_took_waits_on_the_peers_inbox_for_its_next_run`.
@@ -139,7 +134,7 @@ Serves C1. `queue` carries content and provenance only; the peer's profile, requ
 the asking handler's to choose, and it starts the peer's run as its own task. For mail, the
 long-running agent is the something outside the loop that runs the actor.
 
-- **Landing evidence**: `notebooks/03_two_actors.ipynb` (the escalation handler queues, starts the
+- **Landing evidence**: lion1's `notebooks/03_two_actors.ipynb` (the escalation handler queues, starts the
   researcher's run and returns the handle); the tests' `_pair` helper does the same, and the
   round-trip test asserts the peer's INPUT names the asker.
 
@@ -159,14 +154,14 @@ long-running agent is the something outside the loop that runs the actor.
   it lands.
 - **S2**: The registry is per process, keyed by name: a second actor made with the same name takes
   the name, and answers to the first go to it.
-- **S3**: No bench exercises this path; the tests and `notebooks/03_two_actors.ipynb` drive it with
+- **S3**: No bench exercises this path; the tests and lion1's `notebooks/03_two_actors.ipynb` drive it with
   scripted backends; nothing runs it against a live model.
 - **S4**: No budget is shared across peers, and a peer run started as its own task outlives an asker
   that ends: cancellation at the asking run's end reaches the ask's future, never the peer's run.
 - **S5**: The boundary: who may ask whom, the lineage of an ask, ending a peer with the asker,
   authority that narrows as it passes down, and delivery across processes are not decided here.
   In-process peers are a test and bench convenience; the long-running agent's mail is the
-  process-side form ([[ADR-0013-the-agent#^c2|ADR-0013/C2]]).
+  process-side form (lion1 ADR-0013/C2).
 - **S6**: An answer whose origin actor is not in the registry is dropped with no event; a reply to
   an actor that never runs again waits on its inbox for the process's life.
 - **S7**: The ask stays on the table until read. A handler that yields after starting the peer gets
@@ -178,7 +173,7 @@ long-running agent is the something outside the loop that runs the actor.
   `test_a_request_no_peer_run_took_waits_on_the_peers_inbox_for_its_next_run` pins both bounds.
 - **S9**: A run's id is eight hex digits drawn at random, and D1 draws again while a live run of the
   same actor holds the draw, so two live runs never share one
-  (`test_two_live_runs_of_one_actor_never_share_an_id` in `tests/test_actor_edges.py`). Ids of runs
+  (`test_two_live_runs_of_one_actor_never_share_an_id` in `tests/runtime/test_actor_edges.py`). Ids of runs
   that have ended may repeat. A late answer for an ended run then reaches a new run under its id
   only if its handle also matches one of that run's open asks, a second eight-hex draw; otherwise it
   goes to the actor's inbox as C3 says.

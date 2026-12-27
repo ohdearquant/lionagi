@@ -7,6 +7,8 @@ import re
 from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import replace
 from functools import partial
+from itertools import count
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, PrivateAttr, create_model, model_validator
@@ -15,6 +17,7 @@ from lionagi._errors import ExecutionError
 from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime import lndl
 from lionagi.runtime.actor import (
+    DEFAULT_HANDLERS,
     Actor,
     Handler,
     Message,
@@ -59,7 +62,11 @@ _SPENT = {
     "turns": "it has had the turns it may take",
     "idle": "one turn after the other gave neither a call nor an answer",
     "context": "the conversation is over the tokens it may hold",
+    "time": "it has had the time it may take",
+    "cost": "its turns have cost what they may",
 }
+# how a model hides what it is done with and brings it back, in a run that folds what it has read long ago
+_VIEW = tuple(h for h in DEFAULT_HANDLERS if h.name.startswith("context."))
 
 
 class ToolError(Exception):
@@ -73,12 +80,12 @@ def run(
     tools: Any = None,
     model: Any = None,
     options: Mapping[str, Any] | None = None,
-    max_turns: int | None = None,
+    **bounds: float | None,
 ) -> AsyncGenerator[RoledMessage, None]:
-    """The messages of one run, each recorded before it is given."""
+    """The messages of one run, each recorded before it is given. `bounds` are fields of a `RunRequest`."""
     feed, offered = Feed(), _offered(branch, tools)
     model = branch.chat_model if model is None else model
-    acting = _Acting(branch, feed, offered, model, options, max_turns) if offered else None
+    acting = _Acting(branch, feed, offered, model, options, bounds) if offered else None
 
     async def call() -> None:
         if acting is None:
@@ -128,14 +135,16 @@ class _Acting:
         tools: list[Tool],
         model: Any,
         options: Mapping[str, Any] | None,
-        max_turns: int | None,
+        bounds: Mapping[str, Any],
     ) -> None:
         self._branch, self._feed, self._model = branch, feed, model
         self._notices = Notices(branch, model)
-        self._max_turns = max_turns
+        self._bounds = bounds
         self._run: Run | None = None
         self._said: Turn | None = None  # the model's last turn, until its results are in
-        self._calls: list[ToolCall] = []  # made since the turn before was told of
+        # made since the turn before was told of, by the order they were asked for in
+        self._calls: list[tuple[int, ToolCall]] = []
+        self._asked = count()
         self._args: dict[str, dict[str, Any]] = {}  # of the commands under way, by alias
         self._unmade: list[tuple[str, dict[str, Any], str]] = []  # what no tool was called for
         self._error: Exception | None = None  # what ends the run, though a model could go on
@@ -147,9 +156,12 @@ class _Acting:
         specs = []
         for tool in tools:
             spec = _spec(tool, branch._action_manager.command(tool).spec)
-            name = self._actor.register(Handler(spec, partial(self._call, tool))).name
-            self._tools[name] = tool.function
+            effect = branch._action_manager.command(tool).effect
+            handler = Handler(spec, partial(self._call, tool), effect=effect)
+            self._tools[self._actor.register(handler).name] = tool.function
             specs.append(spec)
+        self._view = {h.name: h.spec for h in _VIEW}
+        specs.extend(self._view.values())
         backend = backend_of(model, options, specs=specs, actor=self._actor)
         self._backend = _Backend(self._ask, backend, model)
 
@@ -175,11 +187,11 @@ class _Acting:
             request = RunRequest(
                 prepare=prepare,
                 answer=True,
-                max_turns=self._max_turns,
+                **self._bounds,
                 context_budget=getattr(model, "max_input_tokens", None),
                 step=step,
             )
-            profile = Profile("run", specs=frozenset(self._tools))
+            profile = Profile("run", specs=frozenset(self._tools) | self._view.keys())
             unsubscribe = self._actor.bus.subscribe("command.", self._heard)
             try:
                 try:
@@ -200,8 +212,11 @@ class _Acting:
                 return
             branch._earlier.appendleft(held(run))
             if not isinstance(run.outcome, Success):
-                why = _SPENT[run.outcome.reason]
-                raise ExecutionError(f"the model gave no answer in {run.turn} turns: {why}")
+                reason = run.outcome.reason
+                raise ExecutionError(
+                    f"the model gave no answer in {run.turn} turns: {_SPENT[reason]}",
+                    details={"reason": reason, "turns": run.turn},
+                )
 
     def close(self) -> None:
         """The program wants no more. A command-line agent at work on its turn is ended with it."""
@@ -228,10 +243,10 @@ class _Acting:
         those calls recorded."""
         await self._refusals()
         await over(self._branch, self._feed.admission)
-        turn, calls = self._said, tuple(self._calls)
+        turn, calls = self._said, sorted(self._calls, key=itemgetter(0))
         self._said, self._calls = None, []
         if turn is not None:
-            await tell(self._branch, replace(turn, calls=calls))
+            await tell(self._branch, replace(turn, calls=tuple(call for _, call in calls)))
 
     async def _ask(self, call: Callable[[], Any]) -> Any:
         """One turn of the model, recorded before the loop reads it for commands."""
@@ -257,6 +272,7 @@ class _Acting:
     async def _call(self, tool: Tool, request: _Raw, _: Any) -> Any:
         """What a tool the model calls returns. An error of the tool is the model's to read, and any other ends
         the run."""
+        place = next(self._asked)  # calls that only read are made together, and end in any order
         try:
             answer = await self._act(tool, request._given)
         except Exception as e:
@@ -266,7 +282,7 @@ class _Acting:
         if answer is None:
             raise ToolError("the run ended before this call was made")
         call = called(answer)
-        self._calls.append(call)
+        self._calls.append((place, call))
         if call.error is not None:
             raise ToolError(call.error)
         return call.result
@@ -303,6 +319,8 @@ class _Acting:
             self._args[alias] = told["args"]
             return
         args = self._args.pop(alias, {})  # none for one that was cancelled before it began
+        if name in self._view:  # it moves what the model sees, and is no call of the conversation
+            return
         if told["execution"] == "not executed" and told["reason"] != "cancelled":
             why = run.record.get(alias).content.error
             self._unmade.append((self._tools.get(name, name), _written(args), why))
@@ -315,7 +333,7 @@ class _Acting:
             answer = await _refused(self._branch, *self._unmade.pop(0))
             self._feed.put(self._branch.messages[answer.content.action_request_id])
             self._feed.put(answer)
-            self._calls.append(called(answer))
+            self._calls.append((next(self._asked), called(answer)))
 
 
 class _Backend(Watched):

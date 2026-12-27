@@ -71,7 +71,6 @@ from .markup import (
     _COMMAND,
     _UNOFFERED,
     _UNREAD,
-    _keyword,
     native_calls_text,
     normalize,
     tool_calls_text,
@@ -475,8 +474,8 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
     """Each spec as the provider's tool schema, derived from the spec alone, and the map from the name
     each is offered under back to its command. A command's dots, which the protocol does not take in
     a name, are offered as `__`; two specs offered under one name are refused, as is a name the
-    protocol would refuse, a command outside the form the parser reads, and a field a call could not
-    name bare, so every call the provider makes to an offered tool is written back as its command."""
+    protocol would refuse and a command outside the form the parser reads, so every call the provider
+    makes to an offered tool is written back as its command."""
     schemas: list[dict] = []
     names: dict[str, str] = {}
     for spec in specs:
@@ -494,12 +493,6 @@ def _tool_schemas(specs: tuple[Spec, ...]) -> tuple[list[dict], dict[str, str]]:
             )
         names[offered] = command
         schema = spec.model_json_schema()
-        bare = [k for k in schema.get("properties", {}) if not _keyword(k)]
-        if bare:
-            raise ValueError(
-                f"spec {command!r} offers fields a call cannot name bare: {bare}; give each an "
-                "alias that is a Python name"
-            )
         function = {"name": offered, "parameters": schema}
         if schema.get("description"):
             function["description"] = schema["description"]

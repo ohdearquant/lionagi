@@ -1,17 +1,17 @@
 """The tools lionagi ships, turned on by name (lionagi ADR-0157 D9 and Amendment 3).
 
-`builtin` registers on an actor exactly the tools it is given by name and nothing else. There is no
+`builtin` registers on an actor or a Branch exactly the tools it is given by name and nothing else. There is no
 default set and no wildcard, so a tool the model may use is one the application named.
 """
 
 from __future__ import annotations
 
 import os
-import weakref
 from collections.abc import Iterable
 
 from lionagi.runtime.actor import Actor
 
+from ._host import ToolHost, register
 from .code import LocalTree, Tree, _as_tree, _handlers
 from .shell import bash_handler
 
@@ -22,15 +22,12 @@ __all__ = ("BUILTIN", "builtin")
 BUILTIN = ("read", "list_dir", "read_lines", "search", "edit")
 _NAMES = (*BUILTIN, "bash")  # every name `builtin` takes
 
-# every handler `builtin` registered, on any actor: a name is ours to re-point only when its handler
-# is one of these, since an application's own handler may be built on the same spec class
-_OURS: weakref.WeakSet = weakref.WeakSet()
-
 
 def builtin(
-    actor: Actor, tree: Tree | str | os.PathLike[str], *, enable: Iterable[str]
+    actor: Actor | ToolHost, tree: Tree | str | os.PathLike[str], *, enable: Iterable[str]
 ) -> frozenset[str]:
-    """Register on `actor` the tools named in `enable`, over `tree`, and return their names.
+    """Register on `actor`, which may be a Branch, the tools named in `enable`, over `tree`, and return
+    their names. A Branch's operations take them as `tools=`.
 
     `tree` is a directory on this machine (a `LocalTree` of it, nothing outside it) or any `Tree`.
     An empty `enable` registers nothing. A name neither in `BUILTIN` nor `bash`, one another tool
@@ -61,15 +58,4 @@ def builtin(
     made = _handlers(code)
     if "bash" in names:
         made["bash"] = bash_handler(code.root)
-    taken = [
-        name
-        for name in names
-        if (held := actor.handlers.get(name)) is not None and held not in _OURS
-    ]
-    if taken:
-        raise ValueError(
-            f"another tool on this actor is named {', '.join(map(repr, taken))}; nothing was registered"
-        )
-    for name in names:
-        _OURS.add(actor.register(made[name]))
-    return frozenset(names)
+    return register(actor, [made[name] for name in names])

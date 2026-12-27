@@ -9,7 +9,7 @@ import os
 import types
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lionagi.backends import CATALOG, ChatCompletions, ChatCompletionsError
 from lionagi.backends import openrouter as mod
@@ -335,6 +335,13 @@ def test_tools_are_specs_each_offered_under_one_name_the_protocol_takes():
             "function": {"name": "fs__read", "parameters": Read.model_json_schema()},
         }
     ]
+
+    class Fetch(BaseModel):
+        url: str = Field(alias="page-url")
+        source: str = Field(alias="from")
+
+    (offered,) = ChatCompletions(model="m", tools=(Fetch,))._schemas
+    assert list(offered["function"]["parameters"]["properties"]) == ["page-url", "from"]
     with pytest.raises(TypeError, match="tools are specs"):
         ChatCompletions(model="m", tools=(dict,))
     with pytest.raises(ValueError, match="both offered as 'fs__read'"):
@@ -344,8 +351,6 @@ def test_tools_are_specs_each_offered_under_one_name_the_protocol_takes():
 
 
 def test_a_tool_is_offered_only_where_every_call_to_it_is_written_back_as_its_command():
-    from pydantic import Field
-
     class Dashed(BaseModel):
         __spec_name__ = "page-fetch"  # the protocol takes it; the parser reads no such command
 
@@ -355,17 +360,8 @@ def test_a_tool_is_offered_only_where_every_call_to_it_is_written_back_as_its_co
     class Unread(BaseModel):
         __spec_name__ = "unread_arguments"
 
-    class Aliased(BaseModel):
-        url: str = Field(alias="page-url")
-
-    class Keyworded(BaseModel):
-        source: str = Field(alias="from")
-
     for spec in (Dashed, Reserved, Unread):
         with pytest.raises(ValueError, match="no name a call is written back under"):
-            ChatCompletions(model="m", tools=(spec,))
-    for spec, field in ((Aliased, "page-url"), (Keyworded, "from")):
-        with pytest.raises(ValueError, match=f"cannot name bare: \\['{field}'\\]"):
             ChatCompletions(model="m", tools=(spec,))
 
 

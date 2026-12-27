@@ -261,6 +261,10 @@
       "layer": "adapter",
       "owner": "handlers"
     },
+    "lionagi.handlers._host": {
+      "layer": "adapter",
+      "owner": "handlers"
+    },
     "lionagi.handlers.builtin": {
       "layer": "adapter",
       "owner": "handlers"
