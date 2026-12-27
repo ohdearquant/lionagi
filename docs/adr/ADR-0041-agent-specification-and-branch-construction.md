@@ -8,11 +8,58 @@
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
   Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted;
   Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Accepted; Amendment 21 (2026-12-25)
-  Accepted
+  Accepted; Amendment 22 (2026-12-27) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 22 (2026-12-27) — a gemini-cli run without file, command, URL or MCP access
+
+**Status: Accepted.**
+
+A gemini-cli agent that is only asked to judge a text it is handed still has every built-in tool, and
+in print mode it reads any file of the disk the macOS sandbox does not deny, with nobody to ask. The
+CLI has no switch that starts it without tools. It takes settings on its command line
+(`--settings`), with a permission mode and a list of deny rules.
+
+Measured on 2026-12-27 in print mode, with `toolPermission` `strict` and a deny rule for `read_file`,
+`write_file`, `command`, `read_url`, `execute_url` and `mcp`:
+
+| Tool asked for | Result |
+| --- | --- |
+| `read_file`, `run_command`, `write_file` | refused by the deny rule; no file was written |
+| `read_file` asked by a subagent | refused by the same rule |
+| `search_web`, `invoke_subagent`, `swarm`, `schedule`, `manage_task` | ran |
+
+The run did not ask for a URL or an MCP tool. So the deny rules hold, and `strict` alone does not
+stop a tool that no rule names.
+
+Decision:
+
+- **The key and the flag.** `no_access: true` in an agent profile's frontmatter, or `--no-access` on
+  `li agent`, which `agent.submit` takes as `no_access`. Left out or `false`, it is off. The key
+  reads like `read_only` (Amendment 15): any other value warns and reads as set, and a frontmatter
+  that names it and cannot be parsed refuses the profile.
+- **What it does.** The CLI is started with exactly those settings. The agent and its subagents have
+  no file, command, URL or MCP access.
+- **What stays open.** Web search, subagents, swarm and timers. A subagent and a swarm worker are
+  bounded by the same deny rules. Text from a web search can reach the agent, and what the agent
+  searches for leaves the machine. The name says no access and not no tools, and the flag's help and
+  the reference state what still answers.
+- **It refuses rather than weakens.** A run on any other model is refused, and so is one that
+  approves every tool (`yolo` or `bypass`), from the line or the profile, before the run directory
+  exists. A flow, fan-out, play and engine stage refuse the profile, as they do for `read_only`.
+- **A resumed run keeps it.** The setting is saved with the branch's model.
+- **The record.** `run.json` holds `"no_access": true`.
+
+Required checks:
+
+- The command holds the settings once, and a control without the key holds none.
+- Every refusal above, each before the run directory exists or the agent is built.
+- One run through the flag on the installed CLI that asks for a file, a command, a URL and an MCP
+  tool, and records each refusal. The first two are measured above. Until the run is recorded, the
+  URL and MCP rules are configured and not shown to hold.
 
 ## Amendment 21 (2026-12-25) — a scheduled command names the credentials it needs
 

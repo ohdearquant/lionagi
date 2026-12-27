@@ -1387,6 +1387,12 @@ async def setup_orchestration(
             "hold: a flow runs its orchestrator and workers without it. Run the profile with "
             "`li agent`, or remove read_only from it."
         )
+    if orc_profile and getattr(orc_profile, "no_access", False):
+        raise ConfigurationError(
+            f"agent profile {orc_profile.name!r} sets no_access, which this run cannot hold: a "
+            "flow runs its orchestrator and workers without it. Run the profile with `li agent`, "
+            "or remove no_access from it."
+        )
     run = allocate_run(save_dir=save_dir)
     if isinstance(run, RunDir):
         provenance = mcp_resolution
@@ -2074,6 +2080,12 @@ async def build_worker_branch(
             f"agent profile {w_profile.name!r} declares read_only, which this run cannot "
             "hold: a flow's worker writes its artifacts in its working directory. Run the "
             "profile with `li agent`, or remove read_only from it."
+        )
+    if not env.bare and getattr(w_profile, "no_access", False):
+        raise ConfigurationError(
+            f"agent profile {w_profile.name!r} sets no_access, which this run cannot hold: a "
+            "flow's worker writes its artifacts in its working directory. Run the profile with "
+            "`li agent`, or remove no_access from it."
         )
     env.worker_artifact_dirs[agent_id] = artifact_dir
     if is_cli:

@@ -900,6 +900,10 @@ def _prepare_agent_models(
     _hold_profile_deny_read(models, spec, sandbox_profile)
     _hold_profile_read_roots(models, spec, sandbox_profile)
     _hold_profile_read_only(models, sandbox_profile)
+    from .child_sandbox import _declared_no_access, hold_no_access
+
+    if _declared_no_access(sandbox_profile):
+        hold_no_access(models, f"agent profile {sandbox_profile!r}")
 
 
 def _prepare_supplied_agent_model(

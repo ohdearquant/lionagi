@@ -108,6 +108,14 @@ def _agy_sign_in_hint() -> str | None:
     )
 
 
+#: What ``no_access`` hands agy. The deny rules hold in print mode and in agy's subagents;
+#: ``toolPermission`` alone does not stop a tool that no rule can name, such as its web search.
+_NO_ACCESS_SETTINGS = (
+    '{"toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)",'
+    '"command(*)","read_url(*)","execute_url(*)","mcp(*)"]}}'
+)
+
+
 def _confined_agy_command(binary: str, request: GeminiCodeRequest) -> list[str]:
     return _confined_agy_argv(
         binary,
@@ -454,6 +462,13 @@ class GeminiCodeRequest(BaseModel):
         default=False,
         description="Run agy with terminal restrictions enabled (--sandbox)",
     )
+    no_access: bool = Field(
+        default=False,
+        description=(
+            "Deny agy and its subagents every file, command, URL and MCP tool (--settings). Its "
+            "web search, subagents, swarm and timers still answer. Refused together with yolo."
+        ),
+    )
     print_timeout: str | None = Field(
         default=None,
         description="Go-duration cap for print-mode wait, e.g. '10m' (--print-timeout; agy default 5m)",
@@ -495,6 +510,12 @@ class GeminiCodeRequest(BaseModel):
     @model_validator(mode="after")
     def _refuse_heavy_confinement_at_light(self):
         refuse_heavy_confinement_at_light(self.workload, self.confinement)
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_no_access_with_yolo(self):
+        if self.no_access and self.yolo:
+            raise ValueError("no_access cannot be combined with yolo, which approves every tool")
         return self
 
     profile_deny_read: list[str] = Field(
@@ -595,6 +616,8 @@ class GeminiCodeRequest(BaseModel):
             args.append("--sandbox")
         if self.yolo:
             args.append("--dangerously-skip-permissions")
+        if self.no_access:
+            args += ["--settings", _NO_ACCESS_SETTINGS]
         if self.resume:
             args += ["--conversation", self.resume]
         elif self.continue_recent:

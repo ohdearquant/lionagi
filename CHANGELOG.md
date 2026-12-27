@@ -20,6 +20,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   be settled does not start, and the error names the variable. The default, `inherit`, hands an agent
   what it is handed today.
 
+- `li agent --no-access`, and `no_access: true` in an agent profile: a run on the Antigravity CLI
+  (`gemini-cli`) whose agent and subagents have no file, command, URL or MCP tool. Web search,
+  subagents, swarm and timers still answer. Any other model, `yolo` and `bypass` refuse it.
+
 - `li doctor --child-env [PROVIDER]` names the variables an agent would no longer inherit under the
   allow-list, and the launches it would stop, without starting one. It never shows a value.
 

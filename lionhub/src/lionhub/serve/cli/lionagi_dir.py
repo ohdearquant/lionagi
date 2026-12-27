@@ -33,6 +33,7 @@ _PROFILE_FIELDS = (
     "account_connectors",
     "contain_user_settings",
     "deny_read",
+    "no_access",
     "workload",
 )
 

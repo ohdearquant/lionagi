@@ -1385,7 +1385,7 @@ def _check_repair(node: GraphNode, source: GraphSource, where: str) -> None:
 def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
     """Refuse an agent node of a version 2 file under Amendment 6 H10 group 6.
 
-    A profile that declares ``read_roots`` or ``read_only`` is refused here, where building
+    A profile that declares ``read_roots``, ``read_only`` or ``no_access`` is refused here, where building
     its worker would refuse it later (H6). The node's own ``model`` must parse, its ``effort``
     must be a level lionagi knows and its ``workload`` a class lionagi knows, and when the
     node sets its own model each must be one that model's provider takes. A node that sets
@@ -1408,6 +1408,7 @@ def _check_agent_node(node: GraphNode, profile: Any, where: str) -> None:
     for field, declared in (
         ("read_roots", getattr(profile, "read_roots", None) is not None),
         ("read_only", bool(getattr(profile, "read_only", False))),
+        ("no_access", bool(getattr(profile, "no_access", False))),
     ):
         if declared:
             raise FlowGraphError(

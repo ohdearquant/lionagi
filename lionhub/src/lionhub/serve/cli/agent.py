@@ -2933,6 +2933,7 @@ async def _run_agent(
     mcp_submit_snapshot: str | None = None,
     hooks_from_snapshot: str | None = None,
     account: str | None = None,
+    no_access: bool = False,
     completion_marker: Mapping[str, Any] | None = None,
     _parent_marker: Callable[[], None] | None = None,
     _lost_write_out: dict[str, Any] | None = None,
@@ -3037,6 +3038,8 @@ async def _run_agent(
                 yolo = True
             if profile.bypass and not bypass:
                 bypass = True
+            if getattr(profile, "no_access", False) and not no_access:
+                no_access = True
             if profile.fast_mode and not fast:
                 fast = True
             if profile.timeout and timeout is None:
@@ -4038,6 +4041,20 @@ async def _run_agent(
         _read_roots_record, _read_only_record = _hold_profile_reads(
             branch, profile, agent_name, api_launch=api_launch, cwd=cwd
         )
+        # A resumed branch keeps the no_access it was started with.
+        no_access = no_access or bool(branch.chat_model.endpoint.config.kwargs.get("no_access"))
+        if no_access:
+            from lionhub.agent.child_sandbox import hold_no_access
+
+            _parse_model = branch.parse_model
+            hold_no_access(
+                # An API parse model runs no tools.
+                [branch.chat_model]
+                + ([_parse_model] if _parse_model is not None and _parse_model.is_cli else []),
+                f"agent profile {agent_name!r}"
+                if getattr(profile, "no_access", False)
+                else "this run",
+            )
 
         # A hooks file named at submit: checked against its recorded digest and applied before
         # the run exists. A resumed branch checks the copy it started with again.
@@ -4184,6 +4201,8 @@ async def _run_agent(
             run_manifest["model_availability"] = dict(_model_availability)
         if _read_only_record is not None:
             run_manifest["read_only"] = _read_only_record
+        if no_access:
+            run_manifest["no_access"] = True
         if _read_roots_record is not None:
             # The runs that rested on the single-tenant declaration can be listed by this field.
             run_manifest["read_roots"] = _read_roots_record
@@ -5304,6 +5323,7 @@ async def _run_agent(
                         else {}
                     ),
                     account=account,
+                    no_access=no_access,
                     # The continuations this run has not taken yet, never a fresh count.
                     completion_marker=(
                         {
@@ -5572,6 +5592,18 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
         ),
     )
     agent.add_argument(
+        "--no-access",
+        dest="no_access",
+        action="store_true",
+        help=(
+            "Deny the agent and its subagents every file, command, URL and MCP tool "
+            "(gemini-cli only). It is not 'no tools': web search, subagents, swarm and timers "
+            "still answer, so text from the web can reach the agent. Refused on any other model "
+            "and with yolo or bypass, from the line or the profile. Defaults to the profile's "
+            "'no_access'."
+        ),
+    )
+    agent.add_argument(
         "--completion-file",
         dest="completion_file",
         metavar="PATH",
@@ -5737,6 +5769,7 @@ def _prepare_agent(args: argparse.Namespace, *, report=None):
         mcp_config=getattr(args, "mcp_config", None),
         no_mcp_config=getattr(args, "no_mcp_config", False),
         account=getattr(args, "account", None),
+        no_access=getattr(args, "no_access", False),
         completion_marker={
             "file": getattr(args, "completion_file", None),
             "text": getattr(args, "completion_marker", None),

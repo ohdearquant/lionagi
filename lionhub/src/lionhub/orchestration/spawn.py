@@ -1033,6 +1033,9 @@ class AgentProfile:
     """Keep a child of this role from writing its working directory: held only by the
     Antigravity CLI's macOS sandbox policy, and refused on every other route (ADR-0041
     Amendment 15)."""
+    no_access: bool = False
+    """Deny a child of this role every file, command, URL and MCP tool: held only by the
+    Antigravity CLI, and refused on every other route (ADR-0041 Amendment 22)."""
     require_hooks: bool = False
     """Refuse a leg of this role when a hook declared for it will not run: checked against the
     codex home's hook trust on codex, refused when any lionagi hook is declared on an API model
@@ -1276,6 +1279,8 @@ def profile_config(profile: AgentProfile) -> dict[str, Any]:
         config["read_roots"] = list(profile.read_roots)
     if profile.read_only:
         config["read_only"] = True
+    if profile.no_access:
+        config["no_access"] = True
     if profile.require_hooks:
         config["require_hooks"] = True
     if profile.completion_marker is not None:
@@ -1551,18 +1556,18 @@ def _parse_profile_contain_user_settings(name: str, frontmatter: dict) -> bool:
     return True
 
 
-def _parse_profile_read_only(name: str, frontmatter: dict) -> bool:
+def _parse_profile_limit(name: str, frontmatter: dict, key: str) -> bool:
     """Validate the profile flag. Absent, it is off; a value other than true or false, an
-    empty one included, warns and reads as set, since dropping it would widen the child's
-    writes."""
-    if "read_only" not in frontmatter:
+    empty one included, warns and reads as set, since dropping it would widen what the
+    child may do."""
+    if key not in frontmatter:
         return False
-    raw = frontmatter["read_only"]
+    raw = frontmatter[key]
     if isinstance(raw, bool):
         return raw
     from lionhub.orchestration.console import warn
 
-    warn(f"agent profile {name!r}: read_only {raw!r} is not true or false; keeping it set")
+    warn(f"agent profile {name!r}: {key} {raw!r} is not true or false; keeping it set")
     return True
 
 
@@ -2296,9 +2301,9 @@ _CONTAINMENT_KEYS = (_CONTAIN_KEY, _CONTAIN_ACCOUNT_KEY)
 _FLAG_KEY_LINE = re.compile(
     rf"^[ \t]*(?:-[ \t]+)*[\"']?({'|'.join(_CONTAINMENT_KEYS)})[\"']?[ \t]*:", re.M
 )
-# The profile keys that limit what a child reads or writes; a profile that names one and cannot
-# be read is refused, since running it without them would widen the child's reads or writes.
-_READ_LIMIT_KEYS = ("deny_read", "read_roots", "read_only")
+# The profile keys that limit what a child may do; a profile that names one and cannot be read
+# is refused, since running it without them would widen the child's reads, writes or tools.
+_READ_LIMIT_KEYS = ("deny_read", "read_roots", "read_only", "no_access")
 _LIGHT_WORKLOAD_LINE = re.compile(
     r"""^(?:workload|"workload"|'workload')[ \t]*:[ \t]+(?:light|"light"|'light')"""
     r"(?:[ \t]+(?:#[^\r\n]*)?)?\r?$",
@@ -2631,7 +2636,8 @@ def _check_readable_profile_settings(
     ):
         if keys := _read_limit_keys(_with_unescaped_scalars(block)):
             # Read as prompt text, a deny_read here would deny nothing, read_roots would leave
-            # reads unrestricted, and read_only would leave the working directory writable.
+            # reads unrestricted, read_only would leave the working directory writable, and
+            # no_access would leave the tools on.
             raise _ProfileReadRuleError(
                 f"agent profile {name!r}: the --- block on line "
                 f"{body_line_offset + opening_line + 1} sets {keys[0]} outside the "
@@ -2726,6 +2732,11 @@ def _settings_of_unread_frontmatter(name: str, text: str, *, line_offset: int) -
             raise _ProfileReadRuleError(
                 f"agent profile {name!r}: read_only could not be read, and the child would "
                 "write its working directory; fix the frontmatter to proceed"
+            )
+        if key == "no_access":
+            raise _ProfileReadRuleError(
+                f"agent profile {name!r}: no_access could not be read, and the child would "
+                "have its tools; fix the frontmatter to proceed"
             )
         if key is not None:
             raise _ProfileReadRuleError(
@@ -2985,7 +2996,8 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
             if "read_roots" in frontmatter
             else None
         ),
-        read_only=_parse_profile_read_only(name, frontmatter),
+        read_only=_parse_profile_limit(name, frontmatter, "read_only"),
+        no_access=_parse_profile_limit(name, frontmatter, "no_access"),
         require_hooks=_parse_profile_require_hooks(name, frontmatter),
         completion_marker=frontmatter.get("completion_marker"),
         account_fallback=_parse_profile_account_fallback(name, frontmatter, account),
@@ -3017,6 +3029,7 @@ def _parse_profile(name: str, text: str) -> AgentProfile:
                 "deny_read",
                 "read_roots",
                 "read_only",
+                "no_access",
                 "require_hooks",
                 "completion_marker",
                 "account_fallback",
