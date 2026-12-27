@@ -74,7 +74,8 @@ def unrecorded(error: BaseException) -> bool:
 
 def unrecorded_in(error: BaseException | None) -> BaseException | None:
     """The failure of a store of runs that *error* is, or carries beside others inside exception groups.
-    Only what :mod:`lionagi.conversation` runs is kept in one, so nothing is loaded to ask."""
+    Only lionagi 2 keeps its runs in one, so 1.x finds none here. The question stays so that the
+    operations read the same on both release lines and a fix to them carries over."""
     if isinstance(error, BaseExceptionGroup):
         return next((e for e in map(unrecorded_in, error.exceptions) if e is not None), None)
     store = sys.modules.get("lionagi.runtime.runstore")

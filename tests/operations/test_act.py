@@ -400,7 +400,7 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
         return a
 
     class OverTheRuntime(Branch):
-        _over_runtime: ClassVar[bool] = True  # as the Branch of lionagi.conversation says it is
+        _over_runtime: ClassVar[bool] = True  # as the Branch of lionagi 2 says it is
 
     branch = OverTheRuntime()
     branch.register_tools([add, drop])

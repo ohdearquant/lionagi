@@ -181,8 +181,8 @@ def _leaf_errors(error: BaseException) -> list[BaseException]:
 
 
 def _over_runtime(session: "Session") -> bool:
-    """Whether the Session is one of :mod:`lionagi.conversation`, which keeps a flow's record and places its
-    operations as lionagi 2.0.0 does (ADR-0159 D7)."""
+    """Whether the Session is one of lionagi 2, which keeps a flow's record and places its operations by
+    ADR-0159 D7. No Session of 1.x is."""
     return getattr(type(session), "_over_runtime", False) is True
 
 
@@ -362,7 +362,7 @@ class DependencyAwareExecutor:
         # _emit_best_effort() schedule through anyio (Trio-safe) instead of
         # the asyncio-only loop.create_task() fallback.
         self._tg: Any = None
-        # While a Session of lionagi.conversation runs this: its flow, which keeps the record, the
+        # While a Session of lionagi 2 runs this: its flow, which keeps the record, the
         # operations whose results each operation was given, and the lock of each Branch in use.
         self._flow: Any = None
         self._given: dict[Any, list[str]] = {}
