@@ -10,7 +10,6 @@ from ._hash import (
     HashAlgorithm,
     compute_chain_hash,
     compute_hash,
-    hash_dict,
     hash_fd,
     hash_file,
     hash_obj,
@@ -154,6 +153,13 @@ def __getattr__(name: str):
 
         warn_removed_name("process-group", name=name)
         return getattr(_proc, name)
+    if name == "hash_dict":
+        from lionagi._removed import LEFT, warn_removed_name
+
+        from ._hash import hash_dict
+
+        warn_removed_name("name", name=name, module=__name__, instead=LEFT[__name__][name])
+        return hash_dict
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 

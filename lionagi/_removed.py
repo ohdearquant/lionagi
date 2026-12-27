@@ -28,6 +28,7 @@ from ._deprecation import REMOVAL_RELEASE
 from ._moved import MOVED
 
 __all__ = (
+    "LEFT",
     "REMOVED",
     "OldAttribute",
     "check_call",
@@ -219,6 +220,162 @@ REMOVED: dict[str, tuple[str, str]] = {
         "OperationManager of lionagi.operations.manager",
         "register an operation on a Session with register_operation",
     ),
+    # ADR-0159 Amendments 10 to 12, with `instead` from `LEFT`
+    "name": ("{name} from {module}", "{instead}"),
+    "adapt": (
+        "{name}, with every adapter",
+        "write a Pile with dump or to_df, and read and write anything else with from_dict and to_dict",
+    ),
+    "spec-adapter": ("adapter= of {name}", "leave it out; the model is a pydantic model"),
+    "capabilities": ("Branch.{name}", "give the Branch a tool that takes the same fields"),
+}
+
+
+def _from(module: str, *names: str) -> dict[str, str]:
+    return dict.fromkeys(names, f"import it from {module}")
+
+
+_FIELD = "declare a field with Spec of lionagi.ln.types"
+_FORM = "use pydantic.create_model, or Operable of lionagi.ln.types over some Specs"
+_ADAPTER = REMOVED["adapt"][1]
+_GRANT = REMOVED["capabilities"][1]
+# By the module a program takes it from, or a package that module is in, what to use instead of a name. `*` is any
+# other name there.
+LEFT: dict[str, dict[str, str]] = {
+    "lionagi": {
+        "FieldModel": _FIELD,
+        "OperableModel": _FORM,
+        **dict.fromkeys(
+            (
+                "Adaptable",
+                "AdapterError",
+                "AdapterRegistry",
+                "AsyncAdaptable",
+                "AsyncAdapterRegistry",
+                "CsvAdapter",
+                "JsonAdapter",
+                "TomlAdapter",
+            ),
+            _ADAPTER,
+        ),
+    },
+    "lionagi.adapters": {
+        "PydanticSpecAdapter": "call create_model of the Operable",
+        "*": _ADAPTER,
+    },
+    "lionagi.config": {
+        **dict.fromkeys(
+            ("AccountConfigError", "ProviderAccount"),
+            "make an iModel for each account; 2.0.0 does not spread calls over them",
+        ),
+        "CacheConfig": "keep the replies in the program; 2.0.0 asks the model each time",
+    },
+    "lionagi.ln": {"hash_dict": "use hash_obj of lionagi.ln"},
+    "lionagi.models": {
+        "FieldModel": _FIELD,
+        "HashableModel": "use pydantic.BaseModel",
+        "Note": "use a dict, with nget, nset and npop of lionagi.libs.nested for a nested path",
+        "OperableModel": _FORM,
+        "SchemaModel": "use pydantic.BaseModel",
+        "*": f"{_FIELD} and a form with pydantic.BaseModel",
+    },
+    "lionagi.protocols.types": {
+        **_from("lionagi.protocols.generic.element", "Element", "ID", "validate_order"),
+        **_from("lionagi.protocols.generic.event", "Event", "EventStatus", "Execution"),
+        **_from("lionagi.protocols.generic.log", "DataLogger", "DataLoggerConfig", "Log"),
+        **_from("lionagi.protocols.generic.pile", "Pile"),
+        **_from("lionagi.protocols.generic.processor", "Executor", "Processor"),
+        **_from("lionagi.protocols.generic.progression", "Progression", "prog"),
+        **_from("lionagi.protocols.graph.edge", "Edge", "EdgeCondition"),
+        **_from("lionagi.protocols.graph.graph", "Graph"),
+        **_from("lionagi.protocols.graph.node", "Node"),
+        **_from("lionagi.protocols.ids", "canonical_id", "to_uuid"),
+        **_from(
+            "lionagi.protocols.memory", "InMemoryStore", "MemoryItem", "MemoryQuery", "MemoryStore"
+        ),
+        **_from(
+            "lionagi.protocols.messages",
+            "ActionRequest",
+            "ActionResponse",
+            "AssistantResponse",
+            "Instruction",
+            "Message",
+            "MessageManager",
+            "RoledMessage",
+            "SenderRecipient",
+            "System",
+        ),
+        **_from(
+            "lionagi.protocols.messages.base",
+            "MESSAGE_FIELDS",
+            "MessageField",
+            "MessageRole",
+            "validate_sender_recipient",
+        ),
+        **dict.fromkeys(
+            (
+                "Collective",
+                "Communicatable",
+                "Condition",
+                "Manager",
+                "Observable",
+                "Observer",
+                "Ordering",
+                "Relational",
+                "Sendable",
+            ),
+            "write an abc.ABC or a typing.Protocol of your own",
+        ),
+    },
+    "lionagi.service": _from("lionagi", "iModel"),
+    "lionagi.session": {
+        **_from("lionagi", "Branch", "Session"),
+        **_from("lionagi.protocols.messages", "Message"),
+        **dict.fromkeys(
+            (
+                "CAP_BEGIN",
+                "CAP_END",
+                "CapabilityViolation",
+                "EmissionRejected",
+                "render_capabilities_prompt",
+            ),
+            _GRANT,
+        ),
+    },
+    "lionagi.utils": {
+        **_from(
+            "lionagi.ln",
+            "copy",
+            "create_path",
+            "get_bins",
+            "import_module",
+            "is_coro_func",
+            "is_import_installed",
+            "is_same_dtype",
+            "is_union_type",
+            "to_dict",
+            "to_list",
+            "union_members",
+        ),
+        **_from(
+            "lionagi.ln.types",
+            "DataClass",
+            "Enum",
+            "KeysDict",
+            "MaybeSentinel",
+            "MaybeUndefined",
+            "MaybeUnset",
+            "Params",
+            "Undefined",
+            "UndefinedType",
+            "Unset",
+            "UnsetType",
+        ),
+        "LIONAGI_HOME": "read the environment variable LIONAGI_HOME, or take ~/.lionagi when it is not set",
+        "UNDEFINED": "use Undefined of lionagi.ln.types",
+        "hash_dict": "use hash_obj of lionagi.ln",
+        "logger": "use logging.getLogger with a name of your own",
+    },
 }
 
 # ------ whose line it is
@@ -301,8 +458,9 @@ def warn_removed(key: str, /, *, passed_on: bool = False, skip: int = 1, **names
 
 def warn_removed_name(key: str, /, **names: Any) -> None:
     """`warn_removed` for a module's `__getattr__`. `from package import name` asks for the name twice, and the
-    first time it is the import system that asks whether there is one."""
-    if _package(sys._getframe(2)) not in ("_frozen_importlib", "importlib"):
+    first time it is the import system that asks whether there is one. `inspect` reads a class by the path of its
+    module when it is asked about a method, which is no use of the path."""
+    if _package(sys._getframe(2)) not in ("_frozen_importlib", "importlib", "inspect"):
         warn_removed(key, skip=2, **names)
 
 
@@ -363,30 +521,43 @@ _NAMES = {
         "root-name",
     ),
 }
-# `iModel` stays, and the others are said with better words when they are called.
+# These are said with better words when they are called.
 _UNSAID = frozenset(
     {
         "MCPConnectionPool",
         "create_mcp_tool",
         "get_context_window",
         "get_token_budget",
-        "iModel",
         "lookup_context_window",
         "match_endpoint",
     }
 )
 
 
+def _instead(module: str, name: str) -> str | None:
+    while "." in module:
+        if (names := LEFT.get(module)) is not None:
+            return names.get(name) or names.get("*")
+        module = module.rpartition(".")[0]
+    return None
+
+
 class _Leaving(ModuleType):
-    """A module 2.0.0 does not have. A name a program takes from it is said at that line. lionagi's own functions
-    read the names of their module without coming by here."""
+    """A module some or all names of which 2.0.0 does not have there. Such a name is said at the line of the program
+    that takes it. lionagi's own functions read the names of their module without coming by here."""
 
     def __getattribute__(self, name: str) -> Any:
+        if name == "__module__":  # this class has one, and a module has none
+            raise AttributeError(f"module {self.__name__!r} has no attribute {name!r}")
         value = super().__getattribute__(name)
-        if name.startswith("_") or name in _UNSAID or isinstance(value, ModuleType):
+        if name.startswith("_") or isinstance(value, ModuleType):
             return value
-        path = f"{self.__name__.removeprefix('lionagi.')}.{name}"
-        warn_removed_name(_NAMES.get(name, "service-name"), name=path, module=self.__name__)
+        module = self.__name__
+        if instead := _instead(module, name):
+            warn_removed_name("name", name=name, module=module, instead=instead)
+        elif module.startswith("lionagi.service") and name not in _UNSAID:
+            path = f"{module.removeprefix('lionagi.')}.{name}"
+            warn_removed_name(_NAMES.get(name, "service-name"), name=path, module=module)
         return value
 
     def __setattr__(self, name: str, value: Any) -> None:

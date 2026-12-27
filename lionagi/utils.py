@@ -4,6 +4,7 @@
 import logging
 
 from lionagi._paths import LIONAGI_HOME
+from lionagi._removed import module_leaves
 
 from .ln import (
     copy,
@@ -65,3 +66,6 @@ __all__ = (
     "to_dict",
     "LIONAGI_HOME",
 )
+
+module_leaves(__name__)
+del module_leaves

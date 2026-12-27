@@ -163,6 +163,12 @@ def __getattr__(name: str):
         warn_removed_name("root-name", name=name)
         # Not kept in the module, so each line that takes the name is told.
         return lazy_import(name, _LAZY_MAP, __name__, {"__package__": __name__})
+    if name in _LAZY_MAP:
+        from ._removed import LEFT, warn_removed_name
+
+        if instead := LEFT[__name__].get(name):
+            warn_removed_name("name", name=name, module=__name__, instead=instead)
+            return lazy_import(name, _LAZY_MAP, __name__, {"__package__": __name__})
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 

@@ -14,6 +14,7 @@ from typing import Any, ClassVar, NoReturn, Protocol, TypeVar, runtime_checkable
 
 from pydantic import ValidationError
 
+from lionagi._removed import warn_removed
 from lionagi.libs.credential_fields import fold_field_name, is_secret_field_name
 
 T = TypeVar("T")
@@ -565,6 +566,7 @@ class Adaptable:
 
     @classmethod
     def register_adapter(cls, adapter_cls: type[Adapter]) -> None:
+        warn_removed("adapt", name=f"{cls.__name__}.register_adapter")
         cls._registry().register(adapter_cls)
 
     @classmethod
@@ -576,9 +578,11 @@ class Adaptable:
         adapt_meth: str = "model_validate",
         **kw: Any,
     ) -> Any:
+        warn_removed("adapt", name=f"{cls.__name__}.adapt_from")
         return cls._registry().adapt_from(cls, obj, obj_key=obj_key, adapt_meth=adapt_meth, **kw)
 
     def adapt_to(self, *, obj_key: str, adapt_meth: str = "model_dump", **kw: Any) -> Any:
+        warn_removed("adapt", name=f"{type(self).__name__}.adapt_to")
         return self._registry().adapt_to(self, obj_key=obj_key, adapt_meth=adapt_meth, **kw)
 
 
@@ -698,6 +702,7 @@ class AsyncAdaptable:
 
     @classmethod
     def register_async_adapter(cls, adapter_cls: type[AsyncAdapter]) -> None:
+        warn_removed("adapt", name=f"{cls.__name__}.register_async_adapter")
         cls._areg().register(adapter_cls)
 
     @classmethod
@@ -709,11 +714,13 @@ class AsyncAdaptable:
         adapt_meth: str = "model_validate",
         **kw: Any,
     ) -> Any:
+        warn_removed("adapt", name=f"{cls.__name__}.adapt_from_async")
         return await cls._areg().adapt_from(cls, obj, obj_key=obj_key, adapt_meth=adapt_meth, **kw)
 
     async def adapt_to_async(
         self, *, obj_key: str, adapt_meth: str = "model_dump", **kw: Any
     ) -> Any:
+        warn_removed("adapt", name=f"{type(self).__name__}.adapt_to_async")
         return await self._areg().adapt_to(self, obj_key=obj_key, adapt_meth=adapt_meth, **kw)
 
 

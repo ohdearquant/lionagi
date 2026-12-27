@@ -114,13 +114,19 @@ class Operable:
 
     def create_model(
         self,
-        adapter: Literal["pydantic"] = "pydantic",
+        adapter: Literal["pydantic"] | None = None,
         model_name: str | None = None,
         include: Collection[str] | None = None,
         exclude: Collection[str] | None = None,
         **kw,
     ):
         """Build and return a model class from specs via the named adapter (currently only "pydantic")."""
+        if adapter is None:
+            adapter = "pydantic"
+        else:
+            from lionagi._removed import warn_removed
+
+            warn_removed("spec-adapter", name="Operable.create_model")
         match adapter:
             case "pydantic":
                 try:

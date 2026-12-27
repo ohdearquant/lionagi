@@ -112,6 +112,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `SessionObserver.persist_refusal`. `SessionObserver.persist_dropped` stays.
 
+- `lionagi.models` and its names, such as `FieldModel`, `OperableModel` and `Note`. Declare a field with
+  `Spec`, and a form with a pydantic model or `Operable`.
+
+- `lionagi.adapters`, `adapt_to` and `adapt_from` of a `Node` or a `Pile` with their async forms,
+  `Pile.list_adapters`, and `adapter=` of `Operable.create_model`, `Operative` and
+  `Step.request_operative`. Write a `Pile` with `dump` or `to_df`, and anything else with `to_dict` and
+  `from_dict`. The first use of the `lionagi_async_pg` key no longer advises to register that adapter: a
+  `Node` of 2.0.0 has no adapters.
+
+- `Branch.capabilities`, `Branch.grant_capabilities` and `Branch.revoke_capabilities`. Give the Branch a
+  tool that takes the same fields.
+
+- A name taken from a module that only passes it on, such as `Branch` from `lionagi.session` and the
+  names of `lionagi.types` and `lionagi.protocols.types`. The warning gives an import that works in 1.x
+  and in 2.0.0.
+
+- `hash_dict` of `lionagi.ln`, for `hash_obj`, and `AccountConfigError`, `ProviderAccount` and
+  `CacheConfig` of `lionagi.config`.
+
 ### Fixed
 
 - A command or CLI agent whose caller gives up while it is still being started no longer keeps

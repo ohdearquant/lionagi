@@ -6,6 +6,7 @@
   },
   "package_exports": {
     "lionagi/models/__init__.py": [
+      "from lionagi._removed import module_leaves",
       "from .field_model import FieldModel",
       "from .hashable_model import HashableModel",
       "from .note import Note",

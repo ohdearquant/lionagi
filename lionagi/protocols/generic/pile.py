@@ -18,6 +18,7 @@ from pydantic import Field, PrivateAttr, field_serializer
 from typing_extensions import Self, override
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError, ValidationError
+from lionagi._removed import warn_removed
 from lionagi.adapters._base import Adaptable, AsyncAdaptable
 from lionagi.ln import is_same_dtype, is_union_type, union_members
 from lionagi.ln._utils import async_synchronized, quick_factory, synchronized
@@ -893,6 +894,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
 
     @classmethod
     def list_adapters(cls) -> list[str]:
+        warn_removed("adapt", name="Pile.list_adapters")
         # Reach the registries through their accessors: the sync registry is a
         # per-class attribute created on demand, and the async registry is None
         # until first use, so the bare class attributes do not exist.
@@ -901,15 +903,18 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         return list(set(syn_) | set(asy_))
 
     def adapt_to(self, obj_key: str, many=False, **kw: Any) -> Any:
+        warn_removed("adapt", name="Pile.adapt_to")
         kw["adapt_meth"] = "to_dict"
         return super().adapt_to(obj_key=obj_key, many=many, **kw)
 
     @classmethod
     def adapt_from(cls, obj: Any, obj_key: str, many=False, **kw: Any):
+        warn_removed("adapt", name="Pile.adapt_from")
         kw["adapt_meth"] = "from_dict"
         return super().adapt_from(obj, obj_key=obj_key, many=many, **kw)
 
     async def adapt_to_async(self, obj_key: str, many=False, **kw: Any) -> Any:
+        warn_removed("adapt", name="Pile.adapt_to_async")
         kw["adapt_meth"] = "to_dict"
         # Serialize under the both-lock protocol so a sync-thread mutation
         # cannot race the adapter's snapshot of the pile.
@@ -918,6 +923,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
 
     @classmethod
     async def adapt_from_async(cls, obj: Any, obj_key: str, many=False, **kw: Any):
+        warn_removed("adapt", name="Pile.adapt_from_async")
         kw["adapt_meth"] = "from_dict"
         return await super().adapt_from_async(obj, obj_key=obj_key, many=many, **kw)
 

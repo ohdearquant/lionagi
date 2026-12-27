@@ -548,14 +548,17 @@ class Branch(Element, Relational):
 
     @property
     def capabilities(self) -> Any:
+        warn_removed("capabilities", name="capabilities")
         return self._capabilities
 
     @capabilities.setter
     def capabilities(self, operable: Any) -> None:
+        warn_removed("capabilities", name="capabilities")
         self._capabilities = operable
 
     def grant_capabilities(self, operable: Any, *, prompt: bool = True) -> None:
         """Set the capability grant and optionally inject its prompt block."""
+        warn_removed("capabilities", name="grant_capabilities")
         self._capabilities = operable
         if prompt:
             from .capabilities import CAP_BEGIN, CAP_END, render_capabilities_prompt
@@ -566,6 +569,7 @@ class Branch(Element, Relational):
             self.msgs.set_system(self.msgs.create_system(system=combined))
 
     def revoke_capabilities(self) -> None:
+        warn_removed("capabilities", name="revoke_capabilities")
         self._capabilities = None
         base = _strip_capability_block(self._system_text())
         if self.msgs.system is not None:
