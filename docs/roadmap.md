@@ -12,9 +12,9 @@ new major version and what it brings over from 1.x.
 
 ## What 1.x gets
 
-1.x gets security fixes and fixes for data loss, on its published API, for at least six
-months after 2.0.0 is released. The 2.0.0 release notes state the earliest date its
-maintenance may end. `lionhub`, Lion Studio, the `li` command and the scheduler stay
+1.x is what `pip install lionagi` installs until 2.0.0 is final, planned for March 2027.
+It gets security fixes and fixes for data loss, on its published API, for at least six
+months after that, and until at least 2027-09-30. `lionhub`, Lion Studio, the `li` command and the scheduler stay
 installable from 1.x for as long as the line is maintained:
 
 ```text
@@ -22,9 +22,16 @@ pip install "lionagi<2"
 ```
 
 2.0.0 has no command-line program. A program that needs `li`, Lion Studio or `lionhub`
-stays on `lionagi<2`.
+should require `lionagi<2`, so that the final 2.0.0 does not replace it.
 
 ## Prepare for 2.0
+
+2.0 is a beta. It is installed only when the version is named, best in an environment of
+its own, and [has its own docs](https://ohdearquant.github.io/lionagi/2.0/):
+
+```text
+pip install "lionagi>=2.0.0b1"
+```
 
 1. **Run your tests on 1.6.0 with warnings shown.** `python -W default` shows them, and
    pytest does so by itself. Each use that 2.0.0 removes warns with the line of your

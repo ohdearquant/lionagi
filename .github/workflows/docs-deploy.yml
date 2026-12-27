@@ -1,15 +1,18 @@
 name: Deploy Documentation
 
+# One site holds both lines: 1.x, the default install, at its root, and 2.0 under /2.0/.
+# This file is the same on both branches, so a push to either builds the whole site.
 on:
   push:
     branches:
       - main
+      - release/1.x
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# gh-deploy force-pushes gh-pages; concurrent runs race on the ref and the
+# The deploy force-pushes gh-pages; concurrent runs race on the ref and the
 # loser fails with "cannot lock ref". Only the newest commit's docs matter.
 concurrency:
   group: docs-deploy
@@ -21,28 +24,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: release/1.x
+          path: v1
+          fetch-depth: 0
+
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: v2
           fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-          cache: "pip"
 
-      - name: Install dependencies
+      - name: Install uv
+        run: pip install uv
+
+      - name: Build the 1.x documentation strictly
+        working-directory: v1
         run: |
-          pip install uv
-          uv venv
-          source .venv/bin/activate
-          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> $GITHUB_ENV
-          echo "$GITHUB_WORKSPACE/.venv/bin" >> $GITHUB_PATH
           uv sync --frozen --all-extras
+          uv run --frozen --all-extras pytest -n0 tests/docs
+          uv run --frozen --all-extras mkdocs build --strict --site-dir "$RUNNER_TEMP/site"
 
-      - name: Validate documentation contracts
-        run: uv run pytest -n0 tests/docs
-
-      - name: Build documentation strictly
-        run: uv run mkdocs build --strict --site-dir /tmp/lionagi-docs-site
+      - name: Build the 2.0 documentation strictly
+        working-directory: v2
+        run: |
+          uv sync --frozen --all-extras
+          uv run --frozen --all-extras pytest -n0 tests/docs
+          uv run --frozen --all-extras mkdocs build --strict --site-dir "$RUNNER_TEMP/site/2.0"
 
       - name: Deploy documentation
-        run: uv run mkdocs gh-deploy --strict --force
+        working-directory: v2
+        run: uv run --frozen --all-extras ghp-import --no-jekyll --push --force --message "Deploy documentation" "$RUNNER_TEMP/site"
