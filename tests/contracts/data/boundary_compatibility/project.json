@@ -5,10 +5,14 @@
       "lionagi[rich]",
       "lionagi[pandas]",
       "lionagi[graph]",
-      "lionagi[xml]"
+      "lionagi[xml]",
+      "lionagi[mcp-http]"
     ],
     "graph": [
       "networkx>=3.0.0"
+    ],
+    "mcp-http": [
+      "httpx>=0.28.1"
     ],
     "pandas": [
       "pandas>=1.3.0"
@@ -21,7 +25,8 @@
     ]
   },
   "settings_declarations": [
-    "model_config = SettingsConfigDict(\n        # A later file overrides an earlier one and the environment overrides every file, so the\n        # user-wide file under LIONAGI_HOME supplies defaults the working directory can replace.\n        env_file=(LIONAGI_HOME / \".env\", \".env\", \".env.local\", \".secrets.env\"),\n        env_file_encoding=\"utf-8\",\n        case_sensitive=False,\n        extra=\"ignore\",\n    )",
+    "model_config = ConfigDict(frozen=True, extra=\"ignore\")",
+    "DOTENV_FILES: ClassVar[tuple[Path, ...]] = (\n        LIONAGI_HOME / \".env\",\n        Path(\".env\"),\n        Path(\".env.local\"),\n        Path(\".secrets.env\"),\n    )",
     "OPENAI_API_KEY: SecretStr | None = None",
     "OPENROUTER_API_KEY: SecretStr | None = None",
     "OLLAMA_API_KEY: SecretStr | None = None",

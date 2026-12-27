@@ -58,8 +58,8 @@ class _ResultItem:
 
 
 def _sequence_text(items: list[_ResultItem], *, at_end: bool) -> str:
-    # PyYAML's block sequence under a root mapping starts in the same column as a root
-    # sequence. Only its LAST entry can emit an explicit document end (a |+ scalar).
+    # A list under a root mapping starts in the same column as a root list.
+    # Only its LAST entry can emit an explicit document end (a |+ scalar).
     parts = [part for item in items if (part := item.render()) != "[]\n"]
     return "".join(
         part[:-4] if part.endswith("\n...\n") and not (at_end and i == len(parts) - 1) else part
@@ -79,7 +79,7 @@ class _ToolResultTail:
 
     def render_document(self, doc: dict) -> str:
         context = doc["Context"][:-1]
-        # Let the normal dumper position a scalar immediately after the user's own context.
+        # Let the writer position a scalar immediately after the user's own context.
         # If the same literal also occurs in the input, use the full document verbatim.
         marker = "__lionagi_tool_result_tail__"
         slot = f"\n- {marker}\n"

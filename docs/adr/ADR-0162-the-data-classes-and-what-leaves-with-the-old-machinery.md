@@ -197,14 +197,17 @@ that still imports it is told so by an `ImportError` and not by an object of ano
 | `pydantic`, `tiktoken` | stay |
 | `typing-extensions` | may stay; `pydantic` installs it |
 | `anyio`, `sniffio` | leave with D6 |
-| `orjson` | leaves; `json_dumps` and `json_loads` use `json`, with the same text for the same value |
+| `orjson` | leaves; `json_dumps` and `json_loads` use `json`, with the text `orjson` gives for the same value |
 | `pydantic-settings` | leaves; `lionagi/config.py` reads the environment and `.env` itself |
 | `pyyaml` | leaves; a settings file and a plugin's manifest are TOML, and what a model is shown is written by a writer of our own, equal byte for byte for the shapes it knows |
 | `packaging` | leaves; a plugin's version bound is compared by a small function |
 | `httpx` | an extra, `lionagi[mcp-http]`, for a remote MCP server |
 
-The writer knows text, numbers, `true`, `false`, `null`, lists, and mappings with text as keys. A value that holds anything
-else is written whole as JSON text, by `json_dumps`. The writer never guesses at a form.
+The writer knows text, numbers, `true`, `false`, `null`, lists, and mappings with text or whole numbers as keys. For these the
+output of PyYAML in 1.x is the reference. Anything else is written in its place, at whatever depth, as the JSON text `json_dumps`
+gives for it, and bytes as base64 text. The rest of the document keeps its form, so one date in a context does not turn the whole
+prompt into JSON, and a tool result reads the same alone and among others. For `json_dumps` the output of `orjson` is the
+reference. Where `json` cannot give it, the check below puts the difference in the guide.
 
 The settings file is the one change here that a user has to act on. 1.x reads `settings.yaml` in the same directory and may be
 installed on the same machine, so 2.0 reads `settings.toml` beside it and never changes the YAML file:
@@ -242,8 +245,8 @@ the final 2.0.0 waits.
 - `json_dumps` over `json`: the recorded outputs of the tests for `orjson` are equal, `NaN`, large integers, `datetime` and
   bytes included. Where they cannot be, the difference is in the guide.
 - The YAML a model reads is equal for a corpus of values with nested lists, multi-line text, quotes, numbers in text and
-  non-Latin text. A value with a shape the writer does not know comes out as the text
-  `json_dumps` gives for it.
+  non-Latin text. A part with a shape the writer does not know comes out as the text
+  `json_dumps` gives for it, and bytes as base64, with the rest of the document unchanged.
 - An installation without extras runs a chat, a tool call and a flow, and imports none of the packages that left.
 - `settings.yaml` alone, `settings.toml` alone, both and neither: each does what D7 says, and a plugin trusted in the YAML file is
   trusted after the conversion and at no time before it.

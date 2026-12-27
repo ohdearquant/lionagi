@@ -3,6 +3,9 @@
     "lionagi/_paths.py": [
       "os.environ.get:\"LIONAGI_HOME\""
     ],
+    "lionagi/config.py": [
+      "os.environ.get:name"
+    ],
     "lionagi/settings.py": [
       "os.environ.get:\"LIONAGI_HOME\"",
       "os.environ.get:\"LIONAGI_PROJECT_SEARCH_ROOT\""

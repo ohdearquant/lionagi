@@ -127,19 +127,59 @@ class TestEnvironmentVariableLoading:
 
 
 class TestEnvFileLoading:
-    def test_env_file_paths_configured(self):
-        assert ".env" in AppSettings.model_config["env_file"]
-        assert ".env.local" in AppSettings.model_config["env_file"]
-        assert ".secrets.env" in AppSettings.model_config["env_file"]
+    def test_the_files_in_the_order_they_are_read(self):
+        assert [path.name for path in AppSettings.DOTENV_FILES] == [
+            ".env",
+            ".env",
+            ".env.local",
+            ".secrets.env",
+        ]
 
-    def test_env_file_encoding(self):
-        assert AppSettings.model_config["env_file_encoding"] == "utf-8"
+    @pytest.mark.parametrize(
+        ("text", "value"),
+        [
+            ("K=v", "v"),
+            ("export K = v  # a comment", "v"),
+            ("'K'=v#kept", "v#kept"),
+            ("K='a # b\\n'", "a # b\\n"),
+            ('K="a\\n\\"b\\"\nc"  # d', 'a\n"b"\nc'),
+            ("K=", ""),
+            ("K", None),
+            ("k=v", "v"),
+            ("K=1\nK=2", "2"),
+            ("A=x\nK=${A}-${MISSING:-y}-${MISSING}", "x-y-"),
+            ("K=${FROM_ENVIRONMENT}", "there"),
+            ("K='open\nK=v", "v"),
+            ('K="v" more\n', None),
+            ("# K=v\n\n=v\n", None),
+            ("\u00e9=1\r\nK=\u4e2d\r\n", "\u4e2d"),
+        ],
+    )
+    def test_what_a_dotenv_file_can_hold(self, tmp_path, monkeypatch, text, value):
+        monkeypatch.setenv("FROM_ENVIRONMENT", "there")
+        monkeypatch.delenv("MISSING", raising=False)
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_bytes(text.encode())
 
-    def test_case_sensitive_config(self):
-        assert AppSettings.model_config["case_sensitive"] is False
+        assert AppSettings().dotenv_value("K") == value
 
-    def test_extra_config(self):
-        assert AppSettings.model_config["extra"] == "ignore"
+    def test_a_setting_from_a_file_has_its_type(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text(
+            "log_capacity=7\nLOG_USE_TIMESTAMP=false\nLOG_PERSIST_DIR\nGROQ_API_KEY=a.made.up.key\n"
+        )
+        config = AppSettings()
+
+        assert (config.LOG_CAPACITY, config.LOG_USE_TIMESTAMP) == (7, False)
+        assert config.LOG_PERSIST_DIR is None
+        assert "a.made.up.key" not in repr(config)
+        assert config.get_secret("GROQ_API_KEY") == "a.made.up.key"
+        assert AppSettings(LOG_CAPACITY=8).LOG_CAPACITY == 8
+
+    def test_a_value_of_the_wrong_type_is_an_error(self, monkeypatch):
+        monkeypatch.setenv("LOG_CAPACITY", "many")
+        with pytest.raises(ValidationError, match="LOG_CAPACITY"):
+            AppSettings()
 
 
 class TestSettingsIntegration:

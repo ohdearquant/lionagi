@@ -3,6 +3,7 @@
 
 """Warm compiler work and provider-visible bytes for historical and pending results."""
 
+import sys
 from types import SimpleNamespace
 
 import orjson
@@ -10,7 +11,6 @@ import pytest
 
 from lionagi import Branch
 from lionagi.conversation._compile import compile_chat
-from lionagi.libs.schema.minimal_yaml import MinimalDumper
 from lionagi.protocols.messages import ActionResponse
 
 
@@ -64,14 +64,15 @@ async def test_each_tool_result_is_rendered_once_across_compiles(monkeypatch, bo
     branch, results = await _history()
     expected = _compile(branch, bound=bound, cached=False)
     renders = []
-    original = MinimalDumper.represent_mapping
+    writer = sys.modules["lionagi.libs.schema.minimal_yaml"]
+    original = writer._mapping
 
-    def count(dumper, tag, mapping, *args, **kwargs):
-        if isinstance(mapping, dict) and mapping.get("function") == "reader":
+    def count(mapping, *args):
+        if mapping.get("function") == "reader":
             renders.append(tuple(mapping["arguments"]["item"]))
-        return original(dumper, tag, mapping, *args, **kwargs)
+        return original(mapping, *args)
 
-    monkeypatch.setattr(MinimalDumper, "represent_mapping", count)
+    monkeypatch.setattr(writer, "_mapping", count)
     assert _compile(branch, bound=bound) == expected
     once = [tuple(result.arguments["item"]) for result in results]
     assert renders == once

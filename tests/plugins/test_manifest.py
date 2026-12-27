@@ -207,3 +207,34 @@ def test_tool_target_with_two_separators_is_rejected_at_manifest_parse_time(tmp_
 
     with pytest.raises(ManifestError, match="exactly one"):
         parse_manifest(path)
+
+
+@pytest.mark.parametrize(
+    ("bound", "admitted"),
+    [
+        ("", "1.6.0 2.0.0b1 2.0.0 2.1.0"),
+        (">=1.0", "1.6.0 2.0.0b1 2.0.0 2.1.0"),
+        (">=1.0,<2", "1.6.0"),
+        (">=2", "2.0.0 2.1.0"),
+        (">=2.0.0b1, <3", "2.0.0b1 2.0.0 2.1.0"),
+        ("<2.0.0rc1", "1.6.0 2.0.0b1"),
+        ("<=2", "1.6.0 2.0.0b1 2.0.0"),
+        (">2.0", "2.1.0"),
+        ("~=2.0", "2.0.0 2.1.0"),
+        ("~=2.0.0", "2.0.0"),
+        ("==2.0.*", "2.0.0b1 2.0.0"),
+        ("!=2.0.*", "1.6.0 2.1.0"),
+        ("== 2.0", "2.0.0"),
+        ("!=2.0.0", "1.6.0 2.0.0b1 2.1.0"),
+    ],
+)
+def test_a_range_admits_what_pip_admits(bound, admitted):
+    manifest = PluginManifest(name="x", version="1.0", lionagi=bound)
+    versions = ("1.6.0", "2.0.0b1", "2.0.0", "2.1.0")
+    assert " ".join(v for v in versions if manifest.is_compatible(v)) == admitted
+
+
+@pytest.mark.parametrize("bound", ["2.0", "=2", ">=2.x", "~=2", ">=2.*", "==2.0b1.*", ">=2 <3"])
+def test_a_range_that_cannot_be_read_is_refused(bound):
+    with pytest.raises(ValueError, match="invalid lionagi version specifier"):
+        PluginManifest(name="x", version="1.0", lionagi=bound)

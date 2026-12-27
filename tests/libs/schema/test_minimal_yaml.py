@@ -1,12 +1,18 @@
 """Tests for minimal_yaml utility."""
 
+import enum
 import itertools
 import json
+import random
+import re
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
 
 import pytest
 import yaml
 
-from lionagi.libs.schema.minimal_yaml import MinimalDumper, minimal_yaml
+from lionagi.libs.schema.minimal_yaml import minimal_yaml
 
 
 class TestBasicConversion:
@@ -266,14 +272,6 @@ class TestMultilineStrings:
         assert result.startswith("? |")
         assert yaml.safe_load(result) == data
 
-    def test_multiline_non_ascii_stays_quoted_without_allow_unicode(self):
-        text = "caf\u00e9\tx\ny\n"
-        result = yaml.dump({"text": text}, Dumper=MinimalDumper, allow_unicode=False)
-
-        assert result.isascii()
-        assert result.startswith('text: "')
-        assert yaml.safe_load(result) == {"text": text}
-
     def test_text_round_trips_exactly(self):
         alphabet = "a \t\r\n:'\x85\u2028"
         texts = [
@@ -360,47 +358,6 @@ class TestJsonStringInput:
         # Should work directly without JSON parsing
         assert "name: John" in result
         assert "age: 30" in result
-
-
-class TestParameters:
-    def test_custom_indent(self):
-        data = {"person": {"name": "John"}}
-
-        # Default indent (2)
-        result_default = minimal_yaml(data)
-
-        # Custom indent (4)
-        result_custom = minimal_yaml(data, indent=4)
-
-        # Both should work
-        assert isinstance(result_default, str)
-        assert isinstance(result_custom, str)
-
-    def test_sort_keys_true(self):
-        data = {"zebra": 1, "apple": 2, "mango": 3}
-        result = minimal_yaml(data, sort_keys=True)
-
-        # Keys should be sorted
-        lines = [line.strip() for line in result.split("\n") if line.strip()]
-        keys = [line.split(":")[0] for line in lines]
-
-        assert keys == ["apple", "mango", "zebra"]
-
-    def test_sort_keys_false(self):
-        data = {"zebra": 1, "apple": 2, "mango": 3}
-        result = minimal_yaml(data, sort_keys=False)
-
-        # Should preserve insertion order (Python 3.7+)
-        assert isinstance(result, str)
-
-    def test_line_width_parameter(self):
-        data = {"key": "very long value " * 10}
-
-        # Should not wrap with large line_width
-        result = minimal_yaml(data, line_width=2**31 - 1)
-
-        # No line breaks in the value (except for block scalars)
-        assert isinstance(result, str)
 
 
 class TestEdgeCases:
@@ -572,6 +529,149 @@ class TestPruningHelpers:
         # Should remove empty nested list and None
         assert "- - valid" in result or "- valid" in result
         assert isinstance(result, str)
+
+
+# What a reader of YAML 1.1 could take for something else, and what the writer has to put in quotes or in a block.
+TEXTS = [
+    *(
+        "yes",
+        "No",
+        "null",
+        "~",
+        "true",
+        "1e3",
+        "1.5e+3",
+        ".5",
+        "0x1F",
+        "0b1",
+        "010",
+        "12:30:45",
+        "1:2.5",
+    ),
+    *(
+        "2024-01-01",
+        "2024-1-1 10:00:00",
+        "2024-01-01T10:00:00Z",
+        "<<",
+        "=",
+        ".inf",
+        "-.INF",
+        ".nan",
+    ),
+    *("---", "--- a", "...", "- a", "-", "?", "? a", "a: b", "a:", ": a", ":a", "a #b", "a#b"),
+    *("", " ", "\n", "\n\n", " a\nb", "a\n", "a\n\n", "a\n ", "x\n\u2028", "\u2028a\nb\u2028"),
+    *("k" * 122, "k" * 123, "k" * 200),
+]
+CHARACTERS = (
+    "ab \t\n\r:-#?,[]{}&*!|>'\"%@`~=<.0123456789_xeE+\\TZ\x00\x07\x1b\x7f\x85\xa0\u2028\u2029\u3000"
+    "\ufeff\ufffe\ufffd\u00e9\u4e2d\U0001f389\U0010ffff"
+)
+LEAVES = [None, True, False, 0, -1, 10**30, 1.0, -0.0, 1e16, 1e-7, 1.5e-9, 1e100]
+LEAVES += [float("inf"), float("-inf"), float("nan")]
+
+
+class _Reference(yaml.SafeDumper):
+    """The dumper that wrote what a model read in 1.x."""
+
+    def ignore_aliases(self, data):
+        return True
+
+    def analyze_scalar(self, scalar):
+        analysis = super().analyze_scalar(scalar)
+        if analysis.multiline:
+            unsafe = r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\ufeff\ufffe\uffff]|[^\S\n]\n*\Z"
+            analysis.allow_block = not re.search(unsafe, scalar)
+            analysis.allow_single_quoted = False
+        return analysis
+
+
+_Reference.add_representer(
+    str,
+    lambda dumper, text: dumper.represent_scalar(
+        "tag:yaml.org,2002:str", text, style="|" if "\n" in text else None
+    ),
+)
+
+
+def _reference(value):
+    return yaml.dump(
+        value,
+        Dumper=_Reference,
+        default_flow_style=False,
+        sort_keys=False,
+        allow_unicode=True,
+        width=2**31 - 1,
+    )
+
+
+def _text(r):
+    if r.random() < 0.45:
+        return r.choice(TEXTS)
+    return "".join(r.choice(CHARACTERS) for _ in range(r.randint(0, 9)))
+
+
+def _value(r, depth):
+    kind = r.random()
+    if depth == 0 or kind < 0.35:
+        return (
+            _text(r) if r.random() < 0.6 else r.choice([*LEAVES, r.random(), r.randint(-9, 10**9)])
+        )
+    size = range(r.randint(0, 3))
+    if kind < 0.7:
+        return {
+            _text(r) if r.random() < 0.9 else r.randint(-9, 99): _value(r, depth - 1) for _ in size
+        }
+    held = [_value(r, depth - 1) for _ in size]
+    return tuple(held) if kind > 0.95 else held
+
+
+class TestSameTextAsPyYAML:
+    def test_each_text_alone_in_a_list_as_a_value_and_as_a_key(self):
+        texts = [
+            *TEXTS,
+            *CHARACTERS,
+            *(f"a{c}b" for c in CHARACTERS),
+            *(f"a\n{c}b" for c in CHARACTERS),
+        ]
+        for text in texts:
+            for value in ([text], {"k": text}, {text: "v"}, [[text], {"k": [text]}]):
+                assert minimal_yaml(value, drop_empties=False) == _reference(value), repr(value)
+
+    @pytest.mark.parametrize("seed", range(4))
+    def test_values_of_any_depth(self, seed):
+        r = random.Random(seed)
+        for _ in range(5000):
+            value = _value(r, 4)
+            if not isinstance(value, str):  # a text is read as JSON
+                assert minimal_yaml(value, drop_empties=False) == _reference(value), repr(value)
+
+
+class _Color(enum.Enum):
+    RED = "red"
+
+
+class TestWhatTheWriterDoesNotKnow:
+    @pytest.mark.parametrize(
+        ("value", "text"),
+        [
+            (datetime(2024, 1, 1), '"2024-01-01T00:00:00"'),
+            ({"b", "a"}, '["a","b"]'),
+            (b"abc\xff", '"YWJj/w=="'),
+            ({True: 1, "at": {"on": b"abc"}}, '{"true":1,"at":{"on":"YWJj"}}'),
+            (_Color.RED, '"red"'),
+            (Decimal("1.5"), '"1.5"'),
+            (UUID(int=1), '"00000000-0000-0000-0000-000000000001"'),
+        ],
+        ids=["date", "set", "bytes", "mapping", "enum", "decimal", "uuid"],
+    )
+    def test_is_json_in_its_place(self, value, text):
+        written = minimal_yaml({"note": "a\nb", "items": [value, 1], "held": value})
+
+        assert written == f"note: |-\n  a\n  b\nitems:\n- {text}\n- 1\nheld: {text}\n"
+
+    def test_a_value_that_json_has_no_form_for_raises(self):
+        with pytest.raises(TypeError):
+            minimal_yaml({"held": object()})
 
 
 if __name__ == "__main__":

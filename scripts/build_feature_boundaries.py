@@ -55,10 +55,8 @@ REQUIREMENT_GROUPS = {
     ("foundation", "concurrency"): "anyio sniffio",
     ("foundation", "serialization"): "orjson pyyaml",
     ("foundation", "models"): "pydantic typing-extensions",
-    ("foundation", "version"): "packaging",
     ("foundation", "collections"): "pandas",
     ("foundation", "primitives"): "xmltodict",
-    ("sdk", "configuration"): "pydantic-settings",
     ("sdk", "model_invocation"): "httpx tiktoken",
     ("sdk", "graph"): "networkx",
     ("root", "cli"): "rich",
@@ -66,7 +64,7 @@ REQUIREMENT_GROUPS = {
     (
         "root",
         "testing",
-    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout trio hypothesis pyarrow msgspec jsonschema cryptography",
+    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout trio hypothesis pyarrow msgspec jsonschema cryptography packaging",
     ("root", "development"): "ipython ruff",
     (
         "root",
