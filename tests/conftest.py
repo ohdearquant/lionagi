@@ -1,20 +1,9 @@
-"""Shared fixtures for the core test tree."""
+"""Shared fixtures for the test tree."""
 
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lionhub" / "tests"))
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "apps" / "studio" / "backend" / "tests")
-)
-
 from tests._shared_conftest import (  # noqa: F401
-    _close_the_scheduler_store,
-    _contain_the_frontend_dist_variable,
     _keep_the_interpreter_default_sigpipe,
-    _no_child_env_notice,
-    _no_child_sandbox_by_default,
-    _outside_any_agent,
     _remove_test_home,
     _reset_plugin_registry,
     anthropic_endpoint_config,
@@ -23,11 +12,19 @@ from tests._shared_conftest import (  # noqa: F401
     ensure_fake_lionagi,
     mock_streaming_response,
     mock_sync_response,
-    mod_paths,
     offline_cli_teardown,
     openai_endpoint_config,
     plugin_home,
     write_plugin,
 )
+
+# These modules test the 1.x classes with the providers of `lionhub`, which are on the release/1.x
+# branch. They leave with those classes.
+collect_ignore = [
+    line.removeprefix("tests/")
+    for line in (Path(__file__).parent / "hub_dependent_modules.txt").read_text().splitlines()
+    if line and not line.startswith("#")
+]
+assert len(collect_ignore) == 101, "no module is added to tests/hub_dependent_modules.txt"
 
 pytest_plugins = ["lionagi.testing.pytest_plugin", "tests._shared_hooks"]

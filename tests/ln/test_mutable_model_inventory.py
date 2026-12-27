@@ -143,44 +143,7 @@ _CLASS_DECORATORS = frozenset(
     {
         "dataclasses.dataclass",
         "typing.runtime_checkable",
-        # The built-in declarations attach endpoint metadata and return the class unchanged.
-        "lionhub.providers.ag2._config.AG2Configs.AGENT._declare",
-        "lionhub.providers.ag2._config.AG2Configs.GROUP_CHAT._declare",
-        "lionhub.providers.ag2._config.AG2Configs.NLIP._declare",
-        "lionhub.providers.anthropic._config.AnthropicConfigs.MESSAGES._declare",
-        "lionhub.providers.anthropic._config.ClaudeCodeConfigs.CLI._declare",
-        "lionhub.providers.deepseek._config.DeepSeekConfigs.CHAT._declare",
-        "lionhub.providers.exa._config.ExaConfigs.CONTENTS._declare",
-        "lionhub.providers.exa._config.ExaConfigs.FIND_SIMILAR._declare",
-        "lionhub.providers.exa._config.ExaConfigs.SEARCH._declare",
-        "lionhub.providers.firecrawl._config.FirecrawlConfigs.CRAWL._declare",
-        "lionhub.providers.firecrawl._config.FirecrawlConfigs.MAP._declare",
-        "lionhub.providers.firecrawl._config.FirecrawlConfigs.SCRAPE._declare",
-        "lionhub.providers.google._config.GeminiChatConfigs.CHAT._declare",
-        "lionhub.providers.google._config.GeminiCodeConfigs.CLI._declare",
-        "lionhub.providers.groq._config.GroqConfigs.AUDIO_TRANSCRIPTION._declare",
-        "lionhub.providers.groq._config.GroqConfigs.CHAT._declare",
-        "lionhub.providers.lattice._config.LatticeConfigs.CHAT._declare",
-        "lionhub.providers.lattice._config.LatticeConfigs.EMBED._declare",
-        "lionhub.providers.nvidia_nim._config.NvidiaNimConfigs.CHAT._declare",
-        "lionhub.providers.nvidia_nim._config.NvidiaNimConfigs.EMBED._declare",
-        "lionhub.providers.ollama._config.OllamaConfigs.CHAT._declare",
-        "lionhub.providers.ollama._config.OllamaConfigs.EMBED._declare",
-        "lionhub.providers.ollama._config.OllamaConfigs.GENERATE._declare",
-        "lionhub.providers.openai._config.CodexConfigs.CLI._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.AUDIO_SPEECH._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.AUDIO_TRANSCRIPTION._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.BATCH._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.CHAT._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.EMBED._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.IMAGE_EDIT._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.IMAGE_GENERATION._declare",
-        "lionhub.providers.openai._config.OpenAIConfigs.RESPONSE._declare",
-        "lionhub.providers.openrouter._config.OpenRouterConfigs.CHAT._declare",
-        "lionhub.providers.perplexity._config.PerplexityConfigs.CHAT._declare",
-        "lionhub.providers.pi._config.PiConfigs.CLI._declare",
-        "lionhub.providers.tavily._config.TavilyConfigs.EXTRACT._declare",
-        "lionhub.providers.tavily._config.TavilyConfigs.SEARCH._declare",
+        # The declaration attaches endpoint metadata and returns the class unchanged.
         "lionagi.service.connections.registry.register_endpoint",
     }
 )
@@ -203,12 +166,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
     # literal. Each is a dynamic attribute name on an already-mutable object or an
     # object's own field slot, none of them a class's ``__hash__`` or a class
     # authority:
-    (
-        "lionhub.serve.cli.registration",
-        "auto_register.<locals>.decorator",
-        "setattr-arguments",
-        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='fn', ctx=Load()), Name(id='_MARKER_ATTR', ctx=Load()), Name(id='marker', ctx=Load())], keywords=[])",
-    ): "a marker written onto a handler function, not a model",
     (
         "lionagi.ln.types.base",
         "Params.__init__",
@@ -293,12 +250,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "setattr-arguments",
         "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='exc', ctx=Load()), Name(id='_MCP_TRANSPORT_PROBE_ATTR', ctx=Load()), Name(id='probe', ctx=Load())], keywords=[])",
     ): "a probe attribute set on an exception",
-    (
-        "lionhub.state.compat",
-        "OwnerRule.__post_init__",
-        "setattr-arguments",
-        "Call(func=Attribute(value=Name(id='object', ctx=Load()), attr='__setattr__', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='name', ctx=Load()), Call(func=Name(id='_fold', ctx=Load()), args=[Name(id='value', ctx=Load())], keywords=[])], keywords=[])",
-    ): ("a frozen dataclass folding its own string fields in __post_init__"),
     # A class base the scan cannot read: a base subscripted by a type parameter. Each
     # declares no hash authority of its own; the refused node is the subscript.
     (
@@ -319,12 +270,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-base-subscript",
         "Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='Tool', ctx=Load()), ctx=Load())",
     ): "``list[Tool]``, a list parameterized by a type",
-    (
-        "lionhub.integrations.postgres_adapter",
-        "create_lionagi_async_postgres_adapter.<locals>.LionAGIAsyncPostgresAdapter",
-        "class-base-subscript",
-        "Subscript(value=Name(id='AsyncPostgresAdapter', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())",
-    ): "``AsyncPostgresAdapter[T]``, an imported adapter",
     (
         "lionagi.adapters.csv_",
         "CsvAdapter",
@@ -451,12 +396,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-base-subscript",
         "Subscript(value=Name(id='Generic', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())",
     ): "``Generic[T]``, the typing generic base",
-    (
-        "lionhub.providers.anthropic.accounts._ledger",
-        "_TimedCall",
-        "class-base-subscript",
-        "Subscript(value=Name(id='Generic', ctx=Load()), slice=Name(id='_T', ctx=Load()), ctx=Load())",
-    ): "``Generic[_T]``, the typing generic base",
     # A class base whose module is imported inside the function that defines the class,
     # so the scan cannot resolve the name; the class is an exception, not a model:
     (
@@ -546,15 +485,8 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "type-call",
         "Call(func=Name(id='type', ctx=Load()), args=[JoinedStr(values=[Constant(value='_Bound'), FormattedValue(value=Attribute(value=Name(id='cls', ctx=Load()), attr='__name__', ctx=Load()), conversion=-1)]), Tuple(elts=[Name(id='_BoundTLS', ctx=Load()), Name(id='cls', ctx=Load())], ctx=Load()), Dict(keys=[], values=[])], keywords=[])",
     ): "a TLS socket class combined with the request-deadline mixin, not a model",
-    # An assignment to a class authority outside a class body; here it rebinds one
-    # connection object's class to a stop-once subclass, on an object the scan does
-    # not inventory:
-    (
-        "lionhub.state.engine",
-        "_stop_aiosqlite_once",
-        "class-authority-assignment",
-        "Attribute(value=Name(id='driver_connection', ctx=Load()), attr='__class__', ctx=Store())",
-    ): "a connection object taking a runtime subclass",
+    # An assignment to a class authority outside a class body; here it gives one
+    # module object a class, on an object the scan does not inventory:
     (
         "lionagi._removed",
         "_leaves_with",
@@ -564,32 +496,19 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
     # A class whose base is a function parameter: the scan cannot see the class the
     # parameter holds, and each declares no hash authority of its own:
     (
-        "lionhub.state.engine",
-        "_stop_once_class.<locals>.StopOnceConnection",
-        "class-base-unresolved",
-        "Name(id='cls', ctx=Load())",
-    ): "a subclass of a caller-supplied connection class",
-    (
         "lionagi.testing._legacy",
         "IModelKwargCaptor.fresh.<locals>._Local",
         "class-base-unresolved",
         "Name(id='cls', ctx=Load())",
     ): "a subclass of the class a classmethod is called on",
     # A ``model_config`` the scan cannot read in full: ``SettingsConfigDict`` is the
-    # settings analogue of ``ConfigDict``, and the entry below passes a callable rather
-    # than a constant. Neither sets a frozen configuration, so neither class hashes:
+    # settings analogue of ``ConfigDict``. It sets no frozen configuration, so the class does not hash:
     (
         "lionagi.config",
         "AppSettings",
         "model-config-value",
         "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='SettingsConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='env_file', value=Tuple(elts=[BinOp(left=Name(id='LIONAGI_HOME', ctx=Load()), op=Div(), right=Constant(value='.env')), Constant(value='.env'), Constant(value='.env.local'), Constant(value='.secrets.env')], ctx=Load())), keyword(arg='env_file_encoding', value=Constant(value='utf-8')), keyword(arg='case_sensitive', value=Constant(value=False)), keyword(arg='extra', value=Constant(value='ignore'))]))",
     ): "a pydantic settings config, which sets no frozen option",
-    (
-        "lionagi_studio.operator.types",
-        "WireModel",
-        "model-config-value",
-        "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='alias_generator', value=Name(id='_to_camel', ctx=Load())), keyword(arg='populate_by_name', value=Constant(value=True)), keyword(arg='extra', value=Constant(value='forbid'))]))",
-    ): "a config whose alias generator is a callable",
     # A backend dataclass (no model) keeping one session per run: its session state is parked and
     # restored by name, from a fixed tuple of field names or a call's own outcome:
     (
@@ -638,26 +557,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-dictionary-write",
         "Subscript(value=Attribute(value=Name(id='instance', ctx=Load()), attr='__dict__', ctx=Load()), slice=Attribute(value=Name(id='self', ctx=Load()), attr='name', ctx=Load()), ctx=Store())",
     ): "an instance attribute set by the descriptor of its own name",
-    # An attribute assignment whose owner is not a plain name; here each increments a
-    # counter field on an object held in a dict slot:
-    (
-        "lionhub.orchestration.scheduler.signals",
-        "SchedulerSignalBus.emit.<locals>._invoke",
-        "attribute-owner-shape",
-        "Attribute(value=Subscript(value=Attribute(value=Name(id='self', ctx=Load()), attr='_counters', ctx=Load()), slice=Name(id='run_id', ctx=Load()), ctx=Load()), attr='received', ctx=Store())",
-    ): "a counter field on a dict-held object",
-    (
-        "lionhub.providers.anthropic.accounts._router",
-        "StreamTextRedactor._feed",
-        "attribute-owner-shape",
-        "Attribute(value=Call(func=Attribute(value=Attribute(value=Name(id='join', ctx=Load()), attr='pending', ctx=Load()), attr='pop', ctx=Load()), args=[Constant(value=0)], keywords=[]), attr='open', ctx=Store())",
-    ): ("a counter on a held character popped from a list, not a class attribute"),
-    (
-        "lionhub.orchestration.scheduler.signals",
-        "SchedulerSignalBus.emit.<locals>._invoke",
-        "attribute-owner-shape",
-        "Attribute(value=Subscript(value=Attribute(value=Name(id='self', ctx=Load()), attr='_counters', ctx=Load()), slice=Name(id='run_id', ctx=Load()), ctx=Load()), attr='acted_on', ctx=Store())",
-    ): "a counter field on a dict-held object",
 }
 
 
@@ -3101,16 +3000,9 @@ def _violations(
 
 
 def _production_sources() -> dict[str, tuple[str, str]]:
-    # Every import root of the wheel: ``lionhub`` and ``lionagi_studio`` hold packages that
-    # moved out of ``lionagi`` and still subclass its models.
     sources = {}
-    paths = [(_ROOT, p) for p in sorted((_ROOT / "lionagi").rglob("*.py"))]
-    lionhub_src = _ROOT / "lionhub" / "src"
-    paths += [(lionhub_src, p) for p in sorted((lionhub_src / "lionhub").rglob("*.py"))]
-    studio_src = _ROOT / "apps" / "studio" / "backend" / "src"
-    paths += [(studio_src, p) for p in sorted((studio_src / "lionagi_studio").rglob("*.py"))]
-    for base, path in paths:
-        parts = list(path.relative_to(base).with_suffix("").parts)
+    for path in sorted((_ROOT / "lionagi").rglob("*.py")):
+        parts = list(path.relative_to(_ROOT).with_suffix("").parts)
         package = parts[-1] == "__init__"
         if package:
             parts.pop()
@@ -3128,11 +3020,10 @@ def _inventory() -> dict:
     return json.loads(_INVENTORY.read_text())
 
 
-def test_the_scan_reads_both_import_roots():
+def test_the_scan_reads_the_package():
     modules = _production_sources()
     assert "lionagi.protocols.generic.element" in modules
-    assert any(module.startswith("lionhub.") for module in modules)
-    assert not any(module.startswith("src.") for module in modules)
+    assert all(module.partition(".")[0] == "lionagi" for module in modules)
 
 
 def test_production_mutable_model_inventory_is_closed():

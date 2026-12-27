@@ -50,8 +50,9 @@ from lionagi.service.token_budget import get_token_budget, lookup_context_window
 from lionagi.testing import TestBranch, scripted_imodel
 
 try:
-    from lionagi.service.connections import compose_provider_catalog
     from lionhub.providers import get_provider_manifest
+
+    from lionagi.service.connections import compose_provider_catalog
 except ImportError:
     get_provider_manifest = None
 

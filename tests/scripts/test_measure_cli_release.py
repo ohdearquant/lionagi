@@ -460,11 +460,18 @@ def test_the_probe_tells_a_write_that_got_out_from_one_refused(tmp_path):
 
 
 def test_the_control_may_read_neither_the_home_directory_nor_another_disk(tmp_path, monkeypatch):
-    _seatbelt = pytest.importorskip("lionhub.tools._seatbelt")
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(_seatbelt, "seatbelt_available", lambda: True)
-    words = m.sandboxed(m.Box(tmp_path / "box"), m.hidden())
-    assert f"DENY_READ_0={tmp_path.resolve()}" in words and "DENY_READ_1=/Volumes" in words
+    monkeypatch.setattr(m.os, "access", lambda path, mode: True)
+    box = m.Box(tmp_path / "box")
+    words = m.sandboxed(box, m.hidden())
+    assert words[0] == "/usr/bin/sandbox-exec" and words[-1] == "--"
+    given = [words[i + 1] for i, word in enumerate(words) if word == "-D"]
+    assert given == [f"ROOT={box.root}", f"DENIED_0={tmp_path.resolve()}", "DENIED_1=/Volumes"]
+    rules = words[words.index("-p") + 1]
+    assert rules.endswith(
+        m.DENIED.format(0) + m.DENIED.format(1)
+    )  # the last rule that matches decides
+    assert "SecurityServer" not in rules
     for place in m.hidden():
         turns, why = m.control("claude", sys.executable, place / "run", None)
         assert turns == [] and f"outside {place}" in why

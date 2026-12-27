@@ -614,20 +614,63 @@ def hidden() -> tuple[Path, ...]:
     return Path.home().resolve(), Path("/Volumes")
 
 
+#: The profile of the Claude Code control for sandbox-exec: reads allowed but for the places denied below,
+#: writes under the turn's directory alone, the network, and pseudo-terminals the program made itself. The
+#: keychain service (com.apple.SecurityServer) is left out on purpose: with it a command could ask the
+#: `security` tool for a stored login, and denying the keychain's files would not stop that.
+SANDBOX = """(version 1)
+(deny default)
+(allow process-exec)
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+(allow sysctl-read)
+(allow file-read*)
+(allow file-read* file-write* file-ioctl
+  (literal "/dev/null")
+  (literal "/dev/tty")
+  (literal "/dev/ptmx"))
+(allow file-write* (regex #"^/dev/fd/(1|2)$"))
+(allow pseudo-tty)
+(allow ipc-posix-sem)
+(allow user-preference-read)
+(allow ipc-posix-shm-read* (ipc-posix-name-prefix "apple.cfprefs."))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.cfprefsd.daemon")
+  (global-name "com.apple.cfprefsd.agent")
+  (local-name "com.apple.cfprefsd.agent"))
+(allow file-write* (subpath (param "ROOT")))
+(allow network-outbound)
+(allow network-inbound)
+(allow system-socket (socket-domain AF_UNIX))
+(allow mach-lookup
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.networkd")
+  (global-name "com.apple.ocspd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.TrustEvaluationAgent"))
+(allow file-read* file-write* file-ioctl
+  (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
+(deny file-link (require-not (subpath (param "ROOT"))))
+"""
+#: After the rules above, since the last rule that matches decides.
+DENIED = '(deny file-read* file-write* file-link network-outbound (subpath (param "DENIED_{}")))\n'
+
+
 def sandboxed(box: Box, unreadable: tuple[Path, ...]) -> list[str]:
     """The words that start a command under the control's sandbox: writes in the turn's directory
     only, the network, no keychain, and nothing under `unreadable` read."""
-    from lionhub.tools._seatbelt import SeatbeltPolicy, seatbelt_available
-
-    if not seatbelt_available():
+    if not os.access("/usr/bin/sandbox-exec", os.X_OK):
         raise SystemExit("the Claude Code control needs macOS's sandbox-exec")
-    policy = SeatbeltPolicy(
-        (str(box.root),),
-        network=True,
-        pty=True,
-        deny_read=tuple(map(str, unreadable)),
-    )
-    return policy.wrap([])
+    words = ["/usr/bin/sandbox-exec", "-D", f"ROOT={box.root}"]
+    for i, place in enumerate(unreadable):
+        words += ["-D", f"DENIED_{i}={place}"]
+    rules = SANDBOX + "".join(DENIED.format(i) for i in range(len(unreadable)))
+    return [*words, "-p", rules, "--"]
 
 
 def refused_outside(

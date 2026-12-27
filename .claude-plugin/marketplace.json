@@ -10,7 +10,12 @@
   "plugins": [
     {
       "name": "orchestrate",
-      "source": "./marketplace/orchestrate",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/ohdearquant/lionagi.git",
+        "path": "marketplace/orchestrate",
+        "ref": "release/1.x"
+      },
       "description": "Multi-agent orchestration for lionagi: plan DAG workflows, author playbooks, run multi-play shows with quality gates."
     }
   ]

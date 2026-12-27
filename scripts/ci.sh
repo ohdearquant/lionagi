@@ -6,14 +6,11 @@ set -euo pipefail
 # Usage: scripts/ci.sh <command> [args...]
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FRONTEND_DIR="$REPO_ROOT/apps/studio/frontend"
-MARKETPLACE_DIR="$REPO_ROOT/marketplace"
 NOTEBOOK_HYGIENE_SCRIPT="$REPO_ROOT/scripts/lint_notebook_hygiene.py"
 QUARANTINE_SCRIPT="$REPO_ROOT/scripts/quarantine.py"
 PY_HYGIENE_SCRIPT="$REPO_ROOT/scripts/lint_python_hygiene.py"
 COVERAGE_CHECK_SCRIPT="$REPO_ROOT/scripts/check_suite_coverage.py"
 TEST_ROOTS_SCRIPT="$REPO_ROOT/scripts/test_roots.py"
-TEST_SHARDS_SCRIPT="$REPO_ROOT/scripts/test_shards.py"
 
 _has_cmd() { command -v "$1" &>/dev/null; }
 
@@ -48,39 +45,15 @@ _discard_temporary_junit() {
 _check_suite_coverage() {
   local junit="$1" markexpr="$2"
   shift 2
-  # `--` because a shard's targets carry --ignore options, which the check
-  # passes on to pytest rather than reading as its own.
   uv run python "$COVERAGE_CHECK_SCRIPT" --junit "$junit" -m "$markexpr" -- "$@"
 }
 
 # The default targets of a suite lane, appended to the caller's `targets`: the
-# configured test roots, or with a shard name the arguments test_shards.py
-# gives for that shard. Both print paths relative to the repository, one per
-# line; a shard's --ignore lines are rewritten to absolute paths like the rest.
+# configured test roots, relative to the repository, one per line.
 _append_default_targets() {
   local lines line
-  if [ $# -eq 0 ]; then
-    lines=$(uv run python "$TEST_ROOTS_SCRIPT") || return 1
-  else
-    lines=$(uv run python "$TEST_SHARDS_SCRIPT" "$1") || return 1
-  fi
-  while IFS= read -r line; do
-    case "$line" in
-      --ignore=*) targets+=("--ignore=$REPO_ROOT/${line#--ignore=}") ;;
-      *) targets+=("$REPO_ROOT/$line") ;;
-    esac
-  done <<< "$lines"
-}
-
-# `--shard NAME` in place of targets runs one CI shard of the suite.
-_shard_name() {
-  if [ "${1:-}" = "--shard" ]; then
-    if [ $# -ne 2 ] || [ -z "$2" ]; then
-      echo "--shard takes one shard name and no other targets" >&2
-      return 2
-    fi
-    echo "$2"
-  fi
+  lines=$(uv run python "$TEST_ROOTS_SCRIPT") || return 1
+  while IFS= read -r line; do targets+=("$REPO_ROOT/$line"); done <<< "$lines"
 }
 
 lint-python() {
@@ -88,7 +61,7 @@ lint-python() {
   # is silently left out of the other.
   local paths=("$@")
   if [ $# -eq 0 ]; then
-    paths=(lionagi/ lionhub/ apps/ tests/ marketplace/ scripts/)
+    paths=(lionagi/ apps/ tests/ scripts/)
   fi
   echo "==> ruff check"
   uv run ruff check "${paths[@]}"
@@ -133,13 +106,11 @@ test-python() {
   # it; MAX_WORKER_RESTART=0 is the way back for a job that hits it. The coverage check below is what makes an
   # early end loud either way by checking distinct test IDs.
   local markexpr="${PYTEST_MARKEXPR:-not performance and not flaky_quarantine}"
-  local targets=("$@") shard
-  shard=$(_shard_name "$@") || return $?
-  [ -z "$shard" ] || targets=()
+  local targets=("$@")
   if [ ${#targets[@]} -eq 0 ]; then
     local UV_PROJECT="$REPO_ROOT"
     export UV_PROJECT
-    _append_default_targets ${shard:+"$shard"} || return 1
+    _append_default_targets || return 1
   fi
   local junit
   junit="$(_junit_report_path)"
@@ -160,13 +131,11 @@ test-python-cov() {
   echo "==> pytest with coverage"
   # --max-worker-restart and the coverage check: see test-python.
   local markexpr="${PYTEST_MARKEXPR:-not performance and not flaky_quarantine}"
-  local targets=("$@") shard
-  shard=$(_shard_name "$@") || return $?
-  [ -z "$shard" ] || targets=()
+  local targets=("$@")
   if [ ${#targets[@]} -eq 0 ]; then
     local UV_PROJECT="$REPO_ROOT"
     export UV_PROJECT
-    _append_default_targets ${shard:+"$shard"} || return 1
+    _append_default_targets || return 1
   fi
   local junit
   junit="$(_junit_report_path)"
@@ -176,7 +145,7 @@ test-python-cov() {
     --max-worker-restart="${MAX_WORKER_RESTART:-4}" \
     -m "$markexpr" \
     --disable-warnings \
-    --cov=lionagi --cov=lionhub --cov-report=xml --cov-report=term \
+    --cov=lionagi --cov-report=xml --cov-report=term \
     -o junit_family=legacy --junitxml="$junit" \
     "${targets[@]}" || rc=$?
   _check_suite_coverage "$junit" "$markexpr" "${targets[@]}" || rc=1
@@ -215,155 +184,10 @@ test-python-quarantine() {
 }
 
 # ---------------------------------------------------------------------------
-# Frontend (apps/studio/frontend)
-# ---------------------------------------------------------------------------
-
-_fe_ready() {
-  [ -d "$FRONTEND_DIR/node_modules" ] || {
-    echo "SKIP: frontend node_modules missing (run 'make fe-install' first)"
-    return 1
-  }
-}
-
-fe-install() {
-  echo "==> pnpm install (frontend)"
-  cd "$FRONTEND_DIR"
-  if _has_cmd pnpm; then
-    pnpm install --frozen-lockfile 2>/dev/null || pnpm install
-  elif _has_cmd npm; then
-    npm ci 2>/dev/null || npm install
-  else
-    echo "SKIP: no pnpm or npm"; return 1
-  fi
-}
-
-lint-frontend() {
-  _fe_ready || return 0
-  cd "$FRONTEND_DIR"
-  echo "==> eslint"
-  npx eslint .
-  echo "==> tsc --noEmit"
-  npx tsc --noEmit
-}
-
-fmt-frontend() {
-  _fe_ready || return 0
-  cd "$FRONTEND_DIR"
-  echo "==> prettier --write"
-  npx prettier --write .
-}
-
-fmt-check-frontend() {
-  _fe_ready || return 0
-  cd "$FRONTEND_DIR"
-  echo "==> prettier --check"
-  npx prettier --check .
-}
-
-build-frontend() {
-  _fe_ready || return 0
-  cd "$FRONTEND_DIR"
-  echo "==> next build"
-  npx next build
-}
-
-typecheck-frontend() {
-  _fe_ready || return 0
-  cd "$FRONTEND_DIR"
-  echo "==> tsc --noEmit"
-  npx tsc --noEmit
-}
-
-# ---------------------------------------------------------------------------
-# Marketplace
-# ---------------------------------------------------------------------------
-
-lint-marketplace() {
-  echo "==> marketplace content lint"
-  cd "$REPO_ROOT"
-  local rc=0
-  local SCAN_PATHS="marketplace/ .claude-plugin/ README.md"
-
-  echo "  checking absolute paths..."
-  if rg --hidden "/Users/lion" $SCAN_PATHS 2>/dev/null; then
-    echo "  FAIL: absolute paths found"; rc=1
-  fi
-
-  echo "  checking stale repo refs..."
-  if rg --hidden "khive-ai/lionagi" $SCAN_PATHS 2>/dev/null; then
-    echo "  FAIL: stale khive-ai/lionagi refs found"; rc=1
-  fi
-
-  echo "  checking yolo without bypass..."
-  # Multiline-aware: join backslash-continued lines before checking
-  # for --yolo without --bypass.
-  if _has_cmd python3 || _has_cmd python; then
-    local py=$(_has_cmd python3 && echo python3 || echo python)
-    local yolo_files
-    yolo_files=$(rg -l --hidden 'li play' $SCAN_PATHS 2>/dev/null || true)
-    if [ -n "$yolo_files" ]; then
-      if ! echo "$yolo_files" | xargs "$py" -c "
-import sys, re
-rc = 0
-for path in sys.argv[1:]:
-    text = open(path).read()
-    joined = re.sub(r'\\\\\n\s*', ' ', text)
-    for m in re.finditer(r'li play[^\n]*--yolo[^\n]*', joined):
-        if '--bypass' not in m.group():
-            print(f'{path}: {m.group().strip()[:120]}')
-            rc = 1
-sys.exit(rc)
-"; then
-        echo "  FAIL: --yolo without --bypass found"; rc=1
-      fi
-    fi
-  else
-    if rg --hidden 'li play.*--yolo' $SCAN_PATHS 2>/dev/null | grep -v -- '--bypass' | grep -q .; then
-      echo "  FAIL: --yolo without --bypass found"; rc=1
-    fi
-  fi
-
-  echo "  validating manifests..."
-  if _has_cmd python3; then
-    python3 "$MARKETPLACE_DIR/scripts/validate_manifests.py" || rc=1
-  elif _has_cmd python; then
-    python "$MARKETPLACE_DIR/scripts/validate_manifests.py" || rc=1
-  else
-    echo "  SKIP: no python for manifest validation"
-  fi
-
-  echo "  linting skill content..."
-  if _has_cmd uv; then
-    uv run python "$MARKETPLACE_DIR/scripts/lint_skills.py" || rc=1
-  elif _has_cmd python3; then
-    python3 "$MARKETPLACE_DIR/scripts/lint_skills.py" || rc=1
-  elif _has_cmd python; then
-    python "$MARKETPLACE_DIR/scripts/lint_skills.py" || rc=1
-  else
-    echo "  SKIP: no python for skill content lint"
-  fi
-
-  echo "  running pytest-based surface validation..."
-  if _has_cmd uv; then
-    uv run pytest tests/marketplace_lint.py -v --timeout=60 --no-header -q || rc=1
-  elif [ "${GITHUB_ACTIONS:-}" = true ]; then
-    # A CI job that reports this lint must have run it.
-    echo "  FAIL: uv not found, so pytest marketplace validation did not run"
-    rc=1
-  else
-    echo "  SKIP: uv not found for pytest marketplace validation"
-  fi
-
-  [ $rc -eq 0 ] && echo "  marketplace lint: PASS" || { echo "  marketplace lint: FAIL"; return 1; }
-}
-
-# ---------------------------------------------------------------------------
 # Publication hygiene (docs/, docs/_archive/, notebooks/, cookbooks/, repo root)
 #
-# lint-marketplace's absolute-path check above only covers marketplace/ +
-# .claude-plugin/ + README.md. This check covers the rest of the tree that
-# can carry publication leaks: archived ADRs, notebooks, cookbooks, and stray files
-# dropped at the repo root (e.g. internal review scratch files).
+# Covers what can carry publication leaks: archived ADRs, notebooks, cookbooks,
+# and stray files dropped at the repo root (e.g. internal review scratch files).
 # ---------------------------------------------------------------------------
 
 _hygiene_rg_scan() {
@@ -484,7 +308,7 @@ lint-hygiene() {
   # which is exactly what makes the source trees safe to scan and what the
   # narrower scope was leaving unscanned.
   if uv run python "$PY_HYGIENE_SCRIPT" \
-    docs/ notebooks/ cookbooks/ examples/ lionagi/ lionhub/ tests/ scripts/ benchmarks/ marketplace/ apps/ .github/; then
+    docs/ notebooks/ cookbooks/ examples/ lionagi/ tests/ scripts/ benchmarks/ apps/ .github/; then
     :
   else
     scan_rc=$?
@@ -555,14 +379,11 @@ lint() {
   lint-python "$@"
   lint-quarantine
   lint-data-files
-  lint-frontend
-  lint-marketplace
   lint-hygiene
 }
 
 fmt() {
   fmt-python "$@"
-  fmt-frontend
 }
 
 ci() {
@@ -570,17 +391,11 @@ ci() {
   lint-python
   lint-quarantine
   lint-data-files
-  lint-frontend
-  lint-marketplace
   lint-hygiene
 
   echo ""
   echo "=== CI: test ==="
   test-python
-
-  echo ""
-  echo "=== CI: build ==="
-  build-frontend
 
   echo ""
   echo "ALL CI CHECKS PASSED"
@@ -595,17 +410,13 @@ shift 2>/dev/null || true
 
 case "$cmd" in
   lint-python|lint-quarantine|lint-data-files|fmt-python|test-python|test-python-cov|test-python-quarantine) "$cmd" "$@" ;;
-  lint-frontend|fmt-frontend|fmt-check-frontend|build-frontend|typecheck-frontend|fe-install) "$cmd" "$@" ;;
-  lint-marketplace|lint-hygiene) "$cmd" "$@" ;;
+  lint-hygiene) "$cmd" "$@" ;;
   lint|fmt|ci) "$cmd" "$@" ;;
   help|--help|-h)
     echo "Usage: scripts/ci.sh <command>"
     echo ""
     echo "Python:      lint-python, lint-quarantine, lint-data-files, fmt-python, test-python,"
     echo "             test-python-cov, test-python-quarantine"
-    echo "Frontend:    fe-install, lint-frontend, fmt-frontend, fmt-check-frontend,"
-    echo "             build-frontend, typecheck-frontend"
-    echo "Marketplace: lint-marketplace"
     echo "Hygiene:     lint-hygiene (publication leaks: docs/notebooks/cookbooks/root)"
     echo "Composite:   lint (all linters), fmt (all formatters), ci (full pipeline)"
     ;;

@@ -9,11 +9,11 @@ import importlib
 from unittest.mock import Mock
 
 import pytest
+from tests.operations.run.test_live_stream_buffer import _collect, _paused_model
 
 from lionagi.operations.run.run import RunParam, run
 from lionagi.protocols.messages import AssistantResponse
 from lionagi.session.branch import Branch
-from tests.operations.run.test_live_stream_buffer import _collect, _paused_model
 
 run_mod = importlib.import_module("lionagi.operations.run.run")
 

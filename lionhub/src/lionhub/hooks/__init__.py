@@ -1,1 +1,0 @@
-"""External hook execution adapters."""

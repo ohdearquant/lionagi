@@ -1,8 +1,6 @@
 """Run all examples that don't require LLM access.
 
-These exercise core primitives (events, hooks, piles, casts, engines)
-and complete in seconds. The orchestration examples (orchestration_flow,
-orchestration_fanout) require codex and should be run individually.
+These exercise core primitives (events, hooks, piles) and complete in seconds.
 
     uv run python examples/run_local_examples.py
 """
@@ -16,8 +14,6 @@ SCRIPTS = [
     ("Event lifecycle", "examples/event_lifecycle.py"),
     ("Hook bus", "examples/hook_bus.py"),
     ("Pile and types", "examples/pile_and_types.py"),
-    ("Casts composition", "examples/casts_composition.py"),
-    ("Engine lifecycle", "examples/engine_lifecycle.py"),
 ]
 
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _ROOT = Path(__file__).parents[2]
-_PACKAGES = (_ROOT / "lionagi", _ROOT / "lionhub" / "src" / "lionhub")
+_PACKAGES = (_ROOT / "lionagi",)
 _AUTHORITIES = frozenset(
     {
         "lionagi.ln.types.base.Params",
@@ -18,9 +18,6 @@ _AUTHORITIES = frozenset(
 _EXPECTED = frozenset(
     {
         *_AUTHORITIES,
-        "lionhub.agent.casts.pattern.Pattern",
-        "lionhub.agent.casts.pattern.Mode",
-        "lionhub.agent.casts.pattern.Role",
         "lionagi.ln._async_call.AlcallParams",
         "lionagi.ln._async_call.BcallParams",
         "lionagi.ln._to_list.ToListParams",

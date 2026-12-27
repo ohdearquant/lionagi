@@ -247,6 +247,20 @@ KNOWN_PINS: dict[str, tuple[str, ...]] = {
 # here only while the head holds no such code; once it exists the entry fails and must go.
 PLANNED_SYMBOLS: dict[str, tuple[str, ...]] = {}
 
+# Code that is kept on the release/1.x branch and not on this one. A record may still cite it;
+# the citation is checked there. A file of this list that comes back here is read again.
+ON_RELEASE_1X = (
+    "apps/",
+    "lionhub/",
+    "lionrs/",
+    "marketplace/",
+    "tests/apps_studio_server/",
+    "tests/packaging/test_studio_backend_boundary.py",
+    "tests/service/accounts/test_routed_rejection_class.py",
+    "tests/test_command_env.py",
+    "tests/test_moved_modules.py",
+)
+
 _PYTHON_SUFFIX = "pyi?"
 _PATH = rf"[\w./-]+\.{_PYTHON_SUFFIX}"
 _PYTHON_PATH = re.compile(_PATH)
@@ -468,6 +482,8 @@ def check_symbols_exist(
         path, qual = m.group("path"), m.group("name")
         listed = m.group(0) in planned.get(name, ())
         cited.setdefault(name, set()).add(m.group(0))
+        if path.startswith(ON_RELEASE_1X) and path not in source.tracked():
+            continue
         if path not in cache:
             text = source.head_text(path) if path in source.tracked() else None
             if text is None:
@@ -491,6 +507,15 @@ def check_symbols_exist(
             if token not in cited.get(name, set()):
                 problems.append(f"{name}: {token} is planned but no longer cited; delete it")
     return problems
+
+
+def symbols_left_to_release_1x(records: dict[str, str], source: Source) -> list[str]:
+    """The citations check 2 does not check here, because their file is on release/1.x only."""
+    return [
+        m.group(0)
+        for _, _, m in symbol_tokens(records)
+        if m.group("path").startswith(ON_RELEASE_1X) and m.group("path") not in source.tracked()
+    ]
 
 
 def check_pins_exist(records: dict[str, str], source: Source) -> list[str]:
@@ -1194,8 +1219,22 @@ def test_every_symbol_citation_names_code_that_exists(
     records: dict[str, str], git_source: GitSource
 ) -> None:
     assert symbol_tokens(records), "no symbol citations found; the scan is broken"
+    left = symbols_left_to_release_1x(records, git_source)
+    print(f"{len(left)} of {len(symbol_tokens(records))} symbol citations are of release/1.x")
     problems = check_symbols_exist(records, git_source, PLANNED_SYMBOLS)
     assert not problems, "\n".join(problems)
+
+
+def test_a_symbol_of_the_1x_branch_is_checked_only_where_its_file_is() -> None:
+    hub = "lionhub/src/lionhub/state/db.py"
+    records = {"adr.md": f"See `{hub}::StateDB` and `lionagi/gone.py::Gone`.\n"}
+    gone = "adr.md:1: lionagi/gone.py is not a tracked file"
+    assert check_symbols_exist(records, MemorySource({})) == [gone]
+    assert symbols_left_to_release_1x(records, MemorySource({})) == [f"{hub}::StateDB"]
+    assert check_symbols_exist(records, MemorySource({hub: "x = 1\n"})) == [
+        f"adr.md:1: {hub} holds no StateDB",
+        gone,
+    ]
 
 
 def test_every_pin_names_a_commit_that_has_the_line(

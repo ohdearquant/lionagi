@@ -35,12 +35,8 @@ def open_access(mode, flags):
 
 
 def checkout_paths(root):
-    """Place the checkout and its optional lionhub source before installed packages."""
-    paths = [root]
-    lionhub = os.path.join(root, "lionhub", "src")
-    if os.path.isdir(lionhub):
-        paths.append(lionhub)
-    return paths
+    """Place the checkout before installed packages."""
+    return [root]
 
 
 def callsite():
@@ -389,9 +385,6 @@ def main():
         "external_sandbox": "asserted by caller, not verified by probe",
         "read_roots": roots,
         "checkout_import_paths": import_paths,
-        "loaded_lionhub_origin": vars(sys.modules["lionhub"]).get("__file__")
-        if sys.modules.get("lionhub")
-        else None,
         "limits": [
             "Python audit events and selected in-memory state only; native operations may be unobserved.",
             "Blocked operations can stop imports early and hide later effects.",

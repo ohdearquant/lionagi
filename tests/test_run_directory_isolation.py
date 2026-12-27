@@ -252,7 +252,6 @@ def test_the_callers_home_reaches_neither_the_suite_nor_its_children(probe, tmp_
 
 
 _STORE_URL_PROBE_TEST = """
-import asyncio
 import json
 import os
 import subprocess
@@ -260,16 +259,9 @@ import sys
 from pathlib import Path
 
 from lionagi.config import settings
-from lionhub.state.db import StateDB, state_db_file
-
-
-async def _open_default_store():
-    async with StateDB():
-        pass
 
 
 def test_report_store_url():
-    asyncio.run(_open_default_store())
     child_env = subprocess.run(
         [
             sys.executable,
@@ -286,8 +278,6 @@ def test_report_store_url():
                 "env": sorted(k for k in os.environ if k.upper() == "LIONAGI_STATE_DB_URL"),
                 "setting": settings.LIONAGI_STATE_DB_URL,
                 "child_env": child_env,
-                "default_store": str(state_db_file()),
-                "default_store_created": state_db_file().is_file(),
             }
         )
     )
@@ -299,8 +289,7 @@ def test_an_exported_store_url_reaches_neither_the_suite_nor_its_children(probe,
     """``LIONAGI_STATE_DB_URL`` outranks ``LIONAGI_HOME``, so the suite drops an exported one.
 
     The settings loader matches the name without regard to case, so a lowercase export is a
-    store URL too. The probe opens a default store, which would create the caller's file if
-    the URL had reached it.
+    store URL too.
     """
     caller_store = tmp_path / "caller-state.db"
 
@@ -314,9 +303,6 @@ def test_an_exported_store_url_reaches_neither_the_suite_nor_its_children(probe,
     assert bound["env"] == []
     assert bound["setting"] is None
     assert bound["child_env"] == "[]"
-    assert bound["default_store"] != str(caller_store)
-    assert bound["default_store_created"] is True
-    assert not caller_store.exists()
 
 
 def test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run(probe, tmp_path):
@@ -397,9 +383,6 @@ def test_a_working_directory_dotenv_without_a_store_url_starts_normally(probe, t
     )
     assert bound, "probe produced no result file"
     assert bound["setting"] is None
-    assert bound["default_store"] != str(caller_store)
-    assert bound["default_store_created"] is True
-    assert not caller_store.exists()
 
 
 def test_a_repository_root_dotenv_that_names_a_store_is_refused_from_any_directory(tmp_path):

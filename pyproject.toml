@@ -15,29 +15,12 @@ dependencies = [
     # anyio dropped sniffio from its own dependencies in 4.10, so it is no
     # longer supplied transitively and must be declared here.
     "sniffio>=1.3.0",
-    "json-repair>=0.58.0",
-    # CommonMark parser: the Codex provider reads a turn's final message as a
-    # Markdown reader sees it, to tell call markup written as prose from markup
-    # quoted as code.
-    "markdown-it-py>=3.0.0",
     "pydantic>=2.11",
     "pydantic-settings>=2.8.0",
     "toml>=0.10.2",
     "tomli>=2.0.1; python_version < '3.11'",
     "python-dotenv>=1.2.2",
     "tiktoken>=0.10.0",
-    # aiosqlite and SQLAlchemy are the state store's database packages. The
-    # store lives in lionhub, and no module under lionagi/ imports either one
-    # (tests/test_moved_modules.py); they stay in this list because the one
-    # distribution installs lionhub through 1.x, and leave the core's list when
-    # lionhub becomes its own distribution in 2.0.
-    # lionhub/src/lionhub/state/engine.py reads the private Connection._thread;
-    # widen the bound once a new release is checked
-    # (lionhub/tests/lionhub_tests/state/test_failed_open_worker.py).
-    "aiosqlite>=0.22.0,<0.23",
-    # 2.0.38 is the first release whose aiosqlite dialect pools file databases;
-    # compatibility mode is tested only with pooled connections.
-    "sqlalchemy[asyncio]>=2.0.38",
     "orjson>=3.11.8",
     "psutil>=5.9.0",
     "pyyaml>=6.0",
@@ -82,32 +65,16 @@ dev = [
     "testcontainers[postgres]>=4.0",
 ]
 
-[project.scripts]
-li = "lionhub.serve.cli.main:main"
-
 [project.optional-dependencies]
-
-ruvector = [
-    "ruvector>=0.1.2,<0.2",
-    "numpy>=1.24,<3",
-]
-
-ollama = [
-    "ollama>=0.6.1",
-    "tqdm>=4.67.1",
-]
 
 mcp = [
     "fastmcp>=3.4.10",
     # fastmcp -> mcp pulls Starlette transitively but mcp only pins
-    # starlette>=0.27, so floor the patched version here too (mirrors [studio]).
+    # starlette>=0.27, so floor the patched version here too.
     "starlette>=1.3.1",
     # fastmcp only requires mcp>=1.24.0,<2.0, which predates the advisories,
     # so pull the patched release forward here for the same dependency-hygiene
-    # reason as starlette above. This extra covers both lionagi's MCP client use
-    # and the `li mcp` server, which serves over stdio (not an HTTP transport),
-    # so this floors the version we resolve rather than turning on any
-    # server-side transport protection.
+    # reason as starlette above.
     "mcp>=1.30.0",
 ]
 
@@ -119,20 +86,6 @@ pandas = [
     "pandas>=1.3.0",
 ]
 
-postgres = [
-    # sqlalchemy[asyncio] is in the base dependencies (the state store is built
-    # on SQLAlchemy Core for both the default sqlite path and postgres); this
-    # extra only adds the postgres driver stack.
-    "pydapter[postgres]>=1.3.2",
-    "asyncpg>=0.27.0",
-]
-
-sqlite = [
-    # aiosqlite is in the base dependencies; this extra is kept for backwards
-    # compatibility with existing `pip install lionagi[sqlite]` invocations.
-    "aiosqlite>=0.22.0,<0.23",
-]
-
 graph = [
     "networkx>=3.0.0",
 ]
@@ -141,35 +94,18 @@ xml = [
     "xmltodict>=0.12.0",
 ]
 
-ag2 = [
-    "ag2[openai]>=0.13.0",
-]
-
-studio = [
-    "fastapi>=0.115",
-    "uvicorn>=0.34",
-    "starlette>=1.3.1",
-    "croniter>=1.4",
-]
-
 all = [
-    "lionagi[ollama]",
     "lionagi[mcp]",
     "lionagi[rich]",
-    "lionagi[postgres]",
     "lionagi[graph]",
-    "lionagi[sqlite]",
     "lionagi[xml]",
-    "lionagi[ag2]",
-    "lionagi[studio]"
 ]
 
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-# Both import roots, so `lionhub` sorts as first-party like `lionagi`.
-src = [".", "lionhub/src", "apps/studio/backend/src"]
+src = ["."]
 
 [tool.ruff.lint]
 extend-select = ["TID251"]
@@ -188,17 +124,17 @@ ignore = [
 
 [tool.ruff.lint.isort]
 # Keep first-party classification stable when a module file moves between roots.
-known-first-party = ["lionagi", "lionhub"]
+known-first-party = ["lionagi"]
 
 [tool.ruff.lint.flake8-bugbear]
 # pydantic.Field in a default is the documented way to attach a description to a
 # parameter; the FieldInfo it returns is inert, so B008's mutable-default hazard
 # does not apply.
-extend-immutable-calls = ["pydantic.Field", "lionhub.serve.mcp.server._arg"]
+extend-immutable-calls = ["pydantic.Field"]
 
 [tool.ruff.lint.per-file-ignores]
 # Enforce shared helpers only in the migrated import and concurrency modules.
-"!{lionhub/src/lionhub/serve/cli/registration,lionagi/agent/settings,lionagi/_class_registry,lionagi/cli/engine,lionagi/cli/machine,lionagi/cli/main,lionagi/cli/monitor,lionagi/cli/orchestrate/_notify,lionhub/src/lionhub/providers/_subagent_admission,lionagi/service/connections/provider_config,lionagi/service/connections/registry,lionhub/src/lionhub/state/lifecycle/callbacks,lionhub/src/lionhub/state/lifecycle/notify_settings,lionagi/studio/scheduler/engine,lionagi/studio/services/admin,apps/studio/backend/src/lionagi_studio/registry}.py" = ["TID251"]
+"!{lionagi/_class_registry,lionagi/service/connections/provider_config,lionagi/service/connections/registry}.py" = ["TID251"]
 "tests/**" = [
     "S",      # security rules relaxed in tests
     "A",      # builtin shadowing (test fixtures reuse names like `exit`, `aiter`)
@@ -212,16 +148,10 @@ extend-immutable-calls = ["pydantic.Field", "lionhub.serve.mcp.server._arg"]
     "UP045",  # Optional annotations are left as written
     "N",      # naming relaxed in tests
 ]
-"lionhub/tests/**" = ["S", "A", "B", "E402", "E721", "E731", "F401", "F601", "F841", "UP045", "N"]
-"apps/studio/backend/tests/**" = ["S", "A", "B", "E402", "E721", "E731", "F401", "F601", "F841", "UP045", "N"]
 "cookbooks/**" = ["S101", "B904", "N"]
 "scripts/**" = ["S", "E731"]
 # LOG_CONFIG property mirrors the legacy Settings.Config.LOG attribute name.
 "lionagi/config.py" = ["N802"]
-"apps/studio/**" = [
-    "S108",   # /tmp in dev server
-    "B007",   # unused loop vars
-]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "importlib.import_module" = {msg = "Use lionagi.ln.import_module in this migrated module."}
@@ -254,7 +184,7 @@ addopts = "-q -ra --strict-config --strict-markers --tb=short --maxfail=5 -n aut
 # pytest_asyncio.fixture.
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "session"
-testpaths = ["tests", "lionhub/tests", "apps/studio/backend/tests"]
+testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -266,7 +196,7 @@ markers = [
     "flaky_quarantine: temporarily excluded from required CI by tests/quarantine.txt",
     "slow_timing: intentionally exercises a real wall-clock deadline with generous headroom",
     "slow: marks tests as slow (> 1 second)",
-    "integration: exercises multiple Studio server components, FastAPI TestClient, SQLite, or filesystem state",
+    "integration: exercises several components, SQLite, or filesystem state",
     "unit: marks tests as unit tests",
     "asyncio: marks tests as async",
     "property: marks tests as property-based tests",
@@ -296,21 +226,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["lionagi", "lionhub/src/lionhub", "apps/studio/backend/src/lionagi_studio"]
+packages = ["lionagi"]
 artifacts = [
     "lionagi/py.typed",
     "lionagi/migration/mapping-*.json",
-    "lionhub/src/lionhub/py.typed",
-    "lionhub/src/lionhub/state/schema.sql",
-    "lionhub/src/lionhub/agent/casts/packs/*.yaml",
-    "lionhub/src/lionhub/providers/*/models.yaml",
-    "apps/studio/backend/src/lionagi_studio/py.typed",
-    "apps/studio/backend/src/lionagi_studio/compatibility.json",
-    "apps/studio/backend/src/lionagi_studio/engine_topologies.json",
 ]
-
-[tool.hatch.build.targets.wheel.force-include]
-"examples/playbooks" = "lionagi_studio/builtin_playbooks"
 
 [tool.hatch.build]
 exclude = [
@@ -322,21 +242,15 @@ exclude = [
     "__pycache__",
     "temp_logs/*",
     "logs/*",
-    "apps/studio/frontend/*"
 ]
 
 [tool.pyright]
 include = [
     "lionagi",
-    "lionhub/src/lionhub",
-    "apps/studio/backend/src/lionagi_studio",
     "tests/typing/branch_chat.py",
 ]
-extraPaths = ["lionhub/src", "apps/studio/backend/src"]
 exclude = [
-    "apps/studio/frontend",
     "**/__pycache__",
-    "**/node_modules",
     ".venv",
     "dist",
     "build",
@@ -348,8 +262,7 @@ pythonVersion = "3.11"
 strictParameterNoneValue = false
 # Type-hygiene backlog (~1.4k findings, 2026-07-17): surfaced as warnings so
 # editors reserve errors for genuine breakage. Re-promote per-rule as the
-# sweep burns files down (start: session/branch.py, protocols/generic/pile.py,
-# state/db.py).
+# sweep burns files down (start: session/branch.py, protocols/generic/pile.py).
 reportArgumentType = "warning"
 reportAttributeAccessIssue = "warning"
 reportOptionalMemberAccess = "warning"
