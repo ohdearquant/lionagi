@@ -3,7 +3,7 @@ site_description: Governed multi-agent orchestration for Python, the command lin
 site_url: https://ohdearquant.github.io/lionagi/
 repo_url: https://github.com/ohdearquant/lionagi
 repo_name: ohdearquant/lionagi
-edit_uri: edit/main/docs/
+edit_uri: edit/release/1.x/docs/
 copyright: Copyright &copy; 2024-2026 Ocean Li and LionAGI Contributors
 
 theme:

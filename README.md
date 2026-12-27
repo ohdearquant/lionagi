@@ -12,13 +12,18 @@ the terminal with the `li` CLI: single agents, parallel fan-outs, and DAG
 flows where an orchestrator plans specialist workers. Built continuously
 since 2023.
 
-> **Direction.** This is lionagi 1.x, kept on the `release/1.x` branch. It gets
-> security fixes and fixes for data loss for at least six months after lionagi
-> 2.0.0 is released. `lionhub`, Lion Studio and the `li` command ship with 1.x:
-> a program that needs them stays on `lionagi<2`. lionagi 2.0 is developed on the
-> main branch. 1.6.0 warns about the uses that 2.0.0 removes, and names the line
-> of your program and what to use instead. The [roadmap](docs/roadmap.md) says how
-> to prepare, and
+> **This is lionagi 1.x, the default.** `pip install lionagi` installs it until
+> 2.0.0 is final, planned for March 2027. `lionhub`, Lion Studio and the `li`
+> command ship with 1.x only: a program that needs them should require
+> `lionagi<2`. This branch gets security fixes and fixes for data loss for at
+> least six months after 2.0.0 is final, and until at least 2027-09-30.
+>
+> **lionagi 2.0 is a beta**, the core library alone on a new runtime:
+> `pip install "lionagi>=2.0.0b1"`. It is developed on the
+> [`main`](https://github.com/ohdearquant/lionagi/tree/main) branch and has
+> [its own docs](https://ohdearquant.github.io/lionagi/2.0/). 1.6.0 warns about
+> the uses that 2.0.0 removes, and names the line of your program and what to use
+> instead. The [roadmap](docs/roadmap.md) says how to prepare, and
 > [ADR-0147](docs/adr/ADR-0147-lionagi-2-on-the-lion1-kernel.md)
 > records the decision.
 

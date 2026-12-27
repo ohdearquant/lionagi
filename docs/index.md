@@ -11,7 +11,7 @@ hide:
     <div class="lion-hero__copy">
       <div class="lion-kicker">
         <img src="assets/lionagi-mark.svg" alt="" width="28" height="28">
-        <span>lionagi 0.28</span>
+        <span>lionagi 1.6</span>
         <span class="lion-kicker__status">Governed orchestration</span>
       </div>
 
