@@ -433,6 +433,10 @@
       "layer": "sdk",
       "owner": "operations"
     },
+    "lionagi.operations._manager": {
+      "layer": "sdk",
+      "owner": "operations"
+    },
     "lionagi.operations._observe": {
       "layer": "sdk",
       "owner": "operations"

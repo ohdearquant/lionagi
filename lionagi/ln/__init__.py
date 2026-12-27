@@ -137,6 +137,8 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "race": ("concurrency", "race"),
     "retry": ("concurrency", "retry"),
 }
+# 2.0.0 does not have these. They are not kept in this module once read, so each program that takes one is told.
+_LEAVING = frozenset(name for name, (module, _) in _LAZY_MAP.items() if module == "_proc")
 
 
 def __getattr__(name: str):
@@ -145,6 +147,13 @@ def __getattr__(name: str):
 
         globals()["concurrency"] = concurrency
         return concurrency
+    if name in _LEAVING:
+        from lionagi._removed import warn_removed_name
+
+        from . import _proc
+
+        warn_removed_name("process-group", name=name)
+        return getattr(_proc, name)
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 

@@ -99,6 +99,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - A flow under Trio. 2.0.0 runs under asyncio only.
 
+- `prepare_process_group_env`, `observe_process_group_leader`, `capture_group_witnesses`,
+  `terminate_process_group` and `aterminate_process_group` of `lionagi.ln`. In 2.0.0 a program starts a
+  command with `start_new_session=True` and ends its group with `os.killpg`.
+
+- `OperationManager` of `lionagi.operations.manager`. `Session.register_operation` stays.
+
 - `CLIEndpoint` leaves in 2.0.0. Its warning said 2.1.0.
 
 - The pytest fixtures `mock_factory`, `mocked_branch`, `make_mocked_branch` and `mocked_error_branch`, and

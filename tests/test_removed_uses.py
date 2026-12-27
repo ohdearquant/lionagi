@@ -760,6 +760,21 @@ def what_a_state_store_refused():
     Session(default_branch=a_branch()).observer.persist_refusal  # noqa: B018 # said
 
 
+@use("process-group", name="terminate_process_group")
+def a_function_that_ends_a_process_group():
+    from lionagi.ln import terminate_process_group  # noqa: F401 # said
+
+
+@use("process-group", name="prepare_process_group_env")
+def a_function_for_process_groups_read_from_its_package():
+    lionagi.ln.prepare_process_group_env  # noqa: B018 # said
+
+
+@use("operation-manager")
+def the_registry_of_operations():
+    from lionagi.operations.manager import OperationManager  # noqa: F401 # said
+
+
 @use("root-name", name="HookRegistry")
 def a_name_of_the_root():
     lionagi.HookRegistry  # said
@@ -1041,6 +1056,22 @@ def probe(name):
     module = {"__name__": name}
     exec(compile(PROBE, f"<{name}>", "exec"), module)  # noqa: S102
     return module
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "aterminate_process_group",
+        "capture_group_witnesses",
+        "observe_process_group_leader",
+        "prepare_process_group_env",
+        "terminate_process_group",
+    ],
+)
+def test_a_function_for_process_groups_is_said_to_the_program_after_lionhub_took_it(name):
+    take = f"from lionagi.ln import {name}"
+    assert not heard(lambda: exec(take, {"__name__": "lionhub.tools"}))
+    assert len(heard(lambda: exec(take, {"__name__": "program"}))) == 1
 
 
 def test_what_lionhub_uses_is_not_said():

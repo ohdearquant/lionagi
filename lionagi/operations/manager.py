@@ -1,19 +1,14 @@
-"""Experimental operation registry."""
+"""The old path of ``OperationManager``, which 2.0.0 does not have."""
 
-from collections.abc import Callable
-
-from lionagi.protocols._concepts import Manager
-from lionagi.utils import is_coro_func
+from typing import Any
 
 
-class OperationManager(Manager):
-    def __init__(self):
-        super().__init__()
-        self.registry: dict[str, Callable] = {}
+def __getattr__(name: str) -> Any:
+    if name != "OperationManager":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from lionagi._removed import warn_removed_name
 
-    def register(self, operation: str, func: Callable, update: bool = False):
-        if operation in self.registry and not update:
-            raise ValueError(f"Operation '{operation}' is already registered.")
-        if not is_coro_func(func):
-            raise ValueError(f"Operation '{operation}' must be an async function.")
-        self.registry[operation] = func
+    from ._manager import OperationManager
+
+    warn_removed_name("operation-manager")
+    return OperationManager
