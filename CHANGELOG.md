@@ -129,9 +129,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   directory under `~/.lionagi` stay denied in the same way. An `accounts.toml` there that cannot be
   read now refuses the launch.
 
-- A gemini-cli launch with `child_sandbox.agy_keychain` on logs a warning naming what it exposes: any
-  command of the run can ask `/usr/bin/security` for any keychain item that admits that tool.
-
 - A Codex session started with `li session` on a login from an environment variable is resumed on that
   login. The session record keeps the variable's name, never its value. A session recorded before this
   release resumes on the stored login, and `li session resume` says so.
