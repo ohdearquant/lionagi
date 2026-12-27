@@ -286,7 +286,7 @@ def test_prompt_caching_is_on_for_anthropic_unless_it_is_turned_off():
         ({"messages": []}, ValueError, "extra names messages, which the backend writes itself"),
         ({"stream": True}, ValueError, "extra asks for a stream"),
         ({"tools": [{}]}, ValueError, "extra names tools"),
-        ({"hook_registry": {}}, TypeError, "hook_registry is not an option .* attach a hook bus"),
+        ({"hook_registry": {}}, TypeError, "hook_registry is not an option .* `before`"),
         ({"limit_requests": 5}, TypeError, "concurrency_limit bounds the calls"),
         ({"provider_catalog": {}}, TypeError, "give the Branch a backend"),
         (

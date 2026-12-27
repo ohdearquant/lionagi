@@ -83,7 +83,7 @@ def _message_manager(kind, callback):
         from lionagi import Branch
 
         branch = Branch()
-        branch.on_message_added.append(callback)
+        branch.msgs._on_message_added.append(callback)
         return branch.msgs
     return MessageManager(on_message_added=[callback])
 

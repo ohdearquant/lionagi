@@ -189,26 +189,6 @@
       "layer": "adapter",
       "owner": "handlers"
     },
-    "lionagi.hooks": {
-      "layer": "adapter",
-      "owner": "hooks"
-    },
-    "lionagi.hooks.builtins": {
-      "layer": "adapter",
-      "owner": "hooks"
-    },
-    "lionagi.hooks.bus": {
-      "layer": "adapter",
-      "owner": "hooks"
-    },
-    "lionagi.hooks.loader": {
-      "layer": "adapter",
-      "owner": "hooks"
-    },
-    "lionagi.hooks.persist": {
-      "layer": "adapter",
-      "owner": "hooks"
-    },
     "lionagi.libs": {
       "layer": "foundation",
       "owner": "utilities"
@@ -457,14 +437,6 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations._observe": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations._turn_origin": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations._unrecorded": {
       "layer": "sdk",
       "owner": "operations"
@@ -474,10 +446,6 @@
       "owner": "operations"
     },
     "lionagi.operations.act": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.act._gate_arguments": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -594,10 +562,6 @@
       "owner": "tools"
     },
     "lionagi.protocols.action.function_calling": {
-      "layer": "sdk",
-      "owner": "tools"
-    },
-    "lionagi.protocols.action.gate": {
       "layer": "sdk",
       "owner": "tools"
     },
@@ -805,10 +769,6 @@
       "layer": "sdk",
       "owner": "session"
     },
-    "lionagi.session._usage": {
-      "layer": "sdk",
-      "owner": "session"
-    },
     "lionagi.session.control": {
       "layer": "sdk",
       "owner": "session"
@@ -817,15 +777,7 @@
       "layer": "sdk",
       "owner": "session"
     },
-    "lionagi.session.observer": {
-      "layer": "sdk",
-      "owner": "session"
-    },
     "lionagi.session.prompts": {
-      "layer": "sdk",
-      "owner": "session"
-    },
-    "lionagi.session.signal": {
       "layer": "sdk",
       "owner": "session"
     },

@@ -10,7 +10,6 @@ from lionagi._errors import ExecutionError
 from lionagi.backends import claude_code, codex, openrouter
 from lionagi.conversation import Branch, Session, _chat, _run, iModel
 from lionagi.conversation._operation import Feed
-from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages import (
     ActionRequest,
@@ -22,7 +21,6 @@ from lionagi.runtime.actor import Actor, JobError, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 from lionagi.session.control import LoopBreak, LoopDirective
-from lionagi.session.signal import RunEnd, RunFailed, RunStart
 
 from ._programs import Gate, Kept, New, held, settle
 
@@ -77,7 +75,7 @@ async def test_without_tools_a_run_is_one_chat(tools):
     await chat.branch.chat_and_record("What is 2 + 2?", guidance="Count.")
 
     seen, added = [], []
-    run.branch.on_message_added.append(added.append)
+    run.branch.msgs._on_message_added.append(added.append)
     async for message in run.branch.run("What is 2 + 2?", guidance="Count.", tools=tools):
         seen.append(message)
         assert list(run.branch.messages)[1:] == seen == added  # recorded once, before it is given
@@ -91,18 +89,13 @@ async def test_without_tools_a_run_is_one_chat(tools):
 
 @pytest.mark.parametrize("tools", [None, ["add"]])
 async def test_closed_at_the_instruction_the_model_is_not_asked(tools):
-    store, bus, heard = Kept(), HookBus(), []
+    store = Kept()
     program = New(store=store, tools=[add])
-    program.branch.attach_hook_bus(bus)
-
-    async def hears(**_):
-        heard.append("a call")
-
-    bus.on(HookPoint.API_PRE_CALL, hears)
     run = program.branch.run("Hello", tools=tools)
     await run.__anext__()
     await run.aclose()
-    assert program.sent == heard == [] and held(program.branch) == ["Instruction"]
+    assert program.sent == program.branch.actor.bus.events("model.") == []
+    assert held(program.branch) == ["Instruction"]
     assert await store.outcomes() == ["stopped"]
     assert "Hello" in str(await store.messages(store.opened[0]))  # what was asked is on record
     program.answers = ["Hi"]
@@ -195,29 +188,27 @@ async def test_an_argument_1x_took_is_refused():
 
 
 async def test_a_run_starts_once_the_branch_is_free():
-    gate, heard = Gate(), []
+    gate = Gate()
     branch = Branch(chat_model=gate)
-    Session(default_branch=branch).observe(RunStart, lambda signal, *_: heard.append(signal))
+    started = lambda: len(branch.actor.bus.events("run.started"))  # noqa: E731
     chat = asyncio.create_task(branch.chat("One"))
     await settle()
     run = asyncio.create_task(everything(branch.run("Two")))
     await settle()
-    assert gate.asked == ["One"] and heard == []
+    assert gate.asked == ["One"] and started() == 1
     gate.free.set()
     await asyncio.wait_for(asyncio.gather(chat, run), 5)
-    assert gate.asked == ["One", "Two"] and len(heard) == 1
+    assert gate.asked == ["One", "Two"] and started() == 2
 
 
-async def test_the_observers_of_a_session_hear_a_run():
+async def test_a_session_hears_a_run_start_and_end():
     program = New("Hi", RuntimeError("503"))
-    session, heard = Session(), []
-    session.include_branches(program.branch)
-    for kind in (RunStart, RunEnd, RunFailed):
-        session.observe(kind, lambda signal, *_: heard.append(type(signal).__name__))
+    session = Session(default_branch=program.branch)
     await everything(program.branch.run("Hello"))
     with pytest.raises(ExecutionError):
         await everything(program.branch.run("Hello"))
-    assert heard == ["RunStart", "RunEnd", "RunStart", "RunFailed"]
+    heard = [e.kind for e in session.bus.events("run.")]
+    assert heard == ["run.started", "run.completed", "run.started", "run.failed"]
 
 
 # --- with tools ------------------------------------------------------------------------------
@@ -226,7 +217,7 @@ async def test_the_observers_of_a_session_hear_a_run():
 async def test_the_model_calls_a_tool_and_answers():
     store, turns, added, runs = Kept(), [], [], []
     program = New(ADDS, "It is 5.", store=store, tools=[add, broken], on_turn=turns.append)
-    program.branch.on_message_added.append(added.append)
+    program.branch.msgs._on_message_added.append(added.append)
     bus = program.branch.actor.bus
     unsubscribe = bus.subscribe("run.started", lambda event: runs.append(event.payload["profile"]))
     seen = await everything(program.branch.run("What is 1 + 4?", tools=["add"]))
@@ -414,17 +405,11 @@ async def test_what_the_model_says_is_shown_to_the_chat_after():
 
 
 async def test_a_failed_call_to_the_model_ends_the_run():
-    store, bus, heard = Kept(), HookBus(), []
+    store = Kept()
     program = New(ADDS, RuntimeError("503"), tools=[add], store=store)
-    program.branch.attach_hook_bus(bus)
-
-    async def hears(**said):
-        heard.append(said.get("status"))
-
-    for point in (HookPoint.API_PRE_CALL, HookPoint.API_POST_CALL):
-        bus.on(point, hears)
     with pytest.raises(ExecutionError, match="API call failed: 503"):
         await everything(program.branch.run("What is 1 + 4?", tools=True))
+    heard = [e.payload.get("status") for e in program.branch.actor.bus.events("model.")]
     assert heard == [None, "completed", None, "failed"]
     assert await store.outcomes() == ["failed", "success"]
     assert len([x for x in program.branch.logs if "call" in x.content]) == 2
@@ -486,40 +471,19 @@ async def test_a_run_made_inside_an_operation_is_a_step_of_it():
 # --- who decides on a call, and where it is made ------------------------------------------------
 
 
-async def test_what_a_gate_or_a_hook_refuses_the_model_reads():
+async def test_what_a_hook_of_the_session_or_the_branch_refuses_the_model_reads():
     program = New("<lact a>add(a=9)</lact>", "<lact b>add(a=1)</lact>", "Fine.", tools=[add])
     session = Session(default_branch=program.branch)
-    session.observer.gate(lambda action: getattr(action, "arguments", {}).get("a") != 9)
-    program.branch.actor.before(lambda run, call, request: "not that")
+    session.before(lambda run, call, request: "no nines" if request.a == 9 else None)
+    program.branch.before(lambda run, call, request: "not that")
     seen = await everything(program.branch.run("Try", tools=True))
     assert [m.output["error"] for m in seen if isinstance(m, ActionResponse)] == [
-        "denied by governance gate",
+        "refused: no nines",
         "refused: not that",
     ]
-    assert "denied by governance gate" in program.sent[1][-1]["content"]
+    assert "no nines" in program.sent[1][-1]["content"]
     assert "not that" in program.sent[2][-1]["content"] and seen[-1].response == "Fine."
     assert not program.branch.actor.bus.errors  # it heard of the call there, which is not its own
-
-
-class Word(str):
-    """Text of a kind of its own."""
-
-
-async def test_arguments_no_gate_can_read_are_refused_on_the_request_that_was_given():
-    def word() -> str:
-        return Word("x")
-
-    def keep(what: str) -> str:
-        return "kept"
-
-    program = New("<lact a>word()</lact><lact b>keep(what=*a)</lact>", "Fine.", tools=[word, keep])
-    Session(default_branch=program.branch).observer.gate(lambda action: True)
-    seen = await everything(program.branch.run("Try", tools=True))
-    requests = [m for m in seen if isinstance(m, ActionRequest)]
-    assert len(requests) == 2 and all(m.content.action_response_id for m in requests)
-    told = [m.output for m in seen if isinstance(m, ActionResponse)]
-    assert told[0] == "x" and told[1]["error"] == "denied by governance gate"
-    assert seen[-1].response == "Fine."
 
 
 def save(text: str) -> None:
@@ -585,10 +549,7 @@ async def test_the_providers_own_tool_calls_are_made_the_same_way(monkeypatch):
         assert await Branch(chat_model=model).chat("why") == "because"
         return a + b
 
-    usage = []
     branch = Branch(chat_model=model, tools=[add])
-    session = Session(default_branch=branch)
-    session.observe(RunEnd, lambda signal, *_: usage.append(signal.input_tokens))
     seen = await asyncio.wait_for(everything(branch.run("What is 1 + 4?", tools=True, seed=7)), 5)
     assert shown(seen) == [*ADDED, ("result", 5), ("said", "It is 5.")]
     first, _, last = served.bodies
@@ -599,7 +560,8 @@ async def test_the_providers_own_tool_calls_are_made_the_same_way(monkeypatch):
     assert tool["function"]["description"].startswith("Adds two numbers.")
     assert tool["function"]["parameters"]["properties"]["a"]["description"] == "the first of them"
     assert first["seed"] == last["seed"] == 7 and "5" in str(last["messages"][-1])
-    assert usage == [18]
+    usage = [e.payload["tokens"]["input_tokens"] for e in branch.actor.bus.events("model.answered")]
+    assert sum(usage) == 18
 
 
 async def test_between_its_turns_a_run_has_no_place_among_the_models_calls(monkeypatch):
@@ -967,10 +929,10 @@ def ordered(program, kind, directive):
 
     def leave(message):
         if isinstance(message, kind):
-            program.branch.on_message_added.remove(leave)
+            program.branch.msgs._on_message_added.remove(leave)
             program.branch.control(directive, reason="enough")
 
-    program.branch.on_message_added.append(leave)
+    program.branch.msgs._on_message_added.append(leave)
 
 
 def made_by_add(asked):
@@ -982,16 +944,15 @@ def made_by_add(asked):
 
 
 async def test_a_run_told_to_cancel_makes_no_call_and_ends_as_one_that_is_over():
-    made, heard = [], []
-    program, session = New(ADDS, "It is 5.", tools=[made_by_add(made)]), Session()
-    session.include_branches(program.branch)
-    for kind in (RunEnd, RunFailed):
-        session.observe(kind, lambda signal, *_: heard.append(type(signal).__name__))
+    made = []
+    program = New(ADDS, "It is 5.", tools=[made_by_add(made)])
     ordered(program, ActionRequest, LoopDirective.CANCEL)
     messages = await everything(program.branch.run("What is 1 + 4?", tools=True))
     assert shown(messages) == ADDED[:2]
     assert made == [] and len(program.sent) == 1
-    assert heard == ["RunEnd"] and program.branch.poll_control() is None
+    *_, end = program.branch.actor.bus.events("run.")
+    assert (end.kind, end.payload["outcome"]) == ("run.completed", "Stopped")
+    assert program.branch.poll_control() is None
 
 
 async def test_the_program_orders_the_end_as_it_is_given_a_request():
@@ -1024,18 +985,18 @@ async def test_an_order_left_at_the_instruction_or_before_it_keeps_the_model_fro
 
 @pytest.mark.parametrize("tools", [None, True])
 async def test_a_run_told_to_break_raises_at_the_answer_too(tools):
-    heard, session = [], Session()
     program = New("four", tools=[add])
-    session.include_branches(program.branch)
-    session.observe(RunFailed, lambda signal, *_: heard.append(signal.data))
     ordered(program, AssistantResponse, LoopDirective.BREAK)
     seen = []
-    with pytest.raises(LoopBreak, match="enough") as raised:
+    with pytest.raises(LoopBreak, match="enough"):
         async for message in program.branch.run("What is 2 + 2?", tools=tools):
             seen.append(message)
     assert shown(seen) == [("asked", "What is 2 + 2?")]
     assert program.branch.messages[-1].response == "four"
-    assert heard == [raised.value]
+    *_, end = program.branch.actor.bus.events("run.")
+    # without tools the model is asked once, and that run is over before the answer is given
+    ended = "Stopped" if tools else "Success"
+    assert (end.kind, end.payload["outcome"]) == ("run.completed", ended)
 
 
 async def test_an_order_to_continue_changes_nothing():

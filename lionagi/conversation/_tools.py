@@ -3,18 +3,16 @@ arguments are validated and its result is on the run of the operation it was mad
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from lionagi.protocols.action.function_calling import (
-    FunctionCalling,
-    RevalidationDeniedError,
-    _SessionGateDeniedError,
-)
+from lionagi.protocols.action.function_calling import FunctionCalling, RevalidationDeniedError
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
@@ -27,7 +25,7 @@ if TYPE_CHECKING:
 
 __all__ = ("Tools",)
 
-# (the arguments the gate let through, the request they were read from, the context) to the result
+# (the arguments, the request they were read from, the context) to the result
 _Run = Callable[[dict[str, Any], BaseModel, "Context"], Any]
 
 
@@ -76,6 +74,36 @@ class Tools(ActionManager):
         calling._runner = self._call
         return calling
 
+    async def invoke(self, func_call: Any) -> FunctionCalling:
+        """The actor tells of each call it is given. One that ends before that is told of here."""
+        try:
+            calling = self.match_tool(func_call)
+        except Exception as e:
+            read = func_call.get if isinstance(func_call, dict) else partial(getattr, func_call)
+            reason = "invalid" if isinstance(e, ValidationError | TypeError) else "unknown"
+            self.not_made(read("function", None), read("arguments", None), reason)
+            raise
+        error: Any = None
+        try:
+            await self._make(calling)
+            error = calling.execution.error
+        except BaseException as e:
+            error = e
+            raise
+        finally:
+            if error is not None and not calling._told:
+                self.not_made(calling.function, calling.arguments, _why(error))
+        return calling
+
+    def not_made(self, name: Any, arguments: Any, reason: str) -> None:
+        """Tells of a call that went to no tool, as the runtime tells of one it refuses. It has no run."""
+        name = name if isinstance(name, str) else ""
+        call = {"run": None, "alias": name.lstrip("_") or "call", "name": name}
+        args = arguments if isinstance(arguments, dict) else {}
+        bus = self._branch.actor.bus
+        bus.emit("command.requested", **call, args=args)
+        bus.emit("command.settled", **call, ok=False, reason=reason, execution="not executed")
+
     async def _call(self, calling: FunctionCalling) -> Any:
         """What the tool returned. What it raised, or why it was not run, is raised as 1.x raises it."""
         from ._operation import operation
@@ -98,12 +126,7 @@ class Tools(ActionManager):
 
         async def act(request: BaseModel, context: Context) -> Any:
             try:
-                arguments = command.arguments(request)
-                if calling._final_check is not None:
-                    arguments = await calling._final_check(tool.func_callable, arguments)
-                    if arguments is None:
-                        raise _SessionGateDeniedError("denied by governance gate")
-                value = command.run(arguments, request, context)
+                value = command.run(command.arguments(request), request, context)
                 value = await value if inspect.isawaitable(value) else value
                 # what a Handle stands for is the result, once it is there
                 if not isinstance(value, Handle):
@@ -115,6 +138,7 @@ class Tools(ActionManager):
 
         actor = actor_of(branch)
         run = inside(branch).work
+        calling._told = True
         result = await actor.call(
             run,
             tool.function,
@@ -136,6 +160,12 @@ class Tools(ActionManager):
         if result.reason in ("refused", "privilege"):
             raise ActionGovernanceDeniedError(result.error)
         raise RuntimeError(result.error)
+
+
+def _why(error: Any) -> str:
+    if isinstance(error, ActionGovernanceDeniedError):
+        return "refused"
+    return "cancelled" if isinstance(error, asyncio.CancelledError) else "failed"
 
 
 def _untouched(run: Run, result: Result) -> bool:

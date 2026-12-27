@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from lionagi.ln.types import Enum
 
-__all__ = ("LoopDirective", "LoopControl", "LoopBreak", "ToolInvocation")
+__all__ = ("LoopDirective", "LoopControl", "LoopBreak")
 
 
 class LoopDirective(Enum):
@@ -23,17 +23,8 @@ class LoopControl:
 
 
 class LoopBreak(Exception):  # noqa: N818
-    """Raised by an observer requesting a hard stop; propagates out of run() as RunFailed."""
+    """Raised out of `Branch.run` when a program told it to stop with `LoopDirective.BREAK`."""
 
     def __init__(self, reason: str | None = None) -> None:
-        super().__init__(reason or "loop broken by observer")
+        super().__init__(reason or "the run was told to stop")
         self.reason = reason
-
-
-@dataclass(frozen=True, slots=True)
-class ToolInvocation:
-    """Proposed tool call passed to the pre-invoke gate; falsy/raised verdict blocks execution."""
-
-    function: str
-    arguments: dict = field(default_factory=dict)
-    branch_id: str | None = None

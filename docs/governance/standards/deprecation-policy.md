@@ -28,8 +28,8 @@ the deprecation path in section 2.
   listed in `lionagi/__init__.py`'s `__all__`.
 - **`lionagi.ln` and `lionagi.state` exports**: everything in their `__all__`.
 - **Any package `__all__`**: a name in `__all__` is a public commitment, regardless of depth.
-- **Documented hook names** (`HookPoint` enum values and string keys referenced in docs or
-  `AgentSpec` / `HooksMixin` public APIs).
+- **Documented event kinds**: the kinds and payload fields in the table of
+  [Hooks and events](../../reference/agent-hooks.md#the-kinds).
 - **CLI flags and subcommands**: flags of `li`, `li agent`, `li o flow`, `li o fanout`,
   `li schedule`, and `li studio` that appear in `--help` output.
 - **Provider and endpoint names**: string identifiers accepted by `iModel` / `match_endpoint`

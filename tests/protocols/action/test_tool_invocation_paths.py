@@ -3,8 +3,8 @@
 
 """Characterization of the two paths into a tool.
 
-The act path (``operations/act/act.py``) consults Branch authority before the
-manager; a direct ``ActionManager.invoke`` or ``FunctionCalling`` call does not.
+The act path (``operations/act/act.py``) asks the hooks of the Session and the
+Branch; a direct ``FunctionCalling`` call does not.
 Pinned here: the full order of the act path, what still refuses a direct call
 (manager pre-hooks, plugin trust, a Tool's processors and argument validation),
 the record a manager pre-hook denial leaves and what the caller receives, and
@@ -17,7 +17,6 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi import Branch, Session
-from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.ln.types import Unset
 from lionagi.operations.act.act import _act
 from lionagi.plugins.discovery import discover_plugins
@@ -32,7 +31,6 @@ from lionagi.protocols.action.tool_hooks import (
 )
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.session.control import ToolInvocation
 
 PLUGIN_MANIFEST = """\
 name: greeter
@@ -78,18 +76,10 @@ def _branch_with_add() -> tuple[Branch, list[tuple[int, int]]]:
     return branch, calls
 
 
-def _bus_recording(order: list[str]) -> HookBus:
-    bus = HookBus()
-    bus.on(HookPoint.TOOL_PRE, lambda **kw: order.append("bus-tool-pre"))
-    bus.on(HookPoint.TOOL_POST, lambda **kw: order.append("bus-tool-post"))
-    bus.on(HookPoint.TOOL_ERROR, lambda **kw: order.append("bus-tool-error"))
-    return bus
+# ── the order of the act path ─────────────────────────────────────────────
 
 
-# ── the act path checks Branch authority; a direct call does not ────────────
-
-
-async def test_act_path_runs_authorize_then_bus_pre_then_manager_hooks_then_tool():
+async def test_the_managers_hooks_are_outside_those_of_the_session_and_the_branch():
     branch, _ = _branch_with_add()
     order: list[str] = []
 
@@ -99,14 +89,10 @@ async def test_act_path_runs_authorize_then_bus_pre_then_manager_hooks_then_tool
 
     branch.register_tools([tool], update=True)
     session = Session(default_branch=branch)
-
-    def gate(invocation):
-        if isinstance(invocation, ToolInvocation):
-            order.append("authorize")
-        return True
-
-    session.gate(gate)
-    branch._hooks = _bus_recording(order)
+    session.before(lambda run, call, arguments: order.append("session-before"))
+    session.after(lambda run, call, arguments, result: order.append("session-after"))
+    branch.before(lambda run, call, arguments: order.append("branch-before"))
+    branch.after(lambda run, call, arguments, result: order.append("branch-after"))
     branch._action_manager.add_tool_pre_hook(lambda name, arguments: order.append("manager-pre"))
     branch._action_manager.add_tool_post_hook(
         lambda name, arguments, result, error: order.append("manager-post")
@@ -116,90 +102,40 @@ async def test_act_path_runs_authorize_then_bus_pre_then_manager_hooks_then_tool
 
     assert result.output == 3
     assert order == [
-        "authorize",
-        "bus-tool-pre",
         "manager-pre",
+        "session-before",
+        "branch-before",
         "tool",
+        "session-after",
+        "branch-after",
         "manager-post",
-        "bus-tool-post",
     ]
 
 
-async def test_act_gate_denial_reaches_no_hook_no_tool_and_no_log():
-    branch, calls = _branch_with_add()
-    session = Session(default_branch=branch)
-    reached: list[str] = []
-    seen: list[ToolInvocation] = []
-
-    def gate(invocation):
-        if isinstance(invocation, ToolInvocation):
-            seen.append(invocation)
-            return False
-        return True
-
-    session.gate(gate)
-    branch._hooks = _bus_recording(reached)
-    branch._action_manager.add_tool_pre_hook(lambda name, arguments: reached.append("manager-pre"))
-
-    result = await _act(branch, {"function": "add", "arguments": {"a": 1, "b": 2}})
-
-    assert reached == []
-    assert calls == []
-    assert len(seen) == 1
-    assert isinstance(seen[0], ToolInvocation)
-    assert (seen[0].function, seen[0].arguments, seen[0].branch_id) == (
-        "add",
-        {"a": 1, "b": 2},
-        str(branch.id),
-    )
-    assert result.output == {"error": "denied by governance gate", "function": "add"}
-    assert len(branch._log_manager.logs) == 0
-    responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert [r.output for r in responses] == [result.output]
-
-
-async def test_direct_manager_invoke_never_consults_the_session_gate():
+async def test_a_managers_own_call_asks_the_hooks_of_the_session():
     branch, calls = _branch_with_add()
     session = Session(default_branch=branch)
     gate_calls: list[str] = []
-    session.gate(lambda inv: gate_calls.append(inv.function) or False)
+    session.before(lambda run, call, arguments: gate_calls.append(call.name))
 
     func_call = await branch._action_manager.invoke(
         {"function": "add", "arguments": {"a": 2, "b": 3}}
     )
 
-    assert gate_calls == []
+    assert gate_calls == ["add"]
     assert func_call.status == EventStatus.COMPLETED
     assert func_call.response == 5
     assert calls == [(2, 3)]
 
 
-async def test_a_raising_bus_tool_pre_guard_propagates_out_of_the_act_path():
-    branch, calls = _branch_with_add()
-    bus = HookBus()
-
-    def guard(**kwargs):
-        raise RuntimeError("bus guard says no")
-
-    bus.on(HookPoint.TOOL_PRE, guard)
-    branch._hooks = bus
-
-    with pytest.raises(RuntimeError, match="bus guard says no"):
-        await _act(branch, {"function": "add", "arguments": {"a": 1, "b": 2}})
-
-    assert calls == []
-    assert len(branch._log_manager.logs) == 0
-    assert [m for m in branch.messages if isinstance(m, ActionResponse)] == []
-
-
 # ── what can still refuse a call on the direct path ────────────────────────
 
 
-async def test_manager_pre_hook_refuses_a_direct_call_that_skipped_authorize():
+async def test_a_manager_pre_hook_refuses_before_the_hooks_of_the_session():
     branch, calls = _branch_with_add()
     session = Session(default_branch=branch)
     gate_calls: list[str] = []
-    session.gate(lambda inv: gate_calls.append(inv.function) or True)
+    session.before(lambda run, call, arguments: gate_calls.append(call.name))
     branch._action_manager.add_tool_pre_hook(_deny_add)
 
     func_call = await branch._action_manager.invoke(

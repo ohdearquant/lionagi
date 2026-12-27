@@ -5,7 +5,7 @@ Claude Code guidance. Read AGENT.md first (commands, workflow, standards). This 
 ## Architecture
 
 ```text
-Session (several Branches, one observer, one hook bus)
+Session (several Branches, their hooks and one bus of events)
   └─ Branch (one conversation)
        ├─ msgs / messages  → MessageManager over Pile[RoledMessage] + Progression
        ├─ tools            → the functions and handlers the model may call
@@ -61,7 +61,7 @@ RoledMessage
 
 - **Lazy imports**: `__init__.py` uses `__getattr__`, so a name is loaded when it is first used.
 - **Pile + Progression**: Storage (dict) and ordering (deque) are independent. Multiple orderings over same Pile.
-- **Observable** (`protocols/_concepts.py`): runtime-checkable **Protocol** — admission is **structural**. Any object exposing an `id` satisfies `isinstance(item, Observable)` and is admissible to a `Pile`; inheritance is not required and `Element` does *not* inherit it (a Protocol cannot be a pydantic base — Element conforms via its `id` field). Id resolution (`ID.get_id`, `validate_order`) and `item_type` validation are structural to match, so a duck-typed item can be admitted, found, and removed by identity. **This is intentional, not a defect** — a 2026-07 change briefly made admission nominal (inheritance-only) and that was a regression. Do not "harden" it back to inheritance; the contract is guarded by `tests/protocols/test_observable_protocol.py`. (Serializing a Pile still requires items to be Element-shaped, since dumping calls `to_dict()`.)
+- **Observable** (`protocols/_concepts.py`): runtime-checkable **Protocol** — admission is **structural**. Any object exposing an `id` satisfies `isinstance(item, Observable)` and is admissible to a `Pile`; inheritance is not required and `Element` does *not* inherit it (a Protocol cannot be a pydantic base — Element conforms via its `id` field). Id resolution (`ID.get_id`, `validate_order`) and `item_type` validation are structural to match, so a duck-typed item can be admitted, found, and removed by identity. Admission by inheritance alone would refuse such an item; `tests/protocols/test_observable_protocol.py` holds the contract. (Serializing a Pile still requires items to be Element-shaped, since dumping calls `to_dict()`.)
 - **Serialization**: `element.to_dict(mode="python"|"json"|"db")`.
 
 ## Code Conventions

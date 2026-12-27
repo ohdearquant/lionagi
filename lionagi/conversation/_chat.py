@@ -351,14 +351,11 @@ async def opening(
     *,
     model: Any,
     progression: Iterable[Any] | None = None,
-    submitted: bool = True,
     record: bool = False,
     feed: Feed | None = None,
 ) -> Prepared:
-    """What a run of the Branch is shown first. The hook bus hears of the instruction, and when it is recorded
-    `on_turn` does. A program that follows the run is given it as soon as it is on the Branch."""
-    if submitted:
-        await notices.submitted(instruction)
+    """What a run of the Branch is shown first. `on_turn` is told of an instruction that is recorded. A program
+    that follows the run is given it as soon as it is on the Branch."""
     if record:
         await _turns.asked(branch, admission, instruction)
     if feed is not None:
@@ -370,14 +367,14 @@ async def opening(
         progression = [uid for uid in branch.progression if uid != instruction.id]
     blocks = await _blocks(branch, instruction)
     # before the compile, so a handler that curates the view shapes the request it precedes
-    await notices.before()
+    notices.before()
     return await _prepared(
         branch,
         compile_chat(branch, instruction, progression=progression, blocks=blocks, model=model),
     )
 
 
-async def failed(
+def failed(
     branch: Branch,
     model: Any,
     run: Run | None,
@@ -389,7 +386,7 @@ async def failed(
     refused = error is backend.error or isinstance(error, ReplyError)
     if backend.called:
         log(branch, model, run, backend)
-    await notices.after(
+    notices.after(
         "failed" if refused else "error",
         error=error,
         latency_ms=backend.latency_ms,
@@ -414,17 +411,15 @@ async def chat(
     progression: Iterable[Any] | None = None,
     model: Any = None,
     options: Mapping[str, Any] | None = None,
-    submitted: bool = True,
     record: bool = False,
     feed: Feed | None = None,
 ) -> AssistantResponse:
     """The model's answer to `instruction` after the messages of `progression`, or of the Branch's view.
 
-    `options` are for this call, over the model's own. `submitted` says the instruction is a person's or a
-    program's own words, which the hook bus is told once. With `record`, the instruction and the answer are
-    the Branch's next two messages once there is an answer, and `on_turn` is told of both. With `feed` too,
-    the instruction is there before the model is asked, and the feed's program is given each. There is no
-    answer when it closes the feed instead of taking one.
+    `options` are for this call, over the model's own. With `record`, the instruction and the answer are the
+    Branch's next two messages once there is an answer, and `on_turn` is told of both. With `feed` too, the
+    instruction is there before the model is asked, and the feed's program is given each. There is no answer
+    when it closes the feed instead of taking one.
     """
     async with admitted(branch) as admission:
         model = branch.chat_model if model is None else model
@@ -445,7 +440,6 @@ async def chat(
                 notices,
                 model=model,
                 progression=progression,
-                submitted=submitted,
                 record=record,
                 feed=feed,
             )
@@ -457,7 +451,7 @@ async def chat(
             )
         except BaseException as error:
             ran = opened[0] if opened else None
-            if await failed(branch, model, ran, backend, notices, error):
+            if failed(branch, model, ran, backend, notices, error):
                 raise ExecutionError(
                     f"API call failed: {error}", details=over_tokens(ran, error)
                 ) from error
@@ -467,7 +461,7 @@ async def chat(
                 model.learned(backend.backend)
         if isinstance(run.outcome, Stopped):
             return None
-        await notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
+        notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
         log(branch, model, run, backend)
         branch._earlier.appendleft(held(run))
         answer = answer_of(branch, run.id, backend, run.output)

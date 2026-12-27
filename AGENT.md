@@ -32,9 +32,9 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 - `lionagi/backends/` — one module per provider API or command-line agent, the MCP client and server
 - `lionagi/handlers/` — the tools that ship with lionagi: files, search, shell, web
 - `lionagi/operations/` — parse, operate, ReAct, interpret, act; the graph builder and `flow`
-- `lionagi/session/` — signals, the observer, control directives, exchange
+- `lionagi/session/` — the mailboxes between Branches; the orders that stop a run
 - `lionagi/protocols/` — core types: messages, graph, generic, action
-- `lionagi/hooks/`, `lionagi/plugins/` — the hook bus; discovery and trust of plugins
+- `lionagi/plugins/` — discovery and trust of plugins
 - `lionagi/ln/` — concurrency utils (alcall, bcall), fuzzy JSON, sentinels
 - `lionagi/testing/` — scripted models for tests without a provider
 - `lionagi/migration/` — converts data saved by 1.x

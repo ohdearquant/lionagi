@@ -17,7 +17,6 @@ import lionagi.backends.openrouter as openrouter
 from lionagi._errors import ExecutionError
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
-from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import MemoryStore, SqliteStore, StoreError
 
@@ -157,12 +156,9 @@ async def test_a_store_that_opens_no_run_stops_the_chat_before_anything_is_made(
 
     asked = []
     b = Branch(chat_model=asked.append, store=Full())
-    told = []
-    b._hooks = bus = HookBus()
-    bus.on(HookPoint.USER_PROMPT_SUBMIT, lambda **fields: told.append(fields))
     with pytest.raises(StoreError, match="the disk is full"):
         await b.chat_and_record("Hi")
-    assert (asked, told, len(b.messages), len(b.logs)) == ([], [], 0, 0)
+    assert (asked, b.actor.bus.events("model."), len(b.messages), len(b.logs)) == ([], [], 0, 0)
 
 
 def test_a_store_is_one():
@@ -325,16 +321,14 @@ async def test_a_call_cancelled_while_it_waits_has_opened_no_run():
 async def test_a_call_cancelled_while_it_runs_ends_its_run_and_frees_the_branch():
     gate, store = Gate(), Kept()
     b = Branch(chat_model=gate, store=store)
-    told = []
-    b._hooks = bus = HookBus()
-    bus.on(HookPoint.API_POST_CALL, lambda **fields: told.append(fields))
     call = asyncio.create_task(b.chat_and_record("one"))
     await settle()
     call.cancel()
     with pytest.raises(asyncio.CancelledError):
         await call
     assert await store.outcomes() == ["cancelled"]
-    assert [(t["status"], t["error"]) for t in told] == [("error", "CancelledError")]
+    (told,) = b.actor.bus.events("model.answered")
+    assert (told.payload["status"], told.payload["error"]) == ("error", "CancelledError")
     assert len(b.messages) == 0
     gate.free.set()
     assert await asyncio.wait_for(b.chat_and_record("two"), 5) == "re: two"
@@ -420,22 +414,18 @@ async def test_what_a_backend_said_of_one_call_is_not_said_of_the_next():
 
 
 async def test_the_end_of_a_call_nobody_counted_is_told_without_a_count():
-    told = []
     b = Branch(chat_model=echo)
-    b._hooks = bus = HookBus()
-    bus.on(HookPoint.API_POST_CALL, lambda **fields: told.append(fields))
     await b.chat("Hi")
-    assert told[0]["tokens"] is None
+    (told,) = b.actor.bus.events("model.answered")
+    assert told.payload["tokens"] is None
 
 
 async def test_the_end_of_a_call_is_told_with_its_tokens_and_time():
-    told = []
     b = Branch(chat_model=lambda view: Reply("ok", prompt_tokens=7))
-    b._hooks = bus = HookBus()
-    bus.on(HookPoint.API_POST_CALL, lambda **fields: told.append(fields))
     await b.chat("Hi")
-    assert told[0]["tokens"] == {"input_tokens": 7, "output_tokens": 0}
-    assert told[0]["latency_ms"] >= 0
+    (told,) = b.actor.bus.events("model.answered")
+    assert told.payload["tokens"] == {"input_tokens": 7, "output_tokens": 0}
+    assert told.payload["latency_ms"] >= 0
 
 
 # --- the model --------------------------------------------------------------------------------
@@ -498,17 +488,14 @@ async def test_a_model_learns_from_each_call_made_with_it(monkeypatch, fails):
         (None, "unknown"),
     ],
 )
-async def test_the_hook_bus_is_told_a_models_name_only_when_it_is_one(model, told):
+async def test_a_models_name_is_told_only_when_it_is_one(model, told):
     def backend(view):
         return "ok"
 
     backend.model = model
-    heard = []
     b = Branch(chat_model=backend)
-    b._hooks = bus = HookBus()
-    bus.on(HookPoint.API_PRE_CALL, lambda **fields: heard.append(fields["model"]))
     await b.chat("Hi")
-    assert heard == [told]
+    assert [e.payload["model"] for e in b.actor.bus.events("model.asked")] == [told]
 
 
 async def test_a_model_given_with_a_chat_answers_that_chat_alone():

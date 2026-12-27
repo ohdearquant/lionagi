@@ -5,9 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from lionagi import Branch, Session
+from lionagi import Branch
 from lionagi.session.control import LoopBreak, LoopControl, LoopDirective
-from lionagi.session.signal import StructuredOutput
 
 # LoopDirective / LoopControl / LoopBreak construction
 
@@ -42,6 +41,7 @@ class TestControlTypes:
     def test_loop_break_no_reason(self):
         exc = LoopBreak()
         assert exc.reason is None
+        assert str(exc) == "the run was told to stop"
 
     def test_loop_break_is_exception(self):
         assert issubclass(LoopBreak, Exception)
@@ -95,51 +95,3 @@ class TestBranchControlOneShot:
         b.control(LoopDirective.BREAK)
         ctrl = b.poll_control()
         assert ctrl.reason is None
-
-
-# CANCEL stops the stream and finally still runs
-
-
-class TestCancelFinallyBehavior:
-    async def test_observer_queues_cancel_on_payload(self):
-        from pydantic import BaseModel
-
-        class _TestFinding(BaseModel):
-            description: str
-
-        s = Session()
-        b = s.default_branch
-        signals_seen: list = []
-
-        @s.observe(_TestFinding)
-        def on_finding(payload, session):
-            signals_seen.append(payload)
-            b.control(LoopDirective.CANCEL, reason="finding received, stopping")
-
-        await b.emit(StructuredOutput(data=_TestFinding(description="critical bug found")))
-
-        assert len(signals_seen) == 1
-        ctrl = b.poll_control()
-        assert ctrl is not None
-        assert ctrl.directive is LoopDirective.CANCEL
-        assert ctrl.reason == "finding received, stopping"
-
-    async def test_cancel_after_payload_then_poll_is_one_shot(self):
-        from pydantic import BaseModel
-
-        class _TestEscalation(BaseModel):
-            reason: str
-
-        s = Session()
-        b = s.default_branch
-
-        @s.observe(_TestEscalation)
-        def on_escalation(payload, session):
-            b.control(LoopDirective.CANCEL)
-
-        await b.emit(StructuredOutput(data=_TestEscalation(reason="blocker")))
-
-        ctrl = b.poll_control()
-        assert ctrl is not None
-        assert ctrl.directive is LoopDirective.CANCEL
-        assert b.poll_control() is None  # one-shot

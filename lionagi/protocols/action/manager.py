@@ -13,7 +13,7 @@ from lionagi.protocols._concepts import Manager
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages.action_request import ActionRequest
 
-from .function_calling import FunctionCalling, _FinalCheck
+from .function_calling import FunctionCalling
 from .tool import FuncTool, FuncToolRef, Tool, ToolRef
 from .tool_hooks import (
     ToolHookDeniedError,
@@ -52,13 +52,6 @@ def qualified_mcp_name(server_name: str, tool_name: str) -> str:
         "the name must match ^[a-zA-Z0-9_-]{1,64}$. Load the server under "
         "a shorter alias using only letters, digits, underscores, or hyphens."
     )
-
-
-class _GatedRequest(dict):
-    """A per-call check carried outside the user-supplied request keys."""
-
-    __slots__ = ("check",)
-    check: _FinalCheck
 
 
 class ActionManager(Manager):
@@ -222,11 +215,10 @@ class ActionManager(Manager):
         layer entirely. A denying pre-hook fails the call closed (``FunctionCalling``
         ends up ``FAILED``, never raised); tool-post hooks are skipped while a
         cancellation is unwinding. See docs/internals/core.md."""
-        function_calling = self.match_tool(func_call)
-        tool_name = function_calling.function
+        return await self._make(self.match_tool(func_call))
 
-        if isinstance(func_call, _GatedRequest):
-            function_calling._final_check = func_call.check
+    async def _make(self, function_calling: FunctionCalling) -> FunctionCalling:
+        tool_name = function_calling.function
 
         error: BaseException | None = None
         denied = False
@@ -252,8 +244,6 @@ class ActionManager(Manager):
             cancelling = True
             raise
         finally:
-            if isinstance(func_call, _GatedRequest):
-                function_calling._final_check = None
             if self._tool_post_hooks and not cancelling:
                 notes = await run_tool_post_hooks(
                     self._tool_post_hooks,

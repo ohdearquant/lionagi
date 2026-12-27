@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ..types import ChatParam, InterpretParam
 
@@ -36,14 +36,8 @@ async def interpret(
     branch: "Branch",
     text: str,
     intp_param: InterpretParam,
-    turn_origin: Any = None,
 ) -> str:
-    """Rewrite raw user text into a clearer, explicit LLM prompt using InterpretParam settings.
-
-    This is the earliest point a caller's raw text reaches a model, so a
-    default (unset) ``turn_origin`` mints a fresh token here. Callers relaying
-    an already-established turn pass their own ``turn_origin`` through instead.
-    """
+    """Rewrite raw user text into a clearer, explicit LLM prompt using InterpretParam settings."""
 
     instruction = (
         "You are given a user's raw instruction or question. Your task is to rewrite it into a clearer, "
@@ -62,7 +56,6 @@ async def interpret(
         context=[f"User input: {text}"],
         imodel=intp_param.imodel,
         imodel_kw=intp_param.imodel_kw,
-        turn_origin=turn_origin,
     )
 
     _, res = await branch._turn(instruction, chat_param, defaults={"temperature": 0.1})

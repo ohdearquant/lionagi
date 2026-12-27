@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from lionagi.conversation import Branch, Session
 from lionagi.conversation._chat import Admission, working
-from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.protocols.action.function_calling import RevalidationDeniedError
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
@@ -19,7 +18,6 @@ from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime.actor import Handler
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
-from lionagi.session.control import ToolInvocation
 
 from ._programs import Kept, New, as_in_1x, echo, held, settle
 
@@ -108,27 +106,6 @@ async def test_what_a_tool_raises_is_raised_when_that_is_asked_for(asked):
 
     got, _, messages = await as_in_1x(ask)
     assert got.startswith(("LookupError: no ", "ValueError: Function nobody"))
-
-
-async def test_the_hook_bus_hears_of_a_call_what_it_hears_in_1x():
-    heard, bus = [], HookBus()
-    for point in (HookPoint.TOOL_PRE, HookPoint.TOOL_POST, HookPoint.TOOL_ERROR):
-
-        async def hear(_point=point, **said):
-            said = {k: str(v) for k, v in said.items() if k not in ("call_id", "duration")}
-            heard.append((_point.name, said))
-
-        bus.on(point, hear)
-    b = New().branch
-    b.attach_hook_bus(bus)
-    b.register_tools([add, broken])
-    await b.act([asks("add", a=1), asks("broken", text="way")], strategy="sequential")
-    assert heard == [
-        ("TOOL_PRE", {"tool_name": "add", "args_summary": "{'a': 1}"}),
-        ("TOOL_POST", {"tool_name": "add", "result_summary": "3"}),
-        ("TOOL_PRE", {"tool_name": "broken", "args_summary": "{'text': 'way'}"}),
-        ("TOOL_ERROR", {"tool_name": "broken", "error": "no way"}),
-    ]
 
 
 async def test_the_caller_gets_the_tools_own_object_and_the_run_a_copy():
@@ -441,32 +418,6 @@ async def test_a_clone_has_the_hooks_and_one_given_to_it_later_is_its_own():
     assert await called(b, "add", a=1) == "---"
 
 
-async def test_the_gate_of_a_session_decides_on_what_the_tool_is_given():
-    decided = []
-
-    def gate(action):
-        if not isinstance(action, ToolInvocation):  # a gate hears what the Branch emits too
-            return True
-        decided.append(dict(action.arguments))
-        return action.arguments["a"] < 5
-
-    b, store = a_branch(add)
-    session = Session(default_branch=b)
-    session.observer.gate(gate)
-    assert await called(b, "add", a=1) == 3
-    before = len(decided)
-    (answer,) = await b.act(asks("add", a=5))
-    assert answer.output == {"error": "denied by governance gate", "function": "add"}
-    assert len(decided) == before + 1 and len(await results(store, store.opened[1])) == 0
-
-    b.actor.before(lambda run, call, request: {"a": 9})
-    (answer,) = await b.act(asks("add", a=1))
-    assert answer.output["error"] == "denied by governance gate"
-    assert decided[-1]["a"] == 9  # changed since the gate was asked, so it is asked again
-    (entry,) = await results(store, store.opened[2])
-    assert "denied by governance gate" in entry.content.error
-
-
 # --- the run -------------------------------------------------------------------------------------
 
 
@@ -507,22 +458,21 @@ async def test_a_turn_says_which_of_its_calls_failed():
         """Returns more than an error."""
         return {"error": "none", "function": "more", "at": 1}
 
-    class Closed(Branch):
-        async def authorize(self, asked):
-            return False
-
-    async def calls(kind, *names):
+    async def calls(*names, before=None):
         told = []
         model = New(json.dumps({"action_requests": [asks(name) for name in names]}))
-        b = kind(chat_model=model, tools=[broken, odd, more], on_turn=told.append)
+        b = Branch(chat_model=model, tools=[broken, odd, more], on_turn=told.append)
+        if before:
+            b.before(before)
         await b.operate(instruction="one", actions=True)
         return {call.name: (call.result, call.error) for call in told[1].calls}
 
-    got = await calls(Branch, "broken", "odd", "more", "nowhere")
+    got = await calls("broken", "odd", "more", "nowhere")
     assert got["broken"] == (None, "no such city") and got["odd"] == (odd(), None)
     assert got["more"] == (more(), None)
     assert got["nowhere"][0] is None and "nowhere" in got["nowhere"][1]
-    assert await calls(Closed, "odd") == {"odd": (None, "denied by governance gate")}
+    refused = await calls("odd", before=lambda run, call, arguments: "not now")
+    assert refused == {"odd": (None, "refused: not now")}
 
 
 async def test_calls_run_together_or_one_after_the_other():

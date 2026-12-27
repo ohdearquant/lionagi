@@ -55,12 +55,12 @@ _NOT_CARRIED = {
     ),
     **dict.fromkeys(("pi", "pi-code", "pi_code"), "lionagi 1.x runs it"),
 }
-_BUS = "attach a hook bus to the Branch"
+_HOOKS = "use `before`, `after` and `on` of a Session"
 _LIMITS = "the backend waits as the provider's limits ask, and concurrency_limit bounds the calls"
 _TIME = "a call has one time limit, the `timeout` of the model"
 _REMOVED = {
-    "hook_registry": _BUS,
-    "exit_hook": _BUS,
+    "hook_registry": _HOOKS,
+    "exit_hook": _HOOKS,
     "streaming_process_func": "a reply is read whole",
     "queue_capacity": _LIMITS,
     "capacity_refresh_time": _LIMITS,

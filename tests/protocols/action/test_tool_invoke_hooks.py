@@ -14,14 +14,10 @@ registered.
 import pytest
 from pydantic import AliasChoices, AliasPath, BaseModel, Field
 
-from lionagi.protocols.action.function_calling import FunctionCalling
-from lionagi.protocols.action.gate import GateDeniedError
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import (
-    ToolHookDeniedError,
     ToolPostDecision,
-    ToolPreDecision,
 )
 from lionagi.protocols.generic.event import EventStatus
 

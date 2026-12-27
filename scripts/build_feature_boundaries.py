@@ -36,7 +36,6 @@ MODULE_RULES = {
     "lionagi.runtime": ("sdk", "runtime"),
     "lionagi.backends": ("adapter", "backends"),
     "lionagi.handlers": ("adapter", "handlers"),
-    "lionagi.hooks": ("adapter", "hooks"),
     "lionagi.plugins": ("adapter", "plugins"),
     "lionagi.testing": ("root", "testing"),
 }

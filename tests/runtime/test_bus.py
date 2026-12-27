@@ -495,3 +495,20 @@ def test_a_handler_that_drains_its_own_bus_does_not_wait_for_itself():
         assert done == ["slow", "drained"] and not bus.errors
 
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_handler_that_returns_its_own_task_may_drain_in_it(own):
+    async def go():
+        bus, done = Bus(), []
+
+        async def work():
+            await bus.drain()
+            done.append("worked")
+
+        bus.subscribe("a", lambda event: asyncio.create_task(work()) if own else work())
+        bus.emit("a")
+        await asyncio.wait_for(bus.drain(), 5)
+        assert done == ["worked"] and not bus.errors
+
+    asyncio.run(go())

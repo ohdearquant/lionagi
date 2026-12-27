@@ -7,7 +7,6 @@ not build their own executor."""
 
 import asyncio
 import contextlib
-import contextvars
 import inspect
 import json
 import logging
@@ -41,7 +40,6 @@ from lionagi.protocols.graph.edge import Edge
 if TYPE_CHECKING:
     from lionagi.conversation import Branch, Session
     from lionagi.protocols.graph.graph import Graph
-    from lionagi.session.signal import Signal
 
 
 logger = logging.getLogger(__name__)
@@ -81,9 +79,6 @@ class _ResultKeptError(Exception):
         super().__init__(message)
         self.result = result
 
-
-# Tracks which Operation a reactive task is running (per-task contextvar).
-_CURRENT_OP: contextvars.ContextVar = contextvars.ContextVar("reactive_current_op", default=None)
 
 _OPERATOR_STEER_TEMPLATE = """\
 [OPERATOR STEER]
@@ -295,11 +290,7 @@ class DependencyAwareExecutor:
         # terminal signal, whether or not execution ever reached it.
         self._queued_announced: dict[Any, Operation] = {}
         self._pause_event: ConcurrencyEvent | None = None
-        # Fire-and-forget flow signal tasks, retained until each finishes so a
-        # weakly referenced task can't disappear before it runs.
-        self._signal_tasks: set[asyncio.Task[Any]] = set()
-        # AnyIO task group backing the current run, if any — lets
-        # _emit_best_effort() schedule inside the run instead of as a loose task.
+        # AnyIO task group backing the current run, if any: work added meanwhile starts in it.
         self._tg: Any = None
         # While a Session of lionagi.conversation runs this: its flow, which keeps the record, the
         # operations whose results each operation was given, and the lock of each Branch in use.
@@ -500,7 +491,7 @@ class DependencyAwareExecutor:
                         if isinstance(branch_id, str | UUID) or (
                             hasattr(branch_id, "__str__") and not hasattr(branch_id, "_mock_name")
                         ):
-                            # Full session wiring (owner marker, observer,
+                            # Full session wiring (owner marker, hooks,
                             # exchange), not a bare Pile insert that would
                             # leave the clone claimable by another session.
                             self.session.include_branches(branch_clone)
@@ -566,49 +557,6 @@ class DependencyAwareExecutor:
             self._pause_event.set()
             self._pause_event = None
 
-    def _emit_best_effort(self, factory: Callable[[], "Signal"]) -> None:
-        """Build and schedule a fire-and-forget flow signal on the session
-        bus. `factory` (not a pre-built signal) keeps construction inside
-        this failure-isolation boundary; every failure mode is logged and
-        never changes the caller's outcome — delivery is best-effort."""
-        try:
-            sig = factory()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("flow signal construction failed: %s", e)
-            return
-
-        async def _emit() -> None:
-            try:
-                await self.session.emit(sig)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("flow signal emission failed for %s: %s", type(sig).__name__, e)
-
-        if self._tg is not None:
-            # A flow run is in progress: schedule through its anyio task
-            # group, which works under both asyncio and Trio (the raw
-            # asyncio loop below only ever runs under asyncio).
-            try:
-                self._tg.start_soon(_emit)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("flow signal scheduling failed for %s: %s", type(sig).__name__, e)
-            return
-
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return  # no running loop — tests / sync contexts, not a failure
-
-        coro = _emit()
-        try:
-            task = loop.create_task(coro)
-        except Exception as e:  # noqa: BLE001
-            coro.close()
-            logger.warning("flow signal scheduling failed for %s: %s", type(sig).__name__, e)
-            return
-
-        self._signal_tasks.add(task)
-        task.add_done_callback(self._signal_tasks.discard)
-
     def _tell(self, kind: str, operation: Operation, name: str, **fields: Any) -> None:
         """An event about one operation on the Session's bus (ADR-0161 D2)."""
         branch = (
@@ -635,20 +583,10 @@ class DependencyAwareExecutor:
         )
 
     def _emit_paused(self, operation: Operation) -> None:
-        """Fire-and-forget NodePaused onto the session bus."""
-
-        def _factory() -> "Signal":
-            from lionagi.session.signal import NodePaused  # noqa: PLC0415
-
-            op_id = str(operation.id)
-            name, _ = self._display_name(operation)
-            return NodePaused(op_id=op_id, name=name)
-
-        self._emit_best_effort(_factory)
         self._tell("paused", operation, self._display_name(operation)[0])
 
     def _display_name(self, operation: Operation) -> tuple[str, bool]:
-        """Resolve a lifecycle-signal display name before a branch is bound:
+        """Resolve a display name for events before a branch is bound:
         an explicit ``display_name`` or authored ``reference_id`` if the caller
         set one, else the op_id's own 8-char prefix as a last resort. Returns
         ``(name, is_fallback)`` so callers know whether the name is genuine
@@ -664,7 +602,7 @@ class DependencyAwareExecutor:
         return str(operation.id)[:8], True
 
     def _branch_display_name(self, operation: Operation, branch: Any) -> tuple[str, bool]:
-        """Resolve a lifecycle-signal display name once a branch is bound:
+        """Resolve a display name for events once a branch is bound:
         the branch's own name if one was ever assigned (even by a hook that
         runs after queue-time), else the same fallback as ``_display_name``.
         Returns ``(name, is_fallback)``.
@@ -1567,11 +1505,6 @@ class ReactiveExecutor(DependencyAwareExecutor):
 
         initial = [n for n in self.graph.internal_nodes.values() if isinstance(n, Operation)]
         self._running = True
-        observer = self.session.observer
-        from lionagi.protocols.flow_requests import EscalationRequest  # noqa: PLC0415
-
-        self.session.observe(self.spawn_type, self._on_bus_spawn)
-        self.session.observe(EscalationRequest, self._on_bus_escalation)
         try:
             async with create_task_group() as tg:
                 self._tg = tg
@@ -1595,8 +1528,6 @@ class ReactiveExecutor(DependencyAwareExecutor):
         finally:
             self._running = False
             self._tg = None
-            observer.unobserve(self._on_bus_spawn)
-            observer.unobserve(self._on_bus_escalation)
 
         completed_ops = self._completed_operation_ids()
         result = {
@@ -1634,11 +1565,6 @@ class ReactiveExecutor(DependencyAwareExecutor):
         self._result_sink = send
 
         initial = [n for n in self.graph.internal_nodes.values() if isinstance(n, Operation)]
-        observer = self.session.observer
-        from lionagi.protocols.flow_requests import EscalationRequest  # noqa: PLC0415
-
-        self.session.observe(self.spawn_type, self._on_bus_spawn)
-        self.session.observe(EscalationRequest, self._on_bus_escalation)
         self._running = True
 
         driver_cancel_scope = CancelScope()
@@ -1685,8 +1611,6 @@ class ReactiveExecutor(DependencyAwareExecutor):
             self._running = False
             self._tg = None
             self._result_sink = None
-            observer.unobserve(self._on_bus_spawn)
-            observer.unobserve(self._on_bus_escalation)
             if not driver_done.is_set():  # early break / consumer close: tear down
                 driver_cancel_scope.cancel()
                 with contextlib.suppress(get_cancelled_exc_class(), Exception):
@@ -1705,11 +1629,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
 
     async def _run_tracked(self, node: Operation) -> None:
         restored = self._admission is not None and node.execution.status in Event._TERMINAL_STATUSES
-        token = _CURRENT_OP.set(node)
-        try:
-            await self._execute_operation(node, self._limiter)
-        finally:
-            _CURRENT_OP.reset(token)
+        await self._execute_operation(node, self._limiter)
         if restored or (self._admission is not None and node.id in self._admission.deferred):
             return
         if self._result_sink is not None:
@@ -1747,18 +1667,8 @@ class ReactiveExecutor(DependencyAwareExecutor):
             spawned=node.id in self._spawned_ids,
         )
 
-    async def _on_bus_spawn(self, req: Any, _ctx: Any) -> None:
-        if not self._running:
-            return
-        self._inject_request(req, emitter=_CURRENT_OP.get())
-
-    async def _on_bus_escalation(self, req: Any, _ctx: Any) -> None:
-        if not self._running:
-            return
-        self._schedule_escalation(req, emitter=_CURRENT_OP.get())
-
     def _schedule_escalation(self, req: Any, *, emitter: Operation | None) -> None:
-        """Consume an EscalationRequest/help signal. An explicit
+        """Consume an EscalationRequest. An explicit
         ``context["route"]`` always wins; otherwise the route follows
         ``urgency`` — "blocked" defaults to "higher_tier" (retry), "fyi"
         defaults to "notify" (no retry; the emitter's completion is untouched)."""
@@ -1785,7 +1695,6 @@ class ReactiveExecutor(DependencyAwareExecutor):
         op_id = str(emitter_id) if emitter_id is not None else ""
         name = self._display_name(emitter)[0] if emitter is not None else ""
 
-        self._emit_node_escalated(op_id, name, reason, route, req)
         if emitter is not None:
             self._tell(
                 "escalated", emitter, name, reason=reason, route=route, escalation_request=req
@@ -1824,7 +1733,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
             if self._accept_node(
                 child,
                 emitter_id=anchor_id,
-                # The retry waits for the emitter to finish, and NodeSpawned
+                # The retry waits for the emitter to finish, and the event
                 # reports that dependency. Its branch source is selected
                 # separately below.
                 independent=False,
@@ -1835,32 +1744,12 @@ class ReactiveExecutor(DependencyAwareExecutor):
                 self._escalated_ids.add(emitter_id)
                 self._tg.start_soon(self._run_tracked, child)
         elif route == "notify":
-            # Soft help signal: NodeEscalated already fired above for
-            # observability; the node is NOT marked escalated (it still
-            # completes on its own terms — orthogonal channel, not a
-            # give-up/retry decision).
+            # Soft help: `flow.operation.escalated` was told above. The node is not
+            # marked escalated, since it still completes on its own terms.
             pass
         else:
             if emitter_id is not None:
                 self._escalated_ids.add(emitter_id)
-
-    def _emit_node_escalated(
-        self, op_id: str, name: str, reason: str, route: str, req: Any
-    ) -> None:
-        """Fire-and-forget NodeEscalated onto the session bus."""
-
-        def _factory() -> "Signal":
-            from lionagi.session.signal import NodeEscalated  # noqa: PLC0415
-
-            return NodeEscalated(
-                op_id=op_id,
-                name=name,
-                reason=reason,
-                route=route,
-                escalation_request=req,
-            )
-
-        self._emit_best_effort(_factory)
 
     def _record_dropped_spawn(
         self, reason: str, *, assignee: Any, emitter_id: Any, **extra: Any
@@ -2004,7 +1893,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
 
         if newly_added:
             # Store edge info in metadata so on_progress callbacks can attach it
-            # to node lifecycle signals.
+            # to the events of the node.
             if emitter_id is not None and not independent:
                 child.metadata["parent_id"] = str(emitter_id)
             self._assign_injected_branch(
@@ -2018,13 +1907,6 @@ class ReactiveExecutor(DependencyAwareExecutor):
         return True
 
     def _emit_node_spawned(self, child: Operation, emitter_id: Any, independent: bool) -> None:
-        """Fire-and-forget NodeSpawned onto the session bus."""
-
-        def _factory() -> "Signal":
-            from lionagi.session.signal import NodeSpawned  # noqa: PLC0415
-
-            return NodeSpawned(op_id=str(child.id), **fields)
-
         params = child.parameters
         instr = (
             params.get("instruction")
@@ -2037,7 +1919,6 @@ class ReactiveExecutor(DependencyAwareExecutor):
             "assignee": child.metadata.get("assignee"),
             "instruction": str(instr)[:512] if instr is not None else None,
         }
-        self._emit_best_effort(_factory)
         self._tell("spawned", child, self._display_name(child)[0], **fields)
 
     def _assign_injected_branch(

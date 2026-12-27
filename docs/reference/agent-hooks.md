@@ -51,6 +51,10 @@ is in. What the hook returns decides:
 A hook that raises refuses the call too. The model is told the class of the error and not its text, which is in the
 record of the run in the [store](../api/storage.md).
 
+!!! warning
+    The record has that text as `hook_failures`, word for word. It can hold whatever the hook itself knows: a path, an
+    argument, a key. A program that writes records to a file or sends them somewhere leaves `hook_failures` out.
+
 ## Change a result
 
 `after` is given the result of each tool that ran, also of one that failed. It keeps the result by returning `None`, or
@@ -128,7 +132,8 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
 | Kind | Payload | When |
 |---|---|---|
 | `run.started` | `run`, `actor`, `profile` | an operation or a model call of it begins |
-| `run.completed` | `run`, `outcome`, `turns` | it is over |
+| `run.completed` | `run`, `outcome`, `turns` | it is over, also when it was told to stop |
+| `run.failed` | `run`, `ending`, `turns`, `error` | an error ended it, or it was cancelled |
 | `turn.started` | `run`, `turn` | the model is about to be asked |
 | `turn.retry` | `run`, `turn`, `error` | the model's answer could not be used, and it is asked again |
 | `model.asked` | `model`, `provider` | a request to a model |
@@ -147,7 +152,9 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
     key. A function that writes events to a file or sends them somewhere leaves `args` out.
 
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
-tool. `error` of `model.answered` is the class of the error.
+tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit, and
+`cancelled` when its run ended before the call was made. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. `ending` is `failed`, `timed_out` or
+`cancelled`.
 
 ## Messages, and refusing a prompt
 
@@ -171,4 +178,36 @@ except ValueError as error:
     assert str(error) == "leave the password out"
 ```
 
-It is this Branch's alone. A clone has none.
+It is this Branch's alone, and it is told of the conversation. It is not asked about a request that is no turn of it:
+`chat`, `interpret`, `parse`, and the call of `ReAct(interpret=True)` that rewrites the instruction. A clone has none, also
+in a flow.
+
+What must see every prompt goes around the model. A function given as the model is called with the messages of each
+request, on a clone too, and asks the model itself. It guards the model it is around and no other, so a `parse_model` of the
+Branch, or an `imodel` or `chat_model` that one call names, needs its own:
+
+<!-- the model answers: ["Hello."] -->
+```python
+from lionagi import Branch, iModel
+
+model = iModel(model="openai/gpt-4.1-mini")
+
+
+async def guarded(messages):
+    if any("password" in str(message.content) for message in messages):
+        raise ValueError("leave the password out")
+    return await model.backend()(messages)
+
+
+branch = Branch(chat_model=guarded)
+assert await branch.chat("Hi.") == "Hello."
+refused = False
+try:
+    await branch.chat("My password is 1234.")
+except Exception:
+    refused = True
+assert refused
+```
+
+The options of a call, such as `temperature`, are then given to the `iModel` when it is made, and the events name the model
+`unknown`.

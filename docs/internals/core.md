@@ -75,89 +75,6 @@ restores per-call classes (disables sharing). The cache is in `ln/types/_pydanti
 
 ## `session/`
 
-**`signal.py`** — Signal types and per-node lifecycle projection for the
-reactive bus (ADR-0033), `schema_version=1`. Payload fields per signal kind
-(`RunStart`, `RunEnd`, `RunFailed`, `NodeSpawned`, `NodeQueued`, `NodeStarted`,
-`NodeCompleted`, `NodeFailed`, `NodeAwaitingApproval`, `NodeEscalated`,
-`NodePaused`, `GateDenied`, `MessageAdded`, `DispatchSignal` (ADR-0059)) are
-enumerated in the module. Version policy: `schema_version` bumps only on
-breaking field removal/rename; adding a field (with a default) is non-breaking.
-
-- `RunEnd.total_cost_usd` is `None` (unknown) unless a provider actually
-  reports a dollar cost — providers that don't (bare API endpoints) must
-  never be recorded as free (`0.0`). Same for `_collect_branch_usage`: cost accumulation checks *presence*, not
-  truthiness (`x or y` would silently drop an explicit `0.0`).
-- `DispatchSignal` (ADR-0059): one stable envelope (`to_dict(mode="json")`)
-  shared by every dispatch kind, so the transport template never churns per-kind.
-- `NodeEscalated.route` is `"higher_tier"` (retry), `"give_up"` (terminal), or
-  `"notify"` (soft help signal — informational only, node's own lifecycle
-  unaffected). Classification rule: a soft ("fyi") help signal must not get
-  pinned into the terminal "escalated" lane — only a "blocked" urgency (default,
-  matching historical give_up/higher_tier behavior) or an unaccompanied signal
-  (no request attached) is treated as escalated.
-- `_extract_usage_dims` normalizes both provider usage shapes to "uncached
-  prompt tokens" for input. Anthropic-style: `input_tokens` already excludes
-  cache activity; cache reads/writes arrive separately as
-  `cache_read_input_tokens` / `cache_creation_input_tokens`. OpenAI-style:
-  `prompt_tokens` *includes* cached reads, split out under
-  `prompt_tokens_details.cached_tokens`, so it's subtracted here. `is_valid`
-  is False when an OpenAI-style report violates the token-count invariants (a
-  negative prompt total, or `cached_tokens` greater than `prompt_tokens`), and
-  when an Anthropic-style `cache_creation_input_tokens` cannot be a token
-  count (a float, an integral one such as `200.0` included, a numeric-looking
-  string, a bool, a negative, None):
-  it then reads as 0 so no split can be certified against it, though the other
-  Anthropic fields keep the plain `int(...)` reading they had;
-  the returned numbers are still clamped into a safe, non-negative shape so a
-  caller that ignores validity still gets a sane aggregate, but a billing
-  consumer that checks `is_valid` can distinguish a genuine full-cache hit
-  from a provider sending garbage.
-- **Cache-write lifetimes.** A provider may report its cache writes split by
-  lifetime, under `usage.cache_creation` (`ephemeral_5m_input_tokens` /
-  `ephemeral_1h_input_tokens`), beside the `cache_creation_input_tokens` total
-  those lifetimes split. One predicate reads that split for every consumer:
-  `session/_usage.py::cache_write_split`, used by `session/signal.py`'s
-  `_collect_branch_usage`. A split is valid when `cache_creation` is a
-  mapping whose keys are a subset of the two lifetime keys, each present value
-  is a non-negative int (not a bool, not a float -- including an integral one
-  -- not a str, not None), an absent lifetime reads 0, and the two sum exactly
-  to the report's `cache_creation_input_tokens`. No reader raises on a
-  malformed split; every malformed shape is "not a valid split".
-
-  Within one report, a split that is present but not valid is a fault: both
-  lifetimes read 0 and `usage_valid` is False. An empty split map against a
-  non-zero total is such a fault. A report with no `cache_creation` at all,
-  or with `cache_creation: null`, claims no split, is not a fault, and reports
-  both lifetimes as 0. Across
-  messages, branches, and the flat-versus-whole-tree comparison, lifetimes
-  that cover only part of the total because some reports did not split are not
-  a fault: they read 0 and `usage_valid` is unchanged from its per-report
-  conjunction. A claude_code flat split is always checked against the flat
-  total it sits beside; its lifetimes are attributed to the whole-tree total
-  only when the flat and `modelUsage` cache-write totals are equal (so no
-  other model wrote); when the map's total is larger the flat split covers
-  part of the tree only, both lifetimes read 0, and the unsplit remainder
-  leaves validity unchanged. `cache_write_tokens` stays the total either way.
-- `_sum_model_usage` sums per-model whole-tree token counts from a
-  claude_code CLI `modelUsage` map; unlike the flat top-level `usage` field
-  (top-level-loop only), each entry here already includes descendant
-  subagent spend. An entry counts as valid only when it's a dict carrying
-  all four expected keys with non-negative-integer values — a genuinely
-  zero-usage model still reports the full shape, so a valid entry that sums
-  to zero is distinct from no valid entry at all. If any entry in the map is
-  malformed, the whole map is untrustworthy and `has_valid_entry` is False:
-  summing only the well-shaped entries would silently undercount whatever
-  the malformed entry actually spent.
-
-**`observer.py`** — `_PAYLOAD_BYTE_CAP` bounds the JSON payload handed to a store
-bound with `bind_db_persistence`, not what the store writes around it. Truncation strategy in `_sanitize_signal_payload`:
-measure the *final* serialized form (not the intermediate string —
-re-serializing after wrapping in a truncation-marker dict can be up to 2x
-larger due to JSON escaping); if over cap, build a truncation-marker dict
-with a data slice that shrinks iteratively until the whole re-serialized dict
-fits. `SessionObserver.authorize` routes through `GateResult`
-(`protocols/action/gate.py`), so a check that raises refuses the call (ADR-0086).
-
 **`session.py`** — Every new graph-execution surface must delegate through
 `Session.flow` or `Session.flow_stream`.
 `Session.memory` is read-only: an explicitly supplied backend, or a
@@ -282,9 +199,9 @@ declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
 
 **`action/tool_hooks.py`** — Hook contract at the `ActionManager.invoke`
 chokepoint: the mutation-capable layer outermost around every tool call,
-deliberately separate from `lionagi.hooks.bus.HookBus` (summary-payload
-audit plane) and the per-`Tool` `preprocessor`/`postprocessor` chain, which
-runs innermost. A pre hook returns `None` (allow, unchanged), a plain `dict`
+deliberately separate from `before` and `after` of a Session or a Branch, which the actor
+asks inside it with the validated request (ADR-0161), and from the per-`Tool`
+`preprocessor`/`postprocessor` chain, which runs innermost. A pre hook returns `None` (allow, unchanged), a plain `dict`
 (allow, replace arguments), or a `ToolPreDecision` (`"allow"` optionally
 with `updated_input`, `"deny"`, `"ask"` — fails closed, no interactive
 approval surface exists — or any other value, which fails closed with a
@@ -352,29 +269,6 @@ nested-but-safe input cannot raise `RecursionError`, and it fails safe
 (returns `True` without raising) for a self-referential (cyclic) container or
 once traversal exceeds a bounded depth, since neither can be proven safe to
 cache.
-
-### Final Session tool authorization
-
-With a Session gate, a Branch tool call first submits the proposal, including any available
-callable defaults. Early denial stops plugin activation and all tool transformations. After the
-existing hook, preprocessor and request-model steps, the action checks the resolved callable
-and its bound arguments. Unchanged calls need one `ToolInvocation` decision. A change, including
-model coercion or lazy resolution, requires a second decision. Stateful gates should expect
-both proposals. Only the final value is rechecked when several stages rewrite an argument.
-
-The gate and tool receive separate built-in copies of dictionaries, lists and tuples, including
-subclasses. Type, order and shared containers matter. Callable defaults keep their Python
-identity. The check compares byte arrays, memory views, sets, enum members, immutable values,
-dataclass fields and stored Pydantic fields and extras by value. It does not use serializers
-or copy hooks to obtain those values. A change to a shared value during authorization or
-between admission and dispatch refuses the call. A replacement can receive a new decision.
-A Session gate refuses an object with no verifiable value form. Its diagnostic names the
-argument and type without its value. Ungated calls retain their ordinary argument semantics.
-
-A changed binding during the final decision, a replaced or cleared policy, or a call that
-cannot be bound fails closed. A Session refusal returns a denial result even with error suppression.
-Manager post hooks see the failure and the hook bus emits `TOOL_ERROR`. Independent invocations
-of the manager or event keep their existing contracts.
 
 ### FunctionCalling schema revalidation
 

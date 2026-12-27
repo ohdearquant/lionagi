@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-import uuid
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
@@ -12,7 +11,6 @@ from lionagi.ln import AlcallParams
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.protocols.messages.action_response import _OUTPUT_TOO_DEEP
 
 from .._defaults import get_default_action_call as _get_default_call_params
 from ..fields import ActionResponseModel
@@ -25,19 +23,11 @@ if TYPE_CHECKING:
 
 
 def _argument_text(arguments: object) -> str:
-    """Render observational text without rejecting recursive argument structures."""
+    """The arguments for the debug log, also when they are nested too deeply to be written."""
     try:
         return str(arguments)
     except RecursionError:
         return "<arguments too deeply nested>"
-
-
-def _result_text(result: object) -> str:
-    """Render a tool result without losing a completed call to recursion."""
-    try:
-        return str(result)
-    except RecursionError:
-        return _OUTPUT_TOO_DEEP
 
 
 async def _not_made(
@@ -50,6 +40,7 @@ async def _not_made(
         except Exception:  # what cannot be read is left out of the refusal
             arguments = {}
     args = arguments if isinstance(arguments, dict) else {}
+    branch._action_manager.not_made(name, args, "unknown" if name else "invalid")
     await _refused(branch, name, args, error)
     if not suppress_errors:
         raise ValueError(error)
@@ -98,17 +89,15 @@ async def _act(
             " and 'arguments', or dict with 'function' and 'arguments'."
         )
 
-    if _request["function"] is None or (
-        isinstance(_request["function"], str) and not _request["function"].strip()
-    ):
-        # A model can send a call whose function is null or blank. Nothing can be invoked, and
+    if not isinstance(_request["function"], str) or not _request["function"].strip():
+        # A model can send a call whose function is null, blank or no text. Nothing can be invoked, and
         # a request message needs a name, so the call is recorded under an empty name with an
         # error result: the next round reads what was wrong instead of the run failing.
         error = "the call names no function; call a tool from tool_schemas by its name"
         return await _not_made(branch, None, _request["arguments"], error, suppress_errors)
 
     if offered is not None and _request["function"] not in offered:
-        # Refused before the tool is looked up, so no gate and no hook hears of it.
+        # Refused before the tool is looked up, so no hook is asked.
         names = ", ".join(sorted(offered)) or "none"
         error = (
             f"{_request['function']} is not a tool this turn was offered; the tools are: {names}"
@@ -118,8 +107,8 @@ async def _act(
         )
 
     if isinstance(_request["arguments"], BaseModel):
-        # FunctionCalling uses the same dump. Unset model fields reach neither
-        # the gate nor the manager; the tool's defaults apply on invocation.
+        # FunctionCalling uses the same dump. Unset model fields do not reach the
+        # manager; the tool's defaults apply on invocation.
         normalization_error = None
         try:
             arguments = _request["arguments"].model_dump(exclude_unset=True)
@@ -131,6 +120,7 @@ async def _act(
             # Do not expose or reserialize arguments that could not be inspected.
             error = normalization_error
             safe_request = {"function": _request["function"], "arguments": {}}
+            branch._action_manager.not_made(_request["function"], {}, "invalid")
             branch._log_manager.log({**safe_request, "error": error, "branch": str(branch.id)})
             failed_request = ActionRequest(
                 content=safe_request, sender=branch.id, recipient=branch.id
@@ -149,84 +139,6 @@ async def _act(
             )
         _request = {**_request, "arguments": arguments}
 
-    # ADR-0047: governance gate — denied calls surface as tool results (not exceptions) so ReAct loops can adapt.
-    from lionagi.session.control import ToolInvocation
-
-    _call_id = str(uuid.uuid4())
-    _args = _request["arguments"] if isinstance(_request["arguments"], dict) else {}
-    _has_gate = (
-        branch._observer is not None and getattr(branch._observer, "_gate", True) is not None
-    )
-
-    async def denied_response():
-        nonlocal action_request
-        denial = {"error": "denied by governance gate", "function": _request["function"]}
-        if not isinstance(action_request, ActionRequest):
-            action_request = ActionRequest(
-                content={"function": _request["function"], "arguments": _args},
-                sender=branch.id,
-                recipient=branch.id,
-            )
-        if action_request not in branch.messages:
-            await branch.msgs.a_add_message(action_request=action_request)
-        await branch.msgs.a_add_message(
-            action_request=action_request,
-            action_output=denial,
-            sender=branch.id,
-            recipient=branch.id,
-        )
-        return ActionResponseModel(function=_request["function"], arguments=_args, output=denial)
-
-    invoke_args = authorized_args = _args
-    final_check = None
-    if _has_gate:
-        from ._gate_arguments import _final_check, gate_arguments
-
-        _request = dict(_request)
-        try:
-            invoke_args, authorized_args = gate_arguments(
-                branch._action_manager, _request["function"], _args
-            )
-            final_check = await _final_check(branch, _request["function"], authorized_args)
-        except RecursionError:
-            final_check = None
-        if final_check is None:
-            # A proposal that could not be inspected cannot safely be copied
-            # into the denial or the action history either.
-            _args = {}
-            _request = {"function": _request["function"], "arguments": _args}
-            if (
-                not isinstance(action_request, ActionRequest)
-                or action_request not in branch.messages
-            ):
-                action_request = ActionRequest(
-                    content=_request, sender=branch.id, recipient=branch.id
-                )
-            return await denied_response()
-    if not await branch.authorize(
-        ToolInvocation(
-            function=_request["function"], arguments=authorized_args, branch_id=str(branch.id)
-        )
-    ):
-        return await denied_response()
-
-    if _has_gate and isinstance(_request["arguments"], dict):
-        _request["arguments"] = invoke_args
-
-    _hooks = branch._hooks
-    _tool_name = _request["function"]
-    _args_summary = _argument_text(_request["arguments"])[:200]
-
-    if _hooks is not None:
-        from lionagi.hooks.bus import HookPoint
-
-        await _hooks.emit(
-            HookPoint.TOOL_PRE,
-            tool_name=_tool_name,
-            call_id=_call_id,
-            args_summary=_args_summary,
-        )
-
     func_call = None
     try:
         if verbose_action:
@@ -234,64 +146,29 @@ async def _act(
             args_ = args_[:50] + "..." if len(args_) > 50 else args_
             logger.debug("Invoking action %s with %s.", _request["function"], args_)
 
-        dispatch = _request
-        if final_check is not None:
-            from lionagi.protocols.action.manager import _GatedRequest
-
-            dispatch = _GatedRequest(_request)
-            dispatch.check = final_check
-        func_call = await branch._action_manager.invoke(dispatch)
+        func_call = await branch._action_manager.invoke(_request)
         if verbose_action:
             logger.debug("Action %s invoked, status: %s.", _request["function"], func_call.status)
 
         # ActionManager.invoke() is total: failures are captured as FAILED
         # status, not raised. Every captured failure must take the error path
-        # below, or it emits TOOL_POST and persists as if the tool returned None.
+        # below, or it is kept as if the tool returned None.
         if func_call.status == EventStatus.FAILED:
             failure = func_call.execution.error
             if not isinstance(failure, BaseException):
                 failure = RuntimeError(
-                    str(failure) if failure else f"Action {_tool_name!r} failed without an error"
+                    str(failure)
+                    if failure
+                    else f"Action {_request['function']!r} failed without an error"
                 )
             raise failure
 
-        if _hooks is not None:
-            from lionagi.hooks.bus import HookPoint
-
-            _result_summary = _result_text(func_call.response)[:200]
-            await _hooks.emit(
-                HookPoint.TOOL_POST,
-                call_id=_call_id,
-                tool_name=_tool_name,
-                result_summary=_result_summary,
-                duration=func_call.execution.duration,
-            )
-
     except Exception as e:
-        from lionagi.protocols.action.function_calling import _SessionGateDeniedError
-
         from .._unrecorded import unrecorded
 
         # The call may have run, so it is not told to the model as one that failed.
         if unrecorded(e):
             raise
-        if _hooks is not None:
-            from lionagi.hooks.bus import HookPoint
-
-            await _hooks.emit(
-                HookPoint.TOOL_ERROR,
-                call_id=_call_id,
-                tool_name=_tool_name,
-                error=e,
-                duration=(
-                    func_call.execution.duration
-                    if func_call is not None and func_call.status == EventStatus.FAILED
-                    else None
-                ),
-            )
-
-        if isinstance(e, _SessionGateDeniedError):
-            return await denied_response()
 
         content = {
             "error": str(e),
@@ -301,7 +178,7 @@ async def _act(
         }
         captured_failure = func_call is not None and func_call.status == EventStatus.FAILED
         if captured_failure:
-            await branch.emit_and_log(func_call)
+            branch._log_manager.log(func_call)
         else:
             branch._log_manager.log(content)
         if verbose_action:
@@ -349,7 +226,7 @@ async def _act(
             )
         raise e
 
-    await branch.emit_and_log(func_call)
+    branch._log_manager.log(func_call)
 
     if not isinstance(action_request, ActionRequest):
         action_request = ActionRequest(

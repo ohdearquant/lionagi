@@ -143,7 +143,7 @@ def all_of(*keys: Filter | type | Callable) -> Filter:
 
 
 class RoleFilter(Filter):
-    """Matches a Signal whose ``emitter_role`` equals the subscribed role; operates on the envelope, not the payload."""
+    """Matches an envelope whose ``emitter_role`` equals the subscribed role; the payload is not read."""
 
     __slots__ = ("role",)
 
@@ -151,7 +151,7 @@ class RoleFilter(Filter):
         self.role = role
 
     def matches(self, event: Any) -> list[Any]:
-        # Called with the *event* (Signal envelope) by SessionObserver._match.
+        # Called with the event itself, not its payload.
         role = getattr(event, "emitter_role", None)
         if role != self.role:
             return []

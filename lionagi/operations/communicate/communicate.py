@@ -135,8 +135,6 @@ async def communicate(
                     res.metadata["reply_evidence"] = res2.metadata["reply_evidence"]
                 else:
                     res.metadata.pop("reply_evidence", None)
-                if branch._persist_message_update is not None:
-                    await branch._persist_message_update(res)
             return out
         except ValueError as e:
             raise ValueError(

@@ -44,7 +44,7 @@ from ._chat import (
     over_tokens,
 )
 from ._notices import Notices
-from ._operation import Feed, announced, given
+from ._operation import Feed, given
 from ._turns import ToolCall, Turn, called, over, tell, turn_of
 from .model import iModel
 
@@ -116,7 +116,7 @@ def run(
 
     async def work() -> None:
         async with admitted(branch):
-            await announced(branch, call)
+            await call()
 
     return given(feed, work, close=close)
 
@@ -229,7 +229,7 @@ class _Acting:
                     await self._told()  # the last turn, whatever came after it
             except BaseException as error:
                 run, spent = self._run, over_tokens(self._run, error)
-                if await failed(branch, model, run, backend, self._notices, error):
+                if failed(branch, model, run, backend, self._notices, error):
                     raise ExecutionError(f"API call failed: {error}", details=spent) from error
                 if spent is not None:
                     raise ExecutionError(
@@ -283,9 +283,9 @@ class _Acting:
     async def _ask(self, call: Callable[[], Any]) -> Any:
         """One turn of the model, recorded before the loop reads it for commands."""
         branch, backend = self._branch, self._backend
-        await self._notices.before()
+        self._notices.before()
         reply = await call()
-        await self._notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
+        self._notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
         log(branch, self._model, self._run, backend)
         backend.called = False  # what breaks from here on is not this call
         if not isinstance(reply, str):
@@ -324,18 +324,23 @@ class _Acting:
         when it did."""
         from lionagi.operations.act.act import _act
 
-        branch, feed = self._branch, self._feed
-        if self._error is not None or not await feed.taken():
-            return None
-        asked = ActionRequest(
-            content={"function": tool.function, "arguments": arguments},
-            sender=branch.id,
-            recipient=tool.id,
-        )
-        await branch.msgs.a_add_message(action_request=asked)
-        feed.put(asked)
-        if not await feed.taken():
-            return None
+        branch, feed, made = self._branch, self._feed, False
+        try:
+            if self._error is not None or not await feed.taken():
+                return None
+            asked = ActionRequest(
+                content={"function": tool.function, "arguments": arguments},
+                sender=branch.id,
+                recipient=tool.id,
+            )
+            await branch.msgs.a_add_message(action_request=asked)
+            feed.put(asked)
+            if not await feed.taken():
+                return None
+            made = True
+        finally:
+            if not made:  # `_heard` leaves the call to the `act`, and there is none
+                branch._action_manager.not_made(tool.function, _written(arguments), "cancelled")
         await _act(branch, asked, suppress_errors=True)
         answer = branch.messages[asked.content.action_response_id]
         feed.put(answer)

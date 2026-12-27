@@ -3,7 +3,6 @@
 import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -11,13 +10,11 @@ import pytest
 from lionagi._errors import ItemNotFoundError
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.session import Session
-from lionagi.hooks.bus import HookPoint, HookSignal
 from lionagi.protocols.generic import Pile
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import RoledMessage
 from lionagi.session.exchange import Exchange
-from lionagi.session.signal import MessageAdded
 
 from ._programs import New, of_1x, user
 
@@ -38,7 +35,8 @@ def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
     new -= {*dir(Node), *Node.model_fields}
     old = {*of_1x("said_by_1x")["Session"]}
     added = {"store", "before", "after", "befores", "afters", "on", "bus"}
-    assert (old - new, new - old) == (set(), added)
+    gone = {"observer", "observe", "route", "emit", "gate", "clear_gate", "authorize", "hooks"}
+    assert (old - new, new - old) == (gone, added)
 
 
 def test_an_operation_is_registered_once_by_its_name():
@@ -83,7 +81,6 @@ def test_a_session_begins_with_a_branch_that_has_what_the_session_has():
     (branch,) = session.branches
     assert session.default_branch is branch and session.name == "Session"
     assert branch.user == session.id and branch._owning_session_id == session.id
-    assert branch._observer is session.observer and branch._hooks is None
     assert branch.memory is session.memory and session.exchange.has(branch.id)
 
 
@@ -125,7 +122,7 @@ def test_a_branch_is_in_one_session_at_a_time():
     with pytest.raises(ValueError, match="already owned by session"):
         second.include_branches([free, branch])
     assert free not in second.branches and free._owning_session_id is None
-    assert branch.user == first.id and branch._observer is first.observer
+    assert branch.user == first.id
 
     first.remove_branch(branch.id)
     second.include_branches(iter([free, branch]))
@@ -194,21 +191,15 @@ def test_a_branch_is_found_by_its_id_or_its_name():
         session.change_default_branch(uuid4())
 
 
-async def test_a_branch_that_leaves_takes_its_own_and_hears_no_more():
+def test_a_branch_that_leaves_takes_its_own():
     session = Session()
     first, second = session.default_branch, session.new_branch()
-    bus = session.hooks
     say(first, "one")
-    await first.drain_signals()
-    heard = []
-    session.observe(MessageAdded, handler=lambda event, ctx: heard.append(event))
     session.remove_branch(first)
-    assert first._hooks is None and second._hooks is bus and first._observer is None
     assert first.user is None and first._owning_session_id is None
     assert not session.exchange.has(first.id) and session.default_branch is second
     say(first, "two")
-    await first.drain_signals()
-    assert len(first.messages) == 2 and heard == []
+    assert len(first.messages) == 2
     with pytest.raises(ItemNotFoundError, match="does not exist"):
         session.remove_branch(first.id)
 
@@ -231,7 +222,7 @@ async def test_a_split_is_a_clone_in_the_session():
         assert made is not branch and made in session.branches and made.user == session.id
         (copied,) = made.messages
         assert copied.sender == session.id and copied.recipient == made.id
-        assert made._observer is session.observer and made.memory is session.memory
+        assert made.memory is session.memory
     assert len(session.branches) == 3
 
 
@@ -258,61 +249,6 @@ async def test_messages_go_from_one_branch_to_another():
     session.send(one, outside, "out")
     await session.sync()
     assert [m.content for m in session.receive(outside)] == ["out"]
-
-
-# events
-
-
-async def test_an_event_reaches_who_observes_it():
-    session = Session()
-    heard = []
-
-    @session.observe(str)
-    def answer(event, ctx):
-        assert ctx is session
-        heard.append(event)
-        return "answered"
-
-    session.observe(int, handler=lambda event, ctx: heard.append(event))
-    session.observe(role="nobody", handler=lambda event, ctx: heard.append("never"))
-    assert session.route(lambda event: event == "kept", into="kept") is session.observer
-    assert await session.emit("kept") == ["answered"]
-    assert await session.default_branch.emit(3) == [None]
-    assert heard == ["kept", 3]
-    assert [event.data for event in session.observer.stream("kept")] == ["kept"]
-
-
-async def test_a_message_added_to_a_branch_is_an_event():
-    session = Session()
-    heard = []
-    session.observe(MessageAdded, handler=lambda event, ctx: heard.append(event))
-    branch = session.new_branch()
-    say(branch, "one")
-    await branch.drain_signals()
-    assert len(heard) == 1
-
-
-async def test_the_gate_is_asked_for_every_branch():
-    session = Session()
-    branch = session.new_branch()
-    assert await session.authorize("anything") and await branch.authorize("anything")
-    assert session.gate(lambda action: action != "no") is session.observer
-    for asked in (session, branch):
-        assert await asked.authorize("yes") and not await asked.authorize("no")
-    assert session.clear_gate() is session.observer
-    assert await branch.authorize("no")
-
-
-async def test_the_hook_bus_is_on_every_branch():
-    session = Session()
-    first = session.default_branch
-    bus = session.hooks
-    assert session.hooks is bus
-    assert first._hooks is bus and session.new_branch()._hooks is bus
-    heard = []
-    session.observe(HookSignal, handler=lambda event, ctx: heard.append(event))
-    await bus.emit(HookPoint.SESSION_START, session_id="one")
-    assert len(heard) == 1  # its observers hear of the hooks too
 
 
 async def test_a_branch_of_a_session_chats():
@@ -363,7 +299,6 @@ def test_a_session_is_read_back(mode):
     assert type(read.default_branch) is Branch and read.default_branch.id == second.id
     assert read.default_branch is read.branches[1] and len(second.messages) == 1
     assert [m.id for m in read.default_branch.messages] == [m.id for m in second.messages]
-    assert read.default_branch._observer is read.observer
     # as often as it is read, it is the same
     assert Session.from_dict(json.loads(json.dumps(read.to_dict(), default=str))).branches == (
         read.branches

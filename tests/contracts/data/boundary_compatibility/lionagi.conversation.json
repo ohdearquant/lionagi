@@ -37,7 +37,7 @@
       "__all__ = (\"Notices\",)"
     ],
     "lionagi/conversation/_operation.py": [
-      "__all__ = (\"Feed\", \"announced\", \"given\", \"named_operation\", \"operation\", \"streamed\")"
+      "__all__ = (\"Feed\", \"given\", \"named_operation\", \"operation\", \"streamed\")"
     ],
     "lionagi/conversation/_run.py": [
       "__all__ = (\"run\",)"
@@ -117,7 +117,6 @@
     ],
     "lionagi/conversation/_operation.py": [
       "Feed",
-      "announced",
       "given",
       "named_operation",
       "operation",

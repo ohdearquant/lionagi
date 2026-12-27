@@ -1,6 +1,5 @@
-"""What a Branch holds beside its messages, and what it tells a Session of (ADR-0158 D8)."""
+"""What a Branch holds beside its messages (ADR-0158 D8)."""
 
-import asyncio
 import json
 import uuid
 from types import SimpleNamespace
@@ -10,8 +9,6 @@ import pytest
 from lionagi.conversation._budget import TokenBudget, context_window
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
-from lionagi.hooks.bus import HookBus
-from lionagi.hooks.persist import route_message_persistence, unroute_message_persistence
 from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic import Element, Progression
@@ -42,9 +39,15 @@ def test_every_name_of_the_1x_branch_is_here_or_known_to_be_missing():
     new = {name for name in dir(Branch) if not name.startswith("_")} - set(dir(Element))
     assert {*of_1x("said_by_1x")["Branch"]} - new == {
         "acts",
-        "connect",
+        "attach_hook_bus",
+        "authorize",
         "capabilities",
+        "connect",
+        "drain_signals",
+        "emit",
+        "emit_and_log",
         "grant_capabilities",
+        "on_message_added",
         "revoke_capabilities",
     }
 
@@ -73,90 +76,6 @@ def test_a_branch_has_a_memory():
     assert New(memory=given).branch.memory is given
     branch = New().branch
     assert isinstance(branch.memory, InMemoryStore) and branch.memory is branch.memory
-
-
-# what a Session hears
-
-
-class Observer:
-    def __init__(self, allows=True):
-        self.told, self.allows = [], allows
-
-    async def emit(self, event):
-        await asyncio.sleep(0)
-        self.told.append(event)
-        return ["heard"]
-
-    async def authorize(self, action):
-        return self.allows
-
-
-async def test_a_branch_in_no_session_tells_nobody_and_has_no_gate():
-    branch = New().branch
-    branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
-    await branch.drain_signals()
-    assert await branch.emit(object()) == [] and await branch.authorize(object()) is True
-
-
-async def test_an_observer_hears_of_each_message():
-    branch = New().branch
-    branch._observer = observer = Observer(allows=False)
-    for text in ("one", "two"):
-        branch.msgs.add_message(instruction=text, sender="user", recipient=branch.id)
-    assert observer.told == []  # beside the call that adds it
-    await branch.drain_signals()
-    assert [s.data.content.instruction for s in observer.told] == ["one", "two"]
-    assert await branch.emit("an event") == ["heard"] and observer.told[-1] == "an event"
-    assert await branch.authorize("an action") is False
-
-
-def test_a_message_added_where_no_loop_runs_is_kept_and_not_told():
-    branch = Branch(chat_model="openai/m")
-    branch._observer = observer = Observer()
-    branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
-    assert len(branch.messages) == 1 and observer.told == []
-
-
-async def test_signals_that_were_heard_are_let_go():
-    branch = Branch(chat_model="openai/m")
-    branch._observer = Observer()
-    branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
-    assert len(branch._signal_tasks) == 1
-    await branch.drain_signals()
-    await asyncio.sleep(0)
-    assert not branch._signal_tasks
-
-
-async def test_an_event_may_be_logged_as_it_is_told():
-    branch = New().branch
-    event = Element(metadata={"a": 1})
-    assert await branch.emit_and_log(event) == [] and len(branch.logs) == 1
-
-
-async def test_what_a_branch_says_may_be_kept_through_a_hook_bus():
-    branch, session, kept = New().branch, SimpleNamespace(hooks=HookBus()), []
-
-    async def keep(message):
-        kept.append(message)
-
-    async def say(text):
-        return await branch.msgs.a_add_message(instruction=text, sender="user", recipient=branch.id)
-
-    handler = route_message_persistence(session, branch, keep)
-    said = await say("one")
-    assert kept == [said]
-    unroute_message_persistence(branch, handler)
-    await say("two")
-    assert kept == [said]
-
-
-async def test_a_branch_may_leave_its_hook_bus():
-    branch, bus = Branch(chat_model="openai/m"), HookBus()
-    branch.attach_hook_bus(bus)
-    assert branch._hooks is bus
-    branch.attach_hook_bus(None)
-    assert branch._hooks is None
-    await branch._persist_via_bus(object())  # with no bus, nowhere to tell
 
 
 # what an operation is told while it runs

@@ -165,14 +165,14 @@ async def test_sequential_unsuppressed_failure_stops_before_later_requests():
     assert ran == ["boom"]
 
 
-# one request denied by the governance gate
+# one request refused by a hook
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
-async def test_gate_denial_is_a_response_and_does_not_stop_the_batch(strategy):
-    """A gate denial never raises; it becomes a response and the other requests
-    in the batch still run, under either strategy."""
+async def test_a_refusal_is_a_response_and_does_not_stop_the_batch(strategy):
+    """What a hook refuses becomes a response, and the other requests in the
+    batch still run, under either strategy."""
     branch = Branch()
     ran: list[str] = []
 
@@ -186,7 +186,7 @@ async def test_gate_denial_is_a_response_and_does_not_stop_the_batch(strategy):
 
     branch.register_tools([add, mul])
     session = Session(default_branch=branch)
-    session.gate(lambda inv: inv.function != "add")
+    session.before(lambda run, call, arguments: "no sums" if call.name == "add" else None)
 
     requests = [
         {"function": "add", "arguments": {"a": 1, "b": 2}},
@@ -196,32 +196,9 @@ async def test_gate_denial_is_a_response_and_does_not_stop_the_batch(strategy):
     results = await act(branch, requests, _action_param(strategy))
 
     assert isinstance(results[0], ActionResponseModel)
-    assert results[0].output == {"error": "denied by governance gate", "function": "add"}
+    assert results[0].output["error"] == "refused: no sums"
     assert results[1].output == 12
     assert ran == ["mul"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
-async def test_gate_denial_does_not_raise_even_with_suppress_errors_false(strategy):
-    """The gate denial path returns a response before suppress_errors is
-    consulted, so it is a response under suppress_errors=False too."""
-    branch = Branch()
-
-    def add(a, b) -> int:
-        return a + b
-
-    branch.register_tools([add])
-    session = Session(default_branch=branch)
-    session.gate(lambda inv: False)
-
-    results = await act(
-        branch,
-        [{"function": "add", "arguments": {"a": 1, "b": 2}}],
-        _action_param(strategy, suppress_errors=False),
-    )
-
-    assert results[0].output == {"error": "denied by governance gate", "function": "add"}
 
 
 # cancellation mid-batch
