@@ -61,7 +61,7 @@ lint-python() {
   # is silently left out of the other.
   local paths=("$@")
   if [ $# -eq 0 ]; then
-    paths=(lionagi/ apps/ tests/ scripts/)
+    paths=(lionagi/ tests/ scripts/)
   fi
   echo "==> ruff check"
   uv run ruff check "${paths[@]}"
@@ -308,7 +308,7 @@ lint-hygiene() {
   # which is exactly what makes the source trees safe to scan and what the
   # narrower scope was leaving unscanned.
   if uv run python "$PY_HYGIENE_SCRIPT" \
-    docs/ notebooks/ cookbooks/ examples/ lionagi/ tests/ scripts/ benchmarks/ apps/ .github/; then
+    docs/ notebooks/ cookbooks/ examples/ lionagi/ tests/ scripts/ benchmarks/ .github/; then
     :
   else
     scan_rc=$?

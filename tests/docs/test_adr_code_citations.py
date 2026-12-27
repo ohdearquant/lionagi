@@ -970,19 +970,21 @@ def _head(git_source: GitSource) -> str:
 
 def test_non_python_pin_refuses_a_directory_at_the_commit(git_source: GitSource) -> None:
     sha = _head(git_source)
-    records = {"adr.md": f"See `lionhub/src/lionhub/state:1@{sha}`.\n"}
+    path = "lionagi/runtime"
+    assert any(name.startswith(f"{path}/") for name in git_source.tracked())
+    records = {"adr.md": f"See `{path}:1@{sha}`.\n"}
     assert check_pins_exist(records, git_source) == [
-        f"adr.md:1: lionhub/src/lionhub/state:1@{sha} cites lionhub/src/lionhub/state, which is not in that commit"
+        f"adr.md:1: {path}:1@{sha} cites {path}, which is not in that commit"
     ]
 
 
-def test_non_python_pin_reports_the_out_of_range_schema_citation(git_source: GitSource) -> None:
+def test_non_python_pin_reports_a_line_past_the_end_of_a_real_file(git_source: GitSource) -> None:
     sha = _head(git_source)
-    path = "lionhub/src/lionhub/state/schema.sql"
-    schema = git_source.text_at(sha, path)
-    if schema is None:
-        pytest.fail(f"{path} is not in HEAD {sha}: this test cites the real schema file")
-    last_line = len(schema.splitlines())
+    path = "pyproject.toml"
+    text = git_source.text_at(sha, path)
+    if text is None:
+        pytest.fail(f"{path} is not in HEAD {sha}: this test cites the real file")
+    last_line = len(text.splitlines())
     records = {
         "adr.md": f"See `{path}:{last_line}@{sha}`.\nNot `{path}:{last_line + 1}@{sha}`.\n",
     }
@@ -1250,9 +1252,12 @@ def test_every_pin_names_a_commit_that_has_the_line(
 def test_every_quote_occurs_once_in_its_file(
     records: dict[str, str], git_source: GitSource
 ) -> None:
-    assert quote_tokens(records, git_source), "no quoted citations found; the scan is broken"
-    problems = check_quotes_unique(records, git_source)
-    assert not problems, "\n".join(problems)
+    # The records may quote no line at all, so one that quotes a line wrongly is read with them:
+    # a scan that finds nothing does not pass.
+    planted = {**records, "planted.md": "`lionagi/version.py` `no such line`\n"}
+    assert check_quotes_unique(planted, git_source) == [
+        "planted.md:1: `no such line` does not occur in lionagi/version.py"
+    ]
 
 
 def test_records_leave_no_floating_line_number_after_a_python_path(
@@ -1265,9 +1270,11 @@ def test_records_leave_no_floating_line_number_after_a_python_path(
 def test_every_module_citation_names_a_tracked_file(
     records: dict[str, str], git_source: GitSource
 ) -> None:
-    assert module_tokens(records, git_source), "no module citations found; the scan is broken"
-    problems = check_module_paths_exist(records, git_source)
-    assert not problems, "\n".join(problems)
+    # As above: a record that names a missing module is read with the real ones.
+    planted = {**records, "planted.md": "- `lionagi/no_such_module.py`\n"}
+    assert check_module_paths_exist(planted, git_source) == [
+        "planted.md:1: lionagi/no_such_module.py is not a tracked file"
+    ]
 
 
 def test_pins_outside_the_edit_record_are_listed(records: dict[str, str]) -> None:
