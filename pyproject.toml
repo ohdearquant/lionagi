@@ -1,6 +1,6 @@
 [project]
 name = "lionagi"
-version = "2.0.0"
+version = "2.0.0b1"
 description = "An Intelligence Operating System."
 authors = [
     { name = "HaiyangLi", email = "quantocean.li@gmail.com" },
@@ -40,7 +40,7 @@ classifiers=[
 ]
 
 [project.urls]
-Documentation = "https://ohdearquant.github.io/lionagi/"
+Documentation = "https://ohdearquant.github.io/lionagi/2.0/"
 Source = "https://github.com/ohdearquant/lionagi"
 Changelog = "https://github.com/ohdearquant/lionagi/blob/main/CHANGELOG.md"
 Issues = "https://github.com/ohdearquant/lionagi/issues"

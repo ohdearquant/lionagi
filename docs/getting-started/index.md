@@ -5,11 +5,14 @@
 lionagi needs Python 3.11 or later.
 
 ```bash
-pip install lionagi
+pip install "lionagi>=2.0.0b1"
 ```
 
+2.0 is a beta, so it is installed only when the version is named. `pip install lionagi` installs 1.x, which has
+[its own docs](https://ohdearquant.github.io/lionagi/).
+
 The extras `rich`, `pandas`, `graph` and `xml` add printing in color, data frames, drawings of a graph and XML.
-`pip install "lionagi[all]"` installs the four.
+`pip install "lionagi[all]>=2.0.0b1"` installs the four.
 
 ## Give it a key
 
