@@ -1,51 +1,17 @@
-# Hooks
+# Hooks and events
 
-A hook is a function of yours that is called at a named point. A Session has a `HookBus`, and what its Branches do is
-told there:
+A hook is a function of yours that is asked before a tool is called, or given the result after it. An event tells what
+happened, and nothing waits for whoever listens. A `Session` has both for all of its Branches, and a `Branch` has hooks
+of its own.
 
-<!-- the model answers: ["Hello."] -->
-```python
-from lionagi import Session
-from lionagi.hooks import HookPoint
-
-session = Session()
-calls = []
-
-
-def count(*, model, status, latency_ms, **_):
-    calls.append((model, status))
-
-
-session.hooks.on(HookPoint.API_POST_CALL, count)
-
-branch = session.new_branch(chat_model="openai/gpt-4.1-mini")
-await branch.communicate("Say hello.")
-assert len(calls) == 1
-```
-
-A handler takes keyword arguments and may be async. Take `**_` for the ones you do not use. A Branch in no Session is
-given a bus by `branch.attach_hook_bus(HookBus())`.
-
-## The points
-
-| `HookPoint` | When | Its arguments |
-|---|---|---|
-| `USER_PROMPT_SUBMIT` | before the first request of an operation | `session_id`, `branch_id`, `prompt`, `model`, `permission_mode` |
-| `API_PRE_CALL` | before each request | `session_id`, `branch_id`, `model`, `provider` |
-| `API_POST_CALL` | when the request is over, also when it failed | those, and `status`, `latency_ms`, `tokens`, `error` |
-| `TOOL_PRE` | before a tool is called | `tool_name`, `call_id`, `args_summary` |
-| `TOOL_POST` | after it returned | `tool_name`, `call_id`, `result_summary`, `duration` |
-| `TOOL_ERROR` | when it failed | `tool_name`, `call_id`, and what went wrong |
-| `MESSAGE_ADD` | for each message, once `route_message_persistence` was called for the Branch | `branch_id`, `message` |
-
-`SESSION_START`, `SESSION_END`, `BRANCH_CREATE` and `BRANCH_END` are for a program that keeps sessions of its own:
-lionagi does not emit them, and `session.hooks.emit` does. Nothing emits `API_STREAM_CHUNK` or `ARTIFACT_CREATED`, and
-`on` warns when a handler is put there.
+!!! note
+    `before`, `after`, `on` and `bus` of a `Session`, and `before` and `after` of a `Branch`, come after 2.0.0b1, with the
+    next beta.
 
 ## Refuse a call
 
-A Session's gate is asked before each tool call. When it answers `False` the tool is not called, and the model is told
-so as the result:
+`before` is asked at every call of a tool, whether your program or the model made it. When it returns a text the tool is
+not called, and the model reads the text as the reason:
 
 <!-- the model answers: [{"call": "delete", "arguments": {"path": "notes.txt"}}, "I may not delete it."] -->
 ```python
@@ -61,24 +27,148 @@ def delete(path: str) -> str:
     return "deleted"
 
 
-def allowed(call):
-    return call.function != "delete"
+@session.before
+def keep_files(run, call, arguments):
+    if call.name == "delete":
+        return "files are not deleted here, ask the person"
 
 
-session.gate(allowed)
 branch = session.new_branch(chat_model="openai/gpt-4.1-mini", tools=[delete])
 said = [m async for m in branch.run("Delete my notes.", tools=True)]
 assert deleted == []
 assert said[-1].response == "I may not delete it."
 ```
 
-`call` has the tool's name as `function`, its `arguments` and the `branch_id`.
+`call.name` is the tool and `arguments` its arguments, already validated: `arguments.path` here. `run` is the run the call
+is in. What the hook returns decides:
 
-What a handler of `TOOL_PRE` or `USER_PROMPT_SUBMIT` raises goes further: it ends the operation, and your program
-gets the error. An error in a handler of any other point is logged, and the work goes on. A handler that raises
-`StopHook` keeps the ones after it at that point from being called.
+| Returned | What happens |
+|---|---|
+| `None` | the tool is called |
+| a text | it is not, and the model reads `refused:` and the text |
+| a `dict` of arguments | they are validated and take the place of the ones asked for |
 
-## Events
+A hook that raises refuses the call too. The model is told the class of the error and not its text, which is in the
+record of the run in the [store](../api/storage.md).
 
-[`session.observe`](../api/session.md#observe) hears events by their type rather than by a point. A hook that was
-called is one of them, a `HookSignal`.
+## Change a result
+
+`after` is given the result of each tool that ran, also of one that failed. It keeps the result by returning `None`, or
+returns another:
+
+```python
+from lionagi import Branch
+from lionagi.runtime import Result
+
+
+def read(path: str) -> str:
+    """Reads a file."""
+    return "x" * 50_000
+
+
+branch = Branch(tools=[read])
+
+
+@branch.after
+def shorten(run, call, arguments, result):
+    if result.ok and len(result.value) > 1_000:
+        return Result(result.spec, True, value=result.value[:1_000])
+
+
+(answer,) = await branch.act({"function": "read", "arguments": {"path": "notes.txt"}})
+assert len(answer.output) == 1_000
+```
+
+When an `after` hook raises, the result stands.
+
+## Which hooks are asked
+
+- Hooks add up. The Session's are asked first and then the Branch's, each in the order they were added. The first one that
+  refuses ends it.
+- A Branch that joins the Session later has the Session's hooks from then on, and one that leaves has them no more.
+- A clone has the hooks of the Branch it was made from, so what refuses a call refuses it in a [flow](../api/flow.md) too.
+- `session.befores` and `session.afters` are lists. `session.befores.remove(keep_files)` takes a hook out.
+- A hook may be async.
+
+## Listen
+
+`session.on` calls a function with each event of a kind:
+
+<!-- the model answers: ["Hello."] -->
+```python
+from lionagi import Session
+
+session = Session()
+answers = []
+
+
+@session.on("model.answered")
+def note(event):
+    answers.append((event.payload["model"], event.payload["status"]))
+
+
+branch = session.new_branch(chat_model="openai/gpt-4.1-mini")
+await branch.communicate("Say hello.")
+assert len(answers) == 1
+assert session.bus.events("run.")[0].payload["branch"] == str(branch.id)
+```
+
+Give it a kind, the beginning of kinds up to a dot, such as `"command."`, or `"*"` for all. An event has a `kind`, a
+`payload` and the time as `at`. `session.bus.events(pattern)` are those already told, the last 10,000 of them. They are
+in memory only.
+
+What a function raises stops nothing: it is kept in `session.bus.errors`. An async function is started and not waited
+for. `await session.bus.drain()` waits for those under way, and a flow does so before it returns. To hear one Branch
+alone, use `branch.actor.bus.on`.
+
+## The kinds
+
+Beside what the table lists, each payload on the Session's bus has `branch`, the id of the Branch as text.
+
+| Kind | Payload | When |
+|---|---|---|
+| `run.started` | `run`, `actor`, `profile` | an operation or a model call of it begins |
+| `run.completed` | `run`, `outcome`, `turns` | it is over |
+| `turn.started` | `run`, `turn` | the model is about to be asked |
+| `turn.retry` | `run`, `turn`, `error` | the model's answer could not be used, and it is asked again |
+| `model.asked` | `model`, `provider` | a request to a model |
+| `model.answered` | `model`, `provider`, `status`, `latency_ms`, `tokens`, `error` | the request is over, also when it failed |
+| `command.requested` | `run`, `alias`, `name`, `args` | a tool is asked for |
+| `command.settled` | `run`, `alias`, `name`, `ok`, `reason`, `execution` | its result is there, or it was refused |
+| `flow.operation.queued`, `flow.operation.started`, `flow.operation.completed`, `flow.operation.failed`, `flow.operation.skipped`, `flow.operation.cancelled` | `operation`, `name`, `elapsed`, `parent_id`, `depends_on` | an operation of a flow comes to that state |
+| `flow.operation.paused` | `operation`, `name` | it waits because the flow was paused |
+| `flow.operation.spawned` | `operation`, `name`, `parent_id`, `independent`, `assignee`, `instruction` | another operation added it |
+| `flow.operation.escalated` | `operation`, `name`, `reason`, `route`, `escalation_request` | it asked for help |
+| `inbox.queued` | `actor`, `handle`, `origin` | an actor was asked for something |
+| `inbox.answered` | `actor`, `handle`, `by` | the answer is there |
+
+!!! warning
+    `args` of `command.requested` are the arguments as the caller wrote them, and may hold anything: a path, a text, a
+    key. A function that writes events to a file or sends them somewhere leaves `args` out.
+
+A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
+tool. `error` of `model.answered` is the class of the error.
+
+## Messages, and refusing a prompt
+
+`Branch(on_turn=...)` is called with each finished turn of the conversation: what was asked, before the model is, and then
+the answer. What it raises is raised to your program, and at a prompt the model is not asked:
+
+```python
+from lionagi import Branch
+
+
+def no_keys(turn):
+    if turn.role == "user" and "password" in turn.text:
+        raise ValueError("leave the password out")
+
+
+branch = Branch(chat_model=lambda messages: "Hello.", on_turn=no_keys)
+assert await branch.communicate("Hi.") == "Hello."
+try:
+    await branch.communicate("My password is 1234.")
+except ValueError as error:
+    assert str(error) == "leave the password out"
+```
+
+It is this Branch's alone. A clone has none.

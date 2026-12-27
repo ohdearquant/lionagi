@@ -65,6 +65,7 @@ __all__ = (
     "failed",
     "held",
     "inside",
+    "joined",
     "lent",
     "log",
     "opening",
@@ -496,9 +497,20 @@ def actor_of(branch: Branch, *, runs: bool = False) -> Actor:
         branch._actor = Actor(
             f"branch-{branch.id}", privileges=branch._privileges, store=store_of(branch)
         )
+        joined(branch)
     if runs:
         branch._ran = True
     return branch._actor
+
+
+def joined(branch: Branch) -> None:
+    """Gives the actor of a Branch the hooks of the Session it is in, which are asked before its own, and tells
+    that Session what the actor's bus hears (ADR-0161). A Branch in none is heard by its own bus alone."""
+    branch._actor.shared = branch._shared
+    if branch._unheard is not None:
+        branch._unheard()
+    hears = branch._heard_by
+    branch._unheard = None if hears is None else branch._actor.bus.subscribe("*", hears)
 
 
 async def _blocks(branch: Branch, instruction: Instruction) -> list[str]:

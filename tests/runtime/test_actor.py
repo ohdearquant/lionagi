@@ -371,8 +371,13 @@ def test_a_gate_that_raises_refuses_the_finish_instead_of_ending_the_run(store):
     assert isinstance(run.outcome, Success) and run.output["done"].summary == "second"
     sys_entries = [e.content for e in run.record if e.name.startswith("_sys")]
     assert any(
-        "OUT{} refused: accept failed, RuntimeError: git diff exited 128" in c for c in sys_entries
+        "OUT{} refused: accept failed, RuntimeError" in c and "git diff" not in c
+        for c in sys_entries
     )
+    told = [e.meta["hook_failures"] for e in run.record if "hook_failures" in e.meta]
+    assert told == [
+        ["accept: RuntimeError: git diff exited 128"]
+    ]  # once, on the notice that says so
 
 
 def test_a_section_that_raises_is_a_line_in_the_notice_not_the_end_of_the_run():

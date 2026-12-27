@@ -53,32 +53,41 @@ assert [m.content for m in session.receive(b.id)] == [{"done": True}]
 
 With `None` as the recipient the message is for everyone.
 
-## Observe
+## Hooks and events
 
-`observe` calls a function with every event of a type, and with the context it came in:
+`before` can refuse a tool call on any Branch of the Session, and `on` calls a function with each event of a kind:
 
-<!-- the model answers: ["Hello."] -->
+<!-- the model answers: [{"call": "delete", "arguments": {"path": "notes.txt"}}, "I may not."] -->
 ```python
 from lionagi import Session
-from lionagi.session.signal import RunEnd
 
 session = Session()
-heard = []
+refused = []
 
 
-@session.observe(RunEnd)
-async def note(event, context):
-    heard.append(event.data)
+@session.before
+def keep_files(run, call, arguments):
+    return "files are not deleted here"
 
 
-branch = session.new_branch(chat_model="openai/gpt-4.1-mini")
-await branch.communicate("Say hello.")
-assert heard == ["Hello."]
+@session.on("command.settled")
+def note(event):
+    refused.append((event.payload["name"], event.payload["reason"]))
+
+
+def delete(path: str) -> str:
+    """Deletes a file."""
+    raise AssertionError("it is not called")
+
+
+branch = session.new_branch(chat_model="openai/gpt-4.1-mini", tools=[delete])
+async for message in branch.run("Delete my notes.", tools=True):
+    pass
+assert refused == [("delete", "refused")]
 ```
 
-The events of a Branch are `RunStart`, `RunEnd`, `RunFailed` and `MessageAdded`, and `branch.emit` tells one of your
-own. [Hooks](../reference/agent-hooks.md) are called at named points instead, and some can refuse what is about to
-happen.
+They come after 2.0.0b1, with the next beta. [Hooks and events](../reference/agent-hooks.md) has what a hook may return
+and all the kinds of events.
 
 ## Reference
 
@@ -94,7 +103,10 @@ happen.
         - flow_stream
         - register_operation
         - operation
-        - observe
+        - before
+        - after
+        - "on"
+        - bus
         - send
         - sync
         - receive

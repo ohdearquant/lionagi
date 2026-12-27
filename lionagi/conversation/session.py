@@ -36,6 +36,8 @@ if TYPE_CHECKING:
     from lionagi.protocols.graph.graph import Graph
     from lionagi.protocols.memory import MemoryStore
     from lionagi.protocols.messages import Message
+    from lionagi.runtime.actor import AfterFn, BeforeFn
+    from lionagi.runtime.bus import Bus, Event, Handler
     from lionagi.runtime.runstore import RunStore
     from lionagi.session.exchange import Exchange
     from lionagi.session.observer import SessionObserver
@@ -49,21 +51,23 @@ def _pile(branches: Iterable[Branch] = ()) -> Pile[Branch]:
     return Pile(collections=list(branches), item_type={Branch}, strict_type=False)
 
 
-def _take_store(branch: Branch) -> None:
-    """Gives an actor that was asked for before the first run, for a hook say, the store it would be made
-    with now."""
-    if branch._actor is not None and not branch._ran:
-        from ._chat import store_of
+def _settle(branch: Branch) -> None:
+    """Gives an actor that is there already what one made now would have: the hooks of the Session, who hears
+    its bus and, before the first run, the store."""
+    if branch._actor is not None:
+        from ._chat import joined, store_of
 
-        branch._actor.store = store_of(branch)
+        joined(branch)
+        if not branch._ran:
+            branch._actor.store = store_of(branch)
 
 
 class Session(Node, Relational):
     """Branches that work together, one of them the default.
 
-    Every Branch in a Session has the Session's observers, its gate and its hook bus, and its memory and its
-    store of runs unless the Branch came with its own. Messages go between them by `send`, `sync` and
-    `receive`, which no model sees. A Branch is in one Session at a time.
+    Every Branch in a Session has the Session's hooks, `before` and `after`, is heard on its `bus`, and has its
+    memory and its store of runs unless the Branch came with its own. Messages go between them by `send`,
+    `sync` and `receive`, which no model sees. A Branch is in one Session at a time.
 
     `branches` are the ones to begin with, and `default_branch` the one an operation uses when none is named:
     the first of them when it is left out, and a new one when there is none. `store` keeps the record of every
@@ -76,6 +80,8 @@ class Session(Node, Relational):
     user: SenderRecipient | None = None
 
     _exchange: Exchange = PrivateAttr()
+    _shared: tuple[list[BeforeFn], list[AfterFn]] = PrivateAttr()
+    _bus: Bus | None = PrivateAttr(None)
     _observer: SessionObserver | None = PrivateAttr(None)
     _hooks: HookBus | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
@@ -100,6 +106,7 @@ class Session(Node, Relational):
 
             exchange = Exchange()
         self._exchange = exchange
+        self._shared = ([], [])
         self._memory = memory
         self._store = run_store(store)
         held = list(self.branches)
@@ -130,6 +137,26 @@ class Session(Node, Relational):
 
             self._store = MemoryStore()
         return self._store
+
+    @property
+    def bus(self) -> Bus:
+        """What happens on every Branch here, as events by kind. Each has the Branch's id as `branch` in its
+        payload. `bus.events(pattern)` are the last ones, kept in memory alone."""
+        if self._bus is None:
+            from lionagi.runtime.bus import Bus
+
+            self._bus = Bus()
+        return self._bus
+
+    @property
+    def befores(self) -> list[BeforeFn]:
+        """The functions given to `before`, in the order they are asked. Remove one to have it asked no more."""
+        return self._shared[0]
+
+    @property
+    def afters(self) -> list[AfterFn]:
+        """The functions given to `after`, in the order they are called."""
+        return self._shared[1]
 
     @property
     def observer(self) -> SessionObserver:
@@ -169,13 +196,15 @@ class Session(Node, Relational):
                 self.branches.include(branch)
             branch._owning_session_id = self.id
             branch.user = self.id
+            branch._shared = self._shared
+            branch._heard_by = self._hears(str(branch.id))
             branch._observer = self.observer
             if self._hooks is not None:
                 branch.attach_hook_bus(self._hooks)
             if branch._memory is None:
                 branch._memory = self.memory
             branch._store_from = lambda: self.store
-            _take_store(branch)
+            _settle(branch)
             branch._operations = self._operations
             if not self.exchange.has(branch.id):
                 self.exchange.register(branch.id)
@@ -228,8 +257,8 @@ class Session(Node, Relational):
         return default
 
     def remove_branch(self, branch: ID.Ref) -> None:
-        """Lets a Branch go, with its messages, its logs, its memory and the store its runs are in. It may
-        join another Session."""
+        """Lets a Branch go, with its messages, its logs, its memory and the store its runs are in, and without
+        the Session's hooks. It may join another Session."""
         uid = ID.get_id(branch)
         if uid not in self.branches:
             raise ItemNotFoundError(f"Branch {uid} does not exist.")
@@ -237,8 +266,9 @@ class Session(Node, Relational):
         self.branches.exclude(gone)
         self.exchange.unregister(gone.id)
         gone._owning_session_id = None
-        gone._observer = gone._store_from = None
-        _take_store(gone)
+        gone._shared = ([], [])
+        gone._observer = gone._store_from = gone._heard_by = None
+        _settle(gone)
         gone._operations = {}
         gone.attach_hook_bus(None)
         if gone.user == self.id:
@@ -427,7 +457,29 @@ class Session(Node, Relational):
         """Delivers what everyone sent. Answers how many messages that was."""
         return await self.exchange.sync()
 
-    # --- events -------------------------------------------------------------------------------
+    # --- hooks and events ---------------------------------------------------------------------
+
+    def before(self, fn: BeforeFn) -> BeforeFn:
+        """`Branch.before` for every Branch here, those that join later and the clones of them included. It is
+        asked ahead of a Branch's own."""
+        self.befores.append(fn)
+        return fn
+
+    def after(self, fn: AfterFn) -> AfterFn:
+        """`Branch.after` for every Branch here, ahead of a Branch's own."""
+        self.afters.append(fn)
+        return fn
+
+    def on(self, pattern: str) -> Callable[[Handler], Handler]:
+        """Calls the function it decorates with each event whose kind matches: a kind, the beginning of kinds up
+        to a dot, such as `command.`, or `*`. An async one is not waited for. `bus.drain` waits."""
+        return self.bus.on(pattern)
+
+    def _hears(self, branch: str) -> Callable[[Event], None]:
+        def forward(event: Event) -> None:
+            self.bus.emit(event.kind, **{**event.payload, "branch": branch})
+
+        return forward
 
     def observe(
         self,

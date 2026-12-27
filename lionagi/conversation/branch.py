@@ -60,7 +60,8 @@ if TYPE_CHECKING:
     from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
     from lionagi.protocols.memory import MemoryStore
     from lionagi.protocols.messages import ActionRequest
-    from lionagi.runtime.actor import Actor, Backend
+    from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn
+    from lionagi.runtime.bus import Event
     from lionagi.runtime.runstore import RunStore
     from lionagi.session.control import LoopControl, LoopDirective
 
@@ -122,7 +123,13 @@ class Branch(Element, Relational):
     _models: Models = PrivateAttr()
     _tools: ActionManager | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
-    # what a Session gives its Branches: who hears their events and the bus their hooks are on
+    # what a Session gives its Branches: its before and after hooks, what is called with each event of the
+    # actor's bus, and what ends that. Then who hears their signals and the bus their 1.x hooks are on
+    _shared: tuple[list[BeforeFn], list[AfterFn]] = PrivateAttr(
+        default_factory=quick_factory(lambda: ([], []))
+    )
+    _heard_by: Callable[[Event], None] | None = PrivateAttr(None)
+    _unheard: Callable[[], None] | None = PrivateAttr(None)
     _observer: Any = PrivateAttr(None)
     _hooks: HookBus | None = PrivateAttr(None)
     _owning_session_id: Any = PrivateAttr(None)
@@ -322,11 +329,24 @@ class Branch(Element, Relational):
 
     @property
     def actor(self) -> Actor:
-        """What runs this Branch's chats, operations and tools. A function given to its `before` sees each tool
-        call and may change or refuse it, and one given to its `after` may change the result."""
+        """What runs this Branch's chats, operations and tools. Its `bus` tells what happens on this Branch."""
         from ._chat import actor_of
 
         return actor_of(self)
+
+    def before(self, fn: BeforeFn) -> BeforeFn:
+        """Calls `fn(run, call, arguments)` before each tool call, with the validated arguments. It lets the call
+        be made by returning None, refuses it by returning the reason, which the model reads, and changes the
+        arguments by returning a dict of them. One that raises refuses. A decorator, and `fn` may be async.
+
+        The Session's are asked first. A clone has the same ones."""
+        return self.actor.before(fn)
+
+    def after(self, fn: AfterFn) -> AfterFn:
+        """Calls `fn(run, call, arguments, result)` after each tool that ran, whether it failed or not. It keeps
+        the result by returning None and replaces it by returning another `Result`. When it raises, the result
+        stands. A decorator, and `fn` may be async."""
+        return self.actor.after(fn)
 
     @property
     def memory(self) -> MemoryStore:

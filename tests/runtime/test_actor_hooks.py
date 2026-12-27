@@ -164,9 +164,11 @@ def test_a_before_hook_that_raises_refuses_the_command_and_the_model_reads_why()
     assert (
         r.ok is False
         and r.reason == "refused"
-        and r.error == "refused: broken failed, RuntimeError: gate down"
+        and r.error == "refused: broken failed, RuntimeError"
     )
-    assert "not executed:\n  a1: refused: broken failed, RuntimeError: gate down" in notices(out)
+    assert "not executed:\n  a1: refused: broken failed, RuntimeError\n" in notices(out)
+    assert "gate down" not in notices(out)  # nobody planned that text: it is on the record alone
+    assert out.record.get("a1").meta["hook_failures"] == ["broken: RuntimeError: gate down"]
 
 
 def test_an_after_hook_sees_every_result_and_may_replace_it_and_its_own_failure_is_told():
@@ -191,9 +193,12 @@ def test_an_after_hook_sees_every_result_and_may_replace_it_and_its_own_failure_
     assert r["a2"].ok is False and r["a2"].reason == "failed"  # the handler's own failure, seen too
     assert sorted(seen) == [("a1", True), ("a2", False)]
     assert (
-        "hooks failed (the commands ran; their results stand):\n  a2: flaky: RuntimeError: log full"
+        "hooks failed (the commands ran; their results stand):\n  a2: flaky: RuntimeError\n"
         in notices(out)
     )
+    assert "log full" not in notices(out)
+    assert out.record.get("a2").meta["hook_failures"] == ["flaky: RuntimeError: log full"]
+    assert "hook_failures" not in out.record.get("a1").meta
 
 
 def test_a_before_hooks_replacement_is_a_dict_or_the_specs_instance_rebuilt_through_its_validator(
@@ -341,9 +346,9 @@ def test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_ref
         and r["a1"].error == "refused: swap returned Boom, neither a dict nor Echo"
     )
     assert r["a2"].reason == "refused"
-    assert r["a2"].error.startswith(
-        "refused: swap failed, ValidationError: 1 validation error for Echo"
-    )
+    assert r["a2"].error == "refused: swap failed, ValidationError"
+    (failed,) = out.record.get("a2").meta["hook_failures"]
+    assert failed.startswith("swap: ValidationError: 1 validation error for Echo")
     assert [out.record.get(a).meta["execution"] for a in ("a1", "a2")] == ["not executed"] * 2
     assert r["a3"].ok and r["a3"].value == "three"
     assert r["a4"].ok and r["a4"].value == "four"
@@ -397,7 +402,7 @@ def test_the_request_entered_and_the_return_before_the_after_hooks_ride_the_entr
         "reason": None,
     }
     assert (
-        "hooks failed (the commands ran; their results stand):\n  g1: broken: RuntimeError: log full"
+        "hooks failed (the commands ran; their results stand):\n  g1: broken: RuntimeError\n"
         in notices(out)
     )
     (shown,) = [m for m in views[1] if m.name == entry.name]
@@ -501,3 +506,22 @@ def test_a_capture_copies_what_a_tuple_holds(store):
     )
     assert made[0][0] == ["kept"] and entry.meta["returned"]["value"] == (["kept"], "y")
     assert entry.meta["request"]["items"] == (["x"], "y") and entry.content.value == (["kept"], "y")
+
+
+def test_shared_hooks_are_asked_ahead_of_the_actors_own_and_the_lists_stay_the_givers():
+    actor, profile = make()
+    asked: list[str] = []
+    befores, afters = [], []
+    actor.shared = (befores, afters)
+    actor.before(lambda run, la, req: asked.append("own before"))
+    actor.after(lambda run, la, req, result: asked.append("own after"))
+    befores.append(lambda run, la, req: asked.append("shared before"))
+    afters.append(lambda run, la, req, result: asked.append("shared after"))
+    run(actor, profile, '<lact a1>echo(text="hi")</lact>')
+    in_order = ["shared before", "own before", "shared after", "own after"]
+    assert asked == in_order
+
+    befores.clear()
+    afters.clear()
+    run(actor, profile, '<lact a1>echo(text="hi")</lact>')
+    assert asked == [*in_order, "own before", "own after"]

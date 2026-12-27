@@ -12,6 +12,7 @@ import asyncio
 import inspect
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +31,9 @@ class Event:
 
 
 Handler = Callable[[Event], "Awaitable[None] | None"]
+
+# the buses whose handler the current context is in, or in a task that a handler started
+_HANDLING: ContextVar[tuple[Bus, ...]] = ContextVar("lionagi_bus_handling", default=())
 
 
 class Bus:
@@ -98,6 +102,7 @@ class Bus:
         # The awaitable itself is tracked, never a wrapper around it: cancelling a tracked task
         # cancels what the handler returned, and a coroutine cancelled before its first step is
         # closed, where a wrapper cancelled that early would never have awaited it.
+        token = _HANDLING.set((*_HANDLING.get(), self))  # the task copies the context it is made in
         try:
             task = asyncio.ensure_future(awaitable, loop=asyncio.get_running_loop())
         except (
@@ -105,6 +110,8 @@ class Bus:
         ) as e:  # a future bound to another loop: recorded, as a handler that raised
             self._failed(event, handler, e)
             return
+        finally:
+            _HANDLING.reset(token)
 
         def done(task: asyncio.Future) -> None:
             self.tasks.discard(task)
@@ -115,6 +122,9 @@ class Bus:
         task.add_done_callback(done)
 
     async def drain(self) -> None:
+        """Waits for the handlers under way. In one of them it waits for nothing: it would wait for itself."""
+        if any(bus is self for bus in _HANDLING.get()):
+            return
         while self.tasks:
             await asyncio.gather(*list(self.tasks), return_exceptions=True)
             # A task that finished before drain looked has its done callback queued, and gathering

@@ -609,6 +609,31 @@ class DependencyAwareExecutor:
         self._signal_tasks.add(task)
         task.add_done_callback(self._signal_tasks.discard)
 
+    def _tell(self, kind: str, operation: Operation, name: str, **fields: Any) -> None:
+        """An event about one operation on the Session's bus (ADR-0161 D2)."""
+        branch = (
+            self.operation_branches.get(operation.id)
+            or self._default_branch
+            or self.session.default_branch
+        )
+        self.session.bus.emit(
+            f"flow.operation.{kind}",
+            branch=str(branch.id),
+            operation=str(operation.id),
+            name=name,
+            **fields,
+        )
+
+    def _tell_state(self, operation: Operation, name: str, status: str, elapsed: float) -> None:
+        self._tell(
+            status,
+            operation,
+            name,
+            elapsed=elapsed,
+            parent_id=operation.metadata.get("parent_id"),
+            depends_on=[str(node.id) for node in self._get_predecessors(operation)],
+        )
+
     def _emit_paused(self, operation: Operation) -> None:
         """Fire-and-forget NodePaused onto the session bus."""
 
@@ -620,6 +645,7 @@ class DependencyAwareExecutor:
             return NodePaused(op_id=op_id, name=name)
 
         self._emit_best_effort(_factory)
+        self._tell("paused", operation, self._display_name(operation)[0])
 
     def _display_name(self, operation: Operation) -> tuple[str, bool]:
         """Resolve a lifecycle-signal display name before a branch is bound:
@@ -690,6 +716,7 @@ class DependencyAwareExecutor:
         if operation.id in self._terminal_emitted:
             return
         self._terminal_emitted.add(operation.id)
+        self._tell_state(operation, branch_name, status, elapsed)
         self._emit_progress(str(operation.id), branch_name, status, elapsed, name_is_fallback)
 
     def _announce_queued(self, operation: Operation) -> None:
@@ -704,9 +731,9 @@ class DependencyAwareExecutor:
         from how far execution happened to get.
         """
         self._queued_announced[operation.id] = operation
-        if self.on_progress:
-            name, name_is_fallback = self._display_name(operation)
-            self._emit_progress(str(operation.id), name, "queued", 0.0, name_is_fallback)
+        name, name_is_fallback = self._display_name(operation)
+        self._tell_state(operation, name, "queued", 0.0)
+        self._emit_progress(str(operation.id), name, "queued", 0.0, name_is_fallback)
 
     def _cancel_announced_unfinished(self) -> None:
         """Settle every announced operation that never reached a terminal.
@@ -948,6 +975,7 @@ class DependencyAwareExecutor:
                 self._op_start_times[operation.id] = _time.monotonic()
                 self._started_ops.add(operation.id)
 
+                self._tell_state(operation, branch_name, "started", 0.0)
                 self._emit_progress(str(operation.id), branch_name, "started", 0, name_is_fallback)
                 if self.verbose:
                     logger.debug("Executing operation: %s", branch_name)
@@ -1758,6 +1786,10 @@ class ReactiveExecutor(DependencyAwareExecutor):
         name = self._display_name(emitter)[0] if emitter is not None else ""
 
         self._emit_node_escalated(op_id, name, reason, route, req)
+        if emitter is not None:
+            self._tell(
+                "escalated", emitter, name, reason=reason, route=route, escalation_request=req
+            )
 
         if route == "higher_tier" and emitter is not None and self._tg is not None:
             params = emitter.parameters if isinstance(emitter.parameters, dict) else {}
@@ -1991,22 +2023,22 @@ class ReactiveExecutor(DependencyAwareExecutor):
         def _factory() -> "Signal":
             from lionagi.session.signal import NodeSpawned  # noqa: PLC0415
 
-            instr = None
-            params = child.parameters
-            if isinstance(params, dict):
-                instr = params.get("instruction")
-            elif hasattr(params, "instruction"):
-                instr = getattr(params, "instruction", None)
+            return NodeSpawned(op_id=str(child.id), **fields)
 
-            return NodeSpawned(
-                op_id=str(child.id),
-                parent_id=str(emitter_id) if emitter_id is not None else None,
-                independent=independent,
-                assignee=child.metadata.get("assignee"),
-                instruction=str(instr)[:512] if instr is not None else None,
-            )
-
+        params = child.parameters
+        instr = (
+            params.get("instruction")
+            if isinstance(params, dict)
+            else getattr(params, "instruction", None)
+        )
+        fields = {
+            "parent_id": str(emitter_id) if emitter_id is not None else None,
+            "independent": independent,
+            "assignee": child.metadata.get("assignee"),
+            "instruction": str(instr)[:512] if instr is not None else None,
+        }
         self._emit_best_effort(_factory)
+        self._tell("spawned", child, self._display_name(child)[0], **fields)
 
     def _assign_injected_branch(
         self,
