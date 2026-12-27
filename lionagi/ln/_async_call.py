@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
@@ -32,9 +32,7 @@ _MODEL_LIKE = None
 
 __all__ = (
     "alcall",
-    "bcall",
     "AlcallParams",
-    "BcallParams",
 )
 
 
@@ -251,21 +249,6 @@ async def alcall(
     )
 
 
-async def bcall(
-    input_: list[Any],
-    func: Callable[..., T],
-    /,
-    batch_size: int,
-    **kwargs: Any,
-) -> AsyncGenerator[list[T | BaseException], None]:
-    """Process input in fixed-size batches via alcall; yields one result list per batch."""
-    input_ = to_list(input_, flatten=True, dropna=True)
-
-    for i in range(0, len(input_), batch_size):
-        batch = input_[i : i + batch_size]
-        yield await alcall(batch, func, **kwargs)
-
-
 @dataclass(slots=True, init=False, frozen=True, eq=False)
 class AlcallParams(Params):
     # ClassVar attributes
@@ -302,19 +285,3 @@ class AlcallParams(Params):
     async def __call__(self, input_: list[Any], func: Callable[..., T], **kw) -> list[T]:
         kwargs = {**self.default_kw(), **kw}
         return await alcall(input_, func, **kwargs)
-
-
-@dataclass(slots=True, init=False, frozen=True, eq=False)
-class BcallParams(AlcallParams):
-    _func: ClassVar[Any] = bcall
-
-    batch_size: int
-
-    async def __call__(self, input_: list[Any], func: Callable[..., T], **kw) -> list[T]:
-        kwargs = {**self.default_kw(), **kw}
-        # batch_size is positional in bcall; drop it to avoid a duplicate-arg TypeError.
-        kwargs.pop("batch_size", None)
-        results: list[T] = []
-        async for batch in bcall(input_, func, self.batch_size, **kwargs):
-            results.extend(batch)
-        return results

@@ -152,8 +152,8 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
     key. A function that writes events to a file or sends them somewhere leaves `args` out.
 
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
-tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit, and
-`cancelled` when its run ended before the call was made. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. `ending` is `failed`, `timed_out` or
+tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit,
+`cancelled` when its run ended before the call was made, and `failed` when an error came before it. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. `ending` is `failed`, `timed_out` or
 `cancelled`.
 
 ## Messages, and refusing a prompt

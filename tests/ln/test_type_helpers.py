@@ -7,7 +7,7 @@ from typing import Annotated, Any, Optional, Union
 import pytest
 from pydantic import BaseModel
 
-from lionagi.ln import is_pydantic_model_class, is_union_type, unwrap_optional
+from lionagi.ln import is_pydantic_model_class, is_union_type
 
 
 class Example(BaseModel):
@@ -66,9 +66,8 @@ def test_pydantic_class_check_handles_instance_type_error():
 def test_type_helpers_preserve_lazy_pydantic_import():
     code = (
         "import sys\n"
-        "from lionagi.ln import is_pydantic_model_class, unwrap_optional\n"
+        "from lionagi.ln import is_pydantic_model_class\n"
         "assert 'pydantic' not in sys.modules\n"
-        "assert unwrap_optional(int | None) is int\n"
         "assert is_pydantic_model_class(42) is False\n"
         "assert 'pydantic' not in sys.modules\n"
         "assert is_pydantic_model_class(int) is False\n"
@@ -78,31 +77,6 @@ def test_type_helpers_preserve_lazy_pydantic_import():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=30
     )
     assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize(
-    ("annotation", "expected"),
-    [
-        (Optional[Example], Example),
-        (Example | None, Example),
-        (None | int, int),
-        (Optional[str], str),
-        (Union[int, str, None], Union[int, str, None]),
-        (int | str, int | str),
-        (int, int),
-        (Example(), None),
-        (Any, Any),
-        (list[int], list[int]),
-        (None, None),
-        (type(None), type(None)),
-        (Annotated[Optional[int], "metadata"], Annotated[Optional[int], "metadata"]),
-        (Optional[Annotated[int, "metadata"]], Annotated[int, "metadata"]),
-    ],
-)
-def test_unwrap_optional_preserves_other_annotations(annotation, expected):
-    if isinstance(annotation, Example):
-        expected = annotation
-    assert unwrap_optional(annotation) == expected
 
 
 @pytest.mark.parametrize(

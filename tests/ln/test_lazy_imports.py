@@ -8,6 +8,7 @@ Covers targets 5+7 of the import-time optimization: `.concurrency` (anyio),
 cold `import lionagi` path but every public symbol must still resolve.
 """
 
+import os
 import subprocess
 import sys
 
@@ -51,6 +52,15 @@ def test_dir_includes_submodule_names():
     but were part of the pre-change public dir() surface and must stay visible."""
     d = set(dir(ln))
     assert {"concurrency", "fuzzy", "types"} <= d
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["from lionagi.ln import concurrency", "import lionagi.ln as ln; ln.concurrency.gather"],
+)
+def test_the_concurrency_module_is_imported_by_its_name_in_a_new_interpreter(line):
+    done = subprocess.run([sys.executable, "-c", line], env=dict(os.environ), capture_output=True)
+    assert done.returncode == 0, done.stderr[-300:]
 
 
 def test_concurrency_module_accessible_via_attribute():
@@ -112,14 +122,14 @@ def test_accessing_to_list_loads_to_list_module_only():
     assert out == "True False"
 
 
-def test_accessing_now_utc_loads_utils_and_anyio():
+def test_accessing_now_utc_loads_utils_and_no_anyio():
     code = (
         "import sys, lionagi.ln as ln\n"
         "_ = ln.now_utc()\n"
         "print('lionagi.ln._utils' in sys.modules, 'anyio' in sys.modules)\n"
     )
     out = _run_and_report(code)
-    assert out == "True True"
+    assert out == "True False"
 
 
 def test_lcall_does_not_eagerly_load_to_list_module():

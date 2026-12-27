@@ -5,19 +5,17 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = (
     "EscalationRequest",
     "SpawnRequest",
-    "SPAWN_ALLOWED_OPERATIONS",
 )
 
 
 _SpawnOperation = Literal["operate", "chat", "communicate", "ReAct"]
-SPAWN_ALLOWED_OPERATIONS: frozenset[str] = frozenset(get_args(_SpawnOperation))
 
 
 class _EmissionModel(BaseModel):

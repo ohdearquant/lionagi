@@ -18,10 +18,8 @@ from .pile import Pile, _serialize_records
 
 __all__ = (
     "DataLoggerConfig",
-    "LogManagerConfig",
     "Log",
     "DataLogger",
-    "LogManager",
     "redact_binary_content",
 )
 
@@ -435,8 +433,5 @@ class DataLogger:
         """Construct a DataLogger from a DataLoggerConfig."""
         return cls(_config=config, logs=logs)
 
-
-LogManagerConfig = DataLoggerConfig
-LogManager = DataLogger
 
 # File: lionagi/protocols/generic/log.py

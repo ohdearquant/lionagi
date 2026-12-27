@@ -13,12 +13,9 @@ __all__ = (
     "Relational",
     "Sendable",
     "Observable",
-    "Communicatable",
     "Condition",
     "Collective",
     "Ordering",
-    "Composable",
-    "Composed",
 )
 
 
@@ -61,30 +58,6 @@ class Observable(Protocol):
     def id(self) -> object:
         """Unique, durable identifier."""
         ...
-
-
-class Composable(ABC):  # noqa: B024
-    """A item that can be composed into a composed entity."""
-
-
-class Composed(ABC):
-    @classmethod
-    @abstractmethod
-    def compose(cls, members: tuple[Composable, ...]):
-        """Compose from components."""
-
-
-class Communicatable(ABC):
-    """Communicatable must define 'mailbox' and send/receive methods.
-
-    Concrete communicatables are Elements and therefore structurally Observable
-    (they expose an ``id``); this ABC does not inherit the Observable protocol,
-    it composes with it by capability.
-    """
-
-    @abstractmethod
-    def send(self, *args, **kwargs):
-        pass
 
 
 class Condition(ABC):

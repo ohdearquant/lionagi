@@ -217,16 +217,9 @@ def test_a_fenced_block_that_does_not_parse_still_counts_toward_the_result():
     assert extract_json('```json {not json} ``` and ```json {"b": 2} ```') == [{"b": 2}]
 
 
-def test_a_reply_with_a_stray_json_span_beside_its_block_validates():
-    from pydantic import BaseModel
-
-    from lionagi.ln.fuzzy._fuzzy_validate import fuzzy_validate_pydantic
-
-    class Count(BaseModel):
-        n: int
-
+def test_a_stray_json_span_beside_a_block_leaves_the_block():
     text = 'Result:\n```json\n{"n": 3}\n```\nwrapped in ```json``` as asked'
-    assert fuzzy_validate_pydantic(text, Count) == Count(n=3)
+    assert extract_json(text) == {"n": 3}
 
 
 def test_a_block_whose_fences_share_its_lines_is_still_read():

@@ -122,7 +122,7 @@ existing warning-level diagnostics remain visible in the CI summary and the
 5. **Reuse before you create**: prefer existing abstractions
    (`lionagi.ln` utilities, `Pile`/`Progression`/`Element`, `iModel`) over
    introducing parallel ones. Prefer LionAGI-native primitives over naked
-   stdlib/third-party calls when a local helper exists (`alcall`/`bcall` over
+   stdlib/third-party calls when a local helper exists (`alcall` over
    raw gather loops, `json_dumps`/`fuzzy_json` over direct `json` on
    model/provider payloads, `now_utc`/`to_uuid` over ad hoc time/UUID handling).
    Keep changes surgical.

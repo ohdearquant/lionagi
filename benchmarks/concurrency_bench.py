@@ -16,15 +16,9 @@ import anyio
 
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
-_sym = soft_import(
-    "lionagi.ln.concurrency",
-    ["CompletionStream", "bounded_map", "create_task_group", "gather", "race"],
-)
-CompletionStream = _sym["CompletionStream"]
-bounded_map = _sym["bounded_map"]
+_sym = soft_import("lionagi.ln.concurrency", ["create_task_group", "gather"])
 create_task_group = _sym["create_task_group"]
 gather = _sym["gather"]
-race = _sym["race"]
 
 
 @dataclass
@@ -74,47 +68,6 @@ def scenario_gather_100_yield() -> Callable[[], Coroutine[Any, Any, Any]]:
     return _run
 
 
-def scenario_bounded_map_2000_limit_100() -> Callable[[], Coroutine[Any, Any, Any]]:
-    async def _run():
-        async def mapper(x: int):
-            # Async no-op to measure scheduler+pattern overhead
-            await anyio.sleep(0)
-            return x
-
-        await bounded_map(mapper, range(2000), limit=100)
-
-    return _run
-
-
-def scenario_completion_stream_1000_limit_100() -> Callable[[], Coroutine[Any, Any, Any]]:
-    async def _run():
-        async def work(i: int):
-            await anyio.sleep(0)
-            return i
-
-        aws = [work(i) for i in range(1000)]
-        async with CompletionStream(aws, limit=100) as stream:
-            async for _ in stream:
-                pass
-
-    return _run
-
-
-def scenario_race_first_completion_10() -> Callable[[], Coroutine[Any, Any, Any]]:
-    async def _run():
-        async def fast():
-            await anyio.sleep(0)
-            return 1
-
-        async def slow():
-            await anyio.sleep(0.01)
-            return 2
-
-        await race(*(fast(), *(slow() for _ in range(9))))
-
-    return _run
-
-
 def scenario_cancel_propagation_500() -> Callable[[], Coroutine[Any, Any, Any]]:
     async def _run():
         async def bad():
@@ -154,13 +107,6 @@ _SCENARIO_SPECS: list[
     tuple[str, Callable[[], Callable[[], Coroutine[Any, Any, Any]]], tuple[str, ...]]
 ] = [
     ("gather_100_yield", scenario_gather_100_yield, ("gather",)),
-    ("bounded_map_2000_limit_100", scenario_bounded_map_2000_limit_100, ("bounded_map",)),
-    (
-        "completion_stream_1000_limit_100",
-        scenario_completion_stream_1000_limit_100,
-        ("CompletionStream",),
-    ),
-    ("race_first_completion_10", scenario_race_first_completion_10, ("race",)),
     ("cancel_propagation_500", scenario_cancel_propagation_500, ("create_task_group",)),
     ("taskgroup_start_1000_noop", scenario_taskgroup_start_1000_noop, ("create_task_group",)),
 ]

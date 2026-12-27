@@ -94,18 +94,6 @@ model's commands go to a bus of their own, and `_Acting._heard` passes on what t
 immediately rather than clearing the signal and looping forever. Construct a
 fresh `Exchange` for a new run instead of reusing a stopped one.
 
-## `libs/`
-
-**`path_safety.py`** — `is_protected_name`: matches protected basenames
-**case-insensitively**, because default macOS/Windows volumes are
-case-insensitive filesystems — a case-sensitive check can be bypassed with
-`.ENV` resolving to the same file as `.env`. `resolve_workspace_path`
-checks: expanduser, symlink detection pre-resolve, containment, denied names;
-raises `PermissionError` on violation. Validation is check-time only (TOCTOU):
-a concurrent filesystem mutation between check and later I/O (e.g. swapping a
-file for a symlink) is out of scope — callers needing a stronger guarantee
-must do final I/O through a root-anchored, no-follow file descriptor.
-
 ## `ln/`
 
 **`types/_pydantic.py`** — the pydantic field, validators and model a `Spec` or an
@@ -117,22 +105,6 @@ identity**, so two classes of one name and shape stay apart. An entry holds its
 model weakly and leaves with the last user of the class. `_build_model` is
 deliberately **uncached**: a `FieldInfo` and a validator can be mutable, and a
 declaration that holds a mutable value gets no key and a new class each time.
-
-**`concurrency/utils.py`** — SIGTERM/SIGINT handling around `run_async`.
-`_SIGTERM_RECEIVED` is a process-wide latch set by the SIGTERM handler the
-moment the signal arrives; `SigtermInterrupt` is raised only after the worker
-thread has joined, so `sigterm_received()` lets a program tell an external
-SIGTERM from a cancellation of its own.
-`SigtermInterrupt` deliberately subclasses `BaseException`, not
-`KeyboardInterrupt` (the SIGINT/user convention) — so a bare
-`except Exception:` can't silently swallow it. `run_async` installs temporary
-SIGINT/SIGTERM handlers on the main thread that cancel the inner asyncio task
-via `call_soon_threadsafe`: SIGINT's default raises `KeyboardInterrupt` in
-`join()`, orphaning the child thread; SIGTERM's default is immediate process termination with no
-unwind, so without a handler an external SIGTERM (timeout supervisor,
-process-group kill) is silent. In `_runner`, if a signal latched before the
-future existed, cancel immediately rather than running to completion (the
-only path for SIGTERM, whose default disposition isn't callable as fallback).
 
 **`_ssrf.py`** — `_CANONICAL_LOCAL_HOSTS`: only the exact strings
 `"localhost"`, `"127.0.0.1"`, `"::1"` are accepted for `allow_local=True`.
@@ -154,11 +126,6 @@ by content identity + revision, served only when the stored content **is**
 the current content object — an `id()`-based key alone could cross-wire two
 content objects with non-overlapping lifetimes that happen to reuse the same
 address.
-
-**`generic/processor.py`** — `Processor.process`: dequeues and processes
-events up to available capacity. Denied events are either terminal
-(`SKIPPED`) or deferred (re-enqueued); the cycle stops when all queued events
-have been deferred, to avoid busy-spin.
 
 **`messages/instruction.py`** — `_DATA_IMAGE_RE`: only a bitmap MIME
 allowlist is accepted for inline image data URIs, payload must be non-empty

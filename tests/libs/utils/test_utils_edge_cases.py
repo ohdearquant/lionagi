@@ -15,10 +15,8 @@ import pytest
 from lionagi.ln import _utils as lu
 from lionagi.ln._utils import (
     _ALLOWED_MODULE_PREFIXES,
-    acreate_path,
     async_synchronized,
     coerce_created_at,
-    extract_types,
     load_type_from_string,
     register_type_prefix,
     synchronized,
@@ -71,40 +69,6 @@ class TestLoadTypeFromString:
         # `now_utc` is a function, not a type.
         with pytest.raises(ValueError, match="Failed to load"):
             load_type_from_string("lionagi.ln._utils.now_utc")
-
-
-class TestExtractTypes:
-    def test_single_type(self):
-        assert extract_types(int) == {int}
-
-    def test_union_types(self):
-        result = extract_types(Union[int, str])
-        assert result == {int, str}
-
-    def test_pep604_union(self):
-        result = extract_types(int | str)
-        assert result == {int, str}
-
-    def test_list_of_types(self):
-        result = extract_types([int, str])
-        assert result == {int, str}
-
-    def test_list_with_union(self):
-        result = extract_types([Union[int, str], float])
-        assert result == {int, str, float}
-
-    def test_set_of_types(self):
-        result = extract_types({int, str})
-        assert result == {int, str}
-
-    def test_set_with_union(self):
-        result = extract_types({Union[int, str]})
-        assert result == {int, str}
-
-    def test_tuple_and_frozenset_are_one_item(self):
-        # a tuple or a frozenset is one item; a set or a list is unpacked into its members
-        assert extract_types((int, str)) == {(int, str)}
-        assert extract_types(frozenset({int, str})) == {frozenset({int, str})}
 
 
 class TestToUuid:
@@ -243,23 +207,5 @@ class TestAsyncSynchronizedDecorator:
             c = AsyncCounter()
             assert await c.inc(3) == 3
             assert await c.inc(4) == 7
-
-        anyio.run(main)
-
-
-class TestAcreatePathTimeout:
-    def test_timeout_raises(self, tmp_path):
-        # Force timeout by requesting 0 seconds — the sleep in async mkdir/exists
-        # will never complete within that window.
-        async def main():
-            with pytest.raises(TimeoutError, match="timed out"):
-                await acreate_path(str(tmp_path), "f.txt", timeout=0.0)
-
-        anyio.run(main)
-
-    def test_timeout_none_passes_through(self, tmp_path):
-        async def main():
-            path = await acreate_path(str(tmp_path), "f.txt", timeout=None)
-            assert str(path).endswith("f.txt")
 
         anyio.run(main)

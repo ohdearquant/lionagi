@@ -12,7 +12,6 @@ from typing import Any, TypeVar
 import anyio
 import anyio.abc
 
-T = TypeVar("T")
 R = TypeVar("R")
 
 __all__ = (

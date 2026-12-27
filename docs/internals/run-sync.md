@@ -56,7 +56,7 @@ result = await run_sync(bound, "input")
 Other keywords, including `cancellable`, remain callable arguments.
 `run_sync` does not expose AnyIO's deprecated `cancellable` control alias.
 
-Batch processing through `alcall`/`bcall` prebinds its target arguments before offloading. Their
+Batch processing through `alcall` prebinds its target arguments before offloading. Their
 callable keyword arguments therefore keep their existing meaning, including
 names that match offload controls. Async targets continue to receive those
 arguments directly. Set offload controls through a direct `run_sync` call

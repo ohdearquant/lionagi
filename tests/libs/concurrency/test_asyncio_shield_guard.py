@@ -1,9 +1,8 @@
-"""No code under lionagi/ calls ``asyncio.shield`` except the helper.
+"""No code under lionagi/ outside the runtime calls ``asyncio.shield``.
 
 On CPython 3.14.7 and 3.14.8, ``asyncio.shield`` reports the inner future's failure to the
 event loop's exception handler when the awaiting caller was cancelled first, and the default
-handler logs the exception text. ``lionagi.ln.concurrency.errors.shield_quietly`` is the one
-place that shields an awaitable without that report, so every other site goes through it.
+handler logs the exception text.
 """
 
 from __future__ import annotations
@@ -13,10 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_TREES = ("lionagi",)
-HELPER_NAME = "shield_quietly"
-HELPER_MODULE = "lionagi/ln/concurrency/errors.py"
-# The runtime imports nothing of lionagi outside itself (ADR-0147 Amendment 1 A1, enforced by
-# tests/runtime/test_dependence.py), so it cannot reach the helper and is outside this guard.
+# tests/runtime holds the runtime to its own rules.
 STANDALONE = "lionagi/runtime/"
 
 
@@ -25,7 +21,7 @@ def _asyncio_shield_lines(tree: ast.AST) -> list[int]:
 
     Covers ``asyncio.shield``, ``asyncio.tasks.shield``, ``import asyncio as alias`` followed by
     ``alias.shield`` and ``from asyncio import shield [as alias]``. A ``shield`` that does not come
-    from asyncio (the AnyIO one in ``lionagi.ln.concurrency``, a ``shield=True`` keyword) is not
+    from asyncio (a function of that name, a ``shield=True`` keyword) is not
     reported.
     """
     asyncio_names: set[str] = set()
@@ -72,39 +68,9 @@ def _source_files() -> list[Path]:
     )
 
 
-def _helper_span(tree: ast.AST) -> range | None:
-    """Lines of the module-level helper definition, or None when the module does not define it."""
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == HELPER_NAME:
-            return range(node.lineno, node.end_lineno + 1)
-    return None
-
-
-def _scan() -> tuple[list[str], list[str]]:
-    """Return (modules that define the helper, 'path:line' of every asyncio.shield outside it)."""
-    definers = []
-    offenders = []
-    for path in _source_files():
-        relative = path.relative_to(ROOT).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
-        span = _helper_span(tree)
-        if span is not None:
-            definers.append(relative)
-        offenders.extend(
-            f"{relative}:{line}"
-            for line in _asyncio_shield_lines(tree)
-            if span is None or line not in span
-        )
-    return definers, offenders
-
-
-def test_scan_finds_the_helper_module_and_reads_the_source_tree():
-    definers, _ = _scan()
-
-    assert definers == [HELPER_MODULE]
+def test_the_scan_leaves_out_the_runtime_alone():
     scanned = [path.relative_to(ROOT).as_posix() for path in _source_files()]
     assert any(path.startswith("lionagi/") for path in scanned)
-    # Only the standalone runtime is left out, and it exists to be left out.
     assert not any(path.startswith(STANDALONE) for path in scanned)
     assert any((ROOT / STANDALONE).rglob("*.py"))
 
@@ -128,9 +94,8 @@ def test_detector_reports_every_spelling_of_asyncio_shield():
 
 def test_detector_ignores_shields_that_are_not_asyncios():
     sources = [
-        "from lionagi.ln.concurrency import shield\nshield(work)\n",
+        "from elsewhere import shield\nshield(work)\n",
         "import anyio\nwith anyio.CancelScope(shield=True):\n    pass\n",
-        "from lionagi.ln.concurrency.errors import shield_quietly\nshield_quietly(work())\n",
         "import asyncio\nasyncio.wait_for(work(), 1)\n",
         "class Wrapper:\n    def shield(self):\n        pass\n\n\nWrapper().shield()\n",
     ]
@@ -138,10 +103,10 @@ def test_detector_ignores_shields_that_are_not_asyncios():
         assert _asyncio_shield_lines(ast.parse(source)) == [], source
 
 
-def test_no_asyncio_shield_outside_the_helper():
-    definers, offenders = _scan()
-
-    assert definers == [HELPER_MODULE]
-    assert offenders == [], (
-        f"use lionagi.ln.concurrency.errors.{HELPER_NAME} instead of asyncio.shield: {offenders}"
-    )
+def test_no_asyncio_shield():
+    offenders = [
+        f"{path.relative_to(ROOT).as_posix()}:{line}"
+        for path in _source_files()
+        for line in _asyncio_shield_lines(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+    assert offenders == [], f"asyncio.shield logs what it shields: {offenders}"

@@ -5,7 +5,7 @@ import pytest
 from lionagi._errors import ItemExistsError, ItemNotFoundError
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.flow import Flow
-from lionagi.protocols.generic.progression import Progression, prog
+from lionagi.protocols.generic.progression import Progression
 
 
 @pytest.fixture()
@@ -352,17 +352,3 @@ class TestProgressionValidateIndex:
         elems = [Element() for _ in range(3)]
         p = Progression(order=[e.id for e in elems])
         assert p._validate_index(3, allow_end=True) == 3
-
-
-class TestProgFactory:
-    def test_creates_named_progression(self):
-        elems = [Element() for _ in range(3)]
-        p = prog([e.id for e in elems], "my-prog")
-        assert isinstance(p, Progression)
-        assert p.name == "my-prog"
-        assert len(p) == 3
-
-    def test_creates_unnamed_progression(self):
-        p = prog([])
-        assert p.name is None
-        assert len(p) == 0

@@ -6,7 +6,6 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
-import os
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -27,12 +26,9 @@ except ImportError:
     _msgspec = None
 
 __all__ = (
-    "GENESIS_HASH",
     "HashAlgorithm",
     "MAX_HASH_INPUT_BYTES",
-    "compute_chain_hash",
     "compute_hash",
-    "hash_fd",
     "hash_file",
     "hash_obj",
 )
@@ -249,9 +245,6 @@ def hash_obj(data: Any, strict: bool = False) -> int:
 MAX_HASH_INPUT_BYTES = 10 * 1024 * 1024
 """Max hash input (10MB). DoS prevention."""
 
-GENESIS_HASH: str = "GENESIS"
-"""Sentinel for first entry in hash chain."""
-
 
 class HashAlgorithm(Enum):
     """SHA-2 and BLAKE2b algorithms for cryptographic integrity."""
@@ -313,34 +306,3 @@ def hash_file(
         while chunk := stream.read(chunk_size):
             hasher.update(chunk)
     return hasher.hexdigest()
-
-
-def hash_fd(
-    fd: int,
-    *,
-    algorithm: HashAlgorithm = HashAlgorithm.SHA256,
-    chunk_size: int = 1 << 20,
-) -> str:
-    """Hash an open descriptor from offset zero, then rewind it on success.
-
-    The descriptor stays open. Read/seek errors propagate without resetting its
-    position, matching ordinary descriptor operations.
-    """
-    if chunk_size <= 0:
-        raise ValueError("chunk_size must be positive")
-    hasher = algorithm.get_hasher()()
-    os.lseek(fd, 0, os.SEEK_SET)
-    while chunk := os.read(fd, chunk_size):
-        hasher.update(chunk)
-    os.lseek(fd, 0, os.SEEK_SET)
-    return hasher.hexdigest()
-
-
-def compute_chain_hash(
-    payload_hash: str,
-    previous_hash: str | None = None,
-    algorithm: HashAlgorithm = HashAlgorithm.SHA256,
-) -> str:
-    """Hash of ``"{payload_hash}:{previous_hash|GENESIS}"`` for tamper-evident chain linking."""
-    chain_input = f"{payload_hash}:{previous_hash or GENESIS_HASH}"
-    return compute_hash(chain_input, algorithm)

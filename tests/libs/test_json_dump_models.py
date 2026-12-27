@@ -8,13 +8,7 @@ from pathlib import Path
 
 import orjson
 
-from lionagi.ln._json_dump import (
-    get_orjson_default,
-    json_dumpb,
-    json_dumps,
-    json_lines_iter,
-    make_options,
-)
+from lionagi.ln._json_dump import get_orjson_default, json_dumpb, json_dumps, make_options
 
 
 # Test fixtures and helpers
@@ -193,58 +187,3 @@ def test_passthrough_datetime_option():
     data = orjson.loads(result)
     assert isinstance(data, str)
     assert "2024-01-01" in data
-
-
-def test_json_lines_iter_basic():
-    """Test json_lines_iter with basic data."""
-    data = [{"a": 1}, {"b": 2}, {"c": 3}]
-    lines = list(json_lines_iter(data))
-
-    assert len(lines) == 3
-    for line in lines:
-        assert isinstance(line, bytes)
-        assert line.endswith(b"\n")
-
-
-def test_json_lines_iter_with_sets():
-    """Test json_lines_iter with sets."""
-    data = [{"values": {1, 2, 3}}, {"values": {4, 5}}]
-    lines = list(json_lines_iter(data, deterministic_sets=True))
-
-    assert len(lines) == 2
-    for line in lines:
-        obj = orjson.loads(line)
-        assert isinstance(obj["values"], list)
-
-
-def test_json_lines_iter_with_custom_default():
-    """Test json_lines_iter with custom default function."""
-
-    def custom_default(obj):
-        if isinstance(obj, ComplexObject):
-            return obj.value
-        raise TypeError("Not serializable")
-
-    data = [ComplexObject(1), ComplexObject(2)]
-    lines = list(json_lines_iter(data, default=custom_default))
-
-    assert len(lines) == 2
-    assert orjson.loads(lines[0]) == 1
-    assert orjson.loads(lines[1]) == 2
-
-
-def test_json_lines_iter_with_options():
-    """Test json_lines_iter with custom options."""
-    opt = orjson.OPT_SORT_KEYS
-    data = [{"b": 2, "a": 1}, {"d": 4, "c": 3}]
-    lines = list(json_lines_iter(data, options=opt))
-
-    assert len(lines) == 2
-    for line in lines:
-        assert line.endswith(b"\n")
-
-
-def test_json_lines_iter_empty():
-    """Test json_lines_iter with empty iterable."""
-    lines = list(json_lines_iter([]))
-    assert len(lines) == 0

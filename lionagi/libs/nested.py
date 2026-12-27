@@ -1,8 +1,6 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from collections import deque
-from collections.abc import Mapping, Sequence
 from typing import Any
 
 from lionagi.ln import Undefined
@@ -159,70 +157,6 @@ def npop(
         raise
 
 
-def flatten(
-    data: Any,
-    *,
-    sep: str = "|",
-    max_depth: int | None = None,
-) -> dict[str, Any]:
-    """Flatten nested dict/list to flat dict with sep-joined path keys."""
-    result: dict[str, Any] = {}
-    stack: deque[tuple[Any, tuple[str, ...], int]] = deque([(data, (), 0)])
-    while stack:
-        obj, parent_key, depth = stack.pop()
-        if max_depth is not None and depth >= max_depth:
-            key_str = sep.join(parent_key)
-            result[key_str] = obj
-            continue
-        if isinstance(obj, Mapping):
-            for k, v in obj.items():
-                new_key = parent_key + (str(k),)
-                if isinstance(v, (Mapping, Sequence)) and not isinstance(
-                    v, (str, bytes, bytearray)
-                ):
-                    stack.appendleft((v, new_key, depth + 1))
-                else:
-                    result[sep.join(new_key)] = v
-        elif isinstance(obj, Sequence) and not isinstance(obj, (str, bytes, bytearray)):
-            for i, v in enumerate(obj):
-                new_key = parent_key + (str(i),)
-                if isinstance(v, (Mapping, Sequence)) and not isinstance(
-                    v, (str, bytes, bytearray)
-                ):
-                    stack.appendleft((v, new_key, depth + 1))
-                else:
-                    result[sep.join(new_key)] = v
-        else:
-            key_str = sep.join(parent_key) if parent_key else ""
-            result[key_str] = obj
-    return result
-
-
-def unflatten(data: dict[str, Any], sep: str = "|") -> dict[str, Any]:
-    """Reverse flatten; auto-detects list keys (consecutive integer strings)."""
-
-    def _convert(d: dict) -> dict | list:
-        if d and all(k.isdigit() for k in d):
-            if all(str(i) in d for i in range(len(d))):
-                return [
-                    _convert(d[str(i)]) if isinstance(d[str(i)], dict) else d[str(i)]
-                    for i in range(len(d))
-                ]
-            return {k: _convert(v) if isinstance(v, dict) else v for k, v in d.items()}
-        return {k: _convert(v) if isinstance(v, dict) else v for k, v in d.items()}
-
-    intermediate: dict[str, Any] = {}
-    for key, value in data.items():
-        parts = key.split(sep)
-        current = intermediate
-        for part in parts[:-1]:
-            if part not in current:
-                current[part] = {}
-            current = current[part]
-        current[parts[-1]] = value
-    return _convert(intermediate)
-
-
 def deep_update(original: dict[Any, Any], update: dict[Any, Any]) -> dict[Any, Any]:
     """Recursive dict merge; nested dicts merge, other values overwrite."""
     for key, value in update.items():
@@ -233,33 +167,10 @@ def deep_update(original: dict[Any, Any], update: dict[Any, Any]) -> dict[Any, A
     return original
 
 
-def deep_merge(base: dict, override: dict, *, mutate: bool = False) -> dict:
-    """Deep merge override into base; mutate=True merges in-place and concatenates lists, False returns new dict."""
-    if mutate:
-        for k, v in override.items():
-            if k in base and isinstance(base[k], dict) and isinstance(v, dict):
-                deep_merge(base[k], v, mutate=True)
-            elif mutate and k in base and isinstance(base[k], list) and isinstance(v, list):
-                base[k] = base[k] + v
-            else:
-                base[k] = v
-        return base
-    merged = dict(base)
-    for k, v in override.items():
-        if k in merged and isinstance(merged[k], dict) and isinstance(v, dict):
-            merged[k] = deep_merge(merged[k], v, mutate=False)
-        else:
-            merged[k] = v
-    return merged
-
-
 __all__ = [
     "get_target_container",
     "nget",
     "nset",
     "npop",
-    "flatten",
-    "unflatten",
     "deep_update",
-    "deep_merge",
 ]

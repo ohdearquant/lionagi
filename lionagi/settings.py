@@ -378,11 +378,11 @@ def merge_settings_layers(
     """Merge *layers* in order, and record the file behind each part of the result.
 
     The one merge :func:`load_settings` uses, so a reader that names where a setting came
-    from reads the value a run uses rather than working the files out again. The rules are
-    ``deep_merge(mutate=True)``'s: mappings merge key by key, two lists concatenate, and
-    anything else replaces, which ``tests/test_settings_merge.py`` holds it to. The record has
-    the value's shape: a mapping for each mapping, a
-    list holding one file per element for each list, and a file for anything else.
+    from reads the value a run uses rather than working the files out again. Mappings merge
+    key by key, two lists concatenate, and anything else replaces, which
+    ``tests/test_settings_merge.py`` holds it to. The record has the value's shape: a mapping
+    for each mapping, a list holding one file per element for each list, and a file for
+    anything else.
     """
     merged: dict[str, Any] = {}
     sources: dict[str, Any] = {}

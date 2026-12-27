@@ -6,7 +6,6 @@ from .event import Event, EventStatus, Execution
 from .flow import Flow
 from .log import DataLogger, DataLoggerConfig, Log
 from .pile import Pile
-from .processor import Executor, Processor
 from .progression import Progression
 
 __all__ = (
@@ -20,7 +19,5 @@ __all__ = (
     "DataLoggerConfig",
     "Pile",
     "Progression",
-    "Processor",
-    "Executor",
     "EventStatus",
 )

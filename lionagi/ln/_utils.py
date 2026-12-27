@@ -8,7 +8,6 @@ import copy as _copy
 import importlib
 import importlib.util
 import inspect
-import math
 import re
 import types
 import uuid
@@ -17,7 +16,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path as StdPath
-from types import UnionType
 from typing import (
     Annotated,
     Any,
@@ -30,20 +28,15 @@ from typing import (
 )
 from uuid import UUID
 
-from anyio import Path as AsyncPath
-
 P = ParamSpec("P")
 R = TypeVar("R")
 T = TypeVar("T")
 
 __all__ = (
-    "acreate_path",
     "async_synchronized",
     "coerce_created_at",
     "copy",
     "create_path",
-    "extract_types",
-    "get_bins",
     "import_module",
     "is_import_installed",
     "is_pydantic_model_class",
@@ -51,14 +44,11 @@ __all__ = (
     "is_union_type",
     "load_type_from_string",
     "now_utc",
-    "parse_duration",
     "quick_factory",
     "register_type_prefix",
-    "short_id",
     "synchronized",
     "to_uuid",
     "union_members",
-    "unwrap_optional",
 )
 
 
@@ -82,58 +72,6 @@ def quick_factory(factory: Callable[[], T]) -> Callable[[], T]:
     return make
 
 
-def short_id(n: int = 12) -> str:
-    """Return the first ``n`` hex digits of a random UUID4, for ``1 <= n <= 32``."""
-    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 32:
-        raise ValueError("short_id length must be an integer from 1 to 32")
-    return uuid.uuid4().hex[:n]
-
-
-def parse_duration(
-    spec: str,
-    *,
-    allow_bare_seconds: bool = False,
-    allow_float: bool = False,
-    max_seconds: float | None = None,
-) -> float:
-    """Parse a positive, finite duration with lowercase ``s``, ``m``, ``h`` or ``d``.
-
-    Numeric values use integer syntax unless ``allow_float`` is enabled. Bare
-    seconds require ``allow_bare_seconds``. Surrounding whitespace is ignored;
-    the optional positive, finite maximum is inclusive. Invalid input raises
-    ``ValueError``.
-    """
-    if not isinstance(spec, str) or not (value := spec.strip()):
-        raise ValueError("duration must be a non-empty string")
-    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-    if value[-1] in units:
-        multiplier = units[value[-1]]
-        value = value[:-1]
-    elif allow_bare_seconds:
-        multiplier = 1
-    else:
-        raise ValueError("duration requires a lowercase unit: s, m, h or d")
-    if value != value.strip():
-        raise ValueError("duration cannot contain whitespace before its unit")
-    if max_seconds is not None:
-        if isinstance(max_seconds, bool) or not math.isfinite(max_seconds) or max_seconds <= 0:
-            raise ValueError("max_seconds must be positive and finite")
-    try:
-        number = float(value) if allow_float else int(value)
-        scaled = number * multiplier
-    except (ValueError, OverflowError) as exc:
-        raise ValueError(f"invalid duration {spec!r}") from exc
-    if max_seconds is not None and scaled > max_seconds:
-        raise ValueError(f"duration exceeds maximum of {max_seconds} seconds")
-    try:
-        seconds = float(scaled)
-    except OverflowError as exc:
-        raise ValueError(f"invalid duration {spec!r}") from exc
-    if not math.isfinite(seconds) or seconds <= 0:
-        raise ValueError("duration must be positive and finite")
-    return seconds
-
-
 class _SafePath(NamedTuple):
     """Caller-facing spelling paired with the validated resolved candidate.
 
@@ -154,10 +92,10 @@ def _build_safe_path(
     timestamp_format: str | None,
     random_hash_digits: int,
 ) -> _SafePath:
-    """Shared, symlink-safe path construction for create_path/acreate_path.
+    """Symlink-safe path construction for create_path.
 
     See docs/internals/agent-runtime.md#safe-path-construction for the
-    containment/race-safety contract both constructors rely on.
+    containment/race-safety contract it relies on.
     """
     from lionagi.libs.path_safety import contain_and_resolve
 
@@ -230,79 +168,6 @@ def _build_safe_path(
     # directory (possibly extended with a slash-separated filename's subdir
     # component above) still carries the caller's relative representation.
     return _SafePath(directory / full_name, resolved_full_path)
-
-
-async def acreate_path(
-    directory: StdPath | AsyncPath | str,
-    filename: str,
-    extension: str | None = None,
-    timestamp: bool = False,
-    dir_exist_ok: bool = True,
-    file_exist_ok: bool = False,
-    time_prefix: bool = False,
-    timestamp_format: str | None = None,
-    random_hash_digits: int = 0,
-    timeout: float | None = None,
-) -> AsyncPath:
-    """Async create_path: same validation, same return contract.
-
-    Returns a path in the caller's own representation (relative in/out,
-    absolute in/out); pass an absolute directory for race-safety against a
-    concurrently mutating relative one. See
-    docs/internals/agent-runtime.md#safe-path-construction.
-    """
-    from .concurrency import move_on_after
-
-    async def _impl() -> AsyncPath:
-        safe_path = _build_safe_path(
-            StdPath(str(directory)),
-            filename,
-            extension,
-            timestamp,
-            time_prefix,
-            timestamp_format,
-            random_hash_digits,
-        )
-        resolved_path = AsyncPath(safe_path.resolved)
-
-        # mkdir and the existence check act on the validated resolved
-        # candidate, never on the caller-facing (possibly relative,
-        # symlink-redirectable) spelling — see _SafePath.
-        await resolved_path.parent.mkdir(parents=True, exist_ok=dir_exist_ok)
-
-        if await resolved_path.exists() and not file_exist_ok:
-            raise FileExistsError(
-                f"File {safe_path.caller_facing} already exists and file_exist_ok is False."
-            )
-
-        return AsyncPath(safe_path.caller_facing)
-
-    if timeout is None:
-        return await _impl()
-
-    with move_on_after(timeout) as cancel_scope:
-        result = await _impl()
-    if cancel_scope.cancelled_caught:
-        raise TimeoutError(f"acreate_path timed out after {timeout}s")
-    return result
-
-
-def get_bins(input_: list[str], upper: int) -> list[list[int]]:
-    """Bin string indices by cumulative length limit."""
-    current = 0
-    bins = []
-    current_bin = []
-    for idx, item in enumerate(input_):
-        if current + len(item) < upper:
-            current_bin.append(idx)
-            current += len(item)
-        else:
-            bins.append(current_bin)
-            current_bin = [idx]
-            current = len(item)
-    if current_bin:
-        bins.append(current_bin)
-    return bins
 
 
 def import_module(
@@ -407,29 +272,6 @@ def load_type_from_string(type_str: str) -> type:
 
 
 # Type extraction
-
-
-def extract_types(item_type: Any) -> set[type]:
-    """Extract concrete types from type annotations (Union, list, set)."""
-
-    def is_union(t: Any) -> bool:
-        origin = get_origin(t)
-        return origin is Union or isinstance(t, UnionType)
-
-    extracted: set[type] = set()
-
-    if isinstance(item_type, set | list):
-        for t in item_type:
-            if is_union(t):
-                extracted.update(get_args(t))
-            else:
-                extracted.add(t)
-        return extracted
-
-    if is_union(item_type):
-        return set(get_args(item_type))
-
-    return {item_type}
 
 
 # UUID / datetime coercion
@@ -610,15 +452,6 @@ def union_members(
     return members
 
 
-def unwrap_optional(tp: Any) -> Any:
-    """Unwrap Optional[X] or X | None; leave other annotations unchanged."""
-    members = union_members(tp, unwrap_annotated=False)
-    non_none = tuple(member for member in members if member is not _NoneType)
-    if len(non_none) == 1 and len(non_none) < len(members):
-        return non_none[0]
-    return tp
-
-
 def create_path(
     directory: StdPath | str,
     filename: str,
@@ -632,7 +465,7 @@ def create_path(
 ) -> StdPath:
     """Generate a file path under directory with optional timestamp and random suffix.
 
-    Shares symlink-safe traversal/containment validation with acreate_path;
+    Shares symlink-safe traversal/containment validation with _build_safe_path;
     see docs/internals/agent-runtime.md#safe-path-construction.
     """
     safe_path = _build_safe_path(
