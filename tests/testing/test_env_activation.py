@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from lionagi.service.connections import match_endpoint
+from lionagi import Branch, iModel
 from lionagi.testing import (
     ENV_PROVIDER,
     ENV_SCRIPT_PATH,
@@ -83,21 +83,13 @@ class TestSubprocessEnv:
         assert env[ENV_SCRIPT_PATH] == str(path)
 
 
-class TestEnvDrivenEndpointLoad:
-    """End-to-end: with no script= kwarg, the endpoint pulls from env var."""
-
-    async def test_endpoint_picks_up_script_from_env(self, clean_env, monkeypatch, tmp_path):
-        path = tmp_path / "s.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "responses": [{"type": "text", "content": "from-env"}],
-                }
-            )
-        )
-        monkeypatch.setenv(ENV_SCRIPT_PATH, str(path))
-
-        ep = match_endpoint("scripted", "chat")
-        out = await ep._call(payload={"model": "m", "messages": []}, headers={})
-        assert out["choices"][0]["message"]["content"] == "from-env"
+async def test_a_scripted_model_reads_the_script_the_environment_names(
+    clean_env, monkeypatch, tmp_path
+):
+    path = tmp_path / "s.json"
+    path.write_text(
+        json.dumps({"version": 1, "responses": [{"type": "text", "content": "from-env"}]})
+    )
+    monkeypatch.setenv(ENV_SCRIPT_PATH, str(path))
+    branch = Branch(chat_model=iModel(provider="scripted", model="m"))
+    assert await branch.chat("Hi") == "from-env"

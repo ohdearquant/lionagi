@@ -21,13 +21,12 @@ from ..types import (
     HandleValidation,
     Middle,
     ParseParam,
-    RunParam,
     SchemaRejectedError,
 )
 
 if TYPE_CHECKING:
-    from lionagi.service.imodel import iModel
-    from lionagi.session.branch import Branch, ToolRef
+    from lionagi.conversation import Branch, iModel
+    from lionagi.protocols.action.tool import ToolRef
 
     from .operative import Operative
 
@@ -46,11 +45,6 @@ def _specs_from_fields(field_models: list) -> dict | None:
         if spec.name:
             fields_dict[spec.name] = spec
     return fields_dict or None
-
-
-def _over_runtime(branch: "Branch") -> bool:
-    """Whether the Branch is one of `lionagi.conversation`, whose class says so."""
-    return getattr(type(branch), "_over_runtime", False) is True
 
 
 def prepare_operate_kw(
@@ -80,11 +74,7 @@ def prepare_operate_kw(
     action_strategy: Literal["sequential", "concurrent"] = "concurrent",
     verbose_action: bool = False,
     field_models: list[FieldModel | Spec] | None = None,
-    include_token_usage_to_model: bool = False,
     clear_messages: bool = False,
-    stream_persist: bool = False,
-    persist_dir: str | None = None,
-    snapshot_dir: str | None = None,
     middle: Middle | None = None,
     **kwargs,
 ) -> dict:
@@ -111,12 +101,7 @@ def prepare_operate_kw(
         if action_strategy:
             instruct.action_strategy = action_strategy
 
-    # over the runtime an agent's turn is a chat like any other, and the Branch's store keeps it
-    is_cli = bool(getattr(chat_model, "is_cli", False)) and not _over_runtime(branch)
-    use_run_param = is_cli or stream_persist or persist_dir is not None or snapshot_dir is not None
-
-    param_cls = RunParam if use_run_param else ChatParam
-    param_kw = dict(
+    chat_param = ChatParam(
         guidance=instruct.guidance,
         context=instruct.context,
         sender=sender or branch.user or "user",
@@ -127,18 +112,9 @@ def prepare_operate_kw(
         images=images,
         image_detail=image_detail,
         plain_content=None,
-        include_token_usage_to_model=include_token_usage_to_model,
         imodel=chat_model,
         imodel_kw=kwargs,
     )
-
-    if use_run_param:
-        param_kw["stream_persist"] = stream_persist
-        if persist_dir is not None:
-            param_kw["persist_dir"] = persist_dir
-        if snapshot_dir is not None:
-            param_kw["snapshot_dir"] = snapshot_dir
-    chat_param = param_cls(**param_kw)
 
     parse_param = None
     if response_format and not skip_validation:
@@ -239,20 +215,9 @@ async def operate(
             _pctx = _pctx.with_updates(response_format=response_fmt)
 
     if middle is None:
-        # Transport follows the effective model's CLI flag, not the branch's —
-        # otherwise a per-call CLI model on an API branch takes the non-streaming
-        # path. Sentinel status, not truthiness, decides "supplied".
-        effective_imodel = branch.chat_model if _cctx._is_sentinel(_cctx.imodel) else _cctx.imodel
-        if not _over_runtime(branch) and (
-            isinstance(_cctx, RunParam) or getattr(effective_imodel, "is_cli", False)
-        ):
-            from ..run.run import run_and_collect
+        from ..communicate.communicate import communicate
 
-            middle = run_and_collect
-        else:
-            from ..communicate.communicate import communicate
-
-            middle = communicate
+        middle = communicate
 
     result = await middle(
         branch,

@@ -1,28 +1,14 @@
-"""One program over a 1.x Branch and over the new one: each has a `branch` and what it `sent`."""
+"""A Branch with a program for its model, what the model was sent, and what lionagi 1.x sent in its place."""
 
 import asyncio
+import json
+import os
+from pathlib import Path
+
+from pydantic import BaseModel
 
 from lionagi.conversation.branch import Branch
 from lionagi.runtime.runstore import MemoryStore
-from lionagi.testing import TestBranch
-
-
-class Old:
-    """A 1.x Branch over a scripted endpoint. An answer that is an exception fails its call."""
-
-    def __init__(self, *answers, **given):
-        script = [
-            {"type": "error", "message": str(a)}
-            if isinstance(a, Exception)
-            else {"type": "text", "content": a}
-            for a in answers
-        ]
-        self.branch = TestBranch.from_responses(script, **{"name": None, "user": None, **given})
-        self.branch.chat_model.endpoint.is_cli = False  # 1.x asks a command-line agent another way
-
-    @property
-    def sent(self):
-        return [call.payload["messages"] for call in TestBranch.calls(self.branch)]
 
 
 class New:
@@ -103,6 +89,48 @@ def user(text):
 
 def assistant(text):
     return {"role": "assistant", "content": text}
+
+
+def of_1x(name):
+    """What the 1.x classes said, written down before they left: `data/<name>.json`. A long text is in the file
+    once, under `texts`, and `{"text": 3}` stands for the fourth of them."""
+    file = json.loads((Path(__file__).parent / "data" / f"{name}.json").read_text())
+
+    def whole(said):
+        if isinstance(said, list):
+            return [whole(one) for one in said]
+        if isinstance(said, dict):
+            if [*said] == ["text"] and isinstance(said["text"], int):
+                return file["texts"][said["text"]]
+            return {key: whole(one) for key, one in said.items()}
+        return said
+
+    return whole(file["said"])
+
+
+def dumped(got):
+    if isinstance(got, list):
+        return [dumped(one) for one in got]
+    return got.model_dump() if isinstance(got, BaseModel) else got
+
+
+def kept(branch):
+    return [(type(m).__name__, m.content.rendered) for m in branch.messages]
+
+
+async def as_in_1x(ask, *answers, tools=(), **given):
+    """What `ask` returns or raises, what the model was sent and what the Branch keeps: each is what a 1.x
+    Branch gave in the same test."""
+    made = New(*answers, **given)
+    made.branch.register_tools(list(tools))
+    try:
+        got = dumped(await ask(made.branch))
+    except Exception as e:
+        got = f"{type(e).__name__}: {e}"
+    seen = (got, made.sent, kept(made.branch))
+    test = os.environ["PYTEST_CURRENT_TEST"].rpartition(" ")[0].rpartition("/")[2]
+    assert json.loads(json.dumps(seen)) == of_1x("said_by_1x")[test]
+    return seen
 
 
 def held(branch):

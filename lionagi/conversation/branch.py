@@ -13,13 +13,14 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mappi
 from contextlib import aclosing
 from contextvars import ContextVar
 from functools import partial
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.config import settings
 from lionagi.ln import is_coro_func
+from lionagi.ln._utils import quick_factory
 from lionagi.protocols._concepts import Relational
 from lionagi.protocols.generic import (
     ID,
@@ -114,8 +115,6 @@ class Branch(Element, Relational):
     is to run at the same time.
     """
 
-    _over_runtime: ClassVar[bool] = True  # which the operations 1.x shares ask the class
-
     user: SenderRecipient | None = None
     name: str | None = None
 
@@ -128,14 +127,14 @@ class Branch(Element, Relational):
     _observer: Any = PrivateAttr(None)
     _hooks: HookBus | None = PrivateAttr(None)
     _owning_session_id: Any = PrivateAttr(None)
-    _operations: dict[str, Callable[..., Any]] = PrivateAttr(default_factory=dict)
-    _signal_tasks: set[asyncio.Task[None]] = PrivateAttr(default_factory=set)
+    _operations: dict[str, Callable[..., Any]] = PrivateAttr({})
+    _signal_tasks: set[asyncio.Task[None]] = PrivateAttr(set())
     _persist_message_update: Any = PrivateAttr(None)  # set by lionagi.hooks.persist
     _capabilities: Operable | None = PrivateAttr(None)
     _loop_control: LoopControl | None = PrivateAttr(None)
     _context_providers: Any = PrivateAttr(None)
     _last_context_report: ContextVar[Any] = PrivateAttr(
-        default_factory=lambda: ContextVar("last_context_report", default=None)
+        default_factory=quick_factory(lambda: ContextVar("last_context_report", default=None))
     )
     _last_context_report_fallback: Any = PrivateAttr(None)
     # what a chat runs on: the store of its runs, the actor that has them, made at the first chat, the
@@ -145,12 +144,14 @@ class Branch(Element, Relational):
     _privileges: frozenset[str] = PrivateAttr(frozenset())
     _actor: Actor | None = PrivateAttr(None)
     _ran: bool = PrivateAttr(False)  # whether a run was opened, so its store is the one to keep
-    _earlier: deque[Held] = PrivateAttr(default_factory=lambda: deque(maxlen=_RUNS_KEPT))
-    _turns: Slots = PrivateAttr(default_factory=lambda: Slots(1))
-    _lent: list[tuple[Admission, Slots]] = PrivateAttr(default_factory=list)
+    _earlier: deque[Held] = PrivateAttr(
+        default_factory=quick_factory(lambda: deque(maxlen=_RUNS_KEPT))
+    )
+    _turns: Slots = PrivateAttr(default_factory=quick_factory(lambda: Slots(1)))
+    _lent: list[tuple[Admission, Slots]] = PrivateAttr([])
     # who is told of each finished turn, one at a time, and the task it is told in
     _on_turn: Callable[[Turn], Any] | None = PrivateAttr(None)
-    _telling: Slots = PrivateAttr(default_factory=lambda: Slots(1))
+    _telling: Slots = PrivateAttr(default_factory=quick_factory(lambda: Slots(1)))
     _hearing: asyncio.Task[Any] | None = PrivateAttr(None)
 
     def __init__(
@@ -1173,7 +1174,6 @@ def _rounds(
         raise TypeError(f"{where} takes no verbose_action: 1.x did not use it")
     given = {
         **given,
-        "include_token_usage_to_model": False,
         **{name: named(given[name], made=True) for name in ("interpret_model", "analysis_model")},
     }
     merged = _merge_instruct(

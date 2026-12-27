@@ -17,29 +17,6 @@ def helper_sync_func(x: int = 0, y: str = "default") -> str:
     return f"{x}-{y}"
 
 
-async def helper_preprocessor(value: Any, **kwargs) -> Any:
-    if isinstance(value, int):
-        return value + 1
-    return value
-
-
-async def helper_postprocessor(result: Any, **kwargs) -> str:
-    return f"processed-{result}"
-
-
-def helper_parser(result: Any) -> str:
-    return str(result)
-
-
-@pytest.fixture
-def tool_with_processors():
-    return Tool(
-        func_callable=helper_sync_func,
-        preprocessor=helper_preprocessor,
-        postprocessor=helper_postprocessor,
-    )
-
-
 @pytest.fixture
 def async_tool():
     return Tool(func_callable=helper_async_func)
@@ -81,15 +58,6 @@ async def test_function_calling_with_async_function(async_tool):
 
 
 @pytest.mark.asyncio
-async def test_function_calling_with_parser(tool_with_processors):
-    func_call = FunctionCalling(func_tool=tool_with_processors, arguments={"x": 1, "y": "test"})
-
-    result = await func_call.invoke()
-    assert isinstance(func_call.response, str)
-    assert func_call.status == EventStatus.COMPLETED
-
-
-@pytest.mark.asyncio
 async def test_function_calling_error_handling():
     async def error_func(**kwargs):
         raise ValueError("Test error")
@@ -127,21 +95,6 @@ async def test_function_calling_with_empty_arguments():
     result = await func_call.invoke()
     assert func_call.response == "0-default"  # Should use default values
     assert func_call.status == EventStatus.COMPLETED
-
-
-@pytest.mark.asyncio
-async def test_function_calling_processor_error():
-    async def error_processor(value: Any, **kwargs) -> Any:
-        raise ValueError("Processor error")
-
-    tool = Tool(func_callable=helper_sync_func, preprocessor=error_processor)
-
-    func_call = FunctionCalling(func_tool=tool, arguments={"x": 1})
-
-    await func_call.invoke()  # total: processor failure captured as FAILED, not raised
-    assert func_call.response is None
-    assert func_call.status == EventStatus.FAILED
-    assert "Processor error" in str(func_call.execution.error)
 
 
 ##################################################
@@ -259,76 +212,4 @@ async def test_sync_func_callable_returning_coroutine_is_not_awaited():
         f"got {type(func_call.execution.response)!r} = {func_call.execution.response!r}"
     )
     # Clean up the unawaited coroutine to avoid ResourceWarning.
-    func_call.execution.response.close()
-
-
-@pytest.mark.asyncio
-async def test_sync_preprocessor_returning_coroutine_is_not_awaited():
-    """Sync preprocessor that returns a coroutine must NOT be awaited.
-
-    The sync preprocessor's return value is stored as self.arguments without
-    being awaited.  A coroutine is not a valid kwargs dict, so func_callable
-    receives a coroutine and raises TypeError — the event ends FAILED and
-    self.arguments still holds the coroutine object.
-    """
-    import asyncio
-
-    async def _inner(v):
-        return v + 10
-
-    def sync_pre_returns_coro(kwargs, **kw):
-        # Sync preprocessor that returns a coroutine — intentionally.
-        return _inner(kwargs.get("x", 0))
-
-    tool = Tool(
-        func_callable=helper_sync_func,
-        preprocessor=sync_pre_returns_coro,
-    )
-    func_call = FunctionCalling(func_tool=tool, arguments={"x": 1, "y": "t"})
-    await func_call.invoke()
-
-    # The coroutine was NOT awaited → stored as arguments → TypeError → FAILED.
-    assert func_call.status == EventStatus.FAILED, (
-        "Expected FAILED because a coroutine cannot be unpacked as kwargs; "
-        f"got status={func_call.status!r}"
-    )
-    assert asyncio.iscoroutine(func_call.arguments), (
-        "Expected func_call.arguments to be the unawaited coroutine object; "
-        f"got {type(func_call.arguments)!r}"
-    )
-    # Close the coroutine to avoid ResourceWarning about unawaited coroutines.
-    func_call.arguments.close()
-
-
-@pytest.mark.asyncio
-async def test_sync_postprocessor_returning_coroutine_is_not_awaited():
-    """Sync postprocessor that returns a coroutine must NOT be awaited.
-
-    The response stored in execution is the coroutine object itself, not the
-    resolved value — matching origin/main is_coro_func-gated behavior.
-    """
-    import asyncio
-
-    async def _inner(v):
-        return f"resolved:{v}"
-
-    def sync_post_returns_coro(result, **kw):
-        # Sync postprocessor that returns a coroutine — intentionally.
-        return _inner(result)
-
-    tool = Tool(
-        func_callable=helper_sync_func,
-        postprocessor=sync_post_returns_coro,
-    )
-    func_call = FunctionCalling(func_tool=tool, arguments={"x": 1, "y": "t"})
-    await func_call.invoke()
-
-    assert func_call.status == EventStatus.COMPLETED, (
-        f"Expected COMPLETED; got {func_call.status!r} error={func_call.execution.error!r}"
-    )
-    assert asyncio.iscoroutine(func_call.execution.response), (
-        "Expected response to be a coroutine object because sync postprocessor; "
-        f"got {type(func_call.execution.response)!r} = {func_call.execution.response!r}"
-    )
-    # Close the coroutine to avoid ResourceWarning.
     func_call.execution.response.close()

@@ -4,7 +4,6 @@ import anyio
 import pytest
 
 from lionagi.ln.concurrency import create_task_group
-from lionagi.ln.concurrency._compat import ExceptionGroup
 
 if TYPE_CHECKING or hasattr(BaseException, "__group__"):
     # Python 3.11+ has ExceptionGroup

@@ -8,22 +8,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from lionagi.session.control import LoopBreak, LoopDirective
-
 if TYPE_CHECKING:
+    from lionagi.conversation import Branch
     from lionagi.ln.types import Operable
     from lionagi.protocols.messages.message import RoledMessage
-    from lionagi.session.branch import Branch
 
 logger = logging.getLogger(__name__)
-
-
-class StopStream(Exception):  # noqa: N818
-    """Observer-requested clean cancellation — unwinds the stream quietly (distinct from LoopBreak)."""
-
-    def __init__(self, reason: str | None = None) -> None:
-        super().__init__(reason or "stream cancelled by observer")
-        self.reason = reason
 
 
 def _split_list_values(block: dict[str, Any], capabilities: Operable) -> list[dict[str, Any]]:
@@ -150,14 +140,3 @@ async def emit_message(branch: Branch, msg: RoledMessage) -> None:
             for reject in rejects:
                 reject.branch_name = getattr(branch, "name", "") or ""
                 await branch.emit(Signal(data=reject))
-
-
-def check_control(branch: Branch) -> None:
-    """Honor a pending observer directive: BREAK → LoopBreak, CANCEL → StopStream, CONTINUE → no-op."""
-    ctrl = branch.poll_control()
-    if ctrl is None or ctrl.directive is LoopDirective.CONTINUE:
-        return
-    if ctrl.directive is LoopDirective.BREAK:
-        raise LoopBreak(ctrl.reason)
-    if ctrl.directive is LoopDirective.CANCEL:
-        raise StopStream(ctrl.reason)

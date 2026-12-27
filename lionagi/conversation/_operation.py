@@ -69,28 +69,37 @@ def named_operation(
 class Feed:
     """What work in progress gives its program, one item after the other."""
 
-    __slots__ = ("_idle", "_items", "admission", "closed")
+    __slots__ = ("_idle", "_items", "admission", "closed", "heed")
 
     def __init__(self) -> None:
         self.admission: Admission | None = None  # a call the program makes meanwhile is part of it
         self.closed = False
+        self.heed: Callable[[], None] | None = (
+            None  # reads an order to stop, and closes this for one
+        )
         self._items: asyncio.Queue[Any] = asyncio.Queue()
         self._idle = asyncio.Event()
 
     def put(self, item: Any) -> None:
-        if not self.closed:
+        if not self.over():
             self._idle.clear()
             self._items.put_nowait(item)
 
     async def taken(self) -> bool:
         """Waits until the program asks for what comes after the last item. False when it asked for no more."""
         await self._idle.wait()
-        return not self.closed
+        return not self.over()
 
     async def next(self) -> Any:
         if self._items.empty():
             self._idle.set()
         return await self._items.get()
+
+    def over(self) -> bool:
+        """Whether the program wants no more: it closed this, or an order to stop was left."""
+        if not self.closed and self.heed is not None:
+            self.heed()
+        return self.closed
 
     def close(self) -> None:
         self.closed = True

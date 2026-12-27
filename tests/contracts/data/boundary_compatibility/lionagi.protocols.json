@@ -4,12 +4,13 @@
       "__all__ = (\n    \"Observer\",\n    \"Manager\",\n    \"Relational\",\n    \"Sendable\",\n    \"Observable\",\n    \"Communicatable\",\n    \"Condition\",\n    \"Collective\",\n    \"Ordering\",\n    \"Composable\",\n    \"Composed\",\n)"
     ],
     "lionagi/protocols/action/gate.py": [
-      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"adapt_tool_hook\",\n    \"run_gate_pass\",\n)"
+      "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_session_gate\",\n    \"adapt_tool_hook\",\n    \"run_gate_pass\",\n)"
     ],
     "lionagi/protocols/action/lion_tool.py": [
       "__all__ = (\"LionTool\",)"
     ],
     "lionagi/protocols/action/manager.py": [
+      "def __getattr__(name: str) -> Any:\n    if name == \"load_mcp_tools\":  # which lionagi.conversation defines, over this module\n        from lionagi.conversation import load_mcp_tools\n\n        return load_mcp_tools\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")",
       "__all__ = [\"ActionManager\", \"load_mcp_tools\", \"qualified_mcp_name\"]"
     ],
     "lionagi/protocols/action/mcp_config.py": [
@@ -89,13 +90,13 @@
       "from .assistant_response import AssistantResponse, AssistantResponseContent",
       "from .base import MESSAGE_FIELDS, MessageRole, SenderRecipient",
       "from .instruction import Instruction, InstructionContent",
-      "from .manager import MessageManager, _deprecated_create_message",
+      "from .manager import MessageManager",
       "from .message import Message, MessageContent, RoledMessage",
       "from .prepare import prepare_messages_for_chat",
       "from .rendering import CustomParser, CustomRenderer, StructureFormat",
       "from .system import System, SystemContent",
       "from .validators import validate_image_url",
-      "__all__ = (\n    \"ActionRequest\",\n    \"ActionRequestContent\",\n    \"ActionResponse\",\n    \"ActionResponseContent\",\n    \"AssistantResponse\",\n    \"AssistantResponseContent\",\n    \"CustomParser\",\n    \"CustomRenderer\",\n    \"Instruction\",\n    \"InstructionContent\",\n    \"MESSAGE_FIELDS\",\n    \"Message\",\n    \"MessageContent\",\n    \"MessageManager\",\n    \"MessageRole\",\n    \"RoledMessage\",\n    \"SenderRecipient\",\n    \"StructureFormat\",\n    \"System\",\n    \"SystemContent\",\n    \"create_message\",\n    \"prepare_messages_for_chat\",\n    \"validate_image_url\",\n)"
+      "__all__ = (\n    \"ActionRequest\",\n    \"ActionRequestContent\",\n    \"ActionResponse\",\n    \"ActionResponseContent\",\n    \"AssistantResponse\",\n    \"AssistantResponseContent\",\n    \"CustomParser\",\n    \"CustomRenderer\",\n    \"Instruction\",\n    \"InstructionContent\",\n    \"MESSAGE_FIELDS\",\n    \"Message\",\n    \"MessageContent\",\n    \"MessageManager\",\n    \"MessageRole\",\n    \"RoledMessage\",\n    \"SenderRecipient\",\n    \"StructureFormat\",\n    \"System\",\n    \"SystemContent\",\n    \"prepare_messages_for_chat\",\n    \"validate_image_url\",\n)"
     ],
     "lionagi/protocols/messages/_result_projection.py": [
       "__all__ = ()"
@@ -138,7 +139,6 @@
       "ControlUnavailableError",
       "GateDeniedError",
       "GateResult",
-      "adapt_legacy_hook",
       "adapt_session_gate",
       "adapt_tool_hook",
       "run_gate_pass"
@@ -148,7 +148,6 @@
     ],
     "lionagi/protocols/action/manager.py": [
       "ActionManager",
-      "load_mcp_tools",
       "qualified_mcp_name"
     ],
     "lionagi/protocols/action/mcp_config.py": [
@@ -255,8 +254,7 @@
       "InstructionContent"
     ],
     "lionagi/protocols/messages/manager.py": [
-      "MessageManager",
-      "create_message"
+      "MessageManager"
     ],
     "lionagi/protocols/messages/message.py": [
       "Message",

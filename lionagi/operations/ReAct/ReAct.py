@@ -9,14 +9,13 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError, InputTokenCapError
-from lionagi._provider_errors import ProviderError
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.models.field_model import FieldModel
 from lionagi.protocols.messages._context import _react_context
-from lionagi.service._prompt_cache import cache_intent
 
-from .._defaults import make_parse_param
+from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
+from .._guards import reject_removed_kwargs
 from .._turn_origin import TurnOrigin
 from ..fields import Instruct
 from ..types import ActionParam, ChatParam, HandleValidation, InterpretParam, ParseParam
@@ -25,8 +24,7 @@ from .utils import Analysis, ReActAnalysis
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from lionagi.service.imodel import iModel
-    from lionagi.session.branch import Branch
+    from lionagi.conversation import Branch, iModel
 
 B = TypeVar("B", bound=type[BaseModel])
 
@@ -74,7 +72,6 @@ def _react_options(arguments: dict[str, Any], *, verbose_analysis: bool) -> dict
         "display_as",
         "analysis_model",
         "verbose_length",
-        "include_token_usage_to_model",
     )
     return {name: arguments[name] for name in names} | {"verbose_analysis": verbose_analysis}
 
@@ -102,13 +99,13 @@ async def ReAct(  # noqa: N802  # public name is the ReAct acronym
     analysis_model: "iModel | None" = None,
     verbose_analysis: bool = False,
     verbose_length: int | None = None,
-    include_token_usage_to_model: bool = True,
     continue_after_failed_response: bool = False,
     between_rounds: Callable[["Branch", int], Awaitable[str | None]] | None = None,
     **kwargs,
 ):
     """ReAct reasoning loop with legacy API - wrapper around ReAct_v1."""
 
+    reject_removed_kwargs(kwargs, STANDARD_REMOVED_KWARGS, where="ReAct")
     if "verbose" in kwargs:
         verbose_analysis = kwargs.pop("verbose")
 
@@ -153,7 +150,6 @@ def prepare_react_kw(  # noqa: N802
     analysis_model: "iModel | None" = None,
     verbose_analysis: bool = False,
     verbose_length: int | None = None,
-    include_token_usage_to_model: bool = True,
     continue_after_failed_response: bool = False,
     imodel_kw: dict | None = None,
 ) -> dict:
@@ -177,7 +173,6 @@ def prepare_react_kw(  # noqa: N802
         guidance=instruct_dict.get("guidance"),
         context=instruct_dict.get("context"),
         tool_schemas=tool_schemas or [],
-        include_token_usage_to_model=include_token_usage_to_model,
         imodel=analysis_model or branch.chat_model,
         imodel_kw=imodel_kw or {},
     )
@@ -647,13 +642,10 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
                 operate_kwargs[param] = resp_ctx[param]
 
     try:
-        # The answer ends the loop: its request reads what the rounds cached and writes no
-        # entry of its own.
-        with cache_intent("final"):
-            if "context" in resp_ctx_updates:  # the final call's own context, not the caller's
-                out = await operate(**operate_kwargs)
-            else:
-                out = await _context_once(operate, **operate_kwargs)
+        if "context" in resp_ctx_updates:  # the final call's own context, not the caller's
+            out = await operate(**operate_kwargs)
+        else:
+            out = await _context_once(operate, **operate_kwargs)
 
         if isinstance(out, dict) and all(i is None for i in out.values()):
             if not continue_after_failed_response:
@@ -662,23 +654,15 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
                     "This might be due to a failed response. "
                     "Set `continue_after_failed_response=True` to ignore this error."
                 )
-    except (ExecutionError, ProviderError, InputTokenCapError):
+    except (ExecutionError, InputTokenCapError):
         # The provider, or the input cap before the send, refused the final call; an earlier
         # round's reply is not its answer.
         raise
     except Exception as exc:
-        from lionagi._state_refusal import refusal_in, unrecorded  # noqa: PLC0415
+        from .._unrecorded import unrecorded  # noqa: PLC0415
 
         if unrecorded(exc):  # the store did not take what the call did: that is no answer either
             raise
-        # The call's own path can wrap the refusal in a task group, so it is looked up however
-        # deeply nested rather than read off the outermost error alone.
-        refusal = refusal_in(exc)
-        if refusal is not None:
-            # The store refused a write this call made (ADR-0128 D6): the run stops rather than
-            # reporting an earlier round's reply as this call's answer, and the refusal leaves
-            # as itself so a caller's check finds it.
-            raise refusal  # noqa: B904 -- raised as found, keeping its own cause
         out = branch.msgs.last_response.response
 
     _o = verbose_yield("\n### ReAct Final Answer:\n", out)

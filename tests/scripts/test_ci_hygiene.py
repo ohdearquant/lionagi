@@ -24,7 +24,7 @@ CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 @pytest.fixture
 def public_repo(tmp_path: Path) -> Path:
-    for directory in ("scripts", "docs", "notebooks", "cookbooks", "lion1"):
+    for directory in ("scripts", "docs"):
         (tmp_path / directory).mkdir()
     shutil.copy2(CI_SCRIPT, tmp_path / "scripts" / "ci.sh")
     shutil.copy2(NOTEBOOK_HYGIENE_SCRIPT, tmp_path / "scripts" / "lint_notebook_hygiene.py")
@@ -94,7 +94,7 @@ def test_push_trigger_has_no_notebook_paths_ignore() -> None:
 def test_python_lambda_without_space_in_notebook_code_is_accepted(
     public_repo: Path, source: str
 ) -> None:
-    _write_notebook(public_repo / "notebooks" / "example.ipynb", "code", source)
+    _write_notebook(public_repo / "docs" / "example.ipynb", "code", source)
 
     result = _run_hygiene(public_repo)
 
@@ -104,13 +104,14 @@ def test_python_lambda_without_space_in_notebook_code_is_accepted(
 @pytest.mark.parametrize(
     "relative_path",
     [
-        Path("notebooks/react.ipynb"),
-        Path("cookbooks/example.ipynb"),
+        Path("docs/react.ipynb"),
+        Path("docs/guides/example.ipynb"),
     ],
 )
 def test_machine_user_paths_in_public_notebooks_are_rejected(
     public_repo: Path, relative_path: Path
 ) -> None:
+    (public_repo / relative_path).parent.mkdir(exist_ok=True)
     _write_notebook(
         public_repo / relative_path,
         "code",
@@ -125,7 +126,7 @@ def test_machine_user_paths_in_public_notebooks_are_rejected(
 
 def test_internal_identifier_in_notebook_markdown_is_rejected(public_repo: Path) -> None:
     _write_notebook(
-        public_repo / "notebooks" / "example.ipynb",
+        public_repo / "docs" / "example.ipynb",
         "markdown",
         "Assigned to lambda:sample-unit",
     )
@@ -148,8 +149,6 @@ def test_internal_identifier_in_notebook_markdown_is_rejected(public_repo: Path)
     "relative_path",
     [
         Path("docs/example.py"),
-        Path("notebooks/example.py"),
-        Path("cookbooks/example.py"),
     ],
 )
 def test_python_lambda_without_space_in_python_source_is_accepted(
@@ -175,10 +174,10 @@ def test_python_lambda_without_space_in_python_source_is_accepted(
 )
 def test_internal_identifier_in_python_source_is_rejected(public_repo: Path, source: str) -> None:
     # A leaked internal namespace identifier in a .py comment, string
-    # literal, or docstring under docs/notebooks/cookbooks must fail the
+    # literal, or docstring under docs must fail the
     # gate -- a prior `-g '!*.py'` exclusion let it through silently with no
     # replacement scan.
-    (public_repo / "cookbooks" / "example.py").write_text(source)
+    (public_repo / "docs" / "example.py").write_text(source)
 
     result = _run_hygiene(public_repo)
 
@@ -187,7 +186,7 @@ def test_internal_identifier_in_python_source_is_rejected(public_repo: Path, sou
 
 
 def test_python_lambda_in_fstring_replacement_field_is_accepted(public_repo: Path) -> None:
-    (public_repo / "cookbooks" / "example.py").write_text('value = f"{(lambda:x + 1)()}"\n')
+    (public_repo / "docs" / "example.py").write_text('value = f"{(lambda:x + 1)()}"\n')
 
     result = _run_hygiene(public_repo)
 
@@ -197,7 +196,7 @@ def test_python_lambda_in_fstring_replacement_field_is_accepted(public_repo: Pat
 def test_internal_identifier_in_fstring_literal_segment_is_rejected(
     public_repo: Path,
 ) -> None:
-    (public_repo / "cookbooks" / "example.py").write_text(
+    (public_repo / "docs" / "example.py").write_text(
         'value = f"assigned to lambda:sample-unit: {1}"\n'
     )
 

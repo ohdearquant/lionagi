@@ -21,20 +21,17 @@ __all__ = (
     "build_session_bus",
 )
 
-# A Session bus starts with no handlers, so a session used through the SDK writes nothing to the
-# state store. A run started through the hub installs the persistence handlers on its own session's
-# bus (ADR-0047, amendment of 2026-11-25). Every built-in stays addressable by name below.
+# A Session bus starts with no handlers (ADR-0047, amendment of 2026-11-25). Every built-in is
+# addressable by name below.
 DEFAULT_HOOKS: dict[HookPoint, list[HookHandler]] = {}
 
 
 _REGISTRY: dict[str, HookHandler] = {
     "log_api_metrics": _builtins.log_api_metrics,
     "log_tool_call": _builtins.log_tool_call,
-    "log_tool_use": _builtins.log_tool_use,
 }
 
-# The state-store persistence handlers are registered under these names by the hub module that
-# defines them, when it is imported; the core names them only to say so when one is missing.
+# The handlers lionagi 1.x wrote its state store with, which a profile written for it may name.
 _PERSISTENCE_HANDLER_NAMES = frozenset(
     {
         "persist_session_start",
@@ -58,28 +55,10 @@ def resolve_handler(name: str) -> HookHandler:
     except KeyError as exc:
         if name in _PERSISTENCE_HANDLER_NAMES:
             raise KeyError(
-                f"Hook handler {name!r} is not registered: the state-store persistence handlers "
-                "are registered by the module lionhub.orchestration.run_persistence, which must "
-                "be imported first."
+                f"Hook handler {name!r} is not registered: it writes the state store of lionagi 1.x, "
+                "which ships with 1.x. A Session's store keeps what its Branches do in lionagi 2."
             ) from exc
         raise KeyError(f"Unknown hook handler {name!r}. Registered: {sorted(_REGISTRY)}") from exc
-
-
-# The store's own MESSAGE_ADD handler, handed over by the hub module that defines it when that
-# module is imported. It is kept apart from the name registry, where the last writer wins, so a
-# caller who registers a handler of their own under the same name does not replace it here.
-_STORE_MESSAGE_HANDLER: HookHandler | None = None
-
-
-def _set_store_message_handler(handler: HookHandler) -> None:
-    """Record the store's own MESSAGE_ADD handler; the hub module that defines it calls this."""
-    global _STORE_MESSAGE_HANDLER
-    _STORE_MESSAGE_HANDLER = handler
-
-
-def _store_message_handler() -> HookHandler | None:
-    """The store's own MESSAGE_ADD handler, or None when its module was never imported."""
-    return _STORE_MESSAGE_HANDLER
 
 
 def load_hooks_for_agent(

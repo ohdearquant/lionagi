@@ -34,7 +34,7 @@ class _SessionGateDeniedError(ActionGovernanceDeniedError):
 
 class RevalidationDeniedError(ActionGovernanceDeniedError):
     """Raised when rewritten tool arguments fail schema revalidation after a
-    hook or preprocessor rewrite. A governance denial, not an ordinary tool
+    hook rewrote them. A governance denial, not an ordinary tool
     exception -- distinct from a tool body raising ``PermissionError`` for
     its own business reasons.
     """
@@ -60,7 +60,7 @@ def _add_alias_keys(alias: Any, keys: set[str]) -> None:
 
 
 class FunctionCalling(Event):
-    """Executes a Tool's callable asynchronously with optional pre/postprocessing."""
+    """Executes a Tool's callable asynchronously."""
 
     _final_check: _FinalCheck | None = PrivateAttr(default=None)
     # what runs the call in place of this class, where the tool's manager has its own way to
@@ -102,19 +102,9 @@ class FunctionCalling(Event):
         return self.func_tool.function
 
     async def _invoke(self) -> Any:
-        """Execute the tool callable with pre/postprocessors; called by Event.invoke()."""
+        """Execute the tool callable; called by Event.invoke()."""
         if self._runner is not None:
             return await self._runner(self)
-
-        if self.func_tool.preprocessor:
-            if is_coro_func(self.func_tool.preprocessor):
-                self.arguments = await self.func_tool.preprocessor(
-                    self.arguments, **self.func_tool.preprocessor_kwargs
-                )
-            else:
-                self.arguments = self.func_tool.preprocessor(
-                    self.arguments, **self.func_tool.preprocessor_kwargs
-                )
 
         # Re-validate after any pre-stage rewrite so it can never bypass the
         # declared schema; keys outside the schema are carried through
@@ -156,15 +146,6 @@ class FunctionCalling(Event):
         else:
             response = target(**self.arguments)
 
-        if self.func_tool.postprocessor:
-            if is_coro_func(self.func_tool.postprocessor):
-                response = await self.func_tool.postprocessor(
-                    response, **self.func_tool.postprocessor_kwargs
-                )
-            else:
-                response = self.func_tool.postprocessor(
-                    response, **self.func_tool.postprocessor_kwargs
-                )
         return response
 
     def to_dict(self, *args, **kw) -> dict[str, Any]:

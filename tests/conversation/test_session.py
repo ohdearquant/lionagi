@@ -1,7 +1,4 @@
-"""The Branches of a Session, what passes between them and what is kept of them (ADR-0158 D8).
-
-A test that takes `kinds` runs over the Session of lionagi 1.x and over this one.
-"""
+"""The Branches of a Session, what passes between them and what is kept of them (ADR-0158 D8)."""
 
 import asyncio
 import json
@@ -19,20 +16,13 @@ from lionagi.protocols.generic import Pile
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import RoledMessage
-from lionagi.session.branch import Branch as OldBranch
 from lionagi.session.exchange import Exchange
-from lionagi.session.session import Session as OldSession
 from lionagi.session.signal import MessageAdded
 
-from ._programs import New, user
+from ._programs import New, of_1x, user
 
 # written by lionagi 1.5.0: a Session of two Branches, the second of them put first
 SAVED = json.loads((Path(__file__).parent / "data" / "session_saved_by_1x.json").read_text())
-
-
-@pytest.fixture(params=[(OldSession, OldBranch), (Session, Branch)], ids=["1.x", "2"])
-def kinds(request):
-    return SimpleNamespace(Session=request.param[0], Branch=request.param[1])
 
 
 def names(branches):
@@ -44,16 +34,14 @@ def say(branch, text):
 
 
 def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
-    old, new = (
-        {name for name in {*dir(kind), *kind.model_fields} if not name.startswith("_")}
-        - {*dir(Node), *Node.model_fields}
-        for kind in (OldSession, Session)
-    )
+    new = {name for name in {*dir(Session), *Session.model_fields} if not name.startswith("_")}
+    new -= {*dir(Node), *Node.model_fields}
+    old = {*of_1x("said_by_1x")["Session"]}
     assert (old - new, new - old) == (set(), {"store"})
 
 
-def test_an_operation_is_registered_once_by_its_name(kinds):
-    session = kinds.Session()
+def test_an_operation_is_registered_once_by_its_name():
+    session = Session()
 
     @session.operation()
     async def look(topic):
@@ -67,7 +55,7 @@ def test_an_operation_is_registered_once_by_its_name(kinds):
         session.register_operation("look", other)
     with pytest.raises(ValueError, match="'plain' must be an async function"):
         session.register_operation("plain", lambda: None)
-    branch = kinds.Branch()
+    branch = Branch()
     assert branch.get_operation("look") is None
     session.include_branches(branch)
     ask = session.run_operation
@@ -83,14 +71,14 @@ def test_an_operation_is_registered_once_by_its_name(kinds):
     with pytest.raises(ValueError, match="Unknown operation: 'nothing'"):
         asyncio.run(ask("nothing"))
     session.remove_branch(branch)
-    assert branch.get_operation("look") is None or kinds.Session is OldSession
+    assert branch.get_operation("look") is None
 
 
 # the Branches
 
 
-def test_a_session_begins_with_a_branch_that_has_what_the_session_has(kinds):
-    session = kinds.Session()
+def test_a_session_begins_with_a_branch_that_has_what_the_session_has():
+    session = Session()
     (branch,) = session.branches
     assert session.default_branch is branch and session.name == "Session"
     assert branch.user == session.id and branch._owning_session_id == session.id
@@ -112,27 +100,27 @@ def test_the_branches_given_are_the_ones_it_has():
     assert len(Session(branches=[]).branches) == 1
 
 
-def test_an_exchange_and_a_memory_may_be_given(kinds):
+def test_an_exchange_and_a_memory_may_be_given():
     memory, exchange = InMemoryStore(), Exchange()
-    session = kinds.Session(memory=memory, exchange=exchange)
+    session = Session(memory=memory, exchange=exchange)
     assert session.memory is memory and session.default_branch.memory is memory
     assert session.exchange is exchange and exchange.has(session.default_branch.id)
 
 
-def test_a_branch_keeps_the_memory_it_came_with(kinds):
+def test_a_branch_keeps_the_memory_it_came_with():
     own = InMemoryStore()
-    session = kinds.Session()
-    kept, shared = kinds.Branch(memory=own), kinds.Branch()
+    session = Session()
+    kept, shared = Branch(memory=own), Branch()
     session.include_branches([kept, shared])
     assert kept.memory is own and shared.memory is session.memory
 
 
-def test_a_branch_is_in_one_session_at_a_time(kinds):
-    first, second = kinds.Session(), kinds.Session()
+def test_a_branch_is_in_one_session_at_a_time():
+    first, second = Session(), Session()
     branch = first.new_branch(name="mine")
     first.include_branches(branch)  # again, which changes nothing
     assert len(first.branches) == 2
-    free = kinds.Branch()
+    free = Branch()
     with pytest.raises(ValueError, match="already owned by session"):
         second.include_branches([free, branch])
     assert free not in second.branches and free._owning_session_id is None
@@ -146,15 +134,15 @@ def test_a_branch_is_in_one_session_at_a_time(kinds):
 
 def test_only_a_branch_is_taken_in():
     session = Session()
-    for thing in ("abc", [3], [Branch(), OldBranch()]):
-        with pytest.raises(TypeError, match="a Session holds Branches, not a (str|int|Branch)"):
+    for thing in ("abc", [3], [Branch(), "abc"]):
+        with pytest.raises(TypeError, match="a Session holds Branches, not a (str|int)"):
             session.include_branches(thing)
     assert len(session.branches) == 1
 
 
-async def test_including_and_splitting_wait_for_who_holds_the_branches(kinds):
-    session = kinds.Session()
-    branch = kinds.Branch()
+async def test_including_and_splitting_wait_for_who_holds_the_branches():
+    session = Session()
+    branch = Branch()
     async with session.branches:
         waiting = [
             asyncio.create_task(session.ainclude_branches(branch)),
@@ -167,10 +155,10 @@ async def test_including_and_splitting_wait_for_who_holds_the_branches(kinds):
     assert len(session.branches) == 3 and branch in session.branches
 
 
-def test_a_new_branch_is_made_as_asked(kinds):
-    session = kinds.Session()
+def test_a_new_branch_is_made_as_asked():
+    session = Session()
     first = session.default_branch
-    messages = Pile(collections=list(kinds.Branch(system="Be brief.").messages))
+    messages = Pile(collections=list(Branch(system="Be brief.").messages))
 
     def read_file(path: str) -> str:
         """Read a file."""
@@ -189,8 +177,8 @@ def test_a_new_branch_is_made_as_asked(kinds):
     assert session.new_branch("Be kind.", user="someone").system.sender == "someone"
 
 
-def test_a_branch_is_found_by_its_id_or_its_name(kinds):
-    session = kinds.Session()
+def test_a_branch_is_found_by_its_id_or_its_name():
+    session = Session()
     branch = session.new_branch(name="named")
     session.new_branch(name="named")
     for ref in (branch, branch.id, str(branch.id), "named"):
@@ -205,8 +193,8 @@ def test_a_branch_is_found_by_its_id_or_its_name(kinds):
         session.change_default_branch(uuid4())
 
 
-async def test_a_branch_that_leaves_takes_its_own_and_hears_no_more(kinds):
-    session = kinds.Session()
+async def test_a_branch_that_leaves_takes_its_own_and_hears_no_more():
+    session = Session()
     first, second = session.default_branch, session.new_branch()
     bus = session.hooks
     say(first, "one")
@@ -234,8 +222,8 @@ async def test_a_branch_that_leaves_takes_its_own_and_hears_no_more(kinds):
     assert session.new_branch() is session.default_branch
 
 
-async def test_a_split_is_a_clone_in_the_session(kinds):
-    session = kinds.Session()
+async def test_a_split_is_a_clone_in_the_session():
+    session = Session()
     branch = session.default_branch
     say(branch, "one")
     for made in (session.split(branch.id), await session.asplit(branch)):
@@ -249,8 +237,8 @@ async def test_a_split_is_a_clone_in_the_session(kinds):
 # messages between them
 
 
-async def test_messages_go_from_one_branch_to_another(kinds):
-    session = kinds.Session()
+async def test_messages_go_from_one_branch_to_another():
+    session = Session()
     one, two, three = (
         b.id for b in (session.default_branch, *(session.new_branch() for _ in "ab"))
     )
@@ -274,8 +262,8 @@ async def test_messages_go_from_one_branch_to_another(kinds):
 # events
 
 
-async def test_an_event_reaches_who_observes_it(kinds):
-    session = kinds.Session()
+async def test_an_event_reaches_who_observes_it():
+    session = Session()
     heard = []
 
     @session.observe(str)
@@ -293,8 +281,8 @@ async def test_an_event_reaches_who_observes_it(kinds):
     assert [event.data for event in session.observer.stream("kept")] == ["kept"]
 
 
-async def test_a_message_added_to_a_branch_is_an_event(kinds):
-    session = kinds.Session()
+async def test_a_message_added_to_a_branch_is_an_event():
+    session = Session()
     heard = []
     session.observe(MessageAdded, handler=lambda event, ctx: heard.append(event))
     branch = session.new_branch()
@@ -303,8 +291,8 @@ async def test_a_message_added_to_a_branch_is_an_event(kinds):
     assert len(heard) == 1
 
 
-async def test_the_gate_is_asked_for_every_branch(kinds):
-    session = kinds.Session()
+async def test_the_gate_is_asked_for_every_branch():
+    session = Session()
     branch = session.new_branch()
     assert await session.authorize("anything") and await branch.authorize("anything")
     assert session.gate(lambda action: action != "no") is session.observer
@@ -314,8 +302,8 @@ async def test_the_gate_is_asked_for_every_branch(kinds):
     assert await branch.authorize("no")
 
 
-async def test_the_hook_bus_is_on_every_branch(kinds):
-    session = kinds.Session()
+async def test_the_hook_bus_is_on_every_branch():
+    session = Session()
     first = session.default_branch
     bus = session.hooks
     assert session.hooks is bus
@@ -336,8 +324,8 @@ async def test_a_branch_of_a_session_chats():
 # all the messages
 
 
-def test_the_messages_of_the_branches_come_together_each_once(kinds):
-    session = kinds.Session()
+def test_the_messages_of_the_branches_come_together_each_once():
+    session = Session()
     one, two = session.default_branch, session.new_branch()
     assert len(session.concat_messages()) == 0 and len(session.to_df()) == 0
     assert "content" in session.to_df().columns
@@ -351,7 +339,7 @@ def test_the_messages_of_the_branches_come_together_each_once(kinds):
     assert len(session.concat_messages([])) == len(session.to_df([])) == 0  # none is not all
     assert len(session.to_df()) == 3 and len(session.to_df([one.id])) == 2
     with pytest.raises(ValueError, match="Branch does not exist"):
-        session.concat_messages([one, kinds.Branch()])
+        session.concat_messages([one, Branch()])
 
 
 # saving
@@ -395,10 +383,10 @@ def test_a_session_saved_by_1x_is_read(form):
     assert Session.from_dict(read.to_dict()).to_dict() == read.to_dict()
 
 
-def test_who_the_user_is_is_written_as_text(kinds):
+def test_who_the_user_is_is_written_as_text():
     who = uuid4()
-    assert kinds.Session(user=who).to_dict()["user"] == str(who)
-    assert kinds.Session().to_dict()["user"] is None
+    assert Session(user=who).to_dict()["user"] == str(who)
+    assert Session().to_dict()["user"] is None
 
 
 def test_a_default_that_is_not_stored_is_the_first():

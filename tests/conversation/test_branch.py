@@ -28,15 +28,15 @@ def heard(branch):
     return told
 
 
-async def test_a_chat_asks_and_adds_nothing(program):
-    p = program("hello")
+async def test_a_chat_asks_and_adds_nothing():
+    p = New("hello")
     assert await p.branch.chat("Hi") == "hello"
     assert p.sent == [[user("Instruction: Hi")]]
     assert held(p.branch) == []
 
 
-async def test_a_recorded_chat_is_the_beginning_of_the_next(program):
-    p = program("one", "two", system="You count.")
+async def test_a_recorded_chat_is_the_beginning_of_the_next():
+    p = New("one", "two", system="You count.")
     assert await p.branch.chat_and_record("First") == "one"
     assert await p.branch.chat("Second") == "two"
     first = user("Guidance: You count.\nInstruction: First")
@@ -44,8 +44,8 @@ async def test_a_recorded_chat_is_the_beginning_of_the_next(program):
     assert held(p.branch) == ["System", "Instruction", "AssistantResponse"]
 
 
-async def test_a_progression_chooses_what_is_shown(program):
-    p = program("one", "two", "three")
+async def test_a_progression_chooses_what_is_shown():
+    p = New("one", "two", "three")
     await p.branch.chat_and_record("First")
     await p.branch.chat_and_record("Second")
     await p.branch.chat("Third", progression=list(p.branch.progression)[2:])
@@ -56,8 +56,8 @@ async def test_a_progression_chooses_what_is_shown(program):
     ]
 
 
-async def test_a_message_edited_or_removed_is_so_in_the_next_request(program):
-    p = program("one", "two", "three")
+async def test_a_message_edited_or_removed_is_so_in_the_next_request():
+    p = New("one", "two", "three")
     await p.branch.chat_and_record("First")
     await p.branch.chat_and_record("Second")
     first, answer, *_ = list(p.branch.messages)
@@ -71,8 +71,8 @@ async def test_a_message_edited_or_removed_is_so_in_the_next_request(program):
     ]
 
 
-async def test_an_instruction_made_before_is_asked_as_it_is(program):
-    p = program("a cat")
+async def test_an_instruction_made_before_is_asked_as_it_is():
+    p = New("a cat")
     asked = p.branch.msgs.create_instruction(instruction="Look", images=[IMAGE], image_detail="low")
     instruction, answer = await p.branch.chat(asked, return_ins_res_message=True)
     assert instruction.id == asked.id
@@ -91,8 +91,8 @@ async def test_an_instruction_made_before_is_asked_as_it_is(program):
     ]
 
 
-async def test_what_is_given_beside_an_instruction_goes_over_what_it_holds(program):
-    p = program("ok", "ok")
+async def test_what_is_given_beside_an_instruction_goes_over_what_it_holds():
+    p = New("ok", "ok")
     asked = p.branch.msgs.create_instruction(
         instruction="Look",
         images=[IMAGE],
@@ -124,15 +124,15 @@ class Shape(BaseModel):
         ({"tool_schemas": [{"function": {"name": "measure"}}]}, "measure"),
     ],
 )
-async def test_what_is_given_with_an_instruction_is_shown_with_it(program, given, shown):
-    p = program("ok")
+async def test_what_is_given_with_an_instruction_is_shown_with_it(given, shown):
+    p = New("ok")
     instruction, _ = await p.branch.chat("Draw", **given, return_ins_res_message=True)
     assert p.sent == [[user(instruction.rendered)]]
     assert shown in instruction.rendered
 
 
-async def test_the_two_messages_say_who_they_are_from_and_to(program):
-    p = program("one", "two", "three")
+async def test_the_two_messages_say_who_they_are_from_and_to():
+    p = New("one", "two", "three")
     asked, answer = await p.branch.chat("Hi", return_ins_res_message=True)
     assert (asked.sender, asked.recipient) == ("user", p.branch.id)
     assert (answer.sender, answer.recipient) == (p.branch.id, "user")
@@ -143,8 +143,8 @@ async def test_the_two_messages_say_who_they_are_from_and_to(program):
     assert (asked.sender, asked.recipient) == ("bob", "eve")
 
 
-async def test_a_failed_chat_adds_nothing_and_the_next_one_works(program):
-    p = program(ValueError("the provider is down"), "hello")
+async def test_a_failed_chat_adds_nothing_and_the_next_one_works():
+    p = New(ValueError("the provider is down"), "hello")
     with pytest.raises(ExecutionError, match="the provider is down"):
         await p.branch.chat_and_record("Hi")
     assert held(p.branch) == []
@@ -152,8 +152,8 @@ async def test_a_failed_chat_adds_nothing_and_the_next_one_works(program):
     assert held(p.branch) == ["Instruction", "AssistantResponse"]
 
 
-async def test_an_empty_answer_is_an_answer(program):
-    p = program("")
+async def test_an_empty_answer_is_an_answer():
+    p = New("")
     assert await p.branch.chat_and_record("Hi") == ""
     assert held(p.branch) == ["Instruction", "AssistantResponse"]
 
@@ -166,8 +166,8 @@ class Notes:
         return self.text
 
 
-async def test_a_context_providers_block_is_shown_with_the_system_message(program):
-    p = program("ok", "ok", system="You count.")
+async def test_a_context_providers_block_is_shown_with_the_system_message():
+    p = New("ok", "ok", system="You count.")
     p.branch.providers.register(Notes("The door is open."), name="door")
     await p.branch.chat_and_record("Hi")
     shown = "Guidance: |-\n  You count.\n\n  The door is {}.\nInstruction: Hi"
@@ -180,8 +180,8 @@ async def test_a_context_providers_block_is_shown_with_the_system_message(progra
     assert p.sent[1][0] == user(shown.format("shut"))
 
 
-async def test_context_providers_are_not_asked_without_a_system_message(program):
-    p = program("ok")
+async def test_context_providers_are_not_asked_without_a_system_message():
+    p = New("ok")
     assert p.branch.last_context_report is None
     p.branch.providers.register(Notes("The door is open."), name="door")
     await p.branch.chat("Hi")
@@ -189,8 +189,8 @@ async def test_context_providers_are_not_asked_without_a_system_message(program)
     assert p.branch.last_context_report.skipped == ["door"]
 
 
-async def test_a_hook_bus_is_told_the_instruction_then_the_call_and_its_end(program):
-    p = program("hello")
+async def test_a_hook_bus_is_told_the_instruction_then_the_call_and_its_end():
+    p = New("hello")
     told = heard(p.branch)
     await p.branch.chat_and_record("Hi")
     (first, submitted), (second, before), (third, after) = told
@@ -206,8 +206,8 @@ async def test_a_hook_bus_is_told_the_instruction_then_the_call_and_its_end(prog
     assert (before["model"], before["provider"]) == (after["model"], after["provider"])
 
 
-async def test_a_hook_bus_is_told_that_the_call_failed(program):
-    p = program(ValueError("the provider is down"))
+async def test_a_hook_bus_is_told_that_the_call_failed():
+    p = New(ValueError("the provider is down"))
     told = heard(p.branch)
     with pytest.raises(ExecutionError):
         await p.branch.chat("Hi")
@@ -216,8 +216,8 @@ async def test_a_hook_bus_is_told_that_the_call_failed(program):
     assert "the provider is down" not in str(told[-1][1])
 
 
-async def test_a_request_that_cannot_be_made_still_ends_for_the_hook_bus(program):
-    p = program("never")
+async def test_a_request_that_cannot_be_made_still_ends_for_the_hook_bus():
+    p = New("never")
     told = heard(p.branch)
     with pytest.raises(Exception) as raised:
         await p.branch.chat("Hi", progression=[p.branch.id])
@@ -226,8 +226,8 @@ async def test_a_request_that_cannot_be_made_still_ends_for_the_hook_bus(program
     assert (told[-1][1]["status"], told[-1][1]["error"]) == ("error", type(raised.value).__name__)
 
 
-async def test_a_call_that_was_not_reached_has_no_end_for_the_hook_bus(program):
-    p = program("never", system="You count.")
+async def test_a_call_that_was_not_reached_has_no_end_for_the_hook_bus():
+    p = New("never", system="You count.")
     told = heard(p.branch)
     waits = asyncio.Event()
 
@@ -245,8 +245,8 @@ async def test_a_call_that_was_not_reached_has_no_end_for_the_hook_bus(program):
     assert [point for point, _ in told] == [HookPoint.USER_PROMPT_SUBMIT]
 
 
-async def test_the_hook_bus_is_told_the_session_a_branch_is_in(program):
-    p = program("hello")
+async def test_the_hook_bus_is_told_the_session_a_branch_is_in():
+    p = New("hello")
     told = heard(p.branch)
     p.branch._owning_session_id = "a session"
     await p.branch.chat("Hi")
@@ -254,8 +254,8 @@ async def test_the_hook_bus_is_told_the_session_a_branch_is_in(program):
     assert {fields["branch_id"] for _, fields in told} == {str(p.branch.id)}
 
 
-async def test_a_view_curated_before_the_call_is_what_the_call_shows(program):
-    p = program("one", "two", "three", "four")
+async def test_a_view_curated_before_the_call_is_what_the_call_shows():
+    p = New("one", "two", "three", "four")
     await p.branch.chat_and_record("First")
     await p.branch.chat_and_record("Second")
     bus = HookBus()
@@ -275,23 +275,23 @@ async def test_a_view_curated_before_the_call_is_what_the_call_shows(program):
     assert p.sent[3] == [*shown, assistant("three"), user("Instruction: Fourth")]
 
 
-async def test_messages_are_announced_in_the_order_they_are_added(program):
-    p = program("hello")
+async def test_messages_are_announced_in_the_order_they_are_added():
+    p = New("hello")
     added = []
     p.branch.msgs._on_message_added.append(lambda message: added.append(type(message).__name__))
     await p.branch.chat_and_record("Hi")
     assert added == ["Instruction", "AssistantResponse"]
 
 
-def test_the_1x_system_prompt_goes_before_the_programs_own(program):
+def test_the_1x_system_prompt_goes_before_the_programs_own():
     from lionagi.session.prompts import LION_SYSTEM_MESSAGE
 
-    p = program(system="You count.", use_lion_system_message=True)
+    p = New(system="You count.", use_lion_system_message=True)
     whole = f"{LION_SYSTEM_MESSAGE}\n\nDeveloper Prompt: You count.".strip()
     assert p.branch.system.content.system_message == whole
 
 
-def test_the_two_template_arguments_are_taken_with_a_warning(program):
+def test_the_two_template_arguments_are_taken_with_a_warning():
     for name in ("system_template", "system_template_context"):
         with pytest.warns(DeprecationWarning, match=f"^{name} is deprecated"):
-            program(**{name: {"a": 1}})
+            New(**{name: {"a": 1}})

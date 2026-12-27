@@ -67,19 +67,6 @@ class TestStepBasicFunctionality:
 
         assert isinstance(operative, Operative)
 
-    def test_request_operative_with_exclude_fields(self):
-        """Test request operative with exclude fields."""
-        operative = Step.request_operative(exclude_fields=["field1", "field2"])
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_with_field_descriptions(self):
-        """Test request operative with field descriptions."""
-        descriptions = {"field1": "Description 1"}
-        operative = Step.request_operative(field_descriptions=descriptions)
-
-        assert isinstance(operative, Operative)
-
     def test_request_operative_with_base_type(self):
         """Test request operative with custom base type."""
 
@@ -90,66 +77,30 @@ class TestStepBasicFunctionality:
 
         assert isinstance(operative, Operative)
 
-    def test_request_operative_with_config_dict(self):
-        """Test request operative with config dict."""
-        config = {"extra": "forbid"}
-        operative = Step.request_operative(config_dict=config)
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_with_doc(self):
-        """Test request operative with documentation."""
-        operative = Step.request_operative(doc="Test documentation")
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_with_new_model_name(self):
-        """Test request operative with custom model name."""
-        operative = Step.request_operative(new_model_name="CustomModel")
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_with_parameter_fields(self):
-        """Test request operative with parameter fields."""
-        param_fields = {"param1": FieldInfo(description="Parameter 1")}
-        operative = Step.request_operative(parameter_fields=param_fields)
-
-        assert isinstance(operative, Operative)
-
 
 class TestStepParameterProcessing:
     """Test parameter processing edge cases."""
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "config_dict",
+            "doc",
+            "exclude_fields",
+            "field_descriptions",
+            "frozen",
+            "new_model_name",
+            "parameter_fields",
+            "request_params",
+        ],
+    )
+    def test_an_argument_1x_ignored_is_refused_by_name(self, name):
+        with pytest.raises(TypeError, match=f"no longer accepts '{name}'"):
+            Step.request_operative(**{name: None})
+
     def test_request_operative_none_field_models(self):
         """Test that None field_models is handled."""
         operative = Step.request_operative(field_models=None)
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_none_exclude_fields(self):
-        """Test that None exclude_fields is handled."""
-        operative = Step.request_operative(exclude_fields=None)
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_none_field_descriptions(self):
-        """Test that None field_descriptions is handled."""
-        operative = Step.request_operative(field_descriptions=None)
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_empty_lists(self):
-        """Test request operative with empty lists."""
-        operative = Step.request_operative(
-            field_models=[],
-            exclude_fields=[],
-        )
-
-        assert isinstance(operative, Operative)
-
-    def test_request_operative_none_request_params(self):
-        """Test that None request_params is handled."""
-        operative = Step.request_operative(request_params=None)
 
         assert isinstance(operative, Operative)
 

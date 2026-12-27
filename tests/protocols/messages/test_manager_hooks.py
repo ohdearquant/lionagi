@@ -450,28 +450,3 @@ async def test_built_response_callback_failure_drains_remaining_callbacks(mm):
         await mm._a_add_built_response(response)
     assert fired == [response]
     assert mm.messages[response.id] is response
-
-
-async def test_built_response_callback_refusal_keeps_priority_and_drains_callbacks(mm):
-    from lionagi._state_refusal import StateCompatibilityRefused
-    from lionagi.protocols.messages import ActionResponse
-
-    response = ActionResponse(content={"function": "reader", "output": "kept"})
-    refusal = StateCompatibilityRefused("persist_live_message", "messages@1", "refused")
-    fired = []
-
-    async def refuse(_message):
-        raise refusal
-
-    def fail(_message):
-        raise RuntimeError("another callback failed")
-
-    def later(message):
-        fired.append(message)
-
-    mm._on_message_added.extend((refuse, fail, later))
-    with pytest.raises(StateCompatibilityRefused) as caught:
-        await mm._a_add_built_response(response)
-    assert caught.value is refusal
-    assert fired == [response]
-    assert mm.messages[response.id] is response

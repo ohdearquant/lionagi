@@ -18,7 +18,6 @@ from lionagi._settings import (
     load_settings,
     user_settings_path,
 )
-from lionagi.service.accounts._secret_resolution import resolve_secret_lookup_config
 
 
 @pytest.fixture
@@ -176,14 +175,6 @@ def test_a_message_names_the_file_without_refusing(homes):
     assert user_settings_path(check=False) == chosen_file
 
 
-def test_the_secret_lookup_refuses_rather_than_resolving_no_lookup(homes):
-    home_file, _chosen_file = homes
-    _write(home_file, {"secrets": {"lookup": {"argv": ["/bin/echo", "{name}"], "names": ["X"]}}})
-
-    with pytest.raises(SettingsLocationError):
-        resolve_secret_lookup_config()
-
-
 @pytest.fixture
 def relative_home(homes, tmp_path, monkeypatch):
     """A working directory holding ``.lionagi/settings.yaml``, with ``LIONAGI_HOME=.lionagi``."""
@@ -248,18 +239,6 @@ def test_a_relative_lionagi_home_is_refused_before_a_settings_write(relative_hom
             data["hooks"] = {"from": "locked"}
 
     assert settings_file.read_bytes() == before
-
-
-def test_the_secret_lookup_refuses_a_relative_lionagi_home_rather_than_resolving_no_lookup(
-    relative_home,
-):
-    _write(
-        relative_home / ".lionagi" / "settings.yaml",
-        {"secrets": {"lookup": {"argv": ["/bin/echo", "{name}"], "names": ["X"]}}},
-    )
-
-    with pytest.raises(LionagiHomeNotAbsoluteError):
-        resolve_secret_lookup_config()
 
 
 def test_a_message_names_the_file_of_a_relative_lionagi_home_without_refusing(relative_home):

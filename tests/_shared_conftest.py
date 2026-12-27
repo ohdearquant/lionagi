@@ -37,67 +37,6 @@ else:
     os.environ["LIONAGI_HOME"] = _TEST_LIONAGI_HOME
     atexit.register(_remove_test_home, _TEST_LIONAGI_HOME)
 
-# A store URL exported by the calling shell outranks LIONAGI_HOME, so without this a suite run
-# from that shell would open the caller's real store. The settings loader matches environment
-# names without regard to case, so every spelling goes. Tests that need the setting set their own.
-for _name in [name for name in os.environ if name.upper() == "LIONAGI_STATE_DB_URL"]:
-    del os.environ[_name]
-
-# The settings loader also reads `.env` under LIONAGI_HOME, in this process and in every lionagi
-# child the suite starts. A test home chosen on purpose may hold one; a store URL in it would
-# send the suite to that store, so the session refuses to start rather than read it.
-if os.environ.get("LIONAGI_TEST_HOME"):
-    from dotenv import dotenv_values
-
-    _home_dotenv = os.path.join(os.environ["LIONAGI_TEST_HOME"], ".env")
-    if os.path.isfile(_home_dotenv) and any(
-        value is not None and str(key).upper() == "LIONAGI_STATE_DB_URL"
-        for key, value in dotenv_values(_home_dotenv).items()
-    ):
-        raise RuntimeError(
-            f"{_home_dotenv} sets LIONAGI_STATE_DB_URL, so the tests would open that store; "
-            "remove the line or choose another LIONAGI_TEST_HOME."
-        )
-
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_DOTENV_FILES = (".env", ".env.local", ".secrets.env")
-
-
-def _refuse_a_store_url_in_dotenv_files(repo_root, workdir):
-    """Stop the session when a dotenv file the settings loader reads names a state store.
-
-    The settings loader reads these three files from the working directory of every lionagi
-    process: this one, which runs from ``workdir``, and the children the suite starts, many of
-    them from ``repo_root``. A store URL in one of them would send those processes to that store
-    however LIONAGI_HOME was redirected. Each file is parsed as the loader parses it, so a
-    commented-out line, or the name with no value, is no setting, and names are compared without regard to case, as the loader
-    compares them. Every file found is named in one message with what to do about it.
-    """
-    from dotenv import dotenv_values
-
-    found = []
-    seen = set()
-    for directory, remedy in (
-        (repo_root, "move the line out of that file"),
-        (workdir, "move the line out of that file or run the tests from another directory"),
-    ):
-        for name in _DOTENV_FILES:
-            path = os.path.realpath(os.path.join(directory, name))
-            if path in seen or not os.path.isfile(path):
-                continue
-            seen.add(path)
-            for key, value in dotenv_values(path, encoding="utf-8").items():
-                if value is not None and str(key).upper() == "LIONAGI_STATE_DB_URL":
-                    found.append(f"  {path} sets {key}: {remedy}.")
-    if found:
-        raise RuntimeError(
-            "A dotenv file names a state store, so the tests and the lionagi processes they start "
-            "would open it:\n" + "\n".join(found)
-        )
-
-
-_refuse_a_store_url_in_dotenv_files(_REPO_ROOT, os.getcwd())
-
 # A machine-wide agent cap exported by the calling shell would make every test that spawns a
 # CLI child wait for, or be refused, a slot held by work outside the suite. Tests that exercise
 # admission set their own caps.
@@ -128,15 +67,6 @@ _TEST_USER_HOME = os.path.realpath(tempfile.mkdtemp(prefix="lionagi-tests-home-"
 os.environ["HOME"] = _TEST_USER_HOME
 atexit.register(_remove_test_home, _TEST_USER_HOME)
 
-if "lionagi.config" in sys.modules:
-    # Settings are read once, when lionagi.config is first imported, so a store URL the caller
-    # exported is already bound and removing it above changed nothing. lionagi.config imports
-    # lionagi._paths, so this check goes first to name the settings that were read.
-    raise RuntimeError(
-        "lionagi.config was imported before tests/_shared_conftest.py could remove "
-        "LIONAGI_STATE_DB_URL; this session's settings may name the caller's store."
-    )
-
 if "lionagi._paths" in sys.modules:
     # The constants are already bound to the old value, so the redirect above
     # did nothing and every run-directory write in this session lands in the
@@ -146,14 +76,10 @@ if "lionagi._paths" in sys.modules:
         "LIONAGI_HOME; the run directory used by this session is not isolated."
     )
 
-# The check above refuses a session whose dotenv files name a store. This process's settings
-# still drop any store URL they hold, before any module binds them, so a store the check did not
-# see is not opened by a test here either. Tests that need the setting set their own.
+# A key in a developer's own dotenv file is no key of the suite's.
 import lionagi.config as _config  # noqa: E402
 
-if _config.settings.LIONAGI_STATE_DB_URL is not None:
-    _config.settings = _config.settings.model_copy(update={"LIONAGI_STATE_DB_URL": None})
-    _config.AppSettings._instance = _config.settings
+_config.settings._dotenv_files = ()
 
 import asyncio
 import json
@@ -264,162 +190,6 @@ def _reset_plugin_registry():
 
 
 @pytest.fixture
-def ensure_fake_lionagi(monkeypatch):
-    """Install minimal lionagi stubs if the real package is absent."""
-    if "lionagi" in sys.modules:
-        # Real lionagi present; do nothing.
-        yield
-        return
-
-    pkg = types.ModuleType("lionagi")
-
-    # ln: provide lcall (with optional flatten) and json_dumps
-    ln_ns = types.SimpleNamespace()
-
-    def lcall(items, func, *args, flatten=False, output_flatten=False, **kwargs):
-        results = []
-        for x in items:
-            r = func(x, *args, **kwargs)
-            if (flatten or output_flatten) and isinstance(r, list):
-                results.extend(r)
-            else:
-                results.append(r)
-        return results
-
-    ln_ns.lcall = lcall
-    ln_ns.json_dumps = staticmethod(lambda d: json.dumps(d))
-    pkg.ln = ln_ns
-
-    # utils: is_import_installed
-    utils_mod = types.ModuleType("lionagi.utils")
-
-    def is_import_installed(name: str) -> bool:
-        try:
-            __import__(name)
-            return True
-        except ImportError:
-            return False
-
-    utils_mod.is_import_installed = is_import_installed
-
-    # protocols.graph.node: Node
-    protocols_mod = types.ModuleType("lionagi.protocols")
-    graph_mod = types.ModuleType("lionagi.protocols.graph")
-    node_mod = types.ModuleType("lionagi.protocols.graph.node")
-
-    class Node:
-        def __init__(self, content, metadata):
-            self.content = content
-            self.metadata = metadata
-
-        def __repr__(self):
-            return f"Node(content={self.content!r}, metadata={self.metadata!r})"
-
-    node_mod.Node = Node
-
-    sys.modules["lionagi"] = pkg
-    sys.modules["lionagi.utils"] = utils_mod
-    sys.modules["lionagi.protocols"] = protocols_mod
-    sys.modules["lionagi.protocols.graph"] = graph_mod
-    sys.modules["lionagi.protocols.graph.node"] = node_mod
-    yield
-
-
-# =============================================================================
-# Shared Service Layer Fixtures (Phase 2 Consolidation)
-# =============================================================================
-
-
-@pytest.fixture
-def openai_endpoint_config():
-    """Standard OpenAI endpoint configuration for testing."""
-    from lionagi.service.connections.endpoint_config import EndpointConfig
-
-    return EndpointConfig(
-        name="test_endpoint",
-        provider="openai",
-        endpoint="chat",
-        base_url="https://api.openai.com/v1",
-        endpoint_params=["chat", "completions"],
-        openai_compatible=True,
-        api_key="test-key",
-    )
-
-
-@pytest.fixture
-def anthropic_endpoint_config():
-    """Standard Anthropic endpoint configuration for testing."""
-    from lionagi.service.connections.endpoint_config import EndpointConfig
-
-    return EndpointConfig(
-        name="anthropic_chat",
-        provider="anthropic",
-        endpoint="messages",
-        base_url="https://api.anthropic.com/v1",
-        endpoint_params=["messages"],
-        openai_compatible=False,
-        api_key="test-key",
-    )
-
-
-@pytest.fixture
-def base_imodel():
-    """Basic OpenAI iModel instance for testing."""
-    from lionagi.service.imodel import iModel
-
-    return iModel(provider="openai", model="gpt-4.1-mini", api_key="test-key")
-
-
-@pytest.fixture
-def anthropic_imodel():
-    """Anthropic iModel instance for testing."""
-    from lionagi.service.imodel import iModel
-
-    return iModel(
-        provider="anthropic",
-        model="claude-3-5-sonnet-20241022",
-        api_key="test-key",
-    )
-
-
-@pytest.fixture
-def mock_sync_response():
-    """Standard mock API response for testing (sync shape, for non-service tests)."""
-    from unittest.mock import MagicMock
-
-    response = MagicMock()
-    response.json.return_value = {
-        "choices": [{"message": {"content": "Test response", "role": "assistant"}}],
-        "model": "gpt-4.1-mini",
-        "usage": {
-            "total_tokens": 50,
-            "prompt_tokens": 20,
-            "completion_tokens": 30,
-        },
-    }
-    return response
-
-
-@pytest.fixture
-def mock_streaming_response():
-    """Mock streaming response for testing streaming operations."""
-
-    class MockStreamingResponse:
-        def __init__(self):
-            self.chunks = [
-                {"choices": [{"delta": {"content": "Hello"}}]},
-                {"choices": [{"delta": {"content": " world"}}]},
-                {"choices": [{"delta": {}}]},  # End marker
-            ]
-
-        async def __aiter__(self):
-            for chunk in self.chunks:
-                yield chunk
-
-    return MockStreamingResponse()
-
-
-@pytest.fixture
 def offline_cli_teardown(monkeypatch):
     """Block process creation, signals and network calls in opted-in teardown tests."""
 
@@ -439,28 +209,3 @@ def offline_cli_teardown(monkeypatch):
     for name in ("pthread_kill", "raise_signal"):
         if hasattr(signal, name):
             monkeypatch.setattr(signal, name, forbid)
-
-
-@pytest.fixture
-def reject_next_cli_task(request):
-    """Fail one task creation on the running loop and restore its previous task factory."""
-
-    def install(error):
-        loop = asyncio.get_running_loop()
-        previous = loop.get_task_factory()
-        rejected = []
-
-        def reject(_loop, coro, **_kwargs):
-            loop.set_task_factory(previous)
-            rejected.append(coro)
-            raise error
-
-        def restore():
-            if loop.get_task_factory() is reject:
-                loop.set_task_factory(previous)
-
-        loop.set_task_factory(reject)
-        request.addfinalizer(restore)
-        return rejected
-
-    return install

@@ -21,8 +21,7 @@ from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 from lionagi.session.control import ToolInvocation
 
-from ._programs import Kept, New, echo, held, settle
-from .test_operations import on_both
+from ._programs import Kept, New, as_in_1x, echo, held, settle
 
 
 def add(a: int, b: int = 2) -> int:
@@ -86,7 +85,7 @@ async def test_a_call_returns_and_records_what_1x_does(asked, outputs, strategy)
         branch.register_tools([add, later, broken])
         return plain(await branch.act(asked, strategy=strategy))
 
-    got, sent, messages = await on_both(ask)
+    got, sent, messages = await as_in_1x(ask)
     assert sent == [] and len(messages) == 2 * len(outputs)
     assert len(got) == len(outputs)
     for said, output in zip(got, outputs, strict=True):
@@ -107,11 +106,11 @@ async def test_what_a_tool_raises_is_raised_when_that_is_asked_for(asked):
         branch.register_tools([add, later, broken])
         return plain(await branch.act(asked, strategy="sequential", suppress_errors=False))
 
-    got, _, messages = await on_both(ask)
+    got, _, messages = await as_in_1x(ask)
     assert got.startswith(("LookupError: no ", "ValueError: Function nobody"))
 
 
-async def test_the_hook_bus_hears_of_a_call_what_it_hears_in_1x(program):
+async def test_the_hook_bus_hears_of_a_call_what_it_hears_in_1x():
     heard, bus = [], HookBus()
     for point in (HookPoint.TOOL_PRE, HookPoint.TOOL_POST, HookPoint.TOOL_ERROR):
 
@@ -120,7 +119,7 @@ async def test_the_hook_bus_hears_of_a_call_what_it_hears_in_1x(program):
             heard.append((_point.name, said))
 
         bus.on(point, hear)
-    b = program().branch
+    b = New().branch
     b.attach_hook_bus(bus)
     b.register_tools([add, broken])
     await b.act([asks("add", a=1), asks("broken", text="way")], strategy="sequential")
@@ -348,10 +347,7 @@ def unknown(a: "Nowhere"):  # noqa: F821
         (many, "many: parameter 'a'"),
         (open_ended, "open_ended: parameter 'a'"),
         (unknown, "Nowhere"),
-        (Tool(func_callable=add, preprocessor=lambda a: a), "'add' has a preprocessor"),
-        (Tool(func_callable=add, postprocessor=lambda a: a), "'add' has a postprocessor"),
         ({"server": {"command": "x"}}, "a tool of an MCP server"),
-        (Tool(mcp_config={"read": {"command": "x"}}), "a tool of an MCP server"),
         (5, "a function, a pydantic model, a Tool or a Handler, not 5"),
     ],
 )

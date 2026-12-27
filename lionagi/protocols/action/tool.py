@@ -19,21 +19,24 @@ __all__ = (
 )
 
 
+_REMOVED = {
+    "mcp_config": "load_mcp_tools returns the tools of a server",
+    "mcp_capability": "load_mcp_tools returns the tools of a server",
+    **dict.fromkeys(
+        ("preprocessor", "preprocessor_kwargs", "postprocessor", "postprocessor_kwargs"),
+        "put what it does in the function",
+    ),
+}
+
+
 class Tool(Element):
-    """Wraps a callable with optional pre/postprocessing; auto-generates tool_schema from the function signature."""
+    """Wraps a callable; auto-generates tool_schema from the function signature."""
 
     func_callable: Callable[..., Any] = Field(
         ...,
         description="The callable function to be wrapped by the tool",
         exclude=True,
     )
-
-    mcp_config: dict[str, dict[str, Any]] | None = None
-    """{tool_name: mcp_config dict}"""
-
-    mcp_capability: Any = Field(default=None, exclude=True)
-    """Recovery authorization for the wrapped MCP proxy (opaque, identity-checked).
-    Excluded from serialization/dict output; a rehydrated Tool never has one."""
 
     tool_schema: dict[str, Any] | None = Field(
         default=None,
@@ -45,30 +48,6 @@ class Tool(Element):
         description="Optional Pydantic model for validating the function's input",
     )
 
-    preprocessor: Callable[[Any], Any] | None = Field(
-        default=None,
-        description="Optional function for preprocessing inputs before execution",
-        exclude=True,
-    )
-
-    preprocessor_kwargs: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Keyword arguments passed to the preprocessor function",
-        exclude=True,
-    )
-
-    postprocessor: Callable[[Any], Any] | None = Field(
-        default=None,
-        description="Optional function for postprocessing outputs after execution",
-        exclude=True,
-    )
-
-    postprocessor_kwargs: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Keyword arguments passed to the postprocessor function",
-        exclude=True,
-    )
-
     strict_func_call: bool = Field(
         default=False,
         description="Whether to enforce strict validation of function parameters",
@@ -76,27 +55,12 @@ class Tool(Element):
 
     @model_validator(mode="before")
     def _validate_callable_config(cls, data):
-        mcp_config = data.get("mcp_config")
-        func_callable = data.get("func_callable")
+        for name in _REMOVED:
+            if data.get(name):
+                raise TypeError(f"Tool() no longer accepts {name!r}: {_REMOVED[name]}")
+        from lionagi.libs.validate.common_field_validators import validate_callable
 
-        if mcp_config is not None:
-            if func_callable is not None:
-                raise ValueError("`mcp_config` and `func_callable` cannot both be set.")
-            if not isinstance(mcp_config, dict):
-                raise ValueError("`mcp_config` must be a dictionary.")
-            if len(mcp_config) != 1:
-                raise ValueError("`mcp_config` must contain exactly one entry.")
-            tool_name, config = next(iter(mcp_config.items()))
-
-            from lionagi.service.connections.mcp_wrapper import create_mcp_tool
-
-            func_callable = create_mcp_tool(config, tool_name, data.get("mcp_capability"))
-        else:
-            from lionagi.libs.validate.common_field_validators import validate_callable
-
-            validate_callable(cls, func_callable, undefind_able=False, check_name=True)
-
-        data["func_callable"] = func_callable
+        validate_callable(cls, data.get("func_callable"), undefind_able=False, check_name=True)
         return data
 
     @model_validator(mode="after")
@@ -149,8 +113,8 @@ class Tool(Element):
         return dict_
 
 
-FuncTool: TypeAlias = Tool | Callable[..., Any] | dict
-"""Tool instance, raw callable, or MCP config dict."""
+FuncTool: TypeAlias = Tool | Callable[..., Any]
+"""Tool instance or raw callable."""
 
 FuncToolRef: TypeAlias = FuncTool | str
 """FuncTool or function name string."""

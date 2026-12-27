@@ -38,8 +38,8 @@ is created with the original's read, write and execute bits and none it lacks. A
 unsupported format, with a JSON object that repeats a key, or with a malformed name in one of
 those fields, is reported and not written.
 
-A state store is not converted here: ``li state report-old-names`` lists the old names one holds,
-without changing it.
+A state store is not converted here: ``li state report-old-names`` of lionagi 1.x lists the old
+names one holds, without changing it.
 """
 
 from __future__ import annotations
@@ -565,7 +565,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Convert stored lionagi 1.x names to their lionagi 2.0.0 names.",
         epilog=(
             "This converts files. To list the old names a SQLite or PostgreSQL state store "
-            "holds, without changing it, run 'li state report-old-names'."
+            "holds, without changing it, run 'li state report-old-names' of lionagi 1.x."
         ),
     )
     commands = parser.add_subparsers(dest="command", required=True)

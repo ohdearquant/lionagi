@@ -52,8 +52,8 @@ async def talked(branch):
 # clones
 
 
-async def test_a_clone_goes_on_by_itself(program):
-    branch = program(system="Be brief.", user="someone", name="first").branch
+async def test_a_clone_goes_on_by_itself():
+    branch = New(system="Be brief.", user="someone", name="first").branch
     await talked(branch)
     before = branch.to_dict()
     made = branch.clone()
@@ -70,8 +70,8 @@ async def test_a_clone_goes_on_by_itself(program):
     assert branch.to_dict() == before
 
 
-async def test_what_names_a_message_names_the_copy_in_a_clone(program):
-    source = program(system="Be brief.").branch
+async def test_what_names_a_message_names_the_copy_in_a_clone():
+    source = New(system="Be brief.").branch
     await talked(source)
     for _ in range(2):  # a clone of a clone too
         made = source.clone()
@@ -85,16 +85,16 @@ async def test_what_names_a_message_names_the_copy_in_a_clone(program):
         source = made
 
 
-def test_a_clone_may_be_from_another_sender(program):
-    branch = program(system="Be brief.").branch
+def test_a_clone_may_be_from_another_sender():
+    branch = New(system="Be brief.").branch
     sender = str(uuid.uuid4())
     assert {str(m.sender) for m in branch.clone(sender=sender).messages} == {sender}
     with pytest.raises(ValueError, match="'nobody' is not a valid sender ID"):
         branch.clone(sender="nobody")
 
 
-async def test_a_clone_waits_for_who_has_the_messages(program):
-    branch = program(system="Be brief.").branch
+async def test_a_clone_waits_for_who_has_the_messages():
+    branch = New(system="Be brief.").branch
     made = await branch.aclone()
     assert held(made) == held(branch) and made.metadata["clone_from"] is branch
 
@@ -179,8 +179,8 @@ def test_what_is_written_can_be_chosen():
     assert asked["chat_model"] == data["chat_model"]
 
 
-async def test_a_clone_writes_which_branch_it_is_of(program):
-    branch = program(system="Be brief.", user="someone").branch
+async def test_a_clone_writes_which_branch_it_is_of():
+    branch = New(system="Be brief.", user="someone").branch
     told = {
         "id": str(branch.id),
         "user": "someone",

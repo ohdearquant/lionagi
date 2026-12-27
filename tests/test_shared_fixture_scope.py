@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 
+from lionagi.config import settings
+
 
 def test_shared_isolation_and_fixtures(test_data_loader):
     assert Path(os.environ["HOME"]).name.startswith("lionagi-tests-home-")
@@ -12,10 +14,9 @@ def test_shared_isolation_and_fixtures(test_data_loader):
         assert home == Path(os.environ["LIONAGI_TEST_HOME"])
     else:
         assert home.name.startswith("lionagi-tests-")
-    assert not any(key.upper() == "LIONAGI_STATE_DB_URL" for key in os.environ)
+    assert settings._dotenv_files == ()
     assert "LIONAGI_AGENT_DEPTH" not in os.environ
     assert "LIONAGI_MAX_SUBAGENTS" not in os.environ
-    assert "LIONAGI_STUDIO_FRONTEND_DIST" not in os.environ
     assert test_data_loader is not None
 
 

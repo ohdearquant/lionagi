@@ -173,7 +173,11 @@ def test_the_records_name_every_holder_and_the_awaiting_sites():
 def test_the_four_named_callers_do_not_await_under_the_lock():
     """Each cited site is a synchronous holder, so its block contains no await."""
     for path, method, header in (
-        ("lionagi/session/session.py", r"def ainclude_branches", r"async with self\.branches:"),
+        (
+            "lionagi/conversation/session.py",
+            r"def ainclude_branches",
+            r"async with self\.branches:",
+        ),
         (
             "lionagi/protocols/messages/manager.py",
             r"def aclear_messages",
@@ -196,9 +200,9 @@ def test_the_four_named_callers_do_not_await_under_the_lock():
 def test_the_holders_that_wait_under_the_lock_are_named():
     """The two sites that genuinely await under a collection lock stay cited."""
     session = _method_body(
-        "lionagi/session/session.py", r"def asplit\b", r"async with self\.branches:"
+        "lionagi/conversation/session.py", r"def asplit\b", r"async with self\.branches:"
     )
-    assert "await resolved_branch.aclone" in session
+    assert "await self.branches[branch].aclone" in session
     adapted = _method_body(
         "lionagi/protocols/generic/pile.py",
         r"def adapt_to_async\b",

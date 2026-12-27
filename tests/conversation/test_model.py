@@ -8,7 +8,8 @@ import pytest
 from pydantic import BaseModel, SecretStr
 
 from lionagi.backends import CATALOG, CatalogError
-from lionagi.backends.credentials import Environment, Key
+from lionagi.backends.credentials import CredentialError, Key
+from lionagi.config import settings
 from lionagi.conversation.model import iModel
 from lionagi.runtime.actor import Message
 
@@ -93,7 +94,7 @@ def test_a_known_provider_at_another_address_is_sent_that_providers_requests(mon
     assert body(made, max_tokens=5)["max_completion_tokens"] == 5
     monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
     again = iModel(provider="openai", base_url="https://gateway.example/v1", model="m").backend()
-    assert again.credentials == Environment("OPENAI_API_KEY")
+    assert again.credentials.variable == "OPENAI_API_KEY"
     whole = iModel(
         provider="openai", base_url="https://gateway.example/v1/chat/completions", model="m"
     )
@@ -139,7 +140,7 @@ def test_an_address_that_cannot_be_used_is_refused_when_the_model_is_named():
 def test_a_key_is_the_text_a_variables_name_or_a_function(monkeypatch):
     monkeypatch.setenv("MY_KEY", "a.made.up.key")
     held = iModel(model="openai/m", api_key="MY_KEY").backend().credentials
-    assert held == Environment("MY_KEY")
+    assert held.variable == "MY_KEY"
     for given in ("another.key", SecretStr("another.key")):
         assert (
             iModel(model="openai/m", api_key=given).backend().credentials().value == "another.key"
@@ -151,9 +152,71 @@ def test_a_key_is_the_text_a_variables_name_or_a_function(monkeypatch):
     assert iModel(model="openai/m", api_key=ask).backend().credentials is ask
     for none in (None, ""):
         own = iModel(model="openai/m", api_key=none).backend().credentials
-        assert own == Environment("OPENAI_API_KEY")
+        assert own.variable == "OPENAI_API_KEY"
     with pytest.raises(TypeError, match="api_key is a key, the name"):
         iModel(model="openai/m", api_key=3)
+
+
+@pytest.fixture
+def dotenv(monkeypatch, tmp_path):
+    """Two dotenv files the settings are read from, not written yet: the second overrides the first."""
+    files = (tmp_path / "home.env", tmp_path / "here.env")
+    monkeypatch.setattr(settings, "_dotenv_files", files)
+    return files
+
+
+def key(made):
+    return made.backend().credentials()
+
+
+def test_a_key_is_read_from_a_dotenv_file_when_the_environment_has_none(monkeypatch, dotenv):
+    home, here = dotenv
+    made = iModel(model="openai/m")
+    with pytest.raises(CredentialError, match="OPENAI_API_KEY: not in the environment, nor in a"):
+        key(made)
+    home.write_text("OPENAI_API_KEY=of.home\nMINE=of.mine\n")
+    assert key(made).value == "of.home"
+    here.write_text("openai_api_key='of.here'\n")
+    assert (key(made).value, key(made).source) == ("of.here", "OPENAI_API_KEY in a dotenv file")
+    assert key(iModel(model="openai/m", api_key="MINE")).value == "of.mine"
+    assert "of.here" not in repr(vars(made)) + repr(made.backend()) + json.dumps(made.to_dict())
+    monkeypatch.setenv("OPENAI_API_KEY", "of.environment")
+    assert key(made).value == "of.environment"
+    monkeypatch.setenv("OPENAI_API_KEY", "")  # set to nothing, it still overrides the files
+    with pytest.raises(CredentialError, match="OPENAI_API_KEY: not in the environment"):
+        key(made)
+
+
+def test_another_server_is_sent_the_key_a_dotenv_file_holds(dotenv):
+    given = {"provider": "openai", "base_url": "https://gateway.example/v1", "model": "m"}
+    assert iModel(**given).backend().credentials is None
+    dotenv[0].write_text("OPENAI_API_KEY=of.home\n")
+    made = iModel(**given)
+    assert key(made).value == "of.home"
+    assert iModel.from_dict(made.to_dict()).backend().credentials is None
+
+
+def test_the_name_of_a_providers_variable_is_never_sent_as_a_key(dotenv):
+    made = iModel(model="openai/m", api_key="GROQ_API_KEY")
+    with pytest.raises(CredentialError, match="GROQ_API_KEY: not in the environment"):
+        key(made)
+
+
+@pytest.mark.parametrize("where", ["environment", "dotenv"])
+def test_accounts_with_budgets_are_refused_and_not_ignored(monkeypatch, dotenv, where):
+    def say(accounts):
+        if where == "environment":
+            monkeypatch.setenv("ANTHROPIC_ACCOUNTS", accounts)
+        else:
+            dotenv[0].write_text(f"ANTHROPIC_ACCOUNTS='{accounts}'\n")
+
+    say('[{"name": "a", "key_env": "KEY_A", "budget_usd": "5"}]')
+    with pytest.raises(ValueError, match="ANTHROPIC_ACCOUNTS is set, and lionagi 2 neither"):
+        iModel(model="anthropic/m")
+    assert key(iModel(model="anthropic/m", api_key="a.made.up.key")).value == "a.made.up.key"
+    iModel(model="openai/m")
+    say("[]")
+    iModel(model="anthropic/m")
 
 
 def test_a_key_is_never_shown_or_written():
@@ -393,13 +456,13 @@ def test_a_stored_address_is_sent_no_key_it_was_not_given(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
     made = iModel(provider="openai", base_url="https://gateway.example/v1", model="m")
     data = made.to_dict()
-    assert made.backend().credentials == Environment("OPENAI_API_KEY")
+    assert made.backend().credentials.variable == "OPENAI_API_KEY"
     assert iModel.from_dict(data).backend().credentials is None
     assert iModel.from_dict(data).copy().backend().credentials is None
     named = iModel.from_dict(data, api_key="OPENAI_API_KEY")
-    assert named.backend().credentials == Environment("OPENAI_API_KEY")
+    assert named.backend().credentials.variable == "OPENAI_API_KEY"
     moved = iModel.from_dict(data, base_url="https://api.openai.com/v1")
-    assert moved.backend().credentials == Environment("OPENAI_API_KEY")
+    assert moved.backend().credentials.variable == "OPENAI_API_KEY"
 
 
 @pytest.mark.parametrize(

@@ -442,7 +442,7 @@ async def chat(
         request = RunRequest(prepare=prepare, step=admission.step(_PLAIN.name))
         try:
             run = await actor_of(branch, runs=True).run(
-                _PLAIN, request, backend, stop=lambda: feed is not None and feed.closed
+                _PLAIN, request, backend, stop=lambda: feed is not None and feed.over()
             )
         except BaseException as error:
             ran = opened[0] if opened else None

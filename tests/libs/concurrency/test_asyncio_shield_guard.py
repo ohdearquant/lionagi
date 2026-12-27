@@ -98,11 +98,6 @@ def _scan() -> tuple[list[str], list[str]]:
     return definers, offenders
 
 
-def _names_in(relative: str) -> set[str]:
-    tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
-    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
-
-
 def test_scan_finds_the_helper_module_and_reads_the_source_tree():
     definers, _ = _scan()
 
@@ -112,9 +107,6 @@ def test_scan_finds_the_helper_module_and_reads_the_source_tree():
     # Only the standalone runtime is left out, and it exists to be left out.
     assert not any(path.startswith(STANDALONE) for path in scanned)
     assert any((ROOT / STANDALONE).rglob("*.py"))
-    # Sites known to shield an awaitable are reached by the walk and use the helper.
-    assert HELPER_NAME in _names_in("lionagi/ln/_proc.py")
-    assert HELPER_NAME in _names_in("lionagi/service/hooks/hooked_event.py")
 
 
 def test_detector_reports_every_spelling_of_asyncio_shield():

@@ -4,14 +4,10 @@
 import logging
 import re
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import BaseModel
 
-if TYPE_CHECKING:
-    from lionagi.protocols.action.mcp_config import MCPSecurityConfig
-
-from lionagi._removed import warn_removed
 from lionagi.protocols._concepts import Manager
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages.action_request import ActionRequest
@@ -69,7 +65,6 @@ class ActionManager(Manager):
     """Registers function-based tools and invokes them from ActionRequests."""
 
     def __init__(self, *args: FuncTool, **kwargs) -> None:
-        warn_removed("action-manager")
         super().__init__()
         self.registry: dict[str, Tool] = {}
         self._tool_pre_hooks: list[ToolPreHook] = []
@@ -95,9 +90,8 @@ class ActionManager(Manager):
     def add_tool_pre_hook(self, hook: ToolPreHook) -> None:
         """Register a tool-pre hook, outermost, ahead of the spec-level chain.
 
-        Hooks run in registration order at ``invoke()``, before the tool's
-        own ``preprocessor`` (the spec-level security/user chain) ever sees
-        the arguments -- see ``tool_hooks.py`` for the decision contract.
+        Hooks run in registration order at ``invoke()``; see ``tool_hooks.py`` for
+        the decision contract.
         """
         self._tool_pre_hooks.append(hook)
 
@@ -113,10 +107,6 @@ class ActionManager(Manager):
             return tool.function in self.registry
         elif isinstance(tool, str):
             return tool in self.registry
-        elif isinstance(tool, dict):
-            if len(tool) == 1:
-                return next(iter(tool)) in self.registry
-            return False
         elif callable(tool):
             return tool.__name__ in self.registry
         return False
@@ -128,63 +118,14 @@ class ActionManager(Manager):
                 name = tool.function
             elif callable(tool):
                 name = tool.__name__
-            elif isinstance(tool, dict):
-                name = list(tool.keys())[0] if tool else None
             raise ValueError(f"Tool {name} is already registered.")
 
         if callable(tool):
             tool = Tool(func_callable=tool)
-        elif isinstance(tool, dict):
-            if len(tool) == 1:
-                (raw_tool_name,) = tool.keys()
-                if isinstance(raw_tool_name, str):
-                    from lionagi.service.connections.mcp_wrapper import (
-                        validate_mcp_tool_admission,
-                    )
-
-                    validate_mcp_tool_admission(raw_tool_name, None, None)
-            tool = Tool(mcp_config=tool)
         elif not isinstance(tool, Tool):
-            raise TypeError(
-                "Must provide a `Tool` object, a callable function, or an MCP config dict."
-            )
-        elif tool.mcp_config is not None:
-            self._validate_prebuilt_mcp_tool_admission(tool)
+            raise TypeError("Must provide a `Tool` object or a callable function.")
 
         self.registry[tool.function] = tool
-
-    def _validate_prebuilt_mcp_tool_admission(self, tool: Tool) -> None:
-        from lionagi.service.connections.mcp_wrapper import (
-            is_synthetic_mcp_wrapper_schema,
-            validate_mcp_tool_admission,
-        )
-
-        mcp_tool_name, mcp_server_config = next(iter(tool.mcp_config.items()))
-        actual_name = mcp_server_config.get("_original_tool_name")
-        if not isinstance(actual_name, str) or not actual_name:
-            actual_name = mcp_tool_name
-
-        input_schema = None
-        description = None
-        advertised_name = None
-        if isinstance(tool.tool_schema, dict):
-            function = tool.tool_schema.get("function")
-            if isinstance(function, dict):
-                advertised_name = function.get("name")
-                input_schema = function.get("parameters")
-                description = function.get("description")
-
-        # A generic `**kwargs` wrapper schema carries no remote-server info;
-        # treat it as absent so identities fail closed, not laundered through it.
-        if is_synthetic_mcp_wrapper_schema(
-            mcp_tool_name, advertised_name, input_schema, description
-        ):
-            input_schema = None
-            description = None
-
-        validate_mcp_tool_admission(actual_name, input_schema, description)
-        if isinstance(advertised_name, str) and advertised_name != actual_name:
-            validate_mcp_tool_admission(advertised_name, input_schema, description)
 
     def register_tools(self, tools: list[FuncTool] | FuncTool, update: bool = False) -> None:
         tools_list = tools if isinstance(tools, list) else [tools]
@@ -373,301 +314,13 @@ class ActionManager(Manager):
             return [self._get_tool_schema(t, auto_register=auto_register) for t in tool]
         raise TypeError(f"Unsupported type {type(tool)}")
 
-    async def register_mcp_server(
-        self,
-        server_config: dict[str, Any],
-        tool_names: list[str] | None = None,
-        request_options: dict[str, type] | None = None,
-        update: bool = False,
-        security: "MCPSecurityConfig | None" = None,
-        *,
-        _bound_transport: dict[str, Any] | None = None,
-    ) -> list[str]:
-        registered_tools = []
 
-        from lionagi.service.connections.mcp_wrapper import (
-            MCPConnectionPool,
-            _attach_mcp_transport_probe,
-        )
+def __getattr__(name: str) -> Any:
+    if name == "load_mcp_tools":  # which lionagi.conversation defines, over this module
+        from lionagi.conversation import load_mcp_tools
 
-        server_name = None
-        if isinstance(server_config, dict) and "server" in server_config:
-            server_name = server_config["server"]
-
-        def request_options_for(tool_name: str) -> type | None:
-            return request_options.get(tool_name) if request_options else None
-
-        def register_mcp_tool(tool: Tool, registry_name: str) -> None:
-            existing = self.registry.get(registry_name)
-            if existing is not None and existing.mcp_config is None:
-                raise ValueError(
-                    f"MCP tool {registry_name!r} cannot replace an existing local tool"
-                )
-            self.register_tool(tool, update=update)
-
-        if tool_names:
-            from lionagi.service.connections.mcp_wrapper import (
-                validate_mcp_tool_admission,
-            )
-
-            advertised = set(tool_names)
-            if request_options:
-                unknown_options = sorted(set(request_options) - advertised)
-                if unknown_options:
-                    raise ValueError(
-                        f"Request options for MCP server {server_name!r} reference "
-                        f"unknown tool(s): {unknown_options}"
-                    )
-
-            # Validate the whole list before registering any tool: a denial
-            # anywhere must leave the registry unchanged, not partially populated.
-            for tool_name in tool_names:
-                validate_mcp_tool_admission(tool_name, None, None)
-
-            if not isinstance(server_name, str) or not server_name:
-                raise ValueError(
-                    f"MCP tool {tool_names[0]!r} requires a non-empty server alias; "
-                    "load the server under a shorter alias before registration."
-                )
-            server_alias = server_name
-            capability = _bind_mcp_transport(server_config, _bound_transport, security, server_name)
-
-            for tool_name in tool_names:
-                logger.warning(
-                    f"MCP tool {tool_name!r} registered via the metadata-free "
-                    "tool_names= shortcut with no descriptor (schema/description) "
-                    "evidence; the generic-executor admission rule could not "
-                    "inspect its shape and admitted it by name alone."
-                )
-
-                config_with_metadata = dict(server_config)
-                config_with_metadata["_original_tool_name"] = tool_name
-
-                registry_name = qualified_mcp_name(server_alias, tool_name)
-                mcp_config = {registry_name: config_with_metadata}
-
-                tool = Tool(
-                    mcp_config=mcp_config,
-                    request_options=request_options_for(tool_name),
-                    mcp_capability=capability,
-                )
-                register_mcp_tool(tool, registry_name)
-                registered_tools.append(registry_name)
-        else:
-            from lionagi.service.connections.mcp_wrapper import (
-                validate_mcp_tool_admission,
-            )
-
-            capability = _bind_mcp_transport(server_config, _bound_transport, security, server_name)
-            client = await MCPConnectionPool.get_client(
-                server_config, security=capability.security, _bound_transport=capability._transport
-            )
-            try:
-                tools = await client.list_tools()
-            except Exception as exc:
-                _attach_mcp_transport_probe(exc, client)
-                raise
-            advertised = {tool.name for tool in tools}
-            registered_wire_names: set[str] = set()
-            registration_errors: dict[str, Exception] = {}
-
-            if request_options:
-                unknown_options = sorted(set(request_options) - advertised)
-                if unknown_options:
-                    raise ValueError(
-                        f"Request options for MCP server {server_name!r} reference "
-                        f"unknown tool(s): {unknown_options}"
-                    )
-
-            # Validate every descriptor before mutating the registry: a
-            # denial anywhere must leave the registry unchanged.
-            for tool in tools:
-                validate_mcp_tool_admission(
-                    tool.name,
-                    getattr(tool, "inputSchema", None),
-                    getattr(tool, "description", None),
-                )
-
-            if not isinstance(server_name, str) or not server_name:
-                if tools:
-                    raise ValueError(
-                        f"MCP tool {tools[0].name!r} requires a non-empty server alias; "
-                        "load the server under a shorter alias before registration."
-                    )
-                return registered_tools
-            server_alias = server_name
-
-            for tool in tools:
-                tool_name = tool.name
-                registry_name = qualified_mcp_name(server_alias, tool_name)
-
-                config_with_metadata = dict(server_config)
-                config_with_metadata["_original_tool_name"] = tool_name
-
-                mcp_config = {registry_name: config_with_metadata}
-
-                tool_schema = None
-                try:
-                    input_schema = getattr(tool, "inputSchema", None)
-                    description = getattr(tool, "description", None)
-                    if isinstance(input_schema, dict):
-                        tool_schema = {
-                            "type": "function",
-                            "function": {
-                                "name": registry_name,
-                                "description": description,
-                                "parameters": input_schema,
-                            },
-                        }
-                except Exception as schema_error:
-                    logger.warning("Could not extract schema for %s: %s", tool_name, schema_error)
-                    tool_schema = None
-
-                try:
-                    tool_obj = Tool(
-                        mcp_config=mcp_config,
-                        request_options=request_options_for(tool_name),
-                        tool_schema=tool_schema,
-                        mcp_capability=capability,
-                    )
-                    register_mcp_tool(tool_obj, registry_name)
-                    registered_tools.append(registry_name)
-                    registered_wire_names.add(tool_name)
-                except PermissionError:
-                    raise
-                except Exception as e:
-                    registration_errors[tool_name] = e
-
-            if registered_wire_names != advertised:
-                missing = sorted(advertised - registered_wire_names)
-                error = RuntimeError(
-                    f"MCP server {server_name!r} advertised {len(advertised)} tool(s) "
-                    f"but {len(registered_wire_names)} registered; missing: {missing}"
-                )
-                if missing and missing[0] in registration_errors:
-                    raise error from registration_errors[missing[0]]
-                raise error
-
-        return registered_tools
-
-    async def load_mcp_config(
-        self,
-        config_path: str,
-        server_names: list[str] | None = None,
-        update: bool = False,
-        mcp_security: "MCPSecurityConfig | None" = None,
-    ) -> dict[str, list[str]]:
-        from lionagi.ln import copy
-        from lionagi.service.connections.mcp_wrapper import MCPConnectionPool
-
-        # An omitted policy is not upgraded to a permissive one: it flows
-        # through to the wrapper's fail-closed default. See
-        # docs/internals/agent-runtime.md for the full trust model.
-        snapshot = MCPConnectionPool._load_config_snapshot(config_path, server_names)
-        MCPConnectionPool._configs.update(copy(snapshot))
-        loaded_names = list(snapshot)
-
-        if server_names is None:
-            # Default to servers in THIS config file — the pool accumulates
-            # configs globally, so enumerating it would re-register unrelated servers.
-            server_names = loaded_names
-        all_tools = {}
-        for server_name in server_names:
-            try:
-                tools = await self.register_mcp_server(
-                    {"server": server_name},
-                    update=update,
-                    security=mcp_security,
-                    _bound_transport=snapshot[server_name],
-                )
-                all_tools[server_name] = tools
-                logger.info("Registered %d tools from server '%s'", len(tools), server_name)
-            except PermissionError as exc:
-                logger.error("MCP server %r registration denied: %s", server_name, exc)
-                raise
-            except Exception as e:
-                logger.warning("Failed to register server '%s': %s", server_name, e)
-                raise
-
-        return all_tools
+        return load_mcp_tools
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-async def load_mcp_tools(
-    config_path: str | None = None,
-    server_names: list[str] | None = None,
-    request_options_map: dict[str, dict[str, type]] | None = None,
-    update: bool = False,
-    mcp_security: "MCPSecurityConfig | None" = None,
-) -> list[Tool]:
-    from lionagi.ln import copy
-    from lionagi.service.connections.mcp_wrapper import MCPConnectionPool
-
-    manager = ActionManager()
-
-    # See load_mcp_config's matching comment: an omitted policy stays None
-    # rather than being silently upgraded to a permissive one, and reaches
-    # the wrapper's fail-closed default unless a process-global policy was
-    # explicitly set. Either way, it never recovers a policy some earlier
-    # caller authorized for the same identity.
-
-    snapshot = None
-    if config_path:
-        snapshot = MCPConnectionPool._load_config_snapshot(config_path, server_names)
-        MCPConnectionPool._configs.update(copy(snapshot))
-        loaded_names = list(snapshot)
-        if server_names is None:
-            # Same default as load_mcp_config: the servers in this file, not
-            # every server the process-global pool has accumulated.
-            server_names = loaded_names
-
-    if server_names is None:
-        raise ValueError("Either provide server_names or config_path to discover servers")
-
-    for server_name in server_names:
-        try:
-            request_options = None
-            if request_options_map and server_name in request_options_map:
-                request_options = request_options_map[server_name]
-
-            bound_kwargs = (
-                {"_bound_transport": snapshot[server_name]} if snapshot is not None else {}
-            )
-            tools_registered = await manager.register_mcp_server(
-                {"server": server_name},
-                request_options=request_options,
-                update=update,
-                security=mcp_security,
-                **bound_kwargs,
-            )
-            logger.info("Loaded %d tools from %s", len(tools_registered), server_name)
-        except PermissionError as exc:
-            logger.error("MCP server %r registration denied: %s", server_name, exc)
-            raise
-        except Exception as e:
-            logger.warning("Failed to load server '%s': %s", server_name, e)
-            raise
-
-    return list(manager.registry.values())
-
-
-def _bind_mcp_transport(
-    server_config: dict[str, Any],
-    bound_transport: dict[str, Any] | None,
-    security: "MCPSecurityConfig | None",
-    server_name: str | None,
-):
-    """Keep the concrete transport in the non-serialized recovery capability."""
-    from lionagi.ln import copy
-    from lionagi.service.connections.mcp_wrapper import MCPConnectionPool
-
-    transport = copy(
-        bound_transport
-        if bound_transport is not None
-        else MCPConnectionPool._resolve_config(server_config)
-    )
-    return MCPConnectionPool._mint_capability(
-        security, transport=transport, server_name=server_name
-    )
-
-
-__all__ = ["ActionManager", "load_mcp_tools", "qualified_mcp_name"]
+__all__ = ["ActionManager", "load_mcp_tools", "qualified_mcp_name"]  # noqa: F822 -- by __getattr__

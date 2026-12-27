@@ -2,7 +2,7 @@
 """Inventory static imports and report feature-boundary debt without importing the package.
 
 The scanner resolves literal imports against the source tree. Computed imports and
-runtime-dependent aliases cannot be resolved statically. The JSON output is stable
+names made at run time cannot be resolved statically. The JSON output is stable
 across hash seeds and does not depend on Python's import order.
 """
 
@@ -14,44 +14,13 @@ import importlib.util
 import json
 import re
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 LAYERS = ("foundation", "contracts", "sdk", "adapter", "root")
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 REQ = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
-# ADR-0136 Amendment 1 A3 retains these root lazy exports through 1.x.
-LNDL_COMPAT_EXPORTS = frozenset(
-    (
-        "LNDLOutput",
-        "LNDLError",
-        "MissingLvarError",
-        "MissingFieldError",
-        "TypeMismatchError",
-        "InvalidConstructorError",
-        "get_lndl_system_prompt",
-        "extract_lndl_blocks",
-        "normalize_lndl_text",
-    )
-)
-
-# ADR-0136 Amendment 7 I2 retains these specific Core account reads by Endpoint.
-_ENDPOINT = "lionagi.service.connections.endpoint"
-_ACCOUNT_GUARD = "lionagi.service.accounts._request_guard"
-_ACCOUNT_TYPES = "lionagi.service.accounts._types"
-_ROUTING_ERRORS = ("AccountRoutingError", "RouterErrorCode")
-_A7_IMPORT_COUNTS = {
-    ("create_payload", _ACCOUNT_GUARD, ("header_pairs",)): 1,
-    ("create_payload", _ACCOUNT_GUARD, ("validate_routed_request",)): 1,
-    ("create_payload", _ACCOUNT_TYPES, _ROUTING_ERRORS): 2,
-    ("_account_scope", _ACCOUNT_TYPES, ("Scope",)): 1,
-    ("_public_routed_failure", _ACCOUNT_TYPES, _ROUTING_ERRORS): 1,
-    ("call", _ACCOUNT_GUARD, ("header_pairs",)): 1,
-    ("_call_http", _ACCOUNT_GUARD, ("validate_routed_request",)): 1,
-    ("_call_http", _ACCOUNT_TYPES, ("AccountRoutingError",)): 1,
-    ("_call_http._make_request", _ACCOUNT_TYPES, _ROUTING_ERRORS): 1,
-}
 
 
 class ManifestError(ValueError):
@@ -73,16 +42,6 @@ def module_files(root: Path) -> dict[str, Path]:
     if not result:
         raise ManifestError("no production modules found under lionagi/")
     return result
-
-
-def lionhub_targets(root: Path) -> set[str]:
-    """The modules of lionhub that lionagi's move table and lazy imports name. Their source is on the 1.x branch."""
-    names = {"lionhub"}
-    for path in sorted((root / "lionagi").rglob("*.py")):
-        for name in re.findall(r"\blionhub(?:\.[a-z_0-9]+)+", path.read_text(encoding="utf-8")):
-            parts = name.split(".")
-            names.update(".".join(parts[:count]) for count in range(1, len(parts) + 1))
-    return names
 
 
 def requirements(path: Path) -> set[str]:
@@ -166,9 +125,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def load_manifest(
-    path: Path, files: dict[str, Path], declared: set[str], targets: set[str] | None = None
-) -> dict[str, Any]:
+def load_manifest(path: Path, files: dict[str, Path], declared: set[str]) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
     except (OSError, json.JSONDecodeError) as exc:
@@ -177,7 +134,6 @@ def load_manifest(
         "version",
         "modules",
         "requirements",
-        "external_targets",
         "exceptions",
     }:
         raise ManifestError("manifest must contain version, modules, requirements and exceptions")
@@ -194,9 +150,7 @@ def load_manifest(
             )
         for name, entry in entries.items():
             allowed = (
-                {"layer", "owner", "target_owner", "additional_targets"}
-                if field == "modules"
-                else {"layer", "owner", "secondary_users"}
+                {"layer", "owner"} if field == "modules" else {"layer", "owner", "secondary_users"}
             )
             if not isinstance(entry, dict) or not {"layer", "owner"} <= set(entry) <= allowed:
                 raise ManifestError(f"invalid {field} entry: {name}")
@@ -208,19 +162,6 @@ def load_manifest(
                 or entry["owner"].strip().casefold() == "common"
             ):
                 raise ManifestError(f"invalid layer or owner: {name}")
-            if "target_owner" in entry and (
-                not isinstance(entry["target_owner"], str) or not entry["target_owner"].strip()
-            ):
-                raise ManifestError(f"invalid target owner: {name}")
-            if "additional_targets" in entry:
-                targets_value = entry["additional_targets"]
-                if (
-                    not isinstance(targets_value, list)
-                    or not targets_value
-                    or any(not isinstance(item, str) or not item.strip() for item in targets_value)
-                    or len(set(targets_value)) != len(targets_value)
-                ):
-                    raise ManifestError(f"invalid additional targets: {name}")
             if "secondary_users" in entry:
                 users = entry["secondary_users"]
                 if (
@@ -231,18 +172,6 @@ def load_manifest(
                     or entry["owner"] in users
                 ):
                     raise ManifestError(f"invalid secondary users: {name}")
-    external = data["external_targets"]
-    if not isinstance(external, dict) or set(external) != {"lionhub"}:
-        raise ManifestError("external_targets must declare the lionhub layer and owner")
-    target = external["lionhub"]
-    if (
-        not isinstance(target, dict)
-        or set(target) != {"layer", "owner"}
-        or target["layer"] not in LAYERS
-        or not isinstance(target["owner"], str)
-        or not target["owner"].strip()
-    ):
-        raise ManifestError("invalid lionhub layer or owner")
     exceptions = data["exceptions"]
     if not isinstance(exceptions, list):
         raise ManifestError("exceptions must be an array")
@@ -263,7 +192,7 @@ def load_manifest(
             for v in entry.values()
         ):
             raise ManifestError(f"invalid exception fields: {entry}")
-        if entry["source"] not in files or entry["target"] not in (set(files) | (targets or set())):
+        if entry["source"] not in files or entry["target"] not in files:
             raise ManifestError(f"exception must name exact modules: {entry}")
         if not re.fullmatch(r"#[1-9][0-9]*", entry["issue"]):
             raise ManifestError(f"invalid exception issue: {entry}")
@@ -276,31 +205,6 @@ def load_manifest(
     return data
 
 
-def validate_target_notes(root: Path, manifest: dict[str, Any], targets: set[str]) -> None:
-    """Only name a destination that exists or is stated in a public allocation."""
-    docs = sorted((root / "docs/adr").glob("ADR-013[89]-*.md"))
-    if len(docs) != 2:
-        raise ManifestError("destination allocation documents are missing or ambiguous")
-    allocations = "\n".join(path.read_text(encoding="utf-8") for path in docs)
-    for name, entry in manifest["modules"].items():
-        notes = ([entry["target_owner"]] if "target_owner" in entry else []) + entry.get(
-            "additional_targets", []
-        )
-        for target in notes:
-            if target == "lionhub.cli" or target.startswith("lionhub.cli."):
-                # ADR-0139 Amendment 5 moved the CLI destination to lionhub.serve.cli;
-                # refused before the existence check, so a leftover package cannot pass it.
-                raise ManifestError(
-                    f"superseded CLI destination for {name}: {target}; use lionhub.serve.cli"
-                )
-            if target == "lionhub (destination not yet recorded)" or target in targets:
-                continue
-            if not NAME.fullmatch(target) or not re.search(
-                rf"(?<![\w.]){re.escape(target)}(?![\w.])", allocations
-            ):
-                raise ManifestError(f"unrecorded destination for {name}: {target}")
-
-
 def dotted(node: ast.AST) -> str | None:
     if isinstance(node, ast.Name):
         return node.id
@@ -311,9 +215,8 @@ def dotted(node: ast.AST) -> str | None:
 
 
 class Scanner(ast.NodeVisitor):
-    def __init__(self, source: str, path: Path, modules: set[str], moved_aliases: dict[str, str]):
+    def __init__(self, source: str, path: Path, modules: set[str]):
         self.source, self.modules = source, modules
-        self.moved_aliases = moved_aliases
         self.package = source if path.name == "__init__.py" else source.rpartition(".")[0]
         self.edges: set[tuple[str, str, int, str]] = set()
         self.flags: set[str] = set()
@@ -352,10 +255,7 @@ class Scanner(ast.NodeVisitor):
         self.add(module, node.lineno)
         for alias in node.names:
             candidate = f"{module}.{alias.name}"
-            if candidate in self.modules or (
-                candidate.startswith("lionagi.")
-                and resolve_alias(candidate, self.moved_aliases, self.modules) is not None
-            ):
+            if candidate in self.modules:
                 self.add(candidate, node.lineno)
             self.aliases[alias.asname or alias.name] = candidate
 
@@ -534,10 +434,7 @@ class Scanner(ast.NodeVisitor):
                 raw = item.value
                 if raw.startswith("."):
                     raw = self.resolve(raw)
-                elif not raw.startswith(("lionagi.", "lionhub.")) and raw not in {
-                    "lionagi",
-                    "lionhub",
-                }:
+                elif raw != "lionagi" and not raw.startswith("lionagi."):
                     raw = self.package + "." + raw
                 self.add(raw, item.lineno, "lazy_export")
 
@@ -573,12 +470,11 @@ def parse_source(source: str, path: Path) -> ast.Module:
         raise ManifestError(f"cannot parse {source}: {exc}") from exc
 
 
-def scan(files: dict[str, Path], targets: set[str] | None = None) -> list[dict[str, Any]]:
-    modules = set(files) | (targets or set())
-    moved_aliases = read_moved_aliases(files.get("lionagi._moved"))
+def scan(files: dict[str, Path]) -> list[dict[str, Any]]:
+    modules = set(files)
     edges = set()
     for source, path in sorted(files.items()):
-        scanner = Scanner(source, path, modules, moved_aliases)
+        scanner = Scanner(source, path, modules)
         scanner.visit(parse_source(source, path))
         edges.update(scanner.edges)
     return [
@@ -587,22 +483,15 @@ def scan(files: dict[str, Path], targets: set[str] | None = None) -> list[dict[s
     ]
 
 
-def classify(
-    edges: list[dict[str, Any]], manifest: dict[str, Any], targets: set[str] | None = None
-) -> list[dict[str, Any]]:
+def classify(edges: list[dict[str, Any]], manifest: dict[str, Any]) -> list[dict[str, Any]]:
     modules = manifest["modules"]
     exceptions = {(item["source"], item["target"]): item for item in manifest["exceptions"]}
     findings = []
     for edge in edges:
-        source = edge["source"]
-        target = edge.get("canonical_target", edge["target"])
-        if target in modules:
-            dst = modules[target]
-        elif target in (targets or set()):
-            dst = manifest["external_targets"]["lionhub"]
-        else:
+        source, target = edge["source"], edge["target"]
+        if target not in modules:
             continue
-        src = modules[source]
+        src, dst = modules[source], modules[target]
         if LAYERS.index(src["layer"]) < LAYERS.index(dst["layer"]):
             violation = "upward"
         elif src["layer"] == dst["layer"] == "adapter" and src["owner"] != dst["owner"]:
@@ -611,68 +500,15 @@ def classify(
             violation = "cross_root"
         else:
             continue
-        finding = {
-            **edge,
-            "target": target,
-            "violation": violation,
-            "target_owner": dst["owner"],
-            "exception": exceptions.get((source, target)),
-        }
-        if target != edge["target"]:
-            finding["legacy_target"] = edge["target"]
-        findings.append(finding)
+        findings.append(
+            {
+                **edge,
+                "violation": violation,
+                "target_owner": dst["owner"],
+                "exception": exceptions.get((source, target)),
+            }
+        )
     return findings
-
-
-def mark_account_seam(findings: list[dict[str, Any]], files: dict[str, Path]) -> None:
-    rows = {
-        (row["line"], row["target"]): row
-        for row in findings
-        if row["source"] == _ENDPOINT
-        and row["target"] in {_ACCOUNT_TYPES, _ACCOUNT_GUARD}
-        and row["violation"] == "sibling_adapter"
-        and row["kind"] == "import"
-        and "legacy_target" not in row
-    }
-    if not rows:
-        return
-
-    tree = parse_source(_ENDPOINT, files[_ENDPOINT])
-    classes = [
-        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Endpoint"
-    ]
-    if len(classes) != 1:
-        return
-    # Graph rows collapse imports on the same line. A second statement cannot borrow a mark.
-    imports_per_line = Counter(
-        node.lineno for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
-    )
-    matches = defaultdict(list)
-
-    def collect(node: ast.AST, method: str = "") -> None:
-        if isinstance(node, ast.ClassDef):
-            return
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            method = f"{method}.{node.name}" if method else node.name
-        if (
-            isinstance(node, ast.ImportFrom)
-            and not node.level
-            and not any(a.asname for a in node.names)
-        ):
-            key = (method, node.module, tuple(a.name for a in node.names))
-            row = rows.get((node.lineno, node.module))
-            if key in _A7_IMPORT_COUNTS and row is not None:
-                matches[key].append(row)
-        for child in ast.iter_child_nodes(node):
-            collect(child, method)
-
-    for member in classes[0].body:
-        collect(member)
-    for key, group in matches.items():
-        if len(group) == _A7_IMPORT_COUNTS[key]:
-            for row in group:
-                if imports_per_line[row["line"]] == 1:
-                    row.update(disposition="accepted_core_seam", basis="ADR-0136 Amendment 7 I2")
 
 
 def validate_exception_edges(findings: list[dict[str, Any]], manifest: dict[str, Any]) -> None:
@@ -684,139 +520,8 @@ def validate_exception_edges(findings: list[dict[str, Any]], manifest: dict[str,
             )
 
 
-def module_assignment(tree: ast.Module, name: str) -> ast.expr | None:
-    for node in reversed(tree.body):
-        if isinstance(node, ast.Assign):
-            names = node.targets
-        elif isinstance(node, ast.AnnAssign):
-            names = [node.target]
-        else:
-            continue
-        if any(dotted(target) == name for target in names):
-            return node.value
-    return None
-
-
-def read_moved_aliases(path: Path | None) -> dict[str, str]:
-    """Read the literal MOVED table without running its package or resolver."""
-    if path is None:
-        return {}
-    table = module_assignment(parse_source("lionagi._moved", path), "MOVED")
-    if not isinstance(table, (ast.Tuple, ast.List)):
-        return {}
-    aliases: dict[str, str] = {}
-    for row in table.elts:
-        match row:
-            case ast.Call(func=ast.Name(id="Moved"), args=[old, new, _, _], keywords=[]):
-                pairs = [(old, new)]
-            case ast.Starred(
-                value=ast.Call(
-                    func=ast.Name(id="_moves"),
-                    args=[ast.Constant(value=str()), ast.Constant(value=str()), *paths],
-                    keywords=[],
-                )
-            ):
-                if not all(isinstance(path, ast.Tuple) and len(path.elts) == 2 for path in paths):
-                    return {}
-                pairs = [path.elts for path in paths]
-            case _:
-                return {}
-        for pair in pairs:
-            match pair:
-                case [ast.Constant(value=str(old)), ast.Constant(value=str(new))] if NAME.fullmatch(
-                    old
-                ) and NAME.fullmatch(new):
-                    aliases.setdefault(old, new)
-                case _:
-                    return {}
-    return aliases
-
-
-def grandfathered_lndl_lines(path: Path) -> set[int]:
-    tree = parse_source("lionagi", path)
-    lazy_map = module_assignment(tree, "_LAZY_MAP")
-    if not isinstance(lazy_map, ast.Dict):
-        return set()
-    keys = Counter(
-        key.value
-        for key in lazy_map.keys
-        if isinstance(key, ast.Constant) and isinstance(key.value, str)
-    )
-    # Edges are keyed by line. A line with another possible alias cannot borrow this disposition.
-    uses = Counter(
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and node.value in {"lndl", ".lndl", "lionagi.lndl"}
-    )
-    lines = set()
-    for entry in zip(lazy_map.keys, lazy_map.values, strict=True):
-        match entry:
-            case (
-                ast.Constant(value=str(name)),
-                ast.Tuple(
-                    elts=[ast.Constant(value=str(module), lineno=line), ast.Constant(value=attr)]
-                ),
-            ) if (
-                name in LNDL_COMPAT_EXPORTS
-                and attr == name
-                and module == "lndl"
-                and keys[name] == 1
-                and uses[line] == 1
-            ):
-                lines.add(line)
-    return lines
-
-
-def resolve_alias(target: str, aliases: dict[str, str], modules: set[str]) -> str | None:
-    prefix = target
-    while prefix:
-        if prefix in aliases:
-            canonical = aliases[prefix] + target[len(prefix) :]
-            return canonical if canonical in modules else None
-        prefix, _, _ = prefix.rpartition(".")
-    return None
-
-
-def report_internal_targets(
-    edges: list[dict[str, Any]],
-    files: dict[str, Path],
-    targets: set[str],
-    manifest: dict[str, Any],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    modules = set(files) | targets
-    aliases = read_moved_aliases(files.get("lionagi._moved"))
-    unresolved = []
-    resolved = []
-    lndl_lines: set[int] | None = None
-    for edge in edges:
-        target = edge["target"]
-        if not target.startswith(("lionagi.", "lionhub.")) or target in modules:
-            continue
-        canonical = resolve_alias(target, aliases, modules)
-        if canonical is None:
-            unresolved.append(edge)
-            continue
-        destination = manifest["modules"].get(canonical)
-        if destination is None:
-            if canonical not in targets:
-                raise ManifestError(
-                    f"canonical alias destination has no manifest owner: {canonical}"
-                )
-            destination = manifest["external_targets"]["lionhub"]
-        alias = {**edge, "canonical_target": canonical, "target_owner": destination["owner"]}
-        if (
-            edge["source"] == "lionagi"
-            and target == "lionagi.lndl"
-            and canonical == "lionhub.lndl"
-            and edge["kind"] == "lazy_export"
-        ):
-            if lndl_lines is None:
-                lndl_lines = grandfathered_lndl_lines(files["lionagi"])
-            if edge["line"] in lndl_lines:
-                alias["disposition"] = "grandfathered"
-                alias["basis"] = "ADR-0136 Amendment 1 A3"
-        resolved.append(alias)
-    return unresolved, resolved
+def unresolved_targets(edges: list[dict[str, Any]], files: dict[str, Path]) -> list[dict[str, Any]]:
+    return [e for e in edges if e["target"].startswith("lionagi.") and e["target"] not in files]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -828,15 +533,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = module_files(args.root)
         declared = requirements(args.root / "pyproject.toml")
-        targets = lionhub_targets(args.root)
         manifest = load_manifest(
-            args.manifest or args.root / "scripts/feature_boundaries.json", files, declared, targets
+            args.manifest or args.root / "scripts/feature_boundaries.json", files, declared
         )
-        validate_target_notes(args.root, manifest, targets)
-        edges = scan(files, targets)
-        unresolved, resolved = report_internal_targets(edges, files, targets, manifest)
-        findings = classify([*edges, *resolved], manifest, targets)
-        mark_account_seam(findings, files)
+        edges = scan(files)
+        unresolved = unresolved_targets(edges, files)
+        findings = classify(edges, manifest)
         validate_exception_edges(findings, manifest)
     except (ManifestError, OSError) as exc:
         print(f"feature boundary error: {exc}", file=sys.stderr)
@@ -848,43 +550,27 @@ def main(argv: list[str] | None = None) -> int:
                     "edges": edges,
                     "findings": findings,
                     "unresolved_internal": unresolved,
-                    "resolved_aliases": resolved,
                 },
                 indent=2,
                 sort_keys=True,
             )
         )
     else:
-        for edge in resolved:
-            print(
-                f"compatibility alias: {edge['source']}:{edge['line']} -> {edge['target']} "
-                f"(canonical={edge['canonical_target']}, owner={edge['target_owner']}, "
-                f"kind={edge['kind']})"
-            )
         for edge in unresolved:
             print(
                 f"unresolved: {edge['source']}:{edge['line']} -> {edge['target']} (kind={edge['kind']})"
             )
         for finding in findings:
-            disposition = (
-                f", disposition={finding['disposition']}, basis={finding['basis']}"
-                if "disposition" in finding
-                else ""
-            )
             print(
                 f"{finding['violation']}: {finding['source']}:{finding['line']} -> "
                 f"{finding['target']} (owner={finding['target_owner']}, "
-                f"kind={finding['kind']}{disposition})"
+                f"kind={finding['kind']})"
             )
         counts = Counter(finding["violation"] for finding in findings)
-        dispositions = Counter(f["disposition"] for f in findings if "disposition" in f)
-        unmarked = sum("disposition" not in f and f["exception"] is None for f in findings)
         print(
             f"modules={len(files)} requirements={len(declared)} edges={len(edges)} "
             f"unresolved={len(unresolved)} findings={len(findings)} "
-            f"classes={dict(sorted(counts.items()))} exceptions={len(manifest['exceptions'])} "
-            f"resolved_aliases={len(resolved)} dispositions={dict(sorted(dispositions.items()))} "
-            f"unmarked={unmarked}"
+            f"classes={dict(sorted(counts.items()))} exceptions={len(manifest['exceptions'])}"
         )
     return 0
 

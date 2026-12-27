@@ -25,7 +25,6 @@ _EXPECTED = frozenset(
         "lionagi.models.field_model.FieldModel",
         "lionagi.operations.types.MorphParam",
         "lionagi.operations.types.ChatParam",
-        "lionagi.operations.types.RunParam",
         "lionagi.operations.types.InterpretParam",
         "lionagi.operations.types.ParseParam",
         "lionagi.operations.types.ActionParam",
@@ -36,10 +35,6 @@ _EXPECTED = frozenset(
         "lionagi.ln.types.registry.RegistryRecord",
         "lionagi.ln.types.registry.RegistryOverride",
         "lionagi.ln.types.registry.Registry",
-        "lionagi._runs.records.RunCreate",
-        "lionagi._runs.records.RunTransition",
-        "lionagi._runs.records.RunTerminalOutcome",
-        "lionagi._runs.records.RunRecord",
     }
 )
 

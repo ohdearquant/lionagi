@@ -60,7 +60,7 @@ class StructuredResponse(_BaseResponse):
 
 
 class StreamChunkSpec(BaseModel):
-    """One chunk inside a StreamResponse. Maps 1:1 to ``StreamChunk``."""
+    """One chunk inside a StreamResponse."""
 
     model_config = {"extra": "forbid"}
 
@@ -76,7 +76,7 @@ class StreamChunkSpec(BaseModel):
 
 
 class StreamResponse(_BaseResponse):
-    """Multi-chunk streaming response for agentic/CLI endpoints."""
+    """A reply in parts. The model answers with the text of its ``text`` chunks, joined."""
 
     type: Literal["stream"] = "stream"
     chunks: list[StreamChunkSpec]
@@ -102,7 +102,7 @@ ResponseEntry = Union[
 
 @dataclass(slots=True)
 class RecordedCall:
-    """One observed call against a ``ScriptedEndpoint``; inspect via ``endpoint.calls``."""
+    """One call a script answered; read them with ``TestBranch.calls(branch)``."""
 
     index: int
     payload: dict[str, Any]

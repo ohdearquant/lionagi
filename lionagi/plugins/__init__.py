@@ -6,9 +6,6 @@ A plugin is a ``.lionagi/plugins/<name>/`` directory bundle carrying a
 ``plugin.yaml`` manifest (see ``manifest.py``). Discovery and the registry
 are data-only until a declared capability is actually used — importing this
 package does not scan, parse, or import anything.
-
-Unrelated to ``lionagi.studio.services.plugins``, which reads
-Claude-Code-format plugin bundles for the Studio marketplace viewer.
 """
 
 from __future__ import annotations

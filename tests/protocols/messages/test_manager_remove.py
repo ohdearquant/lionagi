@@ -5,9 +5,6 @@ import pytest
 from lionagi._errors import ItemNotFoundError
 from lionagi.protocols.generic.progression import Progression
 from lionagi.protocols.types import Instruction, MessageManager
-from lionagi.service.connections.endpoint import Endpoint
-from lionagi.service.connections.endpoint_config import EndpointConfig
-from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
 
 
@@ -95,17 +92,7 @@ def test_an_empty_request_removes_nothing_and_rewrites_nothing(manager, rewrites
 
 
 def test_a_branch_curated_view_drops_the_removed_messages():
-    # A generic endpoint, so building the branch resolves no provider.
-    endpoint = Endpoint(
-        EndpointConfig(
-            name="generic",
-            provider="generic",
-            endpoint="chat",
-            auth_type="none",
-            kwargs={"model": "sample-model"},
-        )
-    )
-    branch = Branch(system="system prompt", chat_model=iModel(endpoint=endpoint))
+    branch = Branch(system="system prompt")
     first, second, third = (_add(branch.msgs, t) for t in ("one", "two", "three"))
     branch.metadata["current_progression"] = Progression(
         order=[branch.system.id, first.id, second.id]

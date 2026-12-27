@@ -9,49 +9,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from lionagi.config import AppSettings, CacheConfig, settings
-
-
-class TestCacheConfig:
-    def test_default_values(self):
-        config = CacheConfig()
-        assert config.ttl == 300
-        assert config.key is None
-        assert config.namespace is None
-        assert config.alias is None
-
-    def test_custom_values(self):
-        config = CacheConfig(ttl=600, key="test_key", namespace="test_ns")
-        assert config.ttl == 600
-        assert config.key == "test_key"
-        assert config.namespace == "test_ns"
-
-    def test_as_kwargs_excludes_unserialisable(self):
-        config = CacheConfig(
-            ttl=300,
-            key="test",
-            key_builder=lambda x: x,
-            skip_cache_func=lambda x: True,
-        )
-        kwargs = config.as_kwargs()
-        assert "ttl" in kwargs
-        assert "key" in kwargs
-        assert "key_builder" not in kwargs
-        assert "skip_cache_func" not in kwargs
-        assert "noself" not in kwargs
-        assert "serializer" not in kwargs
-        assert "plugins" not in kwargs
-
-    def test_as_kwargs_excludes_none(self):
-        config = CacheConfig(ttl=300, key=None, namespace=None)
-        kwargs = config.as_kwargs()
-        assert "key" not in kwargs
-        assert "namespace" not in kwargs
-
-    def test_as_kwargs_includes_alias(self):
-        config = CacheConfig(alias="my_cache")
-        kwargs = config.as_kwargs()
-        assert kwargs["alias"] == "my_cache"
+from lionagi.config import AppSettings, settings
 
 
 class TestAppSettings:
@@ -61,23 +19,12 @@ class TestAppSettings:
 
     def test_frozen_settings(self):
         with pytest.raises(ValidationError):  # ValidationError from Pydantic
-            settings.OPENAI_DEFAULT_MODEL = "gpt-5"
+            settings.LIONAGI_CHAT_MODEL = "gpt-5"
 
     def test_default_values(self):
         config = AppSettings()
-        assert config.OPENAI_DEFAULT_MODEL == "gpt-4.1-mini"
-        assert config.LIONAGI_EMBEDDING_PROVIDER == "openai"
-        assert config.LIONAGI_EMBEDDING_MODEL == "text-embedding-3-small"
         assert config.LIONAGI_CHAT_PROVIDER == "openai"
         assert config.LIONAGI_CHAT_MODEL == "gpt-4.1-mini"
-
-    def test_storage_defaults(self):
-        config = AppSettings()
-        assert config.LIONAGI_AUTO_STORE_EVENT is False
-        assert config.LIONAGI_STORAGE_PROVIDER == "async_qdrant"
-        assert config.LIONAGI_AUTO_EMBED_LOG is False
-        assert config.LIONAGI_QDRANT_URL == "http://localhost:6333"
-        assert config.LIONAGI_DEFAULT_QDRANT_COLLECTION == "event_logs"
 
     def test_log_defaults(self):
         config = AppSettings()
@@ -102,11 +49,6 @@ class TestAppSettings:
         assert log_config["file_prefix"] == "log"
         assert log_config["auto_save_on_exit"] is False
         assert log_config["clear_after_dump"] is True
-
-    def test_aiocache_config_default(self):
-        config = AppSettings()
-        assert isinstance(config.aiocache_config, CacheConfig)
-        assert config.aiocache_config.ttl == 300
 
     def test_api_keys_default_to_none_without_env(self):
         # Note: This test may not pass if environment has API keys set
@@ -169,14 +111,14 @@ class TestEnvironmentVariableLoading:
                 assert config.get_secret("OPENAI_API_KEY") == "env_key_123"
 
     def test_load_from_env_custom_model(self):
-        with patch.dict(os.environ, {"OPENAI_DEFAULT_MODEL": "gpt-4"}, clear=False):
+        with patch.dict(os.environ, {"LIONAGI_CHAT_MODEL": "gpt-4"}, clear=False):
             config = AppSettings()
-            assert config.OPENAI_DEFAULT_MODEL == "gpt-4"
+            assert config.LIONAGI_CHAT_MODEL == "gpt-4"
 
     def test_case_insensitive_loading(self):
-        with patch.dict(os.environ, {"openai_default_model": "custom-model"}, clear=False):
+        with patch.dict(os.environ, {"lionagi_chat_model": "custom-model"}, clear=False):
             config = AppSettings()
-            assert config.OPENAI_DEFAULT_MODEL == "custom-model"
+            assert config.LIONAGI_CHAT_MODEL == "custom-model"
 
     def test_extra_fields_ignored(self):
         with patch.dict(os.environ, {"UNKNOWN_SETTING": "value"}, clear=False):
@@ -204,12 +146,7 @@ class TestSettingsIntegration:
     def test_settings_is_frozen_instance(self):
         assert isinstance(settings, AppSettings)
         with pytest.raises(ValidationError):
-            settings.OPENAI_DEFAULT_MODEL = "new-model"
-
-    def test_cache_config_from_settings(self):
-        assert hasattr(settings, "aiocache_config")
-        kwargs = settings.aiocache_config.as_kwargs()
-        assert isinstance(kwargs, dict)
+            settings.LIONAGI_CHAT_MODEL = "new-model"
 
     def test_log_config_from_settings(self):
         log_config = settings.LOG_CONFIG
@@ -253,7 +190,6 @@ class TestSecretStrHandling:
     "provider,model_key,default_model",
     [
         ("openai", "LIONAGI_CHAT_MODEL", "gpt-4.1-mini"),
-        ("openai", "LIONAGI_EMBEDDING_MODEL", "text-embedding-3-small"),
     ],
 )
 def test_provider_defaults(provider, model_key, default_model):

@@ -14,26 +14,13 @@ import pytest
 from lionagi.operations import flow
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.protocols.types import EventStatus
-from lionagi.service.connections.endpoint import Endpoint
-from lionagi.service.connections.endpoint_config import EndpointConfig
-from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 
 
 def _session_with_ops(**ops):
-    """A Session whose default branch resolves the given named operations, on a generic
-    endpoint so that building it resolves no provider."""
-    endpoint = Endpoint(
-        EndpointConfig(
-            name="generic",
-            provider="generic",
-            endpoint="chat",
-            auth_type="none",
-            kwargs={"model": "sample-model"},
-        )
-    )
-    session = Session(default_branch=Branch(name="root", chat_model=iModel(endpoint=endpoint)))
+    """A Session whose default branch resolves the given named operations."""
+    session = Session(default_branch=Branch(name="root", chat_model=lambda view: "an answer"))
     for name, fn in ops.items():
         session.register_operation(name, fn)
     return session
@@ -332,29 +319,6 @@ async def test_an_ended_hook_that_raises_for_a_skipped_operation_stops_the_flow(
         )
 
     assert log == ["run:a", "end:a", "end:b"]
-
-
-@pytest.mark.parametrize("reactive", [False, True])
-@pytest.mark.asyncio
-async def test_a_refused_store_write_is_still_raised_as_itself_beside_the_hooks(reactive):
-    from lionagi._state_refusal import StateCompatibilityRefused
-
-    log: list[str] = []
-
-    async def refused(**_kw):
-        raise StateCompatibilityRefused("write", "messages@1", "refused")
-
-    session = _session_with_ops(a=refused)
-    builder = OperationGraphBuilder()
-    builder.add_operation("a", node_id="a", depends_on=[])
-
-    async def on_ended(operation):
-        log.append(f"end:{operation.operation}")
-
-    with pytest.raises(StateCompatibilityRefused, match="refused"):
-        await flow(session, builder.get_graph(), reactive=reactive, on_operation_ended=on_ended)
-
-    assert log == []
 
 
 @pytest.mark.parametrize("reactive", [False, True])

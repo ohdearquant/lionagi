@@ -156,7 +156,7 @@ def _is_handler(tool: Any) -> bool:
 def _command(given: Any) -> _Command:
     if _is_handler(given):
         return _of_handler(given)
-    if isinstance(given, dict) or (isinstance(given, Tool) and given.mcp_config is not None):
+    if isinstance(given, dict):
         raise TypeError(
             "a tool of an MCP server is registered as load_mcp_tools returns it, not as a configuration"
         )
@@ -167,12 +167,6 @@ def _command(given: Any) -> _Command:
             f"a tool is a function, a pydantic model, a Tool or a Handler, not {given!r}"
         )
     tool = given if isinstance(given, Tool) else Tool(func_callable=given)
-    for name in ("preprocessor", "postprocessor"):
-        if getattr(tool, name) is not None:
-            raise TypeError(
-                f"tool {tool.function!r} has a {name}, which lionagi 2 does not run: put what it does in "
-                "the function"
-            )
     function: Any = tool.func_callable
     if tool.request_options is not None:
         # given what 1.x gives it: the fields that were set, dumped

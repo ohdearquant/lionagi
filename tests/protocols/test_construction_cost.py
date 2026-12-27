@@ -19,9 +19,9 @@ from lionagi.protocols.generic.pile import Pile
 from lionagi.protocols.generic.progression import Progression
 from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.messages import Message
-from lionagi.service.hooks.hooked_event import HookedEvent
 from lionagi.session.branch import Branch
 from lionagi.session.exchange import Exchange
+from lionagi.session.session import Session
 
 
 class Duck:
@@ -42,7 +42,7 @@ class OwnUUID(UUID):
 
 
 @pytest.mark.parametrize(
-    "cls", [Progression, Pile, Flow, Graph, Message, Exchange, HookedEvent, Branch]
+    "cls", [Progression, Pile, Flow, Graph, Message, Exchange, Branch, Session]
 )
 def test_no_private_attribute_has_a_factory_pydantic_must_inspect(cls):
     factories = {
@@ -73,7 +73,9 @@ def test_a_quick_factory_calls_its_factory_each_time_and_takes_no_argument():
         (Graph, ["_lock", "_predecessor_cache", "_successor_cache"]),
         (Message, ["_render_cache"]),
         (Exchange, ["_owner_index", "_in_flight", "_in_flight_lock"]),
-        (HookedEvent, ["_stream_terminal_state"]),
+        (Branch, ["_operations", "_signal_tasks", "_last_context_report", "_earlier", "_lent"]),
+        (Branch, ["_turns", "_telling"]),
+        (Session, ["_operations"]),
     ],
 )
 def test_no_two_instances_share_a_private_container_or_lock(cls, names):

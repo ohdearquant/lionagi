@@ -11,11 +11,11 @@
       "from .node import BranchOperations, Operation",
       "__all__ = (\n    \"ExpansionStrategy\",\n    \"OperationGraphBuilder\",\n    \"flow\",\n    \"flow_stream\",\n    \"FlowEvent\",\n    \"DependencyAwareExecutor\",\n    \"ReactiveExecutor\",\n    \"BranchOperations\",\n    \"Operation\",\n    \"Builder\",\n)"
     ],
-    "lionagi/operations/_api_hooks.py": [
-      "__all__ = (\"emit_api_pre_call\", \"emit_api_post_call\", \"emit_api_stream_chunk\")"
-    ],
     "lionagi/operations/_turn_origin.py": [
       "__all__ = (\"TurnOrigin\", \"resolve_turn_origin\", \"consume_turn_origin\")"
+    ],
+    "lionagi/operations/_unrecorded.py": [
+      "__all__ = (\"unrecorded\", \"unrecorded_in\")"
     ],
     "lionagi/operations/builder.py": [
       "__all__ = (\n    \"OperationGraphBuilder\",\n    \"ExpansionStrategy\",\n)"
@@ -58,11 +58,6 @@
       "Analysis",
       "ReActAnalysis"
     ],
-    "lionagi/operations/_api_hooks.py": [
-      "emit_api_post_call",
-      "emit_api_pre_call",
-      "emit_api_stream_chunk"
-    ],
     "lionagi/operations/_defaults.py": [
       "get_default_action_call",
       "get_default_parse_call",
@@ -72,15 +67,17 @@
       "reject_removed_kwargs"
     ],
     "lionagi/operations/_observe.py": [
-      "StopStream",
       "attempt_extract",
-      "check_control",
       "emit_message"
     ],
     "lionagi/operations/_turn_origin.py": [
       "TurnOrigin",
       "consume_turn_origin",
       "resolve_turn_origin"
+    ],
+    "lionagi/operations/_unrecorded.py": [
+      "unrecorded",
+      "unrecorded_in"
     ],
     "lionagi/operations/_visualize_graph.py": [
       "visualize_graph"
@@ -95,13 +92,6 @@
     "lionagi/operations/builder.py": [
       "ExpansionStrategy",
       "OperationGraphBuilder"
-    ],
-    "lionagi/operations/chat/_prepare.py": [
-      "first_round",
-      "is_note"
-    ],
-    "lionagi/operations/chat/chat.py": [
-      "chat"
     ],
     "lionagi/operations/communicate/communicate.py": [
       "communicate",
@@ -147,14 +137,6 @@
       "parse",
       "prepare_parse_kws"
     ],
-    "lionagi/operations/run/run.py": [
-      "run",
-      "run_and_collect"
-    ],
-    "lionagi/operations/run/stream_buffer.py": [
-      "legacy_fallback_text",
-      "legacy_stream_text"
-    ],
     "lionagi/operations/schema/json_structure.py": [
       "JsonStructure"
     ],
@@ -170,7 +152,6 @@
       "MorphParam",
       "ParseError",
       "ParseParam",
-      "RunParam",
       "SchemaRejectedError",
       "UnparsedResponse"
     ]

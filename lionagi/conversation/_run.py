@@ -82,22 +82,42 @@ def run(
     options: Mapping[str, Any] | None = None,
     **bounds: float | None,
 ) -> AsyncGenerator[RoledMessage, None]:
-    """The messages of one run, each recorded before it is given. `bounds` are fields of a `RunRequest`."""
+    """The messages of one run, each recorded before it is given. `bounds` are fields of a `RunRequest`.
+
+    An order left with `Branch.control` is read before a message is given, a call is made and the model is
+    asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
+    from lionagi.session.control import LoopBreak, LoopDirective
+
     feed, offered = Feed(), _offered(branch, tools)
     model = branch.chat_model if model is None else model
     acting = _Acting(branch, feed, offered, model, options, bounds) if offered else None
+    close = feed.close if acting is None else acting.close
+    broken: LoopBreak | None = None
+
+    def heed() -> None:
+        nonlocal broken
+        order = branch.poll_control()
+        if order is None or order.directive is LoopDirective.CONTINUE:
+            return
+        if order.directive is LoopDirective.BREAK:
+            broken = LoopBreak(order.reason)
+        close()
+
+    feed.heed = heed
 
     async def call() -> None:
         if acting is None:
             await chat(branch, instruction(), model=model, options=options, record=True, feed=feed)
         else:
             await acting(instruction())
+        if broken is not None:
+            raise broken
 
     async def work() -> None:
         async with admitted(branch):
             await announced(branch, call)
 
-    return given(feed, work, close=feed.close if acting is None else acting.close)
+    return given(feed, work, close=close)
 
 
 def _offered(branch: Branch, tools: Any) -> list[Tool]:
@@ -227,7 +247,7 @@ class _Acting:
     def _stop(self) -> bool:
         if self._error is not None:
             raise self._error
-        return self._feed.closed
+        return self._feed.over()
 
     async def _between(self, _: Run) -> None:
         """Before each turn, once the program has what the last one gave. The run goes on past what a section
@@ -350,7 +370,7 @@ class _Backend(Watched):
 class _Raw(BaseModel):
     """A call as the model wrote it: the `act` that makes it reads the arguments itself."""
 
-    _given: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _given: dict[str, Any] = PrivateAttr({})
 
     @model_validator(mode="wrap")
     @classmethod

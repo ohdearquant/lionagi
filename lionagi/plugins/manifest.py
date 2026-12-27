@@ -121,7 +121,8 @@ class HookMatcher(BaseModel):
 
 
 class ProviderCapability(BaseModel):
-    """``capabilities.providers[]`` — a bundle-relative provider module, imported lazily."""
+    """``capabilities.providers[]`` — a bundle-relative provider module, which lionagi 1.x
+    imports. lionagi 2 reads the row, so one bundle serves both, and imports nothing for it."""
 
     model_config = ConfigDict(extra="forbid")
 

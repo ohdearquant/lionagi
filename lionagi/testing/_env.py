@@ -11,16 +11,16 @@ from collections.abc import Iterator
 from pathlib import Path
 
 # Re-exported from the endpoint module so import paths stay shallow.
-from ._endpoint import ENV_SCRIPT_PATH
 
 ENV_PROVIDER = "LIONAGI_CHAT_PROVIDER"
 ENV_MODEL = "LIONAGI_CHAT_MODEL"
+ENV_SCRIPT_PATH = "LIONAGI_TEST_SCRIPT"
 SCRIPTED_PROVIDER = "scripted"
 DEFAULT_SCRIPTED_MODEL = "scripted-test"
 
 
 def resolve_script_path() -> Path | None:
-    """Return the path the scripted endpoint will use, or ``None``."""
+    """The script a scripted model plays when it is given none, or ``None``."""
     raw = os.environ.get(ENV_SCRIPT_PATH)
     if not raw:
         return None
@@ -28,13 +28,13 @@ def resolve_script_path() -> Path | None:
 
 
 def is_scripted_provider_active() -> bool:
-    """True iff ``LIONAGI_CHAT_PROVIDER`` selects the scripted endpoint."""
+    """True iff ``LIONAGI_CHAT_PROVIDER`` selects the scripted model."""
     return os.environ.get(ENV_PROVIDER, "").lower() == SCRIPTED_PROVIDER
 
 
 @contextlib.contextmanager
 def scripted_env(script_path: str | Path, model: str = DEFAULT_SCRIPTED_MODEL) -> Iterator[None]:
-    """Context manager: set env so ``li`` subprocesses pick up the scripted provider,
+    """Context manager: set env so subprocesses pick up the scripted provider,
     restoring prior values on exit."""
     previous: dict[str, str | None] = {
         ENV_PROVIDER: os.environ.get(ENV_PROVIDER),

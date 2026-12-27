@@ -33,9 +33,8 @@ class _ResultItem:
             result = projection.project(response)
             output = result.output
             source = projection.source(response)
-            # A borrowed authority can hold an earlier snapshot even of this same object.
-            # Keep its bytes, and those of any proxy, within the request that selected them.
-            if projection._borrows_sources or source.original is not response:
+            # What a proxy shows stays within the request that selected it.
+            if source.original is not response:
                 owner = None
             dependencies = (
                 projection.max_chars,

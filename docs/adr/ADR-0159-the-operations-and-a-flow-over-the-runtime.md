@@ -2,10 +2,10 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: partial; the operations are on the `Branch` of `lionagi.conversation`, with
+- **Implementation-status**: implemented; the operations are on the `Branch` of `lionagi.conversation`, with
   `on_turn` and the tools of MCP servers, and the flow and the registered functions on its `Session` (D1 to
-  D7), and 1.x warns of each row of D8 and of Amendments 1, 4 and 5 (`lionagi/_removed.py::REMOVED`). The change
-  of D9 is not
+  D7), 1.x warns of each row of D8 and of Amendments 1, 4, 5 and 7 (`lionagi/_removed.py::REMOVED`), and the
+  change of D9 is in: the 1.x classes, the hub, Studio and `li` are on the `release/1.x` branch
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -253,6 +253,44 @@ The rest stays with the runtime's own `Actor.run`, on purpose: a program for a w
 (ADR-0155), the output a program accepts or refuses, and `run.more`, with which a model asks for more than its
 bounds. A Branch's bounds are the program's to raise.
 
+## Amendment 7 (2026-12-26): what the change of D9 settled
+
+**A run heeds an order to stop.** In 1.x a program, or an observer that has seen enough, leaves an order with
+`Branch.control`, and `run` reads it before it gives the next message. D5 did not name this. The `run` of 2.0 took the
+order and did nothing with it. It now reads one before a message is given, a call is made or the model is asked:
+
+- `CANCEL` ends the run as closing it does. The observers hear `RunEnd`.
+- `BREAK` raises `LoopBreak` with the reason that was given, and they hear `RunFailed`.
+- A call the model asked for and that has not begun is not made. In 1.x the agent had made it by then.
+
+An order is read once. When it is found as a message is recorded, that message is on the Branch and is not given to
+the program. A chat and the other operations do not read an order, as in 1.x.
+
+**`scripted_imodel` returns an `iModel`**, over a backend that plays the script. D8 said it returns the backend. A test
+passes it where its program passes a model, and reads the model's name from it.
+
+**An answer in the wrong form is asked for again at once.** 1.x waited between those attempts, as it does when a
+provider refuses: 6.3 seconds in all for a `parse` that used every one. A backend of the runtime waits for its
+provider by itself, so this wait served nothing.
+
+**2.0.0 runs on asyncio alone.** 1.x never asked a model under Trio: its HTTP client and its queue were asyncio's.
+What did run there is a flow whose operations are the program's own functions. That leaves, and is a row of D8:
+
+| Removed in 2.0.0 | Use instead | 1.6.0 warns |
+|---|---|---|
+| `flow` and `flow_stream` under Trio | the same flow under asyncio | when the flow starts |
+
+**What nothing in the core reads leaves with the rest.** D9 names the extras that go. These go on the same ground:
+
+- The requirements no module imports: `aiocache`, `tomli`, `python-dotenv` and `tqdm`, and the `mcp` extra. What the
+  core imports and did not declare, `typing-extensions`, is declared. A test compares the two lists in both directions.
+  A dotenv file is still read (ADR-0158 Amendment 2): `pydantic-settings` reads it, which is declared and itself requires
+  `python-dotenv`. No module of lionagi imports `python-dotenv`, so it is not declared a second time.
+- The errors only the hub raised: `HookRefusedError`, `RequireHooksRefusedError`, `ContainmentRefusedError`,
+  `CLIInputRefusedError` and `FailedRoundError`. A program that catches one runs the hub, and stays on 1.x with it.
+- The settings of the state store, of worker processes, of an embedding store and of a default OpenAI model, which only
+  1.x and its hub read. The guide to 2.0.0 lists each. A variable that is still set is ignored, as any other is.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
@@ -439,7 +477,7 @@ runs in an operation's scope, so what it asks a model is on its run.
 
 These rows are added to ADR-0145 D1 beside those of ADR-0158 D9, on the same terms: the next 1.x release
 warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows,
-**Amendment 4** four and **Amendment 5** three.
+**Amendment 4** four, **Amendment 5** three and **Amendment 7** one.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|
@@ -453,7 +491,7 @@ warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** a
 | `Tool(preprocessor=..., postprocessor=...)` | the actor's hooks before and after a call, or a function that wraps the tool |
 | providers declared by a plugin | a backend given as `chat_model`; a plugin's tools stay |
 | `HookRegistry`, `HookedEvent` and `Broadcaster`, exported from `lionagi` | the Branch's hook bus and `Session.observe` |
-| `ScriptedEndpoint`, `MockClaudeCode`, `IModelKwargCaptor`, `LionAGIMockFactory` and `oai_chat_endpoint_config` in `lionagi.testing` | `TestBranch`, `ScriptModel` and `scripted_env`, which stay; `scripted_imodel` returns a backend |
+| `ScriptedEndpoint`, `MockClaudeCode`, `IModelKwargCaptor`, `LionAGIMockFactory` and `oai_chat_endpoint_config` in `lionagi.testing` | `TestBranch`, `ScriptModel` and `scripted_env`, which stay; `scripted_imodel` returns a backend (**amended by Amendment 7:** an `iModel`) |
 | `lionagi.operations.run` and `lionagi.operations.chat` as modules, with `RunParam` | `Branch.run` and `Branch.chat` |
 
 ### D9: the change that ends 1.x on the main line

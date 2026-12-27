@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 
-from lionagi._removed import warn_removed
 from lionagi.ln.concurrency import maybe_await
 from lionagi.ln.types import Enum
 from lionagi.session.signal import Signal
@@ -23,10 +22,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger("lionagi.hooks")
 
 _emitting_bus: ContextVar[HookBus | None] = ContextVar("emitting_hook_bus", default=None)
-
-
-def _current_emitting_bus() -> HookBus | None:
-    return _emitting_bus.get()
 
 
 __all__ = (
@@ -43,33 +38,30 @@ __all__ = (
 class HookPoint(str, Enum):
     """Closed vocabulary of session lifecycle hook points (see docs/reference/agent-hooks.md)."""
 
-    # emitted in lionhub.orchestration.runs setup_agent_persist / teardown_persist
+    # lionagi emits none of these four: they are for a program that keeps sessions to emit
     SESSION_START = "session.start"
     SESSION_END = "session.end"
     BRANCH_CREATE = "branch.create"
     BRANCH_END = "branch.end"
-    # emitted in operations/chat/chat.py and operations/run/run.py, bracketing
-    # a session-bound iModel invocation/stream (see operations/_api_hooks.py)
+    # emitted in conversation/_notices.py, before and after a model answers
     API_PRE_CALL = "api.pre_call"
     API_POST_CALL = "api.post_call"
-    API_STREAM_CHUNK = "api.stream_chunk"
+    API_STREAM_CHUNK = "api.stream_chunk"  # never emitted: read what Branch.run yields
     TOOL_PRE = "tool.pre"  # emitted in operations/act/act.py before tool invocation
     TOOL_POST = "tool.post"  # emitted in operations/act/act.py on successful invocation
     TOOL_ERROR = "tool.error"  # emitted in operations/act/act.py on invocation error
-    MESSAGE_ADD = "message.add"  # live: emitted in session/branch.py
+    MESSAGE_ADD = "message.add"  # live: emitted in conversation/branch.py
     # deprecated compatibility vocabulary: no owner has supplied a payload
     # contract or production emit site (see docs/reference/agent-hooks.md)
     ARTIFACT_CREATED = "artifact.created"
-    # emitted in operations/chat/chat.py and operations/run/run.py, immediately
-    # before provider invocation / streaming begins, when a turn-origin token
-    # is present on the operation context (see operations/_turn_origin.py)
+    # emitted in conversation/_notices.py, before the model is asked what a caller submitted
     USER_PROMPT_SUBMIT = "prompt.submit"
 
 
 # HookPoints with no production emit site. Registering a handler on one of
 # these is accepted (the enum member is real) but never fires — DORMANT_POINTS
 # is what turns that mismatch from silent into a warned one (see HookBus.on()).
-DORMANT_POINTS = frozenset({HookPoint.ARTIFACT_CREATED})
+DORMANT_POINTS = frozenset({HookPoint.ARTIFACT_CREATED, HookPoint.API_STREAM_CHUNK})
 
 
 # HookPoints that propagate handler exceptions (rather than logging and
@@ -124,8 +116,6 @@ class HookBus:
 
     def on(self, point: HookPoint | str, handler: HookHandler) -> None:
         point = _normalize_point(point)
-        if point is HookPoint.API_STREAM_CHUNK:
-            warn_removed("hook-chunk")
         if point in DORMANT_POINTS:
             warnings.warn(
                 f"Registering a handler on HookPoint.{point.name} ({point.value!r}), which has "
@@ -168,16 +158,7 @@ class HookBus:
         await self._record(point, kwargs)
 
     async def emit(self, point: HookPoint | str, /, **kwargs: Any) -> None:
-        """Fire handlers sequentially; exceptions logged, not propagated.
-
-        A write the store refused in compatibility mode
-        (``StateCompatibilityRefused``, from a handler or from the message retry
-        flush before ``SESSION_END``) is the one exception raised: it ends the
-        emit, so later handlers do not run, and the signal is recorded with the
-        refusal first.
-        """
-        from lionagi._state_refusal import refusal_in  # noqa: PLC0415
-
+        """Fire handlers sequentially; exceptions logged, not propagated."""
         point = _normalize_point(point)
         if point in _BLOCKING_POINTS:
             await self.blocking_emit(point, **kwargs)
@@ -192,20 +173,8 @@ class HookBus:
                     await maybe_await(handler(**kwargs))
                 except StopHook:
                     break
-                except Exception as exc:  # noqa: BLE001 — hook isolation invariant
-                    if refusal_in(exc) is not None:
-                        # A write the store refused in compatibility mode, alone or inside a
-                        # group, stops the run instead of leaving it unpersisted (ADR-0128 D6).
-                        raise
+                except Exception:  # noqa: BLE001 — hook isolation invariant
                     logger.exception("Hook failed: %s", point.value)
-        except Exception as exc:
-            refusal = refusal_in(exc)
-            if refusal is None:
-                raise
-            await self._record(
-                point, {**kwargs, "exception": f"{type(refusal).__name__}: {refusal}"}
-            )
-            raise
         finally:
             _emitting_bus.reset(token)
         # MESSAGE_ADD is represented on the signal bus by MessageAdded (emitted
@@ -219,27 +188,10 @@ class HookBus:
 
         Returns whether every queue emptied. The queues report their own losses,
         so this is for a caller that can do something about it rather than the
-        record that it happened. A queue the store refuses in compatibility mode
-        raises that refusal, once every queue has been flushed.
+        record that it happened.
         """
-        from lionagi._state_refusal import StateCompatibilityRefused  # noqa: PLC0415
-
-        flushed = True
-        refusal = None
-        for retry_queue in getattr(self, "_message_retry_queues", {}).values():
-            try:
-                if not await retry_queue.flush_final():
-                    flushed = False
-            except StateCompatibilityRefused as exc:
-                if refusal is None:
-                    refusal = exc
-                else:
-                    # The first refusal is raised; each later one is logged, so none goes
-                    # unreported.
-                    logger.error("Message flush refused another queue: %s", exc)
-        if refusal is not None:
-            raise refusal
-        return flushed
+        queues = getattr(self, "_message_retry_queues", {}).values()
+        return all([await queue.flush_final() for queue in queues])
 
 
 # ── Decorator for user-defined handlers ───────────────────────────────────────

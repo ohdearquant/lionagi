@@ -14,11 +14,10 @@ import pytest
 import yaml
 
 from scripts import check_data_files
-from scripts.check_data_files import LARGE_JSON_EXCEPTIONS, STREAM_FILE_PREFIXES
+from scripts.check_data_files import STREAM_FILE_PREFIXES
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_data_files.py"
-ALLOWED_JSON = sorted(LARGE_JSON_EXCEPTIONS)[0]
 
 
 def _git(repo: Path, env: dict[str, str], *args: str) -> str:
@@ -63,7 +62,6 @@ def repository(tmp_path: Path):
     (repo / "scripts").mkdir()
     shutil.copyfile(SCRIPT, repo / "scripts" / SCRIPT.name)
     _write(repo, "tests/rename-me.txt", b"unchanged content\n")
-    _write(repo, ALLOWED_JSON, b"a" * (300 * 1024))
     base = _commit(repo, env, "base")
     return repo, env, base
 
@@ -152,37 +150,21 @@ def test_symlink_replaced_with_data_file_is_checked(repository):
     assert "Changed paths: 1" in result.stdout
 
 
-@pytest.mark.parametrize("name", sorted(LARGE_JSON_EXCEPTIONS))
-def test_each_modified_large_json_exception_passes(repository, name):
-    repo, env, base = repository
-    if name != ALLOWED_JSON:
-        _write(repo, name, b"a" * (300 * 1024))
-        base = _commit(repo, env, "add old data")
-    _write(repo, name, b"b" * (301 * 1024))
-    _commit(repo, env)
-    result = _run(repo, env, "--base", base)
-    assert result.returncode == 0
-    assert "Changed paths: 1" in result.stdout
-    assert "rule B" not in result.stdout
-
-
-def test_json_size_boundary_and_exact_exceptions(repository):
+def test_json_size_boundary(repository):
     repo, env, base = repository
     _write(repo, "tests/large.json", b"s" * (300 * 1024))
     _write(repo, "tests/small.json", b"s" * (200 * 1024))
     _write(repo, "tests/boundary.json", b"s" * (256 * 1024))
     _write(repo, "tests/over.JSON", b"s" * (256 * 1024 + 1))
-    _write(repo, ALLOWED_JSON, b"b" * (301 * 1024))
     _commit(repo, env)
     result = _run(repo, env, "--base", base)
     assert result.returncode == 1
-    assert "Changed paths: 5" in result.stdout
+    assert "Changed paths: 4" in result.stdout
     assert "tests/large.json" in result.stdout and "307200" in result.stdout
     assert "tests/over.JSON" in result.stdout and "262145" in result.stdout
     assert "rule B" in result.stdout
     assert "tests/small.json" not in result.stdout
     assert "tests/boundary.json" not in result.stdout
-    assert ALLOWED_JSON not in result.stdout
     assert "ssssssss" not in result.stdout
 
 
@@ -384,9 +366,9 @@ def test_default_without_resolvable_base_names_attempts_without_subprocess(monke
         check_data_files._resolve_base(None)
 
 
-def test_json_blob_size_boundary_and_exception_paths_without_subprocess(monkeypatch, capsys):
+def test_json_blob_size_boundary_without_subprocess(monkeypatch, capsys):
     sizes = {"tests/at-limit.json": 262144, "tests/over.json": 262145}
-    paths = [*sorted(LARGE_JSON_EXCEPTIONS), *sizes]
+    paths = [*sizes]
 
     def git(*args):
         if args[0] == "rev-parse":
@@ -403,4 +385,3 @@ def test_json_blob_size_boundary_and_exception_paths_without_subprocess(monkeypa
     assert f"Changed paths: {len(paths)}" in output
     assert "tests/over.json" in output and "262145" in output
     assert "tests/at-limit.json" not in output
-    assert all(path not in output for path in LARGE_JSON_EXCEPTIONS)

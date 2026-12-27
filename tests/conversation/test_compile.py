@@ -1,8 +1,7 @@
 """The compile sends the text lionagi 1.x sends (ADR-0158 D2), whatever the conversation holds. The conversations
-are random, each the same in every run, and 1.x's own request is what each is compared with."""
+are random, each the same in every run, and each request is compared with the one 1.x made of the same conversation."""
 
 import random
-from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -10,10 +9,10 @@ from pydantic import BaseModel
 
 from lionagi._errors import EmptyOutgoingContentError
 from lionagi.conversation._compile import compile_chat
-from lionagi.operations.chat._prepare import _prepare_run_kwargs
-from lionagi.operations.types import ChatParam
+from lionagi.conversation.branch import Branch
 from lionagi.protocols.messages import AssistantResponse
-from lionagi.session.branch import Branch as OldBranch
+
+from ._programs import of_1x
 
 IMAGE = "data:image/png;base64,iVBORw0KGgo="
 TEXTS = ("alpha", "line one\nline two", " ", "", "x: {y}", "你好", "trail \n", "- a\n- b")
@@ -43,7 +42,7 @@ def instruction(r, make):
 
 
 def conversation(r):
-    b = OldBranch(system=r.choice([None, None, "You are x.", "Sys\n\n"]))
+    b = Branch(system=r.choice([None, None, "You are x.", "Sys\n\n"]))
     for _ in range(r.randrange(9)):
         kind = r.random()
         if kind < 0.35:
@@ -88,55 +87,41 @@ def outcome(make):
     try:
         return make()
     except (EmptyOutgoingContentError, ValueError) as e:
-        return type(e)
-
-
-def in_1x(b, asked, shown, blocks, model):
-    param = ChatParam(**({} if shown is None else {"progression": shown}))
-    _, request, *_ = _prepare_run_kwargs(
-        b, asked, param, ins=asked, context_blocks=blocks, imodel=model
-    )
-    return [(m["role"], m["content"]) for m in request["messages"]]
+        return type(e).__name__
 
 
 def compiled(b, asked, shown, blocks, model):
     made = compile_chat(b, asked, progression=shown, blocks=blocks or (), model=model)
-    return [(t.role, as_sent(t.content)) for t in (*made.history, *made.inputs)]
+    return [[t.role, as_sent(t.content)] for t in (*made.history, *made.inputs)]
 
 
 def test_plain_content_is_shown_in_place_of_the_system_message():
-    b = OldBranch(system="You are x.")
+    b = Branch(system="You are x.")
     plain = b.msgs.create_instruction(instruction="one", plain_content="just this")
     after = b.msgs.create_instruction(instruction="two")
     model = SimpleNamespace(tool_result_max_chars=None)
-    for made in (in_1x, compiled):
-        assert made(b, plain, None, None, model) == [("user", "just this")]
-        assert "You are x." in made(b, after, None, None, model)[0][1]
+    assert compiled(b, plain, None, None, model) == [["user", "just this"]]
+    assert "You are x." in compiled(b, after, None, None, model)[0][1]
     b.messages.include(plain)
     b.messages.include(AssistantResponse.from_response("yes"))
-    for made in (in_1x, compiled):
-        said = [text for _, text in made(b, after, None, None, model)]
-        assert said[:2] == ["just this", "yes"] and "You are x." not in said[2]
+    said = [text for _, text in compiled(b, after, None, None, model)]
+    assert said[:2] == ["just this", "yes"] and "You are x." not in said[2]
 
 
 def test_an_empty_progression_shows_no_earlier_message():
-    b = OldBranch()
+    b = Branch()
     b.messages.include(b.msgs.create_instruction(instruction="before"))
     b.messages.include(AssistantResponse.from_response("yes"))
     asked = b.msgs.create_instruction(instruction="now")
-    plain = SimpleNamespace(tool_result_max_chars=None)
-    cached = SimpleNamespace(
-        tool_result_max_chars=None, endpoint=SimpleNamespace(places_prompt_cache=True)
-    )
-    for made, model in ((in_1x, plain), (in_1x, cached), (compiled, plain)):
-        said = str(made(b, asked, [], None, model))
-        assert "now" in said and "before" not in said
-        assert "before" in str(made(b, asked, None, None, model))
+    model = SimpleNamespace(tool_result_max_chars=None)
+    said = str(compiled(b, asked, [], None, model))
+    assert "now" in said and "before" not in said
+    assert "before" in str(compiled(b, asked, None, None, model))
 
 
-@pytest.mark.parametrize("hundred", range(6))
+@pytest.mark.parametrize("hundred", range(2))
 def test_the_request_is_the_one_1x_makes(hundred):
-    compared = refused = 0
+    made_by_1x, compared = of_1x("requests_of_1x"), 0
     for seed in range(hundred * 100, hundred * 100 + 100):
         r = random.Random(seed)
         b = conversation(r)
@@ -148,13 +133,10 @@ def test_the_request_is_the_one_1x_makes(hundred):
         blocks = r.choice([None, [], ["block one"], ["block a", "block b\nc"], ["  "]])
         model = SimpleNamespace(tool_result_max_chars=r.choice([None, None, 1024, 2048]))
 
-        old, new = (partial(f, b, asked, shown, blocks, model) for f in (in_1x, compiled))
         stored = [m.to_dict() for m in b.messages]
-        # whichever is first renders the messages' caches, so each is
-        first, second = (new, old) if seed % 2 else (old, new)
-        got, wanted = outcome(first), outcome(second)
-        assert got == wanted, f"conversation {seed}"
+        for _ in range(2):  # the first renders the messages, and the second takes what was rendered
+            got = outcome(lambda: compiled(b, asked, shown, blocks, model))  # noqa: B023
+            assert got == made_by_1x[seed], f"conversation {seed}"
         assert [m.to_dict() for m in b.messages] == stored
         compared += isinstance(got, list)
-        refused += not isinstance(got, list)
-    assert compared > 60, f"{refused} of the conversations made no request at all"
+    assert compared > 60, "most of the conversations make a request"

@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncGenerator, Callable
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from pydantic import Field as _Field
 
@@ -17,9 +17,6 @@ from lionagi.ln.concurrency import current_time, sleep
 from lionagi.protocols.generic.element import UUID, Element
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.node import Node
-
-if TYPE_CHECKING:
-    from ._legacy import IModelKwargCaptor, MockClaudeCode
 
 T = TypeVar("T")
 
@@ -224,21 +221,8 @@ class MockElement(Element):
     value: Any = _Field(None)
 
 
-def __getattr__(name: str) -> Any:
-    if name not in ("IModelKwargCaptor", "MockClaudeCode"):
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from lionagi._removed import warn_removed_name
-
-    from . import _legacy
-
-    warn_removed_name("testing-name", name=f"helpers.{name}")
-    return getattr(_legacy, name)
-
-
 __all__ = (
     "AsyncTestHelpers",
-    "IModelKwargCaptor",
-    "MockClaudeCode",
     "MockElement",
     "TestDataHelpers",
     "ValidationHelpers",
