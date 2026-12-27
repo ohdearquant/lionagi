@@ -3,13 +3,15 @@
 
 from typing import ClassVar, Literal
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
-from lionagi.models import HashableModel
+from ..fields import _FORM
 
 
-class ReActAnalysis(HashableModel):
+class ReActAnalysis(BaseModel):
     """Chain-of-thought output for one ReAct round: analysis, extension flag, action strategy. Round budget is framed as headroom, not a countdown (avoids early wrap-up)."""
+
+    model_config = _FORM
 
     FIRST_EXT_PROMPT: ClassVar[str] = (
         "This is a multi-step task. You have room for up to {extensions} reason-act "
@@ -63,7 +65,9 @@ class ReActAnalysis(HashableModel):
     # when actions=True — not defined here.
 
 
-class Analysis(HashableModel):
+class Analysis(BaseModel):
+    model_config = _FORM
+
     answer: str | None = None
 
     @field_validator("answer", mode="before")

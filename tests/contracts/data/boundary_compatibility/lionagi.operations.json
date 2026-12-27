@@ -21,7 +21,6 @@
       "__all__ = (\n    \"OperationGraphBuilder\",\n    \"ExpansionStrategy\",\n)"
     ],
     "lionagi/operations/fields.py": [
-      "def __getattr__(name: str):\n    if name in _FIELD_CONSTANTS:\n        with _FIELD_CONSTANTS_LOCK:\n            if name not in globals():\n                field_name, kwargs = _FIELD_CONSTANTS[name]\n                globals()[name] = get_default_field(field_name, **kwargs)\n            return globals()[name]\n    raise AttributeError(f\"module '{__name__}' has no attribute '{name}'\")",
       "__all__ = (\n    \"ACTION_REQUESTS_FIELD\",\n    \"ACTION_RESPONSES_FIELD\",\n    \"ACTION_REQUIRED_FIELD\",\n    \"INSTRUCT_FIELD\",\n    \"LIST_INSTRUCT_FIELD_MODEL\",\n    \"REASON_FIELD\",\n    \"ActionRequestModel\",\n    \"ActionResponseModel\",\n    \"Instruct\",\n    \"Reason\",\n    \"get_default_field\",\n)"
     ],
     "lionagi/operations/operate/operative.py": [

@@ -15,7 +15,9 @@
   mutable `DataClass`/`HashableModel` families are unhashable, and mutable dataclasses and
   operation DTOs key each value they can and compare a keyless value pairwise; registry
   snapshots, canonical durable
-  serialization, and the `OperableModel` adapter migration remain open
+  serialization remain open; `lionagi.models` is gone, and what this record says of `HashableModel`,
+  `FieldModel` and `OperableModel` holds for 1.x
+  ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 11)
 - **Area**: utilities
 - **Date**: 2026-08-16
 - **Relations**: extends ADR-0050 (foundational utility and typed adaptation strata); required

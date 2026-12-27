@@ -713,9 +713,7 @@ def test_internal_result_factory_validates_sources_and_override_bindings():
         _internal(RegistryRecord, entry=RegistryEntry(key="a", value=1), source=object())
 
 
-def test_params_default_factory_and_field_model_construction_remain_compatible():
-    from lionagi.models.field_model import FieldModel
-
+def test_params_default_factory_construction_remains_compatible():
     @dataclass(frozen=True, slots=True, init=False, eq=False)
     class Defaults(Params):
         first: int = 1
@@ -724,8 +722,6 @@ def test_params_default_factory_and_field_model_construction_remain_compatible()
     original = Defaults()
     updated = original.with_updates(first=2)
     assert (original.first, original.second, updated.first, updated.second) == (1, (), 2, ())
-    field = FieldModel(name="answer", annotation=int)
-    assert field.name == "answer" and field.base_type is int
 
 
 def test_enum_typing_and_unordered_members_propagate_admission(monkeypatch):

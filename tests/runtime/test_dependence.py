@@ -85,14 +85,14 @@ def test_no_import_statement_of_the_runtime_reaches_outside_it_however_deep():
         "def later():\n"
         "    if True:\n"
         "        from lionagi.session import Branch\n"
-        "        from .. import models\n"
+        "        from .. import protocols\n"
         "        from .flow import run_flow\n"
         "        import khive\n"
     )
     # the reading finds each at any depth, and an import inside the runtime is none of them
     assert sorted(_outside(planted, "lionagi.runtime")) == [
         "khive",
-        "lionagi.models",
+        "lionagi.protocols",
         "lionagi.session",
     ]
     files = sorted(RUNTIME.rglob("*.py"))

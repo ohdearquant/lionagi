@@ -33,7 +33,6 @@ from lionagi.ln.concurrency import (
     get_cancelled_exc_class,
     is_cancelled,
 )
-from lionagi.models.note import Note
 from lionagi.operations._unrecorded import unrecorded_in
 from lionagi.operations.node import Operation, create_operation
 from lionagi.protocols.generic.event import Event, EventStatus
@@ -231,7 +230,7 @@ class DependencyAwareExecutor:
         """
         self.session = session
         self.graph = graph
-        self.context: Note = Note(**(context or {}))
+        self.context: dict[str, Any] = dict(context or {})
         self.max_concurrent = max_concurrent
         self.verbose = verbose
         self._alcall = alcall_params or AlcallParams()
@@ -366,7 +365,7 @@ class DependencyAwareExecutor:
         result = {
             "completed_operations": completed_ops,
             "operation_results": self.results,
-            "final_context": self.context.content,
+            "final_context": self.context,
             "skipped_operations": list(self.skipped_operations),
             "failed_operations": list(self.failed_operations),
             "operation_branches": self._operation_branch_ids(),
@@ -1001,7 +1000,7 @@ class DependencyAwareExecutor:
                             await self._operation_ended(operation)
                             return
 
-                        deep_update(self.context.content, dict(response_context))
+                        deep_update(self.context, dict(response_context))
 
                     self._emit_terminal_once(
                         operation, branch_name, "completed", elapsed, name_is_fallback
@@ -1245,8 +1244,7 @@ class DependencyAwareExecutor:
             if result_value is not None and not isinstance(result_value, str | int | float | bool):
                 result_value = to_dict(result_value, recursive=True)
 
-            # apply() expects a plain dict (dict.get() semantics); pass Note.content not the Note itself.
-            ctx = {"result": result_value, "context": self.context.content}
+            ctx = {"result": result_value, "context": self.context}
 
             if await edge.check_condition(ctx):
                 has_valid_path = True
@@ -1295,7 +1293,7 @@ class DependencyAwareExecutor:
         """Prepare operation with context and branch assignment."""
         predecessors = self._get_predecessors(operation)
         if predecessors:
-            pred_ctx = Note()
+            pred_context = {}
             given = self._given[operation.id] = []
             replacements = self._escalation_replacement
             for pred in predecessors:
@@ -1321,9 +1319,8 @@ class DependencyAwareExecutor:
                     result = self.results[pred.id]
                     if result is not None and not isinstance(result, str | int | float | bool):
                         result = to_dict(result, recursive=True)
-                    pred_ctx[f"{str(pred.id)}_result"] = result
+                    pred_context[f"{str(pred.id)}_result"] = result
 
-            pred_context = pred_ctx.content
             if "context" not in operation.parameters:
                 operation.parameters["context"] = pred_context
             else:
@@ -1338,15 +1335,15 @@ class DependencyAwareExecutor:
 
         if self.context:
             if "context" not in operation.parameters:
-                operation.parameters["context"] = self.context.content.copy()
+                operation.parameters["context"] = self.context.copy()
             else:
                 existing_context = operation.parameters["context"]
                 if isinstance(existing_context, dict):
-                    existing_context.update(self.context.content)
+                    existing_context.update(self.context)
                 else:
                     operation.parameters["context"] = {
                         "original_context": existing_context,
-                        **self.context.content,
+                        **self.context,
                     }
 
         context = operation.parameters.get("context")
@@ -1361,7 +1358,7 @@ class DependencyAwareExecutor:
         catches a steer landing in ``operator_messages`` after this
         operation's own ``_prepare_operation`` already ran (e.g. a
         control-plane poller appending mid-run)."""
-        messages = self.context.content.get("operator_messages")
+        messages = self.context.get("operator_messages")
         if not messages:
             return
         if not any(isinstance(m, dict) and not m.get("rendered_into_op") for m in messages):
@@ -1577,7 +1574,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
         result = {
             "completed_operations": completed_ops,
             "operation_results": self.results,
-            "final_context": self.context.content,
+            "final_context": self.context,
             "skipped_operations": list(self.skipped_operations),
             "failed_operations": list(self.failed_operations),
             "spawned_operations": self._spawn_count,

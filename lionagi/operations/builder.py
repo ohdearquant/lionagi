@@ -7,7 +7,6 @@ from typing import Any
 
 from lionagi._errors import OperationError
 from lionagi.ln.types import Enum
-from lionagi.models.note import Note
 from lionagi.operations.node import create_operation
 from lionagi.protocols.generic.element import ID
 from lionagi.protocols.graph.edge import Edge
@@ -126,11 +125,11 @@ class OperationGraphBuilder:
             params["expanded_from"] = source_node_id
             params["expansion_strategy"] = strategy.value
 
-            node_meta = Note(
-                expansion_index=i,
-                expansion_source=source_node_id,
-                expansion_strategy=strategy.value,
-            )
+            node_meta = {
+                "expansion_index": i,
+                "expansion_source": source_node_id,
+                "expansion_strategy": strategy.value,
+            }
             if inherit_context:
                 node_meta["inherit_context"] = True
                 if chain_context and strategy == ExpansionStrategy.SEQUENTIAL and i > 0:
@@ -141,7 +140,7 @@ class OperationGraphBuilder:
             node = create_operation(
                 operation=operation,
                 parameters=params,
-                metadata=node_meta.content,
+                metadata=node_meta,
             )
 
             self.graph.add_node(node)
@@ -183,7 +182,7 @@ class OperationGraphBuilder:
             **parameters,
         }
 
-        agg_meta = Note(aggregation=True)
+        agg_meta = {"aggregation": True}
         if node_id:
             agg_meta["reference_id"] = node_id
         if inherit_context and sources:
@@ -195,7 +194,7 @@ class OperationGraphBuilder:
         node = create_operation(
             operation=operation,
             parameters=agg_params,
-            metadata=agg_meta.content,
+            metadata=agg_meta,
         )
 
         if branch:

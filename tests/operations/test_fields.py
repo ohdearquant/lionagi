@@ -157,62 +157,48 @@ class TestActionRequestModelCreate:
         assert result == []
 
 
-# _get_default_fields listable/nullable chaining — lines 387-401
+# get_default_field: listable/nullable
 
 
 class TestGetDefaultFieldChaining:
     def test_unknown_kind_raises_value_error(self):
         """Unknown kind raises ValueError."""
-        from lionagi.operations.fields import _get_default_fields
-
         with pytest.raises(ValueError, match="Unknown default field kind"):
-            _get_default_fields("nonexistent_kind")
+            get_default_field("nonexistent_kind")
 
     def test_listable_true_converts_non_listable_field(self):
         """listable=True forces a normally non-listable field to be listable."""
-        from lionagi.operations.fields import _get_default_fields
-
         # "reason" is not listable by default; passing listable=True wraps it
-        fm = _get_default_fields("reason", listable=True)
+        fm = get_default_field("reason", listable=True)
         assert fm.is_listable
 
     def test_listable_false_marks_listable_field_as_non_listable(self):
         """listable=False marks an already-listable field as non-listable via metadata."""
-        from lionagi.operations.fields import _get_default_fields
-
         # "action_requests" is listable by default; passing listable=False should disable it
-        fm = _get_default_fields("action_requests", listable=False)
+        fm = get_default_field("action_requests", listable=False)
         # The field is marked with metadata "listable"=False
         assert not fm.is_listable
 
     def test_nullable_true_marks_field_nullable(self):
         """nullable=True (default) makes the field nullable."""
-        from lionagi.operations.fields import _get_default_fields
-
-        fm = _get_default_fields("reason", nullable=True)
+        fm = get_default_field("reason", nullable=True)
         assert fm.is_nullable
 
     def test_nullable_false_skips_nullable_marking(self):
         """nullable=False skips the as_nullable call."""
-        from lionagi.operations.fields import _get_default_fields
-
-        fm = _get_default_fields("reason", nullable=False)
+        fm = get_default_field("reason", nullable=False)
         assert not fm.is_nullable
 
     def test_listable_field_gets_list_default_when_default_unset(self):
         """Listable field with no explicit default gets default=list factory."""
-        from lionagi.operations.fields import _get_default_fields
-
-        fm = _get_default_fields("action_requests", nullable=False)
+        fm = get_default_field("action_requests", nullable=False)
         # listable field with Unset default → default becomes list callable
-        assert fm.extract_metadata("default") is list
+        assert fm.default is list
 
     def test_explicit_default_is_applied(self):
-        """Passing an explicit default value is stored in FieldModel metadata."""
-        from lionagi.operations.fields import _get_default_fields
-
-        fm = _get_default_fields("reason", nullable=False, default="fallback")
-        assert fm.extract_metadata("default") == "fallback"
+        """Passing an explicit default value is stored in the metadata of the Spec."""
+        fm = get_default_field("reason", nullable=False, default="fallback")
+        assert fm.default == "fallback"
 
     def test_get_default_field_returns_fresh_declarations(self):
         """Mutable defaults are never retained by a process-global field cache."""
@@ -226,33 +212,30 @@ class TestGetDefaultFieldChaining:
         numeric = get_default_field("reason", default=1, nullable=False)
         textual = get_default_field("reason", default="1", nullable=False)
 
-        assert numeric.extract_metadata("default") == 1
-        assert type(numeric.extract_metadata("default")) is int
-        assert textual.extract_metadata("default") == "1"
-        assert type(textual.extract_metadata("default")) is str
+        assert numeric.default == 1
+        assert type(numeric.default) is int
+        assert textual.default == "1"
+        assert type(textual.default) is str
 
     def test_list_validator_identity_is_stable_without_field_cache(self):
         first = get_default_field("action_requests", nullable=False)
         second = get_default_field("action_requests", nullable=False)
 
         assert first is not second
-        assert first.extract_metadata("validator") is second.extract_metadata("validator")
+        assert first["validator"] is second["validator"]
 
-    def test_action_required_validator_identity_is_stable_without_field_cache(self):
+    def test_action_required_has_one_validator(self):
         first = get_default_field("action_required", nullable=False)
         second = get_default_field("action_required", nullable=False)
 
-        assert first is not second
-        assert first.extract_metadata("validator") is second.extract_metadata("validator")
+        assert first["validator"] is second["validator"]
 
     def test_action_required_invalid_value_uses_false_default(self):
-        validator = get_default_field("action_required", nullable=False).extract_metadata(
-            "validator"
-        )
+        validator = get_default_field("action_required", nullable=False)["validator"]
 
         assert validator(None, "not-a-boolean") is False
 
-    def test_lazy_field_constants_preserve_identity(self):
+    def test_field_constants_preserve_identity(self):
         import lionagi.operations.fields as fields
 
         assert fields.REASON_FIELD is fields.REASON_FIELD
@@ -299,11 +282,3 @@ class TestGetDefaultFieldChaining:
 
         assert result == [first, distinct]
         assert result[0] is first
-
-
-def test_a_default_spec_is_built_once_and_shared():
-    """Structure and Step read one immutable Spec per standard field."""
-    from lionagi.operations.fields import _get_default_spec
-
-    for kind in ("reason", "action_required", "action_requests", "action_responses"):
-        assert _get_default_spec(kind) is _get_default_spec(kind)

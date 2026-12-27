@@ -4,7 +4,7 @@ import pytest
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
-from lionagi.models import FieldModel
+from lionagi.ln.types import Spec
 from lionagi.operations.operate.step import Operative, Step
 
 
@@ -62,7 +62,7 @@ class TestStepBasicFunctionality:
 
     def test_request_operative_with_field_models(self):
         """Test request operative with custom field models."""
-        field_model = FieldModel(field="test_field", description="Test")
+        field_model = Spec(str, name="test_field", description="Test")
         operative = Step.request_operative(field_models=[field_model])
 
         assert isinstance(operative, Operative)
@@ -125,7 +125,7 @@ class TestStepEdgeCases:
 
     def test_request_operative_single_field_model(self):
         """Test request operative with single field model."""
-        field1 = FieldModel(field="unique_field", description="Single Field")
+        field1 = Spec(str, name="unique_field", description="Single Field")
 
         operative = Step.request_operative(field_models=[field1])
 

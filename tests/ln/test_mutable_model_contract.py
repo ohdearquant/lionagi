@@ -5,22 +5,21 @@
 
 from __future__ import annotations
 
-import json
 import operator
+import pkgutil
 import sys
 from array import array
 from dataclasses import dataclass, field
 from importlib import import_module
-from pathlib import Path
 
 import msgspec
 import pytest
 from pydantic import BaseModel, ConfigDict, field_serializer
 
+import lionagi
 from lionagi.libs.schema.function_to_schema import FunctionSchema
 from lionagi.ln import to_list
 from lionagi.ln.types import DataClass, Meta, Params, Spec
-from lionagi.models import HashableModel, OperableModel, SchemaModel
 from lionagi.operations import fields
 from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.protocols.messages.action_request import ActionRequestContent
@@ -38,7 +37,6 @@ class MutableContext(DataClass):
 
 # The fieldless DataClass base is checked directly for container admission. Its
 # supported mutation contract is exercised through a declared-field subclass.
-# Fieldless Pydantic bases permit private instance state without extra wire fields.
 MUTATION_CASES = [
     (DataClass, DataClass, None, None, None),
     (MessageContent, MessageContent, "_revision", 0, 1),
@@ -47,9 +45,6 @@ MUTATION_CASES = [
     (ActionResponseContent, ActionResponseContent, "output", None, "changed"),
     (InstructionContent, InstructionContent, "instruction", None, "changed"),
     (SystemContent, SystemContent, "system_message", "before", "after"),
-    (HashableModel, HashableModel, "_mutable_state", [1], [2]),
-    (OperableModel, OperableModel, "extra_fields", {}, {}),
-    (SchemaModel, SchemaModel, "_mutable_state", [1], [2]),
     (FunctionSchema, lambda: FunctionSchema(name="before"), "name", "before", "after"),
     (fields.Instruct, fields.Instruct, "instruction", None, "changed"),
     (fields.Reason, fields.Reason, "title", None, "changed"),
@@ -60,14 +55,28 @@ MUTATION_CASES = [
 ]
 
 
-def test_runtime_mutation_cases_cover_the_closed_inventory():
-    inventory = json.loads(
-        (Path(__file__).parent / "data/mutable_model_inventory.json").read_text()
-    )
-    fixtures = {f"{case[0].__module__}.{case[0].__qualname__}" for case in MUTATION_CASES}
-    assert len(fixtures) == len(MUTATION_CASES)
-    assert fixtures == {entry["name"] for entry in inventory["types"]}
-    assert fixtures == {entry["runtime_fixture"] for entry in inventory["types"]}
+def _family(root):
+    for child in root.__subclasses__():
+        yield child
+        yield from _family(child)
+
+
+def test_every_mutable_dataclass_of_the_package_is_unhashable_and_has_a_case():
+    for module in pkgutil.walk_packages(lionagi.__path__, "lionagi."):
+        if module.name.rpartition(".")[2] == "__main__":
+            continue
+        try:
+            import_module(module.name)
+        except ModuleNotFoundError as error:
+            # An optional package that is not installed; a module of ours is never missing.
+            assert not error.name.startswith("lionagi"), module.name
+
+    ours = {c for c in _family(DataClass) if c.__module__.startswith("lionagi.")}
+    mutable = {c for c in ours if not c.__dataclass_params__.frozen}
+    assert [c for c in mutable if c.__hash__ is not None] == []
+    assert mutable | {DataClass} == {
+        case[0] for case in MUTATION_CASES if issubclass(case[0], DataClass)
+    }
 
 
 def _reject_container_admission(value):
@@ -92,13 +101,6 @@ def test_mutable_family_refuses_container_admission_and_remains_mutable(
         instance = MutableContext([1])
         instance.values.append(2)
         assert instance.values == [1, 2]
-    elif model_type is OperableModel:
-        from lionagi.models import FieldModel
-
-        instance.add_field("counter", field_model=FieldModel(int, default=1))
-        assert instance.counter == 1
-        instance.counter = 2
-        assert instance.counter == 2
     else:
         setattr(instance, attribute, before)
         assert getattr(instance, attribute) == before
@@ -117,12 +119,12 @@ def test_mutable_family_serialization_roundtrips(model_type, factory):
     if isinstance(instance, DataClass):
         payload = instance.to_dict(mode="json")
         restored = model_type(**payload)
+        assert restored.to_dict() == payload
     else:
-        payload = instance.to_dict()
-        restored = model_type.from_json(instance.to_json())
+        restored = model_type.model_validate_json(instance.model_dump_json())
+        assert restored.model_dump() == instance.model_dump()
     assert restored is not instance
     assert restored == instance
-    assert restored.to_dict() == payload
 
 
 def test_mutable_dataclass_equality_and_updates_preserve_exact_type():
@@ -364,8 +366,10 @@ class _ValueErrorMapping(dict):
         raise ValueError("contents cannot be read")
 
 
-class TaggedEqual(HashableModel):
+class TaggedEqual(BaseModel):
     """Equal to any tagged value at the same ``x``, whatever else it holds."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     x: int = 1
     extra: object = None
@@ -838,7 +842,7 @@ def test_dataclass_dedup_keeps_a_value_whose_structure_has_no_content_key(make):
     assert result[2] is equal_content
 
 
-class FrozenMemoryHolder(HashableModel, frozen=True):
+class FrozenMemoryHolder(BaseModel, frozen=True, arbitrary_types_allowed=True):
     """A frozen model whose only field holds a writable memoryview."""
 
     value: object = None
@@ -1242,7 +1246,7 @@ def test_generic_model_buckets_retain_hash_partition_and_equality_confirmation(
     ],
 )
 def test_operation_dedup_does_not_hash_models(monkeypatch, model, attribute):
-    monkeypatch.setattr(HashableModel, "__hash__", _unexpected_hash)
+    monkeypatch.setattr(model, "__hash__", _unexpected_hash)
     monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_obj", _unexpected_hash)
     first, duplicate, distinct = (model(**{attribute: value}) for value in ("a", "a", "b"))
     result = fields._validate_listable_field(None, [first, [None, duplicate, distinct], first])
@@ -1419,18 +1423,13 @@ def test_generic_unrelated_unhashable_still_raises():
         to_list([OpaqueOutput(1, "opaque")], flatten=True, unique=True)
 
 
-@pytest.mark.parametrize("name", tuple(fields._FIELD_CONSTANTS))
-def test_all_lazy_field_constants_preserve_identity(name):
-    assert getattr(fields, name) is getattr(fields, name)
-
-
 def test_arbitrary_default_fields_are_fresh_without_copying_the_default():
     default = OpaqueOutput(1, "default")
     first = fields.get_default_field("reason", default=default, nullable=False)
     second = fields.get_default_field("reason", default=default, nullable=False)
     assert first is not second
-    assert first.extract_metadata("default") is default
-    assert second.extract_metadata("default") is default
+    assert first.default is default
+    assert second.default is default
 
 
 @pytest.mark.parametrize(
@@ -1447,10 +1446,10 @@ def test_arbitrary_default_fields_are_fresh_without_copying_the_default():
 def test_mutable_dto_roundtrips_and_log_projection(value):
     from lionagi.protocols.generic.log import Log
 
-    restored = type(value).from_json(value.to_json())
+    restored = type(value).model_validate_json(value.model_dump_json())
     assert restored == value
     assert restored is not value
-    assert Log.create(value).content == value.to_dict(mode="json")
+    assert Log.create(value).content == value.model_dump(mode="json")
 
 
 def test_function_schema_shape_and_mutation_remain_available():

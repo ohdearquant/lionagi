@@ -22,7 +22,6 @@ _EXPECTED = frozenset(
         "lionagi.ln._async_call.BcallParams",
         "lionagi.ln._to_list.ToListParams",
         "lionagi.ln.fuzzy._fuzzy_match.FuzzyMatchKeysParams",
-        "lionagi.models.field_model.FieldModel",
         "lionagi.operations.types.MorphParam",
         "lionagi.operations.types.ChatParam",
         "lionagi.operations.types.InterpretParam",

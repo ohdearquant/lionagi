@@ -154,15 +154,20 @@ class Structure:
     # Private
 
     def _build_operable(self, user_specs: list[Spec] | tuple[Spec, ...]) -> Operable:
-        from lionagi.operations.fields import _get_default_spec
+        from lionagi.operations.fields import (
+            ACTION_REQUESTS_FIELD,
+            ACTION_REQUIRED_FIELD,
+            ACTION_RESPONSES_FIELD,
+            REASON_FIELD,
+        )
 
         all_specs: list[Spec] = []
         if self._reason:
-            all_specs.append(_get_default_spec("reason"))
+            all_specs.append(REASON_FIELD)
         if self._actions:
-            all_specs.append(_get_default_spec("action_required"))
-            all_specs.append(_get_default_spec("action_requests"))
-            all_specs.append(_get_default_spec("action_responses"))
+            all_specs.append(ACTION_REQUIRED_FIELD)
+            all_specs.append(ACTION_REQUESTS_FIELD)
+            all_specs.append(ACTION_RESPONSES_FIELD)
         all_specs.extend(user_specs)
         return Operable(tuple(all_specs), name=self._name)
 

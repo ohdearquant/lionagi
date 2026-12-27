@@ -107,7 +107,7 @@ def test_no_import_statement_of_a_backend_reaches_outside_however_deep():
         "def later():\n"
         "    if True:\n"
         "        from lionagi.service import iModel\n"
-        "        from .. import models\n"
+        "        from .. import protocols\n"
         "        from .markup import normalize\n"
         "        from lionagi.runtime.actor import Reply\n"
         "        import khive\n"
@@ -115,7 +115,7 @@ def test_no_import_statement_of_a_backend_reaches_outside_however_deep():
     # the reading finds each at any depth, and an import of the runtime or a backend is none of them
     assert sorted(_outside(planted, "lionagi.backends")) == [
         "khive",
-        "lionagi.models",
+        "lionagi.protocols",
         "lionagi.service",
     ]
     files = sorted(BACKENDS.rglob("*.py"))

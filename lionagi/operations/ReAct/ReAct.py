@@ -6,12 +6,12 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, create_model
 
 from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
-from lionagi.models.field_model import FieldModel
+from lionagi.ln.types import Spec
 from lionagi.protocols.messages._context import _react_context
 
 from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
@@ -37,7 +37,7 @@ def _merge_instruct(
 ) -> dict:
     """Normalize instruct to a dict, overlaying loose instruction fields."""
     if isinstance(instruct, Instruct):
-        merged = instruct.to_dict()
+        merged = instruct.model_dump()
     elif instruct:
         merged = dict(instruct)
     else:
@@ -109,7 +109,7 @@ async def ReAct(  # noqa: N802  # public name is the ReAct acronym
     if "verbose" in kwargs:
         verbose_analysis = kwargs.pop("verbose")
 
-    instruct_dict = instruct.to_dict() if isinstance(instruct, Instruct) else dict(instruct)
+    instruct_dict = instruct.model_dump() if isinstance(instruct, Instruct) else dict(instruct)
     prepared = prepare_react_kw(
         branch,
         instruct_dict,
@@ -156,7 +156,7 @@ def prepare_react_kw(  # noqa: N802
     """Build the kwargs dict for ReActStream from high-level parameters.
 
     Accepts an already-merged instruct_dict so callers can normalize their
-    input (via _merge_instruct or instruct.to_dict()) before calling.
+    input (via _merge_instruct or instruct.model_dump()) before calling.
     """
     intp_param = None
     if interpret:
@@ -238,7 +238,7 @@ async def ReAct_v1(  # noqa: N802  # public name preserves the ReAct acronym
     resp_ctx: dict | None = None,
     reasoning_effort: Literal["low", "medium", "high"] | None = None,
     reason: bool = False,
-    field_models: list[FieldModel] | None = None,
+    field_models: list[Spec] | None = None,
     handle_validation: HandleValidation = "raise",
     invoke_actions: bool = True,
     clear_messages=False,
@@ -277,51 +277,35 @@ async def ReAct_v1(  # noqa: N802  # public name preserves the ReAct acronym
 
 
 def handle_field_models(
-    field_models: list[FieldModel] | None,
+    field_models: list[Spec] | None,
     intermediate_response_options: B | list[B] | None = None,
     intermediate_listable: bool = False,
     intermediate_nullable: bool = False,
 ):
-    """Build field models including intermediate response options."""
-    fms = [] if not field_models else field_models
+    """The declared fields, then one for the intermediate responses when any is asked for."""
+    fields = [field_models] if isinstance(field_models, Spec) else list(field_models or ())
+    if not intermediate_response_options:
+        return fields
 
-    if intermediate_response_options:
+    options = intermediate_response_options
+    choices = {}
+    for option in options if isinstance(options, list) else [options]:
+        type_ = validate_model_to_type(None, option)
+        name = type_.__name__.lower()
+        if name in choices:
+            raise ValueError(f"Field '{name}' already exists")
+        choices[name] = (type_ | None, ...)
 
-        def create_intermediate_response_field_model():
-            from lionagi.models import OperableModel
-
-            _iro = intermediate_response_options
-            iro = [_iro] if not isinstance(_iro, list) else _iro
-            opm = OperableModel()
-
-            for i in iro:
-                type_ = validate_model_to_type(None, i)
-                opm.add_field(
-                    str(type_.__name__).lower(),
-                    annotation=type_ | None,
-                    # Remove lambda validator to avoid Pydantic serialization errors
-                )
-
-            m_ = opm.new_model(name="IntermediateResponseOptions")
-            irfm = FieldModel(
-                name="intermediate_response_options",
-                base_type=m_,
-                description="Intermediate deliverable outputs. fill as needed ",
-                # Remove lambda validator to avoid Pydantic serialization errors
-            )
-
-            if intermediate_listable:
-                irfm = irfm.as_listable()
-
-            if intermediate_nullable:
-                irfm = irfm.as_nullable()
-
-            return irfm
-
-        fms = [fms] if not isinstance(fms, list) else fms
-        fms += [create_intermediate_response_field_model()]
-
-    return fms
+    spec = Spec(
+        create_model("IntermediateResponseOptions", **choices),
+        name="intermediate_response_options",
+        description="Intermediate deliverable outputs. fill as needed ",
+    )
+    if intermediate_listable:
+        spec = spec.as_listable()
+    if intermediate_nullable:
+        spec = spec.as_nullable()
+    return [*fields, spec]
 
 
 async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
@@ -334,7 +318,7 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
     resp_ctx: dict | None = None,
     reasoning_effort: Literal["low", "medium", "high"] | None = None,
     reason: bool = False,
-    field_models: list[FieldModel] | None = None,
+    field_models: list[Spec] | None = None,
     handle_validation: HandleValidation = "raise",
     invoke_actions: bool = True,
     clear_messages=False,

@@ -469,34 +469,6 @@
       "layer": "foundation",
       "owner": "compatibility"
     },
-    "lionagi.models": {
-      "layer": "foundation",
-      "owner": "models"
-    },
-    "lionagi.models._build_model": {
-      "layer": "foundation",
-      "owner": "models"
-    },
-    "lionagi.models.field_model": {
-      "layer": "foundation",
-      "owner": "models"
-    },
-    "lionagi.models.hashable_model": {
-      "layer": "foundation",
-      "owner": "models"
-    },
-    "lionagi.models.note": {
-      "layer": "foundation",
-      "owner": "models"
-    },
-    "lionagi.models.operable_model": {
-      "layer": "foundation",
-      "owner": "models"
-    },
-    "lionagi.models.schema_model": {
-      "layer": "foundation",
-      "owner": "models"
-    },
     "lionagi.operations.ReAct.ReAct": {
       "layer": "sdk",
       "owner": "operations"

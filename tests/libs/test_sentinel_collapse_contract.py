@@ -25,16 +25,12 @@ from lionagi.ln.types._sentinel import (
     LEGACY_SENTINEL_COLLAPSE_ALLOWLIST,
     _compat_is_sentinel,
 )
-from lionagi.models import Note
 from lionagi.operations.types import MorphParam
 from lionagi.protocols.messages.action_response import ActionResponseContent
 
 _EXPECTED_ALLOWLIST = frozenset(
     {
         ("lionagi.ln._async_call.AlcallParams._config", "none"),
-        ("lionagi.models.field_model.FieldModel._config", "none"),
-        ("lionagi.models.note._strip_sentinels", "none"),
-        ("lionagi.models.note._strip_sentinels", "empty"),
         ("lionagi.operations.fields.Instruct.handle", "none"),
         ("lionagi.operations.fields.Instruct.handle", "empty"),
         ("lionagi.operations.types.MorphParam._config", "none"),
@@ -61,15 +57,12 @@ _MODEL_CONFIGS = {
 }
 _REPLACE = "dataclasses.replace"
 _DIRECT_ONLY = _PUBLIC_HELPERS | _PRIVATE_HELPERS | _MODEL_CONFIGS
-_DYNAMIC_DIRECT_SITE = "lionagi.models.note._strip_sentinels"
 _SENTINEL_AUTHORITY_MODULE = "lionagi.ln.types._sentinel"
 _BASE_MODULE = "lionagi.ln.types.base"
 _PRIVATE_IMPORT_OWNERS = {
     "lionagi.ln.types._sentinel._compat_policy": {_BASE_MODULE},
     "lionagi.ln.types._sentinel._SentinelPolicy": {_BASE_MODULE},
-    "lionagi.ln.types._sentinel._compat_is_sentinel": {
-        "lionagi.models.note",
-    },
+    "lionagi.ln.types._sentinel._compat_is_sentinel": set(),
     "lionagi.ln.types._sentinel._compat_not_sentinel": {
         "lionagi.operations.fields",
     },
@@ -841,14 +834,7 @@ def _inspect_module(
         ):
             raw = keywords.get(keyword)
             enabled = _literal_bool(raw)
-            if site == _DYNAMIC_DIRECT_SITE and isinstance(raw, ast.Name):
-                if raw.id != keyword:
-                    violations.append(
-                        f"{label}:{call.lineno}: Note dynamic axis {keyword} uses {raw.id}"
-                    )
-                else:
-                    observed.add((site, axis))
-            elif raw is not None and enabled is None:
+            if raw is not None and enabled is None:
                 violations.append(f"{label}:{call.lineno}: dynamic private {keyword}")
             elif enabled:
                 observed.add((site, axis))
@@ -941,7 +927,7 @@ def check(value, callback=_compat_is_sentinel):
         """
 from functools import partial
 from lionagi.ln.types._sentinel import _compat_is_sentinel
-check = partial(_compat_is_sentinel, site='lionagi.models.note._strip_sentinels')
+check = partial(_compat_is_sentinel, site='lionagi.operations.fields.Instruct.handle')
 """,
         """
 from functools import partial
@@ -984,7 +970,7 @@ from lionagi.ln.types._sentinel import _compat_is_sentinel
 def local(value):
     return _compat_is_sentinel(
         value,
-        site='lionagi.models.note._strip_sentinels',
+        site='lionagi.operations.fields.Instruct.handle',
         none_as_sentinel=True,
     )
 """,
@@ -1106,24 +1092,24 @@ from lionagi.ln.types._sentinel import _compat_is_sentinel as check
 def test_static_contract_rejects_ordered_import_shadowing(imports: str):
     source = f"""
 {imports}
-check(None, site='lionagi.models.note', none_as_sentinel=True)
+check(None, site='lionagi.operations.fields', none_as_sentinel=True)
 """
-    _, violations = _inspect_module(source, module="lionagi.models.note")
+    _, violations = _inspect_module(source, module="lionagi.operations.fields")
     assert any("shadows a protected binding" in violation for violation in violations)
 
 
 @pytest.mark.parametrize(
     "source",
     (
-        "from lionagi.models.note import _compat_is_sentinel",
+        "from lionagi.operations.fields import _compat_is_sentinel",
         "from lionagi.ln.types.base import _compat_policy",
         "from lionagi.ln.types.base import _SentinelPolicy",
         """
-import lionagi.models.note as note
+import lionagi.operations.fields as note
 def local(value):
     return note._compat_is_sentinel(
         value,
-        site='lionagi.models.note._strip_sentinels',
+        site='lionagi.operations.fields.Instruct.handle',
         none_as_sentinel=True,
     )
 """,
@@ -1265,24 +1251,6 @@ def test_batch_paths_preserve_the_custom_is_sentinel_override_seam():
     assert current.to_dict() == {"value": "present"}
     with pytest.raises(ValueError, match="Missing required parameter: derived"):
         current.with_updates(value="changed")
-
-
-def test_note_keeps_legacy_recursive_omission_without_collapsing_false_or_zero():
-    note = Note(
-        content={
-            "none": None,
-            "empty": "",
-            "false": False,
-            "zero": 0,
-            "nested": [None, "", False, 0, {"none": None, "keep": "value"}],
-        }
-    )
-
-    assert note.to_dict(exclude_none=True, exclude_empty=True) == {
-        "false": False,
-        "zero": 0,
-        "nested": [False, 0, {"keep": "value"}],
-    }
 
 
 def test_spec_omits_unresolved_base_type_through_the_explicit_json_projection():

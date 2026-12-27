@@ -192,12 +192,10 @@ construction); `LIONAGI_OPERATIVE_MODEL_CACHE_SIZE=0` disables sharing. LRU
 bounds strong references to dynamically-created base classes and generated
 models.
 
-## `models/`
+## `adapters/spec_adapters/`
 
-**`_build_model.py`** — `build_model_type` turns `FieldModel`s into fields and
-validators and hands them to the constructor of the same name in
-`adapters/spec_adapters/_pydantic_model.py`. That constructor imports nothing from
-`lionagi.models`, so the spec adapter works without it, and is deliberately **uncached**:
+**`_pydantic_model.py`**: `build_model_type` makes a Pydantic class from the fields and
+validators a `Spec` declares. It is deliberately **uncached**:
 `FieldInfo` and validator inputs can be mutable. The Operative-construction
 cache one layer up (`adapters/spec_adapters/pydantic_field.py`) caches only
 immutable schemas, keyed by the actual base-class **object identity** plus

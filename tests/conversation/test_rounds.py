@@ -14,7 +14,7 @@ from lionagi.conversation._operation import streamed
 from lionagi.conversation.model import iModel
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.ln import AlcallParams
-from lionagi.models import FieldModel
+from lionagi.ln.types import Spec
 from lionagi.operations.fields import Instruct
 from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.runtime.record import Kind
@@ -52,7 +52,7 @@ REASON = {"title": "why", "content": "because"}
         ({"response_format": Cat}, [PROSE, JSON], TOM),
         ({"response_format": Cat, "reason": True}, [json.dumps({**TOM, "reason": REASON})], TOM),
         (
-            {"field_models": [FieldModel(name="mood", annotation=str)]},
+            {"field_models": [Spec(str, name="mood")]},
             ['{"mood": "calm"}'],
             {"mood": "calm"},
         ),

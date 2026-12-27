@@ -29,7 +29,6 @@ class TestMainImports:
         "Element",
         "Event",
         "Field",
-        "FieldModel",
         "Graph",
         "HookRegistry",
         "HookedEvent",
@@ -47,7 +46,6 @@ class TestMainImports:
         "MissingLvarError",
         "Node",
         "Operable",
-        "OperableModel",
         "Operation",
         "Params",
         "Pile",
@@ -163,12 +161,6 @@ class TestLazyLoadingBehavior:
         assert Edge is not None
         assert Graph is not None
         assert Event is not None
-
-    def test_all_models_importable(self):
-        from lionagi import FieldModel, OperableModel
-
-        assert FieldModel is not None
-        assert OperableModel is not None
 
     def test_all_operation_types_importable(self):
         from lionagi import Builder, Operation, load_mcp_tools

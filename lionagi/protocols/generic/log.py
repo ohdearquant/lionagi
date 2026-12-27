@@ -12,7 +12,6 @@ from typing import Any
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from lionagi.ln import create_path, to_dict
-from lionagi.models.hashable_model import HashableModel
 
 from .element import Element
 from .pile import Pile, _serialize_records
@@ -180,7 +179,7 @@ class Log(Element):
     @classmethod
     def create(cls, content: Element | dict) -> Log:
         """Create a mutable Log from an Element or dict; marks immutable on from_dict only."""
-        if isinstance(content, Element | HashableModel):
+        if isinstance(content, Element):
             content = content.to_dict(mode="json")
         else:
             content = to_dict(content, recursive=True, suppress=True)
