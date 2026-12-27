@@ -296,7 +296,12 @@ class ProfileError(Exception):
 
 class JobError(Exception):
     """A job the run refuses before a backend call: its view is over its `context_budget` before the first
-    one, or holds an image and the backend sends none."""
+    one, or holds an image and the backend sends none. `reason` names the bound it is over, as `Exhausted`
+    does, and is None for the image."""
+
+    def __init__(self, message: str, reason: Spent | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class ReplyError(Exception):
@@ -1567,7 +1572,8 @@ class Actor:
             # over before any backend call: the job is the caller's error, not a run that ended
             raise JobError(
                 f"the job's view is ~{run.context_figure} tokens before any call, over its "
-                f"context_budget of {run.bounds['context_budget']}"
+                f"context_budget of {run.bounds['context_budget']}",
+                "context",
             )
 
     def _retry(self, run: Run, error: str) -> None:

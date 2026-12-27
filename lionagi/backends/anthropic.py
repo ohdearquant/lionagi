@@ -102,8 +102,10 @@ class AnthropicError(RuntimeError):
         status: int | None = None,
         retry_after: float | None = None,
         headers: dict | None = None,
+        over_ceiling: bool = False,
     ) -> None:
         super().__init__(message)
+        self.over_ceiling = over_ceiling  # not sent: its input is over the model's input ceiling
         self.status = status
         self.retry_after = retry_after
         self.headers = (
@@ -223,6 +225,7 @@ class Anthropic:
         t0 = time.monotonic()
         account = None  # the key's account, once the provider has answered
         counted = None  # the request's input as the estimate counted it, when it was counted
+        over = False  # whether the estimate is over the model's ceiling
         try:
             body = self.body(messages)
             if self.max_input_tokens is not None:
@@ -234,7 +237,7 @@ class Anthropic:
                     )
                 except _InputUncountedError as e:
                     raise AnthropicError(str(e)) from None
-                if estimate > self.max_input_tokens:
+                if over := estimate > self.max_input_tokens:
                     raise AnthropicError(
                         _over_ceiling(estimate, self.max_input_tokens, self._input_scale)
                     )
@@ -259,7 +262,8 @@ class Anthropic:
         else:
             unsent = None
         if unsent is not None:
-            raise AnthropicError(unsent)  # past the handler, with no context (lion1 ADR-0009 S32)
+            # past the handler, with no context (lion1 ADR-0009 S32)
+            raise AnthropicError(unsent, over_ceiling=over)
         tail = messages[-1].name
         # every response's usage with its served model, so a retried attempt's bill is not lost
         spent: list[dict] = []

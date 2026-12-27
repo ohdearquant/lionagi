@@ -885,9 +885,48 @@ async def test_a_conversation_over_the_models_tokens_is_not_sent(monkeypatch):
     monkeypatch.setattr(openrouter._transport, "_open", served)
     model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=5)
     branch = Branch(chat_model=model, tools=[add])
-    with pytest.raises(JobError, match="over its context_budget of 5"):
+    with pytest.raises(
+        ExecutionError, match=r"the conversation is ~\d+ tokens, over the 5 it"
+    ) as e:
         await everything(branch.run("Go on. " * 40, tools=True))
+    assert e.value.details == {"reason": "context", "turns": 0}
+    assert isinstance(e.value.__cause__, JobError)
+    for asked in (everything(branch.run("Go on. " * 40)), branch.chat("Go on. " * 40)):
+        with pytest.raises(ExecutionError, match="refused before sending") as e:
+            await asked
+        assert e.value.details == {"reason": "context", "turns": 0}
     assert served.bodies == []
+
+
+async def test_a_run_the_backend_finds_over_the_models_tokens_says_so(monkeypatch):
+    def look() -> str:
+        """Looks."""
+        return "word " * 1500
+
+    served = Served({"content": "<lact a>look()</lact>"})
+    monkeypatch.setattr(openrouter._transport, "_open", served)
+    model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=1200)
+    # what the run reckons is under the limit, and the request that would be sent is over it
+    monkeypatch.setattr("lionagi.runtime.actor._over", lambda run: None)
+    branch = Branch(chat_model=model, tools=[look])
+    with pytest.raises(ExecutionError, match="refused before sending") as e:
+        await everything(branch.run("Go", tools=True))
+    assert e.value.details == {"reason": "context", "turns": 1} and len(served.bodies) == 1
+
+
+async def test_only_a_run_over_its_tokens_names_them():
+    def refused(messages):
+        raise OSError("no route")
+
+    for asked in ({"tools": True}, {}):
+        with pytest.raises(ExecutionError, match="no route") as e:
+            await everything(Branch(chat_model=refused, tools=[add]).run("Go", **asked))
+        assert e.value.details == {}
+    image = "data:image/png;base64,iVBORw0KGgo="
+    blind = Branch(chat_model=lambda messages: "never", tools=[add])
+    with pytest.raises(JobError, match="sends none") as e:
+        await everything(blind.run("Go", images=[image], tools=True))
+    assert e.value.reason is None
 
 
 async def test_a_tool_whose_name_no_command_can_have_is_offered_under_another():

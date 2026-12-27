@@ -19,7 +19,8 @@ assert kinds[0] == "Instruction"
 assert kinds[-3:] == ["ActionRequest", "ActionResponse", "AssistantResponse"]
 ```
 
-`tools` names the tools to offer, or is `True` for all of them. Without it a run is one question and one answer.
+`tools` names the tools to offer, or is `True` for all of them. Without it a run is one question and one answer, and
+the limits below are not read.
 
 ## Limits
 
@@ -28,6 +29,8 @@ assert kinds[-3:] == ["ActionRequest", "ActionResponse", "AssistantResponse"]
 | `max_turns` | after that many turns, 100 when left out |
 | `time_budget` | after that many seconds |
 | `cost_budget` | once its turns have cost that much, as far as the provider says what they cost |
+
+They are read between turns, and the model's `timeout` bounds each turn.
 
 It also ends after three turns in a row with neither a call nor an answer, and when the conversation is over the
 model's `max_input_tokens`. A run that ends without an answer raises, and the error says which limit it was:

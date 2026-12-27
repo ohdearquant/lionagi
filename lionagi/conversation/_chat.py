@@ -28,6 +28,7 @@ from lionagi.protocols.messages import (
 )
 from lionagi.runtime.actor import (
     Actor,
+    JobError,
     Message,
     Prepared,
     Profile,
@@ -396,6 +397,15 @@ async def failed(
     return refused
 
 
+def over_tokens(run: Run | None, error: BaseException) -> dict[str, Any] | None:
+    """The details of an error that says the model was not asked, because the conversation is over the tokens
+    it takes. None for any other error."""
+    first = isinstance(error, JobError) and error.reason == "context"
+    if not first and getattr(error, "over_ceiling", False) is not True:
+        return None
+    return {"reason": "context", "turns": run.turn - 1}
+
+
 async def chat(
     branch: Branch,
     instruction: Instruction,
@@ -447,7 +457,9 @@ async def chat(
         except BaseException as error:
             ran = opened[0] if opened else None
             if await failed(branch, model, ran, backend, notices, error):
-                raise ExecutionError(f"API call failed: {error}") from error
+                raise ExecutionError(
+                    f"API call failed: {error}", details=over_tokens(ran, error)
+                ) from error
             raise
         finally:
             if isinstance(model, iModel):

@@ -30,9 +30,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   user's before the model is asked, and ends the operation when it raises. `Branch(privileges=...)` names what the
   Branch's tools may require.
 
-- `Branch.run` takes `tools`, with any model, and `max_turns`, `time_budget` and `cost_budget`. When a run ends without
-  an answer, the error's `details["reason"]` names the bound that was spent. A long run takes old tool results out of
-  the model's view, and the model can bring one back.
+- `Branch.run` takes `tools`, with any model, and for a run with tools `max_turns`, `time_budget` and `cost_budget`,
+  which are read between turns. When a run ends without an answer, the error's `details["reason"]` names the bound that
+  was spent. A long run takes old tool results out of the model's view, and the model can bring one back.
 
 - `chat_model` may be a function, async or not, from the messages to the reply.
 
@@ -42,7 +42,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 
 - `Branch`, `Session` and `iModel` run on `lionagi.runtime`. A chat, `communicate`, `interpret`, `operate`, `parse` and
-  `ReAct` send the model what 1.x sends, and each is kept as one run. `from_dict` reads what 1.x saved.
+  `ReAct` send the model what 1.x sends, and each is kept as a run, with what it asked the model as steps.
+  `from_dict` reads what 1.x saved, and refuses a model with an option that left, by the option's name.
 
 - A Session that is loaded, or made from Branches, has those Branches and no more. 1.x adds an empty one and makes it
   the default.
@@ -70,7 +71,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `load_mcp_tools` needs no extra. It returns a list with a `close`.
 
-- lionagi runs on asyncio only.
+- lionagi supports asyncio only.
 
 - `aiocache`, `aiosqlite`, `json-repair`, `markdown-it-py`, `psutil`, `python-dotenv` and `sqlalchemy` are no longer
   required.

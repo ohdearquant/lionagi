@@ -362,7 +362,7 @@ class iModel:  # noqa: N801
         else:
             resolved = CATALOG.resolve(found.key, _model(found.key, model), **settings)
             provider, made = resolved.provider, resolved.backend
-            if self._credentials is None:
+            if "credentials" not in settings:  # none given, or one withheld from a stored address
                 if provider == "anthropic":
                     _refuse_accounts()
                 own = made.credentials
