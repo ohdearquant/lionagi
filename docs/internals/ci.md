@@ -53,14 +53,14 @@ The manual repair requires all of:
 The last check uses retained Actions history as evidence that the repository's
 release workflow published this commit: it reads the run's workflow path, job
 name and step name, and it does not compare that run's workflow file against the
-default branch. It is not a cryptographic attestation of wheel contents: it
+release branch. It is not a cryptographic attestation of wheel contents: it
 relies on that workflow testing and uploading its run's source. Missing or
 expired publication history refuses a manual repair; it does not prevent a new
 release event from publishing normally. A release whose wheel never reached PyPI
 is the other case: rerun its release-event run so the deploy job retries the
 wheel upload, and the image job runs after it. A moved tag without matching
 publication evidence is refused. If an upload reached PyPI
-but no attempt recorded a successful upload, a default-branch repair is refused
+but no attempt recorded a successful upload, a repair from the release branch is refused
 with `no successful release workflow wheel upload binds this tag to its commit`.
 This refusal depends on the missing upload record alone, so it applies whether or
 not that release's image job also failed, for example during Buildx setup.
@@ -75,17 +75,17 @@ An older run does not gain this recovery behavior by rerunning:
 [reruns retain their original workflow and commit](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 and are subject to GitHub's rerun limits.
 
-The default-branch dispatch check is a process guard inside the workflow and
+The release-branch dispatch check is a process guard inside the workflow and
 helper code. With that code unchanged, a branch dispatch is rejected before
 tests, and the image is built from the release commit. A maintainer able to
 change the workflow or helper can remove the guard; this is not an external
-default-branch deployment restriction. No GitHub environment rule is assumed.
+release-branch deployment restriction. No GitHub environment rule is assumed.
 The guard constrains only the copy of the workflow it runs in: a principal with
 branch-push and workflow-dispatch rights can run a branch copy of `release.yml`
 that publishes arbitrary content under an existing version tag and `latest`, and
 that copy's jobs can still reach the repository secrets the release path uses.
 The guard binds the published source to the released commit only for the
-workflow on the default branch.
+workflow on the `release/1.x` branch.
 Both paths trust this repository's publication workflow and do not prove that
 PyPI wheel bytes equal the checked-out source.
 
@@ -104,25 +104,26 @@ reruns remain available. That control also reruns the run's `deploy` job, which
 re-attempts `twine upload`; when PyPI already has the wheel the duplicate upload
 can fail and leave the run red even though the image publishes (see the
 duplicate-upload caveat above). If a manual repair was displaced, dispatch it
-again from the default branch when its evidence is retained.
+again from the `release/1.x` branch when its evidence is retained.
 Avoid overlapping recovery dispatches so they do not replace another pending job.
 See
 [GitHub's concurrency behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-The daily check compares the version PyPI currently serves; it does not detect
+The daily check compares the newest 1.x version on PyPI. GitHub runs its schedule
+from the copy of the workflow on the main branch. It does not detect
 every missing older-version image, so check a displaced older release separately.
 
 Inside that slot, the workflow rechecks the source binding and PyPI version
 before building. It publishes the version tag, and updates `latest` only when
-PyPI reports that version as its current default at revalidation. The push
+that version is the newest final 1.x release on PyPI at revalidation (lionagi 2 has no image). The push
 replaces that version tag if it already exists; nothing reads the registry first,
 so treat the dispatch as a rebuild for a version, not only as a repair, and
 expect the tag's digest to change. PyPI's version index can lag a fresh upload,
-so a release whose own version is not yet the version PyPI reports as current
+so a release whose own version PyPI does not list yet
 leaves `latest` untouched on that run; the daily `Image matches PyPI` check names
 `latest` as stale, and a later image run whose revalidation reads the advanced
 version moves it. Nothing schedules that run: it is the next release's image
-job or a manual default-branch dispatch for that version. Older versions and
-prereleases that PyPI does not select therefore leave `latest` alone. This
+job or a manual dispatch from `release/1.x` for that version. Older versions and
+prereleases therefore leave `latest` alone. This
 serializes these image jobs, not external publishers or wheel publication; PyPI
 can advance while an image builds, before its newer image job runs.
 
@@ -144,9 +145,9 @@ verification shell with mock HTTP responses. These checks do not publish images.
 ## Test lanes
 
 Pull requests into `main` run the full Python 3.11–3.14 set. Other pull
-requests run Python 3.11 and 3.14. The full set also runs on pushes to `main` and
-`develop`, so a failure exclusive to 3.12 or 3.13 in a pull request into another
-branch shows on the pull request that takes that branch into `main`.
+requests run Python 3.11 and 3.14. The full set also runs on pushes to `main`,
+`develop` and `release/1.x`, so a failure exclusive to 3.12 or 3.13 in a pull
+request into `release/1.x` shows on the push that merges it.
 Manual runs of the required workflow can request 3.11 and 3.14 only.
 Python 3.11 carries coverage on pushes and manual runs, never on pull requests.
 

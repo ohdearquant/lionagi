@@ -113,32 +113,6 @@ GRAPH_SURFACES: tuple[GraphSurface, ...] = (
         ),
     ),
     GraphSurface(
-        key="conversation-session-flow",
-        symbol="lionagi.conversation.session.Session.flow",
-        location=("lionagi/conversation/session.py", "Session.flow"),
-        role="facade",
-        expected_target="operations.flow.flow",
-        persistence="not_applicable",
-        reason="public facade of lionagi 2; its own store of runs records the flow",
-        delegation_test=(
-            "tests/operations/test_graph_entrypoint_conformance.py::"
-            "test_session_flow_delegates_to_operations_flow_kernel_with_same_identity"
-        ),
-    ),
-    GraphSurface(
-        key="conversation-session-flow-stream",
-        symbol="lionagi.conversation.session.Session.flow_stream",
-        location=("lionagi/conversation/session.py", "Session.flow_stream"),
-        role="streaming_facade",
-        expected_target="operations.flow.flow_stream",
-        persistence="not_applicable",
-        reason="streaming facade of lionagi 2; its own store of runs records the flow",
-        delegation_test=(
-            "tests/operations/test_graph_entrypoint_conformance.py::"
-            "test_session_flow_stream_delegates_to_streaming_kernel_without_calling_ordinary_flow"
-        ),
-    ),
-    GraphSurface(
         key="flow-kernel",
         symbol="lionagi.operations.flow.flow",
         location=("lionagi/operations/flow.py", "flow"),
@@ -3119,23 +3093,25 @@ def test_engine_kind_planning_is_the_only_registered_graph_kind():
 # ---------------------------------------------------------------------------
 
 
-def _minimal_session_with_branch(package="lionagi.session"):
-    session = importlib.import_module(f"{package}.session").Session()
-    branch = importlib.import_module(f"{package}.branch").Branch(name="root")
+def _minimal_session_with_branch():
+    from lionagi.session.branch import Branch
+    from lionagi.session.session import Session
+
+    session = Session()
+    branch = Branch(name="root")
     session.include_branches(branch)
     session.default_branch = branch
     return session, branch
 
 
-@pytest.mark.parametrize("package", ["lionagi.session", "lionagi.conversation"])
 @pytest.mark.asyncio
-async def test_session_flow_delegates_to_operations_flow_kernel_with_same_identity(package):
+async def test_session_flow_delegates_to_operations_flow_kernel_with_same_identity():
     import sys
 
     flow_module = sys.modules["lionagi.operations.flow"]
     from lionagi.operations.builder import OperationGraphBuilder
 
-    session, branch = _minimal_session_with_branch(package)
+    session, branch = _minimal_session_with_branch()
     builder = OperationGraphBuilder()
     builder.add_operation("noop")
     graph = builder.get_graph()
@@ -3150,11 +3126,8 @@ async def test_session_flow_delegates_to_operations_flow_kernel_with_same_identi
     assert result == {"completed_operations": []}
 
 
-@pytest.mark.parametrize("package", ["lionagi.session", "lionagi.conversation"])
 @pytest.mark.asyncio
-async def test_session_flow_stream_delegates_to_streaming_kernel_without_calling_ordinary_flow(
-    package,
-):
+async def test_session_flow_stream_delegates_to_streaming_kernel_without_calling_ordinary_flow():
     """The sanctioned exception: flow_stream must reach the streaming kernel,
     and must NOT be required to also call ordinary Session.flow/operations.flow.flow
     — asserting that would be a false positive against the streaming path."""
@@ -3163,7 +3136,7 @@ async def test_session_flow_stream_delegates_to_streaming_kernel_without_calling
     flow_module = sys.modules["lionagi.operations.flow"]
     from lionagi.operations.builder import OperationGraphBuilder
 
-    session, branch = _minimal_session_with_branch(package)
+    session, branch = _minimal_session_with_branch()
     builder = OperationGraphBuilder()
     builder.add_operation("noop")
     graph = builder.get_graph()

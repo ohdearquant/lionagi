@@ -87,25 +87,6 @@ def test_no_migrated_record_names_another_by_its_lion1_number() -> None:
     assert not found, found
 
 
-def test_the_runtime_cites_no_record_by_a_number_two_series_share() -> None:
-    assert _SERIES_NUMBER.search("(ADR-0004/C1)").group(1) is None
-    assert _SERIES_NUMBER.search("(lion1 ADR-0009/C4)").group(1) == "lion1 "
-    paths = [
-        p
-        for root in ("lionagi/runtime", "tests/runtime", "lionagi/backends", "tests/backends")
-        for p in sorted((REPO_ROOT / root).rglob("*.py"))
-    ]
-    assert paths, "no runtime source found"
-    found = [
-        f"{p.relative_to(REPO_ROOT)}:{i}: {hit.group(0)}"
-        for p in paths
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
-        for hit in _SERIES_NUMBER.finditer(line)
-        if hit.group(1) is None
-    ]
-    assert not found, found
-
-
 # Code and configuration name no path under lion1/: a hook or a filter pointed at a removed path
 # passes by matching nothing. Two files read lion1's records at the commit that held them, and name
 # that path by design.

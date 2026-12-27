@@ -169,14 +169,14 @@ def metadata():
             "info": {"name": "lionagi", "version": "1.2.3"},
             "urls": [{"packagetype": "bdist_wheel", "yanked": False}],
         },
-        "": {"info": {"name": "lionagi", "version": "1.2.3"}},
+        "": {"info": {"name": "lionagi"}, "releases": {"1.2.3": [{"yanked": False}]}},
     }
     env = {
         "GITHUB_EVENT_NAME": "workflow_dispatch",
         "GITHUB_REPOSITORY": REPO,
-        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_REF": "refs/heads/release/1.x",
         "GITHUB_SHA": OTHER_SHA,
-        "DEFAULT_BRANCH": "main",
+        "RELEASE_BRANCH": "release/1.x",
         "INPUT_VERSION": "1.2.3",
         "RESOLVED_SHA": SHA,
         "RESOLVED_VERSION": "1.2.3",
@@ -277,10 +277,10 @@ def test_invalid_version_is_rejected_before_metadata_reads(metadata, version):
     assert metadata[-1] == []
 
 
-@pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/tags/v1.2.3"])
-def test_manual_workflow_must_come_from_the_default_branch(metadata, ref):
+@pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/main", "refs/tags/v1.2.3"])
+def test_manual_workflow_must_come_from_the_release_branch(metadata, ref):
     metadata[0]["GITHUB_REF"] = ref
-    with pytest.raises(release.ReleaseError, match="default branch"):
+    with pytest.raises(release.ReleaseError, match="release branch"):
         resolve_fixture(metadata)
     assert metadata[-1] == []
 
@@ -437,10 +437,13 @@ def test_malformed_pypi_release_metadata_is_refused(metadata, field, value):
         resolve_fixture(metadata)
 
 
-@pytest.mark.parametrize("info", [["wrong shape"], {"name": "lionagi", "version": 123}, {}])
-def test_malformed_latest_metadata_is_refused(metadata, info):
-    metadata[2][""]["info"] = info
-    with pytest.raises(release.ReleaseError, match="PyPI did not report"):
+@pytest.mark.parametrize(
+    "field,value",
+    [("info", ["wrong shape"]), ("info", {}), ("releases", ["wrong shape"]), ("releases", None)],
+)
+def test_a_malformed_list_of_versions_is_refused(metadata, field, value):
+    metadata[2][""][field] = value
+    with pytest.raises(release.ReleaseError, match="PyPI did not list"):
         resolve_fixture(metadata, prepare_image=True)
 
 
@@ -483,10 +486,38 @@ def test_image_preparation_rechecks_the_pinned_version(metadata, version):
     assert metadata[-1][-1] == ("github", f"{PREFIX}/commits/v1.2.3")
 
 
-@pytest.mark.parametrize("current,expected", [("1.2.3", "true"), ("1.2.4", "false")])
-def test_old_manual_versions_cannot_move_latest(metadata, current, expected):
-    metadata[2][""]["info"]["version"] = current
+@pytest.mark.parametrize(
+    "others,expected",
+    [
+        ([], "true"),
+        (["1.2.2", "0.38.0"], "true"),
+        (["1.2.4"], "false"),
+        (["1.2.10"], "false"),
+        (["1.10.0"], "false"),
+        (["1.2.3.post1"], "false"),
+        (["1.3.0rc1", "1.4.0.dev2"], "true"),
+        # lionagi 2 has no image, so its releases do not take `latest` from 1.x.
+        (["2.0.0", "2.1.0"], "true"),
+    ],
+)
+def test_latest_moves_to_the_newest_1x_release_only(metadata, others, expected):
+    metadata[2][""]["releases"].update({version: [{"yanked": False}] for version in others})
     assert resolve_fixture(metadata, prepare_image=True)["publish_latest"] == expected
+
+
+@pytest.mark.parametrize("files", [[], [{"yanked": True}]], ids=["no-file", "yanked"])
+def test_a_newer_version_without_a_usable_file_does_not_hold_latest(metadata, files):
+    metadata[2][""]["releases"]["1.3.0"] = files
+    assert resolve_fixture(metadata, prepare_image=True)["publish_latest"] == "true"
+
+
+def test_latest_stays_until_pypi_lists_the_version(metadata):
+    metadata[2][""]["releases"] = {"1.2.2": [{"yanked": False}]}
+    assert resolve_fixture(metadata, prepare_image=True)["publish_latest"] == "false"
+
+
+def test_a_repair_of_a_0x_image_never_moves_latest():
+    assert release.newest_1x({"0.38.0": [{"yanked": False}]}) is None
 
 
 def pypi_version_reads(calls):
@@ -577,7 +608,7 @@ def assert_workflow_contract(document):
     jobs = document["jobs"]
     assert document["permissions"] == {"contents": "read"}
     assert document["env"] == {
-        "DEFAULT_BRANCH": expression("event.repository.default_branch"),
+        "RELEASE_BRANCH": "release/1.x",
         "INPUT_VERSION": "${{ inputs.version }}",
         "RELEASE_TAG": expression("event.release.tag_name"),
         "RELEASE_ID": expression("event.release.id"),
@@ -594,7 +625,7 @@ def assert_workflow_contract(document):
             "inputs": {
                 "version": {
                     "description": (
-                        "Published version to repair from the default branch, without v "
+                        "Published version to repair from the release/1.x branch, without v "
                         "(e.g. 0.35.1)"
                     ),
                     "required": True,
@@ -935,8 +966,8 @@ def test_workflow_tests_builds_and_verifies_one_resolved_source():
         "test-skipped",
         "test-release-only",
         "test-unconditional",
-        "default-branch-literal",
-        "default-branch-current-ref",
+        "release-branch-other",
+        "release-branch-current-ref",
         "latest-from-other-step",
         "version-tag-from-input",
         "latest-unconditional",
@@ -946,7 +977,7 @@ def test_workflow_tests_builds_and_verifies_one_resolved_source():
         "no-image-timeout",
         "verify-skipped-docker",
         "verify-before-image",
-        "job-env-overrides-default-branch",
+        "job-env-overrides-release-branch",
         "job-soft-failure-source",
         "job-soft-failure-verify-image",
         "job-soft-failure-deploy",
@@ -1072,10 +1103,10 @@ def test_workflow_contract_rejects_publication_wiring_mutations(mutation):
         jobs["test"]["if"] = "github.event_name == 'release'"
     elif mutation == "test-unconditional":
         jobs["test"]["if"] = "true"
-    elif mutation == "default-branch-literal":
-        document["env"]["DEFAULT_BRANCH"] = "feature"
-    elif mutation == "default-branch-current-ref":
-        document["env"]["DEFAULT_BRANCH"] = "${{ github.ref_name }}"
+    elif mutation == "release-branch-other":
+        document["env"]["RELEASE_BRANCH"] = "feature"
+    elif mutation == "release-branch-current-ref":
+        document["env"]["RELEASE_BRANCH"] = "${{ github.ref_name }}"
     elif mutation == "latest-from-other-step":
         image["with"]["tags"] = image["with"]["tags"].replace(
             "steps.release.outputs.publish_latest", "steps.other.outputs.publish_latest"
@@ -1100,9 +1131,9 @@ def test_workflow_contract_rejects_publication_wiring_mutations(mutation):
         )
     elif mutation == "verify-before-image":
         digest_verify["if"] = "${{ !cancelled() }}"
-    elif mutation == "job-env-overrides-default-branch":
-        jobs["source"]["env"] = {"DEFAULT_BRANCH": "feature"}
-        docker["env"] = {"DEFAULT_BRANCH": "feature"}
+    elif mutation == "job-env-overrides-release-branch":
+        jobs["source"]["env"] = {"RELEASE_BRANCH": "feature"}
+        docker["env"] = {"RELEASE_BRANCH": "feature"}
     elif mutation == "job-soft-failure-source":
         jobs["source"]["continue-on-error"] = True
     elif mutation == "job-soft-failure-verify-image":

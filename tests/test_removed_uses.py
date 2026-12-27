@@ -24,6 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import anyio
 import pytest
 from pydantic import BaseModel, model_validator
 
@@ -31,7 +32,7 @@ import lionagi
 from lionagi import Branch, Session, _removed, iModel
 from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._removed import REMOVED, unwarned
-from lionagi.config import settings
+from lionagi.config import AppSettings, settings
 from lionagi.hooks import HookBus, HookPoint
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
@@ -177,6 +178,47 @@ def limiting_requests():
 def hooks_of_a_model():
     hooks = HookRegistry()
     iModel(**SCRIPTED, hook_registry=hooks, exit_hook=True)  # said
+
+
+@use("account-routing", hub=True)
+def a_model_of_many_accounts():
+    accounts = '[{"name": "a", "key_env": "KEY_OF_A", "budget_usd": "5"}]'
+    with mock.patch("lionagi.config.settings", AppSettings(ANTHROPIC_ACCOUNTS=accounts)):
+        iModel(provider="anthropic", model="m")  # said
+
+
+def a_noted_graph():
+    from lionagi import Builder
+
+    async def note():
+        return "noted"
+
+    session, builder = Session(default_branch=a_branch()), Builder()
+    session.register_operation("note", note)
+    builder.add_operation("note")
+    return session, builder.get_graph()
+
+
+@use("flow-loop", library="trio")
+def a_flow_under_trio():
+    session, graph = a_noted_graph()
+
+    async def main():
+        done = await session.flow(graph)  # said
+        assert [*done["operation_results"].values()] == ["noted"]
+
+    anyio.run(main, backend="trio")
+
+
+@use("flow-loop", library="trio")
+def a_streamed_flow_under_trio():
+    session, graph = a_noted_graph()
+
+    async def main():
+        events = session.flow_stream(graph)
+        assert len([event async for event in events]) == 1  # said
+
+    anyio.run(main, backend="trio")
 
 
 @use("imodel-chunks", names="streaming_process_func=")

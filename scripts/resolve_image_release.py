@@ -19,6 +19,7 @@ _VERSION = re.compile(
     r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?"
 )
 _SHA = re.compile(r"[0-9a-f]{40}")
+_FINAL_1X = re.compile(r"1\.([0-9]+)\.([0-9]+)(?:\.post([0-9]+))?")
 # PyPI can answer 404 for a version for a while after its upload succeeded,
 # until its index serves the new release. Image preparation starts right after
 # the upload, so it reads PyPI again on this interval before it gives up.
@@ -96,6 +97,16 @@ def _require_published_wheel(read: JsonReader, version: str) -> None:
         raise ReleaseError("the release has no non-yanked wheel on PyPI")
 
 
+def newest_1x(releases: Mapping[str, Any]) -> str | None:
+    """The newest final 1.x version with a file nobody yanked; only 1.x has an image."""
+    found = []
+    for version, files in releases.items():
+        match = _FINAL_1X.fullmatch(version)
+        if match and any(item.get("yanked") is False for item in files):
+            found.append((int(match[1]), int(match[2]), int(match[3] or -1), version))
+    return max(found)[-1] if found else None
+
+
 def _await_published_wheel(read: JsonReader, version: str, sleep: Callable[[float], None]) -> None:
     for attempt in range(1, WHEEL_WAIT_ATTEMPTS + 1):
         try:
@@ -168,9 +179,9 @@ def resolve(
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ReleaseError("invalid GitHub repository")
     if event == "workflow_dispatch":
-        default_branch = env.get("DEFAULT_BRANCH")
-        if not default_branch or env.get("GITHUB_REF") != f"refs/heads/{default_branch}":
-            raise ReleaseError("manual image publication must run from the default branch")
+        branch = env.get("RELEASE_BRANCH")
+        if not branch or env.get("GITHUB_REF") != f"refs/heads/{branch}":
+            raise ReleaseError("manual image publication must run from the release branch")
         version = env.get("INPUT_VERSION", "")
         tag = f"v{version}"
     elif event == "release":
@@ -224,15 +235,15 @@ def resolve(
         _require_publish_evidence(read_github, repo, tag, sha)
     result = {"version": version, "sha": sha}
     if prepare_image:
-        latest = read_pypi("").get("info")
+        package = read_pypi("")
+        info, releases = package.get("info"), package.get("releases")
         if (
-            not isinstance(latest, dict)
-            or latest.get("name") != "lionagi"
-            or not isinstance(latest.get("version"), str)
-            or not _VERSION.fullmatch(latest["version"])
+            not isinstance(info, dict)
+            or info.get("name") != "lionagi"
+            or not isinstance(releases, dict)
         ):
-            raise ReleaseError("PyPI did not report its current lionagi version")
-        result["publish_latest"] = str(latest["version"] == version).lower()
+            raise ReleaseError("PyPI did not list the versions of lionagi")
+        result["publish_latest"] = str(newest_1x(releases) == version).lower()
     else:
         # Only source resolution feeds the test job's matrix. Image preparation runs after tests.
         result["python_versions"] = json.dumps(release_python_versions(version, event))

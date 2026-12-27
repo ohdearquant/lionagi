@@ -25,6 +25,7 @@ import anyio
 import sniffio
 
 from lionagi._errors import ExecutionError, OperationError
+from lionagi._removed import warn_removed
 from lionagi.ln import AlcallParams, coerce_created_at
 from lionagi.ln.concurrency import (
     BaseExceptionGroup,
@@ -2172,6 +2173,12 @@ def _default_node_builder(req: Any, emitter: Operation | None) -> Operation:
     )
 
 
+def _check_loop() -> None:
+    """Says that 2.0.0 runs no flow under another event loop than asyncio's."""
+    if (library := sniffio.current_async_library()) != "asyncio":
+        warn_removed("flow-loop", passed_on=True, library=library)
+
+
 async def flow(
     session: "Session",
     graph: "Graph",
@@ -2209,6 +2216,7 @@ async def flow(
     returned, so a refused write never reads as a flow that succeeded without
     persistence. An exception from ``on_operation_starting`` or ``on_operation_ended``
     is raised the same way."""
+    _check_loop()
 
     if not parallel:
         max_concurrent = 1
@@ -2283,6 +2291,7 @@ async def flow_stream(
     max_spawn: int = 50,
 ) -> AsyncIterator[FlowEvent]:
     """Yield FlowEvents as each operation completes; self-expanding via SpawnRequests."""
+    _check_loop()
     executor = ReactiveExecutor(
         session=session,
         graph=graph,
