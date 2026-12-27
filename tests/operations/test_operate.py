@@ -1,9 +1,10 @@
 import pytest
 from pydantic import BaseModel
 
+from lionagi import Branch
+
 # Edge cases for prepare_operate_kw (P0)
 from lionagi.operations.operate.operate import prepare_operate_kw
-from lionagi.session.branch import Branch
 
 
 def test_prepare_operate_kw_rejects_invalid_field_model_entry():

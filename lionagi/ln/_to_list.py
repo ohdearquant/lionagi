@@ -11,7 +11,7 @@ from enum import Enum as _Enum
 from itertools import chain
 from typing import Any, ClassVar
 
-from ._hash import hash_dict
+from ._hash import hash_obj
 from ._lazy_init import LazyInit
 from ._structural import (
     UnhashableStructuralValueError,
@@ -330,7 +330,7 @@ def to_list(
                     "Unhashable type encountered in list unique value processing."
                 ) from None
             try:
-                key = hash_dict(i)
+                key = hash_obj(i)
             except (AttributeError, RecursionError, TypeError):
                 # The contents give no key -- a cycle the content hash reports as
                 # ``TypeError``, or an acyclic value deep enough to exhaust the

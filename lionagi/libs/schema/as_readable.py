@@ -5,7 +5,7 @@ import json
 import sys
 from typing import Any
 
-from lionagi.utils import to_dict
+from lionagi.ln import to_dict
 
 # Try to import rich for enhanced console output
 try:

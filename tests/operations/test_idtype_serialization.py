@@ -7,8 +7,8 @@ import json
 
 import pytest
 
+from lionagi import Session
 from lionagi.operations.builder import OperationGraphBuilder
-from lionagi.session.session import Session
 
 
 @pytest.mark.asyncio

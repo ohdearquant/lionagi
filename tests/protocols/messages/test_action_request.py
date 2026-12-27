@@ -8,7 +8,7 @@ from lionagi.protocols.messages.action_request import (
     ActionRequest,
     ActionRequestContent,
 )
-from lionagi.protocols.types import MessageRole
+from lionagi.protocols.messages.base import MessageRole
 
 
 def test_action_request_content_initialization():

@@ -17,8 +17,7 @@ from typing import Any, Optional, TypeVar, Union
 from pydantic import BaseModel, ConfigDict, Field, PydanticUserError, create_model
 
 from lionagi.libs.nested import deep_merge as _deep_merge
-from lionagi.ln import compute_hash, is_pydantic_model_class
-from lionagi.utils import is_import_installed
+from lionagi.ln import compute_hash, is_import_installed, is_pydantic_model_class
 
 logger = logging.getLogger(__name__)
 

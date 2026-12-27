@@ -6,11 +6,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from pydantic import BaseModel
 
-from lionagi.protocols.action.manager import (
-    ActionManager,
-    load_mcp_tools,
-    qualified_mcp_name,
-)
+from lionagi.conversation._mcp import load_mcp_tools
+from lionagi.protocols.action.manager import ActionManager, qualified_mcp_name
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages.action_request import ActionRequest
 

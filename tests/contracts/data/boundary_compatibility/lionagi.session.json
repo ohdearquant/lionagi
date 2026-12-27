@@ -1,20 +1,14 @@
 {
   "package_exports": {
     "lionagi/session/__init__.py": [
-      "from lionagi.protocols.messages import Message",
-      "from .branch import Branch",
       "from .capabilities import CapabilityViolation, render_capabilities_prompt",
       "from .exchange import Exchange",
       "from .observer import SessionObserver",
-      "from .session import Session",
       "from .signal import (\n    NodeAwaitingApproval,\n    NodeCancelled,\n    NodeEscalated,\n    NodeLifecycleState,\n    NodePaused,\n    NodeQueued,\n    NodeSpawned,\n    RunEnd,\n    RunFailed,\n    RunStart,\n    Signal,\n    StructuredOutput,\n    lane_for,\n)",
-      "__all__ = [\n    \"Branch\",\n    \"CapabilityViolation\",\n    \"Exchange\",\n    \"Message\",\n    \"NodeAwaitingApproval\",\n    \"NodeCancelled\",\n    \"NodeEscalated\",\n    \"NodeLifecycleState\",\n    \"NodePaused\",\n    \"NodeQueued\",\n    \"NodeSpawned\",\n    \"RunEnd\",\n    \"RunFailed\",\n    \"RunStart\",\n    \"Session\",\n    \"SessionObserver\",\n    \"Signal\",\n    \"StructuredOutput\",\n    \"lane_for\",\n    \"render_capabilities_prompt\",\n]"
+      "__all__ = [\n    \"CapabilityViolation\",\n    \"Exchange\",\n    \"NodeAwaitingApproval\",\n    \"NodeCancelled\",\n    \"NodeEscalated\",\n    \"NodeLifecycleState\",\n    \"NodePaused\",\n    \"NodeQueued\",\n    \"NodeSpawned\",\n    \"RunEnd\",\n    \"RunFailed\",\n    \"RunStart\",\n    \"SessionObserver\",\n    \"Signal\",\n    \"StructuredOutput\",\n    \"lane_for\",\n    \"render_capabilities_prompt\",\n]"
     ],
     "lionagi/session/_usage.py": [
       "__all__ = (\"CACHE_WRITE_LIFETIMES\", \"cache_write_split\")"
-    ],
-    "lionagi/session/branch.py": [
-      "__all__ = (\"Branch\",)"
     ],
     "lionagi/session/capabilities.py": [
       "__all__ = (\n    \"render_capabilities_prompt\",\n    \"CapabilityViolation\",\n    \"EmissionRejected\",\n    \"CAP_BEGIN\",\n    \"CAP_END\",\n)"
@@ -27,9 +21,6 @@
     ],
     "lionagi/session/observer.py": [
       "__all__ = (\"SessionObserver\", \"RoleFilter\", \"_sanitize_signal_payload\")"
-    ],
-    "lionagi/session/session.py": [
-      "__all__ = (\"Session\",)"
     ],
     "lionagi/session/signal.py": [
       "__all__ = (\n    \"Signal\",\n    \"StructuredOutput\",\n    \"RunStart\",\n    \"RunEnd\",\n    \"RunFailed\",\n    \"NodeSpawned\",\n    \"NodeStarted\",\n    \"NodeCompleted\",\n    \"NodeFailed\",\n    \"NodeSkipped\",\n    \"NodeCancelled\",\n    \"NodeQueued\",\n    \"NodeAwaitingApproval\",\n    \"NodeEscalated\",\n    \"NodePaused\",\n    \"GateDenied\",\n    \"MessageAdded\",\n    \"DispatchSignal\",\n    \"NodeLifecycleState\",\n    \"lane_for\",\n    \"build_run_end\",\n    \"SIGNAL_SCHEMA_VERSION\",\n)"

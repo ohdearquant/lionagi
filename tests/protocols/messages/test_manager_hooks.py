@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from lionagi.protocols.types import MessageManager
+from lionagi.protocols.messages.manager import MessageManager
 
 # The builtin class, which the manager's compatibility import resolves to.
 _ExcGroup = BaseExceptionGroup

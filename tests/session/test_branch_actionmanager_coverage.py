@@ -3,6 +3,7 @@
 
 import pytest
 
+from lionagi import Branch
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages.action_request import (
@@ -10,7 +11,6 @@ from lionagi.protocols.messages.action_request import (
     ActionRequestContent,
 )
 from lionagi.protocols.messages.manager import MessageManager
-from lionagi.session.branch import Branch
 
 # Test tools
 

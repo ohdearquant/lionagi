@@ -16,11 +16,11 @@ import json
 
 import pytest
 
+from lionagi import Session
 from lionagi.operations.flow import DependencyAwareExecutor
 from lionagi.operations.node import Operation, create_operation
 from lionagi.protocols.graph.edge import Edge
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.session import Session
 from lionagi.testing import TestBranch
 
 # Unit: render + lift-out (operates directly on _prepare_operation)

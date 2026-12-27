@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import BaseModel
 
+from lionagi import Branch
 from lionagi.operations._defaults import make_parse_param
 from lionagi.operations.parse import (
     ExtractionError,
@@ -26,8 +27,7 @@ from lionagi.operations.parse import (
 from lionagi.operations.parse.parse import _validate_dict_or_model
 from lionagi.operations.parse.parse import parse as _parse
 from lionagi.operations.types import ParseParam
-from lionagi.protocols.types import AssistantResponse
-from lionagi.session.branch import Branch
+from lionagi.protocols.messages.manager import AssistantResponse
 
 
 class Course(BaseModel):

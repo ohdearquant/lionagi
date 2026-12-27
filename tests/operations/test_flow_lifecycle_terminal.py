@@ -19,17 +19,17 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from lionagi import Session
 from lionagi.ln.concurrency import CapacityLimiter
 from lionagi.operations.flow import DependencyAwareExecutor
 from lionagi.operations.node import Operation
+from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.graph import Graph
-from lionagi.protocols.types import EventStatus
-from lionagi.session.session import Session
 
 
 def _session_with_ops(**ops):
     """A Session whose default branch resolves the given named operations."""
-    from lionagi.session.branch import Branch
+    from lionagi import Branch
 
     session = Session()
     branch = Branch(name="root")

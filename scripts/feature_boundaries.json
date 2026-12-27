@@ -25,14 +25,6 @@
       "layer": "foundation",
       "owner": "path_configuration"
     },
-    "lionagi._settings": {
-      "layer": "sdk",
-      "owner": "configuration"
-    },
-    "lionagi._types": {
-      "layer": "foundation",
-      "owner": "types"
-    },
     "lionagi.adapters": {
       "layer": "adapter",
       "owner": "data_adapters"
@@ -821,10 +813,6 @@
       "layer": "sdk",
       "owner": "messages"
     },
-    "lionagi.protocols.types": {
-      "layer": "contracts",
-      "owner": "protocol_contracts"
-    },
     "lionagi.runtime": {
       "layer": "sdk",
       "owner": "runtime"
@@ -877,23 +865,11 @@
       "layer": "sdk",
       "owner": "runtime"
     },
-    "lionagi.service": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.imodel": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
     "lionagi.session": {
       "layer": "sdk",
       "owner": "session"
     },
     "lionagi.session._usage": {
-      "layer": "sdk",
-      "owner": "session"
-    },
-    "lionagi.session.branch": {
       "layer": "sdk",
       "owner": "session"
     },
@@ -914,10 +890,6 @@
       "owner": "session"
     },
     "lionagi.session.prompts": {
-      "layer": "sdk",
-      "owner": "session"
-    },
-    "lionagi.session.session": {
       "layer": "sdk",
       "owner": "session"
     },
@@ -964,10 +936,6 @@
     "lionagi.testing.pytest_plugin": {
       "layer": "root",
       "owner": "testing"
-    },
-    "lionagi.utils": {
-      "layer": "foundation",
-      "owner": "serialization"
     },
     "lionagi.version": {
       "layer": "foundation",

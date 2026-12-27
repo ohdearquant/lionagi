@@ -15,10 +15,9 @@ import inspect
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.protocols.generic.event import Event
-from lionagi.session.branch import Branch
 from lionagi.session.observer import SessionObserver
-from lionagi.session.session import Session
 from lionagi.session.signal import GateDenied, Signal
 
 

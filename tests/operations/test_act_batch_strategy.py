@@ -13,12 +13,11 @@ import asyncio
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations.act.act import _get_default_call_params, act
 from lionagi.operations.fields import ActionResponseModel
 from lionagi.operations.types import ActionParam
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 # Every test that reaches ActionManager.match_tool reaches the plugin registry,
 # which scans `.lionagi` from the git root, the cwd and its parents, and $HOME.

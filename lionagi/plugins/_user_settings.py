@@ -49,8 +49,8 @@ def _note_user_settings_write() -> None:
 
 
 def user_settings_path() -> Path:
-    """The user settings file, ``settings.yaml`` in ``LIONAGI_HOME``; see ``lionagi._settings``."""
-    from lionagi._settings import user_settings_path as _user_settings_path
+    """The user settings file, ``settings.yaml`` in ``LIONAGI_HOME``; see ``lionagi.settings``."""
+    from lionagi.settings import user_settings_path as _user_settings_path
 
     return _user_settings_path()
 

@@ -159,7 +159,7 @@ class TestPublicContractMatchesEnforcement:
     """
 
     def test_public_symbol_is_the_admission_contract(self):
-        from lionagi.protocols.types import Observable as PublicObservable
+        from lionagi.protocols._concepts import Observable as PublicObservable
 
         duck = _Duck()
         pile = Pile()
@@ -173,6 +173,6 @@ class TestPublicContractMatchesEnforcement:
         assert admitted is True
 
     def test_public_symbol_identity(self):
-        from lionagi.protocols.types import Observable as PublicObservable
+        from lionagi.protocols._concepts import Observable as PublicObservable
 
         assert PublicObservable is Observable

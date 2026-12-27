@@ -22,7 +22,7 @@ from uuid import UUID
 import anyio
 
 from lionagi._errors import ExecutionError, OperationError
-from lionagi.ln import AlcallParams, coerce_created_at
+from lionagi.ln import AlcallParams, coerce_created_at, to_dict
 from lionagi.ln.concurrency import (
     BaseExceptionGroup,
     CancelScope,
@@ -36,10 +36,8 @@ from lionagi.ln.concurrency import (
 from lionagi.models.note import Note
 from lionagi.operations._unrecorded import unrecorded_in
 from lionagi.operations.node import Operation, create_operation
-from lionagi.protocols.generic.event import Event
+from lionagi.protocols.generic.event import Event, EventStatus
 from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.types import EventStatus
-from lionagi.utils import to_dict
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch, Session

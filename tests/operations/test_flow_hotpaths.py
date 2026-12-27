@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations.flow import DependencyAwareExecutor, ReactiveExecutor
 from lionagi.operations.node import Operation
 from lionagi.protocols.flow_requests import SpawnRequest
 from lionagi.protocols.graph.edge import Edge, EdgeCondition
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 
 class _AlwaysFalse(EdgeCondition):

@@ -333,6 +333,23 @@ its file was locked or the disk was full, and a flow read that as the failure of
 `StoreError` with the kind `unavailable`, which is new, so the flow stops. A store of a program's own does the same:
 any other error it raises is the operation's.
 
+## Amendment 10 (2026-12-27): no module only passes on names
+
+D9 and ADR-0158 D8 kept the 1.x import paths of `Branch`, `Session` and `iModel` as modules that import the class from
+`lionagi.conversation`. They leave, with the other modules that defined nothing of their own: `lionagi.session.branch`,
+`lionagi.session.session`, `lionagi.service`, `lionagi.utils`, `lionagi.types` and `lionagi.protocols.types`, and the
+second names `UNDEFINED` and `hash_dict`. `lionagi.session` keeps the signals, the observer, control and the exchange.
+The public classes are imported from `lionagi`, any other name from the module that defines it, and
+`docs/migration/1.x-to-2.0.0-code.md` lists them.
+
+**Saved data still loads.** A Branch or a Session that 1.x saved names its class by the old path.
+`Branch.from_dict` and `Session.from_dict` know that name, and `lionagi._class_registry` finds the class by its short
+name where the path is gone, so a collection that holds one loads too. Tests hold both.
+
+**The warning.** 2.0.0b1 is a pre-release that no default install reaches, and it goes without these paths before 1.x
+has warned of them. ADR-0145 D3 holds for the final 2.0.0: a 1.6.x released before the end of January 2027 warns of
+each path.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,

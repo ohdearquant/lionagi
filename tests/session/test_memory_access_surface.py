@@ -10,9 +10,8 @@ from uuid import UUID
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.protocols.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 
 class _FakeMemoryStore:

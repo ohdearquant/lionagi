@@ -11,13 +11,12 @@ from typing import NamedTuple
 import pytest
 from pydantic import BaseModel, field_validator
 
+from lionagi import Branch, Session
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.operations.act._gate_arguments import gate_arguments
 from lionagi.operations.act.act import _act
 from lionagi.protocols.action.tool import Tool
-from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
-from lionagi.session.session import Session
 from lionagi.session.signal import GateDenied, Signal
 
 

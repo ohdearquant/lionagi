@@ -9,8 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
+from lionagi import Branch, Session
 from lionagi.session.signal import RunEnd, RunFailed, RunStart
 
 # R1 — Branch.ReAct() emits exactly ONE RunStart (no double-wrap)

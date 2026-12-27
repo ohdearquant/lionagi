@@ -12,7 +12,6 @@ from .version import __version__
 if TYPE_CHECKING:
     from pydantic import BaseModel, Field
 
-    from . import _types as types
     from .adapters import (
         Adaptable,
         AdapterError,
@@ -35,9 +34,15 @@ if TYPE_CHECKING:
         ContextProviderRegistry,
         ProviderReport,
     )
+    from .protocols.generic.element import Element
+    from .protocols.generic.event import Event
+    from .protocols.generic.pile import Pile
+    from .protocols.generic.progression import Progression
+    from .protocols.graph.edge import Edge
+    from .protocols.graph.graph import Graph
+    from .protocols.graph.node import Node
     from .protocols.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
     from .protocols.messages import Message
-    from .protocols.types import Edge, Element, Event, Graph, Node, Pile, Progression
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -91,11 +96,6 @@ def __getattr__(name: str):
         globals()["BaseModel"] = BaseModel
         globals()["Field"] = Field
         return BaseModel if name == "BaseModel" else Field
-    if name == "types":
-        from . import _types as types
-
-        globals()["types"] = types
-        return types
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 
@@ -148,5 +148,4 @@ __all__ = (
     "logger",
     "to_dict",
     "to_list",
-    "types",
 )

@@ -9,8 +9,8 @@ from lionagi._errors import OperationError
 from lionagi.ln.types import Enum
 from lionagi.models.note import Note
 from lionagi.operations.node import create_operation
+from lionagi.protocols.generic.element import ID
 from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.types import ID
 
 __all__ = (
     "OperationGraphBuilder",

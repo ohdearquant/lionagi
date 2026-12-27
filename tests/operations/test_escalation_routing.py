@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.operations import Operation
 from lionagi.operations import flow as _flow
 from lionagi.operations.builder import OperationGraphBuilder
@@ -26,8 +27,6 @@ from lionagi.protocols._concepts import Condition
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.graph.edge import Edge
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 from lionagi.session.signal import NodeEscalated, NodeSpawned
 
 

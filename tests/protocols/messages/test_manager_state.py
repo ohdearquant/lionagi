@@ -1,14 +1,14 @@
 import pytest
 from pydantic import BaseModel
 
-from lionagi.protocols.types import (
+from lionagi.protocols.generic.pile import Pile
+from lionagi.protocols.messages.base import MessageRole
+from lionagi.protocols.messages.manager import (
     ActionRequest,
     ActionResponse,
     AssistantResponse,
     Instruction,
     MessageManager,
-    MessageRole,
-    Pile,
     System,
 )
 

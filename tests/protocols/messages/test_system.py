@@ -2,8 +2,9 @@ from datetime import datetime
 
 import pytest
 
+from lionagi.protocols.messages.base import MessageRole
+from lionagi.protocols.messages.manager import System
 from lionagi.protocols.messages.system import SystemContent
-from lionagi.protocols.types import MessageRole, System
 
 
 def test_systemcontent_initialization():

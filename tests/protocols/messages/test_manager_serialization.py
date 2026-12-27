@@ -1,10 +1,7 @@
 import pytest
 from pydantic import BaseModel
 
-from lionagi.protocols.types import (
-    Instruction,
-    MessageManager,
-)
+from lionagi.protocols.messages.manager import Instruction, MessageManager
 
 
 class RequestModel(BaseModel):

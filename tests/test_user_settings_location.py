@@ -11,7 +11,7 @@ import yaml
 
 from lionagi._errors import ConfigurationError
 from lionagi._paths import LionagiHomeRelativeError
-from lionagi._settings import (
+from lionagi.settings import (
     LionagiHomeNotAbsoluteError,
     SettingsLocationError,
     load_global_settings_layer,

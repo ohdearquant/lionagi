@@ -13,12 +13,11 @@ import traceback
 import pytest
 from pydantic import BaseModel, model_serializer
 
+from lionagi import Branch, Session
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.operations.act.act import _act
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
-from lionagi.session.session import Session
 
 
 @pytest.mark.asyncio

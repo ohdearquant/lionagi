@@ -11,9 +11,9 @@ import asyncio
 
 import pytest
 
+from lionagi import Session
 from lionagi.ln.types import Filter
 from lionagi.protocols.generic.event import Event
-from lionagi.session.session import Session
 
 
 class DepthRequested(Event):

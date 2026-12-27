@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from lionagi import Branch
 from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.tool import Tool
-from lionagi.session.branch import Branch
 
 pytestmark = pytest.mark.unit
 

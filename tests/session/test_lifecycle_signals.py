@@ -255,12 +255,11 @@ async def test_execute_stream_subscribes_spawn_via_public_observer(monkeypatch):
     the session was built without prior observer access, silently dropping reactive
     spawns. This test verifies the spawn is received via a behavioral check.
     """
+    from lionagi import Branch, Session
     from lionagi.operations import flow_stream
     from lionagi.operations.builder import OperationGraphBuilder
     from lionagi.operations.node import Operation, create_operation
     from lionagi.protocols.flow_requests import SpawnRequest
-    from lionagi.session.branch import Branch
-    from lionagi.session.session import Session
 
     executed: list[str] = []
 

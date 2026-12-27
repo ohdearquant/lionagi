@@ -19,11 +19,11 @@ from typing_extensions import Self, override
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError, ValidationError
 from lionagi.adapters._base import Adaptable, AsyncAdaptable
-from lionagi.ln import is_same_dtype, is_union_type, union_members
+from lionagi.ln import is_same_dtype, is_union_type, to_list, union_members
 from lionagi.ln._utils import async_synchronized, quick_factory, synchronized
 from lionagi.ln.concurrency import Lock as ConcurrencyLock
 from lionagi.ln.concurrency import sleep as _concurrency_sleep
-from lionagi.utils import UNDEFINED, to_list
+from lionagi.ln.types import Undefined
 
 from .element import ID, Collective, E, Element, _is_observable, validate_order
 from .progression import Progression
@@ -297,7 +297,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     def pop(
         self,
         key: ID.Ref | ID.RefSeq | int | slice,
-        default: D = UNDEFINED,
+        default: D = Undefined,
         /,
     ) -> T | Pile | D:
         return self._pop(key, default)
@@ -364,7 +364,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     def get(
         self,
         key: ID.Ref | ID.RefSeq | int | slice,
-        default: D = UNDEFINED,
+        default: D = Undefined,
         /,
     ) -> T | Pile | D:
         return self._get(key, default)
@@ -590,7 +590,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     async def apop(
         self,
         key: ID.Ref | ID.RefSeq | int | slice,
-        default: Any = UNDEFINED,
+        default: Any = Undefined,
         /,
     ):
         return self._pop(key, default)
@@ -637,7 +637,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     async def aget(
         self,
         key: Any,
-        default=UNDEFINED,
+        default=Undefined,
         /,
     ) -> list | Any | T:
         return self._get(key, default)
@@ -760,12 +760,12 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
             self.progression += key
             self.collections.update(item_dict)
 
-    def _get(self, key: Any, default: D = UNDEFINED) -> T | Pile | D:
+    def _get(self, key: Any, default: D = Undefined) -> T | Pile | D:
         if isinstance(key, int | slice):
             try:
                 return self[key]
             except Exception as e:
-                if default is UNDEFINED:
+                if default is Undefined:
                     raise ItemNotFoundError(f"Item not found. Error: {e}") from e
                 return default
         else:
@@ -789,14 +789,14 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
                 return result
 
             except Exception as e:
-                if default is UNDEFINED:
+                if default is Undefined:
                     raise ItemNotFoundError(f"Item not found. Error: {e}") from e
                 return default
 
     def _pop(
         self,
         key: ID.Ref | ID.RefSeq | int | slice,
-        default: D = UNDEFINED,
+        default: D = Undefined,
     ) -> T | Pile | D:
         if isinstance(key, int | slice):
             try:
@@ -815,7 +815,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
                 )
                 return result
             except Exception as e:
-                if default is UNDEFINED:
+                if default is Undefined:
                     raise ItemNotFoundError(f"Item not found. Error: {e}") from e
                 return default
         else:
@@ -829,7 +829,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
                     return result[0]
                 return result
             except Exception as e:
-                if default is UNDEFINED:
+                if default is Undefined:
                     raise ItemNotFoundError(f"Item not found. Error: {e}") from e
                 return default
 

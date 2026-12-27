@@ -8,10 +8,10 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from lionagi.ln import to_list
 from lionagi.protocols._concepts import Manager
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages.action_request import ActionRequest
-from lionagi.utils import to_list
 
 from .function_calling import FunctionCalling, _FinalCheck
 from .tool import FuncTool, FuncToolRef, Tool, ToolRef
@@ -315,12 +315,4 @@ class ActionManager(Manager):
         raise TypeError(f"Unsupported type {type(tool)}")
 
 
-def __getattr__(name: str) -> Any:
-    if name == "load_mcp_tools":  # which lionagi.conversation defines, over this module
-        from lionagi.conversation import load_mcp_tools
-
-        return load_mcp_tools
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-__all__ = ["ActionManager", "load_mcp_tools", "qualified_mcp_name"]  # noqa: F822 -- by __getattr__
+__all__ = ["ActionManager", "qualified_mcp_name"]

@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.protocols.generic.event import Event, EventStatus
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 
 class Call(Event):

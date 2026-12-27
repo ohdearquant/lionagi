@@ -6,10 +6,9 @@
 import pytest
 from pydantic import BaseModel
 
+from lionagi import Branch, Session
 from lionagi.operations.act.act import _act
-from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
-from lionagi.session.session import Session
 from lionagi.session.signal import GateDenied
 
 

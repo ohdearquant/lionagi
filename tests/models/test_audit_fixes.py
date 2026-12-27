@@ -99,8 +99,8 @@ class TestFieldHasattr:
         assert result is False or result is None
 
     def test_field_getattr_and_field_hasattr_consistent(self):
-        """field_hasattr True ⟹ field_getattr returns the value (not UNDEFINED)."""
-        from lionagi.utils import UNDEFINED
+        """field_hasattr True ⟹ field_getattr returns the value (not Undefined)."""
+        from lionagi.ln.types import Undefined
 
         m = _OpSample()
         m.add_field("flag", value=True, annotation=bool)
@@ -108,7 +108,7 @@ class TestFieldHasattr:
         assert m.field_hasattr("flag", "checked") is True
         val = m.field_getattr("flag", "checked")
         assert val == "yes"
-        assert val is not UNDEFINED
+        assert val is not Undefined
 
     def test_missing_field_raises_key_error(self):
         """field_hasattr on a non-existent field must raise KeyError."""

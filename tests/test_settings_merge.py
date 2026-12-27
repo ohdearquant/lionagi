@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from lionagi._settings import merge_settings_layers
 from lionagi.libs.nested import deep_merge
+from lionagi.settings import merge_settings_layers
 
 _CASES: dict[str, list[dict[str, Any]]] = {
     "nested-mappings": [

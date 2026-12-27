@@ -5,8 +5,8 @@ from typing import Any
 import pytest
 from pydantic import Field
 
+from lionagi.ln.types import Undefined
 from lionagi.models import SchemaModel
-from lionagi.utils import UNDEFINED
 
 
 class TestSchemaModel:
@@ -50,13 +50,13 @@ class TestSchemaModel:
 
         class TestSchema(SchemaModel):
             field1: str
-            field2: str | Any = Field(default=UNDEFINED)
+            field2: str | Any = Field(default=Undefined)
 
         model = TestSchema(field1="test")
         result = model.to_dict()
 
         assert "field1" in result
-        assert "field2" not in result  # UNDEFINED fields should be excluded
+        assert "field2" not in result  # Undefined fields should be excluded
 
     def test_nested_schema_models(self):
 

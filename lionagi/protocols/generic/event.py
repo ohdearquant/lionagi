@@ -11,8 +11,8 @@ from typing import Any, ClassVar
 from pydantic import Field, PrivateAttr, field_serializer
 
 from lionagi import ln
-from lionagi.ln.types import not_sentinel
-from lionagi.utils import Unset, UnsetType, to_dict
+from lionagi.ln import to_dict
+from lionagi.ln.types import Unset, UnsetType, not_sentinel
 
 from .element import Element
 

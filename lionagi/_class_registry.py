@@ -30,6 +30,9 @@ _BUILTIN_MODULES = (
     "lionagi.protocols.messages.instruction",
     "lionagi.protocols.messages.message",
     "lionagi.protocols.messages.system",
+    # last, since they load the most: a Branch or a Session that 1.x saved names a module that is gone
+    "lionagi.conversation.branch",
+    "lionagi.conversation.session",
 )
 
 __all__ = (

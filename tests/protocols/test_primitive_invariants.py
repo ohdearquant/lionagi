@@ -34,7 +34,10 @@ from pydantic import ValidationError as PydanticValidationError
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
 from lionagi._errors import ItemNotFoundError, RelationError
-from lionagi.protocols.types import Edge, Element, Graph, Node, Pile, Progression
+from lionagi.protocols.generic.element import Element
+from lionagi.protocols.generic.pile import Pile
+from lionagi.protocols.generic.progression import Progression
+from lionagi.protocols.graph.graph import Edge, Graph, Node
 
 
 class Item(Element):

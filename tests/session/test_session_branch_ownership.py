@@ -2,8 +2,7 @@
 
 import pytest
 
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
+from lionagi import Branch, Session
 
 
 class TestCrossSessionInclude:
@@ -36,7 +35,7 @@ class TestCrossSessionInclude:
         assert owned._owning_session_id == session_a.id
 
     def test_session_constructor_rejects_owned_branch(self):
-        from lionagi.protocols.types import Pile
+        from lionagi.protocols.generic.pile import Pile
 
         session_a = Session()
         shared = Branch(name="shared")

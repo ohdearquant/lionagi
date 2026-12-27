@@ -22,20 +22,3 @@ To run codebase concatenation and compression:
    uv run scripts/concat.py
    ```
 
-### 2. OpenAI Models Update (`update_openai_models.py`)
-
-To update the OpenAI models from the latest OpenAPI specification:
-
-1. From the project root directory, run:
-   ```bash
-   python scripts/update_openai_models.py
-   ```
-
-This script will:
-- Install the required `datamodel-code-generator` tool
-- Generate fresh OpenAI models from the latest schema
-- Apply necessary post-processing (imports, type aliases, warning suppressions)
-- Verify the generated models can be imported
-- Provide file size and line count statistics
-
-**Note**: The generated `openai_models.py` file is automatically excluded from git tracking and will be regenerated during CI/CD builds.

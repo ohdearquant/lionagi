@@ -7,9 +7,8 @@ session's reactive observer; a standalone branch no-ops.
 
 from __future__ import annotations
 
+from lionagi import Branch, Session
 from lionagi.protocols.generic.event import Event
-from lionagi.session.branch import Branch
-from lionagi.session.session import Session
 
 
 class Noticed(Event):

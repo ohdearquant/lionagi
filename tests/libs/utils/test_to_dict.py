@@ -4,7 +4,7 @@ from collections import OrderedDict
 import pytest
 from pydantic import BaseModel
 
-from lionagi.utils import to_dict
+from lionagi.ln import to_dict
 
 
 class MockModelWithModelDump:

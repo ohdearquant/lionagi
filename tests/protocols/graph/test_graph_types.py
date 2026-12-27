@@ -1,6 +1,6 @@
 import pytest
 
-from lionagi.protocols.types import Edge, Graph
+from lionagi.protocols.graph.graph import Edge, Graph
 
 from .helpers import GraphNode
 

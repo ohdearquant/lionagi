@@ -11,11 +11,11 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from lionagi._class_registry import _cut, _quoted, get_class
+from lionagi.ln import to_dict
 from lionagi.ln._json_dump import get_orjson_default, json_dumps
 from lionagi.ln._json_load import json_loads
 from lionagi.ln._utils import now_utc
 from lionagi.ln.types import not_sentinel
-from lionagi.utils import to_dict
 
 from .._concepts import Collective, Observable, Ordering
 

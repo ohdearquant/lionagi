@@ -26,7 +26,6 @@ MODULE_RULES = {
     "lionagi.protocols.flow_requests": ("contracts", "flow_contracts"),
     "lionagi.protocols.ids": ("foundation", "identity"),
     "lionagi.protocols.memory": ("contracts", "memory_contracts"),
-    "lionagi.protocols.types": ("contracts", "protocol_contracts"),
     "lionagi.protocols.generic": ("foundation", "collections"),
     "lionagi.protocols.generic.processor": ("sdk", "event_processing"),
     "lionagi.protocols.action": ("sdk", "tools"),
@@ -36,7 +35,6 @@ MODULE_RULES = {
     "lionagi.session": ("sdk", "session"),
     "lionagi.operations": ("sdk", "operations"),
     "lionagi.runtime": ("sdk", "runtime"),
-    "lionagi.service": ("sdk", "model_invocation"),
     "lionagi.adapters": ("adapter", "data_adapters"),
     "lionagi.backends": ("adapter", "backends"),
     "lionagi.handlers": ("adapter", "handlers"),
@@ -53,11 +51,8 @@ ROOT_MODULES = {
     "lionagi._errors": ("contracts", "errors"),
     "lionagi._lionagi_dir_trust": ("sdk", "configuration"),
     "lionagi._paths": ("foundation", "path_configuration"),
-    "lionagi._settings": ("sdk", "configuration"),
-    "lionagi._types": ("foundation", "types"),
     "lionagi.config": ("sdk", "configuration"),
     "lionagi.settings": ("sdk", "configuration"),
-    "lionagi.utils": ("foundation", "serialization"),
     "lionagi.version": ("foundation", "version"),
 }
 

@@ -133,8 +133,8 @@ class TestGenerateHashableRepresentation:
     def test_pydantic_model_representation(self):
         from pydantic import BaseModel
 
-        # Trigger lazy initialization by calling hash_dict once
-        hash_utils.hash_dict({})
+        # Trigger lazy initialization by calling hash_obj once
+        hash_utils.hash_obj({})
 
         class MyPydanticModel(BaseModel):
             x: int
@@ -154,20 +154,20 @@ class TestGenerateHashableRepresentation:
 
 
 class TestHashDict:
-    """Tests for the main hash_dict function."""
+    """Tests for the main hash_obj function."""
 
     def test_hash_primitives(self):
-        assert isinstance(hash_utils.hash_dict(123), int)
-        assert isinstance(hash_utils.hash_dict("abc"), int)
-        assert hash_utils.hash_dict(1) == hash_utils.hash_dict(1)
-        assert hash_utils.hash_dict("a") != hash_utils.hash_dict("b")
+        assert isinstance(hash_utils.hash_obj(123), int)
+        assert isinstance(hash_utils.hash_obj("abc"), int)
+        assert hash_utils.hash_obj(1) == hash_utils.hash_obj(1)
+        assert hash_utils.hash_obj("a") != hash_utils.hash_obj("b")
 
     def test_hash_dict_deterministic(self):
         d1 = {"a": 1, "b": 2}
         d2 = {"b": 2, "a": 1}  # Same content, different order
         d3 = {"a": 1, "c": 3}
-        assert hash_utils.hash_dict(d1) == hash_utils.hash_dict(d2)
-        assert hash_utils.hash_dict(d1) != hash_utils.hash_dict(d3)
+        assert hash_utils.hash_obj(d1) == hash_utils.hash_obj(d2)
+        assert hash_utils.hash_obj(d1) != hash_utils.hash_obj(d3)
 
     def test_hash_list_tuple_deterministic(self):
         l1 = [1, {"a": 10, "b": 20}, 3]
@@ -175,9 +175,9 @@ class TestHashDict:
         t1 = (1, {"a": 10, "b": 20}, 3)
         t2 = (1, {"b": 20, "a": 10}, 3)
 
-        assert hash_utils.hash_dict(l1) == hash_utils.hash_dict(l2)
-        assert hash_utils.hash_dict(t1) == hash_utils.hash_dict(t2)
-        assert hash_utils.hash_dict(l1) != hash_utils.hash_dict(
+        assert hash_utils.hash_obj(l1) == hash_utils.hash_obj(l2)
+        assert hash_utils.hash_obj(t1) == hash_utils.hash_obj(t2)
+        assert hash_utils.hash_obj(l1) != hash_utils.hash_obj(
             t1
         )  # List and tuple should have different hashes
 
@@ -187,12 +187,12 @@ class TestHashDict:
         fs1 = frozenset(s1)
         fs2 = frozenset(s2)
 
-        assert hash_utils.hash_dict(s1) == hash_utils.hash_dict(s2)
-        assert hash_utils.hash_dict(fs1) == hash_utils.hash_dict(fs2)
+        assert hash_utils.hash_obj(s1) == hash_utils.hash_obj(s2)
+        assert hash_utils.hash_obj(fs1) == hash_utils.hash_obj(fs2)
         # Hash of set and frozenset of same elements might be different due to type markers
         # but could be same if only elements are hashed. Let's check if they are different.
         # The _generate_hashable_representation adds type markers, so they will be different.
-        assert hash_utils.hash_dict(s1) != hash_utils.hash_dict(fs1)
+        assert hash_utils.hash_obj(s1) != hash_utils.hash_obj(fs1)
 
     def test_hash_pydantic_model_deterministic(self):
         from pydantic import BaseModel
@@ -205,8 +205,8 @@ class TestHashDict:
         m2 = Model(value=1, name="test")  # Different field order in instantiation
         m3 = Model(name="test", value=2)
 
-        assert hash_utils.hash_dict(m1) == hash_utils.hash_dict(m2)
-        assert hash_utils.hash_dict(m1) != hash_utils.hash_dict(m3)
+        assert hash_utils.hash_obj(m1) == hash_utils.hash_obj(m2)
+        assert hash_utils.hash_obj(m1) != hash_utils.hash_obj(m3)
 
     def test_hash_dict_strict_mode(self):
         # Create a mutable object (list) inside a dict
@@ -215,10 +215,10 @@ class TestHashDict:
         # Hash with strict=True
         # The variable hash_val_strict was previously assigned but not used.
         # It's removed to satisfy ruff F841.
-        # The purpose of this test is to ensure that hash_dict with strict=True
+        # The purpose of this test is to ensure that hash_obj with strict=True
         # can handle mutable objects by creating a deep copy.
         # We don't need to assert the value of the hash itself for this specific coverage.
-        hash_utils.hash_dict(data_copy_for_hash, strict=True)
+        hash_utils.hash_obj(data_copy_for_hash, strict=True)
 
         # Modify the original_data AFTER the copy used for hashing would have been made by strict=True
         # This change should not affect hash_val_strict if deepcopy worked.
@@ -227,23 +227,23 @@ class TestHashDict:
 
         # To test it properly, we need to see if the hash of the original, modified object is different.
         original_data_mutated = {"a": [1, 2]}  # Start fresh for this
-        hash_before_mutation_strict = hash_utils.hash_dict(original_data_mutated, strict=True)
+        hash_before_mutation_strict = hash_utils.hash_obj(original_data_mutated, strict=True)
         original_data_mutated["a"].append(3)  # Mutate it
-        hash_after_mutation_strict = hash_utils.hash_dict(original_data_mutated, strict=True)
+        hash_after_mutation_strict = hash_utils.hash_obj(original_data_mutated, strict=True)
 
         assert hash_before_mutation_strict != hash_after_mutation_strict
 
         # And confirm that if strict was False, the hash would be based on the current state
         original_data_mutated_nostrict = {"a": [1, 2]}
         # hash_utils._generate_hashable_representation will process current state
-        hash_nostrict_before = hash_utils.hash_dict(original_data_mutated_nostrict, strict=False)
+        hash_nostrict_before = hash_utils.hash_obj(original_data_mutated_nostrict, strict=False)
         original_data_mutated_nostrict["a"].append(3)
-        hash_nostrict_after = hash_utils.hash_dict(original_data_mutated_nostrict, strict=False)
+        hash_nostrict_after = hash_utils.hash_obj(original_data_mutated_nostrict, strict=False)
         assert hash_nostrict_before != hash_nostrict_after
 
         # Check that the initial strict hash is repeatable
         data_for_repeat = {"a": [1, 2]}
-        assert hash_utils.hash_dict(data_for_repeat, strict=True) == hash_utils.hash_dict(
+        assert hash_utils.hash_obj(data_for_repeat, strict=True) == hash_utils.hash_obj(
             {"a": [1, 2]}, strict=True
         )
 
@@ -271,7 +271,7 @@ class TestHashDict:
                 TypeError,
                 match="The generated representation for the input data was not hashable",
             ):
-                hash_utils.hash_dict("trigger_unhashable")
+                hash_utils.hash_obj("trigger_unhashable")
 
         finally:
             # Restore original function

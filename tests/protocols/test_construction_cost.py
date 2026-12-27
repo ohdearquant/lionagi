@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from lionagi import Branch, Session
 from lionagi.ln._utils import quick_factory
 from lionagi.protocols._concepts import Observable
 from lionagi.protocols.generic import element
@@ -19,9 +20,7 @@ from lionagi.protocols.generic.pile import Pile
 from lionagi.protocols.generic.progression import Progression
 from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.messages import Message
-from lionagi.session.branch import Branch
 from lionagi.session.exchange import Exchange
-from lionagi.session.session import Session
 
 
 class Duck:
