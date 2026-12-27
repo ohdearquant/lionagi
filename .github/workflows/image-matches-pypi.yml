@@ -8,7 +8,9 @@ name: Image matches PyPI
 # asked again afterwards.
 #
 # So this asks a question about STATE rather than about a run: does the registry
-# have an image for the version PyPI is currently serving? That is answerable at
+# have an image for the newest 1.x version on PyPI? GitHub runs the daily schedule
+# from the copy of this workflow on the main branch; this copy can be started by
+# hand. The question is answerable at
 # any moment by anyone, it does not depend on catching a failure as it happens,
 # and it stays red until someone fixes it instead of scrolling away.
 #
@@ -37,18 +39,20 @@ jobs:
   image-matches-pypi:
     runs-on: ubuntu-latest
     steps:
-      - name: Read the version PyPI is serving
+      - name: Read the newest 1.x version on PyPI
         id: pypi
         run: |
           set -euo pipefail
           version="$(curl -sSf --retry 3 --retry-delay 5 https://pypi.org/pypi/lionagi/json \
-            | jq -r '.info.version // empty')"
+            | jq -r '[.releases | to_entries[] | select(.key | test("^1\\.[0-9]+\\.[0-9]+$"))
+                | select(.value | any(.yanked | not)) | .key]
+                | max_by(split(".") | map(tonumber)) // empty')"
           if [ -z "${version}" ]; then
-            echo "::error::PyPI answered but named no version, so this check is broken rather than clean"
+            echo "::error::PyPI answered but named no 1.x version, so this check is broken rather than clean"
             exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "PyPI is serving ${version}"
+          echo "the newest 1.x version on PyPI is ${version}"
 
       - name: Read the image tags and digests from the registry
         id: registry
@@ -183,7 +187,7 @@ jobs:
           readings="$(cat <<EOF
           | | |
           |---|---|
-          | PyPI is serving | \`${VERSION}\` |
+          | Newest 1.x on PyPI | \`${VERSION}\` |
           | Registry has a \`${VERSION}\` tag | ${PRESENT} |
           | Registry tags counted | ${COUNT} |
           | Newest version tags | ${NEWEST} |
@@ -222,14 +226,14 @@ jobs:
 
           body="$(cat <<EOF
           The container image published to \`ghcr.io/ohdearquant/lion-studio\` does not
-          match what PyPI is serving.
+          match the newest 1.x version on PyPI.
 
           ${readings}
 
           Anyone running \`li studio --docker\`, or pulling \`:latest\`, is on an older
           image, or has none, until this is repaired.
 
-          To repair: dispatch the Release workflow from the default branch,
+          To repair: dispatch the Release workflow from the release/1.x branch,
           with \`version\` set to the version above. Changes to the image source
           require a new release.
 
@@ -251,7 +255,7 @@ jobs:
           publishes. Or dispatch a manual repair again when successful upload
           evidence is retained. Avoid
           overlapping recovery dispatches. This daily check will report the
-          current PyPI version again if its image is still missing or stale.
+          newest 1.x version again if its image is still missing or stale.
 
           This issue is opened and closed by the \`Image matches PyPI\` workflow, so it
           being open means the registry was behind at the last daily reading, not
@@ -265,5 +269,5 @@ jobs:
             gh issue create --title "${title}" --body "${body}"
           fi
 
-          echo "::error::registry does not match PyPI ${VERSION} (version tag present=${PRESENT}, latest matches=${LATEST_MATCHES})"
+          echo "::error::registry does not match ${VERSION} on PyPI (version tag present=${PRESENT}, latest matches=${LATEST_MATCHES})"
           exit 1

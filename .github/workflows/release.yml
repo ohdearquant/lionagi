@@ -3,12 +3,12 @@ name: Release
 on:
   release:
     types: [published]
-  # Repair an image using this workflow on the default branch, while testing
+  # Repair an image using this workflow on the release/1.x branch, while testing
   # and building the exact source that published the requested wheel.
   workflow_dispatch:
     inputs:
       version:
-        description: "Published version to repair from the default branch, without v (e.g. 0.35.1)"
+        description: "Published version to repair from the release/1.x branch, without v (e.g. 0.35.1)"
         required: true
         type: string
 
@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  RELEASE_BRANCH: release/1.x
   INPUT_VERSION: ${{ inputs.version }}
   RELEASE_TAG: ${{ github.event.release.tag_name }}
   RELEASE_ID: ${{ github.event.release.id }}

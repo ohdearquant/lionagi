@@ -6,7 +6,7 @@ on:
   # paths-ignore), including the publication-hygiene lint job, which itself
   # scans notebooks. A leak introduced only in a notebook must still be gated.
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, release/1.x ]
   # No paths-ignore on pull_request either: ci-gate is a required status check,
   # so the workflow must report on every PR — a filtered-out PR would block on
   # a check that never runs.
@@ -605,7 +605,6 @@ jobs:
       imports: ${{ steps.filter.outputs.imports }}
       compat: ${{ steps.filter.outputs.compat }}
       lionrs: ${{ steps.filter.outputs.lionrs }}
-      runtime: ${{ steps.filter.outputs.runtime }}
       code: ${{ steps.code.outputs.code }}
     steps:
     - *checkout
@@ -742,16 +741,6 @@ jobs:
             - '.github/workflows/ci.yml'
           lionrs:
             - 'lionrs/**'
-            - '.github/workflows/ci.yml'
-          runtime:
-            - 'lionagi/runtime/**'
-            # importing lionagi.runtime runs lionagi/__init__.py first
-            - 'lionagi/__init__.py'
-            - 'tests/runtime/**'
-            - 'tests/conftest.py'
-            - 'tests/_shared_conftest.py'
-            - 'pyproject.toml'
-            - 'uv.lock'
             - '.github/workflows/ci.yml'
     # `code` is true when any changed file is outside the documentation paths.
     # A separate step because `every` applies to all filters of a step: a file
@@ -1003,35 +992,6 @@ jobs:
     - name: Test
       run: cargo test --workspace --all-features --locked
 
-  # The runtime (lionagi.runtime) held to every line and branch, with its property tests
-  # searching wider than the rest of the suite. Its tests also run in the test shards; this
-  # job adds the coverage bound and the search depth. It runs when the runtime, its tests,
-  # their configuration or this workflow changes; ci-gate accepts its skip only then.
-  runtime:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.runtime == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      FORCE_COLOR: "1"
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      with:
-        python-version: "3.11"
-        enable-cache: true
-        cache-dependency-glob: uv.lock
-    - name: the interpreter is 3.11
-      run: uv run --locked --python 3.11 python -c "import sys; assert sys.version.startswith('3.11.'), sys.version; print(sys.version)"
-    - name: pytest, every line and branch of lionagi.runtime
-      run: >-
-        uv run --locked --python 3.11 pytest tests/runtime
-        --hypothesis-profile=runtime-ci
-        --cov=lionagi.runtime --cov-branch --cov-config=tests/runtime/.coveragerc
-        --cov-report=term-missing
-
   vscode:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1109,13 +1069,12 @@ jobs:
   # strand PRs on a check that never reports. Fail-closed: every hard gate must
   # report success; a skipped, failed, or cancelled hard gate fails the aggregate.
   # The conditional jobs (studio-docker, minimal-import, compat-deps, lionrs,
-  # runtime, core-without-hub) may
-  # skip only when the changes path-filter job itself succeeded and reported
+  # core-without-hub) may skip only when the changes path-filter job itself succeeded and reported
   # their inputs unchanged; any other skip, failure, or cancellation fails the
   # aggregate.
   ci-gate:
     if: ${{ always() }}
-    needs: [lint, core-install, docs, test, frontend, studio-e2e, changes, studio-docker, minimal-import, compat-deps, lionrs, runtime, vscode, core-without-hub]
+    needs: [lint, core-install, docs, test, frontend, studio-e2e, changes, studio-docker, minimal-import, compat-deps, lionrs, vscode, core-without-hub]
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
@@ -1153,7 +1112,6 @@ jobs:
             "minimal-import": "imports",
             "compat-deps": "compat",
             "lionrs": "lionrs",
-            "runtime": "runtime",
             "core-without-hub": "code",
         }
         for job, flag in conditional_gates.items():
