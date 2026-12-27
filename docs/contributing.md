@@ -1,25 +1,25 @@
 # Contributing
 
-Read [`CONTRIBUTING.md`](https://github.com/ohdearquant/lionagi/blob/main/CONTRIBUTING.md) at the repo root for pull-request guidelines, and [`AGENT.md`](https://github.com/ohdearquant/lionagi/blob/main/AGENT.md) for the contributor workflow (commands, coding standards, testing).
+Read [`CONTRIBUTING.md`](https://github.com/ohdearquant/lionagi/blob/main/CONTRIBUTING.md) for pull requests, and
+[`AGENT.md`](https://github.com/ohdearquant/lionagi/blob/main/AGENT.md) for commands, coding standards and tests.
 
-## Preview documentation changes
+A fix to 1.x, `lionhub`, Lion Studio or the `li` command is a pull request into the `release/1.x` branch.
 
-The docs gate checks prose, links, executable contracts, and the complete
-production build:
-
-```bash
-uv run pytest -n0 tests/docs
-uv run mkdocs build --strict
-```
-
-For a live local preview:
+## Documentation
 
 ```bash
-uv run mkdocs serve
+uv run pytest -n0 tests/docs    # runs every Python example of these pages
+uv run mkdocs build --strict    # finds broken links
+uv run mkdocs serve             # shows the site as you write
 ```
 
-Keep examples aligned with live Python signatures and `li ... --help`. The
-strict build is also run before GitHub Pages deploys, so missing assets and
-broken internal links cannot be published silently.
+An example that asks a model names the answers in a comment on the line above it, and the test gives them:
 
-Next: [Architecture decisions](adr/README.md) · [Code of conduct](code-of-conduct.md)
+````markdown
+<!-- the model answers: ["Four."] -->
+```python
+print(await branch.chat("Two and two?"))
+```
+````
+
+Next: [architecture decisions](adr/README.md) and the [code of conduct](code-of-conduct.md).

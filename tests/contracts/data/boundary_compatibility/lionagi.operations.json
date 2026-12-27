@@ -116,9 +116,6 @@
       "interpret",
       "prepare_interpret_kw"
     ],
-    "lionagi/operations/manager.py": [
-      "OperationManager"
-    ],
     "lionagi/operations/node.py": [
       "Operation",
       "create_operation"

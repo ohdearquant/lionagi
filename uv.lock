@@ -652,14 +652,13 @@ wheels = [
 
 [[package]]
 name = "lionagi"
-version = "1.5.0"
+version = "2.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
     { name = "httpx" },
     { name = "orjson" },
     { name = "packaging" },
-    { name = "psutil" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
@@ -723,7 +722,6 @@ requires-dist = [
     { name = "orjson", specifier = ">=3.11.8" },
     { name = "packaging", specifier = ">=21.0" },
     { name = "pandas", marker = "extra == 'pandas'", specifier = ">=1.3.0" },
-    { name = "psutil", specifier = ">=5.9.0" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pydantic-settings", specifier = ">=2.8.0" },
     { name = "pyyaml", specifier = ">=6.0" },

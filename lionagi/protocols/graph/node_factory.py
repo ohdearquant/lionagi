@@ -16,7 +16,7 @@ __all__ = (
 
 @dataclass(frozen=True, slots=True)
 class NodeConfig:
-    """Frozen config for Node lifecycle and persistence; see docs/reference/protocols-core.md."""
+    """Frozen config for Node lifecycle and persistence."""
 
     # Persistence
     table_name: str | None = None

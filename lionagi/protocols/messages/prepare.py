@@ -6,7 +6,7 @@
 ``Branch.chat()``, ``Branch.operate()``, and ``Branch.parse()`` do not accept
 ``CustomRenderer`` or ``CustomParser`` hooks. Integrations that need those
 protocols call ``prepare_messages_for_chat`` themselves and own the subsequent
-provider request and response parsing. See ``docs/api/operations.md``.
+provider request and response parsing.
 """
 
 from __future__ import annotations

@@ -1,275 +1,88 @@
+# lionagi
 
 ![PyPI - Version](https://img.shields.io/pypi/v/lionagi?labelColor=233476aa&color=231fc935)
 ![PyPI - Downloads](https://img.shields.io/pypi/dm/lionagi?color=blue)
-![Python Version](https://img.shields.io/badge/python-3.10%2B-blue)
+![Python Version](https://img.shields.io/badge/python-3.11%2B-blue)
 [![codecov](https://codecov.io/github/ohdearquant/lionagi/graph/badge.svg?token=FAE47FY26T)](https://codecov.io/github/ohdearquant/lionagi)
 
-# lionagi
-
-**lionagi is a governed multi-agent orchestration framework.** Build agent
-workflows in Python with typed, inspectable state, or run them straight from
-the terminal with the `li` CLI: single agents, parallel fan-outs, and DAG
-flows where an orchestrator plans specialist workers. Built continuously
-since 2023.
-
-> **Direction.** lionagi's underlying architecture is migrating towards lion1,
-> a runtime that now lives in this package as `lionagi.runtime`, while lionagi
-> stays the package you install and import. The migration is backward compatible: public imports, supported call
-> shapes and return types stay as they are, and new capabilities arrive as
-> additions. Removing a public name or behavior, or changing what a default
-> install can do, needs its own versioned compatibility decision. lionagi v1.0
-> is planned for around the end of October 2026. The
-> [roadmap](docs/roadmap.md) sets out the seven steps and the compatibility
-> terms, and
-> [ADR-0125](docs/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md)
-> records the decision.
+lionagi is a Python library for programs that work with language models. A `Branch` is one conversation: it keeps
+the messages, asks the model, and calls your functions when the model asks for them. A `Session` holds several
+Branches and runs a graph of operations over them.
 
 [Docs](https://ohdearquant.github.io/lionagi/) |
-[How lionagi Compares](https://ohdearquant.github.io/lionagi/comparison/) |
 [Discord](https://discord.gg/JDj9ENhUE8) |
 [PyPI](https://pypi.org/project/lionagi/) |
-[Changelog](CHANGELOG.md)
+[Changelog](https://github.com/ohdearquant/lionagi/blob/main/CHANGELOG.md)
 
-## Demo
-
-[Lion Studio walkthrough (13 min)](https://www.youtube.com/watch?v=KXLlyPSvNQc):
-inspecting runs, checking agent claims against actual output, and launching
-work with approval gates. Built on lionagi, runs locally.
+> **Coming from 1.x?** 2.0.0 is the core library alone. The `li` command, Lion Studio and `lionhub` ship with the
+> 1.x line, which is kept with fixes on the `release/1.x` branch: `pip install "lionagi<2"`. See
+> [moving a program to 2.0.0](https://github.com/ohdearquant/lionagi/blob/main/docs/migration/1.x-to-2.0.0-code.md).
 
 ## Quick start
 
 ```bash
 pip install lionagi
-
-# one agent
-li agent claude/sonnet "Explain the observer pattern in 3 sentences"
-
-# three workers in parallel, then a synthesis pass
-li o fanout claude/sonnet "Identify code smells in this codebase" -n 3 --with-synthesis
-
-# an orchestrator plans a DAG of specialists; workers run as dependencies resolve
-li o flow claude/sonnet "Audit the auth module for security issues" --cwd .
+export OPENAI_API_KEY=...
 ```
 
-CLI model aliases (`claude`, `codex`, ...) spawn the provider's own CLI as a
-subprocess, so an existing `claude login` subscription works with no API key.
-API providers take the usual environment keys (`OPENAI_API_KEY`, ...).
-Details in [Providers](#providers).
-
-The same engine from Python, with structured output as a first-class result:
-
+<!-- the model answers: [{"risk": "low", "reasons": ["every change is tested"]}] -->
 ```python
 import asyncio
+
 from pydantic import BaseModel
+
 from lionagi import Branch
+
 
 class Assessment(BaseModel):
     risk: str
     reasons: list[str]
 
+
 async def main():
-    b = Branch(chat_model="codex/gpt-5.5", system="You are a careful reviewer.")
-    result = await b.operate(
-        instruction="Assess the risk of enabling auto-merge on this repository.",
-        response_format=Assessment,
+    branch = Branch(chat_model="openai/gpt-4.1-mini", system="You are a careful reviewer.")
+    result = await branch.communicate(
+        "What is the risk of merging without a review?", response_format=Assessment
     )
     print(result.risk, result.reasons)
 
-asyncio.run(main())
+
+if __name__ == "__main__":
+    asyncio.run(main())
 ```
 
-## Why lionagi
+## What it does
 
-- **You own the loop.** Branches, sessions, and flows are ordinary Python
-  objects and CLI commands. There is no framework runtime to surrender
-  control to, and no hidden prompt assembly between you and the model.
-- **Typed, inspectable state.** Every conversation is a collection of typed
-  messages with an explicit ordering. State serializes, persists, and
-  resumes; it is never an opaque blob inside a chain.
-- **CLI agents are first-class endpoints.** Claude Code, Codex, and other
-  coding CLIs sit in the same orchestration graph as API models, so
-  subscription-based agents and API calls compose in one flow.
-- **Durable runs.** Every run persists under `~/.lionagi/runs/`. Resume any
-  branch with `li agent -r`, reattach with `-c`, watch live work with
-  `li monitor`, and schedule recurring runs with `li schedule`.
-- **Governance built in.** Permission policies per tool call, guard hooks
-  that block destructive commands and off-limits paths, and git-worktree
-  sandboxing for speculative edits that never touch your branch until you
-  merge them.
-
-For the architecture-level comparison with LangChain / LangGraph (and a field
-matrix covering LlamaIndex and AG2), see
-[How lionagi Compares](https://ohdearquant.github.io/lionagi/comparison/).
-
-## Concepts
-
-| Term | What it is |
-|------|------------|
-| **Branch** | Single conversation thread — message history, tools, model config. Primary API surface. |
-| **Session** | Coordinates multiple Branches; runs DAG workflows across them. |
-| **flow** | `li o flow` — orchestrator plans a DAG, workers execute with dependency edges resolved. |
-| **team** | Persistent inbox messaging between agents via `li team send/receive`. |
-| **operate** | `branch.operate(instruction=…)` — tool use + structured output + optional streaming. |
-| **persist** | Every run saved to `~/.lionagi/runs/{run_id}/`. Resume with `li agent -r <branch-id>`. |
-
-## The `li` CLI
-
-```bash
-# Single agent, resumable
-li agent claude/sonnet "Explain the observer pattern in 3 sentences"
-li agent -r <branch-id> "follow up on your findings"
-
-# Fan-out: N workers in parallel, optional synthesis
-li o fanout claude/sonnet "Identify code smells in this codebase" -n 3 --with-synthesis
-
-# DAG flow: orchestrator plans agents with dependency edges
-li o flow claude/sonnet "Audit the auth module for security issues" --cwd .
-
-# Playbook: parametric flow spec at ~/.lionagi/playbooks/audit.playbook.yaml
-li play audit --mode security "the auth service"
-
-# Team messaging: inbox coordination between agents
-li team create "review" && li team send "Start analysis" -t <id> --to analyst
-
-# Observe and operate
-li monitor --since 1h              # live and recent sessions, flows, plays
-li schedule create ...             # cron / interval / repo-event triggers
-li kill <id>                       # stop a running session or invocation
-
-# Time-bounded run: injects a [DEADLINE] preamble so the agent paces itself
-li agent claude/sonnet --timeout 300 "Audit the auth module and produce a summary"
-```
-
-Every command and flag: [CLI Reference](docs/cli-reference.md). Installable
-playbook and skill templates: [examples/](examples/).
-
-## Python API
-
-**Chat**
-
-```python
-from lionagi import Branch
-
-b = Branch(chat_model="openai/gpt-5.4", system="You are a concise assistant.")
-reply = await b.communicate("What causes rainbows?")
-```
-
-**Structured output**
-
-```python
-from pydantic import BaseModel
-
-class Summary(BaseModel):
-    points: list[str]
-    confidence: float
-
-result = await b.operate(instruction="Summarize this text.", response_format=Summary)
-```
-
-**Tools + ReAct**
-
-```python
-from lionhub.tools.types import ReaderTool
-
-branch = Branch(tools=[ReaderTool])
-result = await branch.ReAct(
-    instruct={"instruction": "Summarize /path/to/paper.pdf"},
-)
-```
-
-Full reference → [docs/api/](docs/api/)
-
-## Lion Studio
-
-Lion Studio is the built-in web UI for operating your agent workflows:
-projects, schedules, playbooks, execution DAGs, and run inspection in one
-place.
-
-![Lion Studio — Mission Control: live agents, completion pulse, and run history](assets/studio.png)
-
-**No download or build required.** Lion Studio is a client-side web app:
-`li studio` starts your local daemon and opens
-**[lion-studio.khive.ai](https://lion-studio.khive.ai)** paired with it, and the
-page talks to the daemon at `http://127.0.0.1:8765`. Your data never leaves your
-machine; the hosted page is just the UI. Available in
-**16 languages**: English, 中文, Español, Français, हिन्दी, বাংলা, Deutsch,
-Bahasa Indonesia, Português (Brasil), 한국어, Türkçe, اردو, Tiếng Việt,
-العربية, Русский, and 日本語 — with full right-to-left support.
-
-```bash
-li studio             # default: starts the local daemon and opens
-                      # https://lion-studio.khive.ai — nothing is built locally
-li studio --docker    # self-contained: auto-pulls ghcr.io/ohdearquant/lion-studio
-                      # UI + API → http://127.0.0.1:8765 (published on --host)
-li studio --no-frontend  # backend API only, no UI
-li studio --dev       # from a source checkout: backend + in-repo frontend, hot reload
-```
-
-`--web`, `--docker`, `--no-frontend`, and `--dev` are mutually exclusive; `--web`
-is the default when no flag is given. Pass `--no-open` to skip auto-opening the
-hosted UI in your browser; `li studio` then prints a one-time link to open instead.
-
-## Providers
-
-CLI aliases spawn subprocess tools, not REST API calls:
-
-- `claude`: install [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) → `claude login` (subscription) or `export ANTHROPIC_API_KEY=sk-ant-...`
-- `codex`: requires ChatGPT Plus/Pro → `npm install -g @openai/codex` → `codex login`
-- `deepseek`: `export DEEPSEEK_API_KEY=sk-...`
-- `pi`: install [Pi Code CLI](https://pi.ai)
-- Python API (`iModel`, `Branch`): `export OPENAI_API_KEY=sk-...` for the default model
-
-API-endpoint providers (OpenAI, Anthropic, Gemini, Ollama, NVIDIA NIM,
-Perplexity, Groq, OpenRouter): [Providers reference](docs/reference/providers.md).
+- **Objects as answers.** Give a pydantic model and get one back. An answer in the wrong form is asked for again.
+- **Tools.** Any annotated function, the tools of an MCP server, and tools on files and the web that you turn on by
+  name.
+- **Runs with limits.** `branch.run` goes on until the model has its answer, and ends at the turns, the time or the
+  cost you allow.
+- **Flows.** A graph of operations, run at the same time where they do not depend on each other.
+- **A record.** What was asked, what was said and each call with its result, in memory or in a SQLite file.
+- **Many models.** OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, NVIDIA NIM, Perplexity, Ollama, any server
+  that speaks the OpenAI chat protocol, the Claude Code and Codex command-line agents, or a function of yours.
 
 ## Docs
 
 | | |
 |--|--|
-| [Getting Started](docs/getting-started/first-flow.md) | Install, first flow, API key setup |
-| [RuVector memory](docs/guides/ruvector.md) | Optional native retrieval, branch memory and tools |
-| [Concepts](docs/concepts.md) | Branch, Session, flow, team, operate, persist |
-| [How lionagi Compares](https://ohdearquant.github.io/lionagi/comparison/) | Architecture-level comparison with LangChain / LangGraph |
-| [CLI Reference](docs/cli-reference.md) | `li agent`, `li o fanout`, `li o flow`, `li team` — all flags |
-| [Cookbook](docs/cookbook/) | 5 runnable scenarios: codebase audit, research synthesis, multi-model pipeline, team coordination, resumable background run |
-| [API Reference](docs/api/) | `branch.operate`, `branch.ReAct`, `iModel`, `Session` |
-| [Architecture (DeepWiki)](https://deepwiki.com/ohdearquant/lionagi) | Auto-generated architecture walkthrough |
-| [Roadmap](docs/roadmap.md) | Migration towards lion1, compatibility terms, v1.0 target |
-| [Contributing](docs/contributing.md) | Dev setup, PR workflow |
-
-## Optional Extras
-
-```bash
-uv add "lionagi[mcp]"       # MCP server support
-uv add "lionagi[ollama]"    # Local models via Ollama
-uv add "lionagi[rich]"      # Rich terminal output
-uv add "lionagi[graph]"     # networkx export (drawing also needs matplotlib)
-uv add "lionagi[postgres]"  # PostgreSQL persistence
-uv add "lionagi[ruvector]"  # Native vector memory and retrieval (RuVector)
-uv add "lionagi[all]"       # Everything
-```
+| [Getting started](https://github.com/ohdearquant/lionagi/blob/main/docs/getting-started/index.md) | Install it, set a key, make a first program |
+| [Concepts](https://github.com/ohdearquant/lionagi/blob/main/docs/concepts.md) | Branch, operations, Session, flow, store |
+| [Models](https://github.com/ohdearquant/lionagi/blob/main/docs/api/imodel.md) | Providers, keys, a server of your own |
+| [Tools](https://github.com/ohdearquant/lionagi/blob/main/docs/api/tools.md) | Functions, files, the web, MCP |
+| [Troubleshooting](https://github.com/ohdearquant/lionagi/blob/main/docs/reference/troubleshooting.md) | What an error means and what to do |
+| [Roadmap](https://github.com/ohdearquant/lionagi/blob/main/docs/roadmap.md) | What comes after 2.0.0 |
+| [Contributing](https://github.com/ohdearquant/lionagi/blob/main/docs/contributing.md) | Setting up, tests, pull requests |
 
 Agents that need memory across sessions can use khive, a hosted memory and
 knowledge graph served over MCP:
 https://khive.ai/?utm_source=github&utm_campaign=lionagi-readme
 
-## Claude Code Marketplace
-
-Installable Claude Code plugins for the lionagi agent runtime — structured
-show runs, memory management, playbook authoring, developer tooling, and
-multi-agent orchestration:
-
-```bash
-claude /plugin marketplace add ohdearquant/lionagi
-```
-
-Full plugin list: [marketplace/README.md](https://github.com/ohdearquant/lionagi/blob/release/1.x/marketplace/README.md).
-
 ## Community
 
-- [Discord](https://discord.gg/JDj9ENhUE8) — questions, ideas, help
-- [Issues](https://github.com/ohdearquant/lionagi/issues) — bugs and feature requests
-- [Contributing](docs/contributing.md) — PR workflow
+- [Discord](https://discord.gg/JDj9ENhUE8): questions, ideas, help
+- [Issues](https://github.com/ohdearquant/lionagi/issues): bugs and feature requests
 
 **Citation**
 

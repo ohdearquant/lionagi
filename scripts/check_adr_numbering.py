@@ -16,7 +16,7 @@ Three properties are asserted over ``docs/adr/ADR-*.md``:
   which is the same drift class and equally invisible in a diff.
 
 The title is read from the first physical line only, per the ADR style standard
-(docs/governance/standards/adr-style.md). Scanning the whole document would let
+(docs/adr/TEMPLATE.md). Scanning the whole document would let
 a matching heading further down — including one inside a code fence — stand in
 for a missing or misnumbered title.
 

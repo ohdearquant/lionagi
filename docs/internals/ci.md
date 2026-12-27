@@ -177,51 +177,17 @@ from a checkout below the account home.
 A run outside the suite is kept apart from the account's settings the same way by
 pointing `HOME`, `LIONAGI_HOME` and `LIONAGI_PROJECT_SEARCH_ROOT` into one scratch
 directory. The last stops the project-settings search at that directory, so a
-`.lionagi/settings.yaml` in a folder above it is not read (see
-[Where a terminal callback comes from](../cli-reference.md#where-a-terminal-callback-comes-from)).
+`.lionagi/settings.yaml` in a folder above it is not read.
 The suite does not set `LIONAGI_PROJECT_SEARCH_ROOT`: a test that walks for project
 settings from a temporary directory stops at the nearest directory above it that
 holds `.git` or is the account home, and outside both reads only its own directory,
 so a test that needs a parent's settings marks that parent with a `.git` entry or
 sets the variable itself.
 
-`LIONAGI_STATE_DB_URL` is removed from the environment at the same point, in
-every spelling: the settings loader matches environment names without regard to
-case. It names the state store directly and outranks `LIONAGI_HOME`, so a run
-from a shell that exports it would open that shell's store however
-`LIONAGI_HOME` was redirected. Tests that need the setting set it themselves.
-Settings are read once, when `lionagi.config` is first imported, so the conftest
-refuses to start if that module is already loaded (a plugin imported it first)
-rather than run with a store URL it could no longer remove. The settings loader
-also reads `.env`, `.env.local` and `.secrets.env` from the directory the suite
-runs from, and `.env` under `LIONAGI_HOME`, which the redirect above points at the
-test home; the repo keeps none of them, and no test module loads a `.env` of its own
-except `tests/test_home_dotenv.py`, which writes the test home's `.env`, removes it
-afterwards, and skips rather than replace one a `LIONAGI_TEST_HOME` already holds. `test_an_exported_store_url_reaches_neither_the_suite_nor_its_children`
-checks the removal from outside for two spellings, and
-`test_a_suite_whose_settings_were_read_before_the_removal_refuses_to_run`
-checks the refusal.
-
-A store URL in one of those files stops the session before a test runs, because every
-lionagi child the suite starts reads them too. The conftest reads `.env`, `.env.local`
-and `.secrets.env` in the repository root and in the directory the suite runs from,
-parsed as the settings loader parses them (a commented-out line, or the name with
-no value, is no setting) and
-with the variable's name compared without regard to case. One message names each
-file and the spelling it uses, and says what to do: move the line out of the file,
-or, for the working directory, run the tests from another one. A `.env` under a
-`LIONAGI_TEST_HOME` that names a store stops the session the same way. The suite's
-own settings still drop a store URL before any module binds them, so a test that
-opens the default store opens the test home's.
-
-The refusal covers the suite's own process and its children that start in the
-repository root, in the directory the suite runs from, or with the test home as
-`LIONAGI_HOME`. A child that a test starts from any other directory reads that
-directory's dotenv files, and a store URL in them is not checked.
-`test_a_working_directory_dotenv_that_names_a_store_refuses_the_session`,
-`test_a_working_directory_dotenv_without_a_store_url_starts_normally`,
-`test_a_repository_root_dotenv_that_names_a_store_is_refused_from_any_directory`
-and `test_a_test_home_whose_dotenv_names_a_store_refuses_to_run` check these.
+Keys are read from the environment and from dotenv files. The conftest empties the list of
+dotenv files of the suite's own settings, so a key in a developer's `.env` is no key of the
+suite's. `tests/test_home_dotenv.py` writes a `.env` of its own under the test home and
+removes it afterwards.
 
 Cleanup runs after pytest has already reported the session's result, so a
 failure there has nowhere left to be an assertion. `_remove_test_home`

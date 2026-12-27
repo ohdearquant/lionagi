@@ -34,19 +34,8 @@ continues to use asyncio.
 `lionagi.ln.coerce_created_at` accepts datetime objects, numeric epoch seconds
 and timestamp strings. Naive datetime objects and naive ISO strings are read
 as UTC; an existing timezone offset is retained. A trailing `Z` or `z` and
-fractional seconds are normalized before ISO parsing, including on Python 3.10.
+fractional seconds are normalized before ISO parsing.
 Fractions are padded or truncated to microseconds. Numeric strings take precedence
 over ISO parsing: `"20250101"` means epoch seconds, not January 1, 2025.
 Booleans are not timestamps and raise `ValueError`. Out-of-range numeric strings
 also raise `ValueError`, including platforms that report `OverflowError` or `OSError`.
-
-Run, team and show imports and the Claude and Codex transcript mirrors use this
-conversion for timestamp fields. Naive ISO strings mean UTC regardless of the
-host timezone. A conversion outside the platform timestamp range falls back to
-the importer's existing filesystem timestamp or missing value.
-
-The mirror CLI permits fractional durations and bare seconds, with an empty
-optional window meaning no limit. Monitor cutoff parsing requires integer
-values and a unit. Schedule declarations retain their strict digits-and-unit
-grammar, inclusive 30-day maximum, and integer `interval_sec`. These callers
-share positive, finite duration validation; their distinct input grammars remain.

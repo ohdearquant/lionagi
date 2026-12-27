@@ -22,11 +22,6 @@ from lionagi.hooks import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-AGENT_HOOKS_REFERENCE = ROOT / "docs" / "reference" / "agent-hooks.md"
-
-
-def _agent_hooks_contract() -> str:
-    return " ".join(AGENT_HOOKS_REFERENCE.read_text().replace("`", "").split())
 
 
 def test_resolve_unknown_handler_raises_descriptively():
@@ -126,23 +121,7 @@ def test_build_session_bus_returns_fresh_instance_each_call():
     assert isinstance(b, HookBus)
 
 
-def test_agent_hooks_contract_is_documentation_only_and_caller_owned():
-    # The selected contract is intentionally documentation-only: production Session and
-    # AgentSpec construction do not consume declarative hook mappings automatically.
-    reference = _agent_hooks_contract()
-
-    assert "build_session_bus(agent_hooks=...) is a low-level construction utility" in reference
-    assert "callers that explicitly own a Session bus" in reference
-    assert (
-        "It is not consumed automatically by Session or AgentSpec/profile construction" in reference
-    )
-
-
-def test_artifact_created_is_deprecated_and_has_no_production_emit_site():
-    reference = _agent_hooks_contract()
-    assert "ARTIFACT_CREATED is retained only for enum compatibility" in reference
-    assert "no emit site or payload contract exists" in reference
-
+def test_artifact_created_has_no_production_emit_site():
     emit_sites = []
     for path in (ROOT / "lionagi").rglob("*.py"):
         tree = ast.parse(path.read_text(), filename=str(path))

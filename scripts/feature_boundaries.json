@@ -357,10 +357,6 @@
       "layer": "foundation",
       "owner": "primitives"
     },
-    "lionagi.ln._proc": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
     "lionagi.ln._ssrf": {
       "layer": "foundation",
       "owner": "primitives"
@@ -586,10 +582,6 @@
       "owner": "operations"
     },
     "lionagi.operations.interpret.interpret": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.manager": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -1046,10 +1038,6 @@
     "pandas": {
       "layer": "adapter",
       "owner": "data_adapters"
-    },
-    "psutil": {
-      "layer": "adapter",
-      "owner": "process_inspection"
     },
     "pyarrow": {
       "layer": "root",

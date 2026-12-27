@@ -68,7 +68,6 @@ REQUIREMENT_GROUPS = {
     ("foundation", "version"): "packaging",
     ("sdk", "configuration"): "pydantic-settings",
     ("sdk", "model_invocation"): "httpx tiktoken",
-    ("adapter", "process_inspection"): "psutil",
     ("adapter", "data_adapters"): "pandas xmltodict",
     ("sdk", "graph"): "networkx",
     ("root", "cli"): "rich",

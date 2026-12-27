@@ -1,0 +1,90 @@
+# Runs
+
+`branch.run` asks the model, calls the tools it asks for, tells it what they gave, and goes on until it answers. It
+gives each message once the Branch has it:
+
+<!-- the model answers: [{"call": "temperature", "arguments": {"city": "Oslo"}}, "It is 4 degrees in Oslo."] -->
+```python
+from lionagi import Branch
+
+
+def temperature(city: str) -> int:
+    """Degrees Celsius in a city now."""
+    return 4
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini", tools=[temperature])
+kinds = [type(m).__name__ async for m in branch.run("How cold is it in Oslo?", tools=True)]
+assert kinds[0] == "Instruction"
+assert kinds[-3:] == ["ActionRequest", "ActionResponse", "AssistantResponse"]
+```
+
+`tools` names the tools to offer, or is `True` for all of them. Without it a run is one question and one answer.
+
+## Limits
+
+| Argument | Ends the run |
+|---|---|
+| `max_turns` | after that many turns, 100 when left out |
+| `time_budget` | after that many seconds |
+| `cost_budget` | once its turns have cost that much, as far as the provider says what they cost |
+
+It also ends after three turns in a row with neither a call nor an answer, and when the conversation is over the
+model's `max_input_tokens`. A run that ends without an answer raises, and the error says which limit it was:
+
+<!-- the model answers: [{"call": "look", "arguments": {}}, {"call": "look", "arguments": {}}] -->
+```python
+from lionagi import Branch
+from lionagi._errors import ExecutionError
+
+
+def look() -> str:
+    """Looks again."""
+    return "nothing yet"
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini", tools=[look])
+try:
+    async for message in branch.run("Is it there?", tools=True, max_turns=2):
+        pass
+except ExecutionError as error:
+    print(error.details["reason"])
+else:
+    raise AssertionError("the run was to end at its limit")
+```
+
+The messages given before that stay on the Branch.
+
+## Stop a run
+
+Closing the generator ends the run. From elsewhere, such as a hook or another task, leave the Branch a directive:
+
+<!-- the model answers: [{"call": "check", "arguments": {}}] -->
+```python
+from lionagi import Branch
+from lionagi.session.control import LoopDirective
+
+
+def check() -> str:
+    """Checks once."""
+    branch.control(LoopDirective.CANCEL, reason="enough")
+    return "checked"
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini", tools=[check])
+async for message in branch.run("Check it.", tools=True):
+    pass
+assert branch.messages[-1].content.output == "checked"
+```
+
+`CANCEL` ends the run quietly, and `BREAK` raises `LoopBreak` with the reason. The model is not asked again, and what
+was recorded stays on the Branch.
+
+## Long runs
+
+In a long run the oldest results are taken out of what the model is shown, and it is told how to bring one back. The
+Branch and its store keep all of them.
+
+## Read what was recorded
+
+Every run is in the Branch's store: see [stores](storage.md).

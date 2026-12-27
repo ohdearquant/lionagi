@@ -1,5 +1,5 @@
 site_name: LionAGI
-site_description: Governed multi-agent orchestration for Python, the command line, and durable operations
+site_description: A Python library for programs that work with language models
 site_url: https://ohdearquant.github.io/lionagi/
 repo_url: https://github.com/ohdearquant/lionagi
 repo_name: ohdearquant/lionagi
@@ -55,17 +55,8 @@ theme:
     edit: material/pencil
     view: material/eye
 
-# Historical v0 design material remains in the repository for archaeology, but
-# it is intentionally absent from the public site and search index.
 exclude_docs: |
-  _archive/
-  cookbook/reliable-artifact-production.md
-  cookbook/reliable-multi-leg-runs.md
-  cookbook/reliable-recurring-runs.md
-  cookbook/reliable-review-runs.md
   overrides/
-  reference/migrate-logs.md
-  reference/outcomes-work.md
 
 markdown_extensions:
   - abbr
@@ -173,79 +164,31 @@ plugins:
 nav:
   - Start:
       - Overview: index.md
-      - Start here: getting-started/index.md
-      - Install & authenticate: getting-started/install.md
-      - First agent & flow: getting-started/first-flow.md
-      - Python quickstart: getting-started/python.md
-      - Choose a surface: choosing-a-surface.md
+      - Getting started: getting-started/index.md
+      - Concepts: concepts.md
       - Roadmap: roadmap.md
 
-  - Build:
-      - Python SDK: api/index.md
+  - Use:
       - Branch: api/branch.md
-      - Structured operations: api/operations.md
-      - DAG workflows: api/flow.md
-      - Models & providers: api/imodel.md
-      - Agents & permissions: api/agent-config.md
-      - Worktree sandboxes: api/sandbox.md
-      - RuVector memory: guides/ruvector.md
-
-  - Orchestrate:
-      - Orchestration guide: guides/orchestration.md
-      - Core concepts: concepts.md
-      - CLI reference: cli-reference.md
+      - Models: api/imodel.md
+      - Tools: api/tools.md
+      - Runs: api/run.md
       - Session: api/session.md
-      - Team coordination: api/team.md
-      - Engines: reference/engines.md
-      - Casts: reference/casts.md
-
-  - Operate:
-      - Durable operations: guides/durable-operations.md
-      - Studio getting started: guides/studio-getting-started.md
-      - Studio Operator: guides/studio-operator.md
-      - Studio schedules: guides/studio-schedules.md
-      - Studio model: concepts/studio-model.md
-      - Studio surfaces: reference/studio-surfaces.md
-      - Scheduling workflows: guides/scheduling-workflows.md
-      - Remote legs: guides/remote-legs.md
-      - Connect an MCP client: guides/mcp-setup.md
-      - MCP server: reference/mcp-server.md
-      - Providers: reference/providers.md
-      - State & testing: reference/testing-state-session.md
+      - Flows: api/flow.md
+      - Stores: api/storage.md
+      - Hooks: reference/agent-hooks.md
+      - Testing: api/testing.md
       - Troubleshooting: reference/troubleshooting.md
 
-  - Recipes:
-      - Overview: cookbook/index.md
-      - Codebase audit: cookbook/codebase-audit.md
-      - Research synthesis: cookbook/research-synthesis.md
-      - Multi-model pipeline: cookbook/multi-model-pipeline.md
-      - Team coordination: cookbook/team-coordination.md
-      - Resumable background run: cookbook/resumable-background.md
-
-  - Reference:
-      - Reference map: reference/index.md
-      - CLI: cli-reference.md
-      - Advanced Python: reference/advanced.md
-      - Protocols: reference/protocols-core.md
-      - Operations & service: reference/operations-service.md
-      - Agent hooks: reference/agent-hooks.md
-      - Note: api/note.md
-      - How LionAGI compares: comparison/index.md
-      - Migration:
-          - 0.22.5 → 0.22.6: migration/0.22.5-to-0.22.6.md
-          - 0.22.9 → 0.23.0: migration/0.22.9-to-0.23.0.md
-          - 0.23.0 → 0.23.1: migration/0.23.0-to-0.23.1.md
-          - 1.x → 2.0.0 code: migration/1.x-to-2.0.0-code.md
-          - 1.x → 2.0.0 stored data: migration/1.x-to-2.0.0-data.md
+  - Move from 1.x:
+      - A program: migration/1.x-to-2.0.0-code.md
+      - Stored data: migration/1.x-to-2.0.0-data.md
 
   - Contribute:
       - Contributing: contributing.md
-      - Architecture direction: governance/direction.md
       - ADR index: adr/README.md
       - Core internals: internals/core.md
       - Runtime internals: internals/runtime.md
-      - CLI internals: internals/cli.md
-      - Studio internals: internals/studio.md
       - Code of conduct: code-of-conduct.md
 
 extra:

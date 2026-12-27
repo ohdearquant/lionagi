@@ -6,6 +6,312 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [2.0.0] - 2027-01-01
+
+2.0.0 is the core library alone, on a new runtime. The entries say what differs from 1.6.0.
+
+### Added
+
+- `lionagi.runtime`: actors, their runs and the stores that keep them. A run records its model calls as steps, with
+  the tool calls, the usage and how it ended, in memory or in a `SqliteStore`. An input or a message may hold an
+  `Image`.
+
+- `lionagi.runtime.flow`: a flow written as a file, whose steps are runs. A step's `each` runs it once per item of an
+  earlier step's output, at most as many as the flow's `items`.
+
+- `lionagi.backends`: the models the runtime can ask. OpenAI's Responses endpoint, Anthropic, Gemini and OpenRouter,
+  any server that speaks the OpenAI chat protocol, and the Claude Code and Codex programs.
+
+- `lionagi.handlers`: tools to turn on by name. `builtin` reads, searches and edits the files under a directory, and
+  `web` searches the web and reads public pages. `bash` runs commands with the rights of your user and is not held to
+  the directory.
+
+- `Branch(store=...)` and `Session(store=...)` keep every run. `Branch(on_turn=...)` is told each finished turn, the
+  user's before the model is asked, and ends the operation when it raises. `Branch(privileges=...)` names what the
+  Branch's tools may require.
+
+- `Branch.run` takes `tools`, with any model, and `max_turns`, `time_budget` and `cost_budget`. When a run ends without
+  an answer, the error's `details["reason"]` names the bound that was spent. A long run takes old tool results out of
+  the model's view, and the model can bring one back.
+
+- `chat_model` may be a function, async or not, from the messages to the reply.
+
+- `examples/one_chat.py` asks a model one question from the command line, with the key read from a file that only its
+  owner can read.
+
+### Changed
+
+- `Branch`, `Session` and `iModel` run on `lionagi.runtime`. A chat, `communicate`, `interpret`, `operate`, `parse` and
+  `ReAct` send the model what 1.x sends, and each is kept as one run. `from_dict` reads what 1.x saved.
+
+- A Session that is loaded, or made from Branches, has those Branches and no more. 1.x adds an empty one and makes it
+  the default.
+
+- A model may call only the tools it was offered. A call for any other is answered with an error and not run.
+
+- `Session.flow` and `flow_stream`: the flow is a run and each operation a step of it. Operations that can begin
+  together each run on a clone, operations on one Branch take turns, and another call on the flow's Branch waits until
+  the flow is over.
+
+- A run without `max_turns` ends after 100 turns. It also ends after three turns in a row that gave neither a call nor
+  an answer, and when the conversation is over the model's `max_input_tokens`, or 200,000 tokens when it names none.
+
+- An answer in the wrong form is asked for again at once. 1.x waited between the attempts, 6.3 seconds in all for a
+  `parse` that used every one.
+
+- A model call that fails raises `ExecutionError`, whose text says why. `CredentialMissingError`, `ProviderStreamError`
+  and `RateLimitError` can still be imported and are not raised.
+
+- A server lionagi does not know by name is given with `base_url=` and `openai_compatible=True`. Its address is https,
+  or a port of this machine.
+
+- Every request to Anthropic is marked for its prompt cache. 1.x left the last request of an operation unmarked, so an
+  operation writes the cache once more.
+
+- `load_mcp_tools` needs no extra. It returns a list with a `close`.
+
+- lionagi runs on asyncio only.
+
+- `aiocache`, `aiosqlite`, `json-repair`, `markdown-it-py`, `psutil`, `python-dotenv` and `sqlalchemy` are no longer
+  required.
+
+### Removed
+
+- `lionhub`, Lion Studio, the VS Code extension, the `li` command, scheduling, the state store and the agent workbench
+  image. They are maintained on the `release/1.x` branch and ship with lionagi 1.x. A program that needs one stays on
+  `lionagi<2`.
+
+- `lionagi.service`, but `iModel`: endpoints, `CLIEndpoint`, rate limits, hook registries, embeddings, and the search,
+  image and audio endpoints. `Branch.acts`, `Branch.connect`, `MCPConnectionPool` and `create_mcp_tool` leave with it.
+
+- The process-group functions of `lionagi.ln`, such as `terminate_process_group`, and `OperationManager`. Start a
+  command with `start_new_session=True` and end its group with `os.killpg`. Register an operation on a Session.
+
+- What lionagi 1.6.0 warns of. `docs/migration/1.x-to-2.0.0-code.md` lists each with what to use instead. An argument
+  that left is refused by its name.
+
+- The extras `mcp`, `sqlite`, `postgres`, `studio`, `ollama`, `ruvector` and `ag2`. `all` is `rich`, `pandas`, `graph`
+  and `xml`.
+
+- `ANTHROPIC_ACCOUNTS`. While it is set, an Anthropic model that is given no `api_key=` is refused.
+
+- The settings only the state store, worker processes, an embedding store and Studio read, and `OPENAI_DEFAULT_MODEL`.
+  `LIONAGI_CHAT_MODEL` names the default model.
+
+- The import paths 1.x kept for modules that had moved. Stored data that names one is converted while 1.x is
+  installed: `docs/migration/1.x-to-2.0.0-data.md`.
+
+- Design records about code that ships only with 1.x. They are on the `release/1.x` branch, and their numbers stay
+  taken.
+
+## [1.6.0] - 2027-01-01
+
+### Added
+
+- A field declared with a list of validators runs them in order in `OperableModel.new_model` and
+  `PydanticSpecAdapter.create_model`: each result goes to the next, and the first failure stops that
+  field. Before, building the model raised `TypeError`.
+
+- `child_env` in the global `~/.lionagi/settings.yaml`: with `mode: allow-list` a Claude Code, Codex,
+  Antigravity or Pi agent, interactive sessions included, inherits a named list of environment
+  variables, the names under `pass` and the one login it signs in with. A launch whose login cannot
+  be settled does not start, and the error names the variable. The default, `inherit`, hands an agent
+  what it is handed today.
+
+- `li doctor --child-env [PROVIDER]` names the variables an agent would no longer inherit under the
+  allow-list, and the launches it would stop, without starting one. It never shows a value.
+
+- `python -m lionhub.providers.anthropic.claude_settings_probe` checks whether a project's settings files
+  can redirect the requests of the installed Claude Code under `child_env` `mode: allow-list`, and
+  records the result. It talks to listeners on this machine only and needs no login, and it needs the
+  `openssl` program. A `claude -p`
+  launch that loads the project's settings starts under `allow-list` once every check has passed for
+  that version. Run it again after each Claude Code update. An interactive session still stops.
+
+- Such a launch logs one warning that names the provider, proxy and certificate variables a project's
+  settings file sets and the agent ignores.
+
+- `li schedule export --check-live` reports a declared schedule whose stored settings
+  differ from its spec as `DRIFTED`, with the names of the settings and never their
+  values, and a schedule that cannot be compared as `UNCHECKED`. Either makes the
+  command exit 2. The exported document is unchanged.
+
+- Scheduled commands: a command action can list the credentials it needs, with `passEnv` in a
+  ScheduleSet, `--action-pass-env` on `li schedule create`, and `action_pass_env` over HTTP.
+  `li schedule apply` prints the names a change adds or removes.
+
+- `lionagi.MCPSecurityConfig`, which says what `load_mcp_tools` may start or reach.
+
+### Changed
+
+- The macOS sandbox a gemini-cli child runs in never opens the keychain service or
+  `~/Library/Keychains`. `child_sandbox.agy_keychain` in `~/.lionagi/settings.yaml` is still accepted
+  and does nothing: with it on, a launch runs confined and logs one warning. An Antigravity CLI that
+  keeps its sign-in in the login keychain (1.5.19 and 1.5.20 do) cannot sign in under the sandbox;
+  install a newer one. Antigravity CLI 1.6.1 signs in without the keychain.
+
+- `PydanticSpecAdapter` builds fields and models without importing `lionagi.models`. A `Spec` with
+  more than 10 metadata entries no longer warns there that a `FieldModel` has too many.
+
+- The first agent launch the allow-list would change logs one line per process that says so.
+
+- Making messages, piles, progressions, graphs and branches is about two to four times faster on Python
+  3.11, and putting items into a `Pile` or looking one up by its id costs a small part of what it did. A
+  pile of 100 nodes is built in about 48 microseconds instead of 616. Nothing a program can see has
+  changed: a `Pile` still holds any object that has an `id`.
+
+- Scheduled commands: when the daemon's environment holds a credential the action does not list, the
+  run names it in its record, in `li schedule runs`, in `li status` and in the daemon's log. Nothing
+  is removed yet. A later release removes the unlisted ones before the command starts.
+
+- `iModel(provider="openai", model=...)` no longer warns that 2.0.0 stops selecting the endpoint, and
+  reading a context window with no catalog given no longer warns either. 2.0.0 finds the endpoint by the
+  provider's name and knows the model's window. A program that passes `provider_catalog=` only because
+  1.5.0 advised it can leave it out.
+
+- The warnings that name a new path in `lionhub`, and `li --help`, say that lionhub, Studio and `li` ship with
+  lionagi 1.x and that a program that needs them stays on `lionagi<2`.
+
+### Deprecated
+
+- `child_sandbox.agy_keychain` and `lionhub.agent.child_sandbox.agy_keychain_allowed`, which now
+  returns False. Both will be removed in a future minor release.
+
+- Each use that lionagi 2.0.0 removes now emits a `DeprecationWarning` when a program makes it. The
+  warning names the program's own line and what to use instead. The removals are listed in ADR-0158 D9
+  and Amendment 1 and in ADR-0159 D8 and Amendment 1. Among them are calling an `iModel` itself, its
+  hook and rate-limit arguments, `provider_catalog=` and `Endpoint` instances, the search and media
+  endpoints, `Branch.acts` and `Branch.connect`, a command-line agent's own tools and options, the files
+  `run` writes, tools with unnamed parameters, and observing `APICalling`.
+
+- An MCP server's configuration given as a tool, `MCPConnectionPool` and `create_mcp_tool`,
+  `MCPSecurityConfig` imported from `lionagi.service.connections`, and MCP servers that speak only HTTP with
+  server-sent events. 2.0.0 has none of them, and each use says what to use instead.
+
+- Every name of `lionagi.service` and its modules but `iModel`, such as `Endpoint`, `EndpointConfig` and
+  `RetryConfig`. 2.0.0 does not have the package. A program that wrote a provider with them passes a function
+  from messages to a reply as `chat_model`.
+
+- `ANTHROPIC_ACCOUNTS`, said where a model of Anthropic is made while it is set. 2.0.0 does not spread
+  calls over accounts or keep budgets for them.
+
+- A flow under Trio. 2.0.0 runs under asyncio only.
+
+- `prepare_process_group_env`, `observe_process_group_leader`, `capture_group_witnesses`,
+  `terminate_process_group` and `aterminate_process_group` of `lionagi.ln`. In 2.0.0 a program starts a
+  command with `start_new_session=True` and ends its group with `os.killpg`.
+
+- `OperationManager` of `lionagi.operations.manager`. `Session.register_operation` stays.
+
+- `CLIEndpoint` leaves in 2.0.0. Its warning said 2.1.0.
+
+- The pytest fixtures `mock_factory`, `mocked_branch`, `make_mocked_branch` and `mocked_error_branch`, and
+  `IModelKwargCaptor` and `MockClaudeCode` imported from `lionagi.testing.helpers`.
+
+- `SessionObserver.persist_refusal`. `SessionObserver.persist_dropped` stays.
+
+### Fixed
+
+- A command or CLI agent whose caller gives up while it is still being started no longer keeps
+  the process from exiting on Python 3.11 and 3.12. The command is not run.
+
+- A command cancelled just after it was started, before its start was confirmed, is ended with
+  its process group instead of being left running.
+
+- A Studio command that gets an HTTP error closes that response once it has read
+  it, instead of leaving it open until the garbage collector frees it.
+
+- Studio retention on PostgreSQL: with no archive directory, a session chunk that meets a lock
+  conflict is tried again, three attempts in all, where the first conflict used to end the pass.
+
+- `lionhub`: runs that check a model's availability at the same moment on macOS share one listing again.
+  macOS can refuse to open a lock file that another process is creating, and the refused check then listed
+  the models by itself.
+
+- A confined child can no longer read the sign-ins kept in `~/.lionagi/logins` when `LIONAGI_HOME` or
+  `LIONAGI_LOGINS_DIR` points the run elsewhere. `~/.lionagi/.env` and the Studio daemon's socket
+  directory under `~/.lionagi` stay denied in the same way. An `accounts.toml` there that cannot be
+  read now refuses the launch.
+
+- A Codex session started with `li session` on a login from an environment variable is resumed on that
+  login. The session record keeps the variable's name, never its value. A session recorded before this
+  release resumes on the stored login, and `li session resume` says so.
+
+- `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX` set to `no` or `off` count as off, as Claude
+  Code reads them, so the agent is not handed that cloud's credentials.
+
+- `li agent --resume-on-timeout`: when setup alone spends the first attempt's share of the deadline,
+  the run ends `timed_out` without a continuation. Before, the continuation tried to resume a branch
+  that had never been saved, or, for a run started with `-r` or `-c`, went on from the earlier work
+  without the new prompt.
+
+- `li agent -c` no longer points at a run that ended before its first turn.
+
+- Studio Operator attachments: one file the background sweep cannot remove no longer stops it from
+  removing the others. A limit setting that is not a positive integer is reported by its name
+  instead of as a storage failure, and failed uploads, deletes and sweeps are logged with their
+  cause.
+
+- A chat on a Branch with a system message no longer drops the results of tools that ran before its
+  first instruction, as after `branch.act(...)` on a new Branch. The model was sent the system text and
+  the instruction without them.
+
+- `Session.to_df()` and `Session.concat_messages()` mean every Branch when none is named, as documented,
+  instead of raising. An empty list means no Branch.
+
+- An empty `progression` shows the model no earlier message. The whole conversation was sent, as if none had
+  been given.
+
+- `Branch(messages=...)` keeps the messages of a `Pile`. It took them from a list only, and began empty
+  without a word when it was given a pile.
+
+- A chat given an `Instruction` keeps its guidance, its context and its images. Only its text was sent.
+
+- `Pile.from_dict` reads what `to_dict(mode="db")` writes, and `to_df(columns=...)` of an empty pile is an
+  empty table with those columns.
+
+- `Branch.parse`: a field that the text leaves out keeps the default its class declares. It was set to `None`: a
+  field such as `retries: int = 3` then failed validation, and the model was asked to repair the text, four
+  times with the settings `parse` has by default. `level: str | None = "low"` came back as `None`.
+
+- The default system message (`use_lion_system_message=True`) names the project's own repository,
+  `github.com/ohdearquant/lionagi`.
+
+- `Branch.ReAct(between_rounds=...)` keeps the callback out of the options of each request, where it made a
+  request that is sent as JSON fail with a `TypeError`. `Branch.ReActStream` now takes `between_rounds` and
+  `continue_after_failed_response`; it sent both to the provider as options.
+
+- `Branch.ReAct` leaves the `response_kwargs` it is given as they were. It added the response format to them.
+
+- A tool whose function takes the rest of its arguments under a name other than `args`, `kw` or `kwargs`, as
+  `**options` does, can be called without that name.
+
+- A look at the members of a process group no longer counts as unreadable because some process on the machine
+  ended during it. `li kill` could say of a run that was already over that its identity could not be verified.
+
+- A tool call whose arguments a gate cannot read is answered on the request the Branch already holds. A second
+  request was recorded for the refusal, and the first stayed without a response.
+
+- Tools: a function with a parameter annotated `X | None` can be registered. It raised an
+  `AttributeError` before. `Optional`, `Union`, `Literal`, `Annotated`, `List`, `Dict`, `Tuple` and
+  `Any` now give a valid JSON schema, where their own names were sent as the type. `Any` allows every
+  kind of JSON value. A list or tuple parameter says what its items are, which some providers require. A
+  tuple of a fixed length says how many items it takes, and its description says what each place holds.
+
+- An answer in the wrong form is asked for again at once. `Branch.parse`, and what calls it, waited 1, 1.85 and
+  3.4 seconds between the requests, though none of them had failed. A request that fails still waits.
+
+- `Branch.dump_logs` and `Branch.adump_logs` take `persist_path` as text. Only a `Path` worked.
+
+### Security
+
+- An interactive session started or resumed with `li session` no longer inherits every variable of
+  the terminal it was started from. It keeps its own provider's login. Like other child agents, it is
+  not handed any other credential: `GH_TOKEN` and `SSH_AUTH_SOCK` are removed, for example, and so are
+  names declared in `secrets.lookup`, the Studio credentials, `LIONAGI_STATE_DB_URL` and
+  `LIONAGI_STATE_AUTO_MIGRATE`. Commands run inside the session that relied on one of these need to
+  sign in another way.
+
 ## [1.5.0] - 2026-12-19
 
 ### Added

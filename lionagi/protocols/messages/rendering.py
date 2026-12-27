@@ -7,7 +7,7 @@
 integrations. Branch operations do not discover or invoke them. Use
 ``prepare_messages_for_chat`` explicitly to compile branch history, add the
 renderer output to that provider request, and apply the parser to the returned
-text. See ``docs/api/operations.md`` for the supported opt-in path.
+text.
 """
 
 from typing import Any, Protocol, runtime_checkable

@@ -16,7 +16,7 @@ code in one of four forms instead:
 Python stubs (``.pyi``) use the same pin syntax as ``.py`` files.
 Other files can be cited with a complete backticked ``path:N@<full SHA>`` or
 ``path:N-M@<full SHA>`` pin. All complete pins are checked against the cited commit.
-The inventory tracks only Python pins outside the edit record.
+The inventory tracks only Python pins.
 
 Eight checks keep that true. Each is a plain function over the record texts and a
 ``Source`` (the tracked files, their current text, and the file text at a commit), so a
@@ -51,67 +51,15 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ADR_DIR = REPO_ROOT / "docs" / "adr"
 
-# The one record that quotes edits made against a fixed tree: every citation in it is a
-# pin, and the pins are exempt from the list below.
-EDIT_RECORD = "edits/ADR-0126-amendment-9-edits.md"
-
-# Python pins outside the edit record, by record file (relative to docs/adr). A pin is allowed
+# Python pins by record file (relative to docs/adr). A pin is allowed
 # while the cited code has no symbol at the head in that file, or while the sentence says
 # where the code stood at the pinned commit. A new pin fails
-# test_pins_outside_the_edit_record_are_listed, and a pin that is gone from its record
+# test_every_python_pin_is_listed, and a pin that is gone from its record
 # fails it too, so the list always matches the records: when a cited symbol returns,
 # replace the pin with the symbol and delete its entry here.
 KNOWN_PINS: dict[str, tuple[str, ...]] = {
-    "ADR-0066-li-mcp-v2-verb-surface.md": (
-        "lionagi/cli/kill.py:378@95b559a4",
-        "lionagi/cli/kill.py:383@95b559a4",
-        "lionagi/cli/kill.py:392-418@95b559a4",
-    ),
-    "ADR-0069-reactive-flow-steering-and-recovery.md": (
-        "lionagi/cli/_runs.py:631-634@ee589cb2",
-        "lionagi/cli/orchestrate/_checkpoint.py:100@ee589cb2",
-        "lionagi/cli/orchestrate/_checkpoint.py:136@ee589cb2",
-        "lionagi/cli/orchestrate/_checkpoint.py:188@ee589cb2",
-        "lionagi/cli/orchestrate/_checkpoint.py:80@ee589cb2",
-        "lionagi/cli/orchestrate/_manifest.py:333@72461356",
-        "lionagi/cli/orchestrate/flow.py:1092-1103@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1102-1103@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1197-1208@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1229-1237@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1255-1263@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1265-1273@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1275-1285@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1290-1306@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1308-1351@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1353-1376@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:1519-1527@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:2858@ee589cb2",
-        "lionagi/cli/orchestrate/flow.py:2860-2872@ee589cb2",
-    ),
-    "ADR-0117-normalized-progression-membership-and-online-cutover.md": (
-        "lionagi/cli/_runs.py:1922@e1800c3b",
-        "lionagi/cli/_runs.py:2236-2237@e1800c3b",
-        "lionagi/cli/orchestrate/_orchestration.py:2268@e1800c3b",
-        "lionagi/cli/state.py:507@e1800c3b",
-        "lionagi/cli/state.py:555@e1800c3b",
-        "lionagi/cli/state.py:560@e1800c3b",
-        "lionagi/studio/services/db_maintenance.py:328@e1800c3b",
-    ),
-    "ADR-0126-provider-credential-routing-and-monthly-account-budgets.md": (
-        "lionagi/providers/anthropic/messages.py:511-541@04e03ffe",
-        "lionagi/providers/anthropic/messages.py:981-1011@04e03ffe",
-        "lionagi/service/accounts/_ledger.py:548@c6ac2d97",
-        "lionagi/service/accounts/_ledger.py:1624@02fcd3b0",
-        "lionhub/src/lionhub/providers/anthropic/messages.py:478-503@c6a3b4af",
-    ),
     "ADR-0130-per-request-input-ceiling-and-context-management-past-it.md": (
         "lionagi/providers/anthropic/messages.py:988@2a8b69c9",
-    ),
-    "ADR-0131-operator-decisions-require-a-launcher-issued-decision-capability.md": (
-        "lionagi/studio/cli.py:274@124b1419",
-        "lionagi/studio/launch_access.py:49@124b1419",
-        "lionagi/studio/launch_access.py:63@124b1419",
-        "tests/studio/test_hosted_hardening.py:967@124b1419",
     ),
     "ADR-0136-moving-non-core-packages-into-lionhub.md": (
         "lionagi/_auto.py:157-161@5f3672b2",
@@ -134,113 +82,6 @@ KNOWN_PINS: dict[str, tuple[str, ...]] = {
         "lionagi/studio/scheduler/engine.py:44@ee589cb2",
         "lionagi/studio/scheduler/subprocess.py:279@c4abb363",
     ),
-    "ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md": (
-        "lionagi/_auto.py:116@264f3e19",
-        "lionagi/_auto.py:191@264f3e19",
-        "lionagi/_auto.py:201@264f3e19",
-        "lionagi/_auto.py:225@264f3e19",
-        "lionagi/_auto.py:236@264f3e19",
-        "lionagi/cli/_schedule_parsing.py:32-79@fa46d0e8",
-        "lionagi/cli/_schedule_parsing.py:358@fa46d0e8",
-        "lionagi/cli/_schedule_parsing.py:429-441@fa46d0e8",
-        "lionagi/cli/machine_schedule.py:136@fa46d0e8",
-        "lionagi/cli/machine_schedule.py:38@fa46d0e8",
-        "lionagi/cli/machine_schedule.py:443@fa46d0e8",
-        "lionagi/cli/machine_schedule.py:515@fa46d0e8",
-        "lionagi/cli/machine_schedule.py:73-76@fa46d0e8",
-        "lionagi/cli/mirror.py:21@b4a3bebf",
-        "lionagi/studio/app.py:27@c83e53d7",
-        "lionagi/studio/app.py:349-364@8c119ecc",
-        "lionagi/studio/app.py:349-364@b4a3bebf",
-        "lionagi/studio/cli.py:1203-1226@b4a3bebf",
-        "lionagi/studio/operator/coordinator.py:24@c83e53d7",
-        "lionagi/studio/scheduler/engine.py:44@ee589cb2",
-        "lionagi/studio/scheduler/engine.py:433@b4a3bebf",
-        "lionagi/studio/scheduler/engine.py:356@b4a3bebf",
-        "lionagi/studio/scheduler/engine.py:1536@b4a3bebf",
-        "lionagi/studio/scheduler/engine.py:738@b4a3bebf",
-        "lionagi/studio/scheduler/engine.py:1119@b4a3bebf",
-        "lionagi/studio/scheduler/subprocess.py:265@b4a3bebf",
-        "lionagi/studio/scheduler/coordination.py:18@b4a3bebf",
-        "lionagi/studio/services/db_maintenance.py:18@b4a3bebf",
-        "lionagi/studio/services/db_maintenance.py:178@b4a3bebf",
-        "lionagi/studio/services/db_maintenance.py:219@b4a3bebf",
-        "lionagi/studio/services/db_maintenance.py:725@b4a3bebf",
-        "lionagi/studio/services/db_maintenance.py:912@b4a3bebf",
-        "lionagi/studio/services/scheduler_state.py:18@b4a3bebf",
-        "lionagi/studio/services/schedule_declaration.py:686@b4a3bebf",
-        "lionagi/studio/services/schedule_declaration.py:705@b4a3bebf",
-        "lionagi/studio/services/schedule_declaration.py:1108@b4a3bebf",
-        "lionagi/studio/services/lifecycle.py:15@b4a3bebf",
-        "lionagi/studio/services/lifecycle.py:810@b4a3bebf",
-        "lionagi/studio/services/schedule_declaration.py:482@8c119ecc",
-        "lionagi/studio/services/schedule_declaration.py:482@b4a3bebf",
-        "lionagi/studio/services/schedule_declaration.py:534@b4a3bebf",
-        "lionagi/studio/services/operator.py:15@c83e53d7",
-        "lionagi/studio/services/pairing.py:21@c83e53d7",
-        "lionhub/src/lionhub/serve/cli/studio.py:27@c83e53d7",
-        "lionhub/src/lionhub/serve/cli/studio.py:313@c83e53d7",
-    ),
-    "ADR-0139-cli-package-location-and-console-script-ownership.md": (
-        "lionagi/_auto.py:143@2a49c9fe",
-        "lionagi/cli/_argtypes.py:23@327665f3",
-        "lionagi/cli/_code_identity.py:55@327665f3",
-        "lionagi/cli/_engine_definitions.py:19@327665f3",
-        "lionagi/cli/_inspection.py:1@327665f3",
-        "lionagi/cli/_inspection.py:23@8ed68552",
-        "lionagi/cli/_inspection.py:265@8ed68552",
-        "lionagi/cli/_inspection.py:38@8ed68552",
-        "lionagi/cli/_inspection.py:44@8ed68552",
-        "lionagi/cli/_kill_service.py:42@327665f3",
-        "lionagi/cli/_logging.py:1@327665f3",
-        "lionagi/cli/_mcp_resolve.py:22@327665f3",
-        "lionagi/cli/_mirror_service.py:28@feb2f032",
-        "lionagi/cli/_mirror_service.py:43@327665f3",
-        "lionagi/cli/_mirror_settings.py:16@327665f3",
-        "lionagi/cli/_mirror_settings.py:16@feb2f032",
-        "lionagi/cli/_orchestrate_parsing.py:10@2ced5e58",
-        "lionagi/cli/_orchestrate_parsing.py:10@4af5b0a9",
-        "lionagi/cli/_orchestrate_parsing.py:174@4af5b0a9",
-        "lionagi/cli/_orchestrate_parsing.py:1@327665f3",
-        "lionagi/cli/_orchestrate_parsing.py:398@4af5b0a9",
-        "lionagi/cli/_orchestrate_parsing.py:399@4af5b0a9",
-        "lionagi/cli/_orchestrate_parsing.py:41@4af5b0a9",
-        "lionagi/cli/_orchestrate_parsing.py:42@2ced5e58",
-        "lionagi/cli/_orchestrate_parsing.py:7@4af5b0a9",
-        "lionagi/cli/_orchestrate_parsing.py:7@e1a5568e",
-        "lionagi/cli/_project.py:19@327665f3",
-        "lionagi/cli/_providers.py:184@327665f3",
-        "lionagi/cli/_runs.py:1499@5efc2c75",
-        "lionagi/cli/_runs.py:1922@feb2f032",
-        "lionagi/cli/_runs.py:2053@5efc2c75",
-        "lionagi/cli/_runs.py:2273@5efc2c75",
-        "lionagi/cli/_runs.py:24@5efc2c75",
-        "lionagi/cli/_runs.py:37@327665f3",
-        "lionagi/cli/_runs.py:37@5efc2c75",
-        "lionagi/cli/_schedule_parsing.py:1@327665f3",
-        "lionagi/cli/_team_service.py:16@327665f3",
-        "lionagi/cli/_util.py:14@327665f3",
-        "lionagi/cli/doctor.py:28@ad5c45eb",
-        "lionagi/cli/main.py:32-33@2a49c9fe",
-        "lionagi/cli/main.py:370@2a49c9fe",
-        "lionagi/cli/orchestrate/__init__.py:26@4af5b0a9",
-        "lionagi/cli/orchestrate/__init__.py:27-28@2ced5e58",
-        "lionagi/cli/orchestrate/__init__.py:27@4af5b0a9",
-        "lionagi/cli/orchestrate/__init__.py:29@1717674a",
-        "lionagi/cli/orchestrate/__init__.py:425@1717674a",
-        "lionagi/cli/orchestrate/__init__.py:725@ad5c45eb",
-        "lionagi/cli/orchestrate/_checkpoint.py:21@327665f3",
-        "lionagi/cli/orchestrate/_checkpoint.py:242@2ced5e58",
-        "lionagi/cli/orchestrate/_orchestration.py:2137@1717674a",
-        "lionagi/cli/status.py:17@8ed68552",
-        "lionagi/cli/status.py:29@8ed68552",
-        "lionagi/cli/status.py:41@8ed68552",
-        "lionagi/studio/scheduler/subprocess.py:251@2ced5e58",
-        "lionagi/studio/scheduler/subprocess.py:279@1717674a",
-        "lionagi/studio/scheduler/subprocess.py:279@2a49c9fe",
-        "lionhub/src/lionhub/serve/__init__.py:4@ad5c45eb",
-        "lionhub/src/lionhub/serve/mcp/config.py:116@ad5c45eb",
-    ),
 }
 
 # Symbols a Proposed record asks for that do not exist yet, by record file. A name is allowed
@@ -257,24 +98,14 @@ ON_RELEASE_1X = (
     "lionagi/operations/_api_hooks.py",
     "lionagi/operations/chat/",
     "lionagi/operations/run/",
-    "lionagi/service/_prompt_cache.py",
-    "lionagi/service/accounts/",
     "lionagi/service/connections/",
     "lionagi/service/hooks/",
-    "lionagi/service/manager.py",
     "lionagi/service/providers.py",
     "lionagi/service/rate_limited_processor.py",
-    "lionagi/service/resilience.py",
     "lionagi/service/token_budget.py",
     "lionagi/service/token_calculator.py",
-    "lionagi/service/types/",
     "lionhub/",
-    "lionrs/",
-    "marketplace/",
-    "tests/apps_studio_server/",
     "tests/packaging/test_studio_backend_boundary.py",
-    "tests/service/accounts/test_routed_rejection_class.py",
-    "tests/test_command_env.py",
     "tests/test_moved_modules.py",
 )
 
@@ -473,7 +304,6 @@ def _qualnames(text: str) -> set[str]:
 # The same for a symbol, where the file is on both branches. One that is held here again is named.
 SYMBOLS_ON_RELEASE_1X = frozenset(
     {
-        "lionagi/ln/_proc.py::env_without_state_store_settings",
         "lionagi/operations/types.py::RunParam",
         "lionagi/protocols/action/manager.py::ActionManager._validate_prebuilt_mcp_tool_admission",
         "lionagi/protocols/action/manager.py::ActionManager.load_mcp_config",
@@ -481,9 +311,6 @@ SYMBOLS_ON_RELEASE_1X = frozenset(
         "lionagi/protocols/action/manager.py::_bind_mcp_transport",
         "lionagi/protocols/action/manager.py::load_mcp_tools",
         "lionagi/service/imodel.py::iModel.create_api_calling",
-        "lionagi/service/imodel.py::iModel.from_dict",
-        "lionagi/service/imodel.py::iModel.invoke",
-        "lionagi/service/imodel.py::iModel.to_dict",
         "lionagi/session/branch.py::Branch.ReAct",
         "lionagi/session/branch.py::Branch._observed_run",
         "lionagi/session/branch.py::Branch._persist_via_bus",
@@ -627,12 +454,10 @@ def check_quotes_unique(records: dict[str, str], source: Source) -> list[str]:
 
 
 def check_pins_are_listed(records: dict[str, str], known: dict[str, tuple[str, ...]]) -> list[str]:
-    """Check 5: outside the edit record, Python pins are the ones in ``known``."""
+    """Check 5: the Python pins are the ones in ``known``."""
     problems: list[str] = []
     seen: dict[str, set[str]] = {}
     for name, line, m in pin_tokens(records):
-        if name == EDIT_RECORD:
-            continue
         seen.setdefault(name, set()).add(m.group(0))
         if m.group(0) not in known.get(name, ()):
             problems.append(
@@ -803,7 +628,6 @@ CLEAN = {
         "and the builder is `pkg/registry.py` `def build_registry():`. The first release\n"
         "held it at `pkg/registry.py:3-7@0123abcd`.\n"
     ),
-    EDIT_RECORD: "The edit touched `pkg/registry.py:9-12@0123abcd`.\n",
 }
 CLEAN_PINS = {"ADR-0001-registry.md": ("pkg/registry.py:3-7@0123abcd",)}
 
@@ -1191,11 +1015,6 @@ def test_only_python_pins_need_an_inventory_entry() -> None:
     assert "is a new Python pin" in problem
 
 
-def test_pin_in_the_edit_record_needs_no_entry() -> None:
-    doc = "The edit touched `pkg/registry.py:9-12@0123abcd`.\n"
-    assert check_pins_are_listed({EDIT_RECORD: doc}, {}) == []
-
-
 def test_listed_pin_that_is_no_longer_cited_is_reported() -> None:
     doc = "The registry resolves a name with `pkg/registry.py::Registry.match`.\n"
     problems = check_pins_are_listed({"ADR-0001-registry.md": doc}, CLEAN_PINS)
@@ -1333,8 +1152,7 @@ def test_every_module_citation_names_a_tracked_file(
     ]
 
 
-def test_pins_outside_the_edit_record_are_listed(records: dict[str, str]) -> None:
-    assert EDIT_RECORD in records, f"{EDIT_RECORD} is missing"
+def test_every_python_pin_is_listed(records: dict[str, str]) -> None:
     problems = check_pins_are_listed(records, KNOWN_PINS)
     assert not problems, "\n".join(problems)
 

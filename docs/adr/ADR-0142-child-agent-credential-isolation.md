@@ -139,7 +139,7 @@ Each provider starts with the provider environment. Test a newly generated
 `LIONAGI_SUBAGENT_ACCOUNT` and `LIONAGI_SUBAGENT_ACCOUNT_CAP` stay upstream.
 
 The group launcher uses a fresh private marker for each trusted worker group.
-It contributes to [process identity checks](../internals/ln-primitives.md)
+It contributes to [process identity checks](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/internals/ln-primitives.md)
 during cleanup. Possession alone grants no authority. Keep the marker within
 that trusted group. Never expose it to an untrusted provider, command,
 server or descendant, even on a grouped launch. If a route requires that

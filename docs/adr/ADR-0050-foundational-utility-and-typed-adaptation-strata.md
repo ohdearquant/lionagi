@@ -121,7 +121,7 @@ lionagi/
 │   ├── _json_dump.py         deterministic orjson configuration
 │   ├── _lazy_init.py         lazy one-time initialization
 │   ├── _list_call.py         synchronous list-mapped calls
-│   ├── _proc.py              process-group termination
+│   ├── _proc.py              process-group termination (1.x only: ADR-0159 Amendment 8)
 │   ├── _ssrf.py              SSRF target checks
 │   ├── _to_list.py           to_list normalization (dropna/unique/flatten)
 │   └── _utils.py             conversion, import, locking, and path constructors

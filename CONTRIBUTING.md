@@ -94,9 +94,9 @@ existing warning-level diagnostics remain visible in the CI summary and the
 1. **Formatting & linting are automated by [ruff](https://docs.astral.sh/ruff/).**
    Run `uv run ruff format . && uv run ruff check --fix .`, or
    `uvx pre-commit run -a` for the full pipeline (file sanity hooks, ruff-format,
-   ruff, pyupgrade, markdownlint, and frontend/marketplace hooks when relevant).
+   ruff, pyupgrade, markdownlint).
    `[tool.ruff]` in `pyproject.toml` is the source of truth — line length
-   **100**, target `py310`. CI tests Python 3.11-3.14 on PRs and on
+   **100**, target `py311`. CI tests Python 3.11-3.14 on PRs and on
    `main`/`develop` pushes. Merging into `main` requires the `ci-gate` status
    check, which aggregates every job in `ci.yml` except publishing and the
    advisory `performance` and `quarantine` lanes. The `Benchmarks`,
@@ -114,7 +114,7 @@ existing warning-level diagnostics remain visible in the CI summary and the
    surface. This is an async-first SDK — no blocking I/O in async paths.
 
 4. **Public-surface changes**: removing or renaming anything in `__all__`,
-   documented hook names, CLI flags, or provider identifiers requires the
+   documented hook names or provider identifiers requires the
    deprecation path (alias + `DeprecationWarning` + CHANGELOG entry, minimum
    one minor release before removal). See
    [docs/governance/standards/deprecation-policy.md](docs/governance/standards/deprecation-policy.md).

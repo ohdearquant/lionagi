@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""pytest fixtures bundled with ``lionagi.testing`` (see docs/reference/testing-state-session.md)."""
+"""pytest fixtures bundled with ``lionagi.testing`` (see docs/api/testing.md)."""
 
 from __future__ import annotations
 

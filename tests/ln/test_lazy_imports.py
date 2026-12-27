@@ -4,7 +4,7 @@
 """Tests for lionagi.ln's lazy __getattr__/__dir__ import surface.
 
 Covers targets 5+7 of the import-time optimization: `.concurrency` (anyio),
-`._utils`/`._proc` (anyio), and `._async_call`/`._to_list` are deferred off the
+`._utils` (anyio), and `._async_call`/`._to_list` are deferred off the
 cold `import lionagi` path but every public symbol must still resolve.
 """
 
@@ -85,11 +85,11 @@ def test_bare_import_defers_anyio_and_heavy_ln_submodules():
     code = (
         "import sys, lionagi\n"
         "names = ['anyio', 'lionagi.ln.concurrency', 'lionagi.ln._async_call', "
-        "'lionagi.ln._to_list', 'lionagi.ln._utils', 'lionagi.ln._proc']\n"
+        "'lionagi.ln._to_list', 'lionagi.ln._utils']\n"
         "print(','.join(str(n in sys.modules) for n in names))\n"
     )
     out = _run_and_report(code)
-    assert out == "False,False,False,False,False,False"
+    assert out == "False,False,False,False,False"
 
 
 def test_accessing_alcall_loads_concurrency_and_anyio():
@@ -170,10 +170,6 @@ def test_to_list_functional_through_lazy_attribute():
 def test_alcall_params_class_definition_intact():
     params = ln.AlcallParams(retry_attempts=2)
     assert params.retry_attempts == 2
-
-
-def test_terminate_process_group_resolves_and_is_callable():
-    assert callable(ln.terminate_process_group)
 
 
 def test_spec_default_factory_async_warning_still_fires():

@@ -4,7 +4,7 @@
 - **Kind**: Aspirational
 - **Implementation-status**: implemented; the operations are on the `Branch` of `lionagi.conversation`, with
   `on_turn` and the tools of MCP servers, and the flow and the registered functions on its `Session` (D1 to
-  D7), 1.x warns of each row of D8 and of Amendments 1, 4, 5 and 7 (`lionagi/_removed.py::REMOVED`), and the
+  D7), 1.x warns of each row of D8 and of Amendments 1, 4, 5, 7 and 8 (`lionagi/_removed.py::REMOVED`), and the
   change of D9 is in: the 1.x classes, the hub, Studio and `li` are on the `release/1.x` branch
 - **Area**: operations
 - **Date**: 2026-12-25
@@ -291,6 +291,23 @@ What did run there is a flow whose operations are the program's own functions. T
 - The settings of the state store, of worker processes, of an embedding store and of a default OpenAI model, which only
   1.x and its hub read. The guide to 2.0.0 lists each. A variable that is still set is ignored, as any other is.
 
+## Amendment 8 (2026-12-26): two parts only 1.x used
+
+D9 takes away what only the hub and the 1.x model layer ran. Two parts of it were still on the main line, with no
+caller in the package:
+
+- `lionagi/ln/_proc.py`, which ends a process group for the hub's commands and for the 1.x command-line endpoints. The
+  runtime ends the programs it starts by itself (`lionagi/runtime/_child.py`).
+- `OperationManager`, of which the 1.x Branch and Session kept one each. A Session keeps the operations registered on it
+  without the class (D7).
+
+Nothing else in the package used `psutil`, so it is no longer required. Both are rows of D8:
+
+| Removed in 2.0.0 | Use instead | 1.6.0 warns |
+|---|---|---|
+| `prepare_process_group_env`, `observe_process_group_leader`, `capture_group_witnesses`, `terminate_process_group` and `aterminate_process_group` of `lionagi.ln` | a command started with `start_new_session=True`, whose group ends with `os.killpg` | when it is imported or read from `lionagi.ln` |
+| `OperationManager` of `lionagi.operations.manager` | `Session.register_operation` | when it is imported or read from its module |
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
@@ -477,7 +494,7 @@ runs in an operation's scope, so what it asks a model is on its run.
 
 These rows are added to ADR-0145 D1 beside those of ADR-0158 D9, on the same terms: the next 1.x release
 warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows,
-**Amendment 4** four, **Amendment 5** three and **Amendment 7** one.
+**Amendment 4** four, **Amendment 5** three, **Amendment 7** one and **Amendment 8** two.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|

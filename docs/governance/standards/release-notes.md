@@ -2,7 +2,7 @@
 
 **Purpose**: what the notes of a lionagi release contain, how they are written, where they live, and the check that holds a release to them.
 
-Cross-references: [commit-and-pr-style.md](commit-and-pr-style.md), [deprecation-policy.md](deprecation-policy.md), [`changelog.d/README.md`](https://github.com/ohdearquant/lionagi/blob/main/changelog.d/README.md)
+Cross-references: [deprecation-policy.md](deprecation-policy.md), [`changelog.d/README.md`](https://github.com/ohdearquant/lionagi/blob/main/changelog.d/README.md)
 
 ---
 
