@@ -82,7 +82,7 @@ from .types import (
     resolve_path,
 )
 
-# Deferred off the cold `import lionagi` path: `.concurrency` (and `_utils`/`_proc`,
+# Deferred off the cold `import lionagi` path: `.concurrency` (and `_utils`,
 # which import anyio at module scope) and `_async_call`/`_to_list` (measured as the
 # two most expensive submodules at import time). Resolved lazily via __getattr__,
 # same registry-based convention as lazy_import() uses elsewhere in the package.
@@ -117,12 +117,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "to_uuid": ("_utils", "to_uuid"),
     "union_members": ("_utils", "union_members"),
     "unwrap_optional": ("_utils", "unwrap_optional"),
-    # ._proc (imports .concurrency at module scope)
-    "capture_group_witnesses": ("_proc", "capture_group_witnesses"),
-    "observe_process_group_leader": ("_proc", "observe_process_group_leader"),
-    "prepare_process_group_env": ("_proc", "prepare_process_group_env"),
-    "terminate_process_group": ("_proc", "terminate_process_group"),
-    "aterminate_process_group": ("_proc", "aterminate_process_group"),
     # .concurrency (imports anyio)
     "bounded_map": ("concurrency", "bounded_map"),
     "create_task_group": ("concurrency", "create_task_group"),
@@ -222,11 +216,6 @@ __all__ = (
     "BcallParams",
     "ToListParams",
     "MAX_JSON_INPUT_SIZE",
-    "capture_group_witnesses",
-    "observe_process_group_leader",
-    "prepare_process_group_env",
-    "terminate_process_group",
-    "aterminate_process_group",
     # ln.types
     "Undefined",
     "Unset",

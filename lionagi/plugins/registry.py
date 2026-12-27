@@ -80,13 +80,6 @@ class PluginActivationError(RuntimeError):
         self.target = target
         super().__init__(message)
 
-    def _cause_message(self, kind: type[Exception]) -> str | None:
-        if isinstance(self.__cause__, kind):
-            return str(self.__cause__)
-        if self._cause_detail and issubclass(self._cause_detail[0], kind):
-            return self._cause_detail[1]
-        return None
-
 
 @dataclass
 class ToolTarget:

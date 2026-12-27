@@ -137,16 +137,6 @@ async def test_async_callable_hook_error_keeps_identity_and_drains_later_hooks(e
     assert manager.messages[seen[0].id] is seen[0]
 
 
-async def test_async_callable_operation_is_registered_and_awaited():
-    from lionagi.operations.manager import OperationManager
-
-    callback = _AsyncRecorder()
-    manager = OperationManager()
-    manager.register("record", callback)
-    assert await manager.registry["record"]("value") == "value"
-    assert callback.seen == ["value"]
-
-
 async def test_async_callable_tool_is_awaited():
     from lionagi.protocols.action.function_calling import FunctionCalling
     from lionagi.protocols.action.tool import Tool

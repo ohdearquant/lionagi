@@ -1,133 +1,64 @@
 # Troubleshooting
 
-## `ImportError` — lionagi lazy imports
-
-lionagi uses `__getattr__`-based lazy loading. Use public exports, not sub-package paths:
-
-```python
-# ✓ Works — public export surface
-from lionagi import Branch, iModel, Builder, HookRegistry
-
-# ✗ Imports the module object, not the callable
-from lionagi.operations.communicate import communicate
-
-# ✓ Works — full module path to the .py file
-from lionagi.operations.communicate.communicate import communicate
-from lionagi.operations.run.run import run_and_collect
-```
-
-Always import top-level names via `import lionagi as li` or `from lionagi import <Name>`.
-
-## `RuntimeError` — event loop in Jupyter
-
-```python
-# ✗ Fails in Jupyter — already inside a running event loop
-asyncio.run(branch.operate(...))
-
-# ✓ Use await directly in Jupyter cells
-result = await branch.operate(instruction="...")
-```
-
-Or install `nest_asyncio` before running:
-
-```python
-import nest_asyncio
-nest_asyncio.apply()
-asyncio.run(branch.operate(...))
-```
-
-## CLI: run-id not found
+## The key is not found
 
 ```text
-error: run not found: 20260420T103404-abc123
+ExecutionError: API call failed: OPENAI_API_KEY: not in the environment, nor in a dotenv file lionagi reads
 ```
 
-Run artifacts live under `~/.lionagi/runs/{run_id}/`. Check what exists:
+Set the variable, or write it in a file `.env` in the directory the program starts in, or pass `api_key=` to the
+`iModel`. The key is looked for when the model is first asked, not when it is made.
 
-```bash
-ls ~/.lionagi/runs/
-li o flow --resume <run-or-session-id>
-```
+## `asyncio.run()` cannot be called from a running event loop
 
-Flow resume accepts a run, session, or invocation ID. To resume one agent
-conversation instead, choose a snapshot filename under
-`~/.lionagi/runs/<run-id>/branches/` and pass that **branch ID** to
-`li agent --resume <branch-id>`.
+A notebook already runs an event loop. Use `await branch.communicate(...)` in the cell.
 
-## CLI: `--background` output not visible
+## An answer comes back as text instead of an object
 
-`--background` is a flow option. It requires `--save`, detaches the flow into a
-subprocess, and prints a monitorable session ID. Follow the log in the save
-directory:
+`operate` returns the text when the answer does not have the form of `response_format` even after it was asked for
+again. `handle_validation="raise"` raises instead, and the error says which field was wrong.
 
-```bash
-li o flow codex "Audit this repository" --background --save ./audit-out
-tail -f ./audit-out/flow.log
-```
-
-## `stream_persist` JSONL behavior
-
-When `stream_persist=True`, chunks write to `{persist_dir}/{branch_id}.buffer.jsonl`.
-Each line is `{"content": "...chunk..."}`.
-
-Default `persist_dir` is `~/.lionagi/logs/runs` when not set.
-
-If the live buffer cannot be created, truncated, or appended, the run logs a warning
-and continues without further buffer writes. Branch snapshot failures still stop the run,
-and a later buffer cleanup failure can also stop it.
-
-The return value of `operate()` / `run()` is the **complete accumulated text** (or parsed
-`BaseModel`), not the JSONL path.
-
-## Parse validation returns `None` or raw string
-
-`operate()` defaults to `handle_validation="return_value"` — parse failures silently return
-the raw string. To diagnose:
-
-1. Check `handle_validation` — set `"raise"` to surface the exact error.
-2. Confirm `response_format` is a Pydantic `BaseModel` subclass (not a dataclass).
-3. Enable fuzzy matching — `fuzzy_match=True` tolerates key name variations.
-4. Lower `similarity_threshold` — try `0.75` for noisy model output (default `0.85`).
-
+<!-- the model answers: ["no", "no", "no", "no"] -->
 ```python
-result = await branch.operate(
-    instruction="Extract entity",
-    response_format=EntityModel,
-    handle_validation="raise",   # surface the real error
-)
+from pydantic import BaseModel
+
+from lionagi import Branch
+
+
+class Count(BaseModel):
+    n: int
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini")
+try:
+    await branch.operate(
+        instruction="How many?", response_format=Count, handle_validation="raise"
+    )
+except ValueError as error:
+    print(error)
+else:
+    raise AssertionError("a text was taken for a Count")
 ```
 
-## Rate limit errors from provider
+## The model never calls the tool
 
-```text
-RateLimitError: 429 Too Many Requests
-```
+`tools=` of a Branch only registers a tool. An operation offers it when it is asked to: `run(..., tools=True)`, or
+`operate(..., actions=True)`. `chat` and `communicate` offer none.
 
-lionagi's rate limiter is proactive — configure it to queue before hitting the limit:
+## Operations wait for each other
 
-```python
-model = li.iModel(
-    model="gpt-4o",
-    limit_requests=60,       # stay under provider RPM
-    limit_tokens=80_000,     # stay under provider TPM
-    capacity_refresh_time=60,
-)
-```
+Calls on one Branch run one at a time. Use a Branch each, or `branch.clone()`, for work that is to run at the same
+time.
 
-## `AttributeError` — branch property access
+## A run ends with an error
 
-Branch properties like `messages`, `tools`, `logs` are read-only piles, not lists.
-Use pile access patterns:
+`error.details["reason"]` names the limit it reached: see [runs](../api/run.md#limits).
 
-```python
-# ✗ list operations don't apply
-branch.messages[0]          # index access on Pile uses UUID, not int position
+## The conversation is too long for the model
 
-# ✓ iterate or convert
-for msg in branch.messages:
-    print(msg.content)
+`branch.token_budget` says how much of the model's context the messages take, as lionagi counts it. Set the model's
+own limit with `max_input_tokens=` on the `iModel`, and pass `progression=` to show the model fewer messages.
 
-df = branch.to_df()         # convert to DataFrame for tabular access
-```
+## Something of 1.x is missing
 
-Next: [Migration guide](../migration/0.22.5-to-0.22.6.md)
+See [moving a program from 1.x](../migration/1.x-to-2.0.0-code.md).

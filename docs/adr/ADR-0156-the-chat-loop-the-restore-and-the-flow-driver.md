@@ -60,7 +60,7 @@ that hands on one alias hands on its text, so a planner writes its list as a lit
 
 This makes a list the model wrote reachable, so a flow also holds `items`: the most items any fanout of
 it may have, a whole number from 1 to 64, by default 64. 64 is the ceiling
-[ADR-0110](ADR-0110-deterministic-manifest-fanout.md) gives a manifest's legs, for the same reason. A
+[ADR-0110](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0110-deterministic-manifest-fanout.md) gives a manifest's legs, for the same reason. A
 flow may lower it; a higher count refuses the flow. A list over the count is never cut to fit, since
 the flow would then close in success over part of its work:
 

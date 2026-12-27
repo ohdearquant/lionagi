@@ -1,4 +1,3 @@
-
 # AGENT.md
 
 Practical guide for all coding agents working in the LionAGI repository.
@@ -20,38 +19,44 @@ uv run pytest -m unit                       # By marker; see pyproject.toml for 
 uv run pytest -n0 -s tests/path.py          # Debug: no parallelism, show stdout
 uv run pytest --cov=lionagi                 # With coverage
 uv run ruff format . && uv run ruff check --fix .  # Format + autofix lint
-uvx pre-commit run -a                       # All hooks (file sanity, ruff, pyupgrade, markdownlint, etc.)
+uvx pre-commit run -a                       # All hooks (file sanity, ruff, pyupgrade, markdownlint)
 uv build                                    # Build wheel
 ```
 
-CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; other PRs run 3.11 and 3.14, as does the manual `endpoints` diagnostic. Async mode is auto-detected.
+CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; other PRs run 3.11 and 3.14. Async mode is auto-detected.
 
 ## Repository Map
 
-- `lionagi/session/` — Branch, session orchestration
-- `lionagi/operations/` — chat, parse, operate, ReAct, run, act; `Middle` dispatch
+- `lionagi/conversation/` — `Branch`, `Session`, `iModel`, and what each operation of a Branch does
+- `lionagi/runtime/` — the actor that runs a model with tools, its handlers, its record and its stores
+- `lionagi/backends/` — one module per provider API or command-line agent, the MCP client and server
+- `lionagi/handlers/` — the tools that ship with lionagi: files, search, shell, web
+- `lionagi/operations/` — parse, operate, ReAct, interpret, act; the graph builder and `flow`
+- `lionagi/session/` — signals, the observer, control directives, exchange
 - `lionagi/protocols/` — core types: messages, graph, generic, action
-- `lionagi/service/` — iModel, provider connections, rate limiting
+- `lionagi/hooks/`, `lionagi/plugins/` — the hook bus; discovery and trust of plugins
 - `lionagi/ln/` — concurrency utils (alcall, bcall), fuzzy JSON, sentinels
+- `lionagi/testing/` — scripted models for tests without a provider
+- `lionagi/migration/` — converts data saved by 1.x
 - `li`, Studio, the agent layer and the providers of 1.x: on the `release/1.x` branch, with their tests, examples and guides. A fix to them is a pull request into that branch.
 - `tests/` — mirrors package structure
 - `benchmarks/` — micro-benchmark runners and baselines
 
 ## Architecture Invariants
 
-- `Branch` composes five managers: MessageManager, ActionManager, iModelManager, DataLogger, OperationManager.
-- `branch.operate()`: CLI endpoints stream (via `run_and_collect`); API endpoints one-shot (via `communicate`). Override with `middle=<callable>` or force streaming with `stream_persist=True`.
+- `lionagi.runtime` imports nothing of lionagi outside itself. `lionagi.backends` and `lionagi.handlers` import only the runtime and themselves. Tests hold all three to it.
+- `import lionagi` loads names on first use; `tests/test_import_laziness.py` pins what it may load.
 - `Session.flow()`: multiple ops with the same `branch=` reference reuse the Branch without cloning.
+- An argument or a name that 1.x had and 2.0 does not is refused by name, never swallowed by `**kwargs`.
 
-When editing `session/` or `operations/`: preserve these contracts unless the task explicitly changes behavior with tests + docs.
+When editing `conversation/` or `operations/`: preserve these contracts unless the task explicitly changes behavior with tests + docs.
 
 ## Testing Strategy by Change Type
 
-- `lionagi/session/*` → `tests/session/*`
-- `lionagi/operations/*` → `tests/operations/*` and related `tests/operatives/*`
-- `lionagi/protocols/*` → `tests/protocols/*`
-- `lionagi/service/*` → `tests/service/*`
-- `lionagi/ln/*` → `tests/libs/concurrency/*`, `tests/ln/*`
+- `lionagi/<package>/*` → `tests/<package>/*`
+- `lionagi/ln/*` → `tests/ln/*`, `tests/libs/concurrency/*`
+- `lionagi/runtime/*` → `tests/runtime/*`, which must cover every line and branch of the package
+- `docs/**` → `tests/docs/*`, which runs every Python example of the guides
 
 ### Proving a guard is actually covered
 
@@ -61,7 +66,7 @@ A part that is individually redundant is not necessarily wrong — redundancy ac
 
 ## Coding Standards
 
-- Line length: 100 chars (`ruff format` + `ruff check`; `[tool.ruff]` in `pyproject.toml` is the source of truth). Target `py310`.
+- Line length: 100 chars (`ruff format` + `ruff check`; `[tool.ruff]` in `pyproject.toml` is the source of truth). Target `py311`.
 - Ruff lint selects `E F W B I UP N S A` (incl. bugbear, isort, pyupgrade, naming, bandit).
 - New or materially changed `.py` files under `lionagi/` should keep/add the Apache-2.0 SPDX header, `from __future__ import annotations`, and an `__all__` tuple for public surface.
 - Reuse existing abstractions before creating new ones — `lionagi.ln` (`alcall`, `bcall`, `race`, `retry`, `fuzzy_json`, `json_dumps`, sentinels), `Pile`/`Progression`/`Element`, `iModel`. Don't fork near-duplicates.
@@ -69,7 +74,7 @@ A part that is individually redundant is not necessarily wrong — redundancy ac
 - Keep code async-safe; avoid blocking calls in async execution paths.
 - Follow existing typing patterns; add type hints on new/changed public APIs.
 - Keep changes surgical: do not refactor unrelated modules in the same patch.
-- Preserve backward compatibility unless the request explicitly allows breaking changes. Removing or renaming a public name (`__all__` export, hook name, CLI flag, provider identifier) requires an alias, a `DeprecationWarning`, and a CHANGELOG entry before removal. See [docs/governance/standards/deprecation-policy.md](docs/governance/standards/deprecation-policy.md).
+- Preserve backward compatibility unless the request explicitly allows breaking changes. Removing or renaming a public name (`__all__` export, hook name, provider identifier) requires an alias, a `DeprecationWarning`, and a CHANGELOG entry before removal. See [docs/governance/standards/deprecation-policy.md](docs/governance/standards/deprecation-policy.md).
 
 ## Common Pitfalls
 

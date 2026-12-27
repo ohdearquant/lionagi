@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration tests for lionagi CLI orchestration paths — catches regressions unit tests miss."""
+"""Cancellation helpers used outside a running event loop."""
 
 from __future__ import annotations
 

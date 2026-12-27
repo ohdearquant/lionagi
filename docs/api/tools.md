@@ -1,0 +1,126 @@
+# Tools
+
+A tool is a function the model may ask for. Its name, the first lines of its docstring and its annotated parameters
+are what the model is shown:
+
+<!-- the model answers: [{"call": "convert", "arguments": {"amount": 10, "to": "EUR"}}, "9.2 euros."] -->
+```python
+from typing import Literal
+
+from lionagi import Branch
+
+
+async def convert(amount: float, to: Literal["EUR", "GBP"]) -> float:
+    """Converts dollars.
+
+    Args:
+        amount: how many dollars
+        to: the currency to convert to
+    """
+    return round(amount * {"EUR": 0.92, "GBP": 0.79}[to], 2)
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini", tools=[convert])
+said = [m async for m in branch.run("What is 10 dollars in euros?", tools=["convert"])]
+assert said[-1].response == "9.2 euros."
+```
+
+`tools` of an operation names which tools it offers. A call of any other is refused, and the refusal is what the
+model gets as the result. An error a tool raises is given to the model as the result as well.
+
+An async tool lets other work go on while it waits. A tool that is not async and works for long holds up the whole
+program: hand its work to a thread.
+
+## What a tool may do
+
+`function_handler` makes a tool that says more of itself. With `effect="read"` its calls are made together with
+other calls that only read. `requires` names privileges, and a Branch that does not have them cannot call it:
+
+```python
+from lionagi import Branch
+from lionagi.handlers import function_handler
+
+
+def look_up(name: str) -> str:
+    """A customer's address."""
+    return f"{name}: 1 Main Street"
+
+
+handler = function_handler(look_up, effect="read", requires=["customers"])
+ask = {"function": "look_up", "arguments": {"name": "Ada"}}
+
+allowed = Branch(tools=[handler], privileges=["customers"])
+assert (await allowed.act(ask))[0].output == "Ada: 1 Main Street"
+
+other = Branch(tools=[handler])
+assert (await other.act(ask))[0].output != "Ada: 1 Main Street"
+```
+
+To look at each call before it is made, and to change or refuse it, use a [hook](../reference/agent-hooks.md).
+
+## Files
+
+`builtin` registers tools on the files of a directory and returns their names. The tools are `read`, `list_dir`,
+`read_lines`, `search` and `edit`, and only the ones you name are registered:
+
+```python
+import tempfile
+from pathlib import Path
+
+from lionagi import Branch
+from lionagi.handlers import builtin
+
+with tempfile.TemporaryDirectory() as folder:
+    Path(folder, "notes.txt").write_text("Buy milk.\n")
+    branch = Branch()
+    assert builtin(branch, folder, enable=["read", "list_dir"]) == {"read", "list_dir"}
+    assert set(branch.tools) == {"read", "list_dir"}
+```
+
+A path outside the directory is refused. `bash` can be named too: it runs commands as your user and is not confined
+to the directory, so enable it only on a machine that confines it.
+
+## The web
+
+`web` registers `web_search` over a search service, and `web_fetch` with `fetch=True`:
+
+```python
+from lionagi import Branch
+from lionagi.handlers import Tavily, web
+
+branch = Branch()
+assert web(branch, Tavily("a.made.up.key"), fetch=True) == {"web_search", "web_fetch"}
+```
+
+The services are `Brave`, `Exa`, `Firecrawl`, `Jina`, `Perplexity`, `SearXNG` and `Tavily`. What a page says is text
+from a stranger: give a Branch that reads pages no tool you would not let a stranger use.
+
+## MCP servers
+
+`load_mcp_tools` reads the configuration most MCP clients use and returns the servers' tools. It starts no command
+and reaches no address that `mcp_security` does not allow:
+
+<!-- needs a server -->
+```python
+from lionagi import Branch, MCPSecurityConfig, load_mcp_tools
+
+allowed = MCPSecurityConfig(allow_commands=True, command_allowlist=frozenset({"uvx"}))
+async with await load_mcp_tools(".mcp.json", mcp_security=allowed) as tools:
+    branch = Branch(chat_model="openai/gpt-4.1-mini", tools=tools)
+    async for message in branch.run("What time is it in Tokyo?", tools=True):
+        print(message.rendered)
+```
+
+The servers are closed at the end of the `async with`.
+
+## Reference
+
+::: lionagi.handlers.function_handler
+
+::: lionagi.handlers.builtin
+
+::: lionagi.handlers.web
+
+::: lionagi.load_mcp_tools
+
+::: lionagi.MCPSecurityConfig

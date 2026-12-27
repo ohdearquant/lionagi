@@ -33,9 +33,8 @@ Handler = Callable[[Any, "SessionObserver"], Any]
 Predicate = Callable[[Any], bool]
 Gate = Callable[[Any], Any]
 
-# PAYLOAD cap (not frame cap) for the persisted payload JSON column; SSE
-# envelope overhead (~176B) can push frames over this. See _sanitize_signal_payload.
-_PAYLOAD_BYTE_CAP: int = 16_384  # 16 KB (payload column only; see note above)
+# Cap on the JSON payload handed to a bound store. See _sanitize_signal_payload.
+_PAYLOAD_BYTE_CAP: int = 16_384
 
 # How long signal persistence stays off after the store refuses the writer lock.
 # A refusal means another process held the writer for the whole busy timeout,

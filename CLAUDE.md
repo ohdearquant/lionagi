@@ -1,4 +1,3 @@
-
 # CLAUDE.md
 
 Claude Code guidance. Read AGENT.md first (commands, workflow, standards). This file adds architecture depth.
@@ -6,18 +5,36 @@ Claude Code guidance. Read AGENT.md first (commands, workflow, standards). This 
 ## Architecture
 
 ```text
-Session (multi-branch orchestrator)
-  └─ Branch (single conversation thread)
-       ├─ MessageManager  → Pile[RoledMessage] + Progression
-       ├─ ActionManager   → Pile[Tool]
-       ├─ iModelManager   → iModel (provider wrapper with rate limiting + hooks)
-       └─ DataLogger      → activity logs
+Session (several Branches, one observer, one hook bus)
+  └─ Branch (one conversation)
+       ├─ msgs / messages  → MessageManager over Pile[RoledMessage] + Progression
+       ├─ tools            → the functions and handlers the model may call
+       ├─ chat_model, parse_model → iModel, which names a backend and its options
+       ├─ actor            → the runtime actor that runs the model with its tools
+       └─ logs             → one Log per call of a model
 ```
+
+### Conversation (`conversation/`)
+
+- `branch.py`, `session.py`, `model.py` hold the three public classes; every other module is private to the package.
+- `branch.chat()` / `communicate()` — one call of the model, without tools.
+- `branch.run()` — an async iterator over the messages of a run: the model calls tools until it answers.
+- `branch.parse()` — text into a Pydantic model.
+- `branch.operate()` — structured output and tool calls in one operation. `middle=<callable>` takes the place of the model's turn (`Middle` in `operations/types.py`).
+- `branch.ReAct()` — think-act-observe rounds.
+
+### Runtime (`runtime/`)
+
+An `Actor` runs a model against `Handler`s and keeps a record of what was asked and answered. The record goes to a store: in memory, or `SqliteStore` on disk, from which a run is continued. The package depends on nothing else in lionagi.
+
+### Backends (`backends/`)
+
+One module per API (`anthropic`, `gemini`, `openai_responses`, `openrouter` for every chat-completions server) and per command-line agent (`claude_code`, `codex`). A backend turns the runtime's request into the provider's and the answer back. `credentials.py` reads keys; a key is never written to a record, a log or `to_dict()`. The providers of 1.x are on the `release/1.x` branch.
 
 ### Core Primitives (`protocols/`)
 
 - **Element** (`protocols/generic/element.py`): UUID + timestamp + metadata. Base for all objects.
-- **Pile** (`protocols/generic/pile.py`): O(1) UUID-keyed. Thread/async-safe. `pile[uuid]` not `pile[0]`.
+- **Pile** (`protocols/generic/pile.py`): O(1) UUID-keyed. Thread/async-safe.
 - **Progression** (`protocols/generic/progression.py`): Ordered UUID deque, decoupled from Pile.
 - **Node/Graph** (`protocols/graph/`): Node = Element + content + embedding. Graph = directed.
 
@@ -30,42 +47,19 @@ RoledMessage
 └── ActionResponse (tool result back to LLM)
 ```
 
-### Session & Branch (`session/`)
+### Flow (`operations/flow.py`)
 
-**Branch** — facade over four managers, primary API surface:
-
-- `branch.chat()` / `branch.run()` — LLM call (API) / async stream (CLI: claude_code, codex)
-- `branch.parse()` — structured extraction into Pydantic models
-- `branch.operate(instruction=...)` — universal op: tools, structured output, Middle routing. **`branch.instruct()` removed in 0.22.6.**
-- `branch.ReAct()` — think-act-observe loops
-
-### Middle Protocol (`operations/types.py`)
-
-`Middle` = callable `(branch, instruction, ...) → text|dict|BaseModel` advancing branch one turn.
-
-- `operations/communicate/communicate.py` — one-shot chat+parse (API endpoints)
-- `operations/run/run.run_and_collect` — stream accumulation + parse (CLI endpoints)
-
-Override: `branch.operate(instruction=..., middle=my_callable)`. Force stream: `stream_persist=True`.
-
-### Service Layer (`service/`)
-
-**iModel** wraps any provider via `service/connections/match_endpoint.py`. The providers of 1.x are on the `release/1.x` branch, in `lionhub`.
-
-### Operations (`operations/`)
-
-Modules: chat, parse, operate, ReAct, select, interpret, communicate, run, act. `Session.flow()` executes DAGs via `OperationGraphBuilder`. Same `branch=` reuses Branch without cloning — state accumulates.
+`Session.flow()` runs a graph built with `OperationGraphBuilder`; `Session.flow_stream()` yields each result as it comes. The same `branch=` reuses the Branch without cloning, so its conversation goes on.
 
 ### Tools / Utilities / Config
 
-- **Tools** (`protocols/action/`): `FunctionCalling` handles schema extraction + invocation, registered with `branch.register_tools()`. Sync/async + MCP.
+- **Tools** (`protocols/action/`): `Tool` and `FunctionCalling` derive a schema and call the function, registered with `branch.register_tools()`. Sync, async and MCP.
 - **Utilities** (`ln/`): `alcall()`, `bcall()`, `race()`, `retry()` · `fuzzy_json()` for malformed LLM JSON · `Undefined`/`Unset` sentinels (`is_sentinel()`).
 - **Config** (`config.py`): `AppSettings` from env. Defaults: `LIONAGI_CHAT_PROVIDER=openai`, `LIONAGI_CHAT_MODEL=gpt-4.1-mini`.
 
 ## Key Design Patterns
 
-- **Lazy imports**: `__init__.py` uses `__getattr__` — import time O(1).
-- **Manager facade**: Branch thin; logic in MessageManager, ActionManager, iModelManager, DataLogger.
+- **Lazy imports**: `__init__.py` uses `__getattr__`, so a name is loaded when it is first used.
 - **Pile + Progression**: Storage (dict) and ordering (deque) are independent. Multiple orderings over same Pile.
 - **Observable** (`protocols/_concepts.py`): runtime-checkable **Protocol** — admission is **structural**. Any object exposing an `id` satisfies `isinstance(item, Observable)` and is admissible to a `Pile`; inheritance is not required and `Element` does *not* inherit it (a Protocol cannot be a pydantic base — Element conforms via its `id` field). Id resolution (`ID.get_id`, `validate_order`) and `item_type` validation are structural to match, so a duck-typed item can be admitted, found, and removed by identity. **This is intentional, not a defect** — a 2026-07 change briefly made admission nominal (inheritance-only) and that was a regression. Do not "harden" it back to inheritance; the contract is guarded by `tests/protocols/test_observable_protocol.py`. (Serializing a Pile still requires items to be Element-shaped, since dumping calls `to_dict()`.)
 - **Serialization**: `element.to_dict(mode="python"|"json"|"db")`.

@@ -1,34 +1,102 @@
-# Get Started
+# Getting started
 
-Choose the path that matches how you want to run models. Both begin with the
-same package and take you to a verified first result.
+## Install
 
-## CLI track
+lionagi needs Python 3.11 or later.
 
-Use this track when you want to orchestrate coding-agent CLIs such as Codex or
-Claude Code from the terminal.
+```bash
+pip install lionagi
+```
 
-1. [Install LionAGI and authenticate a CLI provider](install.md).
-2. Run `li doctor`.
-3. [Run one agent, continue it, then preview orchestration](first-flow.md).
+The extras `rich`, `pandas`, `graph` and `xml` add printing in color, data frames, drawings of a graph and XML.
+`pip install "lionagi[all]"` installs the four.
 
-Your first success is a non-empty agent response plus the `[to resume]` hint
-printed by `li agent`.
+## Give it a key
 
-## Python track
+Each provider's key is read from its own variable, such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
+`GEMINI_API_KEY`. It may be in the environment, or in a file `.env` in the directory the program starts in:
 
-Use this track when LionAGI is a dependency in your application and you want
-API-backed models, typed output, or programmatic tool orchestration.
+```bash
+export OPENAI_API_KEY=...
+```
 
-1. [Install LionAGI in a project](install.md#python-project-installation).
-2. Export one provider API key.
-3. [Record a chat turn and request typed output](python.md).
+The [models page](../api/imodel.md) lists the providers, and how to use a server of your own.
 
-Your first success is a recorded `Branch.communicate()` response followed by a
-validated Pydantic model from `Branch.operate()`.
+## Ask something
 
-## Not sure which path you need?
+Everything that asks a model is async, so a program starts with `asyncio.run`:
 
-Use the [surface chooser](../choosing-a-surface.md). It selects the lightest
-surface from the shape of the task, without requiring you to learn the full
-architecture first.
+<!-- the model answers: ["A Branch is one conversation with a model."] -->
+```python
+import asyncio
+
+from lionagi import Branch
+
+
+async def main():
+    branch = Branch(chat_model="openai/gpt-4.1-mini")
+    print(await branch.communicate("What is a Branch in lionagi?"))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+The other examples in these pages leave `main` out and use `await` directly, as a notebook or
+`python -m asyncio` lets you.
+
+## Go on with the conversation
+
+`communicate` adds the question and the answer to the Branch, so the next question can refer to them:
+
+<!-- the model answers: ["Paris.", "The Seine."] -->
+```python
+from lionagi import Branch
+
+branch = Branch(chat_model="openai/gpt-4.1-mini", system="You answer in one sentence.")
+await branch.communicate("What is the capital of France?")
+print(await branch.communicate("Which river runs through it?"))
+assert len(branch.messages) == 5  # the system message, and two of each
+```
+
+## Get an object back
+
+Give a pydantic model as `response_format`, and the answer is one of it:
+
+<!-- the model answers: [{"title": "Dune", "year": 1965}] -->
+```python
+from pydantic import BaseModel
+
+from lionagi import Branch
+
+
+class Book(BaseModel):
+    title: str
+    year: int
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini")
+book = await branch.communicate("Name a novel about a desert planet.", response_format=Book)
+assert book.year == 1965
+```
+
+## Let the model call a function
+
+Give the function as a tool and use `run`, which goes on until the model has its answer:
+
+<!-- the model answers: [{"call": "population", "arguments": {"city": "Paris"}}, "About 2.1 million."] -->
+```python
+from lionagi import Branch
+
+
+def population(city: str) -> int:
+    """How many people live in a city."""
+    return {"Paris": 2_100_000}[city]
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini", tools=[population])
+async for message in branch.run("How many people live in Paris?", tools=True, max_turns=5):
+    print(message.rendered)
+```
+
+Next: [concepts](../concepts.md), or straight to the [Branch](../api/branch.md).

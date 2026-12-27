@@ -1,10 +1,11 @@
-# Plugin trust and the external hook lifecycle
+# Plugin trust
 
 A lionagi plugin is a directory bundle under `.lionagi/plugins/<name>/` carrying
 a `plugin.yaml` manifest. Nothing it declares — a tool, a hook, an agent
 profile, a playbook — runs until a human has explicitly trusted that exact
-content. This document covers how that trust is computed and stored, and how
-a trusted (or built-in) hook actually gets executed once approved.
+content. This document covers how that trust is computed and stored. lionagi itself
+uses the tools of an active plugin; the registry lists agent profiles and playbooks for a
+program that wants them.
 
 ## Trust model
 
@@ -63,44 +64,3 @@ preceded it, so two independent read/write pairs built on top of it can still
 race each other. Anything that needs read-modify-write safety must use
 `locked_user_settings()`, not compose `read_user_settings()` +
 `write_user_settings()` itself.
-
-## Hook lifecycle
-
-An external hook (a plugin's declared `hooks_external:` entry, or a
-project/user-authored one) is a wire contract, not an in-process callback.
-`build_envelope()` (`lionhub/src/lionhub/hooks/external.py`) serializes the event as JSON
-to the hook's stdin; `_execute_hook()` spawns the command, exchanges the
-envelope, and normalizes exit code + stdout into a `HookVerdict`: exit 0 with
-non-empty, non-truncated stdout is parsed as a decision; exit 2 denies with
-stderr as the reason; anything else (non-zero exit, spawn/IO error, timeout)
-is a hook failure — denied on a blocking event, logged and passed through on
-an advisory one. A truncated response is never parsed even if it looks
-complete, since the retained prefix could coincidentally read as a valid but
-wrong decision.
-
-Trust for an *imported* hook command (one carrying a non-empty `source`, e.g.
-`imported:claude`) is re-checked on every invocation, not cached from when
-the adapter was built: `_trust_status()` (ADR-0048 D7) requires a record in
-`trusted_hook_commands` whose argv hash, resolved executable path, and
-content digest all match the command as it resolves *right now*. A stale
-approval of `["./guard"]` does not carry over if the executable it resolves
-to — or that executable's bytes — changed since approval. This closes a gap
-where argv-only hashing would let a different repository's `./guard`, or a
-later PATH-resolved one, run under someone else's approval. The resolution,
-the trust-record match, and the private hash-verified copy that actually
-gets executed all come from one `_prepare_trusted_execution` call, so a swap
-between "approved" and "exec'd" can't win a race by re-resolving the command
-a second time. A project/user-authored command (no `source`) has no separate
-approval to bind against and always spawns directly in the resolving
-directory.
-
-Hook teardown is where lost events get reported. `MessagePersistRetryQueue`
-(`lionagi/hooks/_message_retry.py`) preserves message order while retrying
-failed atomic persistence; `flush_final()` makes one last attempt and, if
-messages still didn't make it, logs an error — `flush()` alone only returns
-`False`, which nothing here reads. Teardown reaches `flush_final()` more than
-once (the hook bus flushes on `SESSION_END`, and run teardown flushes again
-before reading completion evidence, unaware of each other), so the loss
-report is deduped by pending count: a repeated identical count is the same
-incident restated and stays quiet, a changed count is new information and
-gets logged again.

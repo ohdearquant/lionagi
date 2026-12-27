@@ -1,6 +1,6 @@
 [project]
 name = "lionagi"
-version = "1.5.0"
+version = "2.0.0"
 description = "An Intelligence Operating System."
 authors = [
     { name = "HaiyangLi", email = "quantocean.li@gmail.com" },
@@ -19,7 +19,6 @@ dependencies = [
     "toml>=0.10.2",
     "tiktoken>=0.10.0",
     "orjson>=3.11.8",
-    "psutil>=5.9.0",
     "pyyaml>=6.0",
     "packaging>=21.0",
     "typing-extensions>=4.14.1",
@@ -31,6 +30,7 @@ classifiers=[
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
@@ -38,6 +38,12 @@ classifiers=[
     "Framework :: Pydantic :: 2",
     "Framework :: Pytest",
 ]
+
+[project.urls]
+Documentation = "https://ohdearquant.github.io/lionagi/"
+Source = "https://github.com/ohdearquant/lionagi"
+Changelog = "https://github.com/ohdearquant/lionagi/blob/main/CHANGELOG.md"
+Issues = "https://github.com/ohdearquant/lionagi/issues"
 
 [dependency-groups]
 dev = [

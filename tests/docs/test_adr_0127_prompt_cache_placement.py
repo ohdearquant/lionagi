@@ -313,14 +313,6 @@ def test_amendment_1_moves_only_middle_owned_guidance_and_only_with_the_option_o
         "Amendment 1 qualifies ADR-0132 Amendment 2's placement of the first round's guidance"
         in (_flat())
     )
-    adr_0132 = re.sub(
-        r"\s+",
-        " ",
-        (ADR_PATH.parent / "ADR-0132-batched-lndl-rounds-for-api-model-legs.md").read_text(
-            encoding="utf-8"
-        ),
-    )
-    assert "ADR-0127 Amendment 1 (Proposed) qualifies this placement" in adr_0132
 
 
 def test_amendment_2_keeps_a_turns_context_at_that_turn_only_with_the_option_on() -> None:

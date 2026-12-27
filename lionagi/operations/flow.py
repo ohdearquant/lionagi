@@ -302,8 +302,7 @@ class DependencyAwareExecutor:
         # weakly referenced task can't disappear before it runs.
         self._signal_tasks: set[asyncio.Task[Any]] = set()
         # AnyIO task group backing the current run, if any — lets
-        # _emit_best_effort() schedule through anyio (Trio-safe) instead of
-        # the asyncio-only loop.create_task() fallback.
+        # _emit_best_effort() schedule inside the run instead of as a loose task.
         self._tg: Any = None
         # While a Session of lionagi.conversation runs this: its flow, which keeps the record, the
         # operations whose results each operation was given, and the lock of each Branch in use.
