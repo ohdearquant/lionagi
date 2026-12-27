@@ -5,7 +5,7 @@ from enum import Enum
 import pytest
 from pydantic import BaseModel
 
-from lionagi.ln._to_list import ToListParams, to_list
+from lionagi.ln._to_list import to_list
 
 
 # Enum for testing
@@ -320,54 +320,6 @@ class TestToListCombinations:
         data = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
         result = to_list(data, flatten=True)
         assert result == [1, 2, 3, 4, 5, 6, 7, 8]
-
-
-class TestToListParams:
-    """Test ToListParams dataclass."""
-
-    def test_to_list_params_creation(self):
-        params = ToListParams(
-            flatten=True,
-            dropna=True,
-            unique=True,
-            use_values=False,
-            flatten_tuple_set=False,
-        )
-        assert params.flatten is True
-        assert params.dropna is True
-        assert params.unique is True
-
-    def test_to_list_params_call(self):
-        """__call__ delegates to to_list using the configured params."""
-        params = ToListParams(
-            flatten=True,
-            dropna=True,
-            unique=False,
-            use_values=False,
-            flatten_tuple_set=False,
-        )
-
-        data = [[1, None, 2], [3, None]]
-        # flatten -> [1, None, 2, 3, None]; dropna -> [1, 2, 3]
-        assert params(data) == [1, 2, 3]
-
-        # call-time kwargs override the configured params
-        assert params(data, dropna=False) == [1, None, 2, 3, None]
-
-    def test_to_list_params_to_dict(self):
-        """Test to_dict method works correctly."""
-        params = ToListParams(
-            flatten=True,
-            dropna=False,
-            unique=False,
-            use_values=True,
-            flatten_tuple_set=False,
-        )
-
-        d = params.to_dict()
-        assert d["flatten"] is True
-        assert d["dropna"] is False
-        assert d["use_values"] is True
 
 
 class TestEdgeCases:

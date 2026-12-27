@@ -193,10 +193,6 @@
       "layer": "foundation",
       "owner": "utilities"
     },
-    "lionagi.libs.credential_fields": {
-      "layer": "foundation",
-      "owner": "credential_fields"
-    },
     "lionagi.libs.nested": {
       "layer": "foundation",
       "owner": "utilities"
@@ -226,10 +222,6 @@
       "owner": "schema"
     },
     "lionagi.libs.schema.function_to_schema": {
-      "layer": "foundation",
-      "owner": "schema"
-    },
-    "lionagi.libs.schema.load_pydantic_model_from_schema": {
       "layer": "foundation",
       "owner": "schema"
     },
@@ -325,10 +317,6 @@
       "layer": "foundation",
       "owner": "primitives"
     },
-    "lionagi.ln.concurrency.resource_tracker": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
     "lionagi.ln.concurrency.task": {
       "layer": "foundation",
       "owner": "primitives"
@@ -390,10 +378,6 @@
       "owner": "primitives"
     },
     "lionagi.ln.types.operable": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
-    "lionagi.ln.types.registry": {
       "layer": "foundation",
       "owner": "primitives"
     },
@@ -617,10 +601,6 @@
       "layer": "foundation",
       "owner": "collections"
     },
-    "lionagi.protocols.generic.processor": {
-      "layer": "sdk",
-      "owner": "event_processing"
-    },
     "lionagi.protocols.generic.progression": {
       "layer": "foundation",
       "owner": "collections"
@@ -638,10 +618,6 @@
       "owner": "graph"
     },
     "lionagi.protocols.graph.node": {
-      "layer": "sdk",
-      "owner": "graph"
-    },
-    "lionagi.protocols.graph.node_factory": {
       "layer": "sdk",
       "owner": "graph"
     },
@@ -694,14 +670,6 @@
       "owner": "messages"
     },
     "lionagi.protocols.messages.message": {
-      "layer": "sdk",
-      "owner": "messages"
-    },
-    "lionagi.protocols.messages.prepare": {
-      "layer": "sdk",
-      "owner": "messages"
-    },
-    "lionagi.protocols.messages.rendering": {
       "layer": "sdk",
       "owner": "messages"
     },

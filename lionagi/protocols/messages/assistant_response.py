@@ -10,13 +10,6 @@ from .base import SenderRecipient
 from .message import Message, MessageContent, MessageRole
 
 
-def parse_assistant_response(
-    response: BaseModel | list[BaseModel] | dict | str | Any,
-) -> tuple[str, dict | list[dict]]:
-    """Extract text and raw response from Anthropic/OpenAI/Claude Code formats; returns (text, raw)."""
-    return _parse_assistant_response(response)[:2]
-
-
 def _is_tool_call(part: Any) -> bool:
     """Check the envelope or block being normalized, never a tool's arguments."""
     if not isinstance(part, dict):

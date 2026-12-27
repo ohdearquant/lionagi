@@ -1,44 +1,7 @@
 import anyio
 import pytest
 
-from lionagi.ln.concurrency import (
-    CapacityLimiter,
-    Condition,
-    Event,
-    LeakTracker,
-    Lock,
-    Queue,
-    Semaphore,
-    track_resource,
-    untrack_resource,
-)
-
-
-@pytest.mark.anyio
-async def test_queue_unbuffered_backpressure(anyio_backend):
-    # Unbuffered stream (maxsize=0) should block until receiver calls get()
-    q = Queue.with_maxsize(0)
-    got = {}
-
-    async def consumer(*, task_status=None):
-        if task_status:
-            task_status.started()
-        got["v"] = await q.get()
-
-    async with anyio.create_task_group() as tg:
-        await tg.start(consumer)
-        # put will not return until consumer receives
-        await q.put(123)
-
-    assert got["v"] == 123
-
-
-@pytest.mark.anyio
-async def test_queue_sender_receiver_properties(anyio_backend):
-    q = Queue.with_maxsize(1)
-    # Ensure we can use the raw streams without closing the queue
-    await q.sender.send("x")
-    assert await q.receiver.receive() == "x"
+from lionagi.ln.concurrency import CapacityLimiter, Event, Lock, Semaphore
 
 
 @pytest.mark.anyio
@@ -96,100 +59,6 @@ async def test_semaphore_limits_exactly(anyio_backend):
         for _ in range(6):
             tg.start_soon(w)
     assert maxc <= 2
-
-
-def test_resource_tracker_default_name_and_clear():
-    tracker = LeakTracker()
-
-    class X:
-        pass
-
-    x = X()
-    tracker.track(x, name=None, kind=None)
-    live = tracker.live()
-    assert len(live) == 1 and live[0].name.startswith("obj-")
-    tracker.clear()
-    assert tracker.live() == []
-
-
-def test_module_level_track_resource_defaults():
-    from lionagi.ln.concurrency.resource_tracker import _TRACKER
-
-    class Y:
-        pass
-
-    y = Y()
-    id_y = id(y)
-
-    track_resource(y, name="test-y", kind="Y")
-
-    # Resource should be registered in the module-level tracker
-    live_ids = {id(obj_id) for obj_id in []}  # not needed — check live() directly
-    live_names = {info.name for info in _TRACKER.live()}
-    assert "test-y" in live_names, "Resource should appear in tracker after track_resource()"
-
-    untrack_resource(y)  # should not raise
-
-    live_names_after = {info.name for info in _TRACKER.live()}
-    assert "test-y" not in live_names_after, "Resource should be removed after untrack_resource()"
-
-
-@pytest.mark.anyio
-async def test_queue_buffered_behavior(anyio_backend):
-    q = Queue.with_maxsize(3)
-
-    # Should be able to put 3 items without blocking
-    q.put_nowait(1)
-    q.put_nowait(2)
-    q.put_nowait(3)
-
-    # Fourth should raise WouldBlock
-    with pytest.raises(anyio.WouldBlock):
-        q.put_nowait(4)
-
-    # Get one item to make room
-    assert await q.get() == 1
-
-    # Now should be able to put another
-    q.put_nowait(4)
-
-    # Verify remaining items
-    assert await q.get() == 2
-    assert await q.get() == 3
-    assert await q.get() == 4
-
-
-@pytest.mark.anyio
-async def test_queue_get_nowait(anyio_backend):
-    q = Queue.with_maxsize(2)
-
-    # Empty queue should raise WouldBlock
-    with pytest.raises(anyio.WouldBlock):
-        q.get_nowait()
-
-    # Add items
-    await q.put(1)
-    await q.put(2)
-
-    # Non-blocking get should work
-    assert q.get_nowait() == 1
-    assert q.get_nowait() == 2
-
-    # Queue empty again
-    with pytest.raises(anyio.WouldBlock):
-        q.get_nowait()
-
-
-@pytest.mark.anyio
-async def test_queue_lifecycle_with_context_manager(anyio_backend):
-    async with Queue.with_maxsize(1) as q:
-        await q.put("test")
-        assert await q.get() == "test"
-    # Queue should be closed after context exit
-
-    # Trying to use closed queue should raise
-    with pytest.raises(anyio.ClosedResourceError):
-        await q.put("fail")
 
 
 @pytest.mark.anyio
@@ -319,72 +188,6 @@ async def test_event_signaling(anyio_backend):
     assert set(results) == {0, 1, 2, 3, 4}
 
 
-@pytest.mark.anyio
-async def test_condition_notify_selective(anyio_backend):
-    lock = Lock()
-    condition = Condition(lock)
-    results = []
-    waiters_ready = 0
-
-    async def waiter(n):
-        nonlocal waiters_ready
-        async with condition:
-            waiters_ready += 1
-            await condition.wait()
-            results.append(n)
-
-    async def notifier():
-        # Wait for all waiters to be ready
-        while waiters_ready < 5:
-            await anyio.sleep(0.001)
-
-        await anyio.sleep(0.01)
-        async with condition:
-            # Notify only 2 tasks
-            condition.notify(2)
-
-        await anyio.sleep(0.01)
-        async with condition:
-            # Notify all remaining
-            condition.notify_all()
-
-    async with anyio.create_task_group() as tg:
-        # Start 5 waiters
-        for i in range(5):
-            tg.start_soon(waiter, i)
-
-        # Start notifier
-        tg.start_soon(notifier)
-
-    # After TaskGroup exits, all tasks are done
-    assert len(results) == 5  # All eventually notified
-
-
-@pytest.mark.anyio
-async def test_condition_without_explicit_lock(anyio_backend):
-    condition = Condition()  # Creates its own lock
-    value = None
-
-    async def producer():
-        nonlocal value
-        await anyio.sleep(0.01)
-        async with condition:
-            value = 42
-            condition.notify()
-
-    async def consumer():
-        async with condition:
-            while value is None:
-                await condition.wait()
-            return value
-
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(producer)
-        result = await consumer()
-
-    assert result == 42
-
-
 # Tests for missing coverage lines
 
 
@@ -494,38 +297,3 @@ async def test_event_statistics(anyio_backend):
 
         # Signal the event
         event.set()
-
-
-@pytest.mark.anyio
-async def test_condition_statistics(anyio_backend):
-    condition = Condition()
-
-    # Get statistics - should not raise
-    stats = condition.statistics()
-
-    # Statistics should be a ConditionStatistics object
-    assert hasattr(stats, "tasks_waiting")
-    assert hasattr(stats, "lock_statistics")
-
-    # Initially no tasks waiting
-    assert stats.tasks_waiting == 0
-
-    # Start some waiters
-    async def waiter():
-        async with condition:
-            await condition.wait()
-
-    async with anyio.create_task_group() as tg:
-        for _ in range(2):
-            tg.start_soon(waiter)
-
-        # Give waiters time to start waiting (increased for slow CI)
-        await anyio.sleep(0.1)
-
-        # Check statistics while tasks are waiting
-        stats = condition.statistics()
-        assert stats.tasks_waiting == 2
-
-        # Notify all
-        async with condition:
-            condition.notify_all()

@@ -18,10 +18,7 @@ from .element import ID, Element, validate_order
 T = TypeVar("T", bound=Element)
 
 
-__all__ = (
-    "Progression",
-    "prog",
-)
+__all__ = ("Progression",)
 
 
 class _MembersDeque(deque):
@@ -458,7 +455,3 @@ class Progression(Element, Ordering[T], Generic[T]):
 
     def __repr__(self) -> str:
         return f"Progression(name={self.name}, order={self.order})"
-
-
-def prog(order: Any, name: str | None = None, /) -> Progression:
-    return Progression(order=order, name=name)

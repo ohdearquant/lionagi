@@ -1,7 +1,6 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-import logging
 from collections.abc import Iterable
 from typing import Any, Literal, NoReturn
 
@@ -18,10 +17,6 @@ from .assistant_response import AssistantResponse
 from .instruction import Instruction
 from .message import Message, SenderRecipient
 from .system import System
-
-DEFAULT_SYSTEM = "You are a helpful AI assistant. Let's think step by step."
-
-_log = logging.getLogger(__name__)
 
 
 def _raise_callback_errors(errors: list[BaseException]) -> NoReturn:

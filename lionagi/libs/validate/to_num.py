@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 NUM_TYPE_LITERAL = Literal["int", "float", "complex"]
 NUM_TYPES = type[int] | type[float] | type[complex] | NUM_TYPE_LITERAL
-NumericType = TypeVar("NumericType", int, float, complex)
-
 TYPE_MAP = {"int": int, "float": float, "complex": complex}
 
 PATTERNS = {

@@ -16,11 +16,10 @@ import anyio
 
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
-_sym = soft_import("lionagi.ln", ["alcall", "bcall", "to_list"])
+_sym = soft_import("lionagi.ln", ["alcall", "to_list"])
 _sym.update(soft_import("lionagi.ln._hash", ["hash_obj"]))
 _sym.update(soft_import("lionagi.ln._json_dump", ["json_dumps"]))
 alcall = _sym["alcall"]
-bcall = _sym["bcall"]
 to_list = _sym["to_list"]
 hash_obj = _sym["hash_obj"]
 json_dumps = _sym["json_dumps"]
@@ -82,20 +81,6 @@ def scenario_alcall_sync_noop_1000_conc_64() -> Callable[[], Coroutine[Any, Any,
 
         input_ = list(range(1000))
         await alcall(input_, noop, max_concurrent=64)
-
-    return _run
-
-
-def scenario_bcall_async_noop_1000_batch_50() -> Callable[[], Coroutine[Any, Any, Any]]:
-    async def _run():
-        async def noop(x):
-            await anyio.sleep(0)
-            return x
-
-        input_ = list(range(1000))
-        # Consume the generator to exercise batching path. Ensure no timeout.
-        async for _ in bcall(input_, noop, 50, max_concurrent=100, retry_timeout=None):
-            pass
 
     return _run
 
@@ -168,11 +153,6 @@ _SCENARIO_SPECS: list[
         "alcall_sync_noop_1000_conc_64",
         scenario_alcall_sync_noop_1000_conc_64,
         ("alcall",),
-    ),
-    (
-        "bcall_async_noop_1000_batch_50",
-        scenario_bcall_async_noop_1000_batch_50,
-        ("bcall",),
     ),
     ("to_list_flatten_nested_10000", scenario_to_list_flatten_nested_10000, ("to_list",)),
     (
@@ -247,7 +227,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # Run under selected backend to ensure alcall/bcall operate deterministically
+    # Run under selected backend to ensure alcall operates deterministically
     results = anyio.run(run_benchmarks_async, args.repeat, backend=args.backend)
 
     payload: dict[str, Any] = {

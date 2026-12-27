@@ -30,12 +30,6 @@ def request_schemas():
     return json.loads((FIXTURES / "request_schemas.json").read_text(encoding="utf-8"))
 
 
-def test_allowed_operations_are_one_frozen_vocabulary():
-    allowed = flow_requests.SPAWN_ALLOWED_OPERATIONS
-    assert isinstance(allowed, frozenset)
-    assert allowed == {"operate", "chat", "communicate", "ReAct"}
-
-
 @pytest.mark.parametrize("name", ["EscalationRequest", "SpawnRequest"], ids=["escalation", "spawn"])
 def test_request_schema_matches_the_captured_base(name, request_schemas):
     actual = getattr(flow_requests, name).model_json_schema()

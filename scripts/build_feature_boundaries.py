@@ -14,7 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE_RULES = {
     "lionagi.ln": ("foundation", "primitives"),
     "lionagi.libs": ("foundation", "utilities"),
-    "lionagi.libs.credential_fields": ("foundation", "credential_fields"),
     "lionagi.libs.path_safety": ("foundation", "path_safety"),
     "lionagi.libs.schema": ("foundation", "schema"),
     "lionagi.libs.validate": ("foundation", "validation"),
@@ -26,7 +25,6 @@ MODULE_RULES = {
     "lionagi.protocols.ids": ("foundation", "identity"),
     "lionagi.protocols.memory": ("contracts", "memory_contracts"),
     "lionagi.protocols.generic": ("foundation", "collections"),
-    "lionagi.protocols.generic.processor": ("sdk", "event_processing"),
     "lionagi.protocols.action": ("sdk", "tools"),
     "lionagi.protocols.graph": ("sdk", "graph"),
     "lionagi.protocols.messages": ("sdk", "messages"),

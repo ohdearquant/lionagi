@@ -480,12 +480,12 @@ def test_a_cyclic_struct_reports_unhashable_from_its_content_key():
 def test_a_cyclic_model_reports_unhashable_from_its_content_key():
     """Pydantic's ``model_dump`` refuses a model that holds itself with ``ValueError``;
     that is read as the same unhashable state and the equality path takes it."""
-    from lionagi.ln import _hash
+    from lionagi.ln import hash_obj
 
     cyclic = _CyclicModel()
     cyclic.child = cyclic
     with pytest.raises(TypeError, match="cannot key a cyclic or too deeply nested"):
-        _hash._generate_hashable_representation(cyclic)
+        hash_obj(cyclic)
 
 
 @pytest.mark.parametrize("kind", ["pydantic", "msgspec"])

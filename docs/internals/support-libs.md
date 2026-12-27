@@ -59,18 +59,3 @@ of the name and of the reason, which can repeat the module path; the error it
 is chained from carries the whole name. A bare `item_type` name is refused, a
 single name counts as a list holding it, and a union counts as each of its
 members.
-
-<a id="path-safety-contain-relative-path"></a>
-
-## libs/path_safety: `contain_relative_path`
-
-`contain_relative_path(value, root, field_name)` is the one containment
-predicate shared by workspace-relative consumers (sandbox seed-input and
-artifact-manifest paths, among others) — extend this function rather than
-writing a new local check at each call site.
-
-It rejects absolute paths (including Windows drive letters), NUL bytes, and
-`..` traversal in the raw string via `check_path_safe()`, then resolves the
-candidate against `root` (following symlinks) and rejects any result that
-escapes `root` via `contain_and_resolve()`. Raises `ValueError` on any
-violation and returns the resolved absolute `Path` on success.

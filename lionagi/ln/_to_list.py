@@ -6,10 +6,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from enum import Enum as _Enum
 from itertools import chain
-from typing import Any, ClassVar
+from typing import Any
 
 from ._hash import hash_obj
 from ._lazy_init import LazyInit
@@ -18,9 +17,9 @@ from ._structural import (
     _dataclass_structural_key,
     _is_memoryview_hash_refusal,
 )
-from .types import DataClass, Params
+from .types import DataClass
 
-__all__ = ("to_list", "ToListParams")
+__all__ = ("to_list",)
 
 _lazy = LazyInit()
 _MODEL_LIKE = None
@@ -349,24 +348,3 @@ def to_list(
         return out
 
     return processed
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
-class ToListParams(Params):
-    _func: ClassVar[Any] = to_list
-
-    flatten: bool
-    """If True, recursively flatten nested iterables."""
-    dropna: bool
-    """If True, remove None and undefined values."""
-    unique: bool
-    """If True, remove duplicates (requires flatten=True)."""
-    use_values: bool
-    """If True, extract values from enums/mappings."""
-    flatten_tuple_set: bool
-    """If True, include tuples and sets in flattening."""
-
-    def __call__(self, input_: Any, **kw) -> list:
-        """Convert parameters to a list."""
-        kwargs = {**self.default_kw(), **kw}
-        return to_list(input_, **kwargs)

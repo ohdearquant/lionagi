@@ -7,7 +7,6 @@ from pydantic import BaseModel
 from lionagi.protocols.messages.assistant_response import (
     AssistantResponse,
     AssistantResponseContent,
-    parse_assistant_response,
 )
 from lionagi.protocols.messages.base import MessageRole
 
@@ -56,166 +55,6 @@ class OpenAIResponsesAPIResponse(BaseModel):
 
 class ClaudeCodeResponse(BaseModel):
     result: str
-
-
-def test_parse_assistant_response_anthropic_format():
-    """Parsing Anthropic format with content field"""
-    response = AnthropicResponse(
-        content=[
-            AnthropicTextContent(type="text", text="Hello "),
-            AnthropicTextContent(type="text", text="world!"),
-        ]
-    )
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Hello world!"
-    assert isinstance(model_response, dict)
-    assert "content" in model_response
-
-
-def test_parse_assistant_response_anthropic_dict():
-    """Parsing Anthropic format as dictionary"""
-    response = {
-        "content": [
-            {"type": "text", "text": "First part "},
-            {"type": "text", "text": "second part"},
-        ]
-    }
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "First part second part"
-    assert model_response == response
-
-
-def test_parse_assistant_response_anthropic_string_content():
-    """Parsing Anthropic format with string content"""
-    response = {"content": "Simple string content"}
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Simple string content"
-
-
-def test_parse_assistant_response_openai_chat_format():
-    """Parsing OpenAI chat completion format with choices"""
-    response = OpenAIChatResponse(
-        choices=[
-            OpenAIChoice(message=OpenAIMessage(content="Response 1")),
-            OpenAIChoice(message=OpenAIMessage(content="Response 2")),
-        ]
-    )
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Response 1Response 2"
-    assert isinstance(model_response, dict)
-    assert "choices" in model_response
-
-
-def test_parse_assistant_response_openai_streaming():
-    """Parsing OpenAI streaming format with delta"""
-    response = OpenAIChatResponse(
-        choices=[
-            OpenAIChoice(delta=OpenAIDelta(content="Hello ")),
-        ]
-    )
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Hello "
-
-
-def test_parse_assistant_response_openai_responses_api():
-    """Parsing OpenAI responses API format with output field"""
-    response = OpenAIResponsesAPIResponse(
-        output=[
-            OpenAIOutputMessage(
-                type="message",
-                content=[
-                    OpenAIOutputText(type="output_text", text="Part 1 "),
-                    OpenAIOutputText(type="output_text", text="Part 2"),
-                ],
-            )
-        ]
-    )
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Part 1 Part 2"
-    assert isinstance(model_response, dict)
-    assert "output" in model_response
-
-
-def test_parse_assistant_response_claude_code_format():
-    """Parsing Claude Code format with result field"""
-    response = ClaudeCodeResponse(result="Claude Code response")
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Claude Code response"
-    assert isinstance(model_response, dict)
-    assert "result" in model_response
-
-
-def test_parse_assistant_response_raw_string():
-    """Parsing raw string input"""
-    response = "Simple text response"
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Simple text response"
-    assert model_response == "Simple text response"
-
-
-def test_parse_assistant_response_list_of_responses():
-    """Parsing list of multiple responses"""
-    responses = [
-        {"content": [{"type": "text", "text": "First"}]},
-        {"content": [{"type": "text", "text": " Second"}]},
-    ]
-
-    text, model_response = parse_assistant_response(responses)
-
-    assert text == "First Second"
-    assert isinstance(model_response, list)
-    assert len(model_response) == 2
-
-
-def test_parse_assistant_response_list_of_strings():
-    """Parsing list of strings"""
-    responses = ["Hello ", "world", "!"]
-
-    text, model_response = parse_assistant_response(responses)
-
-    assert text == "Hello world!"
-    assert isinstance(model_response, list)
-    assert len(model_response) == 3
-
-
-def test_parse_assistant_response_empty_content():
-    """Parsing response with empty/null content"""
-    response = OpenAIChatResponse(choices=[OpenAIChoice(message=OpenAIMessage(content=None))])
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == ""
-
-
-def test_parse_assistant_response_mixed_content_types():
-    """Parsing response with mixed content types"""
-    response = {
-        "content": [
-            {"type": "text", "text": "Text block"},
-            {"type": "image", "data": "base64..."},  # Should be ignored
-            "Plain string",
-        ]
-    }
-
-    text, model_response = parse_assistant_response(response)
-
-    assert text == "Text blockPlain string"
 
 
 def test_assistant_response_content_initialization():
@@ -491,41 +330,6 @@ def test_assistant_response_role_immutable():
     # Role should be set at class level
 
 
-@pytest.mark.parametrize(
-    ("raw", "present", "tool"),
-    [
-        ("", True, False),
-        ({"content": []}, False, False),
-        ({"content": [{"type": "thinking", "thinking": "private"}]}, False, False),
-        ({"content": [{"type": "text", "text": ""}]}, True, False),
-        ({"content": [{"type": "tool_use", "input": {"text": ""}}]}, False, True),
-        ({"content": [{"type": "server_tool_use"}, {"type": "text", "text": ""}]}, True, True),
-        ({"choices": [{"message": {"content": None}}]}, False, False),
-        ({"choices": [{"message": {"content": "", "tool_calls": []}}]}, True, False),
-        ({"choices": [{"message": {"content": "", "function_call": {"name": "x"}}}]}, True, True),
-        (
-            {"choices": [{"delta": {"tool_calls": [{"id": "x"}]}}, {"delta": {"content": ""}}]},
-            True,
-            True,
-        ),
-        ({"output": [{"type": "message", "content": [{"type": "output_text"}]}]}, False, False),
-        ({"output": [{"type": "function_call", "arguments": {"text": ""}}]}, False, True),
-        ([{"content": ""}, {"output": [{"type": "function_call"}]}], True, True),
-        ({"result": ""}, True, False),
-        ({"unknown": ""}, False, False),
-    ],
-)
-def test_blank_reply_records_supplied_text_and_calls(raw, present, tool):
-    assert parse_assistant_response(raw) == ("", raw)
-    reply = AssistantResponse.from_response(raw)
-    for copy in (reply, reply.clone(), AssistantResponse.from_dict(reply.to_dict())):
-        assert copy.response == ""
-        assert copy.model_response == raw
-        evidence = copy.metadata["reply_evidence"]
-        assert evidence["text_present"] is present
-        assert evidence["tool_call"] is tool
-
-
 def test_blank_reply_respects_unset_fields_and_preserves_nonblank_history():
     for message, supplied in [(OpenAIMessage(), False), (OpenAIMessage(content=""), True)]:
         raw = OpenAIChatResponse(choices=[OpenAIChoice(message=message)])
@@ -538,27 +342,6 @@ def test_blank_reply_respects_unset_fields_and_preserves_nonblank_history():
     assert reply.response == " first second "
     assert reply.metadata == {"model_response": raw}
     assert "reply_evidence" not in AssistantResponse(content={}).metadata
-
-
-def test_parse_assistant_response_none_values():
-    """Parsing response with None values doesn't crash"""
-    response = {"content": None}
-
-    text, model_response = parse_assistant_response(response)
-
-    # Should not crash, returns empty string
-    assert text == ""
-
-
-def test_parse_assistant_response_malformed_structure():
-    """Parsing with unexpected structure"""
-    response = {"unexpected_field": "value"}
-
-    text, model_response = parse_assistant_response(response)
-
-    # Should handle gracefully
-    assert text == ""
-    assert model_response == response
 
 
 def test_assistant_response_dataclass_slots():

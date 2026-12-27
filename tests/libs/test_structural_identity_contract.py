@@ -19,21 +19,12 @@ _EXPECTED = frozenset(
     {
         *_AUTHORITIES,
         "lionagi.ln._async_call.AlcallParams",
-        "lionagi.ln._async_call.BcallParams",
-        "lionagi.ln._to_list.ToListParams",
         "lionagi.ln.fuzzy._fuzzy_match.FuzzyMatchKeysParams",
         "lionagi.operations.types.MorphParam",
         "lionagi.operations.types.ChatParam",
         "lionagi.operations.types.InterpretParam",
         "lionagi.operations.types.ParseParam",
         "lionagi.operations.types.ActionParam",
-        "lionagi.ln.types.registry.RegistryEntry",
-        "lionagi.ln.types.registry.RegistryFragment",
-        "lionagi.ln.types.registry.RegistryOverrideRule",
-        "lionagi.ln.types.registry.RegistrySource",
-        "lionagi.ln.types.registry.RegistryRecord",
-        "lionagi.ln.types.registry.RegistryOverride",
-        "lionagi.ln.types.registry.Registry",
     }
 )
 
@@ -382,16 +373,16 @@ def test_contract_rejects_a_nested_substrate_subclass():
     assert any("NestedRogueParam: dataclass must declare eq=False" in item for item in violations)
 
 
-def test_contract_follows_parameterized_registry_bases_and_aliases():
+def test_contract_follows_imported_parameterized_and_attribute_bases():
     module = "lionagi.operations.types"
     for declaration in (
-        "from lionagi.ln.types import Registry\nclass RogueRegistry(Registry[int]): pass\n",
-        "from lionagi.ln import Registry as R\nAlias = R[int]\nclass RogueRegistry(Alias): pass\n",
-        "from lionagi.ln.types.registry import Registry as R\n"
-        "Alias: object = R[int]\nclass RogueRegistry(Alias): pass\n",
-        "import lionagi.ln as ln\nAlias = ln.Registry[int]\n"
-        "class ParentRegistry(Alias): pass\nclass RogueRegistry(ParentRegistry): pass\n",
+        "from lionagi.ln.types import Params as P\nclass Rogue(P[int]): pass\n",
+        "from lionagi.ln.types.base import Params as P\nAlias = P[int]\nclass Rogue(Alias): pass\n",
+        "from lionagi.ln.types.base import Params as P\n"
+        "Alias: object = P[int]\nclass Rogue(Alias): pass\n",
+        "import lionagi.ln.types.base as base\nAlias = base.Params[int]\n"
+        "class Parent(Alias): pass\nclass Rogue(Parent): pass\n",
     ):
         violations = _violations({module: _source(module) + "\n" + declaration})
-        assert any("RogueRegistry" in item and "unexpected=" in item for item in violations)
-        assert any("RogueRegistry: dataclass must declare eq=False" in item for item in violations)
+        assert any(".Rogue'" in item and "unexpected=" in item for item in violations)
+        assert any("Rogue: dataclass must declare eq=False" in item for item in violations)

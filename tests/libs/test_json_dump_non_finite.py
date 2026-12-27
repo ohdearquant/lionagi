@@ -10,7 +10,7 @@ import math
 import orjson
 import pytest
 
-from lionagi.ln import json_dumpb, json_dumps, json_lines_iter
+from lionagi.ln import json_dumpb, json_dumps
 from lionagi.ln._hash import compute_hash
 from lionagi.protocols.generic.element import Element
 
@@ -64,13 +64,6 @@ def test_safe_fallback_does_not_suppress_the_error():
         json_dumps({"v": float("inf")}, safe_fallback=True, check_non_finite=True)
 
 
-def test_ndjson_stream_rejects_non_finite():
-    stream = json_lines_iter([{"a": 1.0}, {"b": float("inf")}], check_non_finite=True)
-    assert next(stream) == b'{"a":1.0}\n'
-    with pytest.raises(ValueError, match="non-finite float"):
-        next(stream)
-
-
 def test_compute_hash_does_not_check_and_collides_on_non_finite():
     """Hashing does not pay for the check, so inf and None still hash alike.
 
@@ -105,12 +98,6 @@ def test_check_is_off_by_default_and_orjson_behaviour_stands(bad):
     """
     assert json_dumps({"v": bad}) == '{"v":null}'
     assert json_dumpb({"v": bad}) == b'{"v":null}'
-
-
-def test_ndjson_stream_does_not_check_by_default():
-    stream = json_lines_iter([{"a": 1.0}, {"b": float("inf")}])
-    assert next(stream) == b'{"a":1.0}\n'
-    assert next(stream) == b'{"b":null}\n'
 
 
 # orjson.Fragment is an opaque boundary the check cannot see past

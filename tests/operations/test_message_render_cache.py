@@ -215,13 +215,11 @@ def test_json_safe_content_untracked_mutable_walk_runs_once_per_revision(monkeyp
     assert len(calls) == 1
 
 
-def test_message_deepcopy_pickle_and_prepare_roundtrip():
+def test_message_deepcopy_and_pickle_roundtrip():
     import copy
     import pickle
 
-    from lionagi.protocols.generic.pile import Pile
     from lionagi.protocols.messages.instruction import Instruction, InstructionContent
-    from lionagi.protocols.messages.prepare import prepare_messages_for_chat
 
     content = InstructionContent(
         instruction="copy me",
@@ -236,8 +234,6 @@ def test_message_deepcopy_pickle_and_prepare_roundtrip():
 
     restored = pickle.loads(pickle.dumps(message))
     assert restored.rendered == message.rendered
-
-    assert prepare_messages_for_chat(Pile(), new_instruction=message) is not None
 
     # The copy tracks revisions independently of the original.
     revision = duplicate.content._render_revision

@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 from lionagi.ln import json_dumps
-from lionagi.ln._async_call import BcallParams
 from lionagi.ln.types import (
     DataClass,
     ModelConfig,
@@ -1181,8 +1180,6 @@ def test_legacy_empty_collapse_never_absorbs_false_or_zero():
 
 
 def test_inherited_configs_resolve_the_declaring_allowlisted_owner():
-    assert BcallParams._is_sentinel(None)
-    assert not BcallParams._is_sentinel("")
     assert MorphParam._is_sentinel(None)
     assert not MorphParam._is_sentinel("")
     assert ActionResponseContent._is_sentinel(None)

@@ -18,8 +18,8 @@ from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 
 if TYPE_CHECKING:
+    from lionagi.runtime import Result
     from lionagi.runtime.actor import Context, Run
-    from lionagi.runtime.record import Result
 
     from .branch import Branch
 

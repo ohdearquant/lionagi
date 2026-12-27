@@ -6,10 +6,7 @@ from pydantic import BaseModel
 
 from lionagi._errors import ValidationError
 from lionagi.ln.fuzzy._fuzzy_match import FuzzyMatchKeysParams
-from lionagi.ln.fuzzy._fuzzy_validate import (
-    fuzzy_validate_mapping,
-    fuzzy_validate_pydantic,
-)
+from lionagi.ln.fuzzy._fuzzy_validate import fuzzy_validate_mapping
 
 
 # Test models
@@ -27,116 +24,6 @@ class NestedModel(BaseModel):
 class OptionalModel(BaseModel):
     required: str
     optional: str = "default"
-
-
-class TestFuzzyValidatePydantic:
-    """Test fuzzy_validate_pydantic function (lines 27-54)."""
-
-    def test_valid_json_string(self):
-        """Test basic valid JSON string validation."""
-        text = '{"name": "Alice", "age": 30, "email": "alice@example.com"}'
-        result = fuzzy_validate_pydantic(text, SimpleModel)
-        assert isinstance(result, SimpleModel)
-        assert result.name == "Alice"
-        assert result.age == 30
-        assert result.email == "alice@example.com"
-
-    def test_extract_json_exception(self):
-        """Test extract_json raising exception (lines 29-30)."""
-        # Pass None to cause extract_json to fail
-        with pytest.raises(ValidationError, match="Failed to extract valid JSON"):
-            fuzzy_validate_pydantic(None, SimpleModel)
-
-    def test_json_with_fuzzy_parse(self):
-        """Test fuzzy parsing enabled (line 28)."""
-        text = "```json\n{name: 'Bob', age: 25, email: 'bob@example.com'}\n```"
-        result = fuzzy_validate_pydantic(text, SimpleModel, fuzzy_parse=True)
-        assert result.name == "Bob"
-        assert result.age == 25
-
-    def test_invalid_json_raises_validation_error(self):
-        """Test extraction failure raises ValidationError (lines 29-32)."""
-        text = "This is not JSON at all"
-        # extract_json returns [] for non-JSON text, which causes validation to fail
-        with pytest.raises(ValidationError, match="Validation failed"):
-            fuzzy_validate_pydantic(text, SimpleModel, fuzzy_parse=False)
-
-    def test_fuzzy_match_default_params(self):
-        """Test fuzzy match with None params (lines 36-39)."""
-        # Use keys that need fuzzy matching
-        text = '{"nam": "Charlie", "ag": 35, "emal": "charlie@example.com"}'
-        result = fuzzy_validate_pydantic(
-            text, SimpleModel, fuzzy_match=True, fuzzy_match_params=None
-        )
-        assert result.name == "Charlie"
-        assert result.age == 35
-        assert result.email == "charlie@example.com"
-
-    def test_fuzzy_match_with_dict_params(self):
-        """Test fuzzy match with dict params (lines 40-43)."""
-        text = '{"nam": "David", "ag": 40, "emal": "david@example.com"}'
-        result = fuzzy_validate_pydantic(
-            text,
-            SimpleModel,
-            fuzzy_match=True,
-            fuzzy_match_params={
-                "similarity_threshold": 0.7,
-                "handle_unmatched": "remove",
-            },
-        )
-        assert result.name == "David"
-        assert result.age == 40
-
-    def test_fuzzy_match_with_params_instance(self):
-        """Test fuzzy match with FuzzyMatchKeysParams instance (lines 44-45)."""
-        text = '{"nam": "Eve", "ag": 28, "emal": "eve@example.com"}'
-        params = FuzzyMatchKeysParams(similarity_threshold=0.75, handle_unmatched="remove")
-        result = fuzzy_validate_pydantic(
-            text, SimpleModel, fuzzy_match=True, fuzzy_match_params=params
-        )
-        assert result.name == "Eve"
-        assert result.age == 28
-
-    def test_fuzzy_match_invalid_params_type(self):
-        """Test invalid fuzzy_match_params type raises TypeError (lines 46-49)."""
-        text = '{"name": "Frank", "age": 50, "email": "frank@example.com"}'
-        with pytest.raises(
-            TypeError,
-            match="fuzzy_keys_params must be a dict or FuzzyMatchKeysParams instance",
-        ):
-            fuzzy_validate_pydantic(
-                text,
-                SimpleModel,
-                fuzzy_match=True,
-                fuzzy_match_params="invalid",
-            )
-
-    def test_model_validation_failure(self):
-        """Test model validation failure raises ValidationError (lines 51-54)."""
-        # Missing required field
-        text = '{"name": "George", "age": 45}'
-        with pytest.raises(ValidationError, match="Validation failed"):
-            fuzzy_validate_pydantic(text, SimpleModel)
-
-    def test_model_validation_type_error(self):
-        """Test model validation with wrong types (lines 51-54)."""
-        text = '{"name": "Henry", "age": "not_a_number", "email": "henry@example.com"}'
-        with pytest.raises(ValidationError, match="Validation failed"):
-            fuzzy_validate_pydantic(text, SimpleModel)
-
-    def test_no_fuzzy_match(self):
-        """Test without fuzzy matching (fuzzy_match=False)."""
-        text = '{"name": "Iris", "age": 32, "email": "iris@example.com"}'
-        result = fuzzy_validate_pydantic(text, SimpleModel, fuzzy_match=False)
-        assert result.name == "Iris"
-        assert result.age == 32
-
-    def test_nested_model_validation(self):
-        """Test with nested model structures."""
-        text = '{"user": {"id": 1, "name": "Jack"}, "status": "active"}'
-        result = fuzzy_validate_pydantic(text, NestedModel)
-        assert result.user == {"id": 1, "name": "Jack"}
-        assert result.status == "active"
 
 
 class TestFuzzyValidateMapping:
