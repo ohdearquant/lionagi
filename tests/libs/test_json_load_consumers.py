@@ -8,22 +8,15 @@ import orjson
 import pytest
 
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
-from lionagi.models.hashable_model import HashableModel
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.graph.node import Node
 
 
-class _FloatValues(HashableModel):
-    values: list[float]
-
-
-@pytest.mark.parametrize("consumer", ("hashable-model", "element", "minimal-yaml"))
+@pytest.mark.parametrize("consumer", ("element", "minimal-yaml"))
 @pytest.mark.parametrize("token", ("NaN", "Infinity", "-Infinity", "1e999"))
 def test_native_json_consumers_keep_refusing_non_finite_documents(consumer, token):
     with pytest.raises(orjson.JSONDecodeError):
-        if consumer == "hashable-model":
-            _FloatValues.from_dict('{"values":[' + token + "]}", mode="json")
-        elif consumer == "element":
+        if consumer == "element":
             Element.from_json('{"metadata":{"value":' + token + "}}")
         else:
             minimal_yaml('{"value":' + token + "}")

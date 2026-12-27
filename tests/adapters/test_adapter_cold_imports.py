@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Pydantic spec adapter works in a process where ``lionagi.models`` cannot be imported."""
+"""A declaration loads nothing it does not use, and the Pydantic adapter no operation."""
 
 import subprocess
 import sys
@@ -51,7 +51,7 @@ _MODEL = (
 )
 
 _NEUTRAL = ("pydantic", "sqlalchemy", "lionhub", "lionagi.studio", "openai", "anthropic")
-_LEGACY = ("lionagi.models",)
+_ABOVE = ("lionagi.operations", "lionagi.conversation", "lionagi.session")
 
 
 def _run(body, blocked):
@@ -65,36 +65,20 @@ def _run(body, blocked):
 @pytest.mark.parametrize(
     ("body", "blocked"),
     [
-        pytest.param(_DECLARE, _NEUTRAL + _LEGACY, id="declaration"),
-        pytest.param(_ADAPTER, _LEGACY, id="adapter"),
-        pytest.param(_FIELD, _LEGACY, id="field"),
-        pytest.param(_MODEL, _LEGACY, id="model"),
+        pytest.param(_DECLARE, _NEUTRAL + _ABOVE, id="declaration"),
+        pytest.param(_ADAPTER, _ABOVE, id="adapter"),
+        pytest.param(_FIELD, _ABOVE, id="field"),
+        pytest.param(_MODEL, _ABOVE, id="model"),
     ],
 )
-def test_each_step_runs_without_the_legacy_models(body, blocked):
+def test_each_step_runs_without_what_it_does_not_use(body, blocked):
     result = _run(body, blocked)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "cold-ok"
 
 
-@pytest.mark.parametrize(
-    "module",
-    [
-        "lionagi.models",
-        "lionagi.models._build_model",
-        "lionagi.models.field_model",
-        "lionagi.adapters.spec_adapters._pydantic_model",
-    ],
-)
-def test_either_side_can_be_imported_first(module):
-    # The legacy models import the adapter package, so a cycle would fail in one order only.
-    result = _run(f"import {module}", ())
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "cold-ok"
-
-
 def test_the_block_sees_an_import_that_the_caller_catches():
-    body = "try:\n    import lionagi.models\nexcept ImportError:\n    pass\n"
-    result = _run(body, _LEGACY)
+    body = "try:\n    import lionagi.operations\nexcept ImportError:\n    pass\n"
+    result = _run(body, _ABOVE)
     assert result.returncode != 0
-    assert "AssertionError: ['lionagi.models']" in result.stderr
+    assert "AssertionError: ['lionagi.operations']" in result.stderr

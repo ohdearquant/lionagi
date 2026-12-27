@@ -7,8 +7,8 @@ from pydantic import BaseModel
 
 
 def test_pydantic_class_callers_keep_classes_instances_and_rejections():
+    from lionagi.adapters.spec_adapters._pydantic_model import build_model_type
     from lionagi.libs.validate.common_field_validators import validate_model_to_type
-    from lionagi.models._build_model import build_model_type
 
     class Choice(BaseModel):
         answer: int = 3

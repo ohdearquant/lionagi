@@ -371,13 +371,6 @@ def test_a_nested_owner_keeps_its_own_to_dict_projection():
     assert "lion_class" in projected["inner"]["metadata"], projected
 
 
-def test_a_nested_model_omits_an_unset_rather_than_failing_to_serialize():
-    from lionagi.models.note import Note
-
-    projected = _OwnerToDictHolder(inner=Note(**{"a": Unset, "b": 1})).to_dict(mode="json")
-    assert projected["inner"] == {"b": 1}, projected
-
-
 @dataclass(frozen=True)
 class _PerModeParams(Params):
     """A subclass that renders one field differently per mode, as the contract allows."""

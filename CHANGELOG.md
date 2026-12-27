@@ -91,6 +91,11 @@ final. The entries say what differs from 1.6.0.
   `lionagi.types` and `lionagi.protocols.types`, with the second names `UNDEFINED` and `hash_dict`. A Branch or a
   Session that 1.x saved still loads. `docs/migration/1.x-to-2.0.0-code.md` says where each name is.
 
+- `lionagi.models`: `FieldModel`, `OperableModel`, `HashableModel`, `SchemaModel` and `Note`. A field is a
+  `Spec`, a form is a pydantic model, and a flow's context is a `dict`. `field_models=` refuses what is not a `Spec`.
+  `Instruct`, `Reason` and the action models keep their fields and have pydantic's own methods, without `to_dict`,
+  `from_dict` and `to_json`.
+
 - The process-group functions of `lionagi.ln`, such as `terminate_process_group`, and `OperationManager`. Start a
   command with `start_new_session=True` and end its group with `os.killpg`. Register an operation on a Session.
 
@@ -124,6 +129,10 @@ final. The entries say what differs from 1.6.0.
   variables, the names under `pass` and the one login it signs in with. A launch whose login cannot
   be settled does not start, and the error names the variable. The default, `inherit`, hands an agent
   what it is handed today.
+
+- `li agent --no-access`, and `no_access: true` in an agent profile: a run on the Antigravity CLI
+  (`gemini-cli`) whose agent and subagents have no file, command, URL or MCP tool. Web search,
+  subagents, swarm and timers still answer. Any other model, `yolo` and `bypass` refuse it.
 
 - `li doctor --child-env [PROVIDER]` names the variables an agent would no longer inherit under the
   allow-list, and the launches it would stop, without starting one. It never shows a value.

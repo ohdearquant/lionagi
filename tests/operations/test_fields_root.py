@@ -1,31 +1,29 @@
-"""Tests for lionagi.operations.fields imports, __getattr__ field generation, and __all__ exports."""
-
-import threading
+"""Tests for lionagi.operations.fields imports, field constants and __all__ exports."""
 
 import pytest
 
 
 @pytest.mark.parametrize("nullable", [False, True])
-def test_listable_action_required_uses_last_validator_and_explicit_defaults(nullable):
-    from lionagi.models import OperableModel
+def test_a_listable_action_required_takes_the_list_validator_and_its_defaults(nullable):
+    from lionagi.adapters.spec_adapters import PydanticSpecAdapter
+    from lionagi.ln.types import Operable
     from lionagi.operations.fields import get_default_field
 
     field = get_default_field("action_required", listable=True, nullable=nullable)
-    info = field.create_field()
-    model = OperableModel(extra_fields=[field]).new_model("ListableActionRequired")
+    info = PydanticSpecAdapter.create_field(field)
+    model = PydanticSpecAdapter.create_model(Operable((field,)), "ListableActionRequired")
 
     assert info.annotation == (list[bool] | None if nullable else list[bool])
-    assert not info.is_required()
-    if nullable:
-        assert info.default is None
-        assert info.default_factory is None
-        assert model().action_required is None
-    else:
-        assert info.default_factory is list
-        assert model().action_required == []
+    assert model().action_required == (None if nullable else [])
     assert model(action_required=[True, True, False]).action_required == [True, False]
-    with pytest.raises(ValueError, match="Duplicate metadata key: validator"):
-        field.to_spec()
+
+
+@pytest.mark.parametrize("kind", ["action_requests", "action_responses", "instruct", "reason"])
+def test_asking_for_a_list_gives_a_list_and_asking_for_one_gives_one(kind):
+    from lionagi.operations.fields import get_default_field
+
+    assert get_default_field(kind, listable=True).is_listable
+    assert not get_default_field(kind, listable=False).is_listable
 
 
 class TestImports:
@@ -166,12 +164,13 @@ class TestFieldGeneration:
     )
     def test_field_constants_have_explicit_golden_shape(self, constant, name, base, listable):
         import lionagi.operations.fields as fields
+        from lionagi.adapters.spec_adapters import PydanticSpecAdapter
 
         field = getattr(fields, constant)
         expected = bool if base == "bool" else getattr(fields, base)
         if listable:
             expected = list[expected]
-        info = field.create_field()
+        info = PydanticSpecAdapter.create_field(field)
 
         assert field.name == name
         assert field.is_listable is listable
@@ -215,59 +214,6 @@ class TestFieldGeneration:
         assert isinstance(Instruct, type)
         assert isinstance(Reason, type)
         assert callable(get_default_field)
-
-
-def test_first_concurrent_field_access_returns_one_object(monkeypatch):
-    import lionagi.operations.fields as fields_module
-
-    name = "LIST_INSTRUCT_FIELD_MODEL"
-    fields_module.__dict__.pop(name, None)
-    first_entered = threading.Event()
-    second_attempting = threading.Event()
-    second_entered = threading.Event()
-    release_first = threading.Event()
-    built: list[object] = []
-    results: list[object] = []
-
-    def build(_field_name, **_kwargs):
-        value = object()
-        built.append(value)
-        if len(built) == 1:
-            first_entered.set()
-            assert release_first.wait(timeout=2)
-        else:
-            second_entered.set()
-        return value
-
-    monkeypatch.setattr(fields_module, "get_default_field", build)
-
-    def read_constant(attempting=None):
-        if attempting is not None:
-            attempting.set()
-        results.append(getattr(fields_module, name))
-
-    first = threading.Thread(target=read_constant)
-    second = threading.Thread(target=read_constant, args=(second_attempting,))
-    try:
-        first.start()
-        assert first_entered.wait(timeout=2)
-        second.start()
-        assert second_attempting.wait(timeout=2)
-        assert not second_entered.wait(timeout=0.5)
-        release_first.set()
-        first.join(timeout=2)
-        second.join(timeout=2)
-
-        assert not first.is_alive()
-        assert not second.is_alive()
-        assert len(built) == 1
-        assert len(results) == 2
-        assert results[0] is results[1]
-    finally:
-        release_first.set()
-        first.join(timeout=2)
-        second.join(timeout=2)
-        fields_module.__dict__.pop(name, None)
 
 
 if __name__ == "__main__":

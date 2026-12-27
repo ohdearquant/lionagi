@@ -8,11 +8,10 @@ from collections.abc import Iterable
 from types import UnionType
 from typing import Any, ForwardRef, Literal, get_args, get_origin
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lionagi.libs.schema.extract_docstring import extract_docstring
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
-from lionagi.models import SchemaModel
 
 py_json_msp = {
     "str": "string",
@@ -34,7 +33,15 @@ _GENERICS = frozenset(
 _NO_ITEMS = ((),)
 
 
-class FunctionSchema(SchemaModel):
+class FunctionSchema(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+        validate_assignment=True,
+        extra="forbid",
+        arbitrary_types_allowed=True,
+        use_enum_values=True,
+    )
+
     name: str
     description: str | None = Field(
         None,
@@ -75,8 +82,7 @@ class FunctionSchema(SchemaModel):
             raise ValueError(f"Invalid model type: {v}") from None
 
     def to_dict(self):
-        dict_ = super().to_dict()
-        return {"type": "function", "function": dict_}
+        return {"type": "function", "function": self.model_dump()}
 
 
 def _last_name(node: ast.AST) -> str | None:

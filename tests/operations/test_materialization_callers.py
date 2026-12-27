@@ -9,7 +9,6 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi.ln.types import Operable, Spec
-from lionagi.models import FieldModel
 from lionagi.operations.operate.operate import _specs_from_fields
 from lionagi.operations.operate.operative import Operative
 from lionagi.operations.operate.step import Step
@@ -74,8 +73,8 @@ def test_structure_dict_mode_returns_original_schema_and_projects_only_declared_
 
 
 @pytest.mark.parametrize("route", ["step", "operate"])
-def test_mixed_field_models_keep_first_slot_and_last_declaration_without_warning(route):
-    first = FieldModel(int, name="value", default=1)
+def test_repeated_field_models_keep_first_slot_and_last_declaration_without_warning(route):
+    first = Spec(int, name="value", default=1)
     middle = Spec(str, name="label", default="kept")
     last = Spec(int, name="value", default=2)
 
@@ -93,11 +92,11 @@ def test_mixed_field_models_keep_first_slot_and_last_declaration_without_warning
     assert declarations[1] is middle
 
 
-def test_step_explicit_fields_take_precedence_over_legacy_container():
+def test_step_explicit_fields_take_precedence_over_field_models():
     canonical = Spec(int, name="value", default=2)
 
     operative = Step.request_operative(
-        fields={"value": canonical}, field_models=[FieldModel(str, name="ignored")]
+        fields={"value": canonical}, field_models=[Spec(str, name="ignored")]
     )
 
     assert operative.operable.__op_fields__ == (canonical,)

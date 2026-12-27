@@ -350,6 +350,31 @@ name where the path is gone, so a collection that holds one loads too. Tests hol
 has warned of them. ADR-0145 D3 holds for the final 2.0.0: a 1.6.x released before the end of January 2027 warns of
 each path.
 
+## Amendment 11 (2026-12-27): a field is a `Spec`, a form is a pydantic model
+
+`lionagi.models` leaves, with every name in it: `FieldModel`, `OperableModel`, `HashableModel`, `SchemaModel`
+and `Note`. The runtime never used them. The operations did, for things pydantic, `Spec`
+and a `dict` already do, so a reader had two ways to declare a field and four base classes for a form.
+
+- **A field** is a `Spec`. `get_default_field` returns one, and `field_models=` takes nothing else: any other entry is a
+  `TypeError`. `Step.request_operative` used to leave such an entry out without a word.
+- **A form** (`Instruct`, `Reason`, `ActionRequestModel`, `ActionResponseModel`, `FunctionSchema` and those of `ReAct`) is a
+  `pydantic.BaseModel` with the settings `HashableModel` gave it. Its fields and its JSON schema are as before, so a model is
+  asked the same. `to_dict`, `from_dict`, `to_json` and `from_json` leave with the base class.
+- **A flow's context** is a `dict`.
+
+**What shows that a model is asked the same.** The schemas of 105 declarations were recorded before the change and compared
+after it. 87 are equal, among them each one that `operate`, `Step` and `ReAct` make. The other 18 are
+`get_default_field(kind, listable=True)`: for the two kinds that are lists already it gave a single value, and for
+`action_required` it raised. It gives a list now.
+
+**Records this changes.** ADR-0145 D1 kept `FieldModel` and `OperableModel` through 2.0.0, and no longer does. ADR-0119 D4
+kept `HashableModel` under its name, and ADR-0050 describes it and `Note`: both now hold for `DataClass`, `Params`, `Meta` and
+`Spec` only. Where ADR-0011, 0012, 0022 and 0086 show a form on `HashableModel` or `SchemaModel`, read `BaseModel`, and for
+`list[FieldModel | Spec]` read `list[Spec]`. In ADR-0023 the shared `Note` is a `dict`.
+
+**The warning** is that of Amendment 10: the same 1.6.x warns of these names.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,

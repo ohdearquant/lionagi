@@ -222,7 +222,8 @@ through 2.0.0 sets no later removal date.
 | `Branch` constructor arguments `system_template` and `system_template_context` | Keep both inert inputs through 2.0.0. Omit them and render any intended content before the call. The warnings name no date. Apply D3 in 1.5.0 or a later 1.x release with the first minor release after 2.0.0 that follows the shipped warning as the removal target. | [`lionagi/session/branch.py`:160–180][src-32], [L191–213][src-33] |
 
 Reject removed arguments by name and reject obsolete positional forms. Never shift an existing
-argument into a different slot or swallow a removed name through `**kwargs`. Retain the
+argument into a different slot or swallow a removed name through `**kwargs`. **Superseded by
+[ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 11:** both leave in 2.0.0. Retain the
 compatibility materializations `FieldModel` and `OperableModel` through 2.0.0. They remain
 in use in [`lionagi/operations/ReAct/ReAct.py`:273–293][src-34] and
 [`lionagi/adapters/spec_adapters/pydantic_field.py`:67–69][src-35].

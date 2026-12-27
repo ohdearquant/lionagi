@@ -19,7 +19,6 @@ MODULE_RULES = {
     "lionagi.libs.schema": ("foundation", "schema"),
     "lionagi.libs.validate": ("foundation", "validation"),
     "lionagi.migration": ("foundation", "compatibility"),
-    "lionagi.models": ("foundation", "models"),
     "lionagi.protocols": ("sdk", "protocols"),
     "lionagi.protocols._concepts": ("contracts", "protocol_contracts"),
     "lionagi.protocols.context_providers": ("contracts", "context_contracts"),

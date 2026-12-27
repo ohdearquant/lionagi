@@ -51,7 +51,6 @@ if TYPE_CHECKING:
     from lionagi.hooks.bus import HookBus
     from lionagi.ln import AlcallParams
     from lionagi.ln.types import Operable, Spec
-    from lionagi.models import FieldModel
     from lionagi.operations.fields import ActionResponseModel, Instruct
     from lionagi.operations.operate.operative import Operative
     from lionagi.operations.types import ChatParam, Middle
@@ -973,7 +972,7 @@ class Branch(Element, Relational):
         chat_model: Model | None = None,
         parse_model: Model | None = None,
         response_format: type[BaseModel] | BaseModel | None = None,
-        field_models: list[FieldModel | Spec] | None = None,
+        field_models: list[Spec] | None = None,
         reason: bool = False,
         actions: bool = False,
         tools: ToolRef | None = None,

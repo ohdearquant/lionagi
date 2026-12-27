@@ -1,6 +1,6 @@
 # Support libraries — design notes
 
-Rationale for `lionagi/libs/`, `lionagi/models/` and the top-level `lionagi/*.py` modules that a
+Rationale for `lionagi/libs/` and the top-level `lionagi/*.py` modules that a
 maintainer needs but that doesn't belong as an in-source essay. Source points here with
 `# See docs/internals/support-libs.md#<anchor>`.
 
@@ -74,19 +74,3 @@ It rejects absolute paths (including Windows drive letters), NUL bytes, and
 candidate against `root` (following symlinks) and rejects any result that
 escapes `root` via `contain_and_resolve()`. Raises `ValueError` on any
 violation and returns the resolved absolute `Path` on success.
-
-<a id="config-liveness-timeouts"></a>
-
-## models/field_model: `FieldModel.to_spec`
-
-`to_spec()` forwards every metadata entry as-is so unknown keys survive, an
-explicit `default=None` is preserved (not gated on `is not None`), and
-`json_schema_extra` stays a nested value rather than being flattened into
-field-level kwargs (a `"default"` key inside it must never become the
-runtime default).
-
-Metadata is passed as a `Meta` tuple, not `**kwargs`, so a key that collides
-with a `Spec.__init__` parameter (`self` / `base_type` / `metadata`) survives
-instead of raising. `nullable`/`listable` are derived flags: supply them
-explicitly and drop any stored duplicates so `CommonMeta.prepare()` sees each
-key exactly once.

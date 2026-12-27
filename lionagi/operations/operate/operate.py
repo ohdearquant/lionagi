@@ -8,7 +8,6 @@ from pydantic import BaseModel, JsonValue
 
 from lionagi.ln import AlcallParams, is_pydantic_model_class
 from lionagi.ln.types import Spec
-from lionagi.models import FieldModel
 from lionagi.protocols.generic import Progression
 from lionagi.protocols.messages import Instruction, SenderRecipient
 
@@ -36,14 +35,10 @@ def _specs_from_fields(field_models: list) -> dict | None:
         return None
     fields_dict = {}
     for fm in field_models:
-        if isinstance(fm, FieldModel):
-            spec = fm.to_spec()
-        elif isinstance(fm, Spec):
-            spec = fm
-        else:
-            raise TypeError(f"Expected FieldModel or Spec, got {type(fm)}")
-        if spec.name:
-            fields_dict[spec.name] = spec
+        if not isinstance(fm, Spec):
+            raise TypeError(f"Expected Spec, got {type(fm)}")
+        if fm.name:
+            fields_dict[fm.name] = fm
     return fields_dict or None
 
 
@@ -73,7 +68,7 @@ def prepare_operate_kw(
     call_params: AlcallParams | None = None,
     action_strategy: Literal["sequential", "concurrent"] = "concurrent",
     verbose_action: bool = False,
-    field_models: list[FieldModel | Spec] | None = None,
+    field_models: list[Spec] | None = None,
     clear_messages: bool = False,
     middle: Middle | None = None,
     **kwargs,
@@ -162,7 +157,7 @@ async def operate(
     skip_validation: bool = False,
     clear_messages: bool = False,
     reason: bool = False,
-    field_models: list[FieldModel | Spec] | None = None,
+    field_models: list[Spec] | None = None,
     operative: Union["Operative", None] = None,
     middle: Middle | None = None,
 ) -> BaseModel | dict | str | None:

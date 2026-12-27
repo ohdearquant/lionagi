@@ -309,10 +309,10 @@ class TestHandleFieldModels:
         assert result == []
 
     def test_with_field_models_only(self):
-        from lionagi.models.field_model import FieldModel
+        from lionagi.ln.types import Spec
         from lionagi.operations.ReAct.ReAct import handle_field_models
 
-        fm = FieldModel(name="test_field")
+        fm = Spec(str, name="test_field")
         result = handle_field_models([fm], None)
         assert len(result) == 1
         assert result[0] is fm
@@ -369,12 +369,12 @@ class TestHandleFieldModels:
     def test_intermediate_options_with_existing_field_models(self):
         from pydantic import BaseModel
 
-        from lionagi.models.field_model import FieldModel
+        from lionagi.ln.types import Spec
         from lionagi.operations.ReAct.ReAct import handle_field_models
 
         class Extra(BaseModel):
             x: int = 0
 
-        fm = FieldModel(name="existing")
+        fm = Spec(str, name="existing")
         fms = handle_field_models([fm], Extra)
         assert len(fms) == 2

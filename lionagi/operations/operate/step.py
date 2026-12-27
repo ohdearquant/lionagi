@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Literal
 
 from lionagi.ln.types import Operable, Spec
 
-from ..fields import _get_default_spec
+from ..fields import (
+    ACTION_REQUESTS_FIELD,
+    ACTION_REQUIRED_FIELD,
+    ACTION_RESPONSES_FIELD,
+    REASON_FIELD,
+)
 from .operative import Operative
 
 if TYPE_CHECKING:
@@ -55,29 +60,22 @@ class Step:
         name = name or operative_name
 
         if field_models and not fields:
-            from lionagi.models import FieldModel
-
             fields = {}
-            for fm in field_models:
-                if isinstance(fm, FieldModel):
-                    spec = fm.to_spec()
-                elif isinstance(fm, Spec):
-                    spec = fm
-                else:
-                    continue
+            for spec in field_models:
+                if not isinstance(spec, Spec):
+                    raise TypeError(f"Expected Spec, got {type(spec)}")
                 if spec.name:
                     fields[spec.name] = spec
 
         fields_dict = {}
 
         if reason:
-            reason_spec = _get_default_spec("reason")
-            fields_dict["reason"] = reason_spec
+            fields_dict["reason"] = REASON_FIELD
 
         if actions:
-            fields_dict["action_required"] = _get_default_spec("action_required")
-            fields_dict["action_requests"] = _get_default_spec("action_requests")
-            fields_dict["action_responses"] = _get_default_spec("action_responses")
+            fields_dict["action_required"] = ACTION_REQUIRED_FIELD
+            fields_dict["action_requests"] = ACTION_REQUESTS_FIELD
+            fields_dict["action_responses"] = ACTION_RESPONSES_FIELD
 
         if fields:
             for field_name, spec in fields.items():

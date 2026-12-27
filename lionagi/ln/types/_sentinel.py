@@ -106,9 +106,6 @@ _CollapseAxis = Literal["none", "empty"]
 LEGACY_SENTINEL_COLLAPSE_ALLOWLIST: Final[frozenset[tuple[str, _CollapseAxis]]] = frozenset(
     {
         ("lionagi.ln._async_call.AlcallParams._config", "none"),
-        ("lionagi.models.field_model.FieldModel._config", "none"),
-        ("lionagi.models.note._strip_sentinels", "none"),
-        ("lionagi.models.note._strip_sentinels", "empty"),
         ("lionagi.operations.fields.Instruct.handle", "none"),
         ("lionagi.operations.fields.Instruct.handle", "empty"),
         ("lionagi.operations.types.MorphParam._config", "none"),

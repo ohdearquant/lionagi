@@ -79,7 +79,7 @@ def test_operator_message_records_rendered_into_op_breadcrumb():
     executor._prepare_operation(op)
 
     assert op.metadata["rendered_into_op"] == str(op.id)
-    entry = executor.context.content["operator_messages"][0]
+    entry = executor.context["operator_messages"][0]
     assert entry["rendered_into_op"] == str(op.id)
 
 
@@ -144,8 +144,8 @@ def test_consume_once_new_message_queued_between_ops_renders_into_next_op_only()
 
     # Simulate the control poller appending a new message mid-run (ADR-0069 D3)
     # between op1's prep and op2's prep.
-    existing = executor.context.content.get("operator_messages", [])
-    executor.context.content["operator_messages"] = [*existing, {"ts": 2.0, "text": "second steer"}]
+    existing = executor.context.get("operator_messages", [])
+    executor.context["operator_messages"] = [*existing, {"ts": 2.0, "text": "second steer"}]
 
     executor._prepare_operation(op2)
     instr2 = op2.parameters["instruction"]
@@ -250,7 +250,7 @@ def test_steer_appended_after_prepare_is_caught_by_invoke_time_recheck():
 
     # A steer lands after op2's prepare already ran, mirroring the control
     # poller appending mid-run (ADR-0069 D3) after op2's slot passed.
-    executor.context.content["operator_messages"] = [{"ts": 1.0, "text": "late steer"}]
+    executor.context["operator_messages"] = [{"ts": 1.0, "text": "late steer"}]
 
     # The invoke-time recheck (called by _execute_operation immediately
     # before `await operation.invoke()`) must still catch it.
@@ -313,8 +313,8 @@ async def test_operator_steer_injected_at_own_started_callback_still_renders():
             return
         executor = executor_ref.get("executor")
         if executor is not None:
-            existing = executor.context.content.get("operator_messages", [])
-            executor.context.content["operator_messages"] = [
+            existing = executor.context.get("operator_messages", [])
+            executor.context["operator_messages"] = [
                 *existing,
                 {"ts": 1.0, "text": "steer during op2 start"},
             ]

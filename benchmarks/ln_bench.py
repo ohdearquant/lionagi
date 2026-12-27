@@ -127,7 +127,7 @@ def scenario_to_list_flatten_unique_2000_mixed() -> Callable[[], Coroutine[Any, 
     return _run
 
 
-def scenario_hash_dict_complex_1000() -> Callable[[], Coroutine[Any, Any, Any]]:
+def scenario_hash_obj_complex_1000() -> Callable[[], Coroutine[Any, Any, Any]]:
     async def _run():
         obj = {
             "ints": list(range(50)),
@@ -180,7 +180,7 @@ _SCENARIO_SPECS: list[
         scenario_to_list_flatten_unique_2000_mixed,
         ("to_list",),
     ),
-    ("hash_dict_complex_1000", scenario_hash_dict_complex_1000, ("hash_obj",)),
+    ("hash_obj_complex_1000", scenario_hash_obj_complex_1000, ("hash_obj",)),
     ("json_dumps_medium_1000", scenario_json_dumps_medium_1000, ("json_dumps",)),
 ]
 

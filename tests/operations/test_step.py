@@ -3,16 +3,16 @@
 
 """Tests for lionagi.operations.operate.step — Step factory methods."""
 
+import pytest
 from pydantic import BaseModel
 
 from lionagi.ln.types import Spec
-from lionagi.models import FieldModel
 from lionagi.operations.operate.step import Step
 
 
-def test_step_request_operative_converts_field_models_and_excludes_action_responses():
-    """field_models list is converted to Spec; actions=True excludes action_responses from request."""
-    fm = FieldModel(name="score", base_type=int)
+def test_step_request_operative_takes_field_models_and_excludes_action_responses():
+    """field_models are fields of the step; actions=True excludes action_responses from request."""
+    fm = Spec(int, name="score")
     op = Step.request_operative(
         name="Check",
         field_models=[fm],
@@ -302,3 +302,8 @@ def test_step_request_operative_with_mutable_default_metadata_bypasses_cache():
 
     assert inst1.tags == [1]
     assert inst2.tags == [2]
+
+
+def test_step_refuses_a_field_model_that_is_not_a_spec():
+    with pytest.raises(TypeError, match="Expected Spec"):
+        Step.request_operative(field_models=[object()])

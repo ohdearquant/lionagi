@@ -24,8 +24,6 @@ if TYPE_CHECKING:
     )
     from .conversation import Branch, Session, iModel, load_mcp_tools
     from .ln import alcall, json_dumps, lcall, to_dict, to_list
-    from .models.field_model import FieldModel
-    from .models.operable_model import OperableModel
     from .operations.builder import OperationGraphBuilder as Builder
     from .operations.node import Operation
     from .protocols.action.mcp_config import MCPSecurityConfig
@@ -55,8 +53,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "Operation": ("operations.node", "Operation"),
     "load_mcp_tools": ("conversation", "load_mcp_tools"),
     "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
-    "FieldModel": ("models.field_model", "FieldModel"),
-    "OperableModel": ("models.operable_model", "OperableModel"),
     "Element": ("protocols.generic.element", "Element"),
     "Pile": ("protocols.generic.pile", "Pile"),
     "Progression": ("protocols.generic.progression", "Progression"),
@@ -117,7 +113,6 @@ __all__ = (
     "Element",
     "Event",
     "Field",
-    "FieldModel",
     "Graph",
     "InMemoryStore",
     "JsonAdapter",
@@ -128,7 +123,6 @@ __all__ = (
     "Message",
     "Node",
     "Operable",
-    "OperableModel",
     "Operation",
     "Params",
     "Pile",

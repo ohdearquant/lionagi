@@ -1,25 +1,18 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""A field declared with a list of validators runs them in order in both model builders."""
+"""A field declared with a list of validators runs them in order."""
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from lionagi.adapters.spec_adapters import PydanticSpecAdapter
 from lionagi.ln.types import Meta, Operable, Spec
-from lionagi.models import FieldModel, OperableModel
-
-pytestmark = pytest.mark.parametrize("route", ["legacy", "spec"])
 
 
-def _build(route, *fields, base_type=None, only=None):
-    if route == "legacy":
-        return OperableModel(extra_fields=list(fields)).new_model(
-            "Built", use_fields=only, base_type=base_type
-        )
+def _build(*fields, base_type=None, only=None):
     return PydanticSpecAdapter.create_model(
-        Operable(tuple(field.to_spec() for field in fields)),
+        Operable(tuple(fields)),
         "Built",
         include=only,
         base_type=base_type,
@@ -54,9 +47,9 @@ def steps():
     return calls, increment, double
 
 
-def test_each_result_passes_to_the_next_and_the_first_failure_stops_the_chain(route, steps):
+def test_each_result_passes_to_the_next_and_the_first_failure_stops_the_chain(steps):
     calls, increment, double = steps
-    model = _build(route, FieldModel(int, name="value", validator=[increment, double]))
+    model = _build(Spec(int, name="value", validator=[increment, double]))
 
     assert model(value="2").value == 6
     assert calls == [("increment", 2), ("double", 3)]
@@ -74,36 +67,34 @@ def test_each_result_passes_to_the_next_and_the_first_failure_stops_the_chain(ro
     assert calls == []
 
 
-def test_the_list_order_is_the_run_order(route, steps):
+def test_the_list_order_is_the_run_order(steps):
     calls, increment, double = steps
-    model = _build(route, FieldModel(int, name="value", validator=[double, increment]))
+    model = _build(Spec(int, name="value", validator=[double, increment]))
 
     assert model(value=2).value == 5
     assert calls == [("double", 2), ("increment", 4)]
 
 
-def test_one_failing_field_does_not_stop_another_fields_chain(route, steps):
+def test_one_failing_field_does_not_stop_another_fields_chain(steps):
     calls, increment, double = steps
     model = _build(
-        route,
-        FieldModel(int, name="left", validator=[increment, double]),
-        FieldModel(int, name="right", validator=[increment, double]),
+        Spec(int, name="left", validator=[increment, double]),
+        Spec(int, name="right", validator=[increment, double]),
     )
 
     assert [loc for loc, _, _ in _errors(model, {"left": -1, "right": 1})] == [("left",)]
     assert calls == [("increment", -1), ("increment", 1), ("double", 2)]
 
 
-def test_an_excluded_field_runs_none_of_its_validators(route, steps):
+def test_an_excluded_field_runs_none_of_its_validators(steps):
     calls, increment, double = steps
 
     class Base(BaseModel):
         value: int = 0
 
     model = _build(
-        route,
-        FieldModel(int, name="other", default=0),
-        FieldModel(int, name="value", validator=[increment, double]),
+        Spec(int, name="other", default=0),
+        Spec(int, name="value", validator=[increment, double]),
         base_type=Base,
         only=["other"],
     )
@@ -113,61 +104,59 @@ def test_an_excluded_field_runs_none_of_its_validators(route, steps):
     assert _keys(model) == []
 
 
-def test_a_default_is_not_validated(route, steps):
+def test_a_default_is_not_validated(steps):
     calls, increment, _ = steps
-    model = _build(route, FieldModel(int, name="value", default=-5, validator=[increment]))
+    model = _build(Spec(int, name="value", default=-5, validator=[increment]))
 
     assert model().value == -5
     assert calls == []
 
 
-def test_an_empty_list_adds_no_validator(route):
-    field = FieldModel(int, name="value", validator=[])
-    model = _build(route, field)
+def test_an_empty_list_adds_no_validator():
+    field = Spec(int, name="value", validator=[])
+    model = _build(field)
 
     assert model(value="2").value == 2
     assert _keys(model) == []
-    assert field.field_validator is None
-    assert PydanticSpecAdapter.create_validator(field.to_spec()) is None
+    assert PydanticSpecAdapter.create_validator(field) is None
 
 
-def test_a_list_of_one_and_a_single_callable_differ_only_in_the_key(route, steps):
+def test_a_list_of_one_and_a_single_callable_differ_only_in_the_key(steps):
     _, increment, _ = steps
-    listed = _build(route, FieldModel(int, name="value", validator=[increment]))
-    single = _build(route, FieldModel(int, name="value", validator=increment))
+    listed = _build(Spec(int, name="value", validator=[increment]))
+    single = _build(Spec(int, name="value", validator=increment))
 
     assert listed(value=2).value == single(value=2).value == 3
     assert _keys(listed) == ["value_validator_0"]
     assert _keys(single) == ["value_validator"]
 
 
-def test_a_repeated_function_runs_once_per_position(route, steps):
+def test_a_repeated_function_runs_once_per_position(steps):
     calls, increment, _ = steps
-    model = _build(route, FieldModel(int, name="value", validator=[increment] * 3))
+    model = _build(Spec(int, name="value", validator=[increment] * 3))
 
     assert model(value=0).value == 3
     assert calls == [("increment", 0), ("increment", 1), ("increment", 2)]
     assert _keys(model) == [f"value_validator_{index}" for index in range(3)]
 
 
-def test_functions_with_the_same_name_all_run(route):
+def test_functions_with_the_same_name_all_run():
     def adding(amount):
         def step(value):
             return value * 10 + amount
 
         return step
 
-    model = _build(route, FieldModel(int, name="value", validator=[adding(1), adding(2)]))
+    model = _build(Spec(int, name="value", validator=[adding(1), adding(2)]))
 
     assert model(value=0).value == 12
 
 
-def test_keys_come_from_field_names_when_fields_share_an_alias(route, steps):
+def test_keys_come_from_field_names_when_fields_share_an_alias(steps):
     _, increment, double = steps
     model = _build(
-        route,
-        FieldModel(int, name="left", alias="wire", validator=[increment]),
-        FieldModel(int, name="right", alias="wire", validator=[double]),
+        Spec(int, name="left", alias="wire", validator=[increment]),
+        Spec(int, name="right", alias="wire", validator=[double]),
     )
 
     made = model.model_validate({"wire": 3})
@@ -176,10 +165,10 @@ def test_keys_come_from_field_names_when_fields_share_an_alias(route, steps):
     assert [loc for loc, _, _ in _errors(model, {"wire": -1})] == [("wire",)]
 
 
-def test_an_inherited_validator_keeps_its_key_and_still_runs(route, steps):
+def test_an_inherited_validator_keeps_its_key_and_still_runs(steps):
     calls, increment, double = steps
-    base = _build(route, FieldModel(int, name="value", validator=[increment]))
-    derived = _build(route, FieldModel(int, name="value", validator=[double]), base_type=base)
+    base = _build(Spec(int, name="value", validator=[increment]))
+    derived = _build(Spec(int, name="value", validator=[double]), base_type=base)
 
     assert _keys(base) == ["value_validator_0"]
     assert _keys(derived) == ["value_validator_0", "value_validator_0_"]
@@ -187,12 +176,11 @@ def test_an_inherited_validator_keeps_its_key_and_still_runs(route, steps):
     assert calls == [("increment", 1), ("double", 2)]
 
 
-def test_a_later_fields_name_is_not_taken_by_a_validator(route, steps):
+def test_a_later_fields_name_is_not_taken_by_a_validator(steps):
     _, increment, double = steps
     model = _build(
-        route,
-        FieldModel(int, name="value", validator=[increment, double]),
-        FieldModel(int, name="value_validator_0"),
+        Spec(int, name="value", validator=[increment, double]),
+        Spec(int, name="value_validator_0"),
     )
 
     assert _keys(model) == ["value_validator_0_", "value_validator_1"]
@@ -200,45 +188,40 @@ def test_a_later_fields_name_is_not_taken_by_a_validator(route, steps):
     assert (made.value, made.value_validator_0) == (6, 7)
 
 
-def test_a_list_after_an_earlier_entry_is_the_one_that_counts(route, steps):
+def test_a_second_validator_entry_is_refused_and_an_update_replaces_the_first(steps):
     calls, increment, double = steps
-    field = FieldModel(
-        int,
-        metadata=(
-            Meta("name", "value"),
-            Meta("validator", double),
-            Meta("validator", [increment, increment]),
-        ),
-    )
-    if route == "spec":
-        with pytest.raises(ValueError, match="Duplicate metadata key: validator"):
-            field.to_spec()
-        return
+    with pytest.raises(ValueError, match="Duplicate metadata key: validator"):
+        Spec(
+            int,
+            metadata=(
+                Meta("name", "value"),
+                Meta("validator", double),
+                Meta("validator", [increment, increment]),
+            ),
+        )
 
-    assert _build(route, field)(value=0).value == 2
+    field = Spec(int, name="value", validator=double).with_validator([increment, increment])
+    assert _build(field)(value=0).value == 2
     assert calls == [("increment", 0), ("increment", 1)]
-    last_is_single = field.with_validator(double)
-    assert _build(route, last_is_single)(value=3).value == 6
 
 
 @pytest.mark.parametrize("validator", [[lambda v: v, 3], 3, (lambda v: v,)])
-def test_a_member_that_cannot_be_called_is_refused_at_declaration(route, validator):
-    declare = FieldModel if route == "legacy" else Spec
+def test_a_member_that_cannot_be_called_is_refused_at_declaration(validator):
     with pytest.raises(ValueError, match="Validators must be a list of functions or a function"):
-        declare(int, name="value", validator=validator)
+        Spec(int, name="value", validator=validator)
 
 
-def test_a_list_is_read_when_the_model_is_built(route, steps):
+def test_a_list_is_read_when_the_model_is_built(steps):
     _, increment, double = steps
 
     class Base(BaseModel):
         pass
 
     listed = [increment]
-    field = FieldModel(int, name="value", validator=listed)
-    first = _build(route, field, base_type=Base)
+    field = Spec(int, name="value", validator=listed)
+    first = _build(field, base_type=Base)
     listed.append(double)
-    second = _build(route, field, base_type=Base)
+    second = _build(field, base_type=Base)
 
     assert first is not second
     assert (first(value=2).value, second(value=2).value) == (3, 6)

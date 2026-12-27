@@ -8,7 +8,7 @@ from lionagi.operations.operate.operate import prepare_operate_kw
 
 
 def test_prepare_operate_kw_rejects_invalid_field_model_entry():
-    """field_models containing a non-FieldModel/Spec is passed through to
+    """field_models containing something other than a Spec is passed through to
     operate() where _specs_from_fields raises TypeError. prepare_operate_kw
     no longer validates field_models itself (single-construction path is in
     operate()). Verify the invalid entry is forwarded in the returned dict."""
@@ -23,7 +23,6 @@ def test_prepare_operate_kw_rejects_invalid_field_model_entry():
 
 
 from lionagi.ln.types import Spec
-from lionagi.models import FieldModel
 
 
 def test_prepare_operate_kw_instruct_as_dict():
@@ -41,17 +40,6 @@ def test_prepare_operate_kw_reason_flag_sets_instruct_reason():
     result = prepare_operate_kw(branch, reason=True)
     # operative construction is deferred to operate(); reason is forwarded
     assert result["reason"] is True
-    assert result["operative"] is None
-
-
-def test_prepare_operate_kw_field_models_with_fieldmodel():
-    """FieldModel in field_models is forwarded as-is to operate() where
-    _specs_from_fields converts it to a Spec for Operative construction."""
-    branch = Branch()
-    fm = FieldModel(name="score", annotation=float)
-    result = prepare_operate_kw(branch, field_models=[fm])
-    # field_models forwarded; Operative built lazily in operate()
-    assert result["field_models"] == [fm]
     assert result["operative"] is None
 
 
@@ -198,7 +186,7 @@ async def test_operate_with_field_models_builds_operative():
         # Return a dict that can be parsed — skip_validation=True to avoid parse
         return {"label": "test_value"}
 
-    fm = FieldModel(name="label", annotation=str)
+    fm = Spec(str, name="label")
     chat_param = ChatParam(imodel=branch.chat_model)
     result = await operate(
         branch,
@@ -217,8 +205,8 @@ async def test_operate_with_field_models_builds_operative():
 
 @pytest.mark.asyncio
 async def test_operate_invalid_field_models_raises_before_model_call():
-    """operate() raises TypeError('Expected FieldModel or Spec') for invalid
-    field_models entries at _specs_from_fields() (operate.py:213), i.e. BEFORE
+    """operate() raises TypeError('Expected Spec') for invalid
+    field_models entries at _specs_from_fields(), i.e. BEFORE
     the middle/model layer is invoked.  A mock middle is injected that fails
     loudly if called — ensuring a missed raise would be detected."""
     branch = Branch()
@@ -228,12 +216,12 @@ async def test_operate_invalid_field_models_raises_before_model_call():
 
     chat_param = ChatParam(imodel=branch.chat_model)
 
-    with pytest.raises(TypeError, match="Expected FieldModel or Spec"):
+    with pytest.raises(TypeError, match="Expected Spec"):
         await operate(
             branch,
             "test_invalid_field_models",
             chat_param,
-            field_models=[object()],  # invalid entry — not FieldModel or Spec
+            field_models=[object()],  # invalid entry — not a Spec
             skip_validation=False,
             invoke_actions=False,
             middle=_should_not_be_called,
