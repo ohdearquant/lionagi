@@ -7,9 +7,7 @@ to a worker thread rather than blocking the event loop."""
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
-from pathlib import Path
 
 import pytest
 

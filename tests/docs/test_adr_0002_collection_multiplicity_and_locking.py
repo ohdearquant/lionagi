@@ -34,7 +34,7 @@ EXPECTED_VIEW_CLASSES = {
     "`Exchange` mailbox views `outbox` and `inbox_<sender>`": "repeated",
 }
 
-# Holder names the records must state, and the two sites that await under a lock.
+# Holder names the records must state, and the site that awaits under a lock.
 HOLDER_NAMES = (
     "`Session`",
     "`MessageManager`",
@@ -44,7 +44,7 @@ HOLDER_NAMES = (
     "`InMemoryStore`",
     "`Flow`",
 )
-AWAITING_SITES = ("`Session.asplit`", "`Pile.adapt_to_async`")
+AWAITING_SITES = ("`Session.asplit`",)
 
 
 def _text(path: Path) -> str:
@@ -197,18 +197,12 @@ def test_the_four_named_callers_do_not_await_under_the_lock():
         )
 
 
-def test_the_holders_that_wait_under_the_lock_are_named():
-    """The two sites that genuinely await under a collection lock stay cited."""
+def test_the_holder_that_waits_under_the_lock_is_named():
+    """The site that awaits under a collection lock stays cited."""
     session = _method_body(
         "lionagi/conversation/session.py", r"def asplit\b", r"async with self\.branches:"
     )
     assert "await self.branches[branch].aclone" in session
-    adapted = _method_body(
-        "lionagi/protocols/generic/pile.py",
-        r"def adapt_to_async\b",
-        r"async with self\._both_locks\(\):",
-    )
-    assert "await super().adapt_to_async" in adapted
 
 
 def test_every_named_view_carries_its_multiplicity_class():

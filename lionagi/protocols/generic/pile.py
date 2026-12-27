@@ -18,7 +18,6 @@ from pydantic import Field, PrivateAttr, field_serializer
 from typing_extensions import Self, override
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError, ValidationError
-from lionagi.adapters._base import Adaptable, AsyncAdaptable
 from lionagi.ln import is_same_dtype, is_union_type, to_list, union_members
 from lionagi.ln._utils import async_synchronized, quick_factory, synchronized
 from lionagi.ln.concurrency import Lock as ConcurrencyLock
@@ -30,8 +29,6 @@ from .progression import Progression
 
 D = TypeVar("D")
 T = TypeVar("T", bound=E)
-
-_ADAPTER_REGISTERED = False
 
 
 def _serialize_records(records: list[dict], obj_key: str) -> str:
@@ -183,7 +180,7 @@ def _validate_collections(value: Any, item_type: set | None, strict_type: bool, 
     return result
 
 
-class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
+class Pile(Element, Collective[T], Generic[T]):
     """Ordered collection of Observable elements with a two-lock concurrency
     contract (sync under ``_lock``, async under both locks). See
     docs/internals/core.md#pile-concurrency-contract for the full contract."""
@@ -891,39 +888,9 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     def is_homogenous(self) -> bool:
         return len(self.collections) < 2 or is_same_dtype(list(self.collections.values()))
 
-    @classmethod
-    def list_adapters(cls) -> list[str]:
-        # Reach the registries through their accessors: the sync registry is a
-        # per-class attribute created on demand, and the async registry is None
-        # until first use, so the bare class attributes do not exist.
-        syn_ = cls._registry()._reg.keys()
-        asy_ = cls._areg()._reg.keys()
-        return list(set(syn_) | set(asy_))
-
-    def adapt_to(self, obj_key: str, many=False, **kw: Any) -> Any:
-        kw["adapt_meth"] = "to_dict"
-        return super().adapt_to(obj_key=obj_key, many=many, **kw)
-
-    @classmethod
-    def adapt_from(cls, obj: Any, obj_key: str, many=False, **kw: Any):
-        kw["adapt_meth"] = "from_dict"
-        return super().adapt_from(obj, obj_key=obj_key, many=many, **kw)
-
-    async def adapt_to_async(self, obj_key: str, many=False, **kw: Any) -> Any:
-        kw["adapt_meth"] = "to_dict"
-        # Serialize under the both-lock protocol so a sync-thread mutation
-        # cannot race the adapter's snapshot of the pile.
-        async with self._both_locks():
-            return await super().adapt_to_async(obj_key=obj_key, many=many, **kw)
-
-    @classmethod
-    async def adapt_from_async(cls, obj: Any, obj_key: str, many=False, **kw: Any):
-        kw["adapt_meth"] = "from_dict"
-        return await super().adapt_from_async(obj, obj_key=obj_key, many=many, **kw)
-
     def to_df(self, columns: list[str] | None = None, **kw: Any):
         try:
-            from lionagi.adapters.pandas_ import DataFrameAdapter
+            import pandas as pd
         except ImportError as e:
             raise ImportError(
                 "pandas is required for to_df(). "
@@ -932,8 +899,8 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
 
         # Serialize in progression (logical) order, not dict insertion order,
         # so the frame matches iteration and every ordered dump/adump path.
-        ordered = [self.collections[key] for key in self.progression]
-        df = DataFrameAdapter.to_obj(ordered, adapt_meth="to_dict", **kw)
+        ordered = [self.collections[key].to_dict() for key in self.progression]
+        df = pd.DataFrame(ordered, **kw)
         if columns:
             # a pile of nothing has no column to pick, so it is given them
             return df[columns] if ordered else df.reindex(columns=columns)
@@ -1083,17 +1050,6 @@ def to_list_type(value: Any, /) -> list[Any]:
         return list(value)
     return [value]
 
-
-if not _ADAPTER_REGISTERED:
-    from lionagi.adapters.csv_ import CsvAdapter
-    from lionagi.adapters.json_ import JsonAdapter
-
-    Pile.register_adapter(CsvAdapter)
-    Pile.register_adapter(JsonAdapter)
-
-    _ADAPTER_REGISTERED = True
-
-Pile = Pile
 
 __all__ = ("Pile",)
 

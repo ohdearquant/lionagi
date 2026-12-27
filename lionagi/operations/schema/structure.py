@@ -112,7 +112,6 @@ class Structure:
         if self._request_cls is None:
             exclude = {"action_responses"} if self._actions else None
             self._request_cls = self._operable.create_model(
-                adapter="pydantic",
                 model_name=f"{self._name}Request",
                 exclude=exclude,
                 base_type=self._base,
@@ -125,7 +124,6 @@ class Structure:
             return self._base_dict
         if self._response_cls is None:
             self._response_cls = self._operable.create_model(
-                adapter="pydantic",
                 model_name=f"{self._name}Response",
                 base_type=self.request_schema(),
             )

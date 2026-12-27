@@ -1,17 +1,13 @@
 {
   "package_exports": {
     "lionagi/session/__init__.py": [
-      "from .capabilities import CapabilityViolation, render_capabilities_prompt",
       "from .exchange import Exchange",
       "from .observer import SessionObserver",
       "from .signal import (\n    NodeAwaitingApproval,\n    NodeCancelled,\n    NodeEscalated,\n    NodeLifecycleState,\n    NodePaused,\n    NodeQueued,\n    NodeSpawned,\n    RunEnd,\n    RunFailed,\n    RunStart,\n    Signal,\n    StructuredOutput,\n    lane_for,\n)",
-      "__all__ = [\n    \"CapabilityViolation\",\n    \"Exchange\",\n    \"NodeAwaitingApproval\",\n    \"NodeCancelled\",\n    \"NodeEscalated\",\n    \"NodeLifecycleState\",\n    \"NodePaused\",\n    \"NodeQueued\",\n    \"NodeSpawned\",\n    \"RunEnd\",\n    \"RunFailed\",\n    \"RunStart\",\n    \"SessionObserver\",\n    \"Signal\",\n    \"StructuredOutput\",\n    \"lane_for\",\n    \"render_capabilities_prompt\",\n]"
+      "__all__ = [\n    \"Exchange\",\n    \"NodeAwaitingApproval\",\n    \"NodeCancelled\",\n    \"NodeEscalated\",\n    \"NodeLifecycleState\",\n    \"NodePaused\",\n    \"NodeQueued\",\n    \"NodeSpawned\",\n    \"RunEnd\",\n    \"RunFailed\",\n    \"RunStart\",\n    \"SessionObserver\",\n    \"Signal\",\n    \"StructuredOutput\",\n    \"lane_for\",\n]"
     ],
     "lionagi/session/_usage.py": [
       "__all__ = (\"CACHE_WRITE_LIFETIMES\", \"cache_write_split\")"
-    ],
-    "lionagi/session/capabilities.py": [
-      "__all__ = (\n    \"render_capabilities_prompt\",\n    \"CapabilityViolation\",\n    \"EmissionRejected\",\n    \"CAP_BEGIN\",\n    \"CAP_END\",\n)"
     ],
     "lionagi/session/control.py": [
       "__all__ = (\"LoopDirective\", \"LoopControl\", \"LoopBreak\", \"ToolInvocation\")"
@@ -29,11 +25,6 @@
   "public_definitions": {
     "lionagi/session/_usage.py": [
       "cache_write_split"
-    ],
-    "lionagi/session/capabilities.py": [
-      "CapabilityViolation",
-      "EmissionRejected",
-      "render_capabilities_prompt"
     ],
     "lionagi/session/control.py": [
       "LoopBreak",

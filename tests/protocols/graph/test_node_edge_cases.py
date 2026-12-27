@@ -1,10 +1,5 @@
 """Coverage boost tests for Node: embedding validation, serialization, adaptation, and registration."""
 
-import builtins
-import importlib.abc
-import sys
-import types
-import warnings
 from unittest.mock import patch
 
 import orjson
@@ -12,7 +7,6 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
-from lionagi.adapters._base import AdapterNotFoundError, AsyncAdaptable, AsyncAdapterRegistry
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.graph.node import Node
 
@@ -185,76 +179,6 @@ class TestNodeContentSerialization:
 
         # Should pass through unchanged
         assert node.content == content_dict
-
-
-class TestNodeAdaptation:
-    """Test Node adaptation methods."""
-
-    def test_adapt_to_basic(self):
-        """Basic adapt_to functionality."""
-        node = Node(content="test")
-
-        # Mock the parent adapt_to method
-        with patch.object(Node.__bases__[-1], "adapt_to") as mock_adapt:
-            mock_adapt.return_value = {"adapted": "data"}
-
-            result = node.adapt_to("test_adapter")
-
-            mock_adapt.assert_called_once()
-            args, kwargs = mock_adapt.call_args
-            assert kwargs["adapt_meth"] == "to_dict"
-            assert kwargs["adapt_kw"] == {"mode": "db"}
-
-    def test_adapt_from_basic(self):
-        """Basic adapt_from functionality."""
-        test_data = {"test": "data"}
-
-        # Mock the parent adapt_from method
-        with patch.object(Node, "adapt_from") as mock_adapt:
-            mock_node = Node()
-            mock_adapt.return_value = mock_node
-
-            # Need to call on a subclass to avoid infinite recursion
-            class TestNode(Node):
-                pass
-
-            result = TestNode.adapt_from(test_data, "test_adapter")
-
-            # Should have set adapt_meth to from_dict
-            assert isinstance(result, Node)
-
-    @pytest.mark.asyncio
-    async def test_adapt_to_async_basic(self):
-        """Basic async adapt_to functionality."""
-        node = Node(content="test")
-
-        # Mock the parent adapt_to_async method
-        with patch.object(Node.__bases__[-2], "adapt_to_async") as mock_adapt:
-            mock_adapt.return_value = {"adapted": "data"}
-
-            result = await node.adapt_to_async("test_adapter")
-
-            mock_adapt.assert_called_once()
-            args, kwargs = mock_adapt.call_args
-            assert kwargs["adapt_meth"] == "to_dict"
-            assert kwargs["adapt_kw"] == {"mode": "db"}
-
-    @pytest.mark.asyncio
-    async def test_adapt_from_async_basic(self):
-        """Basic async adapt_from functionality."""
-        test_data = {"test": "data"}
-
-        with patch.object(Node, "adapt_from_async") as mock_adapt:
-            mock_node = Node()
-            mock_adapt.return_value = mock_node
-
-            # Need to call on a subclass to avoid infinite recursion
-            class TestNode(Node):
-                pass
-
-            result = await TestNode.adapt_from_async(test_data, "test_adapter")
-
-            assert isinstance(result, Node)
 
 
 class TestNodeRegistration:

@@ -9,12 +9,11 @@ import pytest
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 
-from lionagi.adapters.spec_adapters import PydanticSpecAdapter
-from lionagi.ln.types import Meta, Operable, Spec
+from lionagi.ln.types import Meta, Operable, Spec, _pydantic
 
 
 def _model(field, *, base_type=None):
-    return PydanticSpecAdapter.create_model(Operable((field,)), "Declared", base_type=base_type)
+    return _pydantic.create_model(Operable((field,)), "Declared", base_type=base_type)
 
 
 @pytest.mark.parametrize("default", [0, False, "", None])
@@ -56,7 +55,7 @@ def test_callable_defaults_run_per_instance_and_keep_list_annotation(key):
         return []
 
     field = Spec(list[int], name="value", listable=True, **{key: factory})
-    info = PydanticSpecAdapter.create_field(field)
+    info = _pydantic.create_field(field)
     assert info.annotation == list[int]
     assert info.default is PydanticUndefined
     assert info.default_factory is factory
@@ -194,7 +193,7 @@ def test_filtering_a_collision_retains_the_base_without_the_declaration_validato
         Spec(int, name="value", validator=excluded),
         Spec(int, name="first"),
     ]
-    model = PydanticSpecAdapter.create_model(
+    model = _pydantic.create_model(
         Operable(tuple(fields)), "Selected", exclude=["value"], base_type=Base
     )
     assert tuple(model.model_fields) == ("value", "second", "first")

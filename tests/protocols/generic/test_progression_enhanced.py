@@ -8,14 +8,11 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import deque
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import Field
 
 from lionagi._errors import ItemNotFoundError
-from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.progression import Progression
 from lionagi.testing import MockElement
 

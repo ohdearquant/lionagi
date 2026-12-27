@@ -5,13 +5,12 @@ import pytest
 
 @pytest.mark.parametrize("nullable", [False, True])
 def test_a_listable_action_required_takes_the_list_validator_and_its_defaults(nullable):
-    from lionagi.adapters.spec_adapters import PydanticSpecAdapter
-    from lionagi.ln.types import Operable
+    from lionagi.ln.types import Operable, _pydantic
     from lionagi.operations.fields import get_default_field
 
     field = get_default_field("action_required", listable=True, nullable=nullable)
-    info = PydanticSpecAdapter.create_field(field)
-    model = PydanticSpecAdapter.create_model(Operable((field,)), "ListableActionRequired")
+    info = _pydantic.create_field(field)
+    model = _pydantic.create_model(Operable((field,)), "ListableActionRequired")
 
     assert info.annotation == (list[bool] | None if nullable else list[bool])
     assert model().action_required == (None if nullable else [])
@@ -164,13 +163,13 @@ class TestFieldGeneration:
     )
     def test_field_constants_have_explicit_golden_shape(self, constant, name, base, listable):
         import lionagi.operations.fields as fields
-        from lionagi.adapters.spec_adapters import PydanticSpecAdapter
+        from lionagi.ln.types import _pydantic
 
         field = getattr(fields, constant)
         expected = bool if base == "bool" else getattr(fields, base)
         if listable:
             expected = list[expected]
-        info = PydanticSpecAdapter.create_field(field)
+        info = _pydantic.create_field(field)
 
         assert field.name == name
         assert field.is_listable is listable

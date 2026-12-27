@@ -310,6 +310,7 @@ SYMBOLS_ON_RELEASE_1X = frozenset(
         "lionagi/protocols/action/manager.py::ActionManager.register_mcp_server",
         "lionagi/protocols/action/manager.py::_bind_mcp_transport",
         "lionagi/protocols/action/manager.py::load_mcp_tools",
+        "lionagi/protocols/generic/pile.py::Pile.adapt_to_async",
         "lionagi/service/imodel.py::iModel.create_api_calling",
         "lionagi/session/branch.py::Branch.ReAct",
         "lionagi/session/branch.py::Branch._observed_run",

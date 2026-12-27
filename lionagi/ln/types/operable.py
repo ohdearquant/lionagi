@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, cast
 
 from ._sentinel import MaybeUnset, Undefined, Unset
 
@@ -114,28 +114,13 @@ class Operable:
 
     def create_model(
         self,
-        adapter: Literal["pydantic"] = "pydantic",
         model_name: str | None = None,
         include: Collection[str] | None = None,
         exclude: Collection[str] | None = None,
         **kw,
     ):
-        """Build and return a model class from specs via the named adapter (currently only "pydantic")."""
-        match adapter:
-            case "pydantic":
-                try:
-                    from lionagi.adapters.spec_adapters import PydanticSpecAdapter
-                except ImportError as e:
-                    raise ImportError(
-                        "PydanticSpecAdapter requires Pydantic. Install with: pip install pydantic"
-                    ) from e
+        """The pydantic model of these Specs, or of some of them; `base_type` and `doc` may be given too."""
+        from ._pydantic import create_model
 
-                kws = {
-                    "model_name": model_name or self.name or "DynamicModel",
-                    "include": include,
-                    "exclude": exclude,
-                    **kw,
-                }
-                return PydanticSpecAdapter.create_model(self, **kws)
-            case _:
-                raise ValueError(f"Unsupported adapter: {adapter}")
+        name = model_name or self.name or "DynamicModel"
+        return create_model(self, name, include=include, exclude=exclude, **kw)

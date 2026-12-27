@@ -12,16 +12,6 @@ from .version import __version__
 if TYPE_CHECKING:
     from pydantic import BaseModel, Field
 
-    from .adapters import (
-        Adaptable,
-        AdapterError,
-        AdapterRegistry,
-        AsyncAdaptable,
-        AsyncAdapterRegistry,
-        CsvAdapter,
-        JsonAdapter,
-        TomlAdapter,
-    )
     from .conversation import Branch, Session, iModel, load_mcp_tools
     from .ln import alcall, json_dumps, lcall, to_dict, to_list
     from .operations.builder import OperationGraphBuilder as Builder
@@ -73,15 +63,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "to_list": ("ln", "to_list"),
     "to_dict": ("ln", "to_dict"),
     "json_dumps": ("ln", "json_dumps"),
-    # adapters — inlined adapter stack
-    "AdapterRegistry": ("adapters", "AdapterRegistry"),
-    "AsyncAdapterRegistry": ("adapters", "AsyncAdapterRegistry"),
-    "Adaptable": ("adapters", "Adaptable"),
-    "AsyncAdaptable": ("adapters", "AsyncAdaptable"),
-    "AdapterError": ("adapters", "AdapterError"),
-    "JsonAdapter": ("adapters", "JsonAdapter"),
-    "CsvAdapter": ("adapters", "CsvAdapter"),
-    "TomlAdapter": ("adapters", "TomlAdapter"),
 }
 
 
@@ -97,17 +78,11 @@ def __getattr__(name: str):
 
 __all__ = (
     "__version__",
-    "Adaptable",
-    "AdapterError",
-    "AdapterRegistry",
-    "AsyncAdaptable",
-    "AsyncAdapterRegistry",
     "BaseModel",
     "Branch",
     "Builder",
     "ContextProvider",
     "ContextProviderRegistry",
-    "CsvAdapter",
     "DataClass",
     "Edge",
     "Element",
@@ -115,7 +90,6 @@ __all__ = (
     "Field",
     "Graph",
     "InMemoryStore",
-    "JsonAdapter",
     "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
@@ -130,7 +104,6 @@ __all__ = (
     "ProviderReport",
     "Session",
     "Spec",
-    "TomlAdapter",
     "Undefined",
     "Unset",
     "alcall",

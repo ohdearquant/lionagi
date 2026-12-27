@@ -3,17 +3,13 @@
 
 """Tests for lionagi.ln._ssrf: is_ssrf_safe and open_url."""
 
-import contextlib
 import http.client
 import io
 import socket
-import urllib.error
-import urllib.request
 from unittest.mock import patch
 
 import pytest
 
-from lionagi.ln import _ssrf
 from lionagi.ln._ssrf import is_ssrf_safe
 
 

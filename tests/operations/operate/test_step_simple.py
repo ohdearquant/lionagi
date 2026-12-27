@@ -2,7 +2,6 @@
 
 import pytest
 from pydantic import BaseModel
-from pydantic.fields import FieldInfo
 
 from lionagi.ln.types import Spec
 from lionagi.operations.operate.step import Operative, Step

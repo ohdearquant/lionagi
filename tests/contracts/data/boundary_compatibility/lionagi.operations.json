@@ -66,7 +66,6 @@
       "reject_removed_kwargs"
     ],
     "lionagi/operations/_observe.py": [
-      "attempt_extract",
       "emit_message"
     ],
     "lionagi/operations/_turn_origin.py": [

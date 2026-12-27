@@ -325,7 +325,7 @@ How the ones with a counterpart in the runtime are carried:
   what was sent keeps the run. `log_config` keeps its meaning: the last 50 calls are kept unless it says
   otherwise, and `dump_logs` writes them where it says.
 - **Hooks and signals.** A hook bus attached to a Branch hears the points it hears today around a chat.
-  `emit`, `authorize` and the capabilities keep their rules, and `Session.observe`, `route` and `gate`
+  `emit`, `authorize` and the capabilities keep their rules (**ADR-0159 Amendment 12**: the capabilities leave), and `Session.observe`, `route` and `gate`
   theirs. The runtime's bus stays the actor's own and is not the Session's.
 - **Cloning and loading.** A clone has its own actor, its own store and a copy of the messages, and
   shares no run. **Amended by [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)

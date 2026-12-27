@@ -25,46 +25,6 @@
       "layer": "foundation",
       "owner": "path_configuration"
     },
-    "lionagi.adapters": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters._base": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.csv_": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.json_": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.pandas_": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.spec_adapters": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.spec_adapters._protocol": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.spec_adapters._pydantic_model": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.spec_adapters.pydantic_field": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters.toml_": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
     "lionagi.backends": {
       "layer": "adapter",
       "owner": "backends"
@@ -430,6 +390,10 @@
       "owner": "primitives"
     },
     "lionagi.ln.types._annotation": {
+      "layer": "foundation",
+      "owner": "primitives"
+    },
+    "lionagi.ln.types._pydantic": {
       "layer": "foundation",
       "owner": "primitives"
     },
@@ -845,10 +809,6 @@
       "layer": "sdk",
       "owner": "session"
     },
-    "lionagi.session.capabilities": {
-      "layer": "sdk",
-      "owner": "session"
-    },
     "lionagi.session.control": {
       "layer": "sdk",
       "owner": "session"
@@ -980,8 +940,8 @@
       "owner": "version"
     },
     "pandas": {
-      "layer": "adapter",
-      "owner": "data_adapters"
+      "layer": "foundation",
+      "owner": "collections"
     },
     "pyarrow": {
       "layer": "root",
@@ -1047,10 +1007,6 @@
       "layer": "sdk",
       "owner": "model_invocation"
     },
-    "toml": {
-      "layer": "foundation",
-      "owner": "serialization"
-    },
     "trio": {
       "layer": "root",
       "owner": "testing"
@@ -1064,8 +1020,8 @@
       "owner": "dependency_constraints"
     },
     "xmltodict": {
-      "layer": "adapter",
-      "owner": "data_adapters"
+      "layer": "foundation",
+      "owner": "primitives"
     }
   },
   "exceptions": []

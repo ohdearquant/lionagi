@@ -1,4 +1,4 @@
-"""End-to-end tests for PydanticSpecAdapter: Spec → FieldInfo → Model → Validation."""
+"""End to end: Spec → FieldInfo → Model → Validation."""
 
 import math
 import time
@@ -7,47 +7,35 @@ from threading import Barrier
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
-from lionagi.adapters.spec_adapters import PydanticSpecAdapter
-from lionagi.ln.types import Operable, Spec, Undefined, Unset
-
-
-class TestProtocolConformance:
-    def test_conforms_to_protocol(self):
-        assert hasattr(PydanticSpecAdapter, "create_field")
-        assert hasattr(PydanticSpecAdapter, "create_model")
-        assert hasattr(PydanticSpecAdapter, "create_validator")
-        assert hasattr(PydanticSpecAdapter, "parse_json")
-        assert hasattr(PydanticSpecAdapter, "fuzzy_match_fields")
-        assert hasattr(PydanticSpecAdapter, "validate_response")
-        assert hasattr(PydanticSpecAdapter, "update_model")
+from lionagi.ln.types import Operable, Spec, Undefined, Unset, _pydantic
 
 
 class TestCreateField:
     def test_basic_field(self):
         spec = Spec(str, name="username")
-        field_info = PydanticSpecAdapter.create_field(spec)
+        field_info = _pydantic.create_field(spec)
 
         assert field_info is not None
         assert field_info.annotation == str
 
     def test_field_with_default(self):
         spec = Spec(str, name="username", default="anonymous")
-        field_info = PydanticSpecAdapter.create_field(spec)
+        field_info = _pydantic.create_field(spec)
 
         assert field_info.default == "anonymous"
 
     def test_field_with_default_factory(self):
         spec = Spec(list, name="tags", default_factory=list)
-        field_info = PydanticSpecAdapter.create_field(spec)
+        field_info = _pydantic.create_field(spec)
 
         assert field_info.default_factory is not None
         assert callable(field_info.default_factory)
 
     def test_nullable_field(self):
         spec = Spec(str, name="bio", nullable=True)
-        field_info = PydanticSpecAdapter.create_field(spec)
+        field_info = _pydantic.create_field(spec)
 
         # Nullable fields should have default=None
         assert field_info.default is None
@@ -55,7 +43,7 @@ class TestCreateField:
 
     def test_listable_field(self):
         spec = Spec(str, name="tags", listable=True)
-        field_info = PydanticSpecAdapter.create_field(spec)
+        field_info = _pydantic.create_field(spec)
 
         assert field_info.annotation == list[str]
 
@@ -68,7 +56,7 @@ class TestCreateModel:
         ]
         operable = Operable(specs, name="User")
 
-        UserModel = PydanticSpecAdapter.create_model(operable, "UserModelBasic")
+        UserModel = _pydantic.create_model(operable, "UserModelBasic")
 
         assert issubclass(UserModel, BaseModel)
         assert "username" in UserModel.model_fields
@@ -81,7 +69,7 @@ class TestCreateModel:
         ]
         operable = Operable(specs)
 
-        UserModel = PydanticSpecAdapter.create_model(operable, "UserModelDefaults")
+        UserModel = _pydantic.create_model(operable, "UserModelDefaults")
         instance = UserModel()
 
         assert instance.username == "anonymous"
@@ -94,7 +82,7 @@ class TestCreateModel:
         ]
         operable = Operable(specs)
 
-        UserModel = PydanticSpecAdapter.create_model(operable, "UserModelNullable")
+        UserModel = _pydantic.create_model(operable, "UserModelNullable")
         instance = UserModel(username="alice")
 
         assert instance.username == "alice"
@@ -107,7 +95,7 @@ class TestCreateModel:
         ]
         operable = Operable(specs)
 
-        UserModel = PydanticSpecAdapter.create_model(operable, "UserModelValidation")
+        UserModel = _pydantic.create_model(operable, "UserModelValidation")
 
         # Valid data
         user = UserModel(username="alice", age=30)
@@ -126,7 +114,7 @@ class TestCreateModel:
         ]
         operable = Operable(specs)
 
-        UserModel = PydanticSpecAdapter.create_model(
+        UserModel = _pydantic.create_model(
             operable, "UserModelInclude", include={"username", "age"}
         )
 
@@ -142,9 +130,7 @@ class TestCreateModel:
         ]
         operable = Operable(specs)
 
-        UserModel = PydanticSpecAdapter.create_model(
-            operable, "UserModelExclude", exclude={"password"}
-        )
+        UserModel = _pydantic.create_model(operable, "UserModelExclude", exclude={"password"})
 
         assert "username" in UserModel.model_fields
         assert "age" in UserModel.model_fields
@@ -165,7 +151,7 @@ class TestEndToEnd:
         operable = Operable(specs, name="Person")
 
         # Step 3: Generate model
-        PersonModel = PydanticSpecAdapter.create_model(operable, "PersonModel")
+        PersonModel = _pydantic.create_model(operable, "PersonModel")
 
         # Step 4: Create instance
         person = PersonModel(name="Alice", age=30)
@@ -184,7 +170,7 @@ class TestEndToEnd:
         operable = Operable(specs, name="Player")
 
         # Use Operable's create_model method
-        PlayerModel = operable.create_model(adapter="pydantic", model_name="PlayerModel")
+        PlayerModel = operable.create_model(model_name="PlayerModel")
 
         assert issubclass(PlayerModel, BaseModel)
         player = PlayerModel(username="player1")
@@ -198,109 +184,36 @@ class TestEndToEnd:
         ]
         operable = Operable(specs)
 
-        DataModel = PydanticSpecAdapter.create_model(operable, "DataModel")
+        DataModel = _pydantic.create_model(operable, "DataModel")
         instance = DataModel(scores={"a": 1, "b": 2}, tags=["tag1", "tag2"])
 
         assert instance.scores == {"a": 1, "b": 2}
         assert instance.tags == ["tag1", "tag2"]
 
 
-class TestValidationMethods:
-    def test_parse_json(self):
-        json_str = '{"name": "Alice", "age": 30}'
-        data = PydanticSpecAdapter.parse_json(json_str, fuzzy=False)
-
-        assert isinstance(data, dict)
-        assert data["name"] == "Alice"
-        assert data["age"] == 30
-
-    def test_parse_json_fuzzy(self):
-        # JSON in markdown code block
-        text = """Here is the data:
-```json
-{"name": "Bob", "age": 25}
-```
-and more text"""
-        data = PydanticSpecAdapter.parse_json(text, fuzzy=True)
-
-        assert isinstance(data, dict)
-        assert data["name"] == "Bob"
-
-    def test_fuzzy_match_fields(self):
-        specs = [Spec(str, name="user_name"), Spec(int, name="user_age")]
-        operable = Operable(specs)
-        UserModel = PydanticSpecAdapter.create_model(operable, "UserModelFuzzy")
-
-        # Data with slightly different keys
-        data = {"username": "Alice", "age": 30}
-        matched = PydanticSpecAdapter.fuzzy_match_fields(data, UserModel, strict=False)
-
-        # Should fuzzy match username → user_name, age → user_age
-        assert "user_name" in matched or "username" in matched
-
-    def test_update_model(self):
-        specs = [Spec(str, name="name"), Spec(int, name="age")]
-        operable = Operable(specs)
-        PersonModel = PydanticSpecAdapter.create_model(operable, "PersonModel")
-
-        original = PersonModel(name="Alice", age=30)
-        updated = PydanticSpecAdapter.update_model(original, {"age": 31})
-
-        assert updated.name == "Alice"
-        assert updated.age == 31
-        # Original unchanged (immutable)
-        assert original.age == 30
-
-
 # callable default becomes default_factory
 
 
-def test_pydantic_field_adapter_uses_callable_metadata_as_default_factory():
+def test_a_field_uses_callable_metadata_as_default_factory():
     """A callable passed as default= to Spec becomes default_factory in FieldInfo."""
     factory = lambda: "computed"  # noqa: E731
     spec = Spec(str, name="result", default=factory, nullable=True)
-    field_info = PydanticSpecAdapter.create_field(spec)
+    field_info = _pydantic.create_field(spec)
 
     # The callable must land in default_factory, not default
     assert field_info.default_factory is factory
     # A model built from this field should produce the factory's value
     specs = [spec]
     operable = Operable(specs)
-    ResultModel = PydanticSpecAdapter.create_model(operable, "ResultModel")
+    ResultModel = _pydantic.create_model(operable, "ResultModel")
     instance = ResultModel()
     assert instance.result == "computed"
-
-
-# strict fuzzy_match_fields raises; non-strict coerces typos and drops unknowns
-
-
-def test_pydantic_field_adapter_strict_fuzzy_match_raises_on_unmatched_key():
-    """strict=True raises ValueError; strict=False coerces near-matches and drops unknowns."""
-    specs = [Spec(str, name="first_name"), Spec(int, name="age")]
-    operable = Operable(specs)
-    NameModel = PydanticSpecAdapter.create_model(operable, "NameModel")
-
-    # strict=True: completely unknown key must raise
-    with pytest.raises(ValueError):
-        PydanticSpecAdapter.fuzzy_match_fields(
-            {"zzz_unknown": "x", "age": 30}, NameModel, strict=True
-        )
-
-    # strict=False: near-match "frist_name" → "first_name", unknown key dropped
-    matched = PydanticSpecAdapter.fuzzy_match_fields(
-        {"frist_name": "Alice", "age": 30, "extra_junk": "ignored"},
-        NameModel,
-        strict=False,
-    )
-    assert matched.get("first_name") == "Alice"
-    assert matched.get("age") == 30
-    assert "extra_junk" not in matched
 
 
 class TestEdgeCases:
     def test_empty_operable(self):
         operable = Operable([])
-        EmptyModel = PydanticSpecAdapter.create_model(operable, "EmptyModel")
+        EmptyModel = _pydantic.create_model(operable, "EmptyModel")
 
         assert issubclass(EmptyModel, BaseModel)
         instance = EmptyModel()
@@ -317,7 +230,7 @@ class TestEdgeCases:
             ValueError,
             match="Pydantic model fields require a string name.*index 1",
         ):
-            PydanticSpecAdapter.create_model(operable, "TestModel")
+            _pydantic.create_model(operable, "TestModel")
 
     def test_empty_string_name_is_not_collapsed_into_absence(self):
         def reject_bad(value):
@@ -327,7 +240,7 @@ class TestEdgeCases:
 
         operable = Operable((Spec(str, name="", validator=reject_bad),))
 
-        model_type = PydanticSpecAdapter.create_model(operable, "EmptyNameModel")
+        model_type = _pydantic.create_model(operable, "EmptyNameModel")
 
         assert tuple(model_type.model_fields) == ("",)
         assert model_type.model_validate({"": "value"}).model_dump() == {"": "value"}
@@ -342,7 +255,7 @@ class TestEdgeCases:
             )
         )
 
-        model_type = PydanticSpecAdapter.create_model(
+        model_type = _pydantic.create_model(
             operable,
             "UnresolvedAnyFields",
         )
@@ -364,17 +277,17 @@ class TestEdgeCases:
         undefined = Operable((Spec(Undefined, name="value"),))
         unresolved = Operable((Spec(Unset, name="value"),))
 
-        first = PydanticSpecAdapter.create_model(
+        first = _pydantic.create_model(
             undefined,
             "UnresolvedCacheModel",
             base_type=CacheBase,
         )
-        repeated = PydanticSpecAdapter.create_model(
+        repeated = _pydantic.create_model(
             undefined,
             "UnresolvedCacheModel",
             base_type=CacheBase,
         )
-        distinct = PydanticSpecAdapter.create_model(
+        distinct = _pydantic.create_model(
             unresolved,
             "UnresolvedCacheModel",
             base_type=CacheBase,
@@ -390,12 +303,12 @@ class TestEdgeCases:
         boolean = Operable((Spec(int, name="value", default=True),))
         integer = Operable((Spec(int, name="value", default=1),))
 
-        boolean_model = PydanticSpecAdapter.create_model(
+        boolean_model = _pydantic.create_model(
             boolean,
             "TypedDefaultCacheModel",
             base_type=CacheBase,
         )
-        integer_model = PydanticSpecAdapter.create_model(
+        integer_model = _pydantic.create_model(
             integer,
             "TypedDefaultCacheModel",
             base_type=CacheBase,
@@ -412,12 +325,12 @@ class TestEdgeCases:
 
         positive = Operable((Spec(float, name="value", default=0.0),))
         negative = Operable((Spec(float, name="value", default=-0.0),))
-        positive_model = PydanticSpecAdapter.create_model(
+        positive_model = _pydantic.create_model(
             positive,
             "SignedZeroCacheModel",
             base_type=CacheBase,
         )
-        negative_model = PydanticSpecAdapter.create_model(
+        negative_model = _pydantic.create_model(
             negative,
             "SignedZeroCacheModel",
             base_type=CacheBase,
@@ -442,12 +355,12 @@ class TestEdgeCases:
             pass
 
         fields = Operable((Spec(int, name="value"),))
-        alpha = PydanticSpecAdapter.create_model(
+        alpha = _pydantic.create_model(
             fields,
             "IdentityBaseCacheModel",
             base_type=AlphaBase,
         )
-        beta = PydanticSpecAdapter.create_model(
+        beta = _pydantic.create_model(
             fields,
             "IdentityBaseCacheModel",
             base_type=BetaBase,
@@ -456,34 +369,6 @@ class TestEdgeCases:
         assert alpha is not beta
         assert issubclass(alpha, AlphaBase)
         assert issubclass(beta, BetaBase)
-
-    def test_model_cache_keys_adapter_classes_by_identity(self):
-        class CacheBase(BaseModel):
-            pass
-
-        class DefaultingAdapter(PydanticSpecAdapter):
-            @classmethod
-            def create_field(cls, spec):
-                field = Field(default=17)
-                field.annotation = spec.annotation
-                return field
-
-        fields = Operable((Spec(int, name="value"),))
-        required = PydanticSpecAdapter.create_model(
-            fields,
-            "AdapterIdentityCacheModel",
-            base_type=CacheBase,
-        )
-        defaulted = DefaultingAdapter.create_model(
-            fields,
-            "AdapterIdentityCacheModel",
-            base_type=CacheBase,
-        )
-
-        assert required is not defaulted
-        with pytest.raises(ValidationError):
-            required()
-        assert defaulted().value == 17
 
     def test_model_cache_keys_concrete_spec_types(self):
         class CacheBase(BaseModel):
@@ -496,12 +381,12 @@ class TestEdgeCases:
 
         ordinary = Operable((Spec(int, name="value"),))
         renamed = Operable((RenamedSpec(int, name="value"),))
-        ordinary_model = PydanticSpecAdapter.create_model(
+        ordinary_model = _pydantic.create_model(
             ordinary,
             "SpecIdentityCacheModel",
             base_type=CacheBase,
         )
-        renamed_model = PydanticSpecAdapter.create_model(
+        renamed_model = _pydantic.create_model(
             renamed,
             "SpecIdentityCacheModel",
             base_type=CacheBase,
@@ -512,12 +397,10 @@ class TestEdgeCases:
         assert tuple(renamed_model.model_fields) == ("renamed",)
 
     def test_model_cache_constructs_one_class_under_concurrency(self, monkeypatch):
-        from lionagi.adapters.spec_adapters import _pydantic_model
-
         class CacheBase(BaseModel):
             pass
 
-        original = _pydantic_model.build_model_type
+        original = _pydantic._build_model
         build_calls = []
 
         def slow_build(*args, **kwargs):
@@ -525,13 +408,13 @@ class TestEdgeCases:
             time.sleep(0.05)
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(_pydantic_model, "build_model_type", slow_build)
+        monkeypatch.setattr(_pydantic, "_build_model", slow_build)
         fields = Operable((Spec(int, name="value"),))
         barrier = Barrier(2)
 
         def materialize():
             barrier.wait()
-            return PydanticSpecAdapter.create_model(
+            return _pydantic.create_model(
                 fields,
                 "ConcurrentIdentityCacheModel",
                 base_type=CacheBase,
@@ -543,10 +426,10 @@ class TestEdgeCases:
         assert first is second
         assert len(build_calls) == 1
 
-    def test_unresolved_listable_nullable_projection_is_adapter_owned(self):
+    def test_unresolved_listable_nullable_projection(self):
         operable = Operable((Spec(Unset, name="items", listable=True, nullable=True),))
 
-        model_type = PydanticSpecAdapter.create_model(
+        model_type = _pydantic.create_model(
             operable,
             "UnresolvedNullableList",
         )

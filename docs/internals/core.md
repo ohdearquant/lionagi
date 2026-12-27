@@ -71,8 +71,7 @@ without the failed operation's result.
 identically-constructed Operatives may share one request/response model
 **type** (a process-wide cache); instances and their state stay per-call.
 Never mutate a returned model class. `LIONAGI_OPERATIVE_MODEL_CACHE_SIZE=0`
-restores per-call classes (disables sharing). See also `models/_build_model.py`
-and `adapters/spec_adapters/pydantic_field.py` below — same cache, different layer.
+restores per-call classes (disables sharing). The cache is in `ln/types/_pydantic.py`, below.
 
 ## `session/`
 
@@ -182,28 +181,17 @@ a concurrent filesystem mutation between check and later I/O (e.g. swapping a
 file for a symlink) is out of scope — callers needing a stronger guarantee
 must do final I/O through a root-anchored, no-follow file descriptor.
 
-## `adapters/`
-
-**`spec_adapters/pydantic_field.py`** — `_model_type_cache`: model classes
-(unlike Operative instances) hold no request/response state and are shared
-across identical constructions. Sharing contract: callers must not mutate a
-returned model class (mutation is visible to every later identical
-construction); `LIONAGI_OPERATIVE_MODEL_CACHE_SIZE=0` disables sharing. LRU
-bounds strong references to dynamically-created base classes and generated
-models.
-
-## `adapters/spec_adapters/`
-
-**`_pydantic_model.py`**: `build_model_type` makes a Pydantic class from the fields and
-validators a `Spec` declares. It is deliberately **uncached**:
-`FieldInfo` and validator inputs can be mutable. The Operative-construction
-cache one layer up (`adapters/spec_adapters/pydantic_field.py`) caches only
-immutable schemas, keyed by the actual base-class **object identity** plus
-frozen build options — class-object identity (not a structural hash) keeps
-distinct same-named/same-shaped classes separate; a prior structural-hash
-implementation cross-wired their generated models.
-
 ## `ln/`
+
+**`types/_pydantic.py`** — the pydantic field, validators and model a `Spec` or an
+`Operable` declares. It loads with the first `Operable.create_model`, so a
+declaration alone does not import pydantic. `_model_type_cache` shares a model class
+across identical constructions: a caller must not mutate one, because every later
+identical construction sees the change. The key holds the base class by **object
+identity**, so two classes of one name and shape stay apart. An entry holds its
+model weakly and leaves with the last user of the class. `_build_model` is
+deliberately **uncached**: a `FieldInfo` and a validator can be mutable, and a
+declaration that holds a mutable value gets no key and a new class each time.
 
 **`concurrency/utils.py`** — SIGTERM/SIGINT handling around `run_async`.
 `_SIGTERM_RECEIVED` is a process-wide latch set by the SIGTERM handler the
@@ -320,7 +308,7 @@ own thread, a sync call made by a different task while an async operation is
 mid-await re-enters the RLock (thread-owned) and proceeds — same-thread
 callers are cooperative by design; enforcing task-level exclusion for sync
 calls on the loop thread would deadlock the loop. Async-side critical regions
-(`async with pile`, `adump`, `adapt_to_async`, `__aiter__`) all use the
+(`async with pile`, `adump`, `__aiter__`) all use the
 ordered both-lock protocol, so they exclude sync callers running in other
 threads.
 
