@@ -1058,8 +1058,18 @@ def probe(name):
     return module
 
 
-def test_a_function_for_process_groups_is_said_to_the_program_after_lionhub_took_it():
-    take = "from lionagi.ln import terminate_process_group"
+@pytest.mark.parametrize(
+    "name",
+    [
+        "aterminate_process_group",
+        "capture_group_witnesses",
+        "observe_process_group_leader",
+        "prepare_process_group_env",
+        "terminate_process_group",
+    ],
+)
+def test_a_function_for_process_groups_is_said_to_the_program_after_lionhub_took_it(name):
+    take = f"from lionagi.ln import {name}"
     assert not heard(lambda: exec(take, {"__name__": "lionhub.tools"}))
     assert len(heard(lambda: exec(take, {"__name__": "program"}))) == 1
 
