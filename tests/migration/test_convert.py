@@ -263,6 +263,54 @@ def test_a_repeated_key_refuses_the_file(tmp_path, mapping, name):
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize("name", ["bad.json", "bad.jsonl"])
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        (r'{"content": "\ud800"}', "surrogates not allowed"),
+        (r'{"\ud800": {"metadata": {"lion_class": 1}}}', "surrogates not allowed"),
+        ("[" * 200_000 + "]" * 200_000, "nested too deeply"),
+    ],
+    ids=["surrogate", "surrogate-key", "nesting"],
+)
+def test_a_file_no_copy_can_hold_is_refused_and_the_others_go_on(tmp_path, capsys, name, text, why):
+    bad = tmp_path / name
+    bad.write_text(text, encoding="utf-8")
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"metadata": {"lion_class": OLD_FORM}}), encoding="utf-8")
+    out = tmp_path / "out"
+    assert conv.main(["convert", "--output-dir", str(out), str(bad), str(good)]) == 1
+    printed = capsys.readouterr().out
+    printed.encode("utf-8")
+    refused, converted = json.loads(printed)["files"]
+    assert (refused["status"], converted["status"]) == ("refused", "converted")
+    assert why in refused["problems"][0]
+    assert sorted(p.name for p in out.iterdir()) == ["good.json", "good.json.migration.json"]
+
+
+def test_a_dict_written_for_a_database_is_converted(tmp_path, mapping):
+    # `to_dict(mode="db")` renames the outermost `metadata` only.
+    document = {
+        "collections": [{"metadata": {"lion_class": OLD_FORM}}],
+        "item_type": [OLD_FORM],
+        "node_metadata": {"lion_class": PILE},
+    }
+    source = tmp_path / "db.json"
+    source.write_text(json.dumps(document), encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+    assert json.loads((tmp_path / "out" / "db.json").read_text(encoding="utf-8")) == {
+        "collections": [{"metadata": {"lion_class": NEW_FORM}}],
+        "item_type": [NEW_FORM],
+        "node_metadata": {"lion_class": PILE},
+    }
+
+    alone = {"node_metadata": {"lion_class": OLD_FORM}}
+    converted, rewrites, problems = conv.convert_document(alone, mapping)
+    assert converted == {"node_metadata": {"lion_class": NEW_FORM}}
+    assert [r.pointer for r in rewrites] == ["/node_metadata/lion_class"] and not problems
+
+
 def test_jsonl_converts_line_by_line_and_keeps_blank_lines(tmp_path, mapping):
     source = tmp_path / "rows.jsonl"
     lines = [
