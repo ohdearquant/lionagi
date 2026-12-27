@@ -9,19 +9,30 @@ lionagi is a Python library for programs that work with language models. A `Bran
 the messages, asks the model, and calls your functions when the model asks for them. A `Session` holds several
 Branches and runs a graph of operations over them.
 
-[Docs](https://ohdearquant.github.io/lionagi/) |
+[Docs](https://ohdearquant.github.io/lionagi/2.0/) |
 [Discord](https://discord.gg/JDj9ENhUE8) |
 [PyPI](https://pypi.org/project/lionagi/) |
 [Changelog](https://github.com/ohdearquant/lionagi/blob/main/CHANGELOG.md)
 
-> **Coming from 1.x?** 2.0.0 is the core library alone. The `li` command, Lion Studio and `lionhub` ship with the
-> 1.x line, which is kept with fixes on the `release/1.x` branch: `pip install "lionagi<2"`. See
+> **Looking for lionagi 1.x? It is on the [`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x) branch.**
+> 1.x is the default: `pip install lionagi` installs it until 2.0.0 is final, planned for March 2027. This page is about
+> 2.0, a beta: the core library alone, on a new runtime.
+>
+> | | 1.x | 2.0 beta |
+> |--|--|--|
+> | Install | `pip install lionagi` | `pip install "lionagi>=2.0.0b1"` |
+> | Holds | the library, the `li` command, Lion Studio, `lionhub` | the library |
+> | Gets | fixes, until at least 2027-09-30 | new features, and changes before 2.0.0 |
+> | Branch | [`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x) | [`main`](https://github.com/ohdearquant/lionagi/tree/main) |
+> | Docs | [1.x docs](https://ohdearquant.github.io/lionagi/) | [2.0 docs](https://ohdearquant.github.io/lionagi/2.0/) |
+>
+> Coming from 1.x? See
 > [moving a program to 2.0.0](https://github.com/ohdearquant/lionagi/blob/main/docs/migration/1.x-to-2.0.0-code.md).
 
 ## Quick start
 
 ```bash
-pip install lionagi
+pip install "lionagi>=2.0.0b1"
 export OPENAI_API_KEY=...
 ```
 
@@ -72,7 +83,7 @@ if __name__ == "__main__":
 | [Models](https://github.com/ohdearquant/lionagi/blob/main/docs/api/imodel.md) | Providers, keys, a server of your own |
 | [Tools](https://github.com/ohdearquant/lionagi/blob/main/docs/api/tools.md) | Functions, files, the web, MCP |
 | [Troubleshooting](https://github.com/ohdearquant/lionagi/blob/main/docs/reference/troubleshooting.md) | What an error means and what to do |
-| [Roadmap](https://github.com/ohdearquant/lionagi/blob/main/docs/roadmap.md) | What comes after 2.0.0 |
+| [Roadmap](https://github.com/ohdearquant/lionagi/blob/main/docs/roadmap.md) | The two lines, and what comes next |
 | [Contributing](https://github.com/ohdearquant/lionagi/blob/main/docs/contributing.md) | Setting up, tests, pull requests |
 
 Agents that need memory across sessions can use khive, a hosted memory and

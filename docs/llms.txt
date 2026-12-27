@@ -3,7 +3,8 @@
 > A Python library for programs that work with language models. A Branch is one conversation; a Session holds several
 > and runs a graph of operations over them. Python 3.11 or later, asyncio only.
 
-lionhub, Lion Studio and the li command are not in 2.x. They ship with 1.x: pip install "lionagi<2".
+2.0 is a beta: pip install "lionagi>=2.0.0b1". pip install lionagi installs 1.x until 2.0.0 is final, and these pages
+are not about 1.x. lionhub, Lion Studio and the li command ship with 1.x only.
 
 ## Which operation
 
@@ -16,16 +17,16 @@ lionhub, Lion Studio and the li command are not in 2.x. They ship with 1.x: pip 
 
 ## Pages
 
-- [Getting started](https://ohdearquant.github.io/lionagi/getting-started/)
-- [Concepts](https://ohdearquant.github.io/lionagi/concepts/)
-- [Branch](https://ohdearquant.github.io/lionagi/api/branch/)
-- [Models](https://ohdearquant.github.io/lionagi/api/imodel/)
-- [Tools](https://ohdearquant.github.io/lionagi/api/tools/)
-- [Runs](https://ohdearquant.github.io/lionagi/api/run/)
-- [Session](https://ohdearquant.github.io/lionagi/api/session/)
-- [Flows](https://ohdearquant.github.io/lionagi/api/flow/)
-- [Stores](https://ohdearquant.github.io/lionagi/api/storage/)
-- [Testing](https://ohdearquant.github.io/lionagi/api/testing/)
-- [Hooks](https://ohdearquant.github.io/lionagi/reference/agent-hooks/)
-- [Troubleshooting](https://ohdearquant.github.io/lionagi/reference/troubleshooting/)
-- [Moving a program from 1.x](https://ohdearquant.github.io/lionagi/migration/1.x-to-2.0.0-code/)
+- [Getting started](https://ohdearquant.github.io/lionagi/2.0/getting-started/)
+- [Concepts](https://ohdearquant.github.io/lionagi/2.0/concepts/)
+- [Branch](https://ohdearquant.github.io/lionagi/2.0/api/branch/)
+- [Models](https://ohdearquant.github.io/lionagi/2.0/api/imodel/)
+- [Tools](https://ohdearquant.github.io/lionagi/2.0/api/tools/)
+- [Runs](https://ohdearquant.github.io/lionagi/2.0/api/run/)
+- [Session](https://ohdearquant.github.io/lionagi/2.0/api/session/)
+- [Flows](https://ohdearquant.github.io/lionagi/2.0/api/flow/)
+- [Stores](https://ohdearquant.github.io/lionagi/2.0/api/storage/)
+- [Testing](https://ohdearquant.github.io/lionagi/2.0/api/testing/)
+- [Hooks](https://ohdearquant.github.io/lionagi/2.0/reference/agent-hooks/)
+- [Troubleshooting](https://ohdearquant.github.io/lionagi/2.0/reference/troubleshooting/)
+- [Moving a program from 1.x](https://ohdearquant.github.io/lionagi/2.0/migration/1.x-to-2.0.0-code/)

@@ -10,6 +10,8 @@ Cross-references: [deprecation-policy.md](deprecation-policy.md), [`changelog.d/
 
 Every release has one file, `docs/releases/v<version>.md`, added by the pull request that sets the version. The GitHub release body is that file, published with `gh release create v<version> --notes-file docs/releases/v<version>.md`. Nothing is typed into the release page by hand, and a published body is corrected by changing the file and running `gh release edit v<version> --notes-file` on it.
 
+A beta or release candidate, such as 2.0.0b1, is published with `--prerelease`, so that the last final version stays the one GitHub calls the latest. Once 2.0.0 is final, a 1.x release is published with `--latest=false`.
+
 `CHANGELOG.md` is the input, not the notes. The folded `## [<version>]` section lists every merged change in pull request order under Keep a Changelog headings. The notes are written from it for a person deciding whether and how to upgrade.
 
 ## 2. Shape
