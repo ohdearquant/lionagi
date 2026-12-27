@@ -4,9 +4,10 @@
 - **Kind**: Retrospective
 - **Implementation-status**: partial — utility and adapter strata are implemented; ADR-0119's
   mutable `DataClass`/`HashableModel` hash removal is implemented, while the remaining layer
-  relocations and path-containment alignment listed below remain open; `lionagi.models` is gone, and
-  what this record says of `HashableModel` and `Note` holds for 1.x
-  ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 11)
+  relocations and path-containment alignment listed below remain open; `lionagi.models` and
+  `lionagi.adapters` are gone, and what this record says of `HashableModel`, `Note` and the adapters
+  (D4) holds for 1.x ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendments
+  11 and 12)
 - **Area**: utilities
 - **Date**: 2026-07-09
 - **Relations**: extended by ADR-0119 (deterministic declarations, three-state absence, and

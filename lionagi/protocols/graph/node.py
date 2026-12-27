@@ -8,17 +8,14 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, field_serializer, field_validator
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
-from lionagi.adapters._base import Adaptable, AsyncAdaptable
 from lionagi.ln import json_loads, now_utc
 from lionagi.ln.types import DataClass
 
 from .._concepts import Relational
 from ..generic.element import Element
 
-_ADAPTER_REGISTERED = False
 
-
-class Node(Element, Relational, AsyncAdaptable, Adaptable):
+class Node(Element, Relational):
     """Graph node with content, optional embedding, and lifecycle methods driven by node_config."""
 
     node_config: ClassVar[Any] = None
@@ -50,40 +47,6 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
             except Exception as e:
                 raise ValueError("Invalid embedding list.") from e
         raise ValueError("Invalid embedding type; must be list or JSON-encoded string.")
-
-    async def adapt_to_async(self, obj_key: str, many=False, **kwargs: Any) -> Any:
-        kwargs["adapt_meth"] = "to_dict"
-        kwargs["adapt_kw"] = {"mode": "db"}
-        return await super().adapt_to_async(obj_key=obj_key, many=many, **kwargs)
-
-    @classmethod
-    async def adapt_from_async(
-        cls,
-        obj: Any,
-        obj_key: str,
-        many=False,
-        **kwargs: Any,
-    ) -> Node:
-        kwargs["adapt_meth"] = "from_dict"
-        return await super().adapt_from_async(obj, obj_key=obj_key, many=many, **kwargs)
-
-    def adapt_to(self, obj_key: str, many=False, **kwargs: Any) -> Any:
-        """Serialize this Node via a registered adapter."""
-        kwargs["adapt_meth"] = "to_dict"
-        kwargs["adapt_kw"] = {"mode": "db"}
-        return super().adapt_to(obj_key=obj_key, many=many, **kwargs)
-
-    @classmethod
-    def adapt_from(
-        cls,
-        obj: Any,
-        obj_key: str,
-        many=False,
-        **kwargs: Any,
-    ) -> Node:
-        """Construct a Node from an external format via a registered adapter."""
-        kwargs["adapt_meth"] = "from_dict"
-        return super().adapt_from(obj, obj_key=obj_key, many=many, **kwargs)
 
     @field_serializer("content")
     def _serialize_content(self, value: Any) -> Any:
@@ -201,17 +164,6 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
             self.metadata["content_hash"] = new_hash
         return new_hash
 
-
-if not _ADAPTER_REGISTERED:
-    from lionagi.adapters.json_ import JsonAdapter
-    from lionagi.adapters.toml_ import TomlAdapter
-
-    Node.register_adapter(JsonAdapter)
-    Node.register_adapter(TomlAdapter)
-
-    _ADAPTER_REGISTERED = True
-
-Node = Node
 
 __all__ = ("Node",)
 

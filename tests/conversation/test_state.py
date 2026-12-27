@@ -6,20 +6,17 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from pydantic import BaseModel
 
 from lionagi.conversation._budget import TokenBudget, context_window
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.hooks.bus import HookBus
 from lionagi.hooks.persist import route_message_persistence, unroute_message_persistence
-from lionagi.ln.types import Operable, Spec
 from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic import Element, Progression
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.runtime.record import IMAGE_TOKENS
-from lionagi.session.capabilities import CAP_BEGIN, CAP_END
 from lionagi.session.control import LoopDirective
 
 from ._programs import IMAGE, New, of_1x
@@ -43,7 +40,13 @@ class Search(LionTool):
 
 def test_every_name_of_the_1x_branch_is_here_or_known_to_be_missing():
     new = {name for name in dir(Branch) if not name.startswith("_")} - set(dir(Element))
-    assert {*of_1x("said_by_1x")["Branch"]} - new == {"acts", "connect"}
+    assert {*of_1x("said_by_1x")["Branch"]} - new == {
+        "acts",
+        "connect",
+        "capabilities",
+        "grant_capabilities",
+        "revoke_capabilities",
+    }
 
 
 # tools and memory
@@ -167,48 +170,6 @@ def test_a_directive_is_read_once_and_the_last_one_stands():
     branch.control(last, reason="enough")
     left = branch.poll_control()
     assert (left.directive, left.reason) == (last, "enough") and branch.poll_control() is None
-
-
-class Finding(BaseModel):
-    claim: str
-
-
-GRANT = Operable((Spec(Finding, name="finding"),), name="Grant")
-
-
-@pytest.mark.parametrize("system", [None, "Be brief."])
-def test_the_model_is_told_what_it_may_emit(system):
-    branch = New(system=system).branch
-    branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
-    branch.metadata["current_progression"] = Progression(order=list(branch.msgs.progression))
-    for _ in range(2):  # the second time in the place of the first
-        branch.grant_capabilities(GRANT)
-        text = branch.system.content.system_message
-        assert branch.capabilities is GRANT and "finding" in text
-        assert (text.count(CAP_BEGIN), text.count(CAP_END)) == (1, 1)
-        assert text.startswith(system or CAP_BEGIN)
-        assert branch.progression[0] == branch.system.id and len(branch.progression) == 2
-    branch.revoke_capabilities()
-    assert branch.capabilities is None
-    text = branch.system.content.system_message
-    assert text == (system or text) and CAP_BEGIN not in text
-
-
-def test_a_grant_may_leave_the_prompt_as_it_is():
-    branch = New().branch
-    branch.grant_capabilities(GRANT, prompt=False)
-    assert branch.capabilities is GRANT and branch.system is None
-    branch.revoke_capabilities()
-    assert branch.capabilities is None and branch.system is None
-    branch.capabilities = GRANT
-    assert branch.capabilities is GRANT
-
-
-def test_a_prompt_that_speaks_of_the_mark_is_kept():
-    text = f"Never write {CAP_BEGIN} yourself."
-    branch = Branch(system=text, chat_model="openai/m")
-    branch.revoke_capabilities()
-    assert branch.system.content.system_message == text
 
 
 # how much of the model's window is taken

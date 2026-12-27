@@ -34,7 +34,6 @@ MODULE_RULES = {
     "lionagi.session": ("sdk", "session"),
     "lionagi.operations": ("sdk", "operations"),
     "lionagi.runtime": ("sdk", "runtime"),
-    "lionagi.adapters": ("adapter", "data_adapters"),
     "lionagi.backends": ("adapter", "backends"),
     "lionagi.handlers": ("adapter", "handlers"),
     "lionagi.hooks": ("adapter", "hooks"),
@@ -57,12 +56,13 @@ ROOT_MODULES = {
 
 REQUIREMENT_GROUPS = {
     ("foundation", "concurrency"): "anyio sniffio",
-    ("foundation", "serialization"): "orjson pyyaml toml",
+    ("foundation", "serialization"): "orjson pyyaml",
     ("foundation", "models"): "pydantic typing-extensions",
     ("foundation", "version"): "packaging",
+    ("foundation", "collections"): "pandas",
+    ("foundation", "primitives"): "xmltodict",
     ("sdk", "configuration"): "pydantic-settings",
     ("sdk", "model_invocation"): "httpx tiktoken",
-    ("adapter", "data_adapters"): "pandas xmltodict",
     ("sdk", "graph"): "networkx",
     ("root", "cli"): "rich",
     ("root", "build"): "hatchling",

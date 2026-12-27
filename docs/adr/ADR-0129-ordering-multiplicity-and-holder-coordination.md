@@ -71,7 +71,8 @@ inside the type, none of those holders states what it protects or for how long. 
 collection lock across an await: `Session.asplit` awaits `Branch.aclone` inside `async with
 self.branches` (`lionagi/session/session.py::Session.asplit`), and that callee takes the message pile lock
 (`lionagi/session/branch.py::Branch.aclone`); `Pile.adapt_to_async` awaits the adapter inside the both-lock
-protocol (`lionagi/protocols/generic/pile.py::Pile.adapt_to_async`).
+protocol (`lionagi/protocols/generic/pile.py::Pile.adapt_to_async`). (`Pile.adapt_to_async` is gone from 2.0:
+[ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 12.)
 
 | Concern | Decision |
 |---------|----------|

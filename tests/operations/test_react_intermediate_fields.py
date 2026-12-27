@@ -7,8 +7,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 
-from lionagi.adapters.spec_adapters import PydanticSpecAdapter
-from lionagi.ln.types import Spec
+from lionagi.ln.types import Spec, _pydantic
 from lionagi.operations.ReAct.ReAct import handle_field_models
 
 
@@ -49,7 +48,7 @@ def test_intermediate_fields_are_ordered_required_nullable_models(nullable, list
         (("beta",), "missing"),
         (("alpha",), "missing"),
     ]
-    info = PydanticSpecAdapter.create_field(field)
+    info = _pydantic.create_field(field)
     assert info.is_required() is (not nullable)
     assert info.default is (None if nullable else PydanticUndefined)
 

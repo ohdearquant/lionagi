@@ -96,6 +96,13 @@ final. The entries say what differs from 1.6.0.
   `Instruct`, `Reason` and the action models keep their fields and have pydantic's own methods, without `to_dict`,
   `from_dict` and `to_json`.
 
+- `lionagi.adapters`, with `adapt_to`, `adapt_from`, their async forms and `list_adapters` of `Node` and `Pile`, the eight
+  adapter names `lionagi` exported, and the requirement on `toml`. `Pile.dump` writes JSON, CSV and Parquet, and `Pile.to_df`
+  makes a DataFrame, as before. `Operable.create_model`, `Operative` and `Step.request_operative` take no `adapter=`.
+
+- `Branch.grant_capabilities`, `revoke_capabilities` and `capabilities`, with `CapabilityViolation` and
+  `render_capabilities_prompt`. A tool that takes the same fields replaces a grant.
+
 - The process-group functions of `lionagi.ln`, such as `terminate_process_group`, and `OperationManager`. Start a
   command with `start_new_session=True` and end its group with `os.killpg`. Register an operation on a Session.
 

@@ -6,12 +6,11 @@
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from lionagi.adapters.spec_adapters import PydanticSpecAdapter
-from lionagi.ln.types import Meta, Operable, Spec
+from lionagi.ln.types import Meta, Operable, Spec, _pydantic
 
 
 def _build(*fields, base_type=None, only=None):
-    return PydanticSpecAdapter.create_model(
+    return _pydantic.create_model(
         Operable(tuple(fields)),
         "Built",
         include=only,
@@ -118,7 +117,7 @@ def test_an_empty_list_adds_no_validator():
 
     assert model(value="2").value == 2
     assert _keys(model) == []
-    assert PydanticSpecAdapter.create_validator(field) is None
+    assert _pydantic.create_validators(field) == {}
 
 
 def test_a_list_of_one_and_a_single_callable_differ_only_in_the_key(steps):

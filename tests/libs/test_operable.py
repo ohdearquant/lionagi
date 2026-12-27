@@ -190,13 +190,6 @@ class TestOperable:
         # Verify it's a tuple
         assert isinstance(operable.__op_fields__, tuple)
 
-    def test_create_model_unsupported_adapter(self):
-        """Test create_model() raises on unsupported adapter."""
-        spec1 = Spec(str, name="field1")
-        operable = Operable((spec1,))
-        with pytest.raises(ValueError, match="Unsupported adapter"):
-            operable.create_model(adapter="unsupported")  # type: ignore
-
     def test_immutability(self):
         spec1 = Spec(str, name="field1")
         operable = Operable((spec1,))

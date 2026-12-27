@@ -190,7 +190,7 @@ both source modules ([`lionagi/hooks/builtins.py`:22–51][src-09], [`lionagi/se
 | Remove in 2.0.0 | Replacement or retained guarantee | Evidence |
 |---|---|---|
 | Implicit hub discovery for provider selection and context windows, automatic global publication of registrations and plugin contributions | The caller supplies an endpoint or composes a catalog from explicit fragments. Preserve plugin trust checks, collision diagnostics and independent catalogs. | [`lionagi/service/connections/_provider_compat.py`:71–120][src-13], ADR-0140:23–35,79–81,141–148 |
-| Automatic first-use registration of the PostgreSQL Node adapter | Register the hub adapter explicitly before using `lionagi_async_pg` in either direction. Keep the adapter and key. This pertains to Node conversion only. | [`lionagi/protocols/graph/node.py`:54–76][src-14], [L213–238][src-15], ADR-0136:199–210 |
+| Automatic first-use registration of the PostgreSQL Node adapter | Register the hub adapter explicitly before using `lionagi_async_pg` in either direction. Keep the adapter and key. This pertains to Node conversion only. **Void**: a Node has no adapters ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 12). | [`lionagi/protocols/graph/node.py`:54–76][src-14], [L213–238][src-15], ADR-0136:199–210 |
 | Three compatibility parents `lionagi.studio`, `lionagi.studio.services`, `lionagi.studio.operator` and the last parent's three forwarded names | Apply D2's longest matching path. Daemon modules stay with the hub. Studio code uses its application namespace. | [`lionagi/_moved.py`:121–171][src-16], [`lionagi/studio/operator/__init__.py`:3–39][src-17], ADR-0136:545–563 |
 | One distribution carrying three package roots, Studio package data and playbooks | Core and hub are separate distributions. Neither wheel includes the Studio application, its data or its playbooks. Keep the daemon independent of Studio. | [`pyproject.toml`:291–305][src-03], ADR-0136:1174–1186, ADR-0138:63,75–79 |
 | The core distribution's `li` launcher and the bundled store installation | Install `lionagi[cli]` for the hub-owned command. Install the hub for the SQLite store. D5 and D6 specify the two transitions. | [`pyproject.toml`:85–86][src-02], [L291–305][src-03], ADR-0139:290–316, ADR-0136:480–488 |
@@ -222,10 +222,12 @@ through 2.0.0 sets no later removal date.
 | `Branch` constructor arguments `system_template` and `system_template_context` | Keep both inert inputs through 2.0.0. Omit them and render any intended content before the call. The warnings name no date. Apply D3 in 1.5.0 or a later 1.x release with the first minor release after 2.0.0 that follows the shipped warning as the removal target. | [`lionagi/session/branch.py`:160–180][src-32], [L191–213][src-33] |
 
 Reject removed arguments by name and reject obsolete positional forms. Never shift an existing
-argument into a different slot or swallow a removed name through `**kwargs`. **Superseded by
-[ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 11:** both leave in 2.0.0. Retain the
-compatibility materializations `FieldModel` and `OperableModel` through 2.0.0. They remain
-in use in [`lionagi/operations/ReAct/ReAct.py`:273–293][src-34] and
+argument into a different slot or swallow a removed name through `**kwargs`.
+
+`FieldModel` and `OperableModel` leave in 2.0.0
+([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 11). This record
+first kept them through 2.0.0, because 1.x uses them in
+[`lionagi/operations/ReAct/ReAct.py`:273–293][src-34] and
 [`lionagi/adapters/spec_adapters/pydantic_field.py`:67–69][src-35].
 
 ### D2. Convert stored references before removing their resolver

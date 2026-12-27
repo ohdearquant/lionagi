@@ -308,18 +308,6 @@ class TestPilePop:
             p._pop([])
 
 
-# adapt_to / adapt_from
-
-
-class TestPileAdapters:
-    def test_adapt_to_json(self):
-        a = Element()
-        p = Pile(collections=[a])
-        result = p.adapt_to("json")
-        assert isinstance(result, str)
-        assert "collections" in result
-
-
 # Async iteration
 
 

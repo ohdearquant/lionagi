@@ -1131,9 +1131,9 @@ def test_the_annotation_capture_probe_can_report_a_live_capture():
 
 
 def _shared_caches() -> dict[str, Any]:
-    from lionagi.adapters.spec_adapters.pydantic_field import _model_type_cache
     from lionagi.ln._structural import _stable_dataclass_keys
     from lionagi.ln.types._annotation import _annotation_cache
+    from lionagi.ln.types._pydantic import _model_type_cache
 
     return {
         "annotation": _annotation_cache,
@@ -1182,10 +1182,10 @@ def _outlives_its_only_name(drive: Callable[[Spec], Any], keep: str) -> tuple[bo
 def _build_probe_model(spec: Spec) -> None:
     from pydantic import BaseModel
 
-    from lionagi.adapters.spec_adapters.pydantic_field import PydanticSpecAdapter
+    from lionagi.ln.types import _pydantic
     from lionagi.ln.types.operable import Operable
 
-    PydanticSpecAdapter.create_model(Operable((spec,), name="Probe"), "Probe", base_type=BaseModel)
+    _pydantic.create_model(Operable((spec,), name="Probe"), "Probe", base_type=BaseModel)
 
 
 def test_the_annotation_cache_releases_a_validator_that_lost_its_only_name():

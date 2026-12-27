@@ -6,13 +6,10 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
 
 import pytest
 
 from lionagi.ln import compute_hash
-from lionagi.protocols.generic import element as element_mod
-from lionagi.protocols.graph import node as node_mod
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.graph.node_factory import NodeConfig, create_node
 

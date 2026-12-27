@@ -303,6 +303,9 @@ Provider semantics are exact:
 
 #### Capability contract
 
+**1.x only.** 2.0 has no grant: a tool does its work
+([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 12).
+
 The grant and rejection payloads are (`lionagi/session/capabilities.py`):
 
 ```python

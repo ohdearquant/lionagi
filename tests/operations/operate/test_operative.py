@@ -138,28 +138,36 @@ class TestOperative:
         assert "username" in operative.request_type.model_fields
         assert "age" in operative.request_type.model_fields
 
-    def test_operative_validate_response_strict_false_records_retry_state(self, monkeypatch):
-        """When the adapter raises during validation with strict=False,
-        response_str_dict is set to the input text and _should_retry is False."""
-        from unittest.mock import patch
-
+    def test_an_unexpected_failure_leaves_the_text_and_asks_for_no_retry(self, monkeypatch):
         operative = Operative(base_type=SampleModel, auto_retry_parse=True)
         operative.create_response_model()
 
-        # Make the adapter always raise so we exercise the except branch
-        original_get_adapter = operative._get_adapter
+        def fail(*_args):
+            raise RuntimeError("forced")
 
-        class _AlwaysFailAdapter:
-            @staticmethod
-            def validate_response(text, cls, strict, fuzzy_parse):
-                raise ValueError("forced adapter failure")
-
-        with patch.object(operative, "_get_adapter", return_value=_AlwaysFailAdapter):
-            result = operative.validate_response("not-json")
-
-        assert result is None
+        monkeypatch.setattr("lionagi.operations.operate.operative._read", fail)
+        assert operative.validate_response("not-json") is None
         assert operative.response_str_dict == "not-json"
         assert operative._should_retry is False
+        with pytest.raises(RuntimeError, match="forced"):
+            operative.validate_response("not-json", strict=True)
+        assert operative._should_retry is True
+
+    def test_an_answer_is_read_out_of_the_text_around_it(self):
+        text = 'Here it is:\n```json\n{"nmae": "a", "value": 1, "junk": 2}\n```\nDone.'
+        operative = Operative(base_type=SampleModel)
+        read = operative.validate_response(text)
+        assert (read.name, read.value) == ("a", 1) and not hasattr(read, "junk")
+        with pytest.raises(ValueError):
+            operative.validate_response(text, strict=True)
+        assert operative.validate_response('[{"name": "b", "value": 2}]', strict=True).name == "b"
+        assert operative.validate_response("no answer") is None
+
+    def test_an_update_keeps_the_answer_it_was_made_from(self):
+        operative = Operative(base_type=SampleModel)
+        first = operative.validate_response('{"name": "a", "value": 1}')
+        second = operative.update_response_model(data={"value": 2})
+        assert (first.value, second.value, second.name) == (1, 2, "a")
 
     def test_operative_update_response_model_requires_text_or_data(self):
         operative = Operative(base_type=SampleModel)

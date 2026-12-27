@@ -125,7 +125,7 @@ class Spec:
             import warnings
 
             warnings.warn(
-                "Async default factories are not yet fully supported by all adapters. "
+                "Async default factories are not yet fully supported. "
                 "Consider using sync factories for compatibility.",
                 UserWarning,
                 stacklevel=2,

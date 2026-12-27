@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
-from lionagi.ln.types import Operable
+from lionagi.ln import extract_json, fuzzy_match_keys
+from lionagi.ln.types import Operable, Undefined
 
 logger = logging.getLogger(__name__)
 
@@ -12,13 +13,27 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
 
+def _read(text: str, model: type["BaseModel"], strict: bool) -> "BaseModel | None":
+    """The answer in `text`, or None for one that does not fit `model`, unless `strict`."""
+    try:
+        data = extract_json(text, fuzzy_parse=True)
+        if isinstance(data, list | tuple) and len(data) == 1:
+            data = data[0]
+        unmatched = "raise" if strict else "force"
+        fields = fuzzy_match_keys(data, model.model_fields, handle_unmatched=unmatched)
+        return model.model_validate({k: v for k, v in fields.items() if v != Undefined})
+    except (ValueError, TypeError, KeyError, AttributeError):
+        if strict:
+            raise
+        return None
+
+
 class Operative:
-    """Operation handler: one Operable as single source of truth, delegates field materialization to an adapter."""
+    """Operation handler: one Operable as single source of truth, and the models made of it."""
 
     def __init__(
         self,
         name: str | None = None,
-        adapter: Literal["pydantic"] = "pydantic",
         strict: bool = False,
         auto_retry_parse: bool = True,
         max_retries: int = 3,
@@ -27,7 +42,6 @@ class Operative:
         request_exclude: set[str] | None = None,
     ):
         self.name = name or (base_type.__name__ if base_type else "Operative")
-        self.adapter = adapter
         self.strict = strict
         self.auto_retry_parse = auto_retry_parse
         self.max_retries = max_retries
@@ -46,21 +60,12 @@ class Operative:
         self.response_str_dict = None
         self._should_retry = None
 
-    def _get_adapter(self):
-        if self.adapter == "pydantic":
-            from lionagi.adapters.spec_adapters import PydanticSpecAdapter
-
-            return PydanticSpecAdapter
-        else:
-            raise ValueError(f"Unsupported adapter: {self.adapter}")
-
     def create_request_model(self) -> type:
         """Materialize request specs into a Pydantic model, excluding ``request_exclude`` fields."""
         if self._request_model_cls:
             return self._request_model_cls
 
         self._request_model_cls = self.operable.create_model(
-            adapter=self.adapter,
             model_name=f"{self.name}Request",
             base_type=self.base_type,
             exclude=self.request_exclude,
@@ -76,7 +81,6 @@ class Operative:
             self.create_request_model()
 
         self._response_model_cls = self.operable.create_model(
-            adapter=self.adapter,
             model_name=f"{self.name}Response",
             base_type=self._request_model_cls,
         )
@@ -90,15 +94,8 @@ class Operative:
         if not self._response_model_cls:
             self.create_response_model()
 
-        adapter_cls = self._get_adapter()
-
         try:
-            self.response_model = adapter_cls.validate_response(
-                text,
-                self._response_model_cls,
-                strict=strict,
-                fuzzy_parse=True,
-            )
+            self.response_model = _read(text, self._response_model_cls, strict)
             self._should_retry = False
             return self.response_model
 
@@ -111,12 +108,7 @@ class Operative:
 
             if self.auto_retry_parse and not strict:
                 try:
-                    self.response_model = adapter_cls.validate_response(
-                        text,
-                        self._response_model_cls,
-                        strict=False,
-                        fuzzy_parse=True,
-                    )
+                    self.response_model = _read(text, self._response_model_cls, False)
                     self._should_retry = False
                     return self.response_model
                 except Exception:
@@ -137,9 +129,8 @@ class Operative:
             self.validate_response(text, strict=False)
 
         if data and self._response_model_cls and self.response_model:
-            adapter_cls = self._get_adapter()
-            self.response_model = adapter_cls.update_model(
-                self.response_model, data, self._response_model_cls
+            self.response_model = self._response_model_cls.model_validate(
+                {**self.response_model.model_dump(), **data}
             )
 
         return self.response_model or self.response_str_dict

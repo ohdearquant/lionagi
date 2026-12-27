@@ -3,7 +3,7 @@
 
 """Step factory methods for creating configured Operative instances."""
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from lionagi.ln.types import Operable, Spec
 
@@ -27,7 +27,6 @@ class Step:
         *,
         name: str | None = None,
         operative_name: str | None = None,  # backward compat
-        adapter: Literal["pydantic"] = "pydantic",
         reason: bool = False,
         actions: bool = False,
         fields: dict[str, Spec] | None = None,
@@ -99,7 +98,6 @@ class Step:
 
         return Operative(
             name=name,
-            adapter=adapter,
             max_retries=max_retries,
             auto_retry_parse=auto_retry_parse,
             base_type=base_type,
@@ -132,7 +130,6 @@ class Step:
 
             return Operative(
                 name=operative.name,
-                adapter=operative.adapter,
                 max_retries=operative.max_retries,
                 auto_retry_parse=operative.auto_retry_parse,
                 base_type=operative.base_type,

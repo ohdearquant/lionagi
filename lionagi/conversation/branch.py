@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
     from lionagi.hooks.bus import HookBus
     from lionagi.ln import AlcallParams
-    from lionagi.ln.types import Operable, Spec
+    from lionagi.ln.types import Spec
     from lionagi.operations.fields import ActionResponseModel, Instruct
     from lionagi.operations.operate.operative import Operative
     from lionagi.operations.types import ChatParam, Middle
@@ -129,7 +129,6 @@ class Branch(Element, Relational):
     _operations: dict[str, Callable[..., Any]] = PrivateAttr({})
     _signal_tasks: set[asyncio.Task[None]] = PrivateAttr(set())
     _persist_message_update: Any = PrivateAttr(None)  # set by lionagi.hooks.persist
-    _capabilities: Operable | None = PrivateAttr(None)
     _loop_control: LoopControl | None = PrivateAttr(None)
     _context_providers: Any = PrivateAttr(None)
     _last_context_report: ContextVar[Any] = PrivateAttr(
@@ -427,46 +426,6 @@ class Branch(Element, Relational):
         """The directive left last, once."""
         left, self._loop_control = self._loop_control, None
         return left
-
-    @property
-    def capabilities(self) -> Operable | None:
-        """What the model may emit as structured events."""
-        return self._capabilities
-
-    @capabilities.setter
-    def capabilities(self, operable: Operable | None) -> None:
-        self._capabilities = operable
-
-    def grant_capabilities(self, operable: Operable, *, prompt: bool = True) -> None:
-        """Sets the capabilities, and tells the model of them in the system message unless `prompt` is
-        false."""
-        self._capabilities = operable
-        if prompt:
-            from lionagi.session.capabilities import (
-                CAP_BEGIN,
-                CAP_END,
-                render_capabilities_prompt,
-            )
-
-            block = f"{CAP_BEGIN}\n{render_capabilities_prompt(operable)}\n{CAP_END}"
-            own = self._own_system_text().rstrip()
-            text = f"{own}\n\n{block}" if own else block
-            self.msgs.set_system(self.msgs.create_system(system=text))
-
-    def revoke_capabilities(self) -> None:
-        self._capabilities = None
-        if self.system is not None:
-            text = self._own_system_text() or None
-            self.msgs.set_system(self.msgs.create_system(system=text))
-
-    def _own_system_text(self) -> str:
-        """The system message without the part that tells of the capabilities."""
-        from lionagi.session.capabilities import CAP_BEGIN, CAP_END
-
-        text = (self.system.content.system_message or "") if self.system is not None else ""
-        before, begin, rest = text.partition(CAP_BEGIN)
-        _, end, after = rest.partition(CAP_END)
-        return (before + after).strip() if begin and end else text
 
     # --- copies -------------------------------------------------------------------------------
 

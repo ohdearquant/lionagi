@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""A declaration loads nothing it does not use, and the Pydantic adapter no operation."""
+"""A declaration loads nothing it does not use, and its pydantic model no operation."""
 
 import subprocess
 import sys
@@ -42,13 +42,9 @@ from lionagi.ln.types import Operable, Spec
 spec = Spec(int, name="value", default=2)
 declaration = Operable((spec,))
 """
-_ADAPTER = "from lionagi.adapters.spec_adapters import PydanticSpecAdapter\n"
-_FIELD = _DECLARE + _ADAPTER + "assert PydanticSpecAdapter.create_field(spec).default == 2\n"
-_MODEL = (
-    _DECLARE
-    + _ADAPTER
-    + 'assert PydanticSpecAdapter.create_model(declaration, "Cold")().value == 2\n'
-)
+_PYDANTIC = "from lionagi.ln.types import _pydantic\n"
+_FIELD = _DECLARE + _PYDANTIC + "assert _pydantic.create_field(spec).default == 2\n"
+_MODEL = _DECLARE + _PYDANTIC + 'assert _pydantic.create_model(declaration, "Cold")().value == 2\n'
 
 _NEUTRAL = ("pydantic", "sqlalchemy", "lionhub", "lionagi.studio", "openai", "anthropic")
 _ABOVE = ("lionagi.operations", "lionagi.conversation", "lionagi.session")
@@ -66,7 +62,7 @@ def _run(body, blocked):
     ("body", "blocked"),
     [
         pytest.param(_DECLARE, _NEUTRAL + _ABOVE, id="declaration"),
-        pytest.param(_ADAPTER, _ABOVE, id="adapter"),
+        pytest.param(_PYDANTIC, _ABOVE, id="pydantic"),
         pytest.param(_FIELD, _ABOVE, id="field"),
         pytest.param(_MODEL, _ABOVE, id="model"),
     ],

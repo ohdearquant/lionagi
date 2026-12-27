@@ -137,9 +137,9 @@ def test_operative_model_type_cache_preserves_cold_and_warm_validation_behavior(
 def test_operative_model_type_cache_size_zero_restores_per_call_classes(
     monkeypatch,
 ):
-    from lionagi.adapters.spec_adapters import pydantic_field
+    from lionagi.ln.types import _pydantic
 
-    monkeypatch.setattr(pydantic_field._model_type_cache, "_max_size", 0)
+    monkeypatch.setattr(_pydantic._model_type_cache, "_max_size", 0)
 
     class Payload(BaseModel):
         value: int = 0
@@ -236,7 +236,7 @@ def test_the_refusal_tracks_reachability_by_name_not_the_kind_of_callable():
 
 def test_model_type_cache_key_opts_out_for_bound_method_validator():
     """Hashable, so the hash fallback alone misses it: the opt-out is _try_stable_cache_key rejecting it."""
-    from lionagi.adapters.spec_adapters import pydantic_field
+    from lionagi.ln.types import _pydantic
 
     class Validators:
         def check(self, v):
@@ -245,8 +245,7 @@ def test_model_type_cache_key_opts_out_for_bound_method_validator():
     spec = Spec(int, name="value", validator=Validators().check)
 
     def build_key():
-        return pydantic_field._model_type_cache_key(
-            adapter_type=pydantic_field.PydanticSpecAdapter,
+        return _pydantic._model_type_cache_key(
             base_type=BaseModel,
             model_name="Payload",
             declaration=(spec,),
@@ -261,7 +260,7 @@ def test_model_type_cache_key_opts_out_for_bound_method_validator():
 
 def test_model_type_cache_key_opts_out_for_list_and_dict_metadata():
     """List-valued and dict-valued metadata (e.g. a multi-validator list or a mutable default) opt out of caching too."""
-    from lionagi.adapters.spec_adapters import pydantic_field
+    from lionagi.ln.types import _pydantic
 
     def fn_a(v):
         return v
@@ -273,8 +272,7 @@ def test_model_type_cache_key_opts_out_for_list_and_dict_metadata():
     dict_metadata_spec = Spec(int, name="value", json_schema_extra={"x": 1})
 
     for spec in (list_validator_spec, dict_metadata_spec):
-        key = pydantic_field._model_type_cache_key(
-            adapter_type=pydantic_field.PydanticSpecAdapter,
+        key = _pydantic._model_type_cache_key(
             base_type=BaseModel,
             model_name="Payload",
             declaration=(spec,),

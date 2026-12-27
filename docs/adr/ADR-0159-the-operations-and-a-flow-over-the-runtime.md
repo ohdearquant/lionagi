@@ -375,6 +375,34 @@ kept `HashableModel` under its name, and ADR-0050 describes it and `Note`: both 
 
 **The warning** is that of Amendment 10: the same 1.6.x warns of these names.
 
+## Amendment 12 (2026-12-27): no capability grant, and no adapters
+
+**The capability grant leaves**: `Branch.capabilities`, `grant_capabilities` and `revoke_capabilities`, `CapabilityViolation`,
+`EmissionRejected` and `render_capabilities_prompt`. A grant wrote into the system message which JSON blocks a model might put
+in a reply, looked for them in each one, and emitted what it found on the Session's bus. The model never learned whether a
+block was taken. A tool does the same work through the actor: the model calls it by name, the arguments are validated, the
+privileges are checked, the model reads the result, and the call is on the run's record. Two mechanisms for one purpose is one
+too many, and the runtime has the better one. A reply still reaches the bus, as the `MessageAdded` it always was.
+
+**The adapters leave**: the registries keyed by a format's name, the JSON, CSV, TOML and DataFrame adapters, and the methods of
+`Node` and `Pile` that looked them up. Nothing in the core used one except `Pile.to_df`, which now asks pandas itself.
+`Pile.dump` keeps JSON, CSV and Parquet. The requirement on `toml` leaves with its only user.
+
+**`Spec` to pydantic** was the one adapter the operations needed, and there was never a second kind. It is
+`lionagi/ln/types/_pydantic.py` now, beside `Spec`, and `Operable.create_model` is the way to it. `adapter=` leaves
+`Operable.create_model`, `Operative` and `Step.request_operative`. It took one value.
+
+**What shows that a model is asked the same.** The 105 declarations of Amendment 11, recorded before and after this change, are
+equal: each schema, and what each accepts and refuses.
+
+**Records this changes.** D1 kept the capabilities among the parts of `lionagi.session` that stay, and ADR-0158 step 4c kept
+them on `Branch`: neither holds. The capability contract in ADR-0016 D3 and the adapters of ADR-0050 D4 describe 1.x. In ADR-0050
+D3 and ADR-0119, for `PydanticSpecAdapter.create_model` read `Operable.create_model`. ADR-0002 and ADR-0129 name
+`Pile.adapt_to_async` as a holder that awaits under a lock: one such holder is left, `Session.asplit`. The PostgreSQL row of
+ADR-0145 D1 is void, because the hub is 1.x and a `Node` has no adapter to register.
+
+**The warning** is that of Amendment 10: the same 1.6.x warns of these names.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
@@ -418,7 +446,7 @@ today. The change that adds them changes no behavior of 1.x, and its tests run o
 ADR-0158 D1 says the new layer imports nothing of `lionagi.operations`, `lionagi.service` or
 `lionagi.session`. That becomes: nothing of the 1.x model layer. `lionagi.conversation` may import the
 operations, and the parts of `lionagi.session` that do not call a model: the signals, the observer,
-control, capabilities and the exchange. They keep their paths. A small helper that a retained module
+control, capabilities and the exchange. They keep their paths. (**Amendment 12**: the capabilities leave.) A small helper that a retained module
 takes from `lionagi.service`, such as the reader of a reply's output limit, moves to a module of its
 own. A test imports every retained module in a fresh process and fails if one loads the 1.x model layer.
 

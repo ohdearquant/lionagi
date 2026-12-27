@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import operator
 import pkgutil
 import sys
 from array import array
