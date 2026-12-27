@@ -87,6 +87,8 @@ its area block.
 - 0005 — unused (intentional gap)
 - [ADR-0129](ADR-0129-ordering-multiplicity-and-holder-coordination.md) — Ordering multiplicity and
   holder-side coordination for collections (sequential number; see Numbering)
+- [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) — The data classes that
+  stay, and the old machinery that leaves (sequential number)
 
 ### messages-context (0006-0010)
 
