@@ -1,0 +1,276 @@
+# ADR-0162: The data classes that stay, and the old machinery that leaves
+
+- **Status**: Proposed
+- **Kind**: Aspirational
+- **Implementation-status**: not-started
+- **Area**: core-data-model
+- **Date**: 2026-12-27
+- **Relations**: amends [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and
+  [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D3 and D8; extends
+  [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md)
+
+## Context
+
+The runtime of lionagi 2 (`lionagi/runtime`) imports nothing of the older packages. `Branch`, `Session`, the operations and
+a flow run on it, and still take their data classes, and part of their machinery, from three packages of 1.x. The lines are
+counted without what ADR-0161 D5 removes:
+
+| Package | Lines | What it holds |
+| --- | --- | --- |
+| `lionagi/protocols` | 9,858 | messages, `Pile`, `Progression`, `Graph`, tools, logs, events, a rate-limited executor |
+| `lionagi/ln` | 8,996 | helpers: JSON, concurrency over anyio, fuzzy matching, `Spec` and `Operable` |
+| `lionagi/libs` | 2,430 | schemas of functions, validators, paths, a YAML writer |
+
+- **P1: code nothing reaches.** Starting from every other package of lionagi and following names, 912 lines of `libs`, 1,132 of
+  `ln` and 704 of `protocols` are never reached. Names were matched without regard to their module, so the real figure can
+  only be higher. `Executor` and `Processor` queued the model calls of 1.x. `prepare_messages_for_chat` compiled its prompts.
+  Each has a successor in 2.0 and no caller.
+- **P2: two of a thing.** `lionagi.Event` is something that is invoked and has a status. `lionagi.runtime.bus.Event` is what a
+  subscriber is given. `ActionManager.invoke` and the actor both run tools, and `Tools` of a Branch is a subclass of the first
+  that sends each call to the second. `Exchange` carries messages between Branches with mailboxes of its own.
+- **P3: classes that carry another's work.** `MessageManager` can create, add, remove and compile messages. Branch and the
+  operations use nine of its names. `ActionManager` runs hooks before and after a tool that `Session.before` and `after`
+  replaced (ADR-0161).
+- **P4: dependencies for helpers.** `anyio`, `sniffio` and `orjson` are installed for `ln` and for two places in `operations`.
+- **P5: collections of our own.** `Pile` and `Progression` do what a dictionary and a list do, with locks, operators and
+  filters added. On 2026-12-27 the maintainer said that 2.0 should not need heavy data types of its own, and asked which of
+  these packages it still needs. For the collections that is a choice between a smaller core and an edit in some programs.
+  D2 sets out both forms and what each costs, and the choice is the maintainer's.
+
+The deprecation policy calls every name in a package's `__all__` public. So what leaves needs a decision, a row in the
+migration guide and a warning in a release of 1.x (ADR-0145 D3). This record is the decision.
+
+| Concern | Decision |
+| --- | --- |
+| What decides whether a class stays | D1: a user holds one, and Python has no type that does its work |
+| The classes that stay, and where | D2: messages, graph, tools and logs, at their paths |
+| `Pile` and `Progression` | D2: **open**; recommended: Python's own types take their place |
+| Messages and tools of a Branch | D3: one class each in `lionagi/conversation`, no manager under it |
+| `Event` | D4: its state goes to `Operation`, and the name leaves |
+| Messages between Branches | D5: `Exchange` leaves, with the methods of a Session over it |
+| `ln` and `libs` | D6: what is not reached leaves; the rest stays where it is |
+| Dependencies | D7: `pydantic` and `tiktoken` |
+| Order | D8: four steps, each a pull request into a beta |
+
+Out of scope: the runtime, the backends and the handlers. They import nothing of the three packages.
+
+## Decision
+
+### D1: the rule
+
+A class of the three packages stays public when both are true:
+
+- a program that uses `Branch`, `Session` or a flow is handed one or hands one in;
+- Python has no type of its own that does the same work.
+
+A helper stays when lionagi calls it. Everything else leaves.
+
+### D2: the classes that stay, and the collections
+
+**Open: the rows on collections wait for the maintainer's answer.** The rest of D2 does not.
+
+These stay at the path the migration guide gives. A second move would cost each program another edit and give it nothing.
+
+| Path | Names |
+| --- | --- |
+| `lionagi.protocols.messages` | `Message`, `RoledMessage`, `System`, `Instruction`, `AssistantResponse`, `ActionRequest`, `ActionResponse`, `MessageContent` and the contents of each, `MessageRole`, `SenderRecipient`, `MESSAGE_FIELDS`, `validate_image_url` |
+| `lionagi.protocols.generic` | `Element`, `ID`, `Log`, `DataLogger`, `DataLoggerConfig`, `EventStatus`, `Execution` |
+| `lionagi.protocols.graph` | `Node`, `Edge`, `EdgeCondition`, `Graph` |
+| `lionagi.protocols.action` | `Tool`, `LionTool`, `MCPSecurityConfig`, `ActionGovernanceDeniedError` |
+| `lionagi.protocols` | `ContextProvider`, `ContextProviderRegistry`, `ProviderReport`, `MemoryStore`, `InMemoryStore`, `MemoryItem`, `MemoryQuery`, `SpawnRequest`, `EscalationRequest` |
+
+The message classes stay: which kind of message it is, its content and how a model is shown it are not in a type of Python.
+
+`Pile` and `Progression` are collections: a dictionary by id with an order, and a list of ids. Two forms are possible.
+
+- **Form A, recommended: Python's own types.** `branch.messages` and `branch.logs` are tuples, `session.branches` too,
+  `branch.progression` is a tuple of ids, and a graph keeps its nodes and edges in dictionaries by id. `Pile` and `Progression`
+  leave. A tuple and not a list, because a program that still appends to it then gets an error, where a list would take the
+  message and the Branch would never see it.
+- **Form B: `Pile` and `Progression` stay**, without the methods that neither lionagi nor its documentation uses. The operators
+  and `to_dict`, `from_dict` and `to_df` stay.
+
+What each costs a program written for 1.x:
+
+| The program | Form A | Form B |
+| --- | --- | --- |
+| loops over `branch.messages`, takes its length, `messages[-1]`, `messages[1:3]` | unchanged | unchanged |
+| takes a slice that holds one message, or none | gets a tuple of one, or an empty one | gets the message itself, or an error, as today |
+| reads `messages[id]` or `session.branches[id]` | `TypeError`; `branch.msgs.get(id)`, `session.get_branch(id)` | unchanged |
+| asks `id in branch.messages` | **`False`, and no error**; asking with the message works | unchanged |
+| filters with `messages[Instruction]`, a function or `filter_by_type` | an error; a comprehension | `messages[Instruction]` unchanged; `filter_by_type` may leave |
+| adds or removes on `branch.messages`, or takes its lock | an error; `branch.msgs.add` and `remove` | unchanged |
+| loops over `graph.internal_nodes` | **gets ids**; `.values()` gives the nodes in 1.x and in 2.0 | unchanged |
+| reads `graph.internal_nodes[id]` | unchanged | unchanged |
+| makes a `Pile` or a `Progression` | `ImportError` | unchanged |
+| loads what 1.x saved | unchanged: `from_dict` reads the saved form of a `Pile` | unchanged |
+
+The two rows in bold give another answer and no error at that line. Each gets its own row in the guide and a warning in 1.x.
+
+What each costs lionagi: B keeps most of 1,520 lines (`Pile` 1,056, `Progression` 464), with locks of their own for threads and for
+tasks. A takes them out, rewrites their uses in `Branch`, `Session`, the flow and `Graph`, and needs the reader for saved data. Of
+the documentation, twelve places read `branch.messages`, ten of them whole and two by position. One example is about `Pile`.
+
+A is recommended because the common uses keep working, and what breaks has an equal in Python. It is the larger change for a
+program that used a `Pile` for data of its own.
+
+### D3: a Branch's messages and tools
+
+**`Messages` waits for the answer to D2, for its types. That the two managers leave does not depend on it.**
+
+`MessageManager` and `ActionManager` are replaced by one class each, which is what `branch.msgs` and the tools of a Branch are:
+
+```python
+# lionagi/conversation/_messages.py, in form A
+class Messages:
+    messages: tuple[RoledMessage, ...]
+    progression: tuple[UUID, ...]
+    system: System | None
+    last_instruction: Instruction | None
+    last_response: AssistantResponse | None
+    instructions: tuple[Instruction, ...]
+    assistant_responses: tuple[AssistantResponse, ...]
+    action_requests: tuple[ActionRequest, ...]
+    action_responses: tuple[ActionResponse, ...]
+
+    def get(self, message_id: UUID | str) -> RoledMessage: ...
+    def add(self, message: RoledMessage) -> RoledMessage: ...
+    def remove(self, message_id: UUID | str) -> RoledMessage: ...
+    def set_system(self, system: System) -> None: ...
+    def clear(self) -> None: ...
+
+# lionagi/conversation/_tools.py
+class Tools:
+    registry: dict[str, Tool]
+
+    def register_tool(self, tool: Any, update: bool = False) -> None: ...
+    def register_tools(self, tools: Any, update: bool = False) -> None: ...
+    def get_tool_schema(self, tools: Any = False, auto_register: bool = True, update: bool = False) -> dict[str, Any]: ...
+    async def invoke(self, action_request: Any) -> FunctionCalling: ...
+```
+
+In form B the tuples of messages are `Pile`, and `progression` is a `Progression`. ADR-0158 D3 lets a caller read, add to, edit
+and remove from the messages of a Branch. That holds in both forms. In form A adding and removing go through `branch.msgs`, and
+a message is edited as today, on the message itself.
+
+- A message is made with its class (`Instruction(...)`), as the operations do after this. `create_instruction` and the other
+  makers of `MessageManager` leave.
+- `Tools.invoke` keeps what it gives back. `FunctionCalling` moves beside it. It is the record of one call: function,
+  arguments, result, status.
+- `add_tool_pre_hook` and `add_tool_post_hook` leave with `lionagi/protocols/action/tool_hooks.py`, except
+  `ActionGovernanceDeniedError`, which a refused call still raises. `before` and `after` take their place.
+- A tool of a plugin is found as today.
+
+### D4: `Event`
+
+`Operation` is the one class left that is an `Event`, once `FunctionCalling` is a record. The execution, its status and `invoke`
+go to `Operation`. `EventStatus` stays, because a program compares the status of an operation with it.
+
+`lionagi.Event`, `Processor` and `Executor` leave. The name is then free, and is not given to the runtime's event: a program
+that still imports it is told so by an `ImportError` and not by an object of another class.
+
+### D5: messages between Branches
+
+`Session.send`, `receive`, `pop_message`, `collect`, `sync`, `register_participant` and `exchange` leave, with
+`lionagi.session.Exchange` and `lionagi.protocols.generic.Flow`, which only it uses. Nothing in lionagi sends one.
+
+| A program that | does |
+| --- | --- |
+| hands one Branch's answer to another | gives it as `context` of the next call, or as an edge of a flow |
+| lets a model ask another | delegates between actors (ADR-0160) |
+| wants a queue between two tasks | uses `asyncio.Queue` |
+
+### D6: `ln` and `libs`
+
+- What P1 counted leaves. `lionagi.ln.to_uuid` stays through 2.0.0, as ADR-0145 D1 says. `nget`, `nset` and `npop` of
+  `lionagi.libs.nested` stay, because the guide sends users of `Note` to them.
+- The eleven names `lionagi` itself exports from `ln` stay: `alcall`, `lcall`, `to_list`, `to_dict`, `json_dumps`, `DataClass`,
+  `Operable`, `Params`, `Spec`, `Undefined`, `Unset`.
+- `lionagi.ln.concurrency` is written over `asyncio`. The runtime calls `asyncio` directly, so a Branch runs on nothing else
+  today. The names lionagi uses stay.
+- `__all__` of `lionagi.libs` packages is emptied: what is left there serves lionagi, except the three names above.
+
+### D7: dependencies
+
+| Dependency | After |
+| --- | --- |
+| `pydantic`, `tiktoken` | stay |
+| `typing-extensions` | may stay; `pydantic` installs it |
+| `anyio`, `sniffio` | leave with D6 |
+| `orjson` | leaves; `json_dumps` and `json_loads` use `json`, with the same text for the same value |
+| `pydantic-settings` | leaves; `lionagi/config.py` reads the environment and `.env` itself |
+| `pyyaml` | leaves; a settings file and a plugin's manifest are TOML, and what a model is shown is written by a writer of our own, equal byte for byte for the shapes it knows |
+| `packaging` | leaves; a plugin's version bound is compared by a small function |
+| `httpx` | an extra, `lionagi[mcp-http]`, for a remote MCP server |
+
+The writer knows text, numbers, `true`, `false`, `null`, lists, and mappings with text as keys. A value that holds anything
+else is written whole as JSON text, by `json_dumps`. The writer never guesses at a form.
+
+The settings file is the one change here that a user has to act on. 1.x reads `settings.yaml` in the same directory and may be
+installed on the same machine, so 2.0 reads `settings.toml` beside it and never changes the YAML file:
+
+| In the directory | 2.0 |
+| --- | --- |
+| `settings.toml`, with or without a YAML file | reads the TOML file |
+| `settings.yaml` alone | stops with an error that names the file and the command of the data converter that writes the TOML |
+| neither | has the defaults |
+
+It stops because the file also holds which plugins and which project directories the user trusts. Going on without it would
+read as if nothing had been decided. The converter carries those records over unchanged. `tomllib` reads and does not write, so
+the function that records a trusted plugin gets a small writer for the shapes the file has.
+
+### D8: order
+
+1. What P1 counted, in all three packages. No behaviour changes. P1 counted by name. Before a file
+   goes, it is also shown that no module left imports it, and the pull request says so.
+2. D3 and D4: `Messages`, `Tools`, `Operation`.
+3. D5, and the collections as D2 is answered.
+4. D6 over asyncio, and D7.
+
+Steps 2 and 3 do not start before D2 is answered. Steps 1 and 4 do not depend on it, and step 4 may come before them.
+
+Each step is in a beta before the final 2.0.0. A release of 1.x warns of the names first, as ADR-0145 D3 asks; until it is out,
+the final 2.0.0 waits.
+
+## Required checks
+
+- Step 1: every module that is left imports in an installation of the wheel alone, no import in the tree names a file that went,
+  and the whole suite passes.
+- For each step, `operate`, `ReAct`, `run` and a flow send the model what they sent before, compared request by request.
+- Branches, Sessions, graphs and logs saved with 1.x load, and what 2.0 saves loads again.
+- Each name that left has a row in the guide. A test compares the public names of 1.x with those of 2.0 and the guide.
+- `json_dumps` over `json`: the recorded outputs of the tests for `orjson` are equal, `NaN`, large integers, `datetime` and
+  bytes included. Where they cannot be, the difference is in the guide.
+- The YAML a model reads is equal for a corpus of values with nested lists, multi-line text, quotes, numbers in text and
+  non-Latin text. A value with a shape the writer does not know comes out as the text
+  `json_dumps` gives for it.
+- An installation without extras runs a chat, a tool call and a flow, and imports none of the packages that left.
+- `settings.yaml` alone, `settings.toml` alone, both and neither: each does what D7 says, and a plugin trusted in the YAML file is
+  trusted after the conversion and at no time before it.
+- No module under `lionagi/runtime`, `lionagi/backends` or `lionagi/handlers` imports one of the three packages.
+
+## Consequences
+
+- One place runs a tool, one holds a Branch's messages, and `Event` means one thing.
+- A program that reads `branch.messages` in order, or uses a `Graph` or a `Tool`, keeps its code. What else it has to change is the
+  table in D2.
+- `lionagi/protocols` stays as a package of data classes. Its name says more than it holds, and renaming it is not worth an edit in
+  every program.
+- `json` is slower than `orjson`. The cost is measured at step 4 on a long conversation before `orjson` leaves. If a chat gets
+  slower in a way a user can notice, `orjson` stays as an extra that is used when it is installed.
+- A program that sent messages through a Session has to write that part anew.
+
+## Alternatives considered
+
+- **A light message class as well.** `branch.messages` would hold plain records of a role and a text. Every program that reads
+  `message.content.instruction`, or tells a tool's answer from a model's, would change, and data saved by 1.x would need a
+  conversion. The rendering of a message, which decides what the model reads, would move and not shrink.
+- **A read-only collection of our own that also takes ids.** It would close the row `id in branch.messages`. It is again a
+  collection of our own, for one use that the message itself answers.
+- **Move the classes to `lionagi/conversation` and delete `lionagi/protocols`.** Cleaner to read. The guide has just sent
+  users to the present paths, and forwarding modules are not wanted.
+- **Keep `Exchange`.** It works and is tested. Nothing in lionagi uses it, it brings `Flow` with it, and ADR-0160 gives
+  delegation an answer and a record, which a mailbox has not.
+- **Keep `anyio`, for programs on trio.** The runtime uses asyncio directly, so a Branch does not run on trio today.
+- **An estimate in place of `tiktoken`.** DEFERRED. A limit on the input that is wrong by a tenth fails a request at the provider.
+  It is taken up again when a tokenizer of our own can count for these models.
