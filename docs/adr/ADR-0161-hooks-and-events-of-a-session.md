@@ -1,0 +1,261 @@
+# ADR-0161: Hooks and events of a Session
+
+- **Status**: Proposed
+- **Kind**: Aspirational
+- **Implementation-status**: not-started
+- **Area**: hooks
+- **Date**: 2026-12-27
+- **Relations**: extends [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
+  [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md); amends
+  [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D8 and
+  [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1; for 2.0.0 replaces the in-process parts of
+  [ADR-0047](ADR-0047-hook-mechanism-scopes-and-canonical-ownership.md),
+  [ADR-0086](ADR-0086-local-tool-controls-and-session-authorization.md) and
+  [ADR-0120](ADR-0120-interception-observation-and-durable-delivery-planes.md)
+
+## Context
+
+lionagi 2 runs every tool call through an actor of the runtime. The actor has a gate before a command,
+an observer after it, and a bus of events (ADR-0152 C2, C4, C5). Above it, `Session` and `Branch` still carry the
+mechanisms of 1.x for the same three things:
+
+- `SessionObserver` (`lionagi/session/observer.py`): `observe`, `route`, `gate`, `authorize`, `emit`.
+- The signal classes (`lionagi/session/signal.py`): `RunStart`, `RunEnd`, `NodeStarted`, `GateDenied` and the others.
+- `HookBus` and `HookPoint` (`lionagi/hooks/`): `tool.pre`, `tool.post`, `api.pre_call`, `message.add` and the others.
+
+That gives these problems.
+
+- **P1: a tool call passes two gates.** `lionagi/operations/act/act.py` asks the Session's gate and `tool.pre`, and the
+  actor then asks its own `before` hooks. The Session's gate is asked before the arguments are validated.
+  `lionagi/operations/act/_gate_arguments.py` exists to work out beforehand what the tool will be given, and to check it
+  again at the call.
+- **P2: a refusal does not say why.** The model reads `denied by governance gate`. It cannot choose another way.
+- **P3: one event has three names.** The end of a run is the runtime's `run.completed`, the signal `RunEnd` and, for the
+  call inside it, `api.post_call`. A program that wants to know what happened has to pick one, and each hears other things.
+- **P4: points that never fire.** Of the thirteen members of `HookPoint`, lionagi emits seven. A handler on one of the
+  others is accepted, two of them with a warning, and lionagi never calls it.
+- **P5: a flow takes new work on two routes.** An operation returns a `SpawnRequest` or an `EscalationRequest`, or something
+  emits one on the Session while the flow runs. The second route has no caller in lionagi since the capability grant
+  left (ADR-0159 Amendment 12), and no operation returned what it adds.
+
+| Concern | Decision |
+| --- | --- |
+| A gate before a tool call, and what follows it | D1: `before` and `after`, on `Session` and on `Branch` |
+| Hearing what happens | D2: one bus for a Session, events by kind |
+| Every message | D3: `on_turn`, which can also refuse a prompt |
+| New work in a running flow | D4: only through what an operation returns |
+| What leaves | D5: the observer, the signals and the hook bus |
+| Order of the work | D6: one beta before the final 2.0.0 |
+
+Out of scope:
+
+- `Session.send`, `receive`, `collect` and `sync`. They use the message classes of `lionagi.protocols`, and go with those.
+- `Branch.control`. It stops or cancels a loop from outside and is no event.
+- External hook commands and hooks named in an agent profile. They are read by programs of the 1.x line.
+- The messages, tools and graph of `lionagi.protocols`. They get a record of their own.
+
+## Decision
+
+### D1: `before` and `after`
+
+`Session` and `Branch` take the hooks of an actor under the actor's names.
+
+```python
+class Session:
+    def before(self, fn: BeforeFn) -> BeforeFn: ...
+    def after(self, fn: AfterFn) -> AfterFn: ...
+
+class Branch:
+    def before(self, fn: BeforeFn) -> BeforeFn: ...
+    def after(self, fn: AfterFn) -> AfterFn: ...
+
+# lionagi/runtime/actor.py, as they are today
+BeforeFn = Callable[[Run, Lact, BaseModel], str | BaseModel | dict | None]          # or an awaitable of it
+AfterFn = Callable[[Run, Lact, BaseModel, Result], Result | None]                   # or an awaitable of it
+```
+
+```python
+@session.before
+def only_reads(run, call, arguments):
+    if call.name == "delete_file":
+        return "files are not deleted here, ask the person"
+```
+
+- **What is asked.** Every call of a tool on a Branch: through `act`, `operate`, `ReAct`, `run`, and a tool the
+  model calls natively. The hook is given the validated request, so there is one set of arguments, and what the hook
+  saw is what the tool gets.
+- **Allowed.** The hook returns None.
+- **Refused.** It returns a text. The tool does not run, and the `error` of the result the model reads is
+  `refused: <the text>`. A hook on a Branch's actor does this today.
+- **Arguments changed.** It returns a dict or an instance of the same request, which is validated again.
+- **The hook raises.** The call is refused. The model reads `refused: <the hook> failed, <class of the exception>`. The text of
+  the exception goes on the run's record and not to the model: nobody planned it, and it can hold a path, an argument or a key.
+  The runtime shows the text today and changes with this record. An `after` hook that raises is told in the next notice by
+  the same rule. What a hook returns is meant for the model and is shown whole.
+- **Order.** The hooks of the Session first, then those of the Branch, each in the order they were added. The first
+  refusal ends it. A later hook sees the arguments an earlier one left.
+- **More than one, and taking one away.** `Session.gate` held one function and a second call replaced it. Hooks add up. They are in
+  `Session.befores` and `Session.afters`, plain lists as on an actor. A Session may live as long as a service does, and
+  a hook meant for one task is taken out with `session.befores.remove(fn)`.
+- **A Branch that joins later** has the Session's hooks from then on. The Session holds the list, and the Branch asks it at
+  each call. A Branch that leaves loses them.
+- **A clone** takes the hooks of the Branch it is made from, those added to its actor included. A guard does not fall away
+  because a flow clones. A clone of a clone has them too.
+- **Privileges** are checked before any hook, as in ADR-0152 C4.
+- **After.** The hook is given the result, ok or not. It keeps it by returning None or replaces it with a `Result`. It is not
+  called for a call that was refused. If it raises, the result stands.
+- **A guard on one tool** stays with the tool: `Tool.preprocessor` and `Tool.postprocessor` are not touched.
+
+**Why this way.** The actor's gate is asked at the one place every call passes, with the request already validated. The
+Session's gate needs 261 lines to guess that request. The alternative was to have the Session's gate call the actor's; it keeps
+both names and both orders. The reason is shown to the model because the runtime does so already, and a refusal
+without one is asked again.
+
+### D2: one bus for a Session, events by kind
+
+```python
+class Session:
+    bus: Bus                                             # lionagi/runtime/bus.py
+    def on(self, pattern: str) -> Callable[[Handler], Handler]: ...   # bus.on
+
+@session.on("command.")
+def log(event):
+    print(event.kind, event.payload["branch"], event.payload["name"])
+```
+
+Each Branch's actor keeps its bus. A Session hears all of them: what a Branch's bus emits is emitted on the Session's bus with
+`branch`, the Branch's id, added to the payload. `branch.actor.bus` hears one Branch.
+
+| Kind | Payload beside `branch` | Replaces |
+| --- | --- | --- |
+| `run.started` | `run`, `actor`, `profile` | `RunStart` |
+| `run.completed` | `run`, `outcome`, `turns` | `RunEnd`, `RunFailed` |
+| `command.requested` | `run`, `alias`, `name`, `args` | `tool.pre` as an observer |
+| `command.settled` | `run`, `alias`, `name`, `ok`, `reason`, `execution` | `tool.post`, `tool.error`, `GateDenied` |
+| `model.asked` | `model`, `provider` | `api.pre_call` |
+| `model.answered` | `model`, `provider`, `status`, `latency_ms`, `tokens`, `error` | `api.post_call` |
+| `flow.operation.queued`, `.started`, `.completed`, `.failed`, `.skipped`, `.cancelled`, `.paused`, `.awaiting_approval`, `.escalated`, `.spawned` | `operation`, `name` and the fields the signal has today | the `Node...` signals |
+
+The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `inbox.answered`) arrive too.
+
+- **A refused call** is `command.settled` with `ok` false and `reason` `refused` or `privilege`. The event has the reason's
+  kind and not its text. The text is on the run's record.
+- **`model.asked` and `model.answered`** keep the rule of ADR-0158 D8: a name, a count or an error's class, and never a text a
+  provider sent. The two are emitted by the Branch, because the runtime knows a turn and not which provider took it.
+- **`command.requested` has the arguments**, as it does today on an actor's bus. A subscriber that writes events down
+  decides what of them to keep.
+- **A pattern** is a kind, a prefix that ends in a dot, or `*`. A program may emit its own kinds, so a pattern
+  that matches nothing is no error. The kinds lionagi emits are in one table of the reference, and a test compares it
+  with what the code emits.
+- **A handler that raises** stops nothing. The error is in `bus.errors`.
+- **An async handler** is scheduled and not awaited. `await session.bus.drain()` waits for those under way. `flow` and
+  `flow_stream` drain before they return.
+- **The log.** The bus keeps the last 10,000 events, and `bus.events(pattern)` reads them. The observer kept every event for as
+  long as the Session lived. The log is in memory only. It is in no saved Session, no store and no export, arguments of
+  commands included, unless a subscriber writes it.
+- **A Branch that leaves** the Session is not heard any more. Joining and leaving do not touch what listens to its own bus.
+
+**Why this way.** Forwarding was compared with one bus shared by all actors. A shared bus has to be swapped under an actor that
+may be running when its Branch joins, and someone listening to one Branch would hear all. Kinds as text were compared with classes: a
+class is found by the editor and a wrong name fails at import. The runtime and what a store keeps use kinds, so classes
+would be a second vocabulary beside them, which is P3.
+
+### D3: `on_turn` for messages, and for refusing a prompt
+
+`Branch(on_turn=...)` is called with each finished `Turn` of the conversation (ADR-0158). It takes the place of `MessageAdded`,
+`message.add` and `Branch.on_message_added`. `Session.new_branch` passes it on.
+
+`prompt.submit` was a point where a handler could stop a prompt by raising. `on_turn` does that already: it is told of the
+user's turn before the model is asked, and what it raises is raised to the caller. No model is called.
+
+What is given up: `on_turn` is told of the conversation and not of every message. An `ActionRequest` and its response arrive as
+the `calls` of the model's turn. A message a program adds to `branch.msgs` itself is not told.
+
+### D4: a flow takes new work from what an operation returns
+
+An operation that returns a `SpawnRequest` or an `EscalationRequest`, or a structured answer that holds one, adds work or
+escalates as today. The flow no longer listens on the Session for them, and `Session.flow` does not subscribe to anything.
+
+- **Limits, dropped spawns and the result's fields** stay as they are.
+- **What is given up**: adding an operation to a running flow from outside it. A program that needs it returns the request from
+  an operation, or starts a second flow.
+
+**Why this way.** Work that an operation returns has a parent, and the flow's record can say who asked for it. Work
+from the bus has none.
+
+### D5: what leaves
+
+| Leaves | Instead |
+| --- | --- |
+| `Session.observe`, `route`, `observer`, `emit` | `Session.on`, `Session.bus` |
+| `Session.gate`, `clear_gate`, `authorize`, `Branch.authorize`, `ToolInvocation` | `before` |
+| `Session.hooks`, `Branch.attach_hook_bus`, `lionagi.hooks` whole, `StopHook` | `before`, `after`, `on`, `on_turn` |
+| `lionagi.session.signal` whole, with `Signal` and `NodeLifecycleState` | the kinds of D2 |
+| `lionagi.session.observer` whole, with `bind_db_persistence` | a Session's `store` |
+| `Branch.emit`, `emit_and_log`, `on_message_added`, `drain_signals` | `branch.actor.bus`, `on_turn`, `bus.drain()` |
+| `LoopBreak` raised by a subscriber | `Branch.control(LoopDirective.BREAK)`, which raises it as today |
+| `lionagi/operations/act/_gate_arguments.py`, `lionagi/operations/_observe.py`, `lionagi/protocols/action/gate.py` | the actor |
+
+The row of [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 on `bind_db_persistence` becomes void: it asks for an open store
+of the hub, and the hub is 1.x. The row on filtering events through a gate kept that until routes and subscribers could do
+the same; `on` with a pattern does.
+
+**Keeping events.** A program that wrote what the observer heard to a database had `bind_db_persistence`, and `persist_dropped`
+counted what was lost. A `store` does not take the place of that for events. It keeps the record of each run: the model
+calls, the tool calls with their results, and how it ended. A run whose record cannot be written fails (ADR-0149), so a loss is
+an error and not a count. A program that wants the events themselves subscribes with `on("*")` and writes
+them. What such a subscriber raises is in `bus.errors`. `persist_dropped` has no counterpart.
+
+A saved Session or Branch holds no observer, no hook and no event, so nothing in the data converter changes.
+
+### D6: order of the work
+
+1. `before`, `after`, `on` and the forwarding are added, and lionagi's own users move to them: `act`, the notices around a
+   model call, the flow's node events. Both ways work at this commit, and the tests of the old one still pass.
+2. What D5 lists is deleted, with its tests. The guide gets a row for each name.
+
+Both land in a beta after 2.0.0b1 and before the final 2.0.0. No warning is added in 2.x. A 1.6.x warns of the names, as ADR-0159
+Amendment 10 says for the others, before the final release.
+
+## Required checks
+
+- For each way a tool can be called (`act`, `operate`, `ReAct`, `run`, a native call): a Session's `before` that refuses keeps
+  the tool from running, and the model reads the reason. A control without the hook runs it.
+- The same on a Branch that joined after the hook was added, on a clone, on a clone of a clone, and on a clone a flow made. For
+  the hooks of an actor these are `test_a_clone_has_the_hooks_and_one_given_to_it_later_is_its_own` and
+  `test_what_refuses_a_call_on_the_branch_refuses_it_in_a_flow`.
+- A Session's hook is asked once for each call, also at step 1 of D6 when both ways exist. A counter in the hook shows it.
+- A hook taken out of `befores` is not asked again.
+- A `before` that raises refuses. The model reads the class, the text is on the record and in nothing the model is sent. The same
+  for an `after` that raises.
+- A `before` that changes the arguments: the tool is given the changed ones.
+- The arguments of a call are in `bus.log` and in no saved Session, Branch or log file.
+- Two Branches in one Session: each event has the id of its own Branch.
+- An `on_turn` that raises on the user's turn: the model is not called.
+- The kinds in the reference are those the code emits.
+- `operate`, `ReAct` and `flow` send the model what they sent before, compared request by request.
+- Sessions and Branches saved with 1.x load.
+- The runtime imports nothing of the layers above it.
+
+## Consequences
+
+- One gate, asked once, with the arguments the tool gets.
+- A refusal can be acted on. A text a hook returns is read by the model, and whoever writes a hook has to know that. A hook
+  that raises is looked up on the run's record.
+- A program that used signal classes changes each subscription by hand. No tool can do it, because a handler reads
+  other fields.
+- An async subscriber no longer holds up the call it hears of. A program that relied on that uses `before`, `after` or `on_turn`,
+  which are awaited.
+- A mistyped kind is silent. D2 accepts that.
+- `lionagi/session` holds the exchange and `control` afterwards, and `lionagi/hooks` is gone.
+
+## Alternatives considered
+
+- **Keep the observer as a layer over the bus.** Programs from 1.x would keep their code. 2.0.0 is not the default install
+  and 1.x is maintained, so the cost of moving falls on whoever chooses to move. The layer would keep P3 for good.
+- **A shorter hook, `before(name, arguments)`.** It reads better. A hook written for a Branch would then not fit an actor, and it could
+  not reach the run, its record or its bounds. Lost to having one signature.
+- **Keep `lionagi.hooks` for its names in agent profiles.** The two handlers it registers, `log_api_metrics` and `log_tool_call`, are
+  a few lines with `on`. Profiles are read by the 1.x programs.
+- **A Session-wide `on_turn`.** DEFERRED. It would be called with the Branch and the turn. Nobody needs it yet, and passing the same
+  function to each Branch does the same.

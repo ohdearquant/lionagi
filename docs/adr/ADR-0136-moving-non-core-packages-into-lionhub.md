@@ -183,7 +183,9 @@ PostgreSQL and creates their table on first write. No core module imports it at 
 imports it when a caller first asks `adapt_to_async` or `adapt_from_async` for the key
 `lionagi_async_pg`. It is a third-party integration, the kind D7's `integrations/` slot holds, so
 it leaves the core. The other adapters under `lionagi.adapters` and the availability check
-`check_async_postgres_available` stay.
+`check_async_postgres_available` stay. (This describes 1.x: 2.0 has neither `lionagi.adapters` nor
+`adapt_to_async` and `adapt_from_async`,
+[ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 12.)
 
 ### L1. What moves, and where
 
