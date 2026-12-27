@@ -307,3 +307,18 @@ class TestAdumpConcurrentAppend:
 
         assert late_log in dl.logs, "Late log must survive the selective clear"
         assert len(dl.logs) == 1, f"Only the late log should remain, got {len(dl.logs)}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", [".json", ".csv"])
+async def test_logs_are_written_to_a_path_given_as_text(tmp_path, suffix):
+    logger = DataLogger()
+    logger.log(Log(content={"n": 1}))
+    given = {name: tmp_path / f"{name}{suffix}" for name in ("path", "text", "async_text")}
+
+    logger.dump(clear=False, persist_path=given["path"])
+    logger.dump(clear=False, persist_path=str(given["text"]))
+    await logger.adump(clear=False, persist_path=str(given["async_text"]))
+
+    assert given["path"].read_text()
+    assert len({p.read_text() for p in given.values()}) == 1

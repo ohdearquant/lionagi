@@ -50,7 +50,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `~/Library/Keychains`. `child_sandbox.agy_keychain` in `~/.lionagi/settings.yaml` is still accepted
   and does nothing: with it on, a launch runs confined and logs one warning. An Antigravity CLI that
   keeps its sign-in in the login keychain (1.5.19 and 1.5.20 do) cannot sign in under the sandbox;
-  install a newer one. 1.6.1 signs in without the keychain.
+  install a newer one. Antigravity CLI 1.6.1 signs in without the keychain.
 
 - `PydanticSpecAdapter` builds fields and models without importing `lionagi.models`. A `Spec` with
   more than 10 metadata entries no longer warns there that a `FieldModel` has too many.
@@ -193,6 +193,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `Any` now give a valid JSON schema, where their own names were sent as the type. `Any` allows every
   kind of JSON value. A list or tuple parameter says what its items are, which some providers require. A
   tuple of a fixed length says how many items it takes, and its description says what each place holds.
+
+- An answer in the wrong form is asked for again at once. `Branch.parse`, and what calls it, waited 1, 1.85 and
+  3.4 seconds between the requests, though none of them had failed. A request that fails still waits.
+
+- `Branch.dump_logs` and `Branch.adump_logs` take `persist_path` as text. Only a `Path` worked.
 
 ### Security
 

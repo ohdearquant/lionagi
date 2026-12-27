@@ -418,7 +418,6 @@ class TestAdvancedFeatures:
         call1 = get_default_call()
         assert call1 is not None
         assert call1.retry_attempts == 3
-        assert call1.retry_backoff == 1.85
         assert call1.max_concurrent == 1
 
         # Second call returns same instance

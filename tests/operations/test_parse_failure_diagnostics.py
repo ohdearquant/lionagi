@@ -181,6 +181,32 @@ class TestReformatRequestsVary:
         # The failure that preceded each turn is what makes it differ.
         assert all("courses.2.name" in g for g in seen)
 
+    @pytest.mark.asyncio
+    async def test_a_wrongly_formed_answer_is_asked_for_again_without_a_wait(self, monkeypatch):
+        branch = Branch()
+        asked = 0
+        waits: list[float] = []
+
+        async def fake_chat(*_a, **_kw):
+            nonlocal asked
+            asked += 1
+            return None, AssistantResponse(
+                role="assistant",
+                content={"assistant_response": FENCED_SCHEMA_VIOLATION},
+                sender=branch.id,
+                recipient=branch.user,
+            )
+
+        async def record(seconds):
+            waits.append(seconds)
+
+        monkeypatch.setattr("lionagi.ln._async_call.sleep", record)
+        with patch.object(Branch, "chat", fake_chat):
+            await _parse(branch, FENCED_SCHEMA_VIOLATION, make_parse_param(Transcript, None))
+
+        assert asked == 4, "expected 1 attempt plus 3 retries"
+        assert not any(waits)
+
 
 class TestOperateSurfacesTheDistinction:
     """operate() is the entry point this was reported through.

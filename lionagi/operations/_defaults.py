@@ -17,8 +17,8 @@ def get_default_parse_call() -> AlcallParams:
     global _PARSE_CALL
     if _PARSE_CALL is None:
         _PARSE_CALL = AlcallParams(
-            retry_initial_delay=1,
-            retry_backoff=1.85,
+            # No delay: what is asked again is an answer in the wrong form. The endpoint waits by
+            # itself when a request fails.
             retry_attempts=3,
             max_concurrent=1,
             throttle_period=1,

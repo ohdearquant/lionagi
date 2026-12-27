@@ -49,7 +49,7 @@ def _specs_from_fields(field_models: list) -> dict | None:
 
 
 def _over_runtime(branch: "Branch") -> bool:
-    """Whether the Branch is one of `lionagi.conversation`, whose class says so."""
+    """Whether the Branch is one of lionagi 2, whose class says so. No Branch of 1.x is."""
     return getattr(type(branch), "_over_runtime", False) is True
 
 

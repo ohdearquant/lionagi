@@ -356,7 +356,7 @@ class DataLogger:
             logger.debug("No logs to dump.")
             return
 
-        fp = persist_path or self._create_path()
+        fp = Path(persist_path or self._create_path())
         suffix = fp.suffix.lower()
         try:
             if suffix == ".csv":
@@ -392,7 +392,7 @@ class DataLogger:
             if not self.logs:
                 logger.debug("No logs to dump.")
                 return
-            fp = persist_path or self._create_path()
+            fp = Path(persist_path or self._create_path())
             suffix = fp.suffix.lower()
             if suffix not in (".csv", ".json", ".jsonl"):
                 raise ValueError(f"Unsupported file extension: {suffix}")
