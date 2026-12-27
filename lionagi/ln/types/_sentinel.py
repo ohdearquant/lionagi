@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Final, Literal, TypeVar, Union
 
-from lionagi import _moved
-
 from .._structural import _IdentityKey
 
 __all__ = (
@@ -107,10 +105,6 @@ _CollapseAxis = Literal["none", "empty"]
 # frame inspection.
 LEGACY_SENTINEL_COLLAPSE_ALLOWLIST: Final[frozenset[tuple[str, _CollapseAxis]]] = frozenset(
     {
-        ("lionagi.casts.pattern.Pattern._config", "none"),
-        ("lionagi.casts.pattern.Pattern._config", "empty"),
-        ("lionagi.casts.pattern.Role.emission_operable", "none"),
-        ("lionagi.casts.pattern.Role.emission_operable", "empty"),
         ("lionagi.ln._async_call.AlcallParams._config", "none"),
         ("lionagi.models.field_model.FieldModel._config", "none"),
         ("lionagi.models.note._strip_sentinels", "none"),
@@ -152,10 +146,7 @@ def _compat_policy(
     """Validate and compile one named legacy collapse policy."""
 
     def is_allowlisted(axis: _CollapseAxis) -> bool:
-        if (site, axis) in LEGACY_SENTINEL_COLLAPSE_ALLOWLIST:
-            return True
-        legacy_site = _moved.resolve_legacy(site)
-        return legacy_site is not None and (legacy_site, axis) in LEGACY_SENTINEL_COLLAPSE_ALLOWLIST
+        return (site, axis) in LEGACY_SENTINEL_COLLAPSE_ALLOWLIST
 
     if none_as_sentinel and not is_allowlisted("none"):
         raise ValueError(f"Legacy sentinel collapse axis 'none' is not allowlisted for {site!r}")

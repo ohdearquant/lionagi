@@ -2,26 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, JsonValue
 
-from lionagi._removed import warn_removed
 from lionagi.ln import AlcallParams
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import ModelConfig, Params
 from lionagi.operations.schema.structure import Structure
 from lionagi.protocols.action.tool import ToolRef
 from lionagi.protocols.types import ID, SenderRecipient
-from lionagi.service.imodel import iModel
-from lionagi.utils import LIONAGI_HOME
 
 from ._turn_origin import TurnOrigin
 
 if TYPE_CHECKING:
+    from lionagi.conversation import Branch, iModel
     from lionagi.protocols.messages.instruction import Instruction
-    from lionagi.session.branch import Branch
 
 HandleValidation = Literal["raise", "return_value", "return_none"]
 
@@ -117,8 +113,7 @@ class ChatParam(MorphParam):
     images: list = None
     image_detail: Literal["low", "high", "auto"] = None
     plain_content: str = None
-    include_token_usage_to_model: bool = False  # deprecated
-    imodel: iModel = None
+    imodel: "iModel" = None
     imodel_kw: dict = None
     # Tri-state USER_PROMPT_SUBMIT disposition (see ._turn_origin.TurnOrigin).
     # Unset by default: a genuine outside caller lets the model-submission
@@ -142,26 +137,13 @@ class ChatParam(MorphParam):
 
 
 @dataclass(slots=True, frozen=True, init=False, eq=False)
-class RunParam(ChatParam):
-    stream_persist: bool = False
-    persist_dir: str | Path = LIONAGI_HOME / "logs" / "runs"
-    snapshot_dir: str | Path | None = None
-
-    def __init__(self, **kwargs: Any):
-        warn_removed("operation-module", name="RunParam", method="run")
-        # `Params.__init__` sets every field of the instance's class, so the three above are set too.
-        # `super()` does not find a class dataclass made again.
-        ChatParam.__init__(self, **kwargs)
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
 class InterpretParam(MorphParam):
     """Parameters for the interpret morphism (style, domain, sample writing)."""
 
     domain: str = None
     style: str = None
     sample_writing: str = None
-    imodel: iModel = None
+    imodel: "iModel" = None
     imodel_kw: dict = None
 
 
@@ -174,7 +156,7 @@ class ParseParam(MorphParam):
     fuzzy_match_params: FuzzyMatchKeysParams | dict = None
     handle_validation: HandleValidation = "raise"
     alcall_params: AlcallParams | dict = None
-    imodel: iModel = None
+    imodel: "iModel" = None
     imodel_kw: dict = None
 
 
@@ -192,7 +174,7 @@ class ActionParam(MorphParam):
 
 
 class Middle(Protocol):
-    """Callable protocol advancing a branch by one assistant turn; canonical impls: ``communicate`` (API) and ``run_and_collect`` (CLI)."""
+    """Callable protocol advancing a branch by one assistant turn; ``communicate`` is the one used by default."""
 
     async def __call__(
         self,

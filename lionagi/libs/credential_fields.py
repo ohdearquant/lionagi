@@ -3,8 +3,8 @@
 """Shared credential field-name classification.
 
 Redaction callers must agree about which spellings identify a credential.
-Keeping the separator fold and vocabulary here prevents an adapter error path
-from exposing a field that Studio's richer projections correctly withhold.
+Keeping the separator fold and vocabulary here prevents an adapter's error path
+from exposing a field that another caller withholds.
 """
 
 from __future__ import annotations

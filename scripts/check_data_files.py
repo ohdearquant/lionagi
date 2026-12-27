@@ -11,13 +11,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STREAM_FILE_PREFIXES = ("benchmarks/", "lionagi/testing/data/")
-LARGE_JSON_EXCEPTIONS = frozenset(
-    {
-        "benchmarks/comparisons/benchmark_results_20251015_141023.json",
-        "tests/contracts/data/cli.json",
-        "tests/contracts/data/http.json",
-    }
-)
 MAX_JSON_BYTES = 256 * 1024
 
 
@@ -83,7 +76,7 @@ def _check(base: str) -> int:
         lowered = path.lower()
         if lowered.endswith((".jsonl", ".ndjson")) and not path.startswith(STREAM_FILE_PREFIXES):
             failures.append(f"{path!r}: rule A (data file outside permitted locations)")
-        if lowered.endswith(".json") and path not in LARGE_JSON_EXCEPTIONS:
+        if lowered.endswith(".json"):
             try:
                 size = int(_git("cat-file", "-s", f"HEAD:{path}"))
             except ValueError as exc:

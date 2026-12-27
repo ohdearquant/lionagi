@@ -8,14 +8,13 @@ Register ``lionagi.testing.pytest_plugin`` in your conftest to get the bundled f
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
-
+from ._backend import ScriptPlayer
 from ._branch import TestBranch, scripted_imodel
-from ._endpoint import ENV_SCRIPT_PATH
 from ._env import (
     DEFAULT_SCRIPTED_MODEL,
     ENV_MODEL,
     ENV_PROVIDER,
+    ENV_SCRIPT_PATH,
     SCRIPTED_PROVIDER,
     is_scripted_provider_active,
     resolve_script_path,
@@ -48,15 +47,6 @@ from .loaders import (
     load_test_data,
 )
 
-if TYPE_CHECKING:
-    from ._endpoint import ScriptedEndpoint
-    from ._legacy import (
-        IModelKwargCaptor,
-        LionAGIMockFactory,
-        MockClaudeCode,
-        oai_chat_endpoint_config,
-    )
-
 __all__ = (
     # Scripted infrastructure
     "ENV_MODEL",
@@ -64,9 +54,9 @@ __all__ = (
     "ENV_SCRIPT_PATH",
     "DEFAULT_SCRIPTED_MODEL",
     "SCRIPTED_PROVIDER",
-    "ScriptedEndpoint",
     "ScriptExhaustedError",
     "ScriptModel",
+    "ScriptPlayer",
     "TestBranch",
     "is_scripted_provider_active",
     "resolve_script_path",
@@ -83,13 +73,8 @@ __all__ = (
     "TextResponse",
     "ToolCallResponse",
     "WhenMatcher",
-    # Legacy
-    "LionAGIMockFactory",
-    "oai_chat_endpoint_config",
     # Helpers
     "AsyncTestHelpers",
-    "IModelKwargCaptor",
-    "MockClaudeCode",
     "MockElement",
     "TestDataHelpers",
     "TestDataLoader",
@@ -99,23 +84,3 @@ __all__ = (
     "get_error_scenario",
     "load_test_data",
 )
-
-# Names lionagi 2.0.0 does not have, by the module each is in.
-_REMOVED = {
-    "IModelKwargCaptor": "_legacy",
-    "LionAGIMockFactory": "_legacy",
-    "MockClaudeCode": "_legacy",
-    "ScriptedEndpoint": "_endpoint",
-    "oai_chat_endpoint_config": "_legacy",
-}
-
-
-def __getattr__(name: str) -> Any:
-    if name not in _REMOVED:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from importlib import import_module
-
-    from lionagi._removed import warn_removed_name
-
-    warn_removed_name("testing-name", name=name)
-    return getattr(import_module(f".{_REMOVED[name]}", __name__), name)

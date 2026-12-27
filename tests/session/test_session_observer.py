@@ -11,7 +11,6 @@ import asyncio
 
 import pytest
 
-from lionagi.ln.concurrency._compat import BaseExceptionGroup
 from lionagi.ln.types import Filter
 from lionagi.protocols.generic.event import Event
 from lionagi.session.session import Session
@@ -229,30 +228,6 @@ async def test_profile_sync_invocation_failure_stops_and_leaves_prior_awaitable_
     assert pending.awaited is False
     assert events == []
     assert later_calls == []
-
-
-async def test_profile_unwraps_one_returned_awaitable_failure_and_groups_many():
-    async def runtime_failure(_event, _session):
-        raise RuntimeError("one")
-
-    one = Session()
-    one.observe(Noticed, handler=runtime_failure)
-    with pytest.raises(RuntimeError, match="one"):
-        await one.emit(Noticed(note="one"))
-
-    async def value_failure(_event, _session):
-        raise ValueError("two")
-
-    many = Session()
-    many.observe(Noticed, handler=runtime_failure)
-    many.observe(Noticed, handler=value_failure)
-    with pytest.raises(BaseExceptionGroup) as excinfo:
-        await many.emit(Noticed(note="many"))
-
-    assert sorted(type(exc).__name__ for exc in excinfo.value.exceptions) == [
-        "RuntimeError",
-        "ValueError",
-    ]
 
 
 async def test_profile_returns_handler_cancellation_and_cancelled_sibling_results():

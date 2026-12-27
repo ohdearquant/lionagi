@@ -2,9 +2,9 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: partial; parts 4a to 4e are in, so `lionagi.conversation` holds `Branch`,
-  `Session` and `iModel`, and 1.x warns of each row of D9 and of Amendment 1 (`lionagi/_removed.py::REMOVED`).
-  The change that moves the public names is not. P2's
+- **Implementation-status**: implemented; `lionagi.Branch`, `lionagi.Session` and `lionagi.iModel` are the
+  classes of `lionagi.conversation`, and 1.x, on the `release/1.x` branch, warns of each row of D9 and of
+  Amendments 1 and 2 (`lionagi/_removed.py::REMOVED`). P2's
   measurement repeated on the runtime: the 400 chats hold 3.49 MB in the in-memory store, where they held
   206 MB, and take 2.40 MB in a SQLite file, where they took 338 MB. The Branch of D5 compares with its last
   4 runs, `_RUNS_KEPT` in `lionagi/conversation/branch.py`
@@ -47,6 +47,34 @@ for. A program that followed either and passes `provider_catalog=` is told to le
 **Whose use a warning is about.** It names the program's own line, also where the use is found deep in a call, and
 it is said only of the program's own uses. lionagi's are not the program's to change. Neither are those of the hub,
 Studio and `li`, which ship with 1.x and leave with it.
+
+## Amendment 2 (2026-12-26): where a model's key is read
+
+D6 keeps `iModel` as the way to name a model, and says nothing of where its key comes from. Comparing it with 1.x
+settled four points.
+
+- **A dotenv file is read.** 1.x takes a provider's key from the environment or from the dotenv files its settings are
+  read from. The new `iModel` took it from the environment only, so a program with its key in `.env` could not ask its
+  model. It now looks in the environment first and then in those files. A variable that is set to nothing still hides
+  the file, as it does for every other setting.
+- **The key is read when a call is made**, not when the model is, so one that is changed is used from the next call on.
+- **The name of a variable is never sent as a key.** `api_key="GROQ_API_KEY"` names a variable in 1.x. When that
+  variable was not set, the new `iModel` took the text for the key itself. A text that is a setting's name, or is held
+  in the environment or a dotenv file, is read as a name. A name with no value fails before a request is made, and the
+  error says which name and where it was looked for.
+- **Accounts are refused.** 1.x can spread the calls to Anthropic over several accounts, each with a monthly budget,
+  named in `ANTHROPIC_ACCOUNTS`. 2.0.0 has no such thing. Calling with one ordinary key while that variable is set
+  would spend on an account the program did not choose, past the budgets it did, so an `iModel` for Anthropic that is
+  given no `api_key=` refuses to be made then.
+
+The last is a loss, and is added to D9:
+
+| Removed in 2.0.0 | Use instead | 1.6.0 warns |
+|---|---|---|
+| `ANTHROPIC_ACCOUNTS`, which spreads calls over accounts with monthly budgets | `api_key=` with one account's key | when a model that would use them is made |
+
+The test of Amendment 1 compared two classes on one branch, and leaves with the 1.x one. What 1.x asked and answered
+in its cases was recorded first, and the tests of 2.0.0 compare with the recording.
 
 ## Context
 
@@ -310,7 +338,7 @@ How the ones with a counterpart in the runtime are carried:
 ADR-0145 D1 is a closed list, and its D3 asks for a warning in a released 1.x for each loss. These rows
 are added to that list. ADR-0157 D9 decided most of them without naming the warning. None of these
 warnings is in 1.5.0, so they ship in the next 1.x release, and the 2.0.0 candidate waits for that
-release. **Amendment 1** adds ten rows.
+release. **Amendment 1** adds ten rows and **Amendment 2** one.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|

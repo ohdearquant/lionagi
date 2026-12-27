@@ -1,50 +1,34 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""``TestBranch`` and ``scripted_imodel`` — ergonomic builders for scripted-endpoint tests."""
+"""``TestBranch`` and ``scripted_imodel``: a Branch and a model whose answers are a script's."""
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 from typing import Any
 
-from lionagi.service.imodel import iModel
-from lionagi.session.branch import Branch
+from lionagi.conversation import Branch, iModel
 
-from ._endpoint import ScriptedEndpoint
+from ._backend import Scripted, ScriptPlayer
+from ._env import DEFAULT_SCRIPTED_MODEL, SCRIPTED_PROVIDER
 from ._script import ScriptModel
 from ._types import RecordedCall
 
 __all__ = ("TestBranch", "scripted_imodel")
 
-# The keywords iModel takes for itself. Every other keyword configures the endpoint, as it
-# does when iModel selects an endpoint by name.
-_IMODEL_KEYWORDS = frozenset(inspect.signature(iModel.__init__).parameters) - {"self", "kwargs"}
-
 
 def scripted_imodel(
     script: Any,
     *,
-    model: str = "scripted-test",
-    **imodel_kwargs: Any,
+    model: str = DEFAULT_SCRIPTED_MODEL,
+    **options: Any,
 ) -> iModel:
-    """Build an iModel wired to a ``ScriptedEndpoint``. ``script`` accepts a path, dict,
-    list of response dicts, or ``ScriptModel`` instance.
-
-    The endpoint is built here and handed to ``iModel``, so no endpoint is selected. The
-    keywords ``iModel`` takes go to it; ``api_key`` and every other keyword configure the
-    endpoint.
+    """An iModel that answers from ``script``: a path, a dict, a list of response dicts, or a
+    ``ScriptModel``. ``options`` are what ``iModel`` takes, and what it does not take for itself is a
+    field of each request, where a test reads it from ``RecordedCall.payload``.
     """
-
-    script_obj = ScriptModel.coerce(script)
-    model_kwargs = {k: v for k, v in imodel_kwargs.items() if k in _IMODEL_KEYWORDS}
-    endpoint_kwargs = {k: v for k, v in imodel_kwargs.items() if k not in _IMODEL_KEYWORDS}
-    api_key = model_kwargs.pop("api_key", None)
-    if api_key is not None:
-        endpoint_kwargs["api_key"] = api_key
-    endpoint = ScriptedEndpoint(None, script=script_obj, model=model, **endpoint_kwargs)
-    return iModel(provider="scripted", endpoint=endpoint, **model_kwargs)
+    return iModel(SCRIPTED_PROVIDER, model=model, script=script, **options)
 
 
 class TestBranch:
@@ -56,7 +40,7 @@ class TestBranch:
     def from_script(
         script: ScriptModel | dict | list | str | Path,
         *,
-        model: str = "scripted-test",
+        model: str = DEFAULT_SCRIPTED_MODEL,
         name: str | None = "TestBranch",
         user: str | None = "tester",
         tools: Any = None,
@@ -107,16 +91,17 @@ class TestBranch:
     # ─────────────────────────────── introspection ────────────────────────
 
     @staticmethod
-    def scripted(branch: Branch) -> ScriptedEndpoint:
-        """Return the ``ScriptedEndpoint`` driving this branch; raises ``TypeError`` if
-        the branch isn't scripted (defends shared fixtures against real-API leaks)."""
-        endpoint = branch.chat_model.endpoint
-        if not isinstance(endpoint, ScriptedEndpoint):
+    def scripted(branch: Branch) -> ScriptPlayer:
+        """The script this branch's chat model plays; raises ``TypeError`` if the model isn't
+        scripted (defends shared fixtures against real-API leaks)."""
+        model = branch.chat_model
+        backend = getattr(model, "_base", model)
+        if not isinstance(backend, Scripted):
             raise TypeError(
-                f"branch.chat_model.endpoint is {type(endpoint).__name__}, "
-                "not ScriptedEndpoint — was the branch created via TestBranch?"
+                f"branch.chat_model is {model!r}, not a scripted model — was the branch "
+                "created via TestBranch?"
             )
-        return endpoint
+        return backend._player
 
     @staticmethod
     def calls(branch: Branch) -> list[RecordedCall]:

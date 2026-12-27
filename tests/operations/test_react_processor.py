@@ -46,7 +46,6 @@ def _make_chat_param(branch):
         images=[],
         image_detail="auto",
         plain_content="",
-        include_token_usage_to_model=False,
         imodel=branch.chat_model,
         imodel_kw={},
     )

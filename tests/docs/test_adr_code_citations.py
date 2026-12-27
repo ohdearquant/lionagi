@@ -251,6 +251,23 @@ PLANNED_SYMBOLS: dict[str, tuple[str, ...]] = {}
 # the citation is checked there. A file of this list that comes back here is read again.
 ON_RELEASE_1X = (
     "apps/",
+    "lionagi/_moved.py",
+    "lionagi/_removed.py",
+    "lionagi/_runs/",
+    "lionagi/operations/_api_hooks.py",
+    "lionagi/operations/chat/",
+    "lionagi/operations/run/",
+    "lionagi/service/_prompt_cache.py",
+    "lionagi/service/accounts/",
+    "lionagi/service/connections/",
+    "lionagi/service/hooks/",
+    "lionagi/service/manager.py",
+    "lionagi/service/providers.py",
+    "lionagi/service/rate_limited_processor.py",
+    "lionagi/service/resilience.py",
+    "lionagi/service/token_budget.py",
+    "lionagi/service/token_calculator.py",
+    "lionagi/service/types/",
     "lionhub/",
     "lionrs/",
     "marketplace/",
@@ -453,6 +470,39 @@ def _qualnames(text: str) -> set[str]:
     return names
 
 
+# The same for a symbol, where the file is on both branches. One that is held here again is named.
+SYMBOLS_ON_RELEASE_1X = frozenset(
+    {
+        "lionagi/ln/_proc.py::env_without_state_store_settings",
+        "lionagi/operations/types.py::RunParam",
+        "lionagi/protocols/action/manager.py::ActionManager._validate_prebuilt_mcp_tool_admission",
+        "lionagi/protocols/action/manager.py::ActionManager.load_mcp_config",
+        "lionagi/protocols/action/manager.py::ActionManager.register_mcp_server",
+        "lionagi/protocols/action/manager.py::_bind_mcp_transport",
+        "lionagi/protocols/action/manager.py::load_mcp_tools",
+        "lionagi/service/imodel.py::iModel.create_api_calling",
+        "lionagi/service/imodel.py::iModel.from_dict",
+        "lionagi/service/imodel.py::iModel.invoke",
+        "lionagi/service/imodel.py::iModel.to_dict",
+        "lionagi/session/branch.py::Branch.ReAct",
+        "lionagi/session/branch.py::Branch._observed_run",
+        "lionagi/session/branch.py::Branch._persist_via_bus",
+        "lionagi/session/branch.py::Branch._register_tool",
+        "lionagi/session/branch.py::Branch._sync_view_with_pile",
+        "lionagi/session/branch.py::Branch._track_message_in_view",
+        "lionagi/session/branch.py::Branch.aclone",
+        "lionagi/session/branch.py::Branch.clone",
+        "lionagi/session/branch.py::Branch.last_context_report",
+        "lionagi/session/branch.py::Branch.progression",
+        "lionagi/session/branch.py::Branch.register_tools",
+        "lionagi/session/session.py::Session.ainclude_branches",
+        "lionagi/session/session.py::Session.asplit",
+        "lionagi/session/session.py::Session.hooks",
+        "lionagi/session/session.py::Session.include_branches._take_in_branch",
+    }
+)
+
+
 def check_no_line_citations(records: dict[str, str]) -> list[str]:
     """Check 1: no ``path.py:N`` remains without a ``@<hash>`` pin."""
     return [
@@ -495,7 +545,12 @@ def check_symbols_exist(
                     cache[path] = "does not parse"
         held = cache[path]
         resolves = not isinstance(held, str) and qual in held
-        if listed:
+        if m.group(0) in SYMBOLS_ON_RELEASE_1X:
+            if resolves:
+                problems.append(
+                    f"{name}:{line}: {m.group(0)} is held here again; take it off the list"
+                )
+        elif listed:
             if resolves:
                 problems.append(f"{name}:{line}: {m.group(0)} now exists; delete its planned entry")
         elif isinstance(held, str):
@@ -510,11 +565,12 @@ def check_symbols_exist(
 
 
 def symbols_left_to_release_1x(records: dict[str, str], source: Source) -> list[str]:
-    """The citations check 2 does not check here, because their file is on release/1.x only."""
+    """The citations check 2 does not check here, because the code is on release/1.x only."""
     return [
         m.group(0)
         for _, _, m in symbol_tokens(records)
-        if m.group("path").startswith(ON_RELEASE_1X) and m.group("path") not in source.tracked()
+        if m.group(0) in SYMBOLS_ON_RELEASE_1X
+        or (m.group("path").startswith(ON_RELEASE_1X) and m.group("path") not in source.tracked())
     ]
 
 
@@ -1281,3 +1337,20 @@ def test_pins_outside_the_edit_record_are_listed(records: dict[str, str]) -> Non
     assert EDIT_RECORD in records, f"{EDIT_RECORD} is missing"
     problems = check_pins_are_listed(records, KNOWN_PINS)
     assert not problems, "\n".join(problems)
+
+
+def test_a_symbol_of_release_1x_is_cited_until_this_branch_holds_it_again():
+    path = "lionagi/session/branch.py"
+    records = {"ADR-0001-x.md": f"See `{path}::Branch.clone` and `{path}::Branch.other`."}
+    gone = MemorySource({path: "class Branch: ...\n"})
+    assert check_symbols_exist(records, gone) == [f"ADR-0001-x.md:1: {path} holds no Branch.other"]
+    back = MemorySource(
+        {path: "class Branch:\n    def clone(self): ...\n    def other(self): ...\n"}
+    )
+    [again] = check_symbols_exist(records, back)
+    assert "Branch.clone is held here again" in again
+
+
+def test_each_symbol_of_release_1x_is_cited():
+    cited = {m.group(0) for _, _, m in symbol_tokens(load_records(ADR_DIR))}
+    assert SYMBOLS_ON_RELEASE_1X <= cited

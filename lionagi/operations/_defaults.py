@@ -7,6 +7,10 @@ STANDARD_REMOVED_KWARGS: dict[str, str] = {
     "request_model": "response_format=",
     "operative_model": "response_format=",
     "imodel": "chat_model=",
+    "include_token_usage_to_model": "",
+    **dict.fromkeys(
+        ("stream_persist", "persist_dir", "snapshot_dir"), "Branch(store=), which keeps every run"
+    ),
 }
 
 _PARSE_CALL = None
@@ -16,13 +20,9 @@ _ACTION_CALL = None
 def get_default_parse_call() -> AlcallParams:
     global _PARSE_CALL
     if _PARSE_CALL is None:
-        _PARSE_CALL = AlcallParams(
-            retry_initial_delay=1,
-            retry_backoff=1.85,
-            retry_attempts=3,
-            max_concurrent=1,
-            throttle_period=1,
-        )
+        # No delay: what is asked again is an answer in the wrong form. A backend waits by itself
+        # when its provider is busy.
+        _PARSE_CALL = AlcallParams(retry_attempts=3)
     return _PARSE_CALL
 
 

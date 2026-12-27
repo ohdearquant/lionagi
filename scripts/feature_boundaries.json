@@ -17,61 +17,17 @@
       "layer": "contracts",
       "owner": "errors"
     },
-    "lionagi._feature_errors": {
-      "layer": "contracts",
-      "owner": "errors"
-    },
     "lionagi._lionagi_dir_trust": {
       "layer": "sdk",
       "owner": "configuration"
-    },
-    "lionagi._moved": {
-      "layer": "foundation",
-      "owner": "compatibility"
     },
     "lionagi._paths": {
       "layer": "foundation",
       "owner": "path_configuration"
     },
-    "lionagi._provider_errors": {
-      "layer": "contracts",
-      "owner": "errors"
-    },
-    "lionagi._removed": {
-      "layer": "foundation",
-      "owner": "compatibility"
-    },
-    "lionagi._runs": {
-      "layer": "sdk",
-      "owner": "runs"
-    },
-    "lionagi._runs.chat": {
-      "layer": "sdk",
-      "owner": "runs"
-    },
-    "lionagi._runs.lifecycle": {
-      "layer": "sdk",
-      "owner": "runs"
-    },
-    "lionagi._runs.memory": {
-      "layer": "sdk",
-      "owner": "runs"
-    },
-    "lionagi._runs.records": {
-      "layer": "sdk",
-      "owner": "runs"
-    },
-    "lionagi._runs.repository": {
-      "layer": "sdk",
-      "owner": "runs"
-    },
     "lionagi._settings": {
       "layer": "sdk",
       "owner": "configuration"
-    },
-    "lionagi._state_refusal": {
-      "layer": "contracts",
-      "owner": "errors"
     },
     "lionagi._types": {
       "layer": "foundation",
@@ -82,10 +38,6 @@
       "owner": "data_adapters"
     },
     "lionagi.adapters._base": {
-      "layer": "adapter",
-      "owner": "data_adapters"
-    },
-    "lionagi.adapters._utils": {
       "layer": "adapter",
       "owner": "data_adapters"
     },
@@ -385,10 +337,6 @@
       "layer": "foundation",
       "owner": "primitives"
     },
-    "lionagi.ln._group_launcher": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
     "lionagi.ln._hash": {
       "layer": "foundation",
       "owner": "primitives"
@@ -430,10 +378,6 @@
       "owner": "primitives"
     },
     "lionagi.ln.concurrency": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
-    "lionagi.ln.concurrency._compat": {
       "layer": "foundation",
       "owner": "primitives"
     },
@@ -581,10 +525,6 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations._api_hooks": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations._defaults": {
       "layer": "sdk",
       "owner": "operations"
@@ -597,11 +537,11 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations._overlap": {
+    "lionagi.operations._turn_origin": {
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations._turn_origin": {
+    "lionagi.operations._unrecorded": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -622,18 +562,6 @@
       "owner": "operations"
     },
     "lionagi.operations.builder": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.chat": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.chat._prepare": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.chat.chat": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -690,18 +618,6 @@
       "owner": "operations"
     },
     "lionagi.operations.parse.parse": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.run": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.run.run": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.run.stream_buffer": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -969,175 +885,15 @@
       "layer": "sdk",
       "owner": "model_invocation"
     },
-    "lionagi.service._admission_notice": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service._api_telemetry": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service._http_attempts": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service._output_limit": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service._prompt_cache": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.accounts": {
-      "layer": "adapter",
-      "owner": "accounts"
-    },
-    "lionagi.service.accounts._request_guard": {
-      "layer": "adapter",
-      "owner": "accounts"
-    },
-    "lionagi.service.accounts._scope": {
-      "layer": "adapter",
-      "owner": "accounts"
-    },
-    "lionagi.service.accounts._secret_resolution": {
-      "layer": "adapter",
-      "owner": "accounts"
-    },
-    "lionagi.service.accounts._types": {
-      "layer": "adapter",
-      "owner": "accounts"
-    },
-    "lionagi.service.accounts._usage_shape": {
-      "layer": "adapter",
-      "owner": "accounts"
-    },
-    "lionagi.service.broadcaster": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.connections": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections._provider_compat": {
-      "layer": "sdk",
-      "owner": "provider_registry"
-    },
-    "lionagi.service.connections.agentic_endpoint": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.api_calling": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.cli_endpoint": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.endpoint": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.endpoint_config": {
-      "layer": "contracts",
-      "owner": "provider_contracts"
-    },
-    "lionagi.service.connections.header_factory": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.match_endpoint": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.mcp_wrapper": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.provider_catalog": {
-      "layer": "contracts",
-      "owner": "provider_contracts"
-    },
-    "lionagi.service.connections.provider_config": {
-      "layer": "adapter",
-      "owner": "provider_connections"
-    },
-    "lionagi.service.connections.registry": {
-      "layer": "sdk",
-      "owner": "provider_registry"
-    },
-    "lionagi.service.hooks": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.hooks._types": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.hooks._utils": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.hooks.hook_event": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.hooks.hook_registry": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.hooks.hooked_event": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
     "lionagi.service.imodel": {
       "layer": "sdk",
       "owner": "model_invocation"
-    },
-    "lionagi.service.manager": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.providers": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.rate_limited_processor": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.resilience": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.token_budget": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.token_calculator": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
-    "lionagi.service.types": {
-      "layer": "contracts",
-      "owner": "provider_contracts"
-    },
-    "lionagi.service.types.cli_session": {
-      "layer": "contracts",
-      "owner": "provider_contracts"
-    },
-    "lionagi.service.types.stream_chunk": {
-      "layer": "contracts",
-      "owner": "provider_contracts"
     },
     "lionagi.session": {
       "layer": "sdk",
       "owner": "session"
     },
-    "lionagi.session._lifecycle_ctx": {
+    "lionagi.session._usage": {
       "layer": "sdk",
       "owner": "session"
     },
@@ -1177,19 +933,11 @@
       "layer": "sdk",
       "owner": "configuration"
     },
-    "lionagi.studio": {
-      "layer": "root",
-      "owner": "studio"
-    },
-    "lionagi.studio.operator": {
-      "layer": "root",
-      "owner": "studio"
-    },
-    "lionagi.studio.services": {
-      "layer": "root",
-      "owner": "studio"
-    },
     "lionagi.testing": {
+      "layer": "root",
+      "owner": "testing"
+    },
+    "lionagi.testing._backend": {
       "layer": "root",
       "owner": "testing"
     },
@@ -1197,15 +945,7 @@
       "layer": "root",
       "owner": "testing"
     },
-    "lionagi.testing._endpoint": {
-      "layer": "root",
-      "owner": "testing"
-    },
     "lionagi.testing._env": {
-      "layer": "root",
-      "owner": "testing"
-    },
-    "lionagi.testing._legacy": {
       "layer": "root",
       "owner": "testing"
     },
@@ -1239,29 +979,13 @@
     }
   },
   "requirements": {
-    "aiocache": {
-      "layer": "sdk",
-      "owner": "model_invocation"
-    },
     "anyio": {
       "layer": "foundation",
       "owner": "concurrency"
     },
-    "authlib": {
-      "layer": "root",
-      "owner": "dependency_constraints"
-    },
     "cryptography": {
       "layer": "root",
-      "owner": "dependency_constraints"
-    },
-    "dnspython": {
-      "layer": "root",
-      "owner": "dependency_constraints"
-    },
-    "fastmcp": {
-      "layer": "root",
-      "owner": "mcp"
+      "owner": "testing"
     },
     "hatchling": {
       "layer": "root",
@@ -1279,13 +1003,9 @@
       "layer": "root",
       "owner": "development"
     },
-    "joserfc": {
+    "jsonschema": {
       "layer": "root",
-      "owner": "dependency_constraints"
-    },
-    "mcp": {
-      "layer": "root",
-      "owner": "mcp"
+      "owner": "testing"
     },
     "mkdocs": {
       "layer": "root",
@@ -1314,10 +1034,6 @@
     "networkx": {
       "layer": "sdk",
       "owner": "graph"
-    },
-    "opentelemetry-api": {
-      "layer": "root",
-      "owner": "dependency_constraints"
     },
     "orjson": {
       "layer": "foundation",
@@ -1351,10 +1067,6 @@
       "layer": "root",
       "owner": "dependency_constraints"
     },
-    "pyjwt": {
-      "layer": "root",
-      "owner": "dependency_constraints"
-    },
     "pymdown-extensions": {
       "layer": "root",
       "owner": "dependency_constraints"
@@ -1379,14 +1091,6 @@
       "layer": "root",
       "owner": "testing"
     },
-    "python-dotenv": {
-      "layer": "sdk",
-      "owner": "configuration"
-    },
-    "python-multipart": {
-      "layer": "root",
-      "owner": "dependency_constraints"
-    },
     "pyyaml": {
       "layer": "foundation",
       "owner": "serialization"
@@ -1407,17 +1111,6 @@
       "layer": "foundation",
       "owner": "concurrency"
     },
-    "starlette": {
-      "layer": "root",
-      "owner": "studio",
-      "secondary_users": [
-        "mcp"
-      ]
-    },
-    "testcontainers": {
-      "layer": "root",
-      "owner": "testing"
-    },
     "tiktoken": {
       "layer": "sdk",
       "owner": "model_invocation"
@@ -1426,20 +1119,13 @@
       "layer": "foundation",
       "owner": "serialization"
     },
-    "tomli": {
-      "layer": "foundation",
-      "owner": "serialization"
-    },
-    "tqdm": {
-      "layer": "adapter",
-      "owner": "provider_ollama",
-      "secondary_users": [
-        "development"
-      ]
-    },
     "trio": {
       "layer": "root",
       "owner": "testing"
+    },
+    "typing-extensions": {
+      "layer": "foundation",
+      "owner": "models"
     },
     "urllib3": {
       "layer": "root",
@@ -1448,12 +1134,6 @@
     "xmltodict": {
       "layer": "adapter",
       "owner": "data_adapters"
-    }
-  },
-  "external_targets": {
-    "lionhub": {
-      "layer": "root",
-      "owner": "lionhub (downstream package)"
     }
   },
   "exceptions": []

@@ -12,10 +12,16 @@ from lionagi.conversation import Branch, Session, _chat, _run, iModel
 from lionagi.conversation._operation import Feed
 from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.messages import ActionRequest, ActionResponse, Instruction
+from lionagi.protocols.messages import (
+    ActionRequest,
+    ActionResponse,
+    AssistantResponse,
+    Instruction,
+)
 from lionagi.runtime.actor import Actor, JobError, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
+from lionagi.session.control import LoopBreak, LoopDirective
 from lionagi.session.signal import RunEnd, RunFailed, RunStart
 
 from ._programs import Gate, Kept, New, held, settle
@@ -912,3 +918,90 @@ async def test_the_model_reads_the_words_of_a_tools_schema():
     system = program.sent[0][0]["content"]
     assert "add: Sums, carefully." in system and "# the left one" in system
     assert "what is added to it" not in system
+
+
+# --- an order to stop ------------------------------------------------------------------------
+
+
+def ordered(program, kind, directive):
+    """Leaves the order as the first message of this kind is recorded."""
+
+    def leave(message):
+        if isinstance(message, kind):
+            program.branch.on_message_added.remove(leave)
+            program.branch.control(directive, reason="enough")
+
+    program.branch.on_message_added.append(leave)
+
+
+def made_by_add(asked):
+    def add(a: int, b: int) -> int:
+        asked.append((a, b))
+        return a + b
+
+    return add
+
+
+async def test_a_run_told_to_cancel_makes_no_call_and_ends_as_one_that_is_over():
+    made, heard = [], []
+    program, session = New(ADDS, "It is 5.", tools=[made_by_add(made)]), Session()
+    session.include_branches(program.branch)
+    for kind in (RunEnd, RunFailed):
+        session.observe(kind, lambda signal, *_: heard.append(type(signal).__name__))
+    ordered(program, ActionRequest, LoopDirective.CANCEL)
+    messages = await everything(program.branch.run("What is 1 + 4?", tools=True))
+    assert shown(messages) == ADDED[:2]
+    assert made == [] and len(program.sent) == 1
+    assert heard == ["RunEnd"] and program.branch.poll_control() is None
+
+
+async def test_the_program_orders_the_end_as_it_is_given_a_request():
+    made = []
+    program = New(ADDS, "It is 5.", tools=[made_by_add(made)])
+    seen = []
+    async for message in program.branch.run("What is 1 + 4?", tools=True):
+        seen.append(message)
+        if isinstance(message, ActionRequest):
+            program.branch.control(LoopDirective.CANCEL)
+    assert shown(seen) == ADDED
+    assert made == [] and len(program.sent) == 1
+
+
+@pytest.mark.parametrize("tools", [None, True])
+@pytest.mark.parametrize("directive", [LoopDirective.CANCEL, LoopDirective.BREAK])
+async def test_an_order_left_at_the_instruction_or_before_it_keeps_the_model_from_being_asked(
+    tools, directive
+):
+    program = New("four", tools=[add])
+    program.branch.control(directive, reason="enough")
+    run = program.branch.run("What is 2 + 2?", tools=tools)
+    if directive is LoopDirective.CANCEL:
+        assert await everything(run) == []
+    else:
+        with pytest.raises(LoopBreak, match="enough"):
+            await everything(run)
+    assert program.sent == []
+
+
+@pytest.mark.parametrize("tools", [None, True])
+async def test_a_run_told_to_break_raises_at_the_answer_too(tools):
+    heard, session = [], Session()
+    program = New("four", tools=[add])
+    session.include_branches(program.branch)
+    session.observe(RunFailed, lambda signal, *_: heard.append(signal.data))
+    ordered(program, AssistantResponse, LoopDirective.BREAK)
+    seen = []
+    with pytest.raises(LoopBreak, match="enough") as raised:
+        async for message in program.branch.run("What is 2 + 2?", tools=tools):
+            seen.append(message)
+    assert shown(seen) == [("asked", "What is 2 + 2?")]
+    assert program.branch.messages[-1].response == "four"
+    assert heard == [raised.value]
+
+
+async def test_an_order_to_continue_changes_nothing():
+    program = New(ADDS, "It is 5.", tools=[add])
+    ordered(program, ActionRequest, LoopDirective.CONTINUE)
+    messages = await everything(program.branch.run("What is 1 + 4?", tools=True))
+    assert shown(messages)[-1] == ("said", "It is 5.")
+    assert program.branch.poll_control() is None

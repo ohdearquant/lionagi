@@ -7,17 +7,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
 __all__ = ()
-
-# Bumped when the projection renders the same result and bound differently; a protected first
-# round records the version it was decided under (ADR-0130 Amendment 4).
-PROJECTION_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -251,17 +245,11 @@ def _project_original(
 
 
 class _ProjectionSession:
-    def __init__(self, branch: Any, max_chars: int, *, authority=None):
+    def __init__(self, branch: Any, max_chars: int):
         self.max_chars = max_chars
-        self._borrows_sources = authority is not None
-        if authority is None:
-            self._pile = branch.msgs.messages
-            self._positions = {str(uid): i for i, uid in enumerate(branch.msgs.progression)}
-            self._sources: dict[str, _OriginalResult] = {}
-        else:
-            self._pile = authority._pile
-            self._positions = authority._positions
-            self._sources = authority._sources
+        self._pile = branch.msgs.messages
+        self._positions = {str(uid): i for i, uid in enumerate(branch.msgs.progression)}
+        self._sources: dict[str, _OriginalResult] = {}
 
     def source(self, message: Any) -> _OriginalResult:
         original_id = message.metadata.get("clipped_from")
@@ -307,26 +295,10 @@ class _ProjectionSession:
         )
 
 
-_authority: ContextVar[tuple[Any, _ProjectionSession] | None] = ContextVar(
-    "result_projection_authority", default=None
-)
-
-
-@contextmanager
-def _projection_authority(candidate: Any, authority: _ProjectionSession):
-    token = _authority.set((candidate, authority))
-    try:
-        yield
-    finally:
-        _authority.reset(token)
-
-
 def _projection_session(branch: Any, imodel: Any) -> _ProjectionSession | None:
     bound = getattr(imodel, "tool_result_max_chars", None)
     if bound is None:
         return None
     if isinstance(bound, bool) or not isinstance(bound, int) or bound < 1024:
         raise _ProjectionError("tool_result_max_chars must be an integer >= 1024 or None.")
-    current = _authority.get()
-    authority = current[1] if current is not None and current[0] is branch else None
-    return _ProjectionSession(branch, bound, authority=authority)
+    return _ProjectionSession(branch, bound)

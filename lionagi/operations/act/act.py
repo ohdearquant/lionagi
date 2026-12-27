@@ -8,13 +8,11 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel
 
 from lionagi._errors import ConfigurationError
-from lionagi._removed import check_tool_call
 from lionagi.ln import AlcallParams
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.protocols.messages.action_response import _OUTPUT_TOO_DEEP
-from lionagi.service._api_telemetry import record_guard_refusal
 
 from .._defaults import get_default_action_call as _get_default_call_params
 from ..fields import ActionResponseModel
@@ -23,7 +21,7 @@ from ..types import ActionParam
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from lionagi.session.branch import Branch
+    from lionagi.conversation import Branch
 
 
 def _argument_text(arguments: object) -> str:
@@ -80,7 +78,6 @@ async def _act(
     suppress_errors: bool = False,
     verbose_action: bool = False,
     offered: frozenset[str] | None = None,
-    ran: list | None = None,
 ):
     _request = action_request
     if isinstance(action_request, ActionRequest):
@@ -110,11 +107,7 @@ async def _act(
         error = "the call names no function; call a tool from tool_schemas by its name"
         return await _not_made(branch, None, _request["arguments"], error, suppress_errors)
 
-    if (
-        offered is not None
-        and _request["function"] not in offered
-        and getattr(type(branch), "_over_runtime", False)
-    ):
+    if offered is not None and _request["function"] not in offered:
         # Refused before the tool is looked up, so no gate and no hook hears of it.
         names = ", ".join(sorted(offered)) or "none"
         error = (
@@ -167,7 +160,6 @@ async def _act(
 
     async def denied_response():
         nonlocal action_request
-        record_guard_refusal(call_id=_call_id)
         denial = {"error": "denied by governance gate", "function": _request["function"]}
         if not isinstance(action_request, ActionRequest):
             action_request = ActionRequest(
@@ -262,8 +254,6 @@ async def _act(
                     str(failure) if failure else f"Action {_tool_name!r} failed without an error"
                 )
             raise failure
-        if ran is not None:
-            ran.append((func_call.func_tool, _request["arguments"]))
 
         if _hooks is not None:
             from lionagi.hooks.bus import HookPoint
@@ -278,25 +268,13 @@ async def _act(
             )
 
     except Exception as e:
-        from lionagi._state_refusal import refusal_in, unrecorded
         from lionagi.protocols.action.function_calling import _SessionGateDeniedError
-        from lionagi.protocols.action.gate import GateDeniedError
 
-        # A hook or the call itself can wrap the refusal in a task group, so it is looked up
-        # however deeply nested rather than read off the outermost error alone.
-        refusal = refusal_in(e)
-        if refusal is not None:
-            # The store refused a write in compatibility mode (ADR-0128 D6), including one a
-            # TOOL_POST handler made: the run stops rather than recording it as a tool error,
-            # and the refusal leaves as itself so a caller's check finds it.
-            raise refusal  # noqa: B904 -- raised as found, keeping its own cause
+        from .._unrecorded import unrecorded
+
         # The call may have run, so it is not told to the model as one that failed.
         if unrecorded(e):
             raise
-        if isinstance(e, (GateDeniedError, ActionGovernanceDeniedError)) and not isinstance(
-            e, _SessionGateDeniedError
-        ):
-            record_guard_refusal(call_id=_call_id)
         if _hooks is not None:
             from lionagi.hooks.bus import HookPoint
 
@@ -432,7 +410,6 @@ async def act(
     action_param: ActionParam,
 ) -> list[ActionResponse]:
     """Execute action requests with ActionParam."""
-    ran: list = []
     match action_param.strategy:
         case "concurrent":
             results = await _concurrent_act(
@@ -442,7 +419,6 @@ async def act(
                 suppress_errors=action_param.suppress_errors,
                 verbose_action=action_param.verbose_action,
                 offered=action_param.offered,
-                ran=ran,
             )
         case "sequential":
             results = await _sequential_act(
@@ -451,12 +427,9 @@ async def act(
                 suppress_errors=action_param.suppress_errors,
                 verbose_action=action_param.verbose_action,
                 offered=action_param.offered,
-                ran=ran,
             )
         case _:
             raise ConfigurationError("Invalid strategy. Choose 'concurrent' or 'sequential'.")
-    for tool, arguments in ran:  # here and not in the task of each call, which has no caller
-        check_tool_call(tool, arguments, action_param.offered)
     return results
 
 
@@ -467,12 +440,11 @@ async def _concurrent_act(
     suppress_errors: bool = True,
     verbose_action: bool = False,
     offered: frozenset[str] | None = None,
-    ran: list | None = None,
 ) -> list:
     """Execute actions concurrently using AlcallParams."""
 
     async def _wrapper(req):
-        return await _act(branch, req, suppress_errors, verbose_action, offered, ran)
+        return await _act(branch, req, suppress_errors, verbose_action, offered)
 
     action_request_list = action_request if isinstance(action_request, list) else [action_request]
 
@@ -485,12 +457,11 @@ async def _sequential_act(
     suppress_errors: bool = True,
     verbose_action: bool = False,
     offered: frozenset[str] | None = None,
-    ran: list | None = None,
 ) -> list:
     """Execute actions sequentially."""
     action_request = action_request if isinstance(action_request, list) else [action_request]
     results = []
     for req in action_request:
-        result = await _act(branch, req, suppress_errors, verbose_action, offered, ran)
+        result = await _act(branch, req, suppress_errors, verbose_action, offered)
         results.append(result)
     return results

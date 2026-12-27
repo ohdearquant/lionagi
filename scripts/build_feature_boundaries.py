@@ -34,24 +34,15 @@ MODULE_RULES = {
     "lionagi.protocols.messages": ("sdk", "messages"),
     "lionagi.conversation": ("sdk", "conversation"),
     "lionagi.session": ("sdk", "session"),
-    "lionagi._runs": ("sdk", "runs"),
     "lionagi.operations": ("sdk", "operations"),
     "lionagi.runtime": ("sdk", "runtime"),
     "lionagi.service": ("sdk", "model_invocation"),
-    "lionagi.service.accounts": ("adapter", "accounts"),
-    "lionagi.service.connections": ("adapter", "provider_connections"),
-    "lionagi.service.connections.endpoint_config": ("contracts", "provider_contracts"),
-    "lionagi.service.connections.provider_catalog": ("contracts", "provider_contracts"),
-    "lionagi.service.connections.registry": ("sdk", "provider_registry"),
-    "lionagi.service.connections._provider_compat": ("sdk", "provider_registry"),
-    "lionagi.service.types": ("contracts", "provider_contracts"),
     "lionagi.adapters": ("adapter", "data_adapters"),
     "lionagi.backends": ("adapter", "backends"),
     "lionagi.handlers": ("adapter", "handlers"),
     "lionagi.hooks": ("adapter", "hooks"),
     "lionagi.plugins": ("adapter", "plugins"),
     "lionagi.testing": ("root", "testing"),
-    "lionagi.studio": ("root", "studio"),
 }
 
 
@@ -60,14 +51,9 @@ ROOT_MODULES = {
     "lionagi._class_registry": ("foundation", "class_registry"),
     "lionagi._deprecation": ("foundation", "compatibility"),
     "lionagi._errors": ("contracts", "errors"),
-    "lionagi._feature_errors": ("contracts", "errors"),
     "lionagi._lionagi_dir_trust": ("sdk", "configuration"),
-    "lionagi._moved": ("foundation", "compatibility"),
     "lionagi._paths": ("foundation", "path_configuration"),
-    "lionagi._provider_errors": ("contracts", "errors"),
-    "lionagi._removed": ("foundation", "compatibility"),
     "lionagi._settings": ("sdk", "configuration"),
-    "lionagi._state_refusal": ("contracts", "errors"),
     "lionagi._types": ("foundation", "types"),
     "lionagi.config": ("sdk", "configuration"),
     "lionagi.settings": ("sdk", "configuration"),
@@ -75,29 +61,22 @@ ROOT_MODULES = {
     "lionagi.version": ("foundation", "version"),
 }
 
-# Migration notes identify a destination, not a current owner. Mixed modules
-# keep their current owner; the destination names the extracted portion.
-TARGET_RULES: dict[str, str] = {}
-
 REQUIREMENT_GROUPS = {
     ("foundation", "concurrency"): "anyio sniffio",
-    ("foundation", "serialization"): "orjson pyyaml toml tomli",
-    ("foundation", "models"): "pydantic",
+    ("foundation", "serialization"): "orjson pyyaml toml",
+    ("foundation", "models"): "pydantic typing-extensions",
     ("foundation", "version"): "packaging",
-    ("sdk", "configuration"): "pydantic-settings python-dotenv",
-    ("sdk", "model_invocation"): "aiocache httpx tiktoken",
+    ("sdk", "configuration"): "pydantic-settings",
+    ("sdk", "model_invocation"): "httpx tiktoken",
     ("adapter", "process_inspection"): "psutil",
-    ("adapter", "provider_ollama"): "tqdm",
     ("adapter", "data_adapters"): "pandas xmltodict",
     ("sdk", "graph"): "networkx",
-    ("root", "mcp"): "fastmcp mcp",
-    ("root", "studio"): "starlette",
     ("root", "cli"): "rich",
     ("root", "build"): "hatchling",
     (
         "root",
         "testing",
-    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout trio hypothesis pyarrow msgspec testcontainers",
+    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout trio hypothesis pyarrow msgspec jsonschema cryptography",
     ("root", "development"): "ipython ruff",
     (
         "root",
@@ -106,7 +85,7 @@ REQUIREMENT_GROUPS = {
     (
         "root",
         "dependency_constraints",
-    ): "authlib python-multipart pyjwt urllib3 cryptography requests pygments pymdown-extensions opentelemetry-api dnspython joserfc",
+    ): "urllib3 requests pygments pymdown-extensions",
 }
 
 
@@ -134,21 +113,13 @@ def main(argv=None):
         if not assignment or name in modules:
             raise ValueError(f"missing or duplicate module ownership: {name}")
         layer, owner = assignment
-        entry = {"layer": layer, "owner": owner}
-        target = match(TARGET_RULES, name)
-        if target:
-            entry["target_owner"] = target
-        modules[name] = entry
+        modules[name] = {"layer": layer, "owner": owner}
     requirements = {}
     for (layer, owner), names in REQUIREMENT_GROUPS.items():
         for name in names.split():
             if name in requirements:
                 raise ValueError(f"duplicate requirement ownership: {name}")
             requirements[name] = {"layer": layer, "owner": owner}
-    for name, users in {"tqdm": ["development"], "starlette": ["mcp"]}.items():
-        if name not in requirements:
-            raise ValueError(f"missing requirement ownership for secondary users: {name}")
-        requirements[name]["secondary_users"] = users
     destination = args.output
     exceptions = (
         json.loads(destination.read_text(encoding="utf-8"))["exceptions"]
@@ -159,7 +130,6 @@ def main(argv=None):
         "version": 1,
         "modules": modules,
         "requirements": dict(sorted(requirements.items())),
-        "external_targets": {"lionhub": {"layer": "root", "owner": "lionhub (downstream package)"}},
         "exceptions": exceptions,
     }
     destination.write_text(

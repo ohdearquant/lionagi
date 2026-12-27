@@ -11,11 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from ..protocols.generic.element import Element
-from ..service.accounts._usage_shape import (
-    _read_usage_count,
-    _usage_token_counts,
-    cache_write_split,
-)
+from ._usage import _read_usage_count, _usage_token_counts, cache_write_split
 
 __all__ = (
     "Signal",
@@ -465,51 +461,6 @@ def _collect_branch_usage(branch: Any) -> dict[str, Any]:
         # writes; a message that reported its writes unsplit leaves them short
         # of the branch total, so neither is reported. Validity is already the
         # conjunction of the per-message checks and is not changed here.
-        cache_write_5m_tokens = 0
-        cache_write_1h_tokens = 0
-
-    return {
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "cached_tokens": cached_tokens,
-        "cache_write_tokens": cache_write_tokens,
-        "cache_write_5m_tokens": cache_write_5m_tokens,
-        "cache_write_1h_tokens": cache_write_1h_tokens,
-        "total_cost_usd": total_cost_usd,
-        "num_turns": num_turns,
-        "usage_valid": usage_valid,
-    }
-
-
-def _collect_multi_branch_usage(branches: Iterable[Any]) -> dict[str, Any]:
-    """Sum _collect_branch_usage across multiple branches (multi-leg DAG runs). duration_ms is excluded — wall-clock across parallel legs isn't simply summable."""
-    input_tokens = 0
-    output_tokens = 0
-    cached_tokens = 0
-    cache_write_tokens = 0
-    cache_write_5m_tokens = 0
-    cache_write_1h_tokens = 0
-    total_cost_usd: float | None = None
-    num_turns = 0
-    usage_valid = True
-
-    for branch in branches:
-        usage = _collect_branch_usage(branch)
-        input_tokens += usage["input_tokens"]
-        output_tokens += usage["output_tokens"]
-        cached_tokens += usage["cached_tokens"]
-        cache_write_tokens += usage["cache_write_tokens"]
-        cache_write_5m_tokens += usage["cache_write_5m_tokens"]
-        cache_write_1h_tokens += usage["cache_write_1h_tokens"]
-        if usage["total_cost_usd"] is not None:
-            total_cost_usd = (total_cost_usd or 0.0) + usage["total_cost_usd"]
-        num_turns += usage["num_turns"]
-        usage_valid = usage_valid and usage["usage_valid"]
-
-    if cache_write_5m_tokens + cache_write_1h_tokens != cache_write_tokens:
-        # Across branches the lifetimes cover the run's total only when every
-        # branch split its writes; otherwise neither is reported. Validity is
-        # already the conjunction of the per-branch checks and is unchanged.
         cache_write_5m_tokens = 0
         cache_write_1h_tokens = 0
 

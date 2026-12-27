@@ -8,13 +8,10 @@ import importlib
 import pytest
 
 from lionagi._errors import (
-    CLIInputRefusedError,
     ConfigurationError,
     EmptyOutgoingContentError,
     ExecutionError,
     ExistsError,
-    FailedRoundError,
-    HookRefusedError,
     InputTokenCapError,
     ItemExistsError,
     ItemNotFoundError,
@@ -41,43 +38,13 @@ _EXPECTED_ALL = (
     "ExecutionError",
     "ProviderStreamError",
     "ConfigurationError",
-    "RequireHooksRefusedError",
-    "HookRefusedError",
     "CredentialMissingError",
-    "ContainmentRefusedError",
     "TimeoutError",
     "EmptyOutgoingContentError",
-    "CLIInputRefusedError",
     "InputTokenCapError",
-    "FailedRoundError",
     "ItemNotFoundError",
     "ItemExistsError",
 )
-
-
-class TestHookRefusedError:
-    def test_the_message_names_the_hook_and_carries_a_declared_reason(self):
-        error = HookRefusedError("UserPromptSubmit", "hygiene", "refused the prompt", "no keys")
-        assert str(error) == "UserPromptSubmit hook 'hygiene' refused the prompt: no keys"
-        assert isinstance(error, PermissionError)
-
-    def test_without_a_reason_the_message_ends_at_the_outcome(self):
-        error = HookRefusedError("UserPromptSubmit", "hygiene", "timed out")
-        assert str(error) == "UserPromptSubmit hook 'hygiene' timed out"
-
-    def test_it_survives_a_pickle_round_trip(self):
-        import pickle
-
-        error = HookRefusedError("UserPromptSubmit", "hygiene", "refused the prompt", "no keys")
-        copy = pickle.loads(pickle.dumps(error))
-        assert type(copy) is HookRefusedError
-        assert (copy.event, copy.hook, copy.outcome, copy.reason) == (
-            "UserPromptSubmit",
-            "hygiene",
-            "refused the prompt",
-            "no keys",
-        )
-        assert str(copy) == str(error)
 
 
 class TestLionError:
@@ -334,29 +301,6 @@ class TestPublicSurface:
         assert isinstance(error, ValueError)
 
 
-class TestCLIInputRefusedError:
-    def test_default_message(self):
-        error = CLIInputRefusedError()
-        assert error.message == "CLI input cannot be passed"
-        assert error.status_code == 400
-
-    def test_custom_message(self):
-        error = CLIInputRefusedError("the turn input is too long")
-        assert error.message == "the turn input is too long"
-
-    def test_inheritance(self):
-        error = CLIInputRefusedError()
-        assert isinstance(error, LionError)
-        assert isinstance(error, Exception)
-        # Not a ValueError, so a pydantic validator raising it is not wrapped.
-        assert not isinstance(error, ValueError)
-
-    def test_is_not_a_value_error(self):
-        """A ValueError raised in a model validator is wrapped in a validation error
-        that carries the whole input; this refusal must not be."""
-        assert not issubclass(CLIInputRefusedError, ValueError)
-
-
 class TestInputTokenCapError:
     def test_default_message(self):
         error = InputTokenCapError()
@@ -372,18 +316,6 @@ class TestInputTokenCapError:
         pydantic would wrap together with the whole request payload."""
         assert issubclass(InputTokenCapError, LionError)
         assert not issubclass(InputTokenCapError, ValueError)
-
-
-class TestFailedRoundError:
-    def test_default_message(self):
-        error = FailedRoundError()
-        assert error.message == "The agent loop ended on a failed round"
-        assert error.status_code == 502
-
-    def test_details_carry_the_continuations(self):
-        error = FailedRoundError("again", details={"continued": 2})
-        assert error.details == {"continued": 2}
-        assert issubclass(FailedRoundError, LionError)
 
 
 class TestAliases:

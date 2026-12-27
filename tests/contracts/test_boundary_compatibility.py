@@ -12,18 +12,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 # The record is split into pieces so that no file grows toward the data-file size limit as
 # exports are added: the sections keyed by module path go into one piece per package and
-# first-level subpackage (`lionhub.providers.json`, with a package's own top-level modules in
-# `lionhub.json`), and the sections about the project as a whole go into `project.json`.
+# first-level subpackage (`lionagi.backends.json`, with the package's own top-level modules in
+# `lionagi.json`), and the sections about the project as a whole go into `project.json`.
 # Regenerate with `python tests/contracts/test_boundary_compatibility.py`.
 SNAPSHOT_DIR = ROOT / "tests/contracts/data/boundary_compatibility"
 _PATH_SECTIONS = ("package_exports", "public_definitions", "environment_lookups")
-_PROJECT_SECTIONS = ("moved_modules", "settings_declarations", "extras", "console_scripts")
+_PROJECT_SECTIONS = ("settings_declarations", "extras", "console_scripts")
 _PROJECT_PIECE = "project"
-_PACKAGE_ROOTS = (
-    ("lionagi/", "lionagi"),
-    ("lionhub/src/lionhub/", "lionhub"),
-    ("apps/studio/backend/src/lionagi_studio/", "lionagi_studio"),
-)
+_PACKAGE_ROOTS = (("lionagi/", "lionagi"),)
 
 
 def _getattr_alias_mappings(tree):
@@ -115,15 +111,7 @@ def _surface(root):
     exports = {}
     public_definitions = {}
     environment_lookups = {}
-    moved_modules = None
-    # The hub and Studio application packages carry modules moved out of lionagi; their
-    # exports, definitions and environment reads are part of the same compatibility surface.
-    moved_roots = (root / "lionhub/src/lionhub", root / "apps/studio/backend/src/lionagi_studio")
-    paths = [
-        *(root / "lionagi").rglob("*.py"),
-        *(path for base in moved_roots if base.is_dir() for path in base.rglob("*.py")),
-    ]
-    for path in sorted(paths):
+    for path in sorted((root / "lionagi").rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
         alias_mappings = _getattr_alias_mappings(tree)
@@ -142,10 +130,6 @@ def _surface(root):
                     for name in ast.walk(target)
                 ):
                     entries.append(ast.get_source_segment(source, node))
-                if path.name == "_moved.py" and any(
-                    isinstance(target, ast.Name) and target.id == "MOVED" for target in targets
-                ):
-                    moved_modules = ast.get_source_segment(source, node)
                 used_mappings = [
                     target.id
                     for target in targets
@@ -198,7 +182,6 @@ def _surface(root):
         "package_exports": exports,
         "public_definitions": public_definitions,
         "environment_lookups": environment_lookups,
-        "moved_modules": moved_modules,
         "settings_declarations": fields,
         "extras": project.get("optional-dependencies", {}),
         "console_scripts": project.get("scripts", {}),
@@ -295,8 +278,6 @@ def test_the_pieces_assemble_into_the_surface_they_were_split_from():
 def test_a_module_goes_to_its_package_and_first_subpackage():
     assert _piece_name("lionagi/__init__.py") == "lionagi"
     assert _piece_name("lionagi/ln/concurrency/primitives.py") == "lionagi.ln"
-    assert _piece_name("lionhub/src/lionhub/providers/openai/codex.py") == "lionhub.providers"
-    assert _piece_name("apps/studio/backend/src/lionagi_studio/api/app.py") == "lionagi_studio.api"
     with pytest.raises(ValueError, match="no package root"):
         _piece_name("scripts/ci.py")
 
@@ -306,10 +287,9 @@ def _small_surface():
         "package_exports": {"lionagi/__init__.py": ["__all__ = ['a']"]},
         "public_definitions": {
             "lionagi/ln/core.py": ["run"],
-            "lionhub/src/lionhub/providers/codex.py": ["stream"],
+            "lionagi/backends/codex.py": ["stream"],
         },
-        "environment_lookups": {"lionhub/src/lionhub/providers/codex.py": ["os.getenv:'X'"]},
-        "moved_modules": None,
+        "environment_lookups": {"lionagi/backends/codex.py": ["os.getenv:'X'"]},
         "settings_declarations": [],
         "extras": {},
         "console_scripts": {"li": "a:b"},
@@ -340,9 +320,9 @@ def test_a_missing_or_extra_piece_on_disk_is_named(tmp_path):
     surface = _small_surface()
     _write_snapshot(surface, tmp_path)
     assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "lionagi.backends.json",
         "lionagi.json",
         "lionagi.ln.json",
-        "lionhub.providers.json",
         "project.json",
     ]
     assert _join(_read_snapshot(tmp_path)) == surface
@@ -441,7 +421,6 @@ def test_surface_extraction_detects_declaration_changes(tmp_path):
     package = tmp_path / "lionagi"
     package.mkdir()
     (package / "__init__.py").write_text('__all__ = ["original"]\n', encoding="utf-8")
-    (package / "_moved.py").write_text('MOVED = [("old", "new")]\n', encoding="utf-8")
     (package / "api.py").write_text(
         'def call():\n    return os.getenv("EXAMPLE")\n', encoding="utf-8"
     )
@@ -454,8 +433,6 @@ def test_surface_extraction_detects_declaration_changes(tmp_path):
     original = _surface(tmp_path)
     (package / "__init__.py").write_text('__all__ = ["changed"]\n', encoding="utf-8")
     assert _surface(tmp_path)["package_exports"] != original["package_exports"]
-    (package / "_moved.py").write_text("MOVED = []\n", encoding="utf-8")
-    assert _surface(tmp_path)["moved_modules"] != original["moved_modules"]
     (package / "api.py").write_text(
         'def renamed():\n    return os.getenv("OTHER")\n', encoding="utf-8"
     )
@@ -471,23 +448,6 @@ def test_surface_extraction_detects_declaration_changes(tmp_path):
     changed = _surface(tmp_path)
     assert changed["extras"] != original["extras"]
     assert changed["console_scripts"] != original["console_scripts"]
-
-
-def test_surface_extraction_reads_hub_modules(tmp_path):
-    package = tmp_path / "lionagi"
-    package.mkdir()
-    (package / "config.py").write_text("class AppSettings:\n    pass\n", encoding="utf-8")
-    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
-    hub = tmp_path / "lionhub/src/lionhub/orchestration"
-    hub.mkdir(parents=True)
-    module = hub / "service.py"
-    module.write_text('def run():\n    return os.environ.get("EXAMPLE_ROOT")\n', encoding="utf-8")
-    surface = _surface(tmp_path)
-    key = "lionhub/src/lionhub/orchestration/service.py"
-    assert surface["environment_lookups"][key] == ['os.environ.get:"EXAMPLE_ROOT"']
-    assert surface["public_definitions"][key] == ["run"]
-    module.write_text('def run():\n    return os.environ.get("OTHER_ROOT")\n', encoding="utf-8")
-    assert _surface(tmp_path)["environment_lookups"] != surface["environment_lookups"]
 
 
 if __name__ == "__main__":

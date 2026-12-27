@@ -1,17 +1,13 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-import functools
 import logging
-import warnings
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any, Literal, NoReturn
 
 from pydantic import BaseModel, JsonValue
 
-from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._errors import ItemNotFoundError
-from lionagi.ln.concurrency._compat import BaseExceptionGroup as _BaseExceptionGroup
 
 from .._concepts import Manager
 from ..generic.pile import Pile
@@ -29,28 +25,10 @@ _log = logging.getLogger(__name__)
 
 
 def _raise_callback_errors(errors: list[BaseException]) -> NoReturn:
-    """Re-raise what the on_message_added callbacks raised.
-
-    One error is raised as itself and several as one group, except that a store refusal
-    (ADR-0128 D6) is always raised as itself, with its own cause, so a caller's ``isinstance``
-    check finds it; the other callbacks' errors are logged, since only one exception leaves.
-    A cancellation collected beside the refusal is not logged: it is the teardown's ordinary
-    noise, not a failure the run should report.
-    """
+    """Re-raise what the on_message_added callbacks raised: one error as itself, several as one group."""
     if len(errors) == 1:
         raise errors[0]
-    from lionagi._state_refusal import refusal_in  # noqa: PLC0415
-    from lionagi.ln.concurrency import is_cancelled  # noqa: PLC0415
-
-    for error in errors:
-        refusal = refusal_in(error)
-        if refusal is not None:
-            for other in errors:
-                if other is error or is_cancelled(other):
-                    continue
-                _log.warning("on_message_added callback error beside a store refusal: %r", other)
-            raise refusal
-    raise _BaseExceptionGroup("on_message_added hooks failed", errors)
+    raise BaseExceptionGroup("on_message_added hooks failed", errors)
 
 
 class MessageManager(Manager):
@@ -591,63 +569,6 @@ class MessageManager(Manager):
 
     def __contains__(self, message: Message) -> bool:
         return message in self.messages
-
-
-def create_message(
-    sender: SenderRecipient = None,
-    recipient: SenderRecipient = None,
-    metadata: dict[str, Any] | None = None,
-    # instruction
-    instruction: JsonValue = None,
-    context: JsonValue = None,
-    handle_context: Literal["extend", "replace"] = "extend",
-    guidance: JsonValue = None,
-    plain_content: JsonValue = None,
-    response_format: BaseModel | type[BaseModel] | None = None,
-    images: list | None = None,
-    image_detail: Literal["low", "high", "auto"] | None = None,
-    tool_schemas: dict | None = None,
-    # system
-    system: Any = None,
-    system_datetime: bool | str | None = None,
-    # assistant_response
-    assistant_response: AssistantResponse | Any = None,
-    # actions
-    action_function: str | None = None,
-    action_arguments: dict[str, Any] | None = None,
-    action_output: Any = None,
-    action_request: ActionRequest | None = None,
-    action_response: ActionResponse | Any = None,
-) -> System | ActionResponse | ActionRequest | AssistantResponse | Instruction:
-    params = {k: v for k, v in locals().items() if v is not None}
-    return MessageManager.create_message(**params)
-
-
-# The implementation keeps the public name, so each published spelling copies the name and
-# qualname ``create_message`` from it; the module attribute is rebound to a warning spelling below.
-_create_message = create_message
-
-
-def _deprecated_create_message(spelling: str) -> Callable[..., Any]:
-    """Return the free ``create_message`` published as ``spelling``.
-
-    Each spelling is its own function so that its warning names the path the caller used.
-    """
-
-    @functools.wraps(_create_message)
-    def create_message(*args: Any, **kwargs: Any):
-        warnings.warn(
-            f"{spelling} is deprecated and will be removed in lionagi {REMOVAL_RELEASE}; "
-            "use MessageManager.create_message instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return _create_message(*args, **kwargs)
-
-    return create_message
-
-
-create_message = _deprecated_create_message("lionagi.protocols.messages.manager.create_message")
 
 
 # File: lionagi/protocols/messages/manager.py

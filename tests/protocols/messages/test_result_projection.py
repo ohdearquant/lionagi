@@ -161,26 +161,3 @@ def test_source_resolution_and_canonical_encoding_are_lazy(monkeypatch):
     assert encoded == [original.content.output]
     assert session.source(original) is descriptor
     assert projection._projection_session(object(), object()) is None
-
-
-def test_candidate_authority_is_identity_scoped_nested_and_always_reset():
-    original = _message("original", "x" * 100045)
-    earlier = _message("earlier", "earlier")
-    authority = _session(_branch(earlier, original))
-    copy = _message("copy", "preview", clipped_from="original", context_clip_kept=[1500])
-    candidate = _branch(copy)
-    unrelated = _branch(copy)
-    with pytest.raises(projection._ProjectionError, match="authoritative original index"):
-        _session(candidate).project(copy)
-    with projection._projection_authority(candidate, authority):
-        result = _session(candidate).project(copy)
-        assert "index=1" in result.output
-        with pytest.raises(projection._ProjectionError, match="authoritative original index"):
-            _session(unrelated).project(copy)
-        with pytest.raises(RuntimeError, match="interrupt"):
-            with projection._projection_authority(unrelated, authority):
-                assert "index=1" in _session(unrelated).project(copy).output
-                raise RuntimeError("interrupt")
-        assert _session(candidate).project(copy).output == result.output
-    with pytest.raises(projection._ProjectionError, match="authoritative original index"):
-        _session(candidate).project(copy)

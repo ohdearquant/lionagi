@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pytest
 
-from lionagi.ln.concurrency._compat import ExceptionGroup
 from lionagi.ln.types import Unset
 from lionagi.protocols.generic.event import Event, EventStatus, Execution
 

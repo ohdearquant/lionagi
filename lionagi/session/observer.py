@@ -13,8 +13,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import check_observed, warn_removed
 from lionagi.ln.concurrency import Lock, maybe_await
 from lionagi.ln.types import Filter, RoleFilter, TypeFilter, all_of
 from lionagi.protocols._concepts import Observer
@@ -163,17 +161,6 @@ def _is_lock_refusal(exc: BaseException) -> bool:
     )
 
 
-def _is_store_refusal(exc: BaseException) -> bool:
-    """Whether *exc* is the store's compatibility-mode refusal.
-
-    Imported lazily so this module stays import-light, and read from the exception's own class
-    rather than a copy: a refusal raised by a store handle is the same class object here.
-    """
-    from lionagi._state_refusal import StateCompatibilityRefused  # noqa: PLC0415
-
-    return isinstance(exc, StateCompatibilityRefused)
-
-
 def _writer_lock_refusal(exc: BaseException) -> BaseException | None:
     """Return the driver error for a writer-lock refusal, if one is wrapped by *exc*."""
     chain: list[BaseException] = []
@@ -189,11 +176,6 @@ def _writer_lock_refusal(exc: BaseException) -> BaseException | None:
     return None
 
 
-def _is_writer_lock_failure(exc: BaseException) -> bool:
-    """Whether *exc* or its wrapped driver error is a writer-lock refusal."""
-    return _writer_lock_refusal(exc) is not None
-
-
 @dataclass(slots=True)
 class _SignalPersistState:
     """One binding's signal persistence: what it could not confirm it wrote and its
@@ -205,10 +187,6 @@ class _SignalPersistState:
 
     session_id: str
     dropped: int = 0
-    # The first write this binding's store refused in compatibility mode, if any. A refusal is
-    # not a drop: the store declined the write for good, so the run's teardown must fail with
-    # this rather than read back a status it could not persist (ADR-0128 D6).
-    refusal: Any = None
     # Signals taken and not yet finished with, from before their fields are read to the
     # end of the write. None is confirmed until it finishes, so a count read while they
     # are in flight includes them.
@@ -295,22 +273,11 @@ class SessionObserver(Observer):
         self._persist: _SignalPersistState | None = None
 
     @property
-    def persist_refusal(self) -> Any:
-        """The first write the latest bound persistence sink saw the store refuse, if any.
-
-        A refusal means the signal was not persisted and will not be retried, so a run's teardown
-        fails with it instead of reading back a status it could not write (ADR-0128 D6).
-        """
-        warn_removed("persist-refusal")
-        return self._persist.refusal if self._persist is not None else None
-
-    @property
     def persist_dropped(self) -> int:
         """Signals the latest bound persistence sink could not confirm it wrote since it was bound.
 
         A write still in flight counts until it finishes, so the count read at unbind stays an
-        upper bound whatever those writes do afterwards. A binding without ``db`` writes
-        nothing and counts nothing.
+        upper bound whatever those writes do afterwards.
         """
         return self._persist.unconfirmed if self._persist is not None else 0
 
@@ -321,7 +288,6 @@ class SessionObserver(Observer):
         role: str | None = None,
     ) -> Any:
         """Subscribe a handler to AND-composed conditions. Usable as a decorator."""
-        check_observed(keys)
         keys_list = list(keys)
         if handler is None and len(keys_list) >= 2 and _looks_like_handler(keys_list[-1]):
             handler = keys_list.pop()  # type: ignore
@@ -522,10 +488,10 @@ class SessionObserver(Observer):
     def bind_db_persistence(
         self,
         session_id: str,
-        db: Any = None,
+        db: Any,
         on_window_opened: Callable[[], None] | None = None,
     ) -> None:
-        """Register a subscription persisting every Signal to StateDB; pass db to reuse an open connection.
+        """Register a subscription persisting every Signal to *db*, an open store with ``insert_session_signal``.
 
         Writes go one at a time. When the store refuses the writer lock,
         persistence is skipped for ``_PERSIST_SKIP_WINDOW_SECONDS`` with no busy
@@ -536,9 +502,6 @@ class SessionObserver(Observer):
         write cancelled while queued or writing, and a write still in flight when the
         count is read.
 
-        A call without ``db`` binds no sink: it writes and counts nothing, and logs one WARNING
-        on this module's logger naming the argument to pass. The core opens no store of its
-        own; a store comes from ``lionhub.state.db.StateDB``. lionagi 2.0 makes ``db`` required.
         The cancelled and in-flight writes may have committed or may still land, so
         the count can exceed what the store is missing by those. A new binding
         starts its own count and window.
@@ -547,6 +510,8 @@ class SessionObserver(Observer):
         first time a skip window opens. It runs inside the sink's own guard: an error it
         raises is logged at debug level and goes no further, and it must not block.
         """
+        if db is None:
+            raise TypeError("bind_db_persistence takes an open store as db=, and was given None")
         _bound_db = db
         # One sink at a time: a new binding replaces the previous one instead of
         # adding a second subscription that would write every signal twice and
@@ -557,15 +522,6 @@ class SessionObserver(Observer):
             self._db_persist_handler = None
         state = _SignalPersistState(session_id)
         self._persist = state
-        if _bound_db is None:
-            logger.warning(
-                "bind_db_persistence for session %s was given no store, so no signal is written; "
-                "pass db= an open state store (lionhub.state.db.StateDB) to persist signals; "
-                "lionagi %s rejects a call without one",
-                session_id,
-                REMOVAL_RELEASE,
-            )
-            return
 
         def _persist(event: Any, _ctx: Any = None) -> Any:
             from lionagi.session.signal import Signal  # noqa: PLC0415
@@ -615,21 +571,6 @@ class SessionObserver(Observer):
                             payload=payload,
                         )
                 except Exception as exc:  # noqa: BLE001 — persistence never breaks the session bus
-                    # A store refusal is not a failed write to count and move past: the store
-                    # declined this signal for good, so it is kept for teardown to fail the run
-                    # with (ADR-0128 D6). The first refusal is kept and every later one logged,
-                    # so none goes unreported, and none is counted dropped -- the run is told,
-                    # not left believing the signal landed.
-                    if _is_store_refusal(exc):
-                        if state.refusal is None:
-                            state.refusal = exc
-                        else:
-                            logger.error(
-                                "signal persistence for session %s refused another signal: %s",
-                                session_id,
-                                exc,
-                            )
-                        return
                     # The signal is already in flight while its error is classified and logged.
                     try:
                         refusal = _writer_lock_refusal(exc)

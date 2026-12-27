@@ -25,7 +25,6 @@ from lionagi.session.signal import (
     RunStart,
     Signal,
     _collect_branch_usage,
-    _collect_multi_branch_usage,
     build_run_end,
 )
 
@@ -201,42 +200,6 @@ def test_collect_branch_usage_openai_convention_splits_cached_from_prompt_tokens
     assert usage["output_tokens"] == 20
     assert usage["cached_tokens"] == 800
     assert usage["cache_write_tokens"] == 0
-
-
-def test_collect_multi_branch_usage_sums_cache_dimensions():
-    branch_a = MagicMock()
-    branch_a.msgs.messages = [
-        MagicMock(
-            metadata={
-                "model_response": {
-                    "usage": {
-                        "input_tokens": 10,
-                        "output_tokens": 5,
-                        "cache_read_input_tokens": 100,
-                        "cache_creation_input_tokens": 3,
-                    },
-                }
-            }
-        )
-    ]
-    branch_b = MagicMock()
-    branch_b.msgs.messages = [
-        MagicMock(
-            metadata={
-                "model_response": {
-                    "usage": {
-                        "input_tokens": 20,
-                        "output_tokens": 8,
-                        "cache_read_input_tokens": 50,
-                        "cache_creation_input_tokens": 7,
-                    },
-                }
-            }
-        )
-    ]
-    usage = _collect_multi_branch_usage([branch_a, branch_b])
-    assert usage["cached_tokens"] == 150
-    assert usage["cache_write_tokens"] == 10
 
 
 # claude_code whole-agent-tree usage: a per-model modelUsage
@@ -554,79 +517,6 @@ def test_build_run_end_populates_from_branch():
 
 
 # orchestration usage aggregation — sum usage across all DAG leg branches
-
-
-def _branch_with_usage(
-    *, input_tokens=0, output_tokens=0, total_cost_usd=0.0, num_turns=0
-) -> MagicMock:
-    msg = MagicMock()
-    msg.metadata = {
-        "model_response": {
-            "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
-            "total_cost_usd": total_cost_usd,
-            "num_turns": num_turns,
-        }
-    }
-    branch = MagicMock()
-    branch.msgs.messages = [msg]
-    return branch
-
-
-def test_collect_multi_branch_usage_empty():
-    usage = _collect_multi_branch_usage([])
-    assert usage["input_tokens"] == 0
-    assert usage["output_tokens"] == 0
-    # Unknown, not free -- no branches, so no provider reported a cost.
-    assert usage["total_cost_usd"] is None
-    assert usage["num_turns"] == 0
-
-
-def test_collect_multi_branch_usage_single_branch_matches_collect_branch_usage():
-    branch = _branch_with_usage(
-        input_tokens=40, output_tokens=20, total_cost_usd=0.005, num_turns=1
-    )
-    assert _collect_multi_branch_usage([branch]) == _collect_branch_usage(branch)
-
-
-def test_collect_multi_branch_usage_sums_across_branches():
-    """The most important assertion in this module: aggregated usage must be the
-    SUM across every branch in a multi-leg DAG run, not just one leg's value and
-    not zero (the orchestrator/play/flow gap this aggregator fixes).
-    """
-    orchestrator = _branch_with_usage(
-        input_tokens=10, output_tokens=5, total_cost_usd=0.001, num_turns=1
-    )
-    worker_a = _branch_with_usage(
-        input_tokens=100, output_tokens=50, total_cost_usd=0.02, num_turns=3
-    )
-    worker_b = _branch_with_usage(
-        input_tokens=200, output_tokens=75, total_cost_usd=0.03, num_turns=2
-    )
-
-    usage = _collect_multi_branch_usage([orchestrator, worker_a, worker_b])
-
-    assert usage["input_tokens"] == 10 + 100 + 200
-    assert usage["output_tokens"] == 5 + 50 + 75
-    assert usage["total_cost_usd"] == pytest.approx(0.001 + 0.02 + 0.03)
-    assert usage["num_turns"] == 1 + 3 + 2
-    # Not just the max/last leg's value — a real sum, and not zero.
-    assert usage["input_tokens"] != max(10, 100, 200)
-    assert usage["input_tokens"] > 0
-
-
-def test_collect_multi_branch_usage_skips_branches_that_raise():
-    class _RaisingMsgs:
-        @property
-        def messages(self):
-            raise RuntimeError("boom")
-
-    good = _branch_with_usage(input_tokens=10, output_tokens=5)
-    bad = MagicMock()
-    bad.msgs = _RaisingMsgs()
-
-    usage = _collect_multi_branch_usage([good, bad])
-    assert usage["input_tokens"] == 10
-    assert usage["output_tokens"] == 5
 
 
 # NodeSpawned exists and carries expected fields
@@ -1149,25 +1039,6 @@ def test_cache_write_lifetimes_read_zero_when_a_dropped_split_covers_part_of_the
     assert usage["usage_valid"] is False
 
 
-def test_multi_branch_lifetimes_read_zero_when_only_one_branch_is_split():
-    """One branch splits all of its writes and another reports its writes
-    unsplit: across the run the lifetimes no longer cover the total, so both
-    read 0 and the report stays valid."""
-    split = _branch_with_usage_dicts(
-        {
-            "input_tokens": 1,
-            "cache_creation_input_tokens": 200,
-            "cache_creation": {"ephemeral_5m_input_tokens": 200},
-        }
-    )
-    unsplit = _branch_with_usage_dicts({"input_tokens": 1, "cache_creation_input_tokens": 500})
-    usage = _collect_multi_branch_usage([split, unsplit])
-    assert usage["cache_write_tokens"] == 700
-    assert usage["cache_write_5m_tokens"] == 0
-    assert usage["cache_write_1h_tokens"] == 0
-    assert usage["usage_valid"] is True
-
-
 def test_anthropic_cache_write_total_that_is_not_a_count_is_flagged():
     """A cache-write total that cannot be a token count -- a fractional float,
     a numeric-looking string, a bool -- reads as 0 and marks the report
@@ -1203,28 +1074,3 @@ def test_anthropic_unsplit_negative_cache_write_total_reads_zero_and_is_flagged(
     assert usage["cache_write_5m_tokens"] == 0
     assert usage["cache_write_1h_tokens"] == 0
     assert usage["usage_valid"] is False
-
-
-def test_multi_branch_usage_sums_cache_write_lifetimes_a_single_run_end_does_not():
-    """The multi-branch aggregate sums each branch's lifetimes, so two branches
-    splitting different lifetimes keep both. No multi-branch path builds a
-    ``RunEnd``: ``build_run_end`` reads one branch, so a ``RunEnd`` built from
-    the first branch carries only that branch's lifetime."""
-    first = _branch_with_usage_dicts(
-        {
-            "input_tokens": 1,
-            "cache_creation_input_tokens": 300,
-            "cache_creation": {"ephemeral_1h_input_tokens": 300},
-        }
-    )
-    second = _branch_with_usage_dicts(
-        {
-            "input_tokens": 1,
-            "cache_creation_input_tokens": 70,
-            "cache_creation": {"ephemeral_5m_input_tokens": 70},
-        }
-    )
-    usage = _collect_multi_branch_usage([first, second])
-    assert (usage["cache_write_5m_tokens"], usage["cache_write_1h_tokens"]) == (70, 300)
-    sig = build_run_end(first)
-    assert (sig.cache_write_5m_tokens, sig.cache_write_1h_tokens) == (0, 300)

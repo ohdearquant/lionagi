@@ -143,8 +143,6 @@ _CLASS_DECORATORS = frozenset(
     {
         "dataclasses.dataclass",
         "typing.runtime_checkable",
-        # The declaration attaches endpoint metadata and returns the class unchanged.
-        "lionagi.service.connections.registry.register_endpoint",
     }
 )
 
@@ -238,18 +236,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "setattr-arguments",
         "Call(func=Attribute(value=Name(id='object', ctx=Load()), attr='__setattr__', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='name', ctx=Load()), Call(func=Name(id='_track_mutable', ctx=Load()), args=[Call(func=Name(id='getattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='name', ctx=Load())], keywords=[]), Attribute(value=Name(id='self', ctx=Load()), attr='_touch_revision', ctx=Load())], keywords=[])], keywords=[])",
     ): "a render-input field set by name",
-    (
-        "lionagi.service.connections.endpoint_config",
-        "EndpointConfig.update",
-        "setattr-arguments",
-        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='self', ctx=Load()), Name(id='key', ctx=Load()), Name(id='value', ctx=Load())], keywords=[])",
-    ): "a config key set by name",
-    (
-        "lionagi.service.connections.mcp_wrapper",
-        "_attach_mcp_transport_probe",
-        "setattr-arguments",
-        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='exc', ctx=Load()), Name(id='_MCP_TRANSPORT_PROBE_ATTR', ctx=Load()), Name(id='probe', ctx=Load())], keywords=[])",
-    ): "a probe attribute set on an exception",
     # A class base the scan cannot read: a base subscripted by a type parameter. Each
     # declares no hash authority of its own; the refused node is the subscript.
     (
@@ -396,28 +382,8 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-base-subscript",
         "Subscript(value=Name(id='Generic', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())",
     ): "``Generic[T]``, the typing generic base",
-    # A class base whose module is imported inside the function that defines the class,
-    # so the scan cannot resolve the name; the class is an exception, not a model:
-    (
-        "lionagi.service.connections.endpoint",
-        "_refused_redirect_error.<locals>.RefusedRedirectError",
-        "class-base-unresolved",
-        "Attribute(value=Name(id='httpx', ctx=Load()), attr='ConnectError', ctx=Load())",
-    ): "``httpx.ConnectError``, imported lazily",
-    # A base reached through a submodule import (``import importlib.abc``), which the scan
-    # does not resolve; each class is an import hook, not a model:
-    (
-        "lionagi._moved",
-        "_AliasLoader",
-        "class-base-unresolved",
-        "Attribute(value=Attribute(value=Name(id='importlib', ctx=Load()), attr='abc', ctx=Load()), attr='Loader', ctx=Load())",
-    ): "``importlib.abc.Loader``, the import system's loader base",
-    (
-        "lionagi._moved",
-        "_MovedFinder",
-        "class-base-unresolved",
-        "Attribute(value=Attribute(value=Name(id='importlib', ctx=Load()), attr='abc', ctx=Load()), attr='MetaPathFinder', ctx=Load())",
-    ): "``importlib.abc.MetaPathFinder``, the import system's finder base",
+    # A base reached through a submodule import (``import urllib.request``), which the scan
+    # does not resolve; each class is a handler of a request, not a model:
     (
         "lionagi.backends._transport",
         "_BoundHTTPHandler",
@@ -485,22 +451,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "type-call",
         "Call(func=Name(id='type', ctx=Load()), args=[JoinedStr(values=[Constant(value='_Bound'), FormattedValue(value=Attribute(value=Name(id='cls', ctx=Load()), attr='__name__', ctx=Load()), conversion=-1)]), Tuple(elts=[Name(id='_BoundTLS', ctx=Load()), Name(id='cls', ctx=Load())], ctx=Load()), Dict(keys=[], values=[])], keywords=[])",
     ): "a TLS socket class combined with the request-deadline mixin, not a model",
-    # An assignment to a class authority outside a class body; here it gives one
-    # module object a class, on an object the scan does not inventory:
-    (
-        "lionagi._removed",
-        "_leaves_with",
-        "class-authority-assignment",
-        "Attribute(value=Name(id='value', ctx=Load()), attr='__class__', ctx=Store())",
-    ): "a module taking a class that warns when a name is read from it",
-    # A class whose base is a function parameter: the scan cannot see the class the
-    # parameter holds, and each declares no hash authority of its own:
-    (
-        "lionagi.testing._legacy",
-        "IModelKwargCaptor.fresh.<locals>._Local",
-        "class-base-unresolved",
-        "Name(id='cls', ctx=Load())",
-    ): "a subclass of the class a classmethod is called on",
     # A ``model_config`` the scan cannot read in full: ``SettingsConfigDict`` is the
     # settings analogue of ``ConfigDict``. It sets no frozen configuration, so the class does not hash:
     (
@@ -549,14 +499,6 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "model-config-value",
         "Assign(targets=[Name(id='model_config', ctx=Store())], value=Call(func=Name(id='ConfigDict', ctx=Load()), args=[], keywords=[keyword(arg='extra', value=Constant(value='forbid')), keyword(arg='protected_namespaces', value=Tuple(elts=[], ctx=Load()))]))",
     ): "an MCP tool's spec, which protects no field name",
-    # A descriptor keeps the value where the attribute was, in the instance's own dictionary,
-    # which the scan reads as a class's:
-    (
-        "lionagi._removed",
-        "OldAttribute.__set__",
-        "class-dictionary-write",
-        "Subscript(value=Attribute(value=Name(id='instance', ctx=Load()), attr='__dict__', ctx=Load()), slice=Attribute(value=Name(id='self', ctx=Load()), attr='name', ctx=Load()), ctx=Store())",
-    ): "an instance attribute set by the descriptor of its own name",
 }
 
 

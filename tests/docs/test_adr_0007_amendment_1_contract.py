@@ -1,21 +1,11 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Pin ADR-0007 Amendment 1's contracts and its citations of the current code.
+"""Pin ADR-0007 Amendment 1's contracts.
 
-The amendment states two things a reader has to be able to trust: the target
-contract (authority on a block and on a section, a bound record per section, a
-required ``bounds`` field, a refusal that carries the records, skipped entries
-with their reasons) and what the code does today (the two refusals on the active
-path, the eviction and compaction paths, and the omission markers one layer
-down).
-
-Record statements are pinned as sentences; code citations are pinned as statement
-text found inside the def, class or module-level binding the record cites by
-symbol (``path.py::Class.method``). That is deliberate: the record names the
-symbol that holds the code, so moving a cited statement out of that symbol makes
-the record wrong, and this module fails until the record is re-cited in the same
-change. Removing the cited symbol fails it too. No check here depends on a line
-number.
+The amendment states a target contract: authority on a block and on a section, a bound
+record per section, a required ``bounds`` field, a refusal that carries the records, and
+skipped entries with their reasons. Each statement is pinned as a sentence. What the record
+says of the code of 1.x is read on the 1.x branch.
 """
 
 from __future__ import annotations
@@ -67,56 +57,6 @@ def _decision_block(heading: str) -> str:
         if terminator in body:
             body = body.split(terminator, 1)[0]
     return body
-
-
-def _symbol_source(relative: str, qualname: str) -> str:
-    """The source of the def, class or module-level binding named ``qualname``.
-
-    Nested defs are named by their dotted path (``outer.inner``), as the record does.
-    """
-    text = (REPO_ROOT / relative).read_text(encoding="utf-8")
-    module = ast.parse(text)
-
-    def find(node: ast.AST, prefix: str) -> ast.AST | None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                dotted = prefix + child.name
-                if dotted == qualname:
-                    return child
-                found = find(child, dotted + ".")
-            elif isinstance(child, ast.stmt):
-                found = find(child, prefix)
-            else:
-                continue
-            if found is not None:
-                return found
-        return None
-
-    node = find(module, "")
-    if node is None:
-        for stmt in module.body:
-            targets = [getattr(stmt, "target", None)]
-            if isinstance(stmt, ast.Assign):
-                targets = stmt.targets
-            if any(isinstance(t, ast.Name) and t.id == qualname for t in targets):
-                node = stmt
-                break
-    assert node is not None, f"{relative} holds no {qualname}"
-    segment = ast.get_source_segment(text, node)
-    assert segment is not None
-    return segment
-
-
-def _in_symbol(relative: str, qualname: str, *needles: str) -> None:
-    # The symbol pinned here has to be one the amendment cites for this file, spelled
-    # out as ``path::qualname`` and not as a longer qualname that starts with it.
-    token = f"{relative}::{qualname}"
-    assert re.search(rf"{re.escape(token)}(?![\w.])", _amendment_body()), (
-        f"the amendment does not cite {token}"
-    )
-    source = _symbol_source(relative, qualname)
-    for needle in needles:
-        assert needle in source, f"{needle!r} not found in {token}"
 
 
 def _count_phrase(text: str, phrase: str) -> int:
@@ -548,47 +488,7 @@ def test_header_carries_the_required_implementation_status() -> None:
 # --- what the record says the code does today ------------------------------
 
 _PREPARE = "lionagi/operations/chat/_prepare.py"
-_BRANCH = "lionagi/session/branch.py"
-_PROVIDERS = "lionagi/protocols/context_providers.py"
 _CODEX = "lionhub/src/lionhub/providers/openai/codex.py"
-_TYPES = "lionagi/operations/types.py"
-_INSTRUCTION = "lionagi/protocols/messages/instruction.py"
-_PREPARE_MSGS = "lionagi/protocols/messages/prepare.py"
-
-
-def test_the_two_refusals_on_the_active_path_are_where_cited() -> None:
-    _in_symbol(
-        _PREPARE,
-        "_system_head",
-        'raise ValueError("First message in progression must be an Instruction or System")',
-    )
-    _in_symbol(_PREPARE, "_render_entries", "raise EmptyOutgoingContentError(")
-
-
-def test_the_empty_content_guard_tests_the_current_turn() -> None:
-    _in_symbol(
-        _PREPARE,
-        "_render_entries",
-        "current_rendered = None",
-        "if i == len(entries) - 1:",
-        "current_rendered = rendered",
-        "if entries and _has_real_instruction_text(ins.content) and not current_rendered",
-    )
-    _in_symbol(
-        _PREPARE,
-        "_has_real_instruction_text",
-        "def _has_real_instruction_text(content) -> bool:",
-        "Deliberately ignores ``guidance``/``prompt_context``",
-    )
-
-
-def test_the_eviction_metadata_key_is_read_where_cited() -> None:
-    _in_symbol(
-        _BRANCH,
-        "Branch.progression",
-        "agent-managed subset",
-        'cp = self.metadata.get("current_progression")',
-    )
 
 
 def test_amendment_counts_three_codex_marker_shapes_and_cites_each() -> None:
@@ -629,127 +529,7 @@ def test_the_skipped_block_renders_the_same_marker() -> None:
     assert "section=context" in normalized
 
 
-def test_react_context_removal_is_listed_in_the_starting_state() -> None:
-    normalized = _normalized(_amendment_body())
-    assert "a second, narrower removal exists inside one ReAct turn's later calls" in normalized
-    assert f"(`{_PREPARE}::_turn_history`)" in normalized
-    # The removal the sentence cites is where the cited symbol shows it: the first
-    # carrier keeps the context and the later carriers drop it.
-    _in_symbol(
-        _PREPARE,
-        "_turn_history",
-        "leave_out = set(carriers[1:])",
-        "_without_context(ins, shown)",
-        "_without_context(msg, shown) if i in leave_out else None",
-    )
-
-
 def test_amendment_cites_the_value_error_guard_by_symbol() -> None:
     normalized = _normalized(_amendment_body())
     assert "raises a `ValueError` when the" in normalized
     assert f"(`{_PREPARE}::_system_head`, quoted by D2 §3 above)" in normalized
-
-
-def test_operations_types_module_holds_the_operation_shapes() -> None:
-    _in_symbol(_TYPES, "ParseError", "class ParseError(ValueError):")
-    _in_symbol(_TYPES, "ChatParam", "class ChatParam(MorphParam):")
-    _in_symbol(_TYPES, "RunParam", "class RunParam(ChatParam):")
-    _in_symbol(_TYPES, "Middle", "class Middle(Protocol):")
-    source = (REPO_ROOT / _TYPES).read_text(encoding="utf-8")
-    for absent in ("CompiledChatRequest", "TurnRequest", "SectionAuthority", "SectionBound"):
-        assert absent not in source, f"{absent} now exists; the amendment's 'today' list is stale"
-
-
-def test_the_active_prepare_path_is_still_the_one_cited() -> None:
-    _in_symbol(
-        _PREPARE,
-        "_prepare_run_kwargs",
-        "def _prepare_run_kwargs(",
-        "context_blocks: Sequence[str] | None = None",
-        "return _render_merged(",
-        "return _render_placed(",
-    )
-    _in_symbol(
-        _PREPARE,
-        "_render_placed",
-        "ins.metadata[_TURN_CONTEXT] = list(context_blocks)",
-        "rendered = _with_context(rendered, entry.context)",
-    )
-    _in_symbol(
-        _PREPARE,
-        "_render_merged",
-        "if needs_block_fold and pending_blocks.strip():",
-        'messages.append({"role": "user", "content": pending_blocks})',
-        "_result_items(pending, projection)",
-        "prompt_context=merged_context(current, current.prompt_context)",
-    )
-    _in_symbol(
-        _PREPARE,
-        "_render_merged.guidance",
-        r'injected = "\n".join(context_blocks) if context_blocks else ""',
-    )
-    _in_symbol("lionagi/operations/chat/chat.py", "chat", "_prepare_run_kwargs(")
-    _in_symbol("lionagi/operations/run/run.py", "run", "_prepare_run_kwargs(")
-    _in_symbol(_PREPARE_MSGS, "prepare_messages_for_chat", "def prepare_messages_for_chat(")
-
-
-def test_the_registry_and_counters_are_where_cited() -> None:
-    _in_symbol(
-        _PROVIDERS,
-        "ContextProviderRegistry.gather",
-        "if entry.max_tokens and tokens > entry.max_tokens:",
-        "report.skipped.append(entry.name)",
-        "if total + tokens > self.budget:",
-    )
-    _in_symbol(_PROVIDERS, "_DEFAULT_BUDGET", "_DEFAULT_BUDGET = 2000")
-    _in_symbol(
-        _PROVIDERS,
-        "ContextProviderRegistry.__init__",
-        '"recall_turns": 0,',
-        '"blocks_injected": 0,',
-        '"writeback_failed": 0,',
-    )
-    _in_symbol(
-        _BRANCH, "Branch.last_context_report", "def last_context_report(self):", "``skipped``"
-    )
-
-
-def test_the_untyped_authority_and_budget_shapes_are_where_cited() -> None:
-    _in_symbol(
-        _INSTRUCTION,
-        "InstructionContent._format_text_content",
-        '"Context": self.prompt_context,',
-        'doc = {k: v for k, v in doc.items() if v not in (None, "", [], {})}',
-    )
-    budget = "lionagi/service/token_budget.py"
-    _in_symbol(budget, "lookup_context_window", "def lookup_context_window(")
-    _in_symbol(
-        budget,
-        "get_context_window",
-        "def get_context_window(branch: Branch) -> int:",
-        "return lookup_context_window(",
-    )
-    _in_symbol(budget, "get_token_budget", "def get_token_budget(branch: Branch)")
-    assert "the model-window lookup" in _normalized(_amendment_body())
-
-
-def test_the_prompt_cache_mode_is_where_cited() -> None:
-    _in_symbol(
-        _PREPARE,
-        "_prepare_run_kwargs",
-        "places_cache = ",
-        "if places_cache:",
-        "return _render_placed(",
-    )
-    _in_symbol(
-        _PREPARE,
-        "_render_placed",
-        'kw["system_blocks"] = stable',
-        "tool_section = minimal_yaml(",
-        "_system_head(entries, current, _guidance)",
-    )
-    normalized = _normalized(_amendment_body())
-    assert f"With ADR-0127's prompt-cache option on (`{_PREPARE}::_prepare_run_kwargs`)" in (
-        normalized
-    )
-    assert "which the compiler's section bounds supply" in normalized

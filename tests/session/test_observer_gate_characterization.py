@@ -362,34 +362,6 @@ async def test_persistence_failure_is_swallowed_and_later_subscribers_still_run(
     assert await obs.emit(Signal(data="x")) == ["after", None, "after-async"]
 
 
-async def test_a_binding_without_a_store_writes_nothing_and_says_so(caplog):
-    obs = SessionObserver()
-    with caplog.at_level("WARNING", logger="lionagi.session.observer"):
-        obs.bind_db_persistence("sess-1")
-
-    assert await obs.emit(Signal(data="x")) == []
-    assert obs.persist_dropped == 0
-    assert obs.persist_refusal is None
-    warnings = [r for r in caplog.records if r.name == "lionagi.session.observer"]
-    assert len(warnings) == 1
-    assert warnings[0].levelname == "WARNING"
-    assert "sess-1" in warnings[0].getMessage()
-    assert "db=" in warnings[0].getMessage()
-
-
-async def test_a_binding_without_a_store_replaces_an_earlier_sink():
-    obs = SessionObserver()
-    db = _RecordingDb()
-    obs.bind_db_persistence("sess-1", db=db)
-    await obs.emit(Signal(data="x"))
-
-    obs.bind_db_persistence("sess-2")
-    await obs.emit(Signal(data="y"))
-
-    assert [r["payload"]["data"] for r in db.rows] == ["x"]
-    assert [r["session_id"] for r in db.rows] == ["sess-1"]
-
-
 async def test_unbind_removes_persistence_but_not_other_subscribers():
     obs = SessionObserver()
     db = _RecordingDb()
@@ -568,22 +540,6 @@ async def test_async_subscriber_raise_cancels_running_siblings_after_sync_subscr
     assert sibling_cancelled.is_set()
     assert sync_calls == [event]
     assert _flow_ids(obs) == [event.id]
-
-
-async def test_branch_emit_propagates_a_subscriber_failure_but_safe_emit_does_not():
-    session = Session()
-
-    def boom(_event, _ctx):
-        raise LookupError("subscriber failed")
-
-    session.observe(Noticed, handler=boom)
-    branch = session.default_branch
-
-    with pytest.raises(LookupError, match="subscriber failed"):
-        await branch.emit(Noticed(note="x"))
-
-    assert await branch._safe_emit(Noticed(note="y")) is None
-    assert len(session.observer.by_type(Noticed)) == 2
 
 
 async def test_emitter_cancelled_while_gate_is_pending_records_nothing_and_dispatches_nothing():

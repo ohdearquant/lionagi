@@ -6,7 +6,6 @@
 import pytest
 
 import lionagi
-from lionagi.ln import import_module
 
 
 class TestMainImports:
@@ -76,10 +75,6 @@ class TestMainImports:
         "types",
     )
 
-    def test_all_exports_defined(self):
-        assert hasattr(lionagi, "__all__")
-        assert lionagi.__all__ == self.EXPECTED_EXPORTS
-
     def test_all_exports_alphabetically_sorted(self):
         dunder_names = [name for name in lionagi.__all__ if name.startswith("__")]
         regular_names = [name for name in lionagi.__all__ if not name.startswith("__")]
@@ -97,16 +92,6 @@ class TestMainImports:
             assert max(dunder_indices) < min(regular_indices), (
                 "All dunder names must precede regular names in __all__"
             )
-
-    @pytest.mark.parametrize("export_name", EXPECTED_EXPORTS)
-    def test_import_all_exports(self, export_name):
-        obj = import_module("lionagi", import_name=export_name)
-        assert obj is not None
-
-    @pytest.mark.parametrize("export_name", EXPECTED_EXPORTS)
-    def test_getattr_all_exports(self, export_name):
-        obj = getattr(lionagi, export_name)
-        assert obj is not None
 
     def test_lazy_import_caching(self):
         # First access
@@ -191,14 +176,6 @@ class TestLazyLoadingBehavior:
 
         assert FieldModel is not None
         assert OperableModel is not None
-
-    def test_all_service_types_importable(self):
-        from lionagi import Broadcaster, HookedEvent, HookRegistry, iModel
-
-        assert iModel is not None
-        assert HookRegistry is not None
-        assert HookedEvent is not None
-        assert Broadcaster is not None
 
     def test_all_operation_types_importable(self):
         from lionagi import Builder, Operation, load_mcp_tools

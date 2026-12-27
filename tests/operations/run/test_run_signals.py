@@ -17,7 +17,6 @@ from lionagi.protocols.messages import (
 )
 from lionagi.protocols.messages.assistant_response import AssistantResponseContent
 from lionagi.session.session import Session
-from lionagi.session.signal import StructuredOutput
 
 
 class Finding(BaseModel):

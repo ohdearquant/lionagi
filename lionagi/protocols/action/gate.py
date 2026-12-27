@@ -10,12 +10,10 @@ see docs/internals/runtime.md for the full contract.
 from __future__ import annotations
 
 import logging
-import warnings
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln.concurrency import maybe_await
 
 __all__ = (
@@ -23,7 +21,6 @@ __all__ = (
     "GateDeniedError",
     "GateEvaluator",
     "GateResult",
-    "adapt_legacy_hook",
     "adapt_session_gate",
     "adapt_tool_hook",
     "run_gate_pass",
@@ -108,17 +105,6 @@ class GateDeniedError(PermissionError):
         # call's error and are skipped when it cannot be copied, so a denied call reached none of
         # them. Rebuild from the GateResult and keep any other instance state.
         return (self.__class__, (self.result,), self.__dict__)
-
-
-def adapt_legacy_hook(control: str, hook: Callable) -> GateEvaluator:
-    """Deprecated spelling of adapt_tool_hook."""
-    warnings.warn(
-        f"adapt_legacy_hook is deprecated and will be removed in lionagi {REMOVAL_RELEASE}; "
-        "use adapt_tool_hook",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return adapt_tool_hook(control, hook)
 
 
 def adapt_tool_hook(control: str, hook: Callable) -> GateEvaluator:

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Mapping
 
 # Shared sensitive-name patterns for MCP server and coding command environments.
@@ -25,7 +24,7 @@ _SENSITIVE_ENV_PATTERNS = frozenset(
         "REFRESH_TOKEN",
         "SECRET_KEY",
         "SERVICE_TOKEN",
-        # Every remote Studio's token variable (`li remote`).
+        # The token of a remote Studio, as lionagi 1.x names it.
         "LIONAGI_REMOTE_",
     }
 )
@@ -63,17 +62,9 @@ _THIRD_PARTY_TOKEN_NAMES = frozenset(
 #: ``TOKENIZERS_PARALLELISM``, ``XAUTHORITY`` and ``GIT_AUTHOR_NAME`` are not one, while
 #: ``GH_TOKEN``, ``NPMTOKEN`` and ``SSH_AUTH_SOCK`` (the agent that signs in elsewhere) are.
 #: ``PAT`` must be a whole part, so ``GITHUB_PAT`` is one and ``COMPAT_MODE`` and ``PATH`` are not.
-_CREDENTIAL_NAME_RE = re.compile(
-    r"(?i)(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|APIKEY|API_KEY|ACCESS_KEY"
-    r"|PRIVATE_KEY|DATABASE_URL|AUTH)(?:_|$)|(?:^|_)PAT(?:_|$)|_KEY$"
-)
 
 # "sig" is bounded because it is short enough to sit inside ordinary words
 # (assignee, design, signal); the rest are long enough to stand alone.
-_SECRET_ENV_KEY_RE = re.compile(
-    r"(?i)key|token|secret|password|passwd|credential|auth|signature|bearer"
-    r"|(?<![a-z])sig(?![a-z])"
-)
 
 
 def _sensitive_env_name(name: str, patterns: frozenset[str] | None = None) -> bool:

@@ -14,25 +14,12 @@ from lionagi._errors import OperationError
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.flow import DependencyAwareExecutor, flow
 from lionagi.protocols.types import EventStatus
-from lionagi.service.connections.endpoint import Endpoint
-from lionagi.service.connections.endpoint_config import EndpointConfig
-from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 
 
 def _branch(name: str) -> Branch:
-    """A branch on a generic endpoint, so building it resolves no provider."""
-    endpoint = Endpoint(
-        EndpointConfig(
-            name="generic",
-            provider="generic",
-            endpoint="chat",
-            auth_type="none",
-            kwargs={"model": "sample-model"},
-        )
-    )
-    return Branch(name=name, user="test_user", chat_model=iModel(endpoint=endpoint))
+    return Branch(name=name, user="test_user", chat_model=lambda view: "an answer")
 
 
 async def _answer(**_kw) -> str:

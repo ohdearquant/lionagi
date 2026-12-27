@@ -3,10 +3,8 @@
 
 """Step factory methods for creating configured Operative instances."""
 
-import warnings
 from typing import TYPE_CHECKING, Literal
 
-from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi.ln.types import Operable, Spec
 
 from ..fields import _get_default_spec
@@ -32,18 +30,9 @@ class Step:
         max_retries: int = 3,
         auto_retry_parse: bool = True,
         base_type: type["BaseModel"] | None = None,
-        # Deprecated/ignored parameters for backward compatibility
-        parse_kwargs: dict | None = None,
-        exclude_fields: list | None = None,
-        field_descriptions: dict | None = None,
-        config_dict: dict | None = None,
-        doc: str | None = None,
-        new_model_name: str | None = None,
-        parameter_fields: dict | None = None,
-        request_params: dict | None = None,
         **kwargs,
     ) -> Operative:
-        """Build a request-phase Operative with optional reason/action fields; deprecated params are silently ignored. Returned model TYPE may be shared (process-wide cache) — do not mutate it."""
+        """Build a request-phase Operative with optional reason/action fields. Returned model TYPE may be shared (process-wide cache) — do not mutate it."""
         from .._guards import reject_removed_kwargs
 
         reject_removed_kwargs(
@@ -51,27 +40,18 @@ class Step:
             {
                 "inherit_base": "fields=/base_type=",
                 "frozen": "",
+                "parse_kwargs": "",
+                "exclude_fields": "",
+                "field_descriptions": "",
+                "config_dict": "",
+                "doc": "",
+                "new_model_name": "",
+                "parameter_fields": "",
+                "request_params": "",
             },
             where="Step.request_operative",
         )
 
-        _deprecated_ignored = {
-            "parse_kwargs": parse_kwargs,
-            "exclude_fields": exclude_fields,
-            "field_descriptions": field_descriptions,
-            "config_dict": config_dict,
-            "doc": doc,
-            "new_model_name": new_model_name,
-            "parameter_fields": parameter_fields,
-            "request_params": request_params,
-        }
-        for _pname, _pval in _deprecated_ignored.items():
-            if _pval is not None:
-                warnings.warn(
-                    f"{_pname} is deprecated, has no effect, and will be removed in lionagi {REMOVAL_RELEASE}",
-                    DeprecationWarning,
-                    stacklevel=2,
-                )
         name = name or operative_name
 
         if field_models and not fields:

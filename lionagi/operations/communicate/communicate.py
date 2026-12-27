@@ -13,8 +13,8 @@ from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
 from ..types import ChatParam, ParseParam
 
 if TYPE_CHECKING:
+    from lionagi.conversation import Branch
     from lionagi.protocols.messages.instruction import Instruction
-    from lionagi.session.branch import Branch
 
 
 def prepare_communicate_kw(
@@ -37,7 +37,6 @@ def prepare_communicate_kw(
     num_parse_retries=3,
     fuzzy_match_kwargs=None,
     clear_messages=False,
-    include_token_usage_to_model: bool = False,
     **kwargs,
 ):
     from .._guards import reject_removed_kwargs
@@ -66,7 +65,6 @@ def prepare_communicate_kw(
         images=images or [],
         image_detail=image_detail,
         plain_content=plain_content or "",
-        include_token_usage_to_model=include_token_usage_to_model,
         imodel=imodel,
         imodel_kw=kwargs,
     )
@@ -113,7 +111,6 @@ async def communicate(
 
     if parse_param and chat_param.response_format:
         from lionagi.protocols.messages.assistant_response import AssistantResponse
-        from lionagi.service._output_limit import read_output_limit_stop
 
         from ..parse.parse import _try_propagate_structure, parse
 
@@ -126,8 +123,7 @@ async def communicate(
                 res.response,
                 parse_param,
                 return_res_message=True,
-                stopped_at_output_limit=res.metadata.get("stopped_at_output_limit", False)
-                or read_output_limit_stop(res.model_response)[0],
+                stopped_at_output_limit=res.metadata.get("stopped_at_output_limit", False),
             )
             if res2 and isinstance(res2, AssistantResponse):
                 res.metadata["original_text"] = res.response

@@ -17,7 +17,7 @@ from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import StoreError
 
-from ._programs import IMAGE, Gate, Kept, New, Old, echo, settle
+from ._programs import IMAGE, Gate, Kept, New, as_in_1x, dumped, echo, kept, settle
 
 
 class Cat(BaseModel):
@@ -27,29 +27,6 @@ class Cat(BaseModel):
 
 TOM = {"name": "Tom", "age": 3}
 JSON, PROSE, WRONG = '{"name": "Tom", "age": 3}', "Tom is three.", '{"name": "Tom", "age": "three"}'
-
-
-def plain(got):
-    """A model's fields: the class is one made for the request, of the one that was given."""
-    return got.model_dump() if isinstance(got, Cat) else got
-
-
-def kept(branch):
-    return [(type(m).__name__, m.content.rendered) for m in branch.messages]
-
-
-async def on_both(ask, *answers, **given):
-    """What `ask` returns or raises, what the model was sent and what the Branch keeps: the same on both."""
-    seen = []
-    for kind in (Old, New):
-        made = kind(*answers, **given)
-        try:
-            got = plain(await ask(made.branch))
-        except Exception as e:
-            got = f"{type(e).__name__}: {e}"
-        seen.append((got, made.sent, kept(made.branch)))
-    assert seen[0] == seen[1]
-    return seen[1]
 
 
 # --- what is asked and returned ------------------------------------------------------------------
@@ -71,7 +48,7 @@ async def test_communicate_asks_and_returns_what_1x_does(asked, answers, returne
     async def ask(branch):
         return await branch.communicate("one", **asked)
 
-    got, sent, messages = await on_both(ask, *answers, system="You count.")
+    got, sent, messages = await as_in_1x(ask, *answers, system="You count.")
     assert got == returned and len(sent) == len(answers)
     assert [kind for kind, _ in messages] == ["System", "Instruction", "AssistantResponse"]
     assert messages[-1][1] == answers[-1]
@@ -81,7 +58,7 @@ async def test_an_answer_that_never_has_the_form_is_an_error_and_stays():
     async def ask(branch):
         return await branch.communicate("one", response_format=Cat, num_parse_retries=1)
 
-    got, sent, messages = await on_both(ask, *[PROSE] * 5)
+    got, sent, messages = await as_in_1x(ask, *[PROSE] * 5)
     assert got.startswith("ValueError: Failed to parse model response into") and len(sent) > 1
     assert messages[-1] == ("AssistantResponse", PROSE)
 
@@ -91,7 +68,7 @@ async def test_the_messages_may_be_cleared_first():
         await branch.communicate("one")
         return await branch.communicate("two", clear_messages=True)
 
-    _, sent, messages = await on_both(ask, "first", "second", system="You count.")
+    _, sent, messages = await as_in_1x(ask, "first", "second", system="You count.")
     assert "first" not in str(sent[1]) and len(messages) == 3
 
 
@@ -100,7 +77,7 @@ async def test_an_argument_1x_removed_is_refused_as_1x_does(name):
     async def ask(branch):
         return await branch.communicate("one", **{name: Cat})
 
-    got, sent, messages = await on_both(ask, "an answer")
+    got, sent, messages = await as_in_1x(ask, "an answer")
     assert name in got and "Error" in got and sent == messages == []
 
 
@@ -118,7 +95,7 @@ async def test_parse_asks_and_returns_what_1x_does(text, answers, how, returned)
     async def ask(branch):
         return await branch.parse(text, response_format=Cat, max_retries=1, **how)
 
-    got, sent, messages = await on_both(ask, *answers)
+    got, sent, messages = await as_in_1x(ask, *answers)
     assert got == returned and messages == [] and bool(sent) == bool(answers)
 
 
@@ -126,7 +103,7 @@ async def test_interpret_asks_and_returns_what_1x_does():
     async def ask(branch):
         return await branch.interpret("do it", domain="law", style="plain", sample_writing="So.")
 
-    got, sent, messages = await on_both(ask, "a clearer one", system="You count.")
+    got, sent, messages = await as_in_1x(ask, "a clearer one", system="You count.")
     assert got == "a clearer one" and len(messages) == 1
     assert "Domain hint: law. Desired style: plain. Sample writing: So." in str(sent[0])
 
@@ -151,7 +128,7 @@ async def test_an_instruction_keeps_what_it_holds():
         holds = {"guidance": "Be brief.", "images": [IMAGE], "image_detail": "low"}
         return await b.communicate(b.msgs.create_instruction(instruction="what is it?", **holds))
 
-    _, ((message,),), _ = await on_both(ask, "a cat")
+    _, ((message,),), _ = await as_in_1x(ask, "a cat")
     text, image = message["content"]
     assert "Be brief." in text["text"] and image["image_url"] == {"url": IMAGE, "detail": "low"}
 
@@ -161,7 +138,7 @@ async def test_the_detail_of_an_image_is_the_providers_to_choose_unless_it_is_gi
         await b.communicate("what is it?", images=[IMAGE])
         return b.messages[0].content.image_detail
 
-    got, _, _ = await on_both(ask, "a cat")
+    got, _, _ = await as_in_1x(ask, "a cat")
     assert got == "auto"
 
 
@@ -185,7 +162,7 @@ async def test_an_operation_may_be_given_its_model():
     assert await b.interpret("do it", interpret_model=other) == "clearer"
     repairs = New(JSON)
     got = await b.communicate("one", response_format=Cat, parse_model=repairs)
-    assert plain(got) == TOM
+    assert dumped(got) == TOM
     assert len(repairs.sent) == 1
 
 
@@ -213,7 +190,7 @@ async def test_a_model_given_by_name_is_found_before_anything_is_asked(name, arg
 
 async def test_the_token_count_is_not_put_into_an_operations_request():
     b = Branch(chat_model=echo)
-    with pytest.raises(TypeError, match="include_token_usage_to_model is not in lionagi 2"):
+    with pytest.raises(TypeError, match="no longer accepts 'include_token_usage_to_model'"):
         await b.communicate("one", include_token_usage_to_model=True)
     assert len(b.messages) == 0
 
@@ -224,11 +201,11 @@ async def test_an_answer_cut_at_the_output_limit_is_not_sent_to_be_written_again
         await made.branch.communicate("one", response_format=Cat)
     assert len(made.sent) == 1
     got = await made.branch.communicate("one", response_format=Cat)
-    assert plain(got) == TOM  # whole as it is
+    assert dumped(got) == TOM  # whole as it is
 
 
-async def test_who_keeps_the_messages_is_given_the_one_that_was_written_again(program):
-    b = program(PROSE, JSON).branch
+async def test_who_keeps_the_messages_is_given_the_one_that_was_written_again():
+    b = New(PROSE, JSON).branch
     updated = []
 
     async def update(message):
@@ -245,7 +222,7 @@ async def test_who_keeps_the_messages_is_given_the_one_that_was_written_again(pr
 async def test_an_operation_is_one_run_and_each_model_turn_a_step_of_it():
     store = Kept()
     b = Branch(chat_model=New(PROSE, JSON), store=store)
-    assert plain(await b.communicate({"who": "Tom"}, response_format=Cat)) == TOM
+    assert dumped(await b.communicate({"who": "Tom"}, response_format=Cat)) == TOM
     run, *turns = store.opened
     row = await store.result(run)
     assert (row["profile"], row["outcome"], row["turns"]) == ("operation.communicate", "success", 0)
@@ -354,20 +331,16 @@ class Observer:
 
 
 async def test_a_session_hears_an_operation_start_and_end_as_in_1x():
-    heard = []
-    for kind in (Old, New):
-        b = kind(PROSE, JSON, RuntimeError("no route")).branch
-        b._observer = observer = Observer()
-        await b.communicate("one", response_format=Cat)
-        with pytest.raises(Exception, match="no route"):
-            await b.communicate("two")
-        await b.parse(JSON, response_format=Cat)  # which 1.x tells nobody of
-        # 1.x tells of each request too, as an `APICalling`, which 2.0 does not have
-        heard.append([name for name in observer.names if name != "APICalling"])
-    assert heard[0] == heard[1]
+    b = New(PROSE, JSON, RuntimeError("no route")).branch
+    b._observer = observer = Observer()
+    await b.communicate("one", response_format=Cat)
+    with pytest.raises(Exception, match="no route"):
+        await b.communicate("two")
+    await b.parse(JSON, response_format=Cat)  # which 1.x tells nobody of
+    # 1.x tells of each request too, as an `APICalling`, which 2.0 does not have
     added = ["MessageAdded"] * 2
-    assert heard[1] == ["RunStart", *added, "RunEnd", "RunStart", "RunFailed"]
-    assert plain(observer.told[3].data) == TOM and observer.told[3].duration_ms > 0
+    assert observer.names == ["RunStart", *added, "RunEnd", "RunStart", "RunFailed"]
+    assert dumped(observer.told[3].data) == TOM and observer.told[3].duration_ms > 0
     assert "no route" in str(observer.told[5].data)
 
 
@@ -406,8 +379,8 @@ async def test_an_observer_that_raises_changes_nothing(caplog):
     assert "an observer raised as it was told RunStart" in caplog.text
 
 
-async def test_the_hook_bus_is_told_once_what_was_asked(program):
-    b, told = program(PROSE, JSON, "clearer").branch, []
+async def test_the_hook_bus_is_told_once_what_was_asked():
+    b, told = New(PROSE, JSON, "clearer").branch, []
     bus = HookBus()
 
     async def submitted(**given):
@@ -615,3 +588,13 @@ async def test_a_callback_may_use_another_branch_and_not_record_on_its_own():
 def test_a_callback_is_a_function():
     with pytest.raises(TypeError, match="on_turn is called with each finished turn"):
         Branch(on_turn="print")
+
+
+async def test_an_answer_in_the_wrong_form_is_asked_for_again_without_a_wait():
+    class Score(BaseModel):
+        score: int
+
+    program = New(*["no form"] * 4, '{"score": 8}')
+    async with asyncio.timeout(4):  # with the waits between them the four repairs took six seconds
+        answer = await program.branch.communicate("Judge it.", response_format=Score)
+    assert answer.score == 8 and len(program.sent) == 5

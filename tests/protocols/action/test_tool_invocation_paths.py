@@ -21,11 +21,9 @@ from lionagi.operations.act.act import _act
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.registry import PluginRegistry
 from lionagi.plugins.trust import trust_plugin
-from lionagi.protocols.action.function_calling import FunctionCalling
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import (
-    ActionGovernanceDeniedError,
     ToolHookDeniedError,
     ToolPostDecision,
     ToolPreDecision,
@@ -177,49 +175,6 @@ async def test_direct_manager_invoke_never_consults_the_session_gate():
     assert calls == [(2, 3)]
 
 
-async def test_direct_function_calling_runs_tool_processors_but_no_authorize_or_manager_hooks():
-    order: list[str] = []
-
-    def preprocessor(args):
-        order.append("tool-preprocessor")
-        return args
-
-    def postprocessor(result):
-        order.append("tool-postprocessor")
-        return result
-
-    def add(a, b):
-        order.append("tool")
-        return a + b
-
-    branch = Branch()
-    branch.register_tools(
-        [Tool(func_callable=add, preprocessor=preprocessor, postprocessor=postprocessor)]
-    )
-    session = Session(default_branch=branch)
-
-    def gate(invocation):
-        if isinstance(invocation, ToolInvocation):
-            order.append("authorize")
-            return False
-        return True
-
-    session.gate(gate)
-    branch._action_manager.add_tool_pre_hook(lambda name, arguments: order.append("manager-pre"))
-    branch._action_manager.add_tool_post_hook(
-        lambda name, arguments, result, error: order.append("manager-post")
-    )
-
-    func_call = FunctionCalling(
-        func_tool=branch._action_manager.registry["add"], arguments={"a": 1, "b": 1}
-    )
-    await func_call.invoke()
-
-    assert func_call.status == EventStatus.COMPLETED
-    assert func_call.response == 2
-    assert order == ["tool-preprocessor", "tool", "tool-postprocessor"]
-
-
 async def test_a_raising_bus_tool_pre_guard_propagates_out_of_the_act_path():
     branch, calls = _branch_with_add()
     bus = HookBus()
@@ -303,32 +258,6 @@ async def test_plugin_tool_is_resolved_fresh_on_each_call_and_never_enters_the_r
 
     assert first.id != second.id
     assert "greet" not in manager.registry
-
-
-async def test_tool_preprocessor_permission_error_is_captured_as_a_plain_permission_error():
-    calls: list[tuple[int, int]] = []
-    post_seen: list[tuple] = []
-
-    def add(a, b):
-        calls.append((a, b))
-        return a + b
-
-    def refuse(args):
-        raise PermissionError("preprocessor says no")
-
-    manager = ActionManager(Tool(func_callable=add, request_options=AddArgs, preprocessor=refuse))
-    manager.add_tool_post_hook(
-        lambda name, arguments, result, error: post_seen.append((result, error))
-    )
-
-    func_call = await manager.invoke({"function": "add", "arguments": {"a": 1, "b": 2}})
-
-    assert calls == []
-    assert func_call.status == EventStatus.FAILED
-    assert isinstance(func_call.execution.error, PermissionError)
-    assert not isinstance(func_call.execution.error, ActionGovernanceDeniedError)
-    assert post_seen[0][0] is None
-    assert str(post_seen[0][1]) == "preprocessor says no"
 
 
 @pytest.mark.parametrize(
@@ -512,33 +441,6 @@ async def test_act_returns_a_manager_denial_as_error_and_message_and_records_the
     }
 
 
-async def test_act_suppressed_failures_split_governance_from_ordinary_outputs():
-    def add(a, b):
-        return a + b
-
-    def refuse(args):
-        raise PermissionError("preprocessor says no")
-
-    def break_args(args):
-        return {"a": 1}
-
-    def build(preprocessor):
-        branch = Branch()
-        branch.register_tools(
-            [Tool(func_callable=add, request_options=AddArgs, preprocessor=preprocessor)]
-        )
-        return branch
-
-    request = {"function": "add", "arguments": {"a": 1, "b": 2}}
-
-    ordinary = await _act(build(refuse), request, suppress_errors=True)
-    assert ordinary.output is None
-
-    governance = await _act(build(break_args), request, suppress_errors=True)
-    assert governance.output["error"].startswith("rewritten arguments failed validation")
-    assert governance.output["message"].startswith("Error invoking action 'add':")
-
-
 async def test_act_denial_with_suppress_errors_false_raises_and_leaves_one_failed_log_and_one_response():
     branch, _ = _branch_with_add()
     branch._action_manager.add_tool_pre_hook(_deny_add)
@@ -564,95 +466,6 @@ async def test_act_denial_with_suppress_errors_false_raises_and_leaves_one_faile
 
 
 # ── hook order relative to a Tool's own processors ─────────────────────────
-
-
-async def test_manager_hooks_wrap_tool_processors_in_full_order():
-    order: list[str] = []
-    seen: dict[str, object] = {}
-
-    def add(a, b):
-        order.append("callable")
-        seen["callable-args"] = (a, b)
-        return a + b
-
-    def preprocessor(args):
-        order.append("tool-preprocessor")
-        seen["preprocessor-args"] = dict(args)
-        return {"a": args["a"], "b": args["b"] * 10}
-
-    def postprocessor(result):
-        order.append("tool-postprocessor")
-        return f"sum={result}"
-
-    def manager_pre(name: str, arguments: dict) -> ToolPreDecision:
-        order.append("manager-pre")
-        seen["pre-args"] = dict(arguments)
-        return ToolPreDecision(decision="allow", updated_input={"a": 5, "b": 2})
-
-    def manager_post(name: str, arguments: dict, result, error) -> None:
-        order.append("manager-post")
-        seen["post"] = (dict(arguments), result, error)
-
-    manager = ActionManager(
-        Tool(func_callable=add, preprocessor=preprocessor, postprocessor=postprocessor)
-    )
-    manager.add_tool_pre_hook(manager_pre)
-    manager.add_tool_post_hook(manager_post)
-
-    func_call = await manager.invoke({"function": "add", "arguments": {"a": 1, "b": 1}})
-
-    assert order == [
-        "manager-pre",
-        "tool-preprocessor",
-        "callable",
-        "tool-postprocessor",
-        "manager-post",
-    ]
-    assert seen["pre-args"] == {"a": 1, "b": 1}
-    assert seen["preprocessor-args"] == {"a": 5, "b": 2}
-    assert seen["callable-args"] == (5, 20)
-    assert seen["post"] == ({"a": 5, "b": 20}, "sum=25", None)
-    assert func_call.response == "sum=25"
-
-
-async def test_post_hooks_run_after_a_failing_postprocessor_with_no_result():
-    seen: list[tuple] = []
-
-    def add(a, b):
-        return a + b
-
-    def postprocessor(result):
-        raise ValueError("postprocessor failed")
-
-    manager = ActionManager(Tool(func_callable=add, postprocessor=postprocessor))
-    manager.add_tool_post_hook(lambda name, arguments, result, error: seen.append((result, error)))
-
-    func_call = await manager.invoke({"function": "add", "arguments": {"a": 1, "b": 2}})
-
-    assert func_call.status == EventStatus.FAILED
-    assert func_call.response is None
-    assert isinstance(func_call.execution.error, ValueError)
-    assert len(seen) == 1
-    assert seen[0][0] is None
-    assert str(seen[0][1]) == "postprocessor failed"
-
-
-async def test_post_hook_notes_are_attached_after_the_tool_postprocessor():
-    def add(a, b):
-        return a + b
-
-    def postprocessor(result):
-        return result * 2
-
-    manager = ActionManager(Tool(func_callable=add, postprocessor=postprocessor))
-    manager.add_tool_post_hook(
-        lambda name, arguments, result, error: ToolPostDecision(reason=f"saw {result}")
-    )
-
-    func_call = await manager.invoke({"function": "add", "arguments": {"a": 1, "b": 2}})
-
-    assert func_call.response == 6
-    assert func_call.metadata["tool_post_hook_notes"] == ["saw 6"]
 
 
 async def test_post_hook_notes_are_attached_on_the_deny_path_too():

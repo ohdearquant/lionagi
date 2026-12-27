@@ -4,13 +4,10 @@
 """Tests for ReAct tool execution flows and initial invocation."""
 
 import asyncio
-from unittest.mock import patch
 
 import pytest
 
-from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.protocols.messages import ActionResponse
-from lionagi.testing import LionAGIMockFactory
 from lionagi.testing import TestBranch as ScriptedBranch
 
 from ._tool_trace import tool_branch
@@ -82,62 +79,6 @@ async def test_single_tool_invocation():
     assert len(api_calls) == 2
     final_messages = str(api_calls[-1].payload["messages"])
     assert "42" in final_messages
-
-
-def make_mocked_branch_for_react():
-    """Create a mocked Branch for ReAct testing."""
-    return LionAGIMockFactory.create_mocked_branch(
-        name="ReActTestBranch",
-        user="tester",
-        response="mocked_response",
-        model="gpt-4o-mini",
-    )
-
-
-@pytest.mark.asyncio
-async def test_extension_round_is_prepared_from_the_concurrent_default():
-    """When the caller gives no action parameters, a round is prepared from the concurrent
-    default, never from the round before it.
-
-    The round that declares ``sequential`` narrows its own batch inside ``operate``,
-    which is mocked here; test_react_round_strategy.py runs that path for real.
-    """
-    branch = make_mocked_branch_for_react()
-
-    with patch("lionagi.operations.operate.operate.operate") as mock_operate:
-        # Round 1: First tool call with sequential strategy
-        round1 = ReActAnalysis(
-            analysis="Calculate 100 * 5",
-            extension_needed=True,
-            action_strategy="sequential",
-        )
-
-        # Round 2: Second tool call
-        round2 = ReActAnalysis(
-            analysis="Now divide by 10",
-            extension_needed=False,
-            action_strategy="sequential",
-        )
-
-        # Final answer
-        final = Analysis(answer="50")
-
-        mock_operate.side_effect = [round1, round2, final]
-
-        result = await branch.ReAct(
-            instruct={"instruction": "Calculate (100 * 5) / 10 using tools"},
-            max_extensions=2,
-        )
-
-        assert result == "50"
-        assert mock_operate.call_count == 3
-
-        # This branch has no tools, so the extension round is prepared from the concurrent
-        # default rather than from round 1's declaration. Round 2's own 'sequential' would
-        # narrow its batch inside operate, which is mocked here.
-        extension_call = mock_operate.call_args_list[1]
-        action_param = extension_call[1]["action_param"]
-        assert action_param.strategy == "concurrent"
 
 
 @pytest.mark.asyncio

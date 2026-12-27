@@ -85,29 +85,6 @@ class TestPluginToolIsBuiltFreshPerCall:
 
         assert first.func_tool.func_callable is second.func_tool.func_callable
 
-    async def test_a_preprocessor_attached_to_a_resolved_tool_never_runs(self, write_plugin):
-        """A hook attached to a plugin tool at resolution time does not see the
-        next call, because that call resolves a new ``Tool``."""
-        _write_tool_plugin(write_plugin, "p1", name="greeter")
-        _trust("p1")
-        PluginRegistry.reset()
-
-        manager = ActionManager()
-        resolved = manager.match_tool({"function": "greet", "arguments": {}})
-
-        seen: list[dict] = []
-
-        def spy(args):
-            seen.append(args)
-            return args
-
-        resolved.func_tool.preprocessor = spy
-
-        function_calling = await manager.invoke({"function": "greet", "arguments": {}})
-
-        assert seen == []
-        assert function_calling.execution.response == "hi from plugin"
-
     def test_stage_two_activation_runs_once_per_resolution(self, write_plugin, monkeypatch):
         """No memoization between calls: each resolution re-enters
         ``PluginRegistry.activate_target`` rather than reusing a cached Tool."""

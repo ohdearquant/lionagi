@@ -9,8 +9,6 @@ import orjson
 import pytest
 from pydantic import BaseModel, Field
 
-from lionagi.operations.chat._prepare import _prepare_run_kwargs
-from lionagi.operations.types import ChatParam
 from lionagi.session.branch import Branch
 
 
@@ -18,71 +16,6 @@ class _SelectionResponse(BaseModel):
     """A response model defined at module level, so a rendered instruction carrying it pickles."""
 
     selected: list[Any] = Field(default_factory=list)
-
-
-def _build_history(size: int) -> Branch:
-    branch = Branch(system="Follow the system policy.")
-    branch.msgs.add_message(
-        instruction="Describe the first artifact.",
-        context=[{"source": "fixture", "values": [1, 2]}],
-        images=["data:image/png;base64,aGVsbG8="],
-    )
-    branch.msgs.add_message(assistant_response="The first artifact is recorded.")
-    request = branch.msgs.add_message(
-        action_function="lookup", action_arguments={"record_id": "r-1"}
-    )
-    branch.msgs.add_message(action_request=request, action_output={"status": "found"})
-
-    for index in range(size - len(branch.msgs.messages)):
-        if index % 2 == 0:
-            branch.msgs.add_message(instruction=f"Historic instruction {index}.")
-        else:
-            branch.msgs.add_message(assistant_response=f"Historic answer {index}.")
-
-    assert len(branch.msgs.messages) == size
-    return branch
-
-
-def _chat_param(branch: Branch) -> ChatParam:
-    return ChatParam(sender="user", recipient=branch.id, imodel=branch.chat_model, imodel_kw={})
-
-
-@pytest.mark.parametrize("size", [10, 100])
-def test_cached_preparation_is_byte_identical_to_uncached_history(size: int):
-    branch = _build_history(size)
-    param = _chat_param(branch)
-
-    _, uncached, _ = _prepare_run_kwargs(
-        branch, "Current instruction.", param, _use_render_cache=False
-    )
-    _, cached, _ = _prepare_run_kwargs(branch, "Current instruction.", param)
-    _, warm_cached, _ = _prepare_run_kwargs(branch, "Current instruction.", param)
-
-    assert orjson.dumps(cached) == orjson.dumps(uncached)
-    assert orjson.dumps(warm_cached) == orjson.dumps(uncached)
-
-    uncached_messages = branch.msgs.to_chat_msgs(_use_render_cache=False)
-    cached_messages = branch.msgs.to_chat_msgs()
-    assert orjson.dumps(cached_messages) == orjson.dumps(uncached_messages)
-
-
-def test_historic_in_place_mutation_invalidates_only_that_message_rendering():
-    branch = _build_history(10)
-    param = _chat_param(branch)
-    historic_instructions = list(branch.msgs.instructions)
-    changed = historic_instructions[2]
-    unchanged = historic_instructions[3]
-
-    _prepare_run_kwargs(branch, "Current instruction.", param)
-    changed_before = changed._render_cache["prepared_instruction"]
-    unchanged_before = unchanged._render_cache["prepared_instruction"]
-
-    changed.content.instruction = "Edited historic instruction."
-    _, prepared, _ = _prepare_run_kwargs(branch, "Current instruction.", param)
-
-    assert "Edited historic instruction." in orjson.dumps(prepared).decode()
-    assert changed._render_cache["prepared_instruction"] is not changed_before
-    assert unchanged._render_cache["prepared_instruction"] is unchanged_before
 
 
 def test_content_object_replacement_invalidates_rendering():

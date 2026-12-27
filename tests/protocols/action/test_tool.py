@@ -19,14 +19,6 @@ def example_func(x: int, y: str = "default") -> str:
     return f"{x}-{y}"
 
 
-def example_processor(data: dict) -> dict:
-    return data
-
-
-def example_parser(data: Any) -> str:
-    return str(data)
-
-
 # Actual test cases
 def test_tool_initialization():
     tool = Tool(func_callable=example_func)
@@ -35,23 +27,6 @@ def test_tool_initialization():
     assert tool.tool_schema is not None
     assert "function" in tool.tool_schema
     assert tool.tool_schema["function"]["name"] == "example_func"
-    assert tool.preprocessor is None
-    assert tool.postprocessor is None
-
-
-def test_tool_with_processors():
-    tool = Tool(
-        func_callable=example_func,
-        preprocessor=example_processor,
-        postprocessor=example_processor,
-        preprocessor_kwargs={"key": "value"},
-        postprocessor_kwargs={"key": "value"},
-    )
-
-    assert tool.preprocessor == example_processor
-    assert tool.postprocessor == example_processor
-    assert tool.preprocessor_kwargs == {"key": "value"}
-    assert tool.postprocessor_kwargs == {"key": "value"}
 
 
 def test_tool_validation():
@@ -173,3 +148,18 @@ def test_tool_to_dict():
 def test_tool_from_dict_not_implemented():
     with pytest.raises(NotImplementedError):
         Tool.from_dict({"fake": "data"})
+
+
+@pytest.mark.parametrize("name", ["preprocessor", "postprocessor"])
+def test_a_function_run_around_the_call_is_refused_by_name(name):
+    def read(path: str) -> str:
+        """Reads."""
+        return path
+
+    with pytest.raises(TypeError, match=f"no longer accepts '{name}': put what it does"):
+        Tool(func_callable=read, **{name: lambda given: given})
+
+
+def test_a_servers_command_is_refused_by_name():
+    with pytest.raises(TypeError, match="no longer accepts 'mcp_config': load_mcp_tools returns"):
+        Tool(mcp_config={"read": {"command": "x"}})

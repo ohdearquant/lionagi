@@ -21,7 +21,7 @@ from pydantic import SecretStr
 from lionagi.backends.anthropic import URL as _ANTHROPIC
 from lionagi.backends.anthropic import Anthropic
 from lionagi.backends.catalog import CATALOG, CatalogError
-from lionagi.backends.credentials import CredentialProvider, Environment, Key
+from lionagi.backends.credentials import CredentialError, CredentialProvider, Environment, Key
 from lionagi.backends.openrouter import ChatCompletions
 from lionagi.runtime.spec import Spec
 
@@ -123,6 +123,31 @@ class _Given:
         return Key(self.value, source="the api_key given to iModel")
 
 
+def _held(name: str) -> str | None:
+    """A variable's value: the environment's, or else the one in the dotenv files the settings are read
+    from, as 1.x reads both."""
+    if name in os.environ:
+        return os.environ[name]
+    from lionagi.config import settings
+
+    return settings.dotenv_value(name)
+
+
+@dataclass(frozen=True)
+class _Variable(Environment):
+    """The key in one variable, looked for where `_held` looks, at each call."""
+
+    def __call__(self) -> Key:
+        if self.variable in os.environ:
+            return super().__call__()
+        value = _held(self.variable)
+        if not value:
+            raise CredentialError(
+                f"{self.variable}: not in the environment, nor in a dotenv file lionagi reads"
+            )
+        return Key(value, source=f"{self.variable} in a dotenv file")
+
+
 _WITHHELD = _Given("")  # what `from_dict` passes for a stored address: send no key
 
 
@@ -131,8 +156,9 @@ class iModel:  # noqa: N801
 
     `model` may be `"provider/model"`; with neither a provider nor a prefix the provider is the one the
     settings name, and with no model it is that provider's model there. `api_key` is the key, the name of
-    an environment variable holding it, or a credential provider; left out, it is the provider's own
-    variable. `base_url` is another server that speaks the provider's chat protocol, and with
+    a variable holding it, or a credential provider; left out, it is the provider's own variable. A
+    variable is read from the environment, or else from `.secrets.env`, `.env.local` or `.env` in the
+    directory the program started in, or `.env` in lionagi's home. `base_url` is another server that speaks the provider's chat protocol, and with
     `openai_compatible=True` the provider may be any name.
 
     The server at `base_url` is sent the `api_key` given. With none given it is sent the key in the
@@ -305,6 +331,8 @@ class iModel:  # noqa: N801
     def _resolve(self, provider: str, model: str | None) -> tuple[str, str, Any]:
         """The provider's own name, the model and the backend, from the catalog or, for another server,
         built at its address."""
+        if provider.lower() == "scripted":
+            return self._scripted(model)
         provider = _for_endpoint(provider, self.endpoint)
         settings: dict[str, Any] = {
             "max_tokens": None,
@@ -334,11 +362,36 @@ class iModel:  # noqa: N801
         else:
             resolved = CATALOG.resolve(found.key, _model(found.key, model), **settings)
             provider, made = resolved.provider, resolved.backend
+            if self._credentials is None:
+                if provider == "anthropic":
+                    _refuse_accounts()
+                own = made.credentials
+                if isinstance(own, Environment):
+                    made = replace(made, credentials=_Variable(own.variable))
             if self.base_url:
                 made = self._elsewhere(provider, made)
         if self.native_tools and type(made) is not ChatCompletions:
             raise ValueError(f"native_tools is not offered for {provider}")
         return provider, made.model, made
+
+    def _scripted(self, model: str | None) -> tuple[str, str, Any]:
+        """The model of a test (`lionagi.testing`), whose answers are those of the option `script` or of
+        the file the environment names. It is offered tools as a provider's own, which is where a test
+        reads which were."""
+        from lionagi.config import settings
+        from lionagi.testing._backend import Scripted, ScriptPlayer
+
+        if self.base_url:
+            raise ValueError("a scripted model calls no server, so it takes no base_url")
+        self.native_tools = True
+        player = ScriptPlayer(self.options.pop("script", None))
+        if model is None and settings.LIONAGI_CHAT_PROVIDER.lower() == "scripted":
+            model = settings.LIONAGI_CHAT_MODEL
+        named = {} if model is None else {"model": model}
+        made = Scripted(
+            **named, max_input_tokens=self.max_input_tokens, timeout=_TIMEOUT, _player=player
+        )
+        return "scripted", made.model, made
 
     def _elsewhere(self, provider: str, made: Any) -> Any:
         """A provider's backend at the address given. With no key given it sends the provider's own
@@ -358,7 +411,7 @@ class iModel:  # noqa: N801
         if self._credentials is _WITHHELD:
             key = None
         elif isinstance(key, Environment) and self._credentials is None:
-            key = key if os.environ.get(key.variable) else None
+            key = key if _held(key.variable) else None
         return replace(made, url=url, credentials=key)
 
     def _command_line_model(self, model: str | None) -> str | None:
@@ -433,18 +486,34 @@ def _given_options(options: Mapping[str, Any]) -> dict[str, Any]:
     return given
 
 
+def _refuse_accounts() -> None:
+    """1.x spread the calls to Anthropic over the accounts this variable lists, each with a budget. Calls
+    that would all go to one key instead are refused."""
+    if (_held("ANTHROPIC_ACCOUNTS") or "").strip() not in ("", "[]"):
+        raise ValueError(
+            "ANTHROPIC_ACCOUNTS is set, and lionagi 2 neither spreads calls over accounts nor keeps their "
+            "budgets: pass one account's key as api_key, or unset it"
+        )
+
+
 def _credentials(api_key: Any) -> Any:
-    """Where the key comes from: a variable of the environment by its name, the text itself, or the
-    provider given."""
+    """Where the key comes from: a variable by its name, the text itself, or the provider given. The name
+    of a provider's own variable is never taken for a key, even when nothing holds it."""
     if isinstance(api_key, SecretStr):
         api_key = api_key.get_secret_value()
     if api_key is None or api_key == "":
         return None
     if isinstance(api_key, str):
-        return Environment(api_key) if api_key in os.environ else _Given(api_key)
+        from lionagi.config import AppSettings
+
+        named = api_key in os.environ or (
+            api_key.isidentifier()
+            and (api_key in AppSettings.model_fields or _held(api_key) is not None)
+        )
+        return _Variable(api_key) if named else _Given(api_key)
     if not callable(api_key):
         raise TypeError(
-            "api_key is a key, the name of an environment variable, or a function returning a key"
+            "api_key is a key, the name of a variable holding one, or a function returning a key"
         )
     return api_key
 

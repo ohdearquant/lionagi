@@ -20,8 +20,8 @@ from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 
-from ._programs import Gate, Kept, New, Old, echo, settle
-from .test_operations import JSON, PROSE, TOM, Cat, Observer, kept
+from ._programs import Gate, Kept, New, as_in_1x, dumped, echo, kept, settle
+from .test_operations import JSON, PROSE, TOM, Cat, Observer
 from .test_tools import add, broken, later, results
 
 
@@ -37,27 +37,6 @@ def says(text, *asked, more=False):
 
 ANSWER = {"answer": "done"}
 DONE = json.dumps(ANSWER)
-
-
-def dumped(got):
-    if isinstance(got, list):
-        return [dumped(one) for one in got]
-    return got.model_dump() if isinstance(got, BaseModel) else got
-
-
-async def on_both(ask, *answers, tools=(), **given):
-    """What `ask` returns or raises, what the model was sent and what the Branch keeps: the same on both."""
-    seen = []
-    for kind in (Old, New):
-        made = kind(*answers, **given)
-        made.branch.register_tools(list(tools))
-        try:
-            got = dumped(await ask(made.branch))
-        except Exception as e:
-            got = f"{type(e).__name__}: {e}"
-        seen.append((got, made.sent, kept(made.branch)))
-    assert seen[0] == seen[1]
-    return seen[1]
 
 
 # --- what is asked and returned ------------------------------------------------------------------
@@ -86,7 +65,7 @@ async def test_operate_asks_and_returns_what_1x_does(asked, answers, holds):
     async def ask(branch):
         return await branch.operate(instruction="one", **asked)
 
-    got, sent, messages = await on_both(ask, *answers, system="You count.")
+    got, sent, messages = await as_in_1x(ask, *answers, system="You count.")
     if isinstance(holds, dict):
         assert holds.items() <= got.items()
     else:
@@ -100,7 +79,7 @@ async def test_an_operation_may_be_asked_in_one_object():
         asked = {"instruct": {"instruction": "two"}, "include_token_usage_to_model": False}
         return await branch.ReAct(**asked)
 
-    got, sent, _ = await on_both(ask, "an answer", says("look"), DONE)
+    got, sent, _ = await as_in_1x(ask, "an answer", says("look"), DONE)
     assert got == "done" and "Be brief." in str(sent[0]) and len(sent) == 3
     b = New("an answer").branch
     await b.operate(instruct={"instruction": "one"})
@@ -118,7 +97,7 @@ async def test_react_may_be_given_no_instruction():
     async def ask(branch):
         return await branch.ReAct(guidance="Be brief.", include_token_usage_to_model=False)
 
-    got, sent, _ = await on_both(ask, says("a"), DONE)
+    got, sent, _ = await as_in_1x(ask, says("a"), DONE)
     assert got == "done" and len(sent) == 2
 
 
@@ -162,7 +141,7 @@ async def test_a_context_whose_round_was_removed_is_shown_again():
         given = {"context": {"menu": "soup"}, "include_token_usage_to_model": False}
         return await branch.ReAct(instruction="one", between_rounds=clear, **given)
 
-    _, sent, _ = await on_both(ask, says("a", more=True), says("b"), DONE)
+    _, sent, _ = await as_in_1x(ask, says("a", more=True), says("b"), DONE)
     assert [str(request).count("soup") for request in sent] == [1, 1, 1]
 
 
@@ -176,7 +155,7 @@ async def test_the_tools_the_model_asks_for_are_called_as_in_1x(strategy):
             instruction="one", response_format=Cat, actions=True, action_strategy=strategy
         )
 
-    got, (sent,), messages = await on_both(ask, answer, tools=[add, later, broken])
+    got, (sent,), messages = await as_in_1x(ask, answer, tools=[add, later, broken])
     assert [r["output"] for r in got["action_responses"]] == [3, {"said": "x"}, None]
     assert "Says it after the others" in str(sent)
     assert (
@@ -190,7 +169,7 @@ async def test_the_calls_may_be_left_to_the_program():
     async def ask(branch):
         return await branch.operate(instruction="one", actions=True, invoke_actions=False)
 
-    got, _, messages = await on_both(ask, answer, tools=[add])
+    got, _, messages = await as_in_1x(ask, answer, tools=[add])
     assert got == answer and len(messages) == 2
 
 
@@ -213,7 +192,7 @@ async def test_react_asks_and_returns_what_1x_does(how, answers, holds):
         given = {"include_token_usage_to_model": False, **how}
         return await branch.ReAct(instruction="one", **given)
 
-    got, sent, _ = await on_both(ask, *answers, tools=[add], system="You count.")
+    got, sent, _ = await as_in_1x(ask, *answers, tools=[add], system="You count.")
     assert got == holds and len(sent) == len(answers)
     if "context" in how:
         assert [str(request).count("soup") for request in sent] == [1, 1, 1]
@@ -236,7 +215,7 @@ async def test_react_gives_every_round_and_asks_the_program_between_them(stream)
         return [dumped(got), rounds]
 
     answers = [says("a", more=True), says("b", more=True), says("c"), DONE]
-    (said, rounds), sent, _ = await on_both(ask, *answers)
+    (said, rounds), sent, _ = await as_in_1x(ask, *answers)
     assert [r["analysis"] for r in said[:-1]] == ["a", "b", "c"] and said[-1] == ANSWER
     assert rounds == [(True, 1), (True, 2)]
     assert "and the other half" in str(sent[1])
@@ -252,7 +231,7 @@ async def test_a_round_that_takes_too_long_in_a_tool_is_a_timeout():
         return await branch.operate(instruction="one", actions=True, call_params=limit)
 
     answer = json.dumps({"action_required": True, "action_requests": [calls("stall")]})
-    got, _, _ = await on_both(ask, answer, tools=[stall])
+    got, _, _ = await as_in_1x(ask, answer, tools=[stall])
     assert got == "TimeoutError: Function call timed out after 0.05s"
 
 
@@ -354,23 +333,37 @@ async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
 
 
 async def test_a_session_and_the_hook_bus_hear_what_they_hear_in_1x():
-    heard = []
-    for kind in (Old, New):
-        b = kind(says("a", calls("add", a=1), more=True), says("b"), DONE, JSON).branch
-        b.register_tools(add)
-        b._observer, bus, told = Observer(), HookBus(), []
-        for point in (HookPoint.USER_PROMPT_SUBMIT, HookPoint.TOOL_PRE, HookPoint.TOOL_POST):
+    b = New(says("a", calls("add", a=1), more=True), says("b"), DONE, JSON).branch
+    b.register_tools(add)
+    b._observer, bus, told = Observer(), HookBus(), []
+    for point in (HookPoint.USER_PROMPT_SUBMIT, HookPoint.TOOL_PRE, HookPoint.TOOL_POST):
 
-            async def hear(_point=point, _told=told, **said):
-                _told.append(_point.name)
+        async def hear(_point=point, **said):
+            told.append(_point.name)
 
-            bus.on(point, hear)
-        b.attach_hook_bus(bus)
-        await b.ReAct(instruction="one", tools=True, include_token_usage_to_model=False)
-        await b.operate(instruction="two", response_format=Cat)
-        heard.append(([n for n in b._observer.names if n != "APICalling"], told))
-    assert heard[0] == heard[1]
-    assert heard[1][1].count("USER_PROMPT_SUBMIT") == 2
+        bus.on(point, hear)
+    b.attach_hook_bus(bus)
+    await b.ReAct(instruction="one", tools=True, include_token_usage_to_model=False)
+    await b.operate(instruction="two", response_format=Cat)
+    # 1.x tells a Session of each request too, as an `APICalling`, which 2.0 does not have
+    assert b._observer.names == [
+        "RunStart",
+        "MessageAdded",
+        "MessageAdded",
+        "FunctionCalling",
+        "MessageAdded",
+        "MessageAdded",
+        "MessageAdded",
+        "MessageAdded",
+        "MessageAdded",
+        "MessageAdded",
+        "RunEnd",
+        "RunStart",
+        "MessageAdded",
+        "MessageAdded",
+        "RunEnd",
+    ]
+    assert told == ["USER_PROMPT_SUBMIT", "TOOL_PRE", "TOOL_POST", "USER_PROMPT_SUBMIT"]
 
 
 @pytest.mark.parametrize(
@@ -425,7 +418,7 @@ async def test_the_rounds_are_given_as_they_come_and_the_answer_last():
         return [dumped(r) async for r in branch.ReActStream(instruction="one", **given)]
 
     answers = [says("a", calls("add", a=1), more=True), says("b"), DONE]
-    got, _, _ = await on_both(ask, *answers, tools=[add])
+    got, _, _ = await as_in_1x(ask, *answers, tools=[add])
     assert [r["analysis"] for r in got[:2]] == ["a", "b"] and got[2] == ANSWER
 
     store = Kept()
@@ -557,7 +550,7 @@ async def test_the_program_may_call_the_branch_between_two_rounds(way, timed):
         return got
 
     answers = [says("a", more=True), "I am well", says("b"), DONE]
-    got, sent, _ = await on_both(ask, *answers)
+    got, sent, _ = await as_in_1x(ask, *answers)
     assert got[1] == "I am well" and got[3] == ANSWER and "I am well" in str(sent[2])
 
     store = Kept()

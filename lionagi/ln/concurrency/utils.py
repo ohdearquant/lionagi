@@ -170,16 +170,6 @@ def sigterm_received() -> bool:
     return _SIGTERM_RECEIVED.is_set()
 
 
-def consume_sigterm_received() -> bool:
-    """Read-and-clear the latch so one external SIGTERM labels one run
-    (otherwise it stays set and mislabels every later cancellation)."""
-    with _SIGTERM_RECEIVED_LOCK:
-        received = _SIGTERM_RECEIVED.is_set()
-        if received:
-            _SIGTERM_RECEIVED.clear()
-        return received
-
-
 class SigtermInterrupt(BaseException):
     """Raised by run_async() when SIGTERM arrives mid-run; subclasses
     BaseException (not KeyboardInterrupt) so ``except Exception:`` can't swallow it."""

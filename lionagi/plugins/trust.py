@@ -46,7 +46,7 @@ def _sha256_file(path: Path) -> str | None:
 
     Callers treat ``None`` as "definitely not the previously-recorded hash" —
     a missing pinned file must revert a plugin to ``changed``, not crash
-    every caller (`li plugin list`, agent-profile discovery) with an
+    every caller (the plugin list, agent-profile discovery) with an
     unhandled ``OSError``.
     """
     try:

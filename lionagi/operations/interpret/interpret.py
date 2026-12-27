@@ -6,8 +6,7 @@ from typing import TYPE_CHECKING, Any
 from ..types import ChatParam, InterpretParam
 
 if TYPE_CHECKING:
-    from lionagi.service.imodel import iModel
-    from lionagi.session.branch import Branch
+    from lionagi.conversation import Branch, iModel
 
 
 def prepare_interpret_kw(

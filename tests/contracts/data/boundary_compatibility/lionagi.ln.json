@@ -57,7 +57,7 @@
       "__all__ = (\n    \"acreate_path\",\n    \"async_synchronized\",\n    \"coerce_created_at\",\n    \"copy\",\n    \"create_path\",\n    \"extract_types\",\n    \"get_bins\",\n    \"import_module\",\n    \"is_import_installed\",\n    \"is_pydantic_model_class\",\n    \"is_same_dtype\",\n    \"is_union_type\",\n    \"load_type_from_string\",\n    \"now_utc\",\n    \"parse_duration\",\n    \"quick_factory\",\n    \"register_type_prefix\",\n    \"short_id\",\n    \"synchronized\",\n    \"to_uuid\",\n    \"union_members\",\n    \"unwrap_optional\",\n)"
     ],
     "lionagi/ln/concurrency/__init__.py": [
-      "from ._compat import BaseExceptionGroup, ExceptionGroup",
+      "from builtins import BaseExceptionGroup, ExceptionGroup",
       "from .cancel import (\n    CancelScope,\n    effective_deadline,\n    fail_after,\n    fail_at,\n    move_on_after,\n    move_on_at,\n)",
       "from .errors import (\n    cache_cancelled_exc_class,\n    cancelled_exc_classes,\n    get_cancelled_exc_class,\n    is_cancelled,\n    non_cancel_subgroup,\n    shield,\n    split_cancellation,\n)",
       "from .patterns import CompletionStream, bounded_map, gather, race, retry",
@@ -66,9 +66,6 @@
       "from .task import TaskGroup, create_task_group",
       "from .utils import (\n    SigtermInterrupt,\n    current_time,\n    is_coro_func,\n    maybe_await,\n    run_async,\n    run_sync,\n    sigterm_received,\n    sleep,\n    temporary_signal_handlers,\n)",
       "__all__ = (\n    \"CancelScope\",\n    \"fail_after\",\n    \"move_on_after\",\n    \"fail_at\",\n    \"move_on_at\",\n    \"effective_deadline\",\n    \"cache_cancelled_exc_class\",\n    \"cancelled_exc_classes\",\n    \"get_cancelled_exc_class\",\n    \"is_cancelled\",\n    \"non_cancel_subgroup\",\n    \"shield\",\n    \"split_cancellation\",\n    \"TaskGroup\",\n    \"create_task_group\",\n    \"Lock\",\n    \"Semaphore\",\n    \"CapacityLimiter\",\n    \"Queue\",\n    \"Event\",\n    \"Condition\",\n    \"gather\",\n    \"race\",\n    \"bounded_map\",\n    \"retry\",\n    \"CompletionStream\",\n    \"track_resource\",\n    \"untrack_resource\",\n    \"LeakInfo\",\n    \"LeakTracker\",\n    \"is_coro_func\",\n    \"maybe_await\",\n    \"ConcurrencyEvent\",\n    \"BaseExceptionGroup\",\n    \"ExceptionGroup\",\n    \"run_async\",\n    \"run_sync\",\n    \"current_time\",\n    \"sleep\",\n    \"SigtermInterrupt\",\n    \"sigterm_received\",\n    \"temporary_signal_handlers\",\n)"
-    ],
-    "lionagi/ln/concurrency/_compat.py": [
-      "__all__ = [\n    \"BaseExceptionGroup\",\n    \"ExceptionGroup\",\n    \"is_exception_group\",\n    \"get_exception_group_exceptions\",\n]"
     ],
     "lionagi/ln/concurrency/cancel.py": [
       "__all__ = (\n    \"CancelScope\",\n    \"fail_after\",\n    \"move_on_after\",\n    \"fail_at\",\n    \"move_on_at\",\n    \"effective_deadline\",\n)"
@@ -149,9 +146,6 @@
     "lionagi/ln/_cache.py": [
       "BoundedLRUCache"
     ],
-    "lionagi/ln/_group_launcher.py": [
-      "main"
-    ],
     "lionagi/ln/_hash.py": [
       "HashAlgorithm",
       "compute_chain_hash",
@@ -182,16 +176,9 @@
       "lcall"
     ],
     "lionagi/ln/_proc.py": [
-      "GroupLaunch",
       "SignalGate",
       "aterminate_process_group",
       "capture_group_witnesses",
-      "communicate_in_process_group",
-      "current_pid_markers",
-      "env_without_state_db_url",
-      "env_without_state_store_settings",
-      "group_member_pids",
-      "kill_group_now",
       "live_group_members",
       "observe_process_group_leader",
       "pinned_member",
@@ -205,8 +192,7 @@
       "terminate_process_group"
     ],
     "lionagi/ln/_ssrf.py": [
-      "is_ssrf_safe",
-      "open_url"
+      "is_ssrf_safe"
     ],
     "lionagi/ln/_structural.py": [
       "UnhashableStructuralValueError"
@@ -238,10 +224,6 @@
       "to_uuid",
       "union_members",
       "unwrap_optional"
-    ],
-    "lionagi/ln/concurrency/_compat.py": [
-      "get_exception_group_exceptions",
-      "is_exception_group"
     ],
     "lionagi/ln/concurrency/cancel.py": [
       "effective_deadline",
@@ -287,7 +269,6 @@
     ],
     "lionagi/ln/concurrency/utils.py": [
       "SigtermInterrupt",
-      "consume_sigterm_received",
       "current_time",
       "is_coro_func",
       "maybe_await",

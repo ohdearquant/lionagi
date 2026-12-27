@@ -6,14 +6,12 @@ from .action_response import ActionResponse, ActionResponseContent
 from .assistant_response import AssistantResponse, AssistantResponseContent
 from .base import MESSAGE_FIELDS, MessageRole, SenderRecipient
 from .instruction import Instruction, InstructionContent
-from .manager import MessageManager, _deprecated_create_message
+from .manager import MessageManager
 from .message import Message, MessageContent, RoledMessage
 from .prepare import prepare_messages_for_chat
 from .rendering import CustomParser, CustomRenderer, StructureFormat
 from .system import System, SystemContent
 from .validators import validate_image_url
-
-create_message = _deprecated_create_message("lionagi.protocols.messages.create_message")
 
 __all__ = (
     "ActionRequest",
@@ -36,7 +34,6 @@ __all__ = (
     "StructureFormat",
     "System",
     "SystemContent",
-    "create_message",
     "prepare_messages_for_chat",
     "validate_image_url",
 )

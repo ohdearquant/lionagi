@@ -82,25 +82,6 @@ def test_redaction_does_not_mutate_the_payload_sent_to_the_provider(tmp_path):
     assert payload["messages"][0]["content"][1]["image_url"]["url"] == PNG_URI
 
 
-def test_redaction_survives_an_api_calling_event(tmp_path):
-    """End to end over the type actually logged by branch.emit_and_log()."""
-    from lionagi.service.connections.api_calling import APICalling
-    from lionagi.service.imodel import iModel
-
-    imodel = iModel(provider="openai", model="gpt-4.1-mini", api_key="dummy")
-    payload = _vision_payload()
-    call = APICalling(endpoint=imodel.endpoint, payload=payload, headers={})
-
-    logger = DataLogger(persist_dir=str(tmp_path), auto_save_on_exit=False, capacity=None)
-    logger.log(call)
-    size, data = _dump(logger, tmp_path)
-
-    assert B64 not in json.dumps(data)
-    assert size < IMAGE_BYTES // 8
-    # The live event still carries the real bytes for the request.
-    assert call.payload["messages"][0]["content"][1]["image_url"]["url"] == PNG_URI
-
-
 # the knob
 
 

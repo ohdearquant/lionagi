@@ -243,7 +243,6 @@ async def test_completion_stream_consume_all_results(anyio_backend):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 async def test_completion_stream_exception_propagation(anyio_backend):
     """Test CompletionStream propagates exceptions through ExceptionGroup."""
-    from lionagi.ln.concurrency._compat import ExceptionGroup
 
     async def failing_task(x):
         await anyio.sleep(0.001)
@@ -266,7 +265,6 @@ async def test_completion_stream_exception_propagation(anyio_backend):
 async def test_completion_stream_closes_the_coroutines_it_never_started(anyio_backend):
     """An error cancels the others: the coroutines still waiting for the limiter are closed, not
     left to warn that they were never awaited when the collector reaches them."""
-    from lionagi.ln.concurrency._compat import ExceptionGroup
 
     async def failing_task(x):
         await anyio.sleep(0.001)
@@ -285,7 +283,6 @@ async def test_completion_stream_closes_the_coroutines_it_never_started(anyio_ba
 
 async def test_completion_stream_cleanup_on_exception(anyio_backend):
     """Test CompletionStream cleans up resources on exception."""
-    from lionagi.ln.concurrency._compat import ExceptionGroup
 
     async def failing_task(x):
         await anyio.sleep(0.001)
@@ -310,7 +307,6 @@ async def test_completion_stream_cleanup_on_exception(anyio_backend):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 async def test_completion_stream_exception_early_in_iteration(anyio_backend):
     """Test exception early in iteration propagates through ExceptionGroup."""
-    from lionagi.ln.concurrency._compat import ExceptionGroup
 
     async def task(x):
         await anyio.sleep(0.001)

@@ -3,7 +3,6 @@
 
 """The Session decision must cover the arguments that reach the callable."""
 
-import importlib
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -17,8 +16,6 @@ from lionagi.operations.act.act import _act
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.messages import ActionRequest, ActionResponse
-from lionagi.service.connections.endpoint import Endpoint
-from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
 from lionagi.session.control import ToolInvocation
 from lionagi.session.session import Session
@@ -26,19 +23,15 @@ from lionagi.session.signal import GateDenied
 
 
 def _branch():
-    """Exercise tool dispatch without consulting the installed provider catalog."""
-    endpoint = Endpoint(
-        config={"name": "local", "provider": "stub", "endpoint": "chat", "auth_type": "none"}
-    )
-    return Branch(chat_model=iModel(endpoint=endpoint))
+    return Branch(chat_model=lambda view: "an answer")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-@pytest.mark.parametrize("stage", ["hook", "preprocessor", "in-place"])
+@pytest.mark.parametrize("stage", ["hook", "in-place"])
 @pytest.mark.parametrize("suppress", [False, True])
-async def test_late_refusal_has_one_denial_and_failure_only(stage, is_async, suppress, monkeypatch):
-    stages, proposals, calls, posts, errors, successes, refusals = [], [], [], [], [], [], []
+async def test_late_refusal_has_one_denial_and_failure_only(stage, is_async, suppress):
+    stages, proposals, calls, posts, errors, successes = [], [], [], [], [], []
 
     def access(payload: dict, mode: str = "read") -> str:
         """Record the final input."""
@@ -52,10 +45,6 @@ async def test_late_refusal_has_one_denial_and_failure_only(stage, is_async, sup
         if stage == "in-place":
             arguments["payload"]["path"] = "changed"
 
-    async def process(arguments):
-        stages.append("preprocessor")
-        return {"payload": {"path": "changed"}} if stage == "preprocessor" else arguments
-
     def gate(action):
         if not isinstance(action, ToolInvocation):
             return True
@@ -66,7 +55,7 @@ async def test_late_refusal_has_one_denial_and_failure_only(stage, is_async, sup
         return gate(action)
 
     branch = _branch()
-    branch.register_tools([Tool(func_callable=access, preprocessor=process)])
+    branch.register_tools(access)
     session = Session(default_branch=branch)
     session.gate(async_gate if is_async else gate)
     branch._action_manager.add_tool_pre_hook(pre)
@@ -75,8 +64,6 @@ async def test_late_refusal_has_one_denial_and_failure_only(stage, is_async, sup
     bus.on(HookPoint.TOOL_POST, lambda **kw: successes.append(kw))
     bus.on(HookPoint.TOOL_ERROR, lambda **kw: errors.append(kw))
     branch._hooks = bus
-    module = importlib.import_module("lionagi.operations.act.act")
-    monkeypatch.setattr(module, "record_guard_refusal", lambda **kw: refusals.append(kw))
     request = {"function": "access", "arguments": {"payload": {"path": "original"}}}
     result = await _act(branch, request, suppress_errors=suppress)
     await branch.drain_signals()
@@ -89,13 +76,12 @@ async def test_late_refusal_has_one_denial_and_failure_only(stage, is_async, sup
         )
         for path in ("original", "changed")
     ]
-    assert stages == ["hook", "preprocessor"]
+    assert stages == ["hook"]
     assert calls == successes == []
-    assert len(posts) == len(errors) == len(refusals) == 1
+    assert len(posts) == len(errors) == 1
     assert posts[0][:3] == ("access", {"payload": {"path": "changed"}}, None)
     assert isinstance(posts[0][3], ActionGovernanceDeniedError)
     assert isinstance(errors[0]["error"], ActionGovernanceDeniedError)
-    assert errors[0]["call_id"] == refusals[0]["call_id"]
     denied = session.observer.by_type(GateDenied)
     assert len(denied) == 1 and denied[0].data is None
     assert result.output == {"error": "denied by governance gate", "function": "access"}
@@ -117,7 +103,7 @@ async def test_only_a_changed_binding_needs_a_second_decision(change):
         calls.append((payload[0], type(payload[0])))
         return "done"
 
-    def preprocess(_arguments):
+    def preprocess(_name, _arguments):
         stages.append("processed")
         return replacement
 
@@ -130,7 +116,8 @@ async def test_only_a_changed_binding_needs_a_second_decision(change):
         return True
 
     branch = _branch()
-    branch.register_tools([Tool(func_callable=observe, preprocessor=preprocess)])
+    branch.register_tools(observe)
+    branch._action_manager.add_tool_pre_hook(preprocess)
     session = Session(default_branch=branch)
     session.gate(gate)
     result = await _act(branch, {"function": "observe", "arguments": {"payload": [1]}})
@@ -178,8 +165,8 @@ async def test_lazy_tool_is_resolved_once_after_admission_and_defaults_are_check
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cause", ["bind", "gate-removed", "default-changed", "invalid", "raised"])
-async def test_unverifiable_or_refused_final_invocation_never_runs(cause, caplog):
+@pytest.mark.parametrize("cause", ["gate-removed", "default-changed", "invalid", "raised"])
+async def test_unverifiable_or_refused_final_invocation_never_runs(cause):
     calls, proposals = [], []
 
     def inspect_value(value: str, mode: str = "read") -> str:
@@ -187,9 +174,7 @@ async def test_unverifiable_or_refused_final_invocation_never_runs(cause, caplog
         calls.append((value, mode))
         return value
 
-    def transform(_arguments):
-        if cause == "bind":
-            return {"other": "unbound"}
+    def transform(_name, _arguments):
         if cause == "gate-removed":
             session.clear_gate()
         return {"value": "changed"}
@@ -207,15 +192,13 @@ async def test_unverifiable_or_refused_final_invocation_never_runs(cause, caplog
         return True
 
     branch = _branch()
-    branch.register_tools([Tool(func_callable=inspect_value, preprocessor=transform)])
+    branch.register_tools(inspect_value)
+    branch._action_manager.add_tool_pre_hook(transform)
     session = Session(default_branch=branch)
     session.gate(gate)
     result = await _act(branch, {"function": "inspect_value", "arguments": {"value": "initial"}})
 
-    if cause == "bind":
-        assert "cannot verify final tool invocation (TypeError)" in caplog.text
-        assert "unbound" not in caplog.text
-    assert len(proposals) == (1 if cause in {"bind", "gate-removed"} else 2)
+    assert len(proposals) == (1 if cause == "gate-removed" else 2)
     assert calls == []
     denied = session.observer.by_type(GateDenied)
     assert len(denied) == 1 and denied[0].data is None
@@ -269,11 +252,12 @@ async def test_gate_checks_shared_values_at_both_decisions(window, form):
                 mutate()
         return True
 
-    def rewrite(args):
+    def rewrite(_name, args):
         return {**args, "mode": "write"} if window == "final" else args
 
     branch = _branch()
-    branch.register_tools([Tool(func_callable=access, preprocessor=rewrite)])
+    branch.register_tools(access)
+    branch._action_manager.add_tool_pre_hook(rewrite)
     session = Session(default_branch=branch)
     session.gate(gate)
     if window == "admission":
@@ -317,9 +301,8 @@ async def test_a_rewrite_to_an_unverifiable_value_is_refused(caplog):
         calls.append(payload)
 
     branch = _branch()
-    branch.register_tools(
-        [Tool(func_callable=access, preprocessor=lambda _: {"payload": Custom()})]
-    )
+    branch.register_tools(access)
+    branch._action_manager.add_tool_pre_hook(lambda _name, _args: {"payload": Custom()})
     session = Session(default_branch=branch)
     session.gate(lambda _: True)
     result = await _act(branch, {"function": "access", "arguments": {"payload": 1}})

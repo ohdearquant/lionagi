@@ -32,8 +32,8 @@ from ..types import (
 )
 
 if TYPE_CHECKING:
+    from lionagi.conversation import Branch
     from lionagi.ln.types import Operable
-    from lionagi.session.branch import Branch
 
 
 logger = logging.getLogger(__name__)
@@ -203,37 +203,33 @@ async def parse(
         # directly — not a user-originated turn, so it must never mint or
         # fire its own USER_PROMPT_SUBMIT: the outer call this repair serves
         # (whatever public ingress that was) already fired at most once.
-        from lionagi.service._prompt_cache import cache_intent
-
         from .._turn_origin import TurnOrigin
 
-        # The repair request shares the conversation and nothing continues from it.
-        with cache_intent("final"):
-            _, res = await branch.chat(
-                instruction="reformat text into specified model or structure",
-                guidance=attempts.guidance(),
-                context=[{"text_to_format": text}],
-                request_fields=(
-                    parse_param.response_format
-                    if isinstance(parse_param.response_format, dict)
-                    else None
-                ),
-                response_format=(
-                    parse_param.response_format
-                    if isinstance(parse_param.response_format, BaseModel)
-                    or is_pydantic_model_class(parse_param.response_format)
-                    else None
-                ),
-                imodel=(
-                    branch.parse_model
-                    if parse_param._is_sentinel(parse_param.imodel)
-                    else parse_param.imodel
-                ),
-                sender=branch.user,
-                recipient=branch.id,
-                return_ins_res_message=True,
-                _turn_origin=TurnOrigin.no_origin(),
-            )
+        _, res = await branch.chat(
+            instruction="reformat text into specified model or structure",
+            guidance=attempts.guidance(),
+            context=[{"text_to_format": text}],
+            request_fields=(
+                parse_param.response_format
+                if isinstance(parse_param.response_format, dict)
+                else None
+            ),
+            response_format=(
+                parse_param.response_format
+                if isinstance(parse_param.response_format, BaseModel)
+                or is_pydantic_model_class(parse_param.response_format)
+                else None
+            ),
+            imodel=(
+                branch.parse_model
+                if parse_param._is_sentinel(parse_param.imodel)
+                else parse_param.imodel
+            ),
+            sender=branch.user,
+            recipient=branch.id,
+            return_ins_res_message=True,
+            _turn_origin=TurnOrigin.no_origin(),
+        )
 
         res.metadata["is_parsed"] = True
         res.metadata["original_text"] = text
@@ -285,15 +281,10 @@ async def parse(
         # parse failure, and an unparsed fallback would let the caller go on as if it were.
         raise
     except Exception as e:
-        from lionagi._state_refusal import refusal_in, unrecorded
+        from .._unrecorded import unrecorded
 
         if unrecorded(e):
             raise
-        refusal = refusal_in(e)
-        if refusal is not None:
-            # The store refused a write the repair turn made (ADR-0128 D6): the run stops rather
-            # than degrading to the unparsed text, None, or a parse error a caller may retry.
-            raise refusal  # noqa: B904 -- raised as found, keeping its own cause
         match parse_param.handle_validation:
             case "raise":
                 # Keep the message and the ValueError base, so existing handlers

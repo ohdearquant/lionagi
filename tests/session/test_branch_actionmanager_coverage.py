@@ -10,7 +10,6 @@ from lionagi.protocols.messages.action_request import (
     ActionRequestContent,
 )
 from lionagi.protocols.messages.manager import MessageManager
-from lionagi.service.manager import iModelManager
 from lionagi.session.branch import Branch
 
 # Test tools
@@ -83,12 +82,6 @@ class TestBranchProperties:
     def test_msgs_returns_message_manager(self, plain_branch):
         assert isinstance(plain_branch.msgs, MessageManager)
 
-    def test_acts_returns_action_manager(self, plain_branch):
-        assert isinstance(plain_branch.acts, ActionManager)
-
-    def test_mdls_returns_imodel_manager(self, plain_branch):
-        assert isinstance(plain_branch.mdls, iModelManager)
-
     def test_tools_dict(self, branch_with_tools):
         assert isinstance(plain_branch := branch_with_tools, Branch)
         assert isinstance(branch_with_tools.tools, dict)
@@ -111,33 +104,10 @@ class TestBranchMessages:
 
 
 class TestBranchRegisterTools:
-    def test_register_single_tool(self, plain_branch):
-        plain_branch.register_tools(add)
-        assert "add" in plain_branch.acts.registry
-
-    def test_register_list_of_tools(self, plain_branch):
-        plain_branch.register_tools([add, multiply])
-        assert "add" in plain_branch.acts.registry
-        assert "multiply" in plain_branch.acts.registry
-
-    def test_register_three_tools(self, plain_branch):
-        plain_branch.register_tools([add, multiply, greet])
-        assert len(plain_branch.acts.registry) == 3
-
-    def test_tools_param_in_init(self, branch_with_tools):
-        assert "add" in branch_with_tools.acts.registry
-        assert "multiply" in branch_with_tools.acts.registry
-
     def test_register_duplicate_raises(self, plain_branch):
         plain_branch.register_tools(add)
         with pytest.raises(ValueError, match="already registered"):
             plain_branch.register_tools(add)
-
-    def test_register_duplicate_with_update(self, plain_branch):
-        plain_branch.register_tools(add)
-        # update=True should not raise
-        plain_branch.register_tools(add, update=True)
-        assert "add" in plain_branch.acts.registry
 
 
 class TestBranchClone:
@@ -158,11 +128,6 @@ class TestBranchClone:
     def test_clone_has_system_message(self, system_branch):
         cloned = system_branch.clone()
         assert cloned.system is not None
-
-    def test_clone_of_branch_with_tools(self, branch_with_tools):
-        cloned = branch_with_tools.clone()
-        assert "add" in cloned.acts.registry
-        assert "multiply" in cloned.acts.registry
 
     def test_clone_invalid_sender_raises(self, system_branch):
         with pytest.raises(ValueError):

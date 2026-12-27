@@ -12,7 +12,7 @@ import pytest
 from lionagi.protocols.messages.instruction import InstructionContent
 from lionagi.session.observer import SessionObserver
 from lionagi.session.session import Session
-from lionagi.session.signal import Signal, StructuredOutput
+from lionagi.session.signal import StructuredOutput
 
 # InstructionContent dict response_format survives serialization
 

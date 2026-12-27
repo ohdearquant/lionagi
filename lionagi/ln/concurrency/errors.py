@@ -12,8 +12,6 @@ from typing import Any, ParamSpec, TypeVar
 
 import anyio
 
-from ._compat import BaseExceptionGroup
-
 T = TypeVar("T")
 P = ParamSpec("P")
 

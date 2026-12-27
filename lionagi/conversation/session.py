@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from pydantic import Field, JsonValue, PrivateAttr, field_serializer
@@ -70,8 +70,6 @@ class Session(Node, Relational):
     flow, and of what the Branches do in it and beside it, in memory when none is given.
     """
 
-    _over_runtime: ClassVar[bool] = True  # which the flow 1.x shares asks the class
-
     branches: Pile[Branch] = Field(default_factory=_pile)
     default_branch: Branch | None = None
     name: str = "Session"
@@ -82,7 +80,7 @@ class Session(Node, Relational):
     _hooks: HookBus | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
     _store: RunStore | None = PrivateAttr(None)
-    _operations: dict[str, Callable[..., Awaitable[Any]]] = PrivateAttr(default_factory=dict)
+    _operations: dict[str, Callable[..., Awaitable[Any]]] = PrivateAttr({})
 
     def __init__(
         self,

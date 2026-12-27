@@ -16,7 +16,7 @@ from lionagi.conversation import Branch, MCPTools, _mcp, load_mcp_tools
 from lionagi.protocols.action.mcp_config import MCPSecurityConfig
 from lionagi.protocols.messages import ActionResponse
 
-from ._programs import New, echo
+from ._programs import New, echo, of_1x
 
 SERVER = str(Path(__file__).parents[1] / "backends" / "mcp_fake_server.py")
 TRUSTED = MCPSecurityConfig.trusted()
@@ -112,46 +112,23 @@ async def test_a_run_calls_a_servers_tools(declare, tmp_path):
 
 
 async def test_a_model_is_told_what_1_x_tells_it(declare):
-    from lionagi.protocols.action.manager import load_mcp_tools as old
-    from lionagi.service.connections.mcp_wrapper import MCPConnectionPool
-
-    pytest.importorskip("fastmcp")
-    path = declare(fake_one="normal")
-    try:
-        async with await load_mcp_tools(path, mcp_security=TRUSTED) as new:
-            was = await old(path, mcp_security=TRUSTED)
-            assert [t.tool_schema for t in new] == [t.tool_schema for t in was]
-            for name, given in (("echo", {"text": "a"}), ("shape", {"n": 1})):
-                each = [t for t in (*new, *was) if t.function == f"mcp__fake-one__{name}"]
-                first, second = [await t.func_callable(**given) for t in each]
-                assert first == second
-    finally:
-        await MCPConnectionPool.cleanup()
-        MCPConnectionPool._configs.pop("fake-one", None)
+    async with await load_mcp_tools(declare(fake_one="normal"), mcp_security=TRUSTED) as tools:
+        assert {t.function: t.tool_schema for t in tools} == of_1x("said_by_1x")["MCP tools"]
+        named = {t.function: t.func_callable for t in tools}
+        assert await named["mcp__fake-one__echo"](text="a") == "a"
+        assert await named["mcp__fake-one__shape"](n=1) == "doubled"
 
 
 async def test_a_server_gets_the_environment_1_x_gives_it(declare, monkeypatch):
-    from lionagi.protocols.action.manager import load_mcp_tools as old
-    from lionagi.service.connections.mcp_wrapper import MCPConnectionPool
-
-    pytest.importorskip("fastmcp")
-    for name in ("GH_TOKEN", "HF_TOKEN", "SOME_API_KEY", "LIONAGI_STATE_DB_URL", "ORDINARY"):
+    for name in ("GH_TOKEN", "HF_TOKEN", "SOME_API_KEY", "ORDINARY"):
         monkeypatch.setenv(name, "made up")
     passed = ["HF_TOKEN", "SOME_API_KEY"]
     path = declare(fake={"pass_env": passed, "env": {"OWN": "1", "OWN_PASSWORD": "2"}})
-    try:
-        async with await load_mcp_tools(path, mcp_security=TRUSTED) as new:
-            was = await old(path, mcp_security=TRUSTED)
-            each = [t for t in (*new, *was) if t.function == "mcp__fake__env"]
-            first, second = [set(json.loads(await t.func_callable())) for t in each]
-    finally:
-        await MCPConnectionPool.cleanup()
-        MCPConnectionPool._configs.pop("fake", None)
-    assert {"HF_TOKEN", "ORDINARY", "OWN"} <= first
-    assert not {"GH_TOKEN", "SOME_API_KEY", "LIONAGI_STATE_DB_URL", "OWN_PASSWORD"} & first
-    # 1.x also asks the server to log little, since it shows what the server logs
-    quiet = {"LOG_LEVEL", "PYTHONWARNINGS", "FASTMCP_QUIET", "MCP_QUIET"}
-    assert first - quiet == second - quiet
+    async with await load_mcp_tools(path, mcp_security=TRUSTED) as tools:
+        (env,) = [t for t in tools if t.function == "mcp__fake__env"]
+        has = set(json.loads(await env.func_callable()))
+    assert {"HF_TOKEN", "ORDINARY", "OWN"} <= has
+    assert not {"GH_TOKEN", "SOME_API_KEY", "OWN_PASSWORD"} & has
 
 
 async def test_a_server_that_ended_is_started_again_by_the_next_call(declare, tmp_path):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import Any, Self
@@ -12,7 +13,6 @@ from pydantic_core import to_jsonable_python
 
 from lionagi.backends.mcp_client import MCPClient, MCPConnection, MCPError, handlers
 from lionagi.ln._env import _mcp_server_env
-from lionagi.ln._proc import env_without_state_db_url
 from lionagi.protocols.action.manager import qualified_mcp_name
 from lionagi.protocols.action.mcp_config import (
     MCPSecurityConfig,
@@ -191,7 +191,7 @@ def _connection(name: str, config: Any, security: MCPSecurityConfig) -> Callable
     if cwd is not None and not isinstance(cwd, str):
         raise ValueError("Config 'cwd' must be a string")
     granted = _pass_env_names(config.get("pass_env", []))
-    env = _mcp_server_env(env_without_state_db_url(), granted=granted)
+    env = _mcp_server_env(os.environ, granted=granted)
     env = _filter_env({**env, **config.get("env", {})}, security)
     return partial(MCPClient, "server", config["command"], args, env=env, cwd=cwd, timeout=timeout)
 

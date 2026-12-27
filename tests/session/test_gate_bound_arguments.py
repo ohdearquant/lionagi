@@ -81,36 +81,6 @@ async def test_gate_sees_callable_default_before_authorization(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-async def test_bound_kwargs_keep_flat_call_shape(is_async):
-    calls, seen = [], []
-
-    def access(path: str, mode: str = "read", **kwargs) -> str:
-        """Record explicit extras and the callable default."""
-        calls.append((path, mode, kwargs))
-        return mode
-
-    def gate(value):
-        if isinstance(value, ToolInvocation):
-            seen.append(deepcopy(value.arguments))
-        return True
-
-    async def async_gate(value):
-        return gate(value)
-
-    branch = Branch()
-    branch.register_tools([access])
-    session = Session(default_branch=branch)
-    session.gate(async_gate if is_async else gate)
-    result = await _act(branch, {"function": "access", "arguments": {"path": "p", "tag": "v"}})
-    await branch.drain_signals()
-
-    assert seen == [{"path": "p", "mode": "read", "tag": "v"}]
-    assert calls == [("p", "read", {"tag": "v"})]
-    assert result.output == "read"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "strict,explicit_mode,expected_call",
     [
@@ -316,38 +286,6 @@ def test_gate_copy_does_not_invoke_user_copy_hooks():
     assert view["nested"] is not invocation["nested"]
     assert invocation["nested"][0]["marker"] is marker
     assert view["nested"][0]["marker"] is marker
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("with_session", [False, True], ids=["standalone", "no-session-gate"])
-async def test_no_gate_preserves_argument_identity(with_session, monkeypatch):
-    seen = []
-    payload = ["before"]
-    arguments = {"payload": payload}
-
-    def access(payload: list) -> str:
-        """Mutate the same caller-owned list."""
-        payload.append("after")
-        return "done"
-
-    branch = Branch()
-    branch.register_tools([access])
-    session = Session(default_branch=branch) if with_session else None
-    manager_type = type(branch._action_manager)
-    original_invoke = manager_type.invoke
-
-    async def record_invoke(manager, request):
-        seen.append((request["arguments"] is arguments, request["arguments"]["payload"] is payload))
-        return await original_invoke(manager, request)
-
-    monkeypatch.setattr(manager_type, "invoke", record_invoke)
-    result = await _act(branch, {"function": "access", "arguments": arguments})
-    await branch.drain_signals()
-
-    assert seen == [(True, True)]
-    assert payload == ["before", "after"]
-    assert result.output == "done"
-    assert session is None or session.observer._gate is None
 
 
 @pytest.mark.asyncio

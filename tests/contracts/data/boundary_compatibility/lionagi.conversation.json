@@ -1,7 +1,7 @@
 {
   "environment_lookups": {
     "lionagi/conversation/model.py": [
-      "os.environ.get:key.variable"
+      "os.environ:name"
     ]
   },
   "package_exports": {

@@ -184,9 +184,9 @@ test-python-quarantine() {
 }
 
 # ---------------------------------------------------------------------------
-# Publication hygiene (docs/, docs/_archive/, notebooks/, cookbooks/, repo root)
+# Publication hygiene (docs/, docs/_archive/, repo root)
 #
-# Covers what can carry publication leaks: archived ADRs, notebooks, cookbooks,
+# Covers what can carry publication leaks: archived ADRs, a notebook among the docs,
 # and stray files dropped at the repo root (e.g. internal review scratch files).
 # ---------------------------------------------------------------------------
 
@@ -249,7 +249,7 @@ _hygiene_founder_name_scan() {
 }
 
 lint-hygiene() {
-  echo "==> publication hygiene lint (docs/notebooks/cookbooks/root + python source trees)"
+  echo "==> publication hygiene lint (docs/root + python source trees)"
   cd "$REPO_ROOT"
   local rc=0
   local scan_rc=0
@@ -263,7 +263,7 @@ lint-hygiene() {
   # covered by the same pass. Repo root is scanned at depth 1 only (its own
   # files), so this never descends into src/tests/benchmarks trees where
   # "lambda:" is overwhelmingly Python's own closure syntax.
-  local CONTENT_PATHS=(docs/ notebooks/ cookbooks/)
+  local CONTENT_PATHS=(docs/)
 
   echo "  checking absolute machine-local paths..."
   # Scanned across ALL file types, including .py — a hardcoded machine path
@@ -308,7 +308,7 @@ lint-hygiene() {
   # which is exactly what makes the source trees safe to scan and what the
   # narrower scope was leaving unscanned.
   if uv run python "$PY_HYGIENE_SCRIPT" \
-    docs/ notebooks/ cookbooks/ examples/ lionagi/ tests/ scripts/ benchmarks/ .github/; then
+    docs/ examples/ lionagi/ tests/ scripts/ benchmarks/ .github/; then
     :
   else
     scan_rc=$?
@@ -319,7 +319,7 @@ lint-hygiene() {
     fi
     if [ "$scan_rc" -gt "$rc" ]; then rc=$scan_rc; fi
   fi
-  if uv run python "$NOTEBOOK_HYGIENE_SCRIPT" notebooks/ cookbooks/; then
+  if uv run python "$NOTEBOOK_HYGIENE_SCRIPT" docs/; then
     :
   else
     scan_rc=$?
@@ -417,7 +417,7 @@ case "$cmd" in
     echo ""
     echo "Python:      lint-python, lint-quarantine, lint-data-files, fmt-python, test-python,"
     echo "             test-python-cov, test-python-quarantine"
-    echo "Hygiene:     lint-hygiene (publication leaks: docs/notebooks/cookbooks/root)"
+    echo "Hygiene:     lint-hygiene (publication leaks: docs/root)"
     echo "Composite:   lint (all linters), fmt (all formatters), ci (full pipeline)"
     ;;
   *)

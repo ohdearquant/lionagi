@@ -121,8 +121,8 @@ def _redact_value(key: str, value: Any) -> Any:
     key_lower = key.lower()
     # The legacy exact-match set stays for the names the shared predicate does
     # not classify (url/uri/dsn and friends); the predicate carries the
-    # credential vocabulary and separator folds, so a field Studio's richer
-    # projections withhold is withheld on this error path too.
+    # credential vocabulary and separator folds, so a field another caller
+    # withholds is withheld on this error path too.
     if key_lower in _SENSITIVE_KEYS or is_secret_field_name(key):
         if isinstance(value, str):
             location = key_lower in _LOCATION_KEYS or not is_secret_field_name(key)

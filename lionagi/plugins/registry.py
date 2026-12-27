@@ -10,7 +10,6 @@ from __future__ import annotations
 import sys
 import threading
 import types
-from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -43,14 +42,14 @@ class PluginState(str, Enum):
     CHANGED = "changed"
     INCOMPATIBLE = "incompatible"
     # Extensions beyond the core lifecycle vocabulary, so a broken/colliding
-    # bundle stays visible in `li plugin list` instead of vanishing silently.
+    # bundle stays visible in `PluginRegistry.list_plugins` instead of vanishing silently.
     INVALID = "invalid"
     COLLISION = "collision"
 
 
 @dataclass
 class PluginRecord:
-    """One plugin's resolved state — the row `li plugin list`/`info` render."""
+    """One plugin's resolved state, as ``PluginRegistry.list_plugins`` gives it."""
 
     name: str
     """Manifest `name:` field (the namespace), or the directory name when the manifest is invalid."""
@@ -89,13 +88,6 @@ class PluginActivationError(RuntimeError):
         return None
 
 
-_PROVIDER_WAIT_SECONDS = 1.0
-
-
-class _ProviderContentionError(PluginActivationError):
-    """A transient failure, including when it escapes another provider's import."""
-
-
 @dataclass
 class ToolTarget:
     """A plugin-declared tool resolved for a consumer (e.g. ``ActionManager``):
@@ -109,7 +101,7 @@ class ToolTarget:
 class _VerifiedTarget:
     plugin: DiscoveredPlugin
     module_path: str
-    attr: str | None
+    attr: str
     source_bytes: bytes
     source_hash: str
 
@@ -402,17 +394,15 @@ def _fresh_active_plugins(
     return active, tool_owners, by_name
 
 
-def _target_resolution_map(manifest: PluginManifest) -> dict[str, tuple[str, str | None]]:
+def _target_resolution_map(manifest: PluginManifest) -> dict[str, tuple[str, str]]:
     """Map each declared, activatable target string to ``(module_path,
-    attr_or_None)``, using the same ``parse_tool_target`` split the hashing
-    path uses. Only tools/providers are Python-importable; see docs/internals/runtime.md.
+    attr)``, using the same ``parse_tool_target`` split the hashing
+    path uses. Only tools are activated; see docs/internals/runtime.md.
     """
-    resolved: dict[str, tuple[str, str | None]] = {}
+    resolved: dict[str, tuple[str, str]] = {}
     for tool in manifest.capabilities.tools:
         path_part, callable_name = parse_tool_target(tool.target, label="tool target")
         resolved[tool.target] = (path_part, callable_name)
-    for provider in manifest.capabilities.providers:
-        resolved[provider.module] = (provider.module, None)
     return resolved
 
 
@@ -437,7 +427,7 @@ def _read_and_verify_target_bytes(
     if recorded_hash is None or recorded_hash != current_hash:
         raise PermissionError(
             f"{module_path!r} content does not match the trusted hash recorded for "
-            f"plugin {plugin_name!r} — re-run `li plugin trust {plugin_name}`"
+            f"plugin {plugin_name!r} — trust it again with lionagi.plugins.trust_plugin"
         )
     return source_bytes, current_hash
 
@@ -522,7 +512,7 @@ class PluginRegistry:
     @classmethod
     def active_agent_profile_files(cls) -> dict[str, tuple[str, Path]]:
         """``<plugin>/<name>`` -> (plugin name, absolute profile path), for
-        every ACTIVE plugin. Consumed by ``lionhub.orchestration.spawn``.
+        every ACTIVE plugin.
         """
         out: dict[str, tuple[str, Path]] = {}
         active, _, _ = _fresh_active_plugins(cls._ensure_loaded())
@@ -536,7 +526,7 @@ class PluginRegistry:
     @classmethod
     def active_playbook_files(cls) -> dict[str, tuple[str, Path]]:
         """``<plugin>/<name>`` -> (plugin name, absolute playbook path), for
-        every ACTIVE plugin. Consumed by ``lionhub.serve.cli.orchestrate``.
+        every ACTIVE plugin.
         """
         out: dict[str, tuple[str, Path]] = {}
         active, _, _ = _fresh_active_plugins(cls._ensure_loaded())
@@ -545,20 +535,6 @@ class PluginRegistry:
             for rel in fresh.manifest.capabilities.playbooks:
                 stem = Path(rel).stem.removesuffix(".playbook")
                 out[f"{plugin_name}/{stem}"] = (plugin_name, fresh.bundle_dir / rel)
-        return out
-
-    @classmethod
-    def active_provider_targets(cls) -> list[tuple[str, str]]:
-        """``(plugin_name, module)`` pairs for every declared provider
-        capability, across every live-eligible plugin. Consumed by
-        ``EndpointRegistry.match`` on a resolution miss; see docs/internals/runtime.md.
-        """
-        active, _, _ = _fresh_active_plugins(cls._ensure_loaded())
-        out: list[tuple[str, str]] = []
-        for plugin_name, fresh in active.items():
-            assert fresh.manifest is not None
-            for cap in fresh.manifest.capabilities.providers:
-                out.append((plugin_name, cap.module))
         return out
 
     @classmethod
@@ -574,7 +550,7 @@ class PluginRegistry:
             names = ", ".join(distinct_owners)
             msg = (
                 f"tool {tool_name!r} is declared by multiple enabled plugins "
-                f"({names}) — disable one with `li plugin disable <name>`"
+                f"({names}) — disable one with plugins.<name>.enabled: false in the user settings"
             )
             raise PluginToolCollisionError(tool_name, msg)
         if len(owner_names) != 1:
@@ -600,8 +576,8 @@ class PluginRegistry:
         if fresh is None:
             msg = (
                 f"plugin {plugin_name!r} is no longer trusted (the manifest or a "
-                f"declared file changed since the cached scan) — re-run "
-                f"`li plugin trust {plugin_name}` or `li plugin list` to refresh"
+                f"declared file changed since the cached scan) — trust it again with lionagi.plugins.trust_plugin, "
+                "or call PluginRegistry.reset() to read it afresh"
             )
             raise PluginActivationError(plugin_name, target, msg)
         assert fresh.manifest is not None
@@ -613,8 +589,8 @@ class PluginRegistry:
         if manifest.name != plugin_name or _trust_state(fresh) is not TrustState.TRUSTED:
             msg = (
                 f"plugin {plugin_name!r} is no longer trusted (the manifest or a "
-                f"declared file changed since the cached scan) — re-run "
-                f"`li plugin trust {plugin_name}` or `li plugin list` to refresh"
+                f"declared file changed since the cached scan) — trust it again with lionagi.plugins.trust_plugin, "
+                "or call PluginRegistry.reset() to read it afresh"
             )
             raise PluginActivationError(plugin_name, target, msg)
         tool_names = _tool_names(manifest)
@@ -644,15 +620,22 @@ class PluginRegistry:
                 names = ", ".join([plugin_name, *colliding_owners])
                 msg = (
                     f"tool {tool_name!r} is declared by multiple enabled plugins "
-                    f"({names}) — disable one with `li plugin disable <name>`"
+                    f"({names}) — disable one with plugins.<name>.enabled: false in the user settings"
                 )
                 raise PluginActivationError(plugin_name, target, msg)
+
+        if any(target == provider.module for provider in manifest.capabilities.providers):
+            msg = (
+                f"{target!r} of plugin {plugin_name!r} declares a provider, and lionagi 2 takes none from "
+                "a plugin: give the Branch a backend as its chat_model"
+            )
+            raise PluginActivationError(plugin_name, target, msg)
 
         resolution = _target_resolution_map(manifest)
         if target not in resolution:
             msg = (
                 f"target {target!r} is not declared by plugin {plugin_name!r}'s manifest "
-                "(only tool/provider targets can be activated)"
+                "(only tool targets can be activated)"
             )
             raise PluginActivationError(plugin_name, target, msg)
 
@@ -675,82 +658,34 @@ class PluginRegistry:
 
     @classmethod
     def activate_target(cls, plugin_name: str, target: str) -> Any:
-        """Stage 2: resolve a bundle-relative ``path.py:callable`` (or bare
-        ``path.py`` module) reference. Eligibility and trust are revalidated
+        """Stage 2: resolve a bundle-relative ``path.py:callable``
+        reference. Eligibility and trust are revalidated
         fresh on every call by rescanning only the requested plugin; the
         cached snapshot supplies its bundle-directory candidate, not a trust
         verdict. See docs/internals/runtime.md for the single-read and
         cache-key contract.
         """
         verified = cls._verified_target(plugin_name, target)
-        source_hash = verified.source_hash
-        # Only provider targets are modules. Direct activation and revalidation
-        # must give their decorators the same lifetime as a registry lookup.
-        if verified.attr is None:
-            from lionagi.service.connections.registry import EndpointRegistry
+        cache_key = (plugin_name, target, verified.source_hash)
+        if cache_key in cls._activation_errors:
+            raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
+        if cache_key in cls._activation_cache:
+            return cls._activation_cache[cache_key]
 
-            registry = EndpointRegistry
-        else:
-            registry = None
+        try:
+            module = _exec_bundle_module(
+                verified.source_bytes,
+                file_path=verified.plugin.bundle_dir / verified.module_path,
+                module_key=f"_lionagi_plugin_{plugin_name}__{verified.module_path.replace('/', '_')}",
+            )
+            result = getattr(module, verified.attr)
+        except Exception as exc:
+            detail = str(exc)
+            msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({verified.plugin.manifest_path}): {detail}"
+            # Retain the diagnostic without keeping the plugin exception's traceback and locals.
+            failure = (msg, (type(exc), detail))
+            cls._activation_errors[cache_key] = failure
+            raise PluginActivationError(plugin_name, target, *failure) from exc
 
-        cache_key = (plugin_name, target, source_hash)
-        slot = (
-            registry._provider_slot(plugin_name, target, source_hash) if registry else nullcontext()
-        )
-        with slot as busy:
-            if busy is not None:
-                if (
-                    busy.owner != threading.get_ident()
-                    and busy.done.wait(_PROVIDER_WAIT_SECONDS)
-                    and busy.published
-                    and busy.digest == source_hash
-                ):
-                    # A trust setting, manifest or target can change during the wait.
-                    current_hash = cls._verified_target(plugin_name, target).source_hash
-                    published = cls._activation_cache.get(cache_key)
-                    if current_hash == source_hash and published is not None:
-                        return published
-                msg = f"concurrent activation of {target!r} from plugin {plugin_name!r} did not publish a matching module"
-                raise _ProviderContentionError(plugin_name, target, msg)
-
-            if cache_key in cls._activation_errors:
-                raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
-            if cache_key in cls._activation_cache:
-                return cls._activation_cache[cache_key]
-
-            module_key = f"_lionagi_plugin_{plugin_name}__{verified.module_path.replace('/', '_')}"
-            module = None
-            try:
-                with (
-                    registry._registering_provider(plugin_name, target)
-                    if registry
-                    else nullcontext()
-                ):
-                    module = _exec_bundle_module(
-                        verified.source_bytes,
-                        file_path=verified.plugin.bundle_dir / verified.module_path,
-                        module_key=module_key,
-                    )
-                    result: Any = getattr(module, verified.attr) if verified.attr else module
-            except BaseException as exc:
-                # The module can finish executing and still lose an alias at publication.
-                if registry and module is not None and sys.modules.get(module_key) is module:
-                    del sys.modules[module_key]
-                if not isinstance(exc, Exception):
-                    raise
-                detail = str(exc)
-                msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({verified.plugin.manifest_path}): {detail}"
-                if isinstance(exc, _ProviderContentionError):
-                    raise _ProviderContentionError(plugin_name, target, msg) from exc
-                # Retain the diagnostic without keeping the plugin exception's traceback and locals.
-                failure = (msg, (type(exc), detail))
-                cls._activation_errors[cache_key] = failure
-                raise PluginActivationError(plugin_name, target, *failure) from exc
-
-            cls._activation_cache[cache_key] = result
-            return result
-
-    @staticmethod
-    def _is_provider_contention(error: PluginActivationError) -> bool:
-        """Match the exception class that signals a temporary provider conflict."""
-        return issubclass(type(error), _ProviderContentionError)
+        cls._activation_cache[cache_key] = result
+        return result

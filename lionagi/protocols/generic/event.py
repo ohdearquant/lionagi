@@ -11,7 +11,6 @@ from typing import Any, ClassVar
 from pydantic import Field, PrivateAttr, field_serializer
 
 from lionagi import ln
-from lionagi.ln.concurrency._compat import ExceptionGroup  # noqa: A004
 from lionagi.ln.types import not_sentinel
 from lionagi.utils import Unset, UnsetType, to_dict
 

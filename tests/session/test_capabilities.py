@@ -127,22 +127,6 @@ def test_revoke_clears_and_strips():
     assert "Base prompt." in sys_text
 
 
-def test_strip_leaves_unbalanced_markers_intact():
-    # If the begin marker is present without a matching end marker (truncated
-    # block, or the user's own prompt contains the marker text), stripping must
-    # NOT discard everything after it — that would corrupt the user's prompt.
-    from lionagi.session.branch import _strip_capability_block
-
-    text = f"Important user instructions.\n{CAP_BEGIN}\nhalf a block, no end"
-    assert _strip_capability_block(text) == text  # unchanged
-
-    # A balanced block is still removed cleanly.
-    balanced = f"Keep me.\n{CAP_BEGIN}\nblock body\n{CAP_END}\nKeep me too."
-    stripped = _strip_capability_block(balanced)
-    assert CAP_BEGIN not in stripped and CAP_END not in stripped
-    assert "Keep me." in stripped and "Keep me too." in stripped
-
-
 def test_grant_then_revoke_preserves_user_marker_text():
     # A user system prompt that happens to contain the begin marker is not
     # corrupted by a grant/revoke cycle when its block is balanced.

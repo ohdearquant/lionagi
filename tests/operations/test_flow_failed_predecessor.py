@@ -12,28 +12,13 @@ import pytest
 from lionagi.operations import flow
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.protocols.types import EventStatus
-from lionagi.service.connections.endpoint import Endpoint
-from lionagi.service.connections.endpoint_config import EndpointConfig
-from lionagi.service.imodel import iModel
 from lionagi.session.branch import Branch
 from lionagi.session.session import Session
 
 
 def _session_with_ops(**ops):
-    """A Session whose default branch resolves the given named operations.
-
-    The branch is given a generic endpoint, so building it resolves no provider.
-    """
-    endpoint = Endpoint(
-        EndpointConfig(
-            name="generic",
-            provider="generic",
-            endpoint="chat",
-            auth_type="none",
-            kwargs={"model": "sample-model"},
-        )
-    )
-    branch = Branch(name="root", chat_model=iModel(endpoint=endpoint))
+    """A Session whose default branch resolves the given named operations."""
+    branch = Branch(name="root", chat_model=lambda view: "an answer")
     session = Session(default_branch=branch)
     for name, fn in ops.items():
         session.register_operation(name, fn)

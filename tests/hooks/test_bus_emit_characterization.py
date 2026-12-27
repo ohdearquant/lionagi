@@ -25,7 +25,7 @@ import logging
 import pytest
 
 from lionagi.hooks import HookBus, HookPoint, HookSignal, StopHook
-from lionagi.hooks.bus import _current_emitting_bus
+from lionagi.hooks.bus import _emitting_bus
 from lionagi.session.observer import SessionObserver
 
 BLOCKING_POINTS = (HookPoint.TOOL_PRE, HookPoint.USER_PROMPT_SUBMIT)
@@ -204,14 +204,14 @@ async def test_the_record_holds_the_emitted_arguments_after_a_handler_changes_it
 async def test_the_emitting_bus_is_visible_to_observational_handlers_only():
     bus = HookBus()
     seen: list[HookBus | None] = []
-    bus.on(HookPoint.SESSION_START, lambda **_kwargs: seen.append(_current_emitting_bus()))
-    bus.on(HookPoint.TOOL_PRE, lambda **_kwargs: seen.append(_current_emitting_bus()))
+    bus.on(HookPoint.SESSION_START, lambda **_kwargs: seen.append(_emitting_bus.get()))
+    bus.on(HookPoint.TOOL_PRE, lambda **_kwargs: seen.append(_emitting_bus.get()))
 
     await bus.emit(HookPoint.SESSION_START)
     await bus.emit(HookPoint.TOOL_PRE)
 
     assert seen == [bus, None]
-    assert _current_emitting_bus() is None
+    assert _emitting_bus.get() is None
 
 
 # ── StopHook ─────────────────────────────────────────────────────────────────
@@ -511,7 +511,7 @@ async def test_a_failure_outside_the_exception_hierarchy_escapes_every_profile(p
     assert calls == []
     assert [r for r in caplog.records if r.name == "lionagi.hooks"] == []
     assert obs.by_type(HookSignal) == []
-    assert _current_emitting_bus() is None
+    assert _emitting_bus.get() is None
 
 
 # ── cancellation ─────────────────────────────────────────────────────────────
@@ -549,7 +549,7 @@ async def test_emitter_cancellation_propagates_from_the_awaited_handler_and_leav
     assert calls == ["cancelled inside the handler"]
     assert [r for r in caplog.records if r.name == "lionagi.hooks"] == []
     assert obs.by_type(HookSignal) == []
-    assert _current_emitting_bus() is None
+    assert _emitting_bus.get() is None
 
 
 @pytest.mark.parametrize("point", (HookPoint.SESSION_START, HookPoint.TOOL_PRE))
@@ -596,7 +596,7 @@ async def test_a_handler_raising_cancellation_stops_the_chain_and_is_never_logge
     assert calls == []
     assert [r for r in caplog.records if r.name == "lionagi.hooks"] == []
     assert obs.by_type(HookSignal) == []
-    assert _current_emitting_bus() is None
+    assert _emitting_bus.get() is None
 
 
 # ── slow handlers ────────────────────────────────────────────────────────────
