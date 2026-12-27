@@ -59,6 +59,8 @@ dev = [
     # Tests that pass a msgspec Struct through the structural helpers; lionagi
     # accepts one when msgspec is installed and works without it.
     "msgspec>=0.20.0",
+    # Tests of what an MCP tool schema admits ask a validator what it accepts.
+    "jsonschema>=4.26.0",
     # Tests that serve TLS on the loopback address make their own certificate.
     "cryptography>=50.0.0",
 ]

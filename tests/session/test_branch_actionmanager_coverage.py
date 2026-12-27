@@ -1,0 +1,380 @@
+# Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+import pytest
+
+from lionagi.protocols.action.manager import ActionManager
+from lionagi.protocols.action.tool import Tool
+from lionagi.protocols.messages.action_request import (
+    ActionRequest,
+    ActionRequestContent,
+)
+from lionagi.protocols.messages.manager import MessageManager
+from lionagi.session.branch import Branch
+
+# Test tools
+
+
+def add(a: int, b: int) -> int:
+    """Add two integers."""
+    return a + b
+
+
+def multiply(x: int, y: int) -> int:
+    """Multiply two integers."""
+    return x * y
+
+
+def greet(name: str) -> str:
+    """Return a greeting string."""
+    return f"Hello, {name}!"
+
+
+# Fixtures
+
+
+@pytest.fixture
+def plain_branch():
+    return Branch()
+
+
+@pytest.fixture
+def system_branch():
+    return Branch(system="You are helpful.")
+
+
+@pytest.fixture
+def branch_with_tools():
+    return Branch(tools=[add, multiply])
+
+
+@pytest.fixture
+def action_manager():
+    return ActionManager()
+
+
+@pytest.fixture
+def populated_manager():
+    m = ActionManager()
+    m.register_tool(add)
+    return m
+
+
+# Branch tests
+
+
+class TestBranchSystemMessage:
+    def test_system_message_stored(self, system_branch):
+        assert system_branch.system is not None
+
+    def test_system_message_content(self, system_branch):
+        assert "You are helpful." in system_branch.system.rendered
+
+    def test_system_message_in_messages(self, system_branch):
+        assert len(system_branch.messages) == 1
+
+    def test_no_system_message_by_default(self, plain_branch):
+        assert plain_branch.system is None
+        assert len(plain_branch.messages) == 0
+
+
+class TestBranchProperties:
+    def test_msgs_returns_message_manager(self, plain_branch):
+        assert isinstance(plain_branch.msgs, MessageManager)
+
+    def test_tools_dict(self, branch_with_tools):
+        assert isinstance(plain_branch := branch_with_tools, Branch)
+        assert isinstance(branch_with_tools.tools, dict)
+
+
+class TestBranchMessages:
+    def test_messages_is_iterable(self, system_branch):
+        msgs = list(system_branch.messages)
+        assert len(msgs) == 1
+
+    def test_message_has_role(self, system_branch):
+        msg = list(system_branch.messages)[0]
+        from lionagi.protocols.messages.base import MessageRole
+
+        assert msg.role == MessageRole.SYSTEM
+
+    def test_empty_messages(self, plain_branch):
+        msgs = list(plain_branch.messages)
+        assert msgs == []
+
+
+class TestBranchRegisterTools:
+    def test_register_duplicate_raises(self, plain_branch):
+        plain_branch.register_tools(add)
+        with pytest.raises(ValueError, match="already registered"):
+            plain_branch.register_tools(add)
+
+
+class TestBranchClone:
+    def test_clone_returns_branch(self, system_branch):
+        cloned = system_branch.clone()
+        assert isinstance(cloned, Branch)
+
+    def test_clone_has_different_id(self, system_branch):
+        cloned = system_branch.clone()
+        assert cloned.id != system_branch.id
+
+    def test_clone_messages_are_independent(self, system_branch):
+        cloned = system_branch.clone()
+        original_count = len(cloned.messages)
+        system_branch.msgs.add_message(instruction="extra instruction")
+        assert len(cloned.messages) == original_count
+
+    def test_clone_has_system_message(self, system_branch):
+        cloned = system_branch.clone()
+        assert cloned.system is not None
+
+    def test_clone_invalid_sender_raises(self, system_branch):
+        with pytest.raises(ValueError):
+            system_branch.clone(sender="not-a-valid-id")
+
+
+class TestBranchSerialization:
+    def test_to_dict_returns_dict(self, plain_branch):
+        d = plain_branch.to_dict()
+        assert isinstance(d, dict)
+
+    def test_to_dict_has_messages_key(self, plain_branch):
+        d = plain_branch.to_dict()
+        assert "messages" in d
+
+    def test_to_dict_has_model_keys(self, plain_branch):
+        d = plain_branch.to_dict()
+        assert "chat_model" in d
+        if plain_branch.parse_model is not plain_branch.chat_model:
+            assert "parse_model" in d
+
+    def test_roundtrip_plain_branch(self, plain_branch):
+        d = plain_branch.to_dict()
+        restored = Branch.from_dict(d)
+        assert isinstance(restored, Branch)
+        assert len(restored.messages) == len(plain_branch.messages)
+
+    def test_roundtrip_system_branch(self, system_branch):
+        d = system_branch.to_dict()
+        restored = Branch.from_dict(d)
+        assert isinstance(restored, Branch)
+        assert len(restored.messages) >= 1
+
+    def test_to_dict_with_system_includes_system(self, system_branch):
+        d = system_branch.to_dict()
+        assert "system" in d
+
+    def test_to_dict_metadata_field(self, plain_branch):
+        d = plain_branch.to_dict()
+        assert "metadata" in d
+
+
+# ActionManager tests
+
+
+class TestActionManagerInit:
+    def test_empty_init(self):
+        m = ActionManager()
+        assert isinstance(m.registry, dict)
+        assert len(m.registry) == 0
+
+    def test_init_with_tool(self):
+        m = ActionManager(add)
+        assert "add" in m.registry
+
+    def test_init_with_multiple_tools(self):
+        m = ActionManager(add, multiply)
+        assert "add" in m.registry
+        assert "multiply" in m.registry
+
+    def test_registry_is_dict(self, action_manager):
+        assert isinstance(action_manager.registry, dict)
+
+
+class TestActionManagerRegisterTool:
+    def test_register_callable(self, action_manager):
+        action_manager.register_tool(add)
+        assert "add" in action_manager.registry
+
+    def test_tool_name_matches_function_name(self, action_manager):
+        action_manager.register_tool(add)
+        tool = action_manager.registry["add"]
+        assert tool.function == "add"
+
+    def test_register_returns_none(self, action_manager):
+        result = action_manager.register_tool(add)
+        assert result is None
+
+    def test_registered_tool_is_tool_instance(self, action_manager):
+        action_manager.register_tool(add)
+        assert isinstance(action_manager.registry["add"], Tool)
+
+    def test_duplicate_raises_value_error(self, action_manager):
+        action_manager.register_tool(add)
+        with pytest.raises(ValueError, match="already registered"):
+            action_manager.register_tool(add)
+
+    def test_duplicate_with_update_overwrites(self, action_manager):
+        action_manager.register_tool(add)
+        action_manager.register_tool(add, update=True)
+        assert "add" in action_manager.registry
+
+    def test_invalid_type_raises_type_error(self, action_manager):
+        with pytest.raises(TypeError):
+            action_manager.register_tool(123)  # not a callable, Tool, or dict
+
+
+class TestActionManagerRegisterTools:
+    def test_register_list_of_two(self, action_manager):
+        action_manager.register_tools([add, multiply])
+        assert "add" in action_manager.registry
+        assert "multiply" in action_manager.registry
+
+    def test_register_list_of_three(self, action_manager):
+        action_manager.register_tools([add, multiply, greet])
+        assert len(action_manager.registry) == 3
+
+    def test_register_single_item_list(self, action_manager):
+        action_manager.register_tools([add])
+        assert "add" in action_manager.registry
+
+    def test_register_single_non_list(self, action_manager):
+        action_manager.register_tools(add)
+        assert "add" in action_manager.registry
+
+
+class TestActionManagerContains:
+    def test_contains_by_string(self, populated_manager):
+        assert "add" in populated_manager
+
+    def test_not_contains_by_string(self, populated_manager):
+        assert "nonexistent" not in populated_manager
+
+    def test_contains_by_callable(self, populated_manager):
+        assert add in populated_manager
+
+    def test_contains_by_tool_object(self, populated_manager):
+        tool = populated_manager.registry["add"]
+        assert tool in populated_manager
+
+    def test_not_contains_unregistered_callable(self, populated_manager):
+        assert multiply not in populated_manager
+
+
+class TestActionManagerMatchTool:
+    def test_match_tool_with_dict(self, populated_manager):
+        fc = populated_manager.match_tool({"function": "add", "arguments": {"a": 1, "b": 2}})
+        assert fc is not None
+
+    def test_match_tool_returns_function_calling(self, populated_manager):
+        from lionagi.protocols.action.function_calling import FunctionCalling
+
+        fc = populated_manager.match_tool({"function": "add", "arguments": {"a": 1, "b": 2}})
+        assert isinstance(fc, FunctionCalling)
+
+    def test_match_tool_function_name(self, populated_manager):
+        fc = populated_manager.match_tool({"function": "add", "arguments": {"a": 1, "b": 2}})
+        assert fc.function == "add"
+
+    def test_match_unknown_raises(self, populated_manager):
+        with pytest.raises(ValueError, match="not registered"):
+            populated_manager.match_tool({"function": "unknown", "arguments": {}})
+
+    def test_match_tool_with_action_request(self, populated_manager):
+        from lionagi.protocols.action.function_calling import FunctionCalling
+
+        content = ActionRequestContent(function="add", arguments={"a": 3, "b": 4})
+        req = ActionRequest(content=content)
+        fc = populated_manager.match_tool(req)
+        assert isinstance(fc, FunctionCalling)
+        assert fc.function == "add"
+
+    def test_match_tool_unsupported_type_raises(self, populated_manager):
+        with pytest.raises(TypeError):
+            populated_manager.match_tool("add")  # string not accepted
+
+
+class TestActionManagerGetToolSchema:
+    def test_get_schema_true_returns_all(self, populated_manager):
+        result = populated_manager.get_tool_schema(True)
+        assert "tools" in result
+        assert isinstance(result["tools"], list)
+        assert len(result["tools"]) == 1
+
+    def test_get_schema_false_returns_empty(self, populated_manager):
+        result = populated_manager.get_tool_schema(False)
+        assert result == []
+
+    def test_get_schema_by_string_has_function_key(self, populated_manager):
+        result = populated_manager.get_tool_schema("add")
+        assert "tools" in result
+        schema = result["tools"]
+        assert "function" in schema
+
+    def test_get_schema_function_has_name(self, populated_manager):
+        result = populated_manager.get_tool_schema("add")
+        schema = result["tools"]
+        assert schema["function"]["name"] == "add"
+
+    def test_get_schema_function_has_parameters(self, populated_manager):
+        result = populated_manager.get_tool_schema("add")
+        schema = result["tools"]
+        assert "parameters" in schema["function"]
+
+    def test_schema_list_property(self, populated_manager):
+        schemas = populated_manager.schema_list
+        assert isinstance(schemas, list)
+        assert len(schemas) == 1
+
+    def test_get_schema_unknown_string_raises(self, populated_manager):
+        with pytest.raises(ValueError):
+            populated_manager.get_tool_schema("nonexistent")
+
+    def test_get_schema_auto_register_callable(self, action_manager):
+        result = action_manager.get_tool_schema(add, auto_register=True)
+        assert "tools" in result
+        assert "add" in action_manager.registry
+
+    def test_get_schema_no_auto_register_raises(self, action_manager):
+        with pytest.raises(ValueError):
+            action_manager.get_tool_schema(add, auto_register=False)
+
+
+class TestActionManagerInvoke:
+    @pytest.mark.asyncio
+    async def test_invoke_with_dict(self, populated_manager):
+        fc = await populated_manager.invoke({"function": "add", "arguments": {"a": 2, "b": 3}})
+        assert fc.execution is not None
+        assert fc.execution.response == 5
+
+    @pytest.mark.asyncio
+    async def test_invoke_add_result(self, populated_manager):
+        fc = await populated_manager.invoke({"function": "add", "arguments": {"a": 10, "b": 20}})
+        assert fc.execution.response == 30
+
+    @pytest.mark.asyncio
+    async def test_invoke_with_action_request(self, populated_manager):
+        content = ActionRequestContent(function="add", arguments={"a": 2, "b": 3})
+        req = ActionRequest(content=content)
+        fc = await populated_manager.invoke(req)
+        assert fc.execution.response == 5
+
+    @pytest.mark.asyncio
+    async def test_invoke_multiply(self):
+        m = ActionManager()
+        m.register_tool(multiply)
+        fc = await m.invoke({"function": "multiply", "arguments": {"x": 4, "y": 5}})
+        assert fc.execution.response == 20
+
+    @pytest.mark.asyncio
+    async def test_invoke_returns_function_calling(self, populated_manager):
+        from lionagi.protocols.action.function_calling import FunctionCalling
+
+        fc = await populated_manager.invoke({"function": "add", "arguments": {"a": 1, "b": 1}})
+        assert isinstance(fc, FunctionCalling)
+
+    @pytest.mark.asyncio
+    async def test_invoke_unknown_tool_raises_or_errors(self, populated_manager):
+        with pytest.raises(ValueError):
+            await populated_manager.invoke({"function": "unknown", "arguments": {}})

@@ -163,9 +163,3 @@ def ensure_lionagi_dir(path: Path) -> Path:
     """Create *path* (with parents) if missing; the creation boundary for `.lionagi/` topology."""
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-# Agent profile files: `<agents_dir>/<name>/<name>.md` or `<agents_dir>/<name>.md`.
-
-
-# Private alias for callers that imported the old name.

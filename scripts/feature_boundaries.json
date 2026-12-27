@@ -1003,6 +1003,10 @@
       "layer": "root",
       "owner": "development"
     },
+    "jsonschema": {
+      "layer": "root",
+      "owner": "testing"
+    },
     "mkdocs": {
       "layer": "root",
       "owner": "documentation"

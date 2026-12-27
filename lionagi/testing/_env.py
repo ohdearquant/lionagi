@@ -10,8 +10,6 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-# Re-exported from the endpoint module so import paths stay shallow.
-
 ENV_PROVIDER = "LIONAGI_CHAT_PROVIDER"
 ENV_MODEL = "LIONAGI_CHAT_MODEL"
 ENV_SCRIPT_PATH = "LIONAGI_TEST_SCRIPT"

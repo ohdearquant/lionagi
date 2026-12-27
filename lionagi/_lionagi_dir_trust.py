@@ -11,6 +11,9 @@ refuses, naming the file, and never skips the file to carry on without it.
 The record and the setting live in the user settings file, ``settings.yaml`` in ``LIONAGI_HOME``
 (``lionagi._settings.user_settings_path``). Only the CLI's trust step writes the record. The
 user-level ``~/.lionagi`` is never gated.
+
+The MCP server, ``li`` and the profiles and playbooks they read ship with lionagi 1.x. Here the check
+guards the project settings layer, in a program that such a run starts.
 """
 
 from __future__ import annotations
