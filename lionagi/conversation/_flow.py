@@ -8,7 +8,8 @@ from contextlib import aclosing, asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from lionagi.runtime.actor import ending_of, error_text, seen_through
+from lionagi.runtime._waits import finished, seen_through
+from lionagi.runtime.actor import ending_of, error_text
 
 from ._chat import Admission, admitted, entered
 from ._operation import Feed, given
@@ -73,8 +74,10 @@ async def _recorded(
     async with admitted(branch) as held:
         admission = Admission(branch, held.outer or held)
         flow = admission.run = uuid4().hex
-        await store.open_flow(flow, session.name, f"session-{session.id}")
+        cancelled = await seen_through(store.open_flow(flow, session.name, f"session-{session.id}"))
         try:
+            if cancelled is not None:
+                raise cancelled
             with entered(admission):
                 executor._flow = Flow(admission)
                 yield
@@ -83,9 +86,7 @@ async def _recorded(
             if cancelled is not None and not isinstance(error, asyncio.CancelledError):
                 raise cancelled from error
             raise
-        cancelled = await seen_through(store.close_flow(flow, "success", executor._outline()))
-        if cancelled is not None:
-            raise cancelled
+        await finished(store.close_flow(flow, "success", executor._outline()))
 
 
 async def _closed_with(

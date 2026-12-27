@@ -419,3 +419,21 @@ def test_a_sqlite_file_that_takes_no_write_is_unavailable_until_it_does(tmp_path
         asyncio.run(s.open_flow("g", "room again", "clerk"))
         assert asyncio.run(s.result("f"))["profile"] == "flow:free"
         assert asyncio.run(s.result("g"))["profile"] == "flow:room again"
+
+
+def test_a_sqlite_file_that_ends_no_transaction_is_unavailable(tmp_path):
+    class Stuck:
+        in_transaction = True
+
+        def execute(self, sql, *args):
+            if sql == "ROLLBACK":
+                raise sqlite3.OperationalError("disk I/O error")
+            return conn.execute(sql, *args)
+
+    with SqliteStore(tmp_path / "runs.db") as s:
+        conn, s._conn = s._conn, Stuck()
+        with pytest.raises(StoreError, match="disk I/O error") as e:
+            asyncio.run(s.close_flow("none", "success", None))  # refused, and then not rolled back
+        s._conn = conn
+        assert e.value.kind == "unavailable"
+        assert isinstance(e.value.__cause__, StoreError) and e.value.__cause__.kind == "not_found"

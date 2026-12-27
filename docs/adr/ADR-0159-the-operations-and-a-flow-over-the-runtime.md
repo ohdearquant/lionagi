@@ -321,8 +321,12 @@ unchanged.
 through a second cancel (ADR-0149 C4), and the write that closes its row did not. A cancel scope of `anyio`, which a
 flow uses for its operations, cancels again at every wait. So a cancelled flow had its own row closed and left the
 rows of its operations open. The runtime now sees these writes through as it does the commands: the row is written
-first and the cancel is raised after it. A cancel that comes as a run or a flow closes no longer cuts the write. A
-store that never answers holds the caller for as long, so a store over a network has a time limit of its own.
+first and the cancel is raised after it. A cancel that comes as a run or a flow closes no longer cuts the write.
+
+A cancel that came as a row was opened left it open too. `SqliteStore` writes on a thread, which a cancel does not
+stop: the row was written and nobody closed it. The write that opens the row of a run, a flow or a model's call is now
+seen through as well, and the row is closed as cancelled before the cancel is raised. A store that never answers
+holds the caller for as long, so a store over a network has a time limit of its own.
 
 **What a store does not take is a `StoreError` (Amendment 3).** `SqliteStore` raised `sqlite3.OperationalError` when
 its file was locked or the disk was full, and a flow read that as the failure of one operation and went on. It raises

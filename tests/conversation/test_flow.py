@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import sqlite3
+import time
 from contextlib import aclosing, nullcontext
 
 import anyio
@@ -671,6 +673,29 @@ async def test_a_cancel_that_comes_as_a_flow_closes_waits_for_its_row(stops, mon
     assert await session.default_branch.chat("again") == "re: again"
 
 
+async def test_a_flow_cancelled_as_its_row_is_written_runs_nothing(monkeypatch):
+    gate = Gate()
+    session, store = a_session(gate)
+    begun, free, keeps = asyncio.Event(), asyncio.Event(), store.open_flow
+
+    async def slow(*args, **given):
+        await keeps(*args, **given)
+        begun.set()
+        await free.wait()
+
+    monkeypatch.setattr(store, "open_flow", slow)
+    task = asyncio.create_task(session.flow(graph(one=asks("one"))))
+    await asyncio.wait_for(begun.wait(), 5)
+    task.cancel()
+    await settle()
+    assert not task.done()
+    free.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert (await store.flow())[0] == "cancelled" and await store.told() == []
+    assert gate.asked == []
+
+
 async def test_a_full_disk_stops_the_flow(tmp_path):
     asked = []
 
@@ -684,3 +709,47 @@ async def test_a_full_disk_stops_the_flow(tmp_path):
         with pytest.raises(StoreError, match="full") as raised:
             await session.flow(graph(one=asks("one"), two=asks("two", "one")))
     assert raised.value.kind == "unavailable" and len(asked) == 1
+
+
+async def test_a_file_that_ends_no_transaction_stops_the_flow(tmp_path):
+    asked = []
+
+    class Stuck:
+        in_transaction = True
+
+        def execute(self, sql, *args):
+            if sql in ("ROLLBACK", "COMMIT"):
+                raise sqlite3.OperationalError("disk I/O error")
+            return conn.execute(sql, *args)
+
+    def breaks(view):
+        asked.append(view[-1].content)
+        store._conn = Stuck()
+        return "one"
+
+    with OnDisk(tmp_path / "runs.db") as store:
+        conn = store._conn
+        session, _ = a_session(breaks, store)
+        with pytest.raises(StoreError, match="disk I/O error") as raised:
+            await session.flow(graph(one=asks("one"), two=asks("two", "one")))
+        store._conn = conn
+    assert raised.value.kind == "unavailable" and len(asked) == 1
+
+
+class Slow(OnDisk):
+    def _run(self, fn, write):
+        time.sleep(0.02)
+        return super()._run(fn, write)
+
+
+async def test_a_flow_cancelled_at_any_moment_leaves_no_row_open(tmp_path):
+    with Slow(tmp_path / "runs.db") as store:
+        for after in range(5, 250, 20):
+            session, _ = a_session(store=store)
+            task = asyncio.create_task(session.flow(graph(one=asks("one"), two=asks("two"))))
+            await asyncio.wait({task}, timeout=after / 1000)
+            task.cancel()
+            await asyncio.wait({task})
+        assert len(ends(store)) > 12 and None not in {outcome for _, outcome in ends(store)}
+        left = "SELECT (SELECT COUNT(*) FROM calls WHERE status = 'open'), COUNT(*) FROM steps WHERE outcome IS NULL"
+        assert tuple(store._conn.execute(left).fetchone()) == (0, 0)

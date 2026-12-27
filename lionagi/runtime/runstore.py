@@ -805,10 +805,14 @@ class SqliteStore(_TableStore):
                 out = fn(_SqliteRows(conn))
                 conn.execute("COMMIT")
             except BaseException as e:
-                if conn.in_transaction:  # SQLite may have rolled it back itself, on a full disk say
-                    conn.execute("ROLLBACK")
-                if isinstance(e, sqlite3.Error):
-                    raise StoreError(f"the store at {self.path}: {e}", "unavailable") from e
+                failed = e if isinstance(e, sqlite3.Error) else None
+                try:
+                    if conn.in_transaction:  # SQLite may have ended it itself, on a full disk say
+                        conn.execute("ROLLBACK")
+                except sqlite3.Error as unended:
+                    failed = failed or unended
+                if failed is not None:
+                    raise StoreError(f"the store at {self.path}: {failed}", "unavailable") from e
                 raise
             return out
 
