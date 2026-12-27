@@ -1,48 +1,100 @@
 name: Deploy Documentation
 
+# One site holds both lines: 1.x, the default install, at its root, and 2.0 under /2.0/.
+# This file is the same on both branches, so a push to either builds the whole site.
 on:
   push:
     branches:
       - main
+      - release/1.x
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
-# gh-deploy force-pushes gh-pages; concurrent runs race on the ref and the
-# loser fails with "cannot lock ref". Only the newest commit's docs matter.
+# The deploy pushes gh-pages; concurrent runs race on the ref and the loser is
+# refused. Only the newest commit's docs matter.
 concurrency:
   group: docs-deploy
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # Runs the code of both branches and of their dependencies, so it holds no token that can write.
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: release/1.x
+          path: v1
           fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: v2
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-          cache: "pip"
 
-      - name: Install dependencies
+      - name: Install uv
+        run: pip install uv
+
+      - name: Build the 1.x documentation strictly
+        working-directory: v1
         run: |
-          pip install uv
-          uv venv
-          source .venv/bin/activate
-          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> $GITHUB_ENV
-          echo "$GITHUB_WORKSPACE/.venv/bin" >> $GITHUB_PATH
           uv sync --frozen --all-extras
+          uv run --frozen --all-extras pytest -n0 tests/docs
+          uv run --frozen --all-extras mkdocs build --strict --site-dir "$RUNNER_TEMP/site"
 
-      - name: Validate documentation contracts
-        run: uv run pytest -n0 tests/docs
+      - name: Build the 2.0 documentation strictly
+        working-directory: v2
+        run: |
+          uv sync --frozen --all-extras
+          uv run --frozen --all-extras pytest -n0 tests/docs
+          uv run --frozen --all-extras mkdocs build --strict --site-dir "$RUNNER_TEMP/site/2.0"
 
-      - name: Build documentation strictly
-        run: uv run mkdocs build --strict --site-dir /tmp/lionagi-docs-site
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs nothing but git on the files the build made.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+
+      - name: Take away the site that is there
+        run: git rm -r --quiet --ignore-unmatch .
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: .
 
       - name: Deploy documentation
-        run: uv run mkdocs gh-deploy --strict --force
+        run: |
+          test -f index.html && test -f 2.0/index.html
+          touch .nojekyll
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The site is the same."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
+          git commit --quiet --message "Deploy documentation"
+          git push origin HEAD:gh-pages
