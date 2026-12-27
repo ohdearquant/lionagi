@@ -7,9 +7,10 @@ import ast
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
 import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -396,3 +397,43 @@ def test_a_store_error_names_one_kind_of_its_set():
     assert StoreError("bad").kind == "invalid"
     with pytest.raises(ValueError, match="not one of not_found, conflict, invalid"):
         StoreError("x", "missing")
+
+
+def test_a_sqlite_file_that_takes_no_write_is_unavailable_until_it_does(tmp_path):
+    path = tmp_path / "runs.db"
+    with SqliteStore(path) as s, closing(sqlite3.connect(path, isolation_level=None)) as other:
+        s._conn.execute("PRAGMA busy_timeout=1")
+        other.execute("BEGIN IMMEDIATE")
+        with pytest.raises(StoreError, match="runs.db: database is locked") as e:
+            asyncio.run(s.open_flow("f", "locked", "clerk"))
+        assert e.value.kind == "unavailable"
+        assert isinstance(e.value.__cause__, sqlite3.OperationalError)
+        other.execute("ROLLBACK")
+        asyncio.run(s.open_flow("f", "free", "clerk"))
+
+        s._conn.execute("PRAGMA max_page_count=1")  # no page more than it has
+        with pytest.raises(StoreError, match="full") as e:
+            asyncio.run(s.open_flow("g", "x" * 100_000, "clerk"))
+        assert e.value.kind == "unavailable"
+        s._conn.execute("PRAGMA max_page_count=100000")
+        asyncio.run(s.open_flow("g", "room again", "clerk"))
+        assert asyncio.run(s.result("f"))["profile"] == "flow:free"
+        assert asyncio.run(s.result("g"))["profile"] == "flow:room again"
+
+
+def test_a_sqlite_file_that_ends_no_transaction_is_unavailable(tmp_path):
+    class Stuck:
+        in_transaction = True
+
+        def execute(self, sql, *args):
+            if sql == "ROLLBACK":
+                raise sqlite3.OperationalError("disk I/O error")
+            return conn.execute(sql, *args)
+
+    with SqliteStore(tmp_path / "runs.db") as s:
+        conn, s._conn = s._conn, Stuck()
+        with pytest.raises(StoreError, match="disk I/O error") as e:
+            asyncio.run(s.close_flow("none", "success", None))  # refused, and then not rolled back
+        s._conn = conn
+        assert e.value.kind == "unavailable"
+        assert isinstance(e.value.__cause__, StoreError) and e.value.__cause__.kind == "not_found"

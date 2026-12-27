@@ -205,11 +205,15 @@ class _Acting:
                     feed=self._feed,
                 )
 
+            limit = getattr(model, "max_input_tokens", None)
+            # old results leave the view well before the limit ends the run
+            folds = RunRequest.view_budget
             request = RunRequest(
                 prepare=prepare,
                 answer=True,
                 **self._bounds,
-                context_budget=getattr(model, "max_input_tokens", None),
+                context_budget=limit,
+                view_budget=folds if limit is None else min(folds, limit // 2),
                 step=step,
             )
             profile = Profile("run", specs=frozenset(self._tools) | self._view.keys())

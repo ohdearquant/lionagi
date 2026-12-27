@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from . import lndl
+from ._waits import finished, seen_through
 from .bus import Bus
 from .lndl import (
     LIMIT,
@@ -1107,9 +1108,13 @@ class Actor:
                 await self.store.flush(
                     run
                 )  # every entry so far is a row before this call goes (C1)
-                call = run.last_call = await self.store.call_open(
-                    run, turn_no, _model(backend), view
+                opening = asyncio.ensure_future(
+                    self.store.call_open(run, turn_no, _model(backend), view)
                 )
+                cancelled = await seen_through(opening)
+                call = run.last_call = opening.result()
+                if cancelled is not None:  # raised once the call has its name, so it is closed
+                    raise cancelled
                 text = backend(messages)
                 if inspect.isawaitable(text):
                     run.call = asyncio.ensure_future(text)
@@ -1130,7 +1135,7 @@ class Actor:
                                 "the person cut this turn short: its call was abandoned, no message came of it",
                                 turn=turn_no,
                             )
-                        await self.store.call_close(run, call, status="cut")
+                        await finished(self.store.call_close(run, call, status="cut"))
                         call = None
                         if plain and request.wait is None:  # no other turn to go on with
                             run.outcome = Stopped(turn_no)
@@ -1172,14 +1177,16 @@ class Actor:
                 )
                 counted = isinstance(reported, int) and not isinstance(reported, bool)
                 priced = figure is not None and not math.isnan(figure)  # a row keeps only a figure
-                await self.store.call_close(
-                    run,
-                    call,
-                    status="refused" if refused else "ok",
-                    reply_seq=m.seq,
-                    tokens_in=reported if counted else None,
-                    cost=figure if priced else None,
-                    error=refused,
+                await finished(
+                    self.store.call_close(
+                        run,
+                        call,
+                        status="refused" if refused else "ok",
+                        reply_seq=m.seq,
+                        tokens_in=reported if counted else None,
+                        cost=figure if priced else None,
+                        error=refused,
+                    )
                 )
                 call = None  # closed: a request that raises later is not this call
                 if (
@@ -1433,15 +1440,20 @@ class Actor:
         self.runs[run.id] = run
         self.bus.emit("run.started", run=run.id, actor=self.name, profile=run.profile.name)
         try:
-            await self.store.open(
-                run,
-                trigger=list(request.trigger) or None,
-                continues=request.continues,
-                step=request.step,
+            cancelled = await seen_through(
+                self.store.open(
+                    run,
+                    trigger=list(request.trigger) or None,
+                    continues=request.continues,
+                    step=request.step,
+                )
             )
         except BaseException:  # no rows: the run never started, and it is not left behind
             self.runs.pop(run.id, None)
             raise
+        if cancelled is not None:  # it has its row, which nobody else would close
+            await self._broken(run, cancelled)
+            raise cancelled
 
     async def _broken(self, run: Run, error: BaseException, call: str | None = None) -> None:
         """Closes a run an error ended, and the call it had open. The caller raises the error on, unless a
@@ -1460,26 +1472,31 @@ class Actor:
             "cancelled" if cancelled is not None else ending_of(error),
             error_text(error),
         )
-        # the open call and the run close as what they are (C2, C5); a store that fails here does not
-        # hide what ended the run
-        try:
-            if call is not None:
-                why = f"{type(error).__name__}: {error}"
-                await self.store.call_close(run, call, status="failed", error=why)
-            await self.store.close(run)
-        except Exception:  # noqa: S110 -- the error that ended the run is the one the caller hears
-            pass
+        cancelled = await seen_through(self._close_broken(run, error, call)) or cancelled
         if cancelled is not None and not isinstance(error, asyncio.CancelledError):
             raise cancelled from error
 
+    async def _close_broken(self, run: Run, error: BaseException, call: str | None) -> None:
+        """The open call and the run close as what they are (C2, C5). A store that fails here does not hide
+        what ended the run, and one that refuses the call, which a cancel met as it was closed, still closes
+        the run."""
+        if call is not None:
+            why = f"{type(error).__name__}: {error}"
+            with contextlib.suppress(Exception):
+                await self.store.call_close(run, call, status="failed", error=why)
+        with contextlib.suppress(Exception):
+            await self.store.close(run)
+
     async def _completed(self, run: Run) -> None:
         _unasked(run)
-        await self.store.close(run)
+        cancelled = await seen_through(self.store.close(run))
         self.runs.pop(run.id, None)
         self._deliver(run)
         self.bus.emit(
             "run.completed", run=run.id, outcome=type(run.outcome).__name__, turns=run.turn
         )
+        if cancelled is not None:
+            raise cancelled
 
     # pieces of a turn
 
@@ -2947,15 +2964,7 @@ async def _reaped(run: Run) -> asyncio.CancelledError | None:
     """The abort's reap, seen through whatever else cancels the run meanwhile: a second cancel is held
     until the reap is done, so no command task outlives the run and its cancelled RESULT is on the
     record. It is returned when one arrived."""
-    reap = asyncio.ensure_future(_reap(run))
-    cancelled: asyncio.CancelledError | None = None
-    while not reap.done():
-        try:
-            await asyncio.wait((reap,))  # never a shield: see `_waited`
-        except asyncio.CancelledError as e:
-            cancelled = e
-    reap.result()
-    return cancelled
+    return await seen_through(_reap(run))
 
 
 def _closure(run: Run) -> str:

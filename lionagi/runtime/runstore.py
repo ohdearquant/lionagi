@@ -69,14 +69,16 @@ _OUTCOMES = (
 _ROLE = {Kind.INPUT: "user", Kind.SYSTEM: "system", Kind.TEXT: "assistant", Kind.RESULT: "tool"}
 
 
-# why a store refused: no such run or call, the key held with other content, a malformed write
-ErrorKind = Literal["not_found", "conflict", "invalid"]
+# why a store refused: no such run or call, the key held with other content, a malformed write, or
+# what it keeps its rows in did not take it
+ErrorKind = Literal["not_found", "conflict", "invalid", "unavailable"]
 _ERROR_KINDS = get_args(ErrorKind)
 
 
 class StoreError(Exception):
     """A store refused a write or a read. `kind` says why: `not_found` (no such run or call),
-    `conflict` (the key is held with other content) or `invalid` (the write itself is malformed)."""
+    `conflict` (the key is held with other content), `invalid` (the write itself is malformed) or
+    `unavailable` (what holds the rows did not take it, such as a file that is locked or a full disk)."""
 
     kind: ErrorKind
 
@@ -798,13 +800,20 @@ class SqliteStore(_TableStore):
             conn = self._conn
             if conn is None:
                 raise StoreError(f"the store at {self.path} is disconnected", "invalid")
-            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             try:
+                conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 out = fn(_SqliteRows(conn))
-            except BaseException:
-                conn.execute("ROLLBACK")
+                conn.execute("COMMIT")
+            except BaseException as e:
+                failed = e if isinstance(e, sqlite3.Error) else None
+                try:
+                    if conn.in_transaction:  # SQLite may have ended it itself, on a full disk say
+                        conn.execute("ROLLBACK")
+                except sqlite3.Error as unended:
+                    failed = failed or unended
+                if failed is not None:
+                    raise StoreError(f"the store at {self.path}: {failed}", "unavailable") from e
                 raise
-            conn.execute("COMMIT")
             return out
 
     async def _tx(self, fn: Callable[[_Rows], _T], *, write: bool) -> _T:

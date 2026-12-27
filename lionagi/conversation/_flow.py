@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from lionagi.runtime._waits import finished, seen_through
 from lionagi.runtime.actor import ending_of, error_text
 
 from ._chat import Admission, admitted, entered
@@ -14,6 +16,7 @@ from ._operation import Feed, given
 
 if TYPE_CHECKING:
     from lionagi.operations.flow import DependencyAwareExecutor, FlowEvent, ReactiveExecutor
+    from lionagi.runtime.runstore import RunStore
 
     from .branch import Branch
     from .session import Session
@@ -71,18 +74,26 @@ async def _recorded(
     async with admitted(branch) as held:
         admission = Admission(branch, held.outer or held)
         flow = admission.run = uuid4().hex
-        await store.open_flow(flow, session.name, f"session-{session.id}")
+        cancelled = await seen_through(store.open_flow(flow, session.name, f"session-{session.id}"))
         try:
+            if cancelled is not None:
+                raise cancelled
             with entered(admission):
                 executor._flow = Flow(admission)
                 yield
         except BaseException as error:
-            with suppress(Exception):  # the error that ended the flow is the one its caller hears
-                await store.close_flow(
-                    flow, ending_of(error), executor._outline(), error=error_text(error)
-                )
+            cancelled = await seen_through(_closed_with(error, store, flow, executor))
+            if cancelled is not None and not isinstance(error, asyncio.CancelledError):
+                raise cancelled from error
             raise
-        await store.close_flow(flow, "success", executor._outline())
+        await finished(store.close_flow(flow, "success", executor._outline()))
+
+
+async def _closed_with(
+    error: BaseException, store: RunStore, flow: str, executor: DependencyAwareExecutor
+) -> None:
+    with suppress(Exception):  # the error that ended the flow is the one its caller hears
+        await store.close_flow(flow, ending_of(error), executor._outline(), error=error_text(error))
 
 
 async def ran(

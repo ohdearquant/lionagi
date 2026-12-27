@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import sqlite3
+import time
 from contextlib import aclosing, nullcontext
 
 import anyio
@@ -602,3 +604,152 @@ async def test_an_operation_may_have_any_name():
     session.register_operation("look up/..all", look)
     assert await session.run_operation("look up/..all") == "found"
     assert (await store.result(store.opened[0]))["profile"] == "operation.look_up__.all"
+
+
+# --- on disk ---------------------------------------------------------------------------------------
+
+
+def ends(store):
+    return [tuple(row) for row in store._conn.execute("SELECT profile, outcome FROM runs")]
+
+
+@pytest.mark.parametrize("how", [by_its_task, by_a_timeout, by_a_scope])
+async def test_a_cancelled_flow_leaves_no_row_open(how, tmp_path):
+    with OnDisk(tmp_path / "runs.db") as store:
+        gate = Gate()
+        session, _ = a_session(gate, store)
+        await how(session.flow(graph(one=asks("one"), two=asks("two"))), gate)
+        rows = ends(store)
+        assert len(rows) >= 3 and {outcome for _, outcome in rows} == {"cancelled"}
+
+
+async def test_a_stream_that_is_closed_leaves_no_row_open(tmp_path):
+    async def half(view):
+        return echo(view) if "two" not in view[-1].content else await Gate()(view)
+
+    with OnDisk(tmp_path / "runs.db") as store:
+        session, _ = a_session(half, store)
+        work = graph(one=asks("one"), two=asks("two", "one"))
+        async with aclosing(session.flow_stream(work)) as events:
+            async for _ in events:
+                await settle()
+                break
+        assert {outcome for _, outcome in ends(store)} == {"success", "cancelled"}
+
+
+async def test_an_operation_a_cancel_scope_ends_leaves_no_row_open(tmp_path):
+    with SqliteStore(tmp_path / "runs.db") as store:
+        gate = Gate()
+        branch = Branch(chat_model=gate, store=store)
+        await by_a_scope(branch.communicate("one"), gate)
+        assert ends(store) == [("operation.communicate", "cancelled"), ("chat", "cancelled")]
+
+
+@pytest.mark.parametrize("stops", [False, True])
+async def test_a_cancel_that_comes_as_a_flow_closes_waits_for_its_row(stops, monkeypatch):
+    session, store = a_session()
+    begun, free, keeps = asyncio.Event(), asyncio.Event(), store.close_flow
+
+    async def slow(*args, **given):
+        begun.set()
+        await free.wait()
+        await keeps(*args, **given)
+
+    async def after(operation):
+        if stops:
+            raise RuntimeError("stop")
+
+    monkeypatch.setattr(store, "close_flow", slow)
+    task = asyncio.create_task(session.flow(graph(one=asks("one")), on_operation_ended=after))
+    await asyncio.wait_for(begun.wait(), 5)
+    task.cancel()
+    await settle()
+    assert not task.done()
+    free.set()
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await task
+    assert isinstance(raised.value.__cause__, RuntimeError) is stops
+    assert (await store.flow())[0] == ("failed" if stops else "success")
+    assert await session.default_branch.chat("again") == "re: again"
+
+
+async def test_a_flow_cancelled_as_its_row_is_written_runs_nothing(monkeypatch):
+    gate = Gate()
+    session, store = a_session(gate)
+    begun, free, keeps = asyncio.Event(), asyncio.Event(), store.open_flow
+
+    async def slow(*args, **given):
+        await keeps(*args, **given)
+        begun.set()
+        await free.wait()
+
+    monkeypatch.setattr(store, "open_flow", slow)
+    task = asyncio.create_task(session.flow(graph(one=asks("one"))))
+    await asyncio.wait_for(begun.wait(), 5)
+    task.cancel()
+    await settle()
+    assert not task.done()
+    free.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert (await store.flow())[0] == "cancelled" and await store.told() == []
+    assert gate.asked == []
+
+
+async def test_a_full_disk_stops_the_flow(tmp_path):
+    asked = []
+
+    def fills(view):
+        asked.append(view[-1].content)
+        store._conn.execute("PRAGMA max_page_count=1")  # no page more than it has
+        return "word " * 40_000
+
+    with OnDisk(tmp_path / "runs.db") as store:
+        session, _ = a_session(fills, store)
+        with pytest.raises(StoreError, match="full") as raised:
+            await session.flow(graph(one=asks("one"), two=asks("two", "one")))
+    assert raised.value.kind == "unavailable" and len(asked) == 1
+
+
+async def test_a_file_that_ends_no_transaction_stops_the_flow(tmp_path):
+    asked = []
+
+    class Stuck:
+        in_transaction = True
+
+        def execute(self, sql, *args):
+            if sql in ("ROLLBACK", "COMMIT"):
+                raise sqlite3.OperationalError("disk I/O error")
+            return conn.execute(sql, *args)
+
+    def breaks(view):
+        asked.append(view[-1].content)
+        store._conn = Stuck()
+        return "one"
+
+    with OnDisk(tmp_path / "runs.db") as store:
+        conn = store._conn
+        session, _ = a_session(breaks, store)
+        with pytest.raises(StoreError, match="disk I/O error") as raised:
+            await session.flow(graph(one=asks("one"), two=asks("two", "one")))
+        store._conn = conn
+    assert raised.value.kind == "unavailable" and len(asked) == 1
+
+
+class Slow(OnDisk):
+    def _run(self, fn, write):
+        time.sleep(0.02)
+        return super()._run(fn, write)
+
+
+async def test_a_flow_cancelled_at_any_moment_leaves_no_row_open(tmp_path):
+    with Slow(tmp_path / "runs.db") as store:
+        for after in range(5, 250, 20):
+            session, _ = a_session(store=store)
+            task = asyncio.create_task(session.flow(graph(one=asks("one"), two=asks("two"))))
+            await asyncio.wait({task}, timeout=after / 1000)
+            task.cancel()
+            await asyncio.wait({task})
+        assert len(ends(store)) > 12 and None not in {outcome for _, outcome in ends(store)}
+        left = "SELECT (SELECT COUNT(*) FROM calls WHERE status = 'open'), COUNT(*) FROM steps WHERE outcome IS NULL"
+        assert tuple(store._conn.execute(left).fetchone()) == (0, 0)

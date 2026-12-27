@@ -1044,3 +1044,22 @@ async def test_an_order_to_continue_changes_nothing():
     messages = await everything(program.branch.run("What is 1 + 4?", tools=True))
     assert shown(messages)[-1] == ("said", "It is 5.")
     assert program.branch.poll_control() is None
+
+
+@pytest.mark.parametrize("limit", [150_000, 50_000, 20_000])
+async def test_a_long_run_stays_within_what_a_small_model_may_hold(limit):
+    def read(n: int) -> str:
+        """Reads."""
+        return "word " * 1000
+
+    turns, shown = iter(range(1, 100)), []
+
+    def model(messages):
+        shown.append(sum(len(m.content) for m in messages))
+        turn = next(turns)
+        return f"<lact c{turn}>read(n={turn})</lact>" if turn < 70 else "done"
+
+    model.max_input_tokens = limit
+    messages = await everything(Branch(chat_model=model, tools=[read]).run("Go", tools=True))
+    assert messages[-1].response == "done" and len(shown) == 70
+    assert max(shown) > shown[-1]  # what was read first was taken out on the way

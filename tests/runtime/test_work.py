@@ -346,3 +346,106 @@ def test_a_request_that_speaks_of_a_models_turns_is_refused(said, named):
     with pytest.raises(ValueError, match=f"^{named}: a run the program drives asks no model"):
         asyncio.run(main())
     assert events == []
+
+
+def held_as_it_closes(actor, write):
+    """The store's `write` waits until it is let go."""
+    begun, free, keeps = asyncio.Event(), asyncio.Event(), getattr(actor.store, write)
+
+    async def slow(*args, **given):
+        begun.set()
+        await free.wait()
+        return await keeps(*args, **given)
+
+    setattr(actor.store, write, slow)
+    return begun, free
+
+
+@pytest.mark.parametrize("error", [None, ValueError("no such file")])
+def test_a_cancel_that_comes_as_a_run_closes_waits_for_its_row(error):
+    actor = an_actor()
+    events, runs = told(actor), []
+
+    async def work():
+        async with actor.work(WORK, RunRequest()) as run:
+            runs.append(run)
+            if error is not None:
+                raise error
+
+    async def main():
+        begun, free = held_as_it_closes(actor, "close")
+        task = asyncio.ensure_future(work())
+        await begun.wait()
+        for _ in range(3):  # as a cancel scope does, at every wait
+            task.cancel("time is up")
+            await asyncio.sleep(0)
+        assert not task.done()
+        free.set()
+        with pytest.raises(asyncio.CancelledError, match="time is up") as e:
+            await task
+        return e.value, await actor.store.result(runs[0].id)
+
+    raised, row = asyncio.run(main())
+    assert raised.__cause__ is error and actor.runs == {}
+    if error is None:
+        assert (row["outcome"], row["error"]) == ("success", None)
+        assert [kind for kind, _ in events] == ["run.started", "run.completed"]
+    else:
+        assert (row["outcome"], row["error"]) == ("failed", "ValueError: no such file")
+
+
+def test_a_cancelled_models_call_is_closed_and_then_its_run():
+    actor, runs = an_actor(), []
+    actor.bus.subscribe("run.started", lambda ev: runs.append(ev.payload["run"]))
+
+    async def main():
+        begun, free = held_as_it_closes(actor, "call_close")
+        plain = Profile("chat", language="plain")
+        asked = actor.run(plain, RunRequest(inputs=("q",)), lambda m: wait_for_ever(actor))
+        task = asyncio.ensure_future(asked)
+        await actor.entered.wait()
+        task.cancel()
+        await begun.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        free.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return await actor.store.result(runs[0]), await actor.store.calls(runs[0])
+
+    row, (call,) = asyncio.run(main())
+    assert (row["outcome"], call["status"]) == ("cancelled", "failed")
+
+
+@pytest.mark.parametrize("write", ["open", "flush", "call_open", "call_close"])
+def test_a_cancel_that_comes_as_a_row_is_written_leaves_none_open(write):
+    """The write is done and its caller has not heard so, as when a store writes on a thread."""
+    actor, runs = an_actor(), []
+    actor.bus.subscribe("run.started", lambda ev: runs.append(ev.payload["run"]))
+
+    async def main():
+        begun, free, keeps = asyncio.Event(), asyncio.Event(), getattr(actor.store, write)
+
+        async def slow(*args, **given):
+            done = await keeps(*args, **given)
+            begun.set()
+            await free.wait()
+            return done
+
+        setattr(actor.store, write, slow)
+        plain = Profile("chat", language="plain")
+        task = asyncio.ensure_future(actor.run(plain, RunRequest(inputs=("q",)), lambda m: "a"))
+        await begun.wait()
+        for _ in range(3):
+            task.cancel()
+            await asyncio.sleep(0)
+        assert not task.done()
+        free.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return await actor.store.result(runs[0]), await actor.store.calls(runs[0])
+
+    row, calls = asyncio.run(main())
+    assert row["outcome"] == "cancelled" and actor.runs == {}
+    ended = {"open": [], "flush": [], "call_open": ["failed"], "call_close": ["ok"]}
+    assert [call["status"] for call in calls] == ended[write]
