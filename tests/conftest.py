@@ -25,6 +25,6 @@ collect_ignore = [
     for line in (Path(__file__).parent / "hub_dependent_modules.txt").read_text().splitlines()
     if line and not line.startswith("#")
 ]
-assert len(collect_ignore) == 101, "no module is added to tests/hub_dependent_modules.txt"
+assert len(collect_ignore) == 100, "no module is added to tests/hub_dependent_modules.txt"
 
 pytest_plugins = ["lionagi.testing.pytest_plugin", "tests._shared_hooks"]

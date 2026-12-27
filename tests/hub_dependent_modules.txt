@@ -19,7 +19,6 @@ tests/operations/react/test_react_stream_finalization.py
 tests/operations/react/test_react_stream_init.py
 tests/operations/react/test_react_stream_rounds.py
 tests/operations/react/test_react_wire.py
-tests/operations/run/test_live_stream_buffer_failures.py
 tests/operations/run/test_run_signals.py
 tests/operations/test_act.py
 tests/operations/test_act_batch_strategy.py
