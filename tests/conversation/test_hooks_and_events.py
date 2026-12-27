@@ -16,8 +16,9 @@ from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.messages import ActionRequest, MessageManager
-from lionagi.runtime import Result
+from lionagi.runtime import Handler, Result
 from lionagi.runtime.record import Kind
+from lionagi.runtime.spec import spec_name
 from lionagi.session.control import LoopDirective
 
 from ._programs import Kept, New, echo
@@ -459,6 +460,38 @@ async def test_a_call_whose_request_cannot_be_kept_is_told_as_failed(monkeypatch
     assert requested.payload["args"] == {"path": "notes.txt"}
     assert (settled.payload["reason"], settled.payload["execution"]) == ("failed", "not executed")
     assert deletes.gone == []
+
+
+@pytest.mark.parametrize("effect", ["write", "read"])
+async def test_the_calls_after_an_error_that_ends_the_run_are_told_as_failed(monkeypatch, effect):
+    class Look(BaseModel):
+        """Looks at a file."""
+
+        path: str
+
+    looked = []
+
+    async def look(request, context):
+        looked.append(request.path)
+
+    name = spec_name(Look)
+    asked = "".join(f'<lact {a}>{name}(path="{a}.txt")</lact>' for a in "abc")
+    made = New(asked, "Done.", tools=[Handler(Look, look, effect=effect)])
+    session = Session(default_branch=made.branch)
+    keep = MessageManager.a_add_message
+
+    async def breaks(self, **given):
+        if "action_request" in given:
+            raise OSError("no room")
+        return await keep(self, **given)
+
+    monkeypatch.setattr(MessageManager, "a_add_message", breaks)
+    with pytest.raises(OSError, match="no room"):
+        async for _ in made.branch.run("look", tools=True):
+            pass
+    settled = [e.payload for e in session.bus.events("command.settled")]
+    assert [(e["reason"], e["execution"]) for e in settled] == [("failed", "not executed")] * 3
+    assert looked == []
 
 
 # --- of a flow -----------------------------------------------------------------------------------

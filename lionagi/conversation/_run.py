@@ -328,7 +328,10 @@ class _Acting:
         branch, feed = self._branch, self._feed
         unmade: str | None = "cancelled"  # why the call is not made, until it is
         try:
-            if self._error is not None or not await feed.taken():
+            if self._error is not None:
+                unmade = "failed"
+                return None
+            if not await feed.taken():
                 return None
             asked = ActionRequest(
                 content={"function": tool.function, "arguments": arguments},
