@@ -18,9 +18,10 @@ What is rewritten, per format:
 
 ``element-json`` (``.json``) and ``element-jsonl`` (``.jsonl``, one document per line)
     The output of ``Element.to_dict`` / ``to_json`` at any nesting: the ``lion_class`` of every
-    ``metadata`` object, and the ``item_type`` class list of a serialized ``Pile`` (an object
-    with ``metadata.lion_class``, ``collections`` and ``item_type``). Every other value,
-    message text and ids included, is left as it is.
+    ``metadata`` object, or ``node_metadata`` as ``to_dict(mode="db")`` names it, and the
+    ``item_type`` class list of a serialized ``Pile`` (an object with such a ``lion_class``,
+    ``collections`` and ``item_type``). Every other value, message text and ids included, is
+    left as it is.
 
 ``settings-yaml`` (``.yaml``, ``.yml``)
     A ``.lionagi/settings.yaml`` file: every ``module:callable`` reference outside a comment,
@@ -35,8 +36,9 @@ written to the output directory under its own name, only after its converted for
 again with no further change. Beside each copy a record, ``<name>.migration.json``, names the
 converter version, the mapping and its digest, the digests of both files and every rewrite. Each
 is created with the original's read, write and execute bits and none it lacks. A file in an
-unsupported format, with a JSON object that repeats a key, or with a malformed name in one of
-those fields, is reported and not written.
+unsupported format, with a JSON object that repeats a key, with text that UTF-8 cannot hold,
+nested too deeply to read, or with a malformed name in one of those fields, is reported and not
+written.
 
 A state store is not converted here: ``li state report-old-names`` lists the old names one holds,
 without changing it.
@@ -75,7 +77,7 @@ __all__ = (
 )
 
 # Raised whenever what the converter writes for the same input changes.
-CONVERTER_VERSION = 1
+CONVERTER_VERSION = 2
 MAPPING_FILE = "mapping-2.0.0.json"
 # The digest of the mapping published with this converter, over the file's bytes.
 MAPPING_SHA256 = "28f76b39ed537e2a8d015cfe35c19f97e7f450220e618684ca5222ac7ed590f4"
@@ -225,6 +227,10 @@ def _pointer(parts: Iterable[str | int]) -> str:
     return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
 
 
+# ``to_dict(mode="db")`` writes ``metadata`` under the second name, and ``from_dict`` reads both.
+_METADATA_KEYS = ("metadata", "node_metadata")
+
+
 def _walk(
     value: Any, path: tuple[str | int, ...], mapping: Mapping, rewrites: list, problems: list
 ) -> Any:
@@ -236,18 +242,21 @@ def _walk(
     out: dict[str, Any] = {}
     for key, item in value.items():
         out[key] = _walk(item, (*path, key), mapping, rewrites, problems)
-    metadata = out.get("metadata")
-    if isinstance(metadata, dict) and "lion_class" in metadata:
-        new_metadata = dict(metadata)
-        new_metadata["lion_class"] = _rewrite_name(
-            metadata["lion_class"], (*path, "metadata", "lion_class"), mapping, rewrites, problems
-        )
-        out["metadata"] = new_metadata
-        if "collections" in out and isinstance(out.get("item_type"), list):
-            out["item_type"] = [
-                _rewrite_name(name, (*path, "item_type", i), mapping, rewrites, problems)
-                for i, name in enumerate(out["item_type"])
-            ]
+    named = False
+    for key in _METADATA_KEYS:
+        metadata = out.get(key)
+        if isinstance(metadata, dict) and "lion_class" in metadata:
+            named = True
+            new_metadata = dict(metadata)
+            new_metadata["lion_class"] = _rewrite_name(
+                metadata["lion_class"], (*path, key, "lion_class"), mapping, rewrites, problems
+            )
+            out[key] = new_metadata
+    if named and "collections" in out and isinstance(out.get("item_type"), list):
+        out["item_type"] = [
+            _rewrite_name(name, (*path, "item_type", i), mapping, rewrites, problems)
+            for i, name in enumerate(out["item_type"])
+        ]
     return out
 
 
@@ -352,14 +361,25 @@ def _dumps(document: Any) -> str:
     return json.dumps(document, ensure_ascii=False, allow_nan=False)
 
 
+def _convert_json(text: str, mapping: Mapping) -> tuple[str, list[Rewrite], list[str]]:
+    """Convert one JSON document's text; raises ValueError when no copy of it can be written."""
+    try:
+        converted, rewrites, problems = convert_document(_loads(text), mapping)
+        out = _dumps(converted)
+    except RecursionError:
+        raise ValueError("nested too deeply to read") from None
+    out.encode("utf-8")  # an escaped lone surrogate parses, and no UTF-8 file can hold it
+    return out, rewrites, problems
+
+
 def _convert_text(text: str, fmt: str, mapping: Mapping) -> tuple[str, list[Rewrite], list[str]]:
     """Convert a whole file's text in ``fmt``; raises ValueError when it does not parse."""
     if fmt == "settings-yaml":
         converted_text, rewrites = convert_settings_text(text, mapping)
         return converted_text, rewrites, []
     if fmt == "element-json":
-        converted, rewrites, problems = convert_document(_loads(text), mapping)
-        return _dumps(converted) + "\n", rewrites, problems
+        converted, rewrites, problems = _convert_json(text, mapping)
+        return converted + "\n", rewrites, problems
     lines_out: list[str] = []
     rewrites = []
     problems = []
@@ -368,13 +388,12 @@ def _convert_text(text: str, fmt: str, mapping: Mapping) -> tuple[str, list[Rewr
             lines_out.append(line)
             continue
         try:
-            document = _loads(line)
+            converted, line_rewrites, line_problems = _convert_json(line, mapping)
         except ValueError as exc:
             raise ValueError(f"line {number}: {exc}") from exc
-        converted, line_rewrites, line_problems = convert_document(document, mapping)
         rewrites.extend(Rewrite(f"line {number}{r.pointer}", r.old, r.new) for r in line_rewrites)
         problems.extend(f"line {number}: {p}" for p in line_problems)
-        lines_out.append(_dumps(converted))
+        lines_out.append(converted)
     return "\n".join(lines_out) + ("\n" if lines_out else ""), rewrites, problems
 
 
