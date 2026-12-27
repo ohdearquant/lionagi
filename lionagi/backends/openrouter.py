@@ -116,8 +116,11 @@ def _router_value(value: str) -> bool:
 
 
 class ChatCompletionsError(RuntimeError):
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
+    def __init__(
+        self, message: str, retry_after: float | None = None, over_ceiling: bool = False
+    ) -> None:
         super().__init__(message)
+        self.over_ceiling = over_ceiling  # not sent: its input is over the model's input ceiling
         self.retry_after = retry_after  # the refusing response's `Retry-After`, in seconds
 
 
@@ -244,6 +247,7 @@ class ChatCompletions:
         t0 = time.monotonic()
         account = None  # the key's account, once the provider has answered
         counted = None  # the request's input as the estimate counted it, when it was counted
+        over = False  # whether the estimate is over the model's ceiling
         try:
             body = self.body(messages)
             if self.max_input_tokens is not None:
@@ -255,7 +259,7 @@ class ChatCompletions:
                     )
                 except _InputUncountedError as e:
                     raise OpenRouterError(str(e)) from None
-                if estimate > self.max_input_tokens:
+                if over := estimate > self.max_input_tokens:
                     raise OpenRouterError(
                         _over_ceiling(estimate, self.max_input_tokens, self._input_scale)
                     )
@@ -293,7 +297,8 @@ class ChatCompletions:
         else:
             unsent = None
         if unsent is not None:
-            raise OpenRouterError(unsent)  # past the handler, with no context (lion1 ADR-0009 S32)
+            # past the handler, with no context (lion1 ADR-0009 S32)
+            raise OpenRouterError(unsent, over_ceiling=over)
         spent: list[dict] = []  # every response's usage, so a retried attempt's bill is not lost
         posting = False  # a request is out: cancelled there, its bill is unknown, not absent
         sent = 0  # requests sent, the attempts a cancelled or unreadable call reports

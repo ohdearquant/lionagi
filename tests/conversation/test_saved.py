@@ -13,6 +13,7 @@ from lionagi.backends.credentials import Environment
 from lionagi.backends.gemini import Gemini
 from lionagi.backends.openai_responses import OpenAIResponses
 from lionagi.backends.openrouter import ChatCompletions
+from lionagi.config import settings
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.protocols.generic import Element, Log, Progression
@@ -333,6 +334,25 @@ def test_a_model_saved_by_1x_calls_what_it_called(monkeypatch, saved, backend, m
         assert to.credentials is None
     elif saved != "ollama":
         assert isinstance(to.credentials, Environment)
+
+
+@pytest.mark.parametrize("saved", ["openai", "anthropic", "groq"])
+def test_a_model_saved_by_1x_finds_its_key_in_a_dotenv_file(monkeypatch, tmp_path, saved):
+    file = tmp_path / "here.env"
+    monkeypatch.setattr(settings, "_dotenv_files", (file,))
+    file.write_text(f"{saved.upper()}_API_KEY=of.file\n")
+    for data in (SAVED["models"][saved], iModel.from_dict(SAVED["models"][saved]).to_dict()):
+        made = iModel.from_dict(data)
+        assert made.backend().credentials().value == "of.file"
+        assert made.copy().backend().credentials().value == "of.file"
+
+
+def test_a_model_saved_by_1x_is_refused_beside_accounts_with_budgets(monkeypatch):
+    accounts = '[{"name": "a", "key_env": "KEY_A", "budget_usd": "5"}]'
+    monkeypatch.setenv("ANTHROPIC_ACCOUNTS", accounts)
+    with pytest.raises(ValueError, match="ANTHROPIC_ACCOUNTS is set"):
+        iModel.from_dict(SAVED["models"]["anthropic"])
+    assert iModel.from_dict(SAVED["models"]["anthropic"], api_key=KEY).provider == "anthropic"
 
 
 @pytest.mark.parametrize(

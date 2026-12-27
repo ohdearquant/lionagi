@@ -1889,10 +1889,11 @@ def test_a_job_over_its_context_budget_before_any_call_is_refused_as_a_job_error
         called.append(1)
         return "never"
 
-    with pytest.raises(JobError, match=r"over its context_budget of 10$"):
+    with pytest.raises(JobError, match=r"over its context_budget of 10$") as refused:
         asyncio.run(
             actor.run(Profile("p"), RunRequest(inputs=("x" * 400,), context_budget=10), backend)
         )
+    assert refused.value.reason == "context"
     assert called == [] and actor.runs == {}
 
 

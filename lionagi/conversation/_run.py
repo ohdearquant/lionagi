@@ -41,6 +41,7 @@ from ._chat import (
     held,
     log,
     opening,
+    over_tokens,
 )
 from ._notices import Notices
 from ._operation import Feed, announced, given
@@ -223,8 +224,15 @@ class _Acting:
                         model.learned(backend.backend)
                     await self._told()  # the last turn, whatever came after it
             except BaseException as error:
-                if await failed(branch, model, self._run, backend, self._notices, error):
-                    raise ExecutionError(f"API call failed: {error}") from error
+                run, spent = self._run, over_tokens(self._run, error)
+                if await failed(branch, model, run, backend, self._notices, error):
+                    raise ExecutionError(f"API call failed: {error}", details=spent) from error
+                if spent is not None:
+                    raise ExecutionError(
+                        f"the model was not asked: the conversation is ~{run.context_figure} tokens, over "
+                        f"the {run.bounds['context_budget']} it may hold",
+                        details=spent,
+                    ) from error
                 raise
             if self._error is not None:
                 raise self._error

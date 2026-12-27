@@ -1171,8 +1171,9 @@ def test_a_request_over_the_input_ceiling_is_refused_before_any_request_with_non
         return backend.key
 
     model = backend.make(retries=0, credentials=provider, max_input_tokens=50)
-    with pytest.raises(backend.error, match="refused before sending"):
+    with pytest.raises(backend.error, match="refused before sending") as refused:
         _call(model, "word " * 400)
+    assert refused.value.over_ceiling is True
     (call,) = model.calls
     assert recorded.requests == [] and asked == []
     assert call["attempts"] == 0 and "over the model's input ceiling of 50" in call["error"]
