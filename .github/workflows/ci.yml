@@ -88,13 +88,6 @@ jobs:
     - name: Check changed data files
       if: ${{ github.event_name == 'pull_request' }}
       run: scripts/ci.sh lint-data-files --base HEAD^1
-    # The environment above has every extra and ripgrep, which is all the
-    # marketplace lint needs. It runs even when an earlier lint step failed, so
-    # one red does not hide the other.
-    - name: Lint marketplace
-      if: ${{ !cancelled() }}
-      run: scripts/ci.sh lint-marketplace
-
   core-install:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -104,8 +97,7 @@ jobs:
       with:
         persist-credentials: false
     - *setup-uv
-    # The other Python jobs all install extras, most with --all-extras and the
-    # studio job with --extra studio. Under any of them a module which is
+    # The other Python jobs all install extras. Under them a module which is
     # imported on a core path, but only ever supplied by some extra's
     # transitive tree, is indistinguishable from a properly declared
     # dependency: it is always present, so nothing ever fails. Installing the
@@ -117,7 +109,7 @@ jobs:
       run: |
         uv venv
         uv pip install .
-    # Starting the CLI traverses the real import chain rather than a subset a
+    # Importing every part traverses the real import chain rather than a subset a
     # test happens to reach, so an undeclared import on a startup path fails
     # here instead of on a user's machine. The step runs outside the
     # checkout: from the repository root, Python would import the source
@@ -125,7 +117,6 @@ jobs:
     - name: Core surface starts without extras
       working-directory: ${{ runner.temp }}
       run: |
-        "$GITHUB_WORKSPACE/.venv/bin/li" --version
         "$GITHUB_WORKSPACE/.venv/bin/python" - <<'PY'
         import importlib
         import os
@@ -134,47 +125,26 @@ jobs:
         venv = os.path.join(os.environ["GITHUB_WORKSPACE"], ".venv")
         for module in (
             "lionagi",
-            "lionhub.serve.cli.main",
             "lionagi.operations.flow",
             "lionagi.session.branch",
             "lionagi.session.session",
             "lionagi.service.imodel",
-            "lionhub.orchestration",
-            "lionhub.agent.casts",
+            "lionagi.runtime",
+            "lionagi.backends",
+            "lionagi.handlers",
+            "lionagi.conversation",
         ):
             importlib.import_module(module)
-        # Both packages come from the installed wheel, not from the checkout.
-        for name in ("lionagi", "lionhub"):
-            origin = sys.modules[name].__file__
-            assert origin.startswith(venv + os.sep), (name, origin)
-        # A moved module's old import path is the same module object as its new one.
-        old = importlib.import_module("lionagi.orchestration.patterns")
-        assert old is importlib.import_module("lionhub.orchestration.patterns")
-        from importlib.resources import files
-        from lionhub.agent.casts.catalog import _load_packaged_pack
-
-        pack_resource = files("lionhub.agent.casts").joinpath("packs", "default.yaml")
-        assert pack_resource.is_file()
-        pack = _load_packaged_pack(raise_on_error=True)
-        assert pack is not None
-        critic = pack.config("critic")
-        assert critic is not None and "adversarial" in critic.default_modes
-        assert sys.modules["lionhub.agent.casts"].__file__.startswith(venv + os.sep)
+        # The package comes from the installed wheel, not from the checkout.
+        origin = sys.modules["lionagi"].__file__
+        assert origin.startswith(venv + os.sep), origin
         print("core surface imported with base dependencies only")
         PY
-    # ADR-0138's proof that local schedule validation and export need no backend,
-    # run against the built wheel: installed with the studio extra into a new
-    # environment outside the checkout, with the application's imports refused
-    # (tests/packaging/test_studio_backend_boundary.py, installed arm). The test
-    # runner is the checkout's environment; the assertions run in the new one, and
-    # the test fails unless lionagi and lionhub load from it and its package files
-    # match the RECORD of the wheel built here. These steps stay after the
-    # no-extras checks above: the test runner's sync adds every extra to .venv.
     - name: Build the wheel
       run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
     # The release builds the source archive first and the wheel from it. Build both
-    # that way and read their member lists: the source archive holds no web client
-    # files, and its wheel matches the wheel built from the checkout above.
+    # that way and read their member lists: the wheel holds the lionagi package and
+    # nothing beside it, and matches the wheel built from the checkout above.
     - name: Build both archives the way the release does and read their members
       run: |
         out="$RUNNER_TEMP/release-dist"
@@ -199,8 +169,6 @@ jobs:
         for name in names:
             print(f"  {name}")
         assert "pyproject.toml" in names, "the source archive has no pyproject.toml"
-        client = [n for n in names if n.startswith("apps/studio/frontend/")]
-        assert not client, f"the source archive carries {len(client)} web client files"
 
         def members(path):
             with zipfile.ZipFile(path) as wheel:
@@ -209,36 +177,13 @@ jobs:
         built, checkout = members(release_wheel), members(checkout_wheel)
         print(f"wheel from the source archive: {len(built)} members; from the checkout: {len(checkout)}")
         assert built == checkout, sorted(set(built) ^ set(checkout))
-        print("both archives read: no web client files, wheels match member for member")
+        tops = {name.split("/", 1)[0] for name in built}
+        assert {top for top in tops if not top.endswith(".dist-info")} == {"lionagi"}, sorted(tops)
+        assert not any(name.endswith("entry_points.txt") for name in built), "the wheel installs a command"
+        print("both archives read: one package, no command, wheels match member for member")
         PY
-    - name: Install the wheel with the studio extra into a new environment
-      working-directory: ${{ runner.temp }}
-      run: |
-        set -- "$RUNNER_TEMP"/dist/lionagi-*.whl
-        test "$#" -eq 1
-        test -f "$1"
-        uv venv "$RUNNER_TEMP/wheel-env"
-        uv pip install --python "$RUNNER_TEMP/wheel-env/bin/python" "lionagi[studio] @ file://$1"
-        echo "LIONAGI_STUDIO_WHEEL=$1" >> "$GITHUB_ENV"
-        echo "LIONAGI_STUDIO_WHEEL_PYTHON=$RUNNER_TEMP/wheel-env/bin/python" >> "$GITHUB_ENV"
-    - name: Install the test runner
-      run: uv sync --all-extras
-    - name: Schedule validate and export from the installed wheel
-      run: |
-        test -f "$LIONAGI_STUDIO_WHEEL"
-        test -x "$LIONAGI_STUDIO_WHEEL_PYTHON"
-        uv run --no-sync python -m pytest tests/packaging/test_studio_backend_boundary.py -p no:cacheprovider -n0 -rA
 
   docs:
-    needs: changes
-    # The `needs: changes` edge exists only so the ADR steps below can read
-    # needs.changes.outputs.adr; the rest of this job (docs contracts, strict
-    # build, markdownlint, link check) does not depend on that output. Gating
-    # the whole job on the changes job succeeding would skip all of it when
-    # changes fails or is skipped, which is how those checks silently stopped
-    # running. The ADR steps stay output-gated and simply skip when the output
-    # is absent.
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -289,13 +234,6 @@ jobs:
         args: "--no-progress --offline --fallback-extensions md --exclude-path docs/overrides docs/ README.md AGENT.md CLAUDE.md CONTRIBUTING.md"
         fail: true
 
-    # Only when docs/adr/ or the lifecycle policy registry itself changed —
-    # this check compares the two against each other, so an unrelated docs
-    # PR has nothing new to verify.
-    - name: Check ADR status sets against the lifecycle policy registry
-      if: needs.changes.outputs.adr == 'true'
-      run: uv run python scripts/check_adr_status_sets.py
-
   test:
     runs-on: ubuntu-24.04
     # Every job in this workflow has a timeout. After a worker crash the
@@ -304,10 +242,7 @@ jobs:
     # Unbounded, that leg runs to the six-hour job limit, and because runs on a
     # pushed branch share one concurrency group and are never cancelled, every
     # push in the meantime queues behind it and all but the newest are cancelled
-    # without running. Before the suite was sharded a leg took 11 to 29 minutes
-    # and the coverage leg, which runs only on pushes, 22 to 44 minutes on main
-    # (on 3.10; per-run times in issue #4121); a pull request's shard now takes
-    # about 6 to 7 minutes. The plain test step stops at 45 and the coverage
+    # without running. The plain test step stops at 45 and the coverage
     # step at 60, both before the job's 75; the steps around them take under a
     # minute, so a stopped leg still runs the failure telemetry and the peak-RSS
     # report, which names the test a crashed worker was running.
@@ -331,18 +266,10 @@ jobs:
         # concurrency, and the full set on each pull request held that queue
         # for hours on a busy day.
         python-version: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python-matrix == 'endpoints') && '["3.11","3.14"]' || (github.event_name == 'pull_request' && github.base_ref != 'main') && '["3.11","3.14"]' || '["3.11","3.12","3.13","3.14"]') }}
-        # Each version runs as these shards, one job each: a hosted runner has
-        # two physical cores, so the whole suite in one job took 26 to 39
-        # minutes whatever the xdist worker count. scripts/test_shards.py says what
-        # each shard selects, and its last shard takes every test directory the
-        # others do not name, so the shards cover the whole suite whatever is
-        # added to it later.
-        shard: [tests, lionhub, rest]
     # Force every `uv` call (venv, sync, run) onto the matrix interpreter; the
     # repo's .python-version (3.11) otherwise pins all legs to 3.11.
     env:
       UV_PYTHON: ${{ matrix.python-version }}
-      TEST_SHARD: ${{ matrix.shard }}
       PYTEST_JUNIT_XML: ${{ github.workspace }}/.pytest-results/junit.xml
     steps:
     - *checkout
@@ -373,7 +300,7 @@ jobs:
     - name: Run tests with coverage
       if: matrix.python-version == '3.11' && github.event_name != 'pull_request'
       timeout-minutes: 60
-      run: scripts/ci.sh test-python-cov --shard "$TEST_SHARD"
+      run: scripts/ci.sh test-python-cov
       env:
         MAXFAIL: 25
         PYTEST_RSS_LOG: ${{ github.workspace }}/.pytest-rss
@@ -381,7 +308,7 @@ jobs:
     - name: Run tests
       if: matrix.python-version != '3.11' || github.event_name == 'pull_request'
       timeout-minutes: 45
-      run: scripts/ci.sh test-python --shard "$TEST_SHARD"
+      run: scripts/ci.sh test-python
       env:
         MAXFAIL: 0
         PYTEST_RSS_LOG: ${{ github.workspace }}/.pytest-rss
@@ -392,7 +319,7 @@ jobs:
         uv run python scripts/collect_flake_failures.py \
           --junit "$PYTEST_JUNIT_XML" \
           --output .pytest-results/failures.jsonl \
-          --matrix-leg "${{ matrix.python-version }}-${{ matrix.shard }}" \
+          --matrix-leg "${{ matrix.python-version }}" \
           --run-id "${{ github.run_id }}" \
           --attempt "${{ github.run_attempt }}"
 
@@ -400,7 +327,7 @@ jobs:
       if: failure()
       uses: actions/upload-artifact@v7
       with:
-        name: flake-failures-py${{ matrix.python-version }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+        name: flake-failures-py${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
         path: .pytest-results/failures.jsonl
         if-no-files-found: error
         retention-days: 30
@@ -424,7 +351,7 @@ jobs:
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:
-        name: pytest-timing-py${{ matrix.python-version }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+        name: pytest-timing-py${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
         path: |
           .pytest-results/junit.xml
           .pytest-rss/
@@ -499,249 +426,23 @@ jobs:
         retention-days: 30
     - *worker-peak-rss-report
 
-  frontend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: apps/studio/frontend
-    steps:
-    - *checkout
-    - &setup-node-studio
-      uses: actions/setup-node@v7
-      with:
-        node-version: '22'
-        cache: 'npm'
-        cache-dependency-path: apps/studio/frontend/package-lock.json
-    - name: Install dependencies
-      run: npm ci
-    - name: Format check
-      # The pre-commit formatter only sees files staged in a commit that ran
-      # it, so drift survives whenever that does not happen. This checks the
-      # tree as it stands.
-      run: npm run format:check
-    - name: Lint + typecheck
-      run: |
-        npm run lint
-        npm run typecheck
-    - name: Unit tests
-      run: npm run test
-    - name: Build
-      run: npm run build
-
-  studio-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - *checkout
-    - *setup-python-3-11
-    - *setup-uv
-    - name: Install Python dependencies
-      run: |
-        uv venv
-        uv sync --extra studio
-    - *setup-node-studio
-    - name: Install frontend dependencies
-      working-directory: apps/studio/frontend
-      run: npm ci
-    # No --with-deps: it runs apt on the runner, which has hung for the whole
-    # 15-minute job budget when an Ubuntu mirror is unreachable, and the runner
-    # image already ships Chrome and the shared libraries Chromium needs. If one
-    # is ever genuinely missing, the e2e step below fails immediately and names
-    # it, which is a better failure than a silent timeout.
-    - name: Install Playwright browsers
-      working-directory: apps/studio/frontend
-      run: npx playwright install chromium
-    # Builds the SPA, boots a seeded daemon + `vite preview` on temp/free-port
-    # infrastructure (never the real ~/.lionagi), and runs the Chromium smoke
-    # specs against it -- see apps/studio/frontend/e2e/ and tests/e2e_studio/.
-    - name: Run seeded-daemon e2e smoke tests
-      working-directory: apps/studio/frontend
-      run: npm run e2e
-    # The stop/resume test in the Operator suite has failed intermittently: after
-    # the page reloads, the daemon stops answering and every later request
-    # returns 502. The smoke step above runs it once, which is not enough to
-    # catch an intermittent failure there, so it is repeated three more times
-    # against the same build. Its own global setup boots a fresh seeded daemon
-    # and preview server on free ports, so this invocation starts cleanly on its
-    # own.
-    - name: Repeat the Operator stop/resume test
-      working-directory: apps/studio/frontend
-      run: npx playwright test e2e/operator.spec.ts -g "Operator streams, persists, stops, records a run, and resumes it" --repeat-each 3
-    # The bundle also carries the daemon and preview server logs from
-    # apps/studio/frontend/e2e-logs/, which is where a mid-run server failure
-    # is explained.
-    - name: Upload Playwright report and server logs
-      if: failure()
-      uses: actions/upload-artifact@v7
-      with:
-        name: studio-e2e-playwright-report
-        path: |
-          apps/studio/frontend/playwright-report/
-          apps/studio/frontend/test-results/
-          apps/studio/frontend/e2e-logs/
-        if-no-files-found: warn
-        retention-days: 7
-    # The daemon and preview server logs are uploaded on every run, so a passing
-    # run carries them too: a failure can be read against a run that passed, and
-    # a run without them is visible as a failed step rather than a missing file.
-    - name: Upload server logs
-      if: always()
-      uses: actions/upload-artifact@v7
-      with:
-        name: studio-e2e-server-logs
-        path: apps/studio/frontend/e2e-logs/
-        if-no-files-found: error
-        overwrite: true
-        retention-days: 7
-
   # Detect which conditional-job inputs changed, to gate the jobs below.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      studio: ${{ steps.filter.outputs.studio }}
-      adr: ${{ steps.filter.outputs.adr }}
       imports: ${{ steps.filter.outputs.imports }}
-      compat: ${{ steps.filter.outputs.compat }}
-      lionrs: ${{ steps.filter.outputs.lionrs }}
       runtime: ${{ steps.filter.outputs.runtime }}
-      code: ${{ steps.code.outputs.code }}
     steps:
     - *checkout
     - uses: dorny/paths-filter@v4
       id: filter
       with:
         filters: |
-          studio:
-            - 'apps/studio/**'
-            - 'lionagi/**'
-            - 'lionhub/**'
-            - 'pyproject.toml'
-            - 'README.md'
-            - 'LICENSE'
-            - 'examples/playbooks/**'
-            - 'marketplace/**'
-            - '.claude-plugin/**'
-            # Not copied by the Dockerfile, but it decides what every COPY in
-            # it resolves to: excluding a source here makes the build fail
-            # while matching none of the source paths above.
-            - '.dockerignore'
-            - '.github/workflows/ci.yml'
-          adr:
-            - 'docs/adr/**'
-            - 'lionhub/src/lionhub/state/lifecycle/**'
           imports:
             - 'lionagi/**'
-            - 'lionhub/**'
             - 'pyproject.toml'
             - 'uv.lock'
-            - '.github/workflows/ci.yml'
-          compat:
-            - 'pyproject.toml'
-            - 'uv.lock'
-            # The lionagi code the compatibility tests import directly. These
-            # entries are the packages and modules named by the imports (including
-            # imports inside functions) in every .py file under lionhub/src/lionhub/state
-            # and in the test entries below: `X/**` for a package, `X.py` for a
-            # module, and lionagi/__init__.py for `import lionagi` or
-            # `from lionagi import ...`. A relative import in those files stays inside
-            # lionhub and names no lionagi entry. Importing any lionagi module runs lionagi/__init__.py
-            # first, so the packages and modules that file imports when it loads count
-            # as imported by every source: its imports under `if TYPE_CHECKING:` and
-            # inside functions do not. What those packages import in turn is not
-            # followed, and a module named only in a string is not read. A test in
-            # tests/scripts/test_advisory_pr_checks.py recomputes the list from the
-            # sources and fails when this one differs.
-            - 'lionagi/__init__.py'
-            - 'lionagi/_lionagi_dir_trust.py'
-            - 'lionagi/_moved.py'
-            - 'lionagi/_paths.py'
-            - 'lionagi/_provider_errors.py'
-            - 'lionagi/_state_refusal.py'
-            - 'lionagi/config.py'
-            - 'lionagi/hooks/**'
-            - 'lionagi/libs/**'
-            - 'lionagi/ln/**'
-            - 'lionagi/operations/**'
-            - 'lionagi/plugins/**'
-            - 'lionagi/protocols/**'
-            - 'lionagi/service/**'
-            - 'lionagi/session/**'
-            - 'lionagi/settings.py'
-            - 'lionagi/testing/**'
-            - 'lionagi/version.py'
-            # The filter test follows module-load imports from the LionHub modules
-            # used by the compatibility tests, including package initializers.
-            # Test support files can add roots through literal import calls.
-            - 'lionhub/src/lionhub/__init__.py'
-            - 'lionhub/src/lionhub/_request_refusals.py'
-            - 'lionhub/src/lionhub/agent/__init__.py'
-            - 'lionhub/src/lionhub/agent/casts/__init__.py'
-            - 'lionhub/src/lionhub/agent/casts/emission.py'
-            - 'lionhub/src/lionhub/agent/casts/pack.py'
-            - 'lionhub/src/lionhub/agent/casts/pattern.py'
-            - 'lionhub/src/lionhub/agent/casts/profile.py'
-            - 'lionhub/src/lionhub/agent/child_sandbox.py'
-            - 'lionhub/src/lionhub/agent/factory.py'
-            - 'lionhub/src/lionhub/agent/khive_actor.py'
-            - 'lionhub/src/lionhub/agent/spec.py'
-            - 'lionhub/src/lionhub/orchestration/__init__.py'
-            - 'lionhub/src/lionhub/orchestration/_plugin_files.py'
-            - 'lionhub/src/lionhub/orchestration/_profile_mcp.py'
-            - 'lionhub/src/lionhub/orchestration/arguments.py'
-            - 'lionhub/src/lionhub/orchestration/completion_marker.py'
-            - 'lionhub/src/lionhub/orchestration/completion_status.py'
-            - 'lionhub/src/lionhub/orchestration/console.py'
-            - 'lionhub/src/lionhub/orchestration/flow/__init__.py'
-            - 'lionhub/src/lionhub/orchestration/flow/_deadline.py'
-            - 'lionhub/src/lionhub/orchestration/flow/checkpoint.py'
-            - 'lionhub/src/lionhub/orchestration/flow/checkpoint_version.py'
-            - 'lionhub/src/lionhub/orchestration/flow/command.py'
-            - 'lionhub/src/lionhub/orchestration/flow/graph.py'
-            - 'lionhub/src/lionhub/orchestration/flow/parsing.py'
-            - 'lionhub/src/lionhub/orchestration/flow/spec.py'
-            - 'lionhub/src/lionhub/orchestration/flow/workspace_files.py'
-            - 'lionhub/src/lionhub/orchestration/frontmatter.py'
-            - 'lionhub/src/lionhub/orchestration/inspection.py'
-            - 'lionhub/src/lionhub/orchestration/job.py'
-            - 'lionhub/src/lionhub/orchestration/json_file.py'
-            - 'lionhub/src/lionhub/orchestration/mcp_config.py'
-            - 'lionhub/src/lionhub/orchestration/patterns.py'
-            - 'lionhub/src/lionhub/orchestration/project.py'
-            - 'lionhub/src/lionhub/orchestration/prompts.py'
-            - 'lionhub/src/lionhub/orchestration/run_persistence.py'
-            - 'lionhub/src/lionhub/orchestration/runs.py'
-            - 'lionhub/src/lionhub/orchestration/spawn.py'
-            - 'lionhub/src/lionhub/orchestration/spec_limits.py'
-            - 'lionhub/src/lionhub/orchestration/team.py'
-            - 'lionhub/src/lionhub/providers/__init__.py'
-            - 'lionhub/src/lionhub/providers/_model_data.py'
-            - 'lionhub/src/lionhub/providers/_subagent_admission.py'
-            - 'lionhub/src/lionhub/providers/model_spec.py'
-            - 'lionhub/src/lionhub/providers/openai/__init__.py'
-            - 'lionhub/src/lionhub/providers/openai/_codex_profile.py'
-            - 'lionhub/src/lionhub/serve/__init__.py'
-            - 'lionhub/src/lionhub/serve/cli/**'
-            - 'lionhub/src/lionhub/serve/mcp/__init__.py'
-            - 'lionhub/src/lionhub/serve/mcp/_errors.py'
-            - 'lionhub/src/lionhub/serve/mcp/config.py'
-            - 'lionhub/src/lionhub/state/**'
-            - 'lionhub/src/lionhub/tools/__init__.py'
-            - 'lionhub/src/lionhub/tools/base.py'
-            - 'lionhub/src/lionhub/tools/communication/__init__.py'
-            - 'lionhub/src/lionhub/tools/communication/messenger.py'
-            # A compatibility test that imports the Studio application needs its
-            # import root, which lives outside lionagi/ and lionhub/.
-            - 'apps/studio/backend/src/lionagi_studio/**'
-            - 'lionhub/tests/conftest.py'
-            - 'tests/_shared_conftest.py'
-            - 'tests/_shared_hooks.py'
-            - 'lionhub/tests/lionhub_tests/state/conftest.py'
-            - 'lionhub/tests/lionhub_tests/state/test_compatibility_*.py'
-            - '.github/workflows/ci.yml'
-          lionrs:
-            - 'lionrs/**'
             - '.github/workflows/ci.yml'
           runtime:
             - 'lionagi/runtime/**'
@@ -753,44 +454,6 @@ jobs:
             - 'pyproject.toml'
             - 'uv.lock'
             - '.github/workflows/ci.yml'
-    # `code` is true when any changed file is outside the documentation paths.
-    # A separate step because `every` applies to all filters of a step: a file
-    # counts only when it matches every pattern, so the negations exclude.
-    - uses: dorny/paths-filter@v4
-      id: code
-      with:
-        predicate-quantifier: every
-        filters: |
-          code:
-            - '**'
-            - '!docs/**'
-            - '!changelog.d/**'
-            - '!*.md'
-
-  # Build the Studio image (Vite SPA + FastAPI single-origin) whenever its inputs
-  # change, so a broken image is caught on the PR that breaks it instead of at
-  # release time — release.yml is the only other place the Dockerfile is built.
-  # Build only, no push; layers cached via the GitHub Actions cache. Skipped only
-  # when the path-filter job succeeded and reported no image-relevant changes;
-  # ci-gate treats any other skip/failure/cancellation of this job as a failure.
-  studio-docker:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.studio == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - *checkout
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
-    - name: Build Studio image (no push)
-      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
-      with:
-        context: .
-        file: apps/studio/Dockerfile
-        push: false
-        cache-from: type=gha
-        cache-to: type=gha,mode=max
-
   # `import lionagi` is deliberately light: measured at well under a second
   # with ZERO heavy libraries loaded eagerly (no pydantic, no httpx, no
   # provider SDKs — they all load lazily at first use). That property decays
@@ -800,7 +463,7 @@ jobs:
   # time holds a budget. These two checks used to live in a standalone
   # workflow, where a red could not block a merge — a separate workflow
   # cannot join a `needs:` list across files — so they moved here, onto the
-  # aggregate, path-gated the same way studio-docker is. Both run in one job,
+  # aggregate, path-gated by the changes job. Both run in one job,
   # the bare-install check first.
   minimal-import:
     name: Bare install imports within budget, full install stays lazy
@@ -872,139 +535,8 @@ jobs:
           print(f"::notice::bare import loaded none of the {len(heavies)} guarded heavy modules")
           EOF
 
-  # uv.lock holds one aiosqlite (0.22.1) and one SQLAlchemy (2.0.49), so every
-  # other job runs the state layer against that pair only, while pyproject.toml
-  # admits any aiosqlite 0.22.x and any SQLAlchemy from 2.0.38. Compatibility
-  # mode installs a SQLite authorizer through aiosqlite's
-  # Connection.set_authorizer (first released in aiosqlite 0.22.0) from
-  # SQLAlchemy's connect event, so this job runs the compatibility tests on the
-  # ends of both ranges instead of on the lock.
-  #
-  # 2.0.38 is the SQLAlchemy floor because it is the first release whose
-  # aiosqlite dialect pools file databases. Earlier releases open a new
-  # connection for each use and close it on release, so neither a connection
-  # nor the store's WAL file (which SQLite removes at the last close) outlives
-  # an operation; compatibility mode is tested and supported with pooled
-  # connections only.
-  #
-  # The environment is synced from the lock and the two packages are then
-  # replaced. `uv run` syncs the environment back to the lock unless told not
-  # to, so every command after the replacement passes --no-sync, and the
-  # assertion step stops the job unless the interpreter imports the matrix
-  # versions: without it, a replacement that did not take would pass the tests
-  # on the locked pair.
-  #
-  # The floor rows run on 3.11, the lowest supported Python. Add a row when
-  # aiosqlite or SQLAlchemy releases a version inside the supported range that
-  # no row covers.
-  compat-deps:
-    name: Compatibility mode (aiosqlite ${{ matrix.aiosqlite }}, SQLAlchemy ${{ matrix.sqlalchemy }}, Python ${{ matrix.python-version }})
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.compat == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The floor of both ranges, on the lowest supported Python.
-          - python-version: "3.11"
-            aiosqlite: "0.22.0"
-            sqlalchemy: "2.0.38"
-          # The other aiosqlite release in the range, against the SQLAlchemy floor.
-          - python-version: "3.11"
-            aiosqlite: "0.22.1"
-            sqlalchemy: "2.0.38"
-          # The aiosqlite floor against the newest SQLAlchemy.
-          - python-version: "3.11"
-            aiosqlite: "0.22.0"
-            sqlalchemy: "2.1.6"
-          # The newest of both, on the highest Python the suite runs on.
-          - python-version: "3.14"
-            aiosqlite: "0.22.1"
-            sqlalchemy: "2.1.6"
-    env:
-      # Force every `uv` call onto the matrix interpreter; the repo's
-      # .python-version (3.11) otherwise pins all rows to 3.11.
-      UV_PYTHON: ${{ matrix.python-version }}
-      EXPECTED_AIOSQLITE: ${{ matrix.aiosqlite }}
-      EXPECTED_SQLALCHEMY: ${{ matrix.sqlalchemy }}
-    steps:
-    - *checkout
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
-      with:
-        python-version: ${{ matrix.python-version }}
-        allow-prereleases: true
-    - *setup-uv
-    - name: Install dependencies from the lock
-      run: |
-        uv venv
-        uv sync --all-extras
-    # The interpreter is named by path: with UV_PYTHON set to a version, a bare
-    # `uv pip install` is free to pick another interpreter than the project's.
-    - name: Replace aiosqlite and SQLAlchemy with the matrix versions
-      run: |
-        uv pip install --python .venv/bin/python \
-          "aiosqlite==${EXPECTED_AIOSQLITE}" \
-          "sqlalchemy[asyncio]==${EXPECTED_SQLALCHEMY}"
-    # Only the next two steps may follow the replacement, and
-    # tests/scripts/test_advisory_pr_checks.py pins both to its own copies of their
-    # names and run text, byte for byte, so an edit to either step here is an edit to
-    # that file as well. The same file runs the version check below against wrong
-    # versions to show that it stops the job.
-    - name: Assert the interpreter has the matrix versions
-      run: |
-        uv run --no-sync python - <<'PY'
-        import os
-        from importlib.metadata import version
-
-        expected = {
-            "aiosqlite": os.environ["EXPECTED_AIOSQLITE"],
-            "sqlalchemy": os.environ["EXPECTED_SQLALCHEMY"],
-        }
-        mismatched = []
-        for name, wanted in expected.items():
-            found = version(name)
-            print(f"{name}: installed {found}, matrix {wanted}")
-            if found != wanted:
-                mismatched.append(f"{name} {found} (matrix {wanted})")
-        if mismatched:
-            raise SystemExit("not the matrix versions: " + ", ".join(mismatched))
-        PY
-    # The markers match scripts/ci.sh's test lanes, so a test the lock-based
-    # jobs keep out of the required set is kept out here too.
-    - name: Run the compatibility-mode tests
-      timeout-minutes: 15
-      run: >-
-        uv run --no-sync pytest -n 0 --maxfail=0
-        -m "not performance and not flaky_quarantine"
-        --disable-warnings
-        lionhub/tests/lionhub_tests/state/test_compatibility_*.py
-
-  lionrs:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.lionrs == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: lionrs/crates
-    steps:
-    - *checkout
-    - name: Set up Rust
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        components: rustfmt, clippy
-    - name: Check formatting
-      run: cargo fmt --all -- --check
-    - name: Lint
-      run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-    - name: Test
-      run: cargo test --workspace --all-features --locked
-
   # The runtime (lionagi.runtime) held to every line and branch, with its property tests
-  # searching wider than the rest of the suite. Its tests also run in the test shards; this
+  # searching wider than the rest of the suite. Its tests also run in the test job; this
   # job adds the coverage bound and the search depth. It runs when the runtime, its tests,
   # their configuration or this workflow changes; ci-gate accepts its skip only then.
   runtime:
@@ -1032,90 +564,18 @@ jobs:
         --cov=lionagi.runtime --cov-branch --cov-config=tests/runtime/.coveragerc
         --cov-report=term-missing
 
-  vscode:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: apps/vscode
-    steps:
-    - *checkout
-    - uses: actions/setup-node@v7
-      with:
-        node-version: '22'
-        cache: 'npm'
-        cache-dependency-path: apps/vscode/package-lock.json
-    - name: Install dependencies
-      run: npm ci
-    - name: Typecheck
-      run: npm run typecheck
-    - name: Build
-      run: npm run compile
-    - name: Test
-      run: npm run test
-
-  # The core suite (tests/) with every lionhub import refused. lionhub still ships
-  # in the lionagi wheel and core finds its providers through it, so part of the
-  # core suite needs it. That part is named in tests/hub_dependent_modules.txt,
-  # which may only shrink: the job fails when a module not on the list fails
-  # because lionhub was refused, when a listed module no longer needs it, and on
-  # a pull request whose list gained a module over its base. Each run also checks
-  # the check: taking a listed module off the list, and adding an unlisted module
-  # that needs the hub, must each be caught. Failures with any other cause are the
-  # test job's to report.
-  core-without-hub:
-    name: Core suite without lionhub
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      UV_PYTHON: "3.11"
-    steps:
-    - *checkout-depth-2
-    - *setup-uv
-    - *install-dependencies
-    - name: Run the core suite with lionhub refused
-      # Failures are expected here; the next step judges them from the report the
-      # plugin writes. A run that ends early or writes no report fails that step.
-      env:
-        LIONAGI_HUBLESS_REPORT: ${{ runner.temp }}/hubless.json
-      run: |
-        uv run --no-sync python -m pytest tests -p scripts.hubless_pytest_plugin \
-          -p no:cacheprovider --continue-on-collection-errors --maxfail=0 \
-          -m "not performance and not flaky_quarantine" -q --disable-warnings -rN || true
-    - name: Compare the run with the list
-      env:
-        EVENT_NAME: ${{ github.event_name }}
-      run: |
-        set -euo pipefail
-        list=tests/hub_dependent_modules.txt
-        args=(--report "$RUNNER_TEMP/hubless.json" --list "$list" --control)
-        if [ "$EVENT_NAME" = pull_request ]; then
-          # HEAD is the merge commit, so its first parent is the base branch.
-          git rev-parse --verify --quiet 'HEAD^1^{commit}' >/dev/null
-          if git cat-file -e "HEAD^1:$list" 2>/dev/null; then
-            git show "HEAD^1:$list" > "$RUNNER_TEMP/base-list.txt"
-            args+=(--base-list "$RUNNER_TEMP/base-list.txt")
-          else
-            echo "The base has no $list yet, so growth of the list is not checked."
-          fi
-        fi
-        uv run --no-sync python scripts/check_core_without_hub.py "${args[@]}"
-
   # Single aggregate context for branch protection. Required status checks must
   # reference this job, never the matrix legs directly: matrix names shift with
   # the event (a manual run can ask for a subset of Python versions) and a renamed leg would
   # strand PRs on a check that never reports. Fail-closed: every hard gate must
   # report success; a skipped, failed, or cancelled hard gate fails the aggregate.
-  # The conditional jobs (studio-docker, minimal-import, compat-deps, lionrs,
-  # runtime, core-without-hub) may
+  # The conditional jobs (minimal-import, runtime) may
   # skip only when the changes path-filter job itself succeeded and reported
   # their inputs unchanged; any other skip, failure, or cancellation fails the
   # aggregate.
   ci-gate:
     if: ${{ always() }}
-    needs: [lint, core-install, docs, test, frontend, studio-e2e, changes, studio-docker, minimal-import, compat-deps, lionrs, runtime, vscode, core-without-hub]
+    needs: [lint, core-install, docs, test, changes, minimal-import, runtime]
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
@@ -1134,10 +594,7 @@ jobs:
             "core-install",
             "docs",
             "test",
-            "frontend",
-            "studio-e2e",
             "changes",
-            "vscode",
         ]
 
         bad = [
@@ -1149,12 +606,8 @@ jobs:
         # Conditional jobs: each may skip only when the path-filter output that
         # gates it reports its inputs unchanged.
         conditional_gates = {
-            "studio-docker": "studio",
             "minimal-import": "imports",
-            "compat-deps": "compat",
-            "lionrs": "lionrs",
             "runtime": "runtime",
-            "core-without-hub": "code",
         }
         for job, flag in conditional_gates.items():
             changed = needs["changes"].get("outputs", {}).get(flag)
