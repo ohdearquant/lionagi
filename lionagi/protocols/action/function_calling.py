@@ -57,6 +57,8 @@ class FunctionCalling(Event):
 
     # what runs the call in place of this class, where the tool's manager has its own way to
     _runner: Callable[[Any], Awaitable[Any]] | None = PrivateAttr(default=None)
+    # whether that way has told of the call as an event, which leaves nothing to tell of a refusal
+    _told: bool = PrivateAttr(default=False)
 
     func_tool: Tool = Field(
         ...,

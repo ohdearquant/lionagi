@@ -106,6 +106,7 @@ class Tools(ActionManager):
 
         actor = actor_of(branch)
         run = inside(branch).work
+        calling._told = True
         result = await actor.call(
             run,
             tool.function,

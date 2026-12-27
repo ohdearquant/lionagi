@@ -1148,3 +1148,30 @@ def test_a_run_that_is_told_to_start_is_told_how_it_failed(at, raises, ending, t
         "turns": turns,
         "error": error.__name__,
     }
+
+
+def test_a_run_is_told_how_it_failed_when_a_command_raises_as_it_is_ended():
+    actor = Actor("told", store=fresh_store())
+
+    @actor.handler(Peek)
+    async def peek(request, ctx):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            raise Defect(request.name)
+
+    async def main():
+        backend = scripted('<lact a>peek(name="x")</lact>')
+        run = asyncio.ensure_future(actor.run(Profile("p"), RunRequest(inputs=("go",)), backend))
+        while not actor.bus.events("command.requested"):
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.01)
+        run.cancel()
+        await asyncio.wait([run], timeout=5)
+        return run.exception()
+
+    assert isinstance(asyncio.run(asyncio.wait_for(main(), 10)), Defect)
+    started, failed = actor.bus.events("run.")
+    assert (started.kind, failed.kind) == ("run.started", "run.failed")
+    assert (failed.payload["ending"], failed.payload["error"]) == ("cancelled", "CancelledError")
+    assert actor.runs == {}

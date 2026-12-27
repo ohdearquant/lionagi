@@ -261,7 +261,10 @@ async def test_a_tool_the_turn_was_not_offered_is_not_run_and_nobody_is_asked(wh
     (answer,) = got.action_responses
     why = "secret is not a tool this turn was offered; the tools are: add"
     assert answer.output["error"] == why and ran == []
-    assert heard == [] == b.actor.bus.events("command.")
+    assert heard == []
+    requested, settled = b.actor.bus.events("command.")
+    assert requested.payload["name"] == "secret"
+    assert (settled.payload["reason"], settled.payload["execution"]) == ("unknown", "not executed")
     assert [kind for kind, _ in kept(b)][2:] == ["ActionRequest", "ActionResponse"]
     assert why in kept(b)[-1][1] and await results(store, store.opened[0]) == []
     # the program may call it

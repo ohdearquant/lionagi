@@ -1456,7 +1456,7 @@ class Actor:
                     step=request.step,
                 )
             )
-        except BaseException as e:  # no rows: the run never started, and it is not left behind
+        except BaseException as e:  # no rows: no model is asked, and it is not left behind
             self.runs.pop(run.id, None)
             self._failed(run, e)
             raise
@@ -1473,6 +1473,9 @@ class Actor:
         run.outcome = None
         try:
             cancelled = await _reaped(run)
+        except BaseException:  # what a command raised as it was ended goes to the caller instead
+            self._failed(run, error)
+            raise
         finally:
             self.runs.pop(run.id, None)
             self._deliver(run, error=error)

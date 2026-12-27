@@ -30,6 +30,16 @@ def _argument_text(arguments: object) -> str:
         return "<arguments too deeply nested>"
 
 
+def _tell(branch: "Branch", name: object, arguments: object, reason: str) -> None:
+    """Tells of a call that went to no tool, as the runtime tells of one it refuses. It has no run."""
+    name = name if isinstance(name, str) else ""
+    call = {"run": None, "alias": name.lstrip("_") or "call", "name": name}
+    args = arguments if isinstance(arguments, dict) else {}
+    bus = branch.actor.bus
+    bus.emit("command.requested", **call, args=args)
+    bus.emit("command.settled", **call, ok=False, reason=reason, execution="not executed")
+
+
 async def _not_made(
     branch: "Branch", name: str | None, arguments: object, error: str, suppress_errors: bool
 ) -> ActionResponseModel:
@@ -40,6 +50,7 @@ async def _not_made(
         except Exception:  # what cannot be read is left out of the refusal
             arguments = {}
     args = arguments if isinstance(arguments, dict) else {}
+    _tell(branch, name, args, "unknown" if name else "invalid")
     await _refused(branch, name, args, error)
     if not suppress_errors:
         raise ValueError(error)
@@ -98,7 +109,7 @@ async def _act(
         return await _not_made(branch, None, _request["arguments"], error, suppress_errors)
 
     if offered is not None and _request["function"] not in offered:
-        # Refused before the tool is looked up, so no hook hears of it.
+        # Refused before the tool is looked up, so no hook is asked.
         names = ", ".join(sorted(offered)) or "none"
         error = (
             f"{_request['function']} is not a tool this turn was offered; the tools are: {names}"
@@ -121,6 +132,7 @@ async def _act(
             # Do not expose or reserialize arguments that could not be inspected.
             error = normalization_error
             safe_request = {"function": _request["function"], "arguments": {}}
+            _tell(branch, _request["function"], {}, "invalid")
             branch._log_manager.log({**safe_request, "error": error, "branch": str(branch.id)})
             failed_request = ActionRequest(
                 content=safe_request, sender=branch.id, recipient=branch.id
@@ -169,6 +181,19 @@ async def _act(
         # The call may have run, so it is not told to the model as one that failed.
         if unrecorded(e):
             raise
+
+        if func_call is None:
+            known = _request["function"] in branch.tools
+            _tell(
+                branch,
+                _request["function"],
+                _request["arguments"],
+                "invalid" if known else "unknown",
+            )
+        elif not func_call._told:
+            denied = isinstance(e, ActionGovernanceDeniedError)
+            reason = "refused" if denied else "failed"
+            _tell(branch, _request["function"], func_call.arguments, reason)
 
         content = {
             "error": str(e),

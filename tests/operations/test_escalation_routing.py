@@ -571,19 +571,22 @@ async def test_escalation_default_route_is_higher_tier():
     assert result["spawned_operations"] >= 1
 
 
-# Deduplication: same EscalationRequest object only processed once
+# Deduplication: what is asked twice is processed once
 
 
 @pytest.mark.asyncio
-async def test_escalation_request_deduplicated():
-    """The same EscalationRequest object is not processed twice."""
-    call_count = {"n": 0}
+@pytest.mark.parametrize(("given", "times"), [("same", 1), ("equal", 1), ("differ", 2)])
+async def test_escalation_request_deduplicated(given, times):
+    """An operation that returns one request twice, or two that ask the same, escalates once."""
 
-    req = EscalationRequest(reason="once", context={"route": "give_up"})
+    def ask(reason="once"):
+        return EscalationRequest(reason=reason, context={"route": "give_up"})
+
+    req = ask()
+    returned = {"same": [req, req], "equal": [ask(), ask()], "differ": [ask(), ask("twice")]}
 
     async def emitter(**kw):
-        call_count["n"] += 1
-        return req  # same object reference each time
+        return returned[given]
 
     session = _session(emitter=emitter)
 
@@ -593,7 +596,7 @@ async def test_escalation_request_deduplicated():
 
     await flow(session, graph, reactive=True)
 
-    assert len(_told(session, "escalated")) == 1
+    assert len(_told(session, "escalated")) == times
 
 
 # SpawnRequest and EscalationRequest coexist without interference

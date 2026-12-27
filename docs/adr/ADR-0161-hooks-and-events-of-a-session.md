@@ -144,7 +144,9 @@ The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `i
 `NodeAwaitingApproval` gets no kind: nothing in lionagi emits it (P4).
 
 - **A tool call is told once.** In `run` the model's command and the `act` that makes the call are two commands of the
-  runtime. The Branch's bus has the one of the `act`, and the model's own when no tool was called for it.
+  runtime. The Branch's bus has the one of the `act`, and the model's own when no tool was called for it. A call that is
+  turned away before the runtime has it, because no tool the model was offered has its name, its arguments do not fit or
+  `ActionManager` refuses it, is told as a refused one, and its `run` is None.
 
 - **A run that was told to start is told to be over**, once: as `run.completed`, also when it was told to stop, or as
   `run.failed` when an error ended it or it was cancelled. The runtime told nothing of the second until this record. `ending`
@@ -180,8 +182,19 @@ would be a second vocabulary beside them, which is P3.
 `Branch(on_turn=...)` is called with each finished `Turn` of the conversation (ADR-0158). It takes the place of `MessageAdded`,
 `message.add` and `Branch.on_message_added`. `Session.new_branch` passes it on.
 
-`prompt.submit` was a point where a handler could stop a prompt by raising. `on_turn` does that already: it is told of the
-user's turn before the model is asked, and what it raises is raised to the caller. No model is called.
+`prompt.submit` was a point where a handler could stop a prompt by raising. `on_turn` does that for a turn of the
+conversation: it is told of the user's turn before the model is asked, and what it raises is raised to the caller. The model is
+not asked to answer.
+
+That is less than `prompt.submit` did, and a guard that moves to `on_turn` has to know where it is not asked:
+
+- `chat` keeps nothing on the Branch, so it is no turn.
+- `ReAct(interpret=True)` has a model rewrite the instruction first. That call has the user's text, and it is made before the turn.
+- A clone has no `on_turn`, and a flow runs operations on clones.
+
+What every request passes is the model. A function given as `chat_model` is called with the messages of each one, on a clone too, and can
+raise instead of asking the provider. The reference shows it. Such a Branch has the options of the function and not those of an
+`iModel`.
 
 What is given up: `on_turn` is told of the conversation and not of every message. An `ActionRequest` and its response arrive as
 the `calls` of the model's turn. A message a program adds to `branch.msgs` itself is not told.
@@ -246,7 +259,9 @@ Amendment 10 says for the others, before the final release.
 - A `before` that changes the arguments: the tool is given the changed ones.
 - The arguments of a call are in `bus.events(pattern)` and in no saved Session, Branch or log file.
 - Two Branches in one Session: each event has the id of its own Branch.
-- An `on_turn` that raises on the user's turn: the model is not called.
+- An `on_turn` that raises on the user's turn: the model is not asked to answer it. The three ways past it in D3 are tested as such, and
+  a function as the model is called in each.
+- A call that goes to no tool is told once, with the reason.
 - The kinds in the reference are those the code emits.
 - `operate`, `ReAct` and `flow` send the model what they sent before, compared request by request.
 - Sessions and Branches saved with 1.x load.
@@ -272,5 +287,7 @@ Amendment 10 says for the others, before the final release.
   not reach the run, its record or its bounds. Lost to having one signature.
 - **Keep `lionagi.hooks` for its names in agent profiles.** The two handlers it registers, `log_api_metrics` and `log_tool_call`, are
   a few lines with `on`. Profiles are read by the 1.x programs.
+- **A hook asked before each request to a model**, for a whole Session and kept by a clone, as `before` is for tools. DEFERRED to a
+  decision of its own before the final 2.0.0. It would do what D3 leaves to a function around the model, and keep the `iModel`.
 - **A Session-wide `on_turn`.** DEFERRED. It would be called with the Branch and the turn. Nobody needs it yet, and passing the same
   function to each Branch does the same.

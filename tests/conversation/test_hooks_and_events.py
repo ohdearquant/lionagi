@@ -220,6 +220,29 @@ async def test_what_on_turn_raises_at_a_prompt_keeps_the_model_from_being_asked(
     assert made.sent == [] and told(session, "model.") == []
 
 
+@pytest.mark.parametrize("way", ["chat", "rewriting", "clone"])
+async def test_what_on_turn_is_not_asked_about(way):
+    """Three ways a prompt reaches a model past it. A function as the model hears them all."""
+    heard = []
+
+    def told_of(turn):
+        raise PermissionError("not that")
+
+    def model(messages):
+        heard.append(str(messages))
+        return "Hello."
+
+    branch = Branch(chat_model=model, on_turn=told_of)
+    if way == "chat":
+        await branch.chat("Tell me.")
+    elif way == "clone":
+        await branch.clone().communicate("Tell me.")
+    else:
+        with pytest.raises(PermissionError):
+            await branch.ReAct({"instruction": "Tell me."}, interpret=True)
+    assert len(heard) == 1 and "Tell me." in heard[0]
+
+
 # --- events --------------------------------------------------------------------------------------
 
 
@@ -284,6 +307,34 @@ async def test_a_run_tells_of_calls_that_no_tool_was_there_for():
         e.payload["alias"]: e.payload["args"] for e in session.bus.events("command.requested")
     }
     assert requested["b"] == {"x": 1} and requested.keys() == settled.keys()
+
+
+@pytest.mark.parametrize(
+    ("function", "arguments", "reason"),
+    [
+        ("delete", {"path": "notes.txt"}, "refused"),
+        ("delete", {}, "invalid"),
+        ("nothing", {"x": 1}, "unknown"),
+        ("", {}, "invalid"),
+    ],
+)
+async def test_a_call_that_goes_to_no_tool_is_told_once(function, arguments, reason):
+    deletes = Deletes()
+    session = Session(default_branch=Branch(tools=[deletes.tool()]))
+    branch = session.default_branch
+
+    async def denies(name, given):
+        raise PermissionError("not that")
+
+    branch._action_manager.add_tool_pre_hook(denies)
+    asked = {"function": function, "arguments": arguments}
+    await branch.act(asked, suppress_errors=True)
+    requested, settled = session.bus.events("command.")
+    call = {"branch": str(branch.id), "run": None, "name": function}
+    assert requested.payload == {**call, "alias": function or "call", "args": arguments}
+    ended = {"ok": False, "reason": reason, "execution": "not executed"}
+    assert settled.payload == {**call, "alias": function or "call", **ended}
+    assert deletes.gone == []
 
 
 # --- of a flow -----------------------------------------------------------------------------------
@@ -382,15 +433,31 @@ async def test_a_flow_returns_once_the_handlers_are_done(streamed):
 
 
 def documented():
-    rows = re.findall(r"^\| (`[a-z_.`, ]+`) \|", REFERENCE.read_text(), re.MULTILINE)
-    return {kind for row in rows for kind in re.findall(r"`([a-z_.]+)`", row)}
+    """The kinds of the table, each with the fields of its payload."""
+    rows = re.findall(r"^\| (`[a-z_.`, ]+`) \| (.*?) \|", REFERENCE.read_text(), re.MULTILINE)
+    names = re.compile(r"`([a-z_.]+)`")
+    return {kind: {*names.findall(has)} for row, has in rows for kind in names.findall(row)}
 
 
 async def test_the_reference_names_the_kinds_lionagi_emits():
     emitted = {e.kind for e in (await flows()).bus.events("flow.")}
     for path in (Path(__file__).parents[2] / "lionagi").rglob("*.py"):
         emitted |= {*re.findall(r'bus\.emit\(\s*"([a-z_.]+)"', path.read_text())}
-    assert documented() == emitted
+    assert documented().keys() == emitted
+
+
+async def test_the_reference_names_the_fields_of_each_payload():
+    session = await flows()
+    made = New("<lact a>delete(path='x')</lact>", "Done.", tools=[Deletes().tool()])
+    session.include_branches(made.branch)
+    await everything(made.branch.run("tidy", tools=True))
+    seen = {}
+    for event in session.bus.log:
+        seen.setdefault(event.kind, event.payload.keys() - {"branch"})
+        assert event.payload.keys() - {"branch"} == seen[event.kind]
+    table = documented()
+    assert seen == {kind: table[kind] for kind in seen}
+    assert table.keys() - seen.keys() == {"turn.retry", "inbox.queued", "inbox.answered"}
 
 
 async def test_a_result_is_kept_as_the_hooks_left_it():
