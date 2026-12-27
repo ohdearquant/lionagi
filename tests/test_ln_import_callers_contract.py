@@ -41,6 +41,8 @@ def isolated_registry(monkeypatch):
     monkeypatch.setattr(registry, "_BUILTIN_MODULES", ())
     monkeypatch.setattr(ln_utils, "_TYPE_CACHE", {})
     monkeypatch.setattr(ln_utils, "_ALLOWED_MODULE_PREFIXES", {"lionagi."})
+    # `lionagi.ln` loads a name at its first use, and a test that counts imports must not count that one
+    assert registry.ln.import_module is ln_utils.import_module
     return registry
 
 
