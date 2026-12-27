@@ -1,0 +1,32 @@
+# lionagi 2
+
+> A Python library for programs that work with language models. A Branch is one conversation; a Session holds several
+> and runs a graph of operations over them. Python 3.11 or later, asyncio only.
+
+2.0 is a beta: pip install "lionagi>=2.0.0b1". pip install lionagi installs 1.x until 2.0.0 is final, and these pages
+are not about 1.x. lionhub, Lion Studio and the li command ship with 1.x only.
+
+## Which operation
+
+- branch.chat(text): one answer, not kept on the Branch.
+- branch.communicate(text, response_format=Model): one answer, kept, as text or as an object. Calls no tool.
+- branch.operate(instruction=..., actions=True): one answer, and the tools it asks for are called once.
+- branch.run(text, tools=True, max_turns=...): goes on until the model has its answer; an async generator of messages.
+- branch.ReAct(instruction=...): rounds of reasoning and tool calls, then an answer.
+- session.flow(builder.get_graph()): a graph of operations.
+
+## Pages
+
+- [Getting started](https://ohdearquant.github.io/lionagi/2.0/getting-started/)
+- [Concepts](https://ohdearquant.github.io/lionagi/2.0/concepts/)
+- [Branch](https://ohdearquant.github.io/lionagi/2.0/api/branch/)
+- [Models](https://ohdearquant.github.io/lionagi/2.0/api/imodel/)
+- [Tools](https://ohdearquant.github.io/lionagi/2.0/api/tools/)
+- [Runs](https://ohdearquant.github.io/lionagi/2.0/api/run/)
+- [Session](https://ohdearquant.github.io/lionagi/2.0/api/session/)
+- [Flows](https://ohdearquant.github.io/lionagi/2.0/api/flow/)
+- [Stores](https://ohdearquant.github.io/lionagi/2.0/api/storage/)
+- [Testing](https://ohdearquant.github.io/lionagi/2.0/api/testing/)
+- [Hooks](https://ohdearquant.github.io/lionagi/2.0/reference/agent-hooks/)
+- [Troubleshooting](https://ohdearquant.github.io/lionagi/2.0/reference/troubleshooting/)
+- [Moving a program from 1.x](https://ohdearquant.github.io/lionagi/2.0/migration/1.x-to-2.0.0-code/)

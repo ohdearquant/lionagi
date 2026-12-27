@@ -1,31 +1,73 @@
-# lionagi 2
+# LionAGI 0.28 documentation map
 
-> A Python library for programs that work with language models. A Branch is one conversation; a Session holds several
-> and runs a graph of operations over them. Python 3.11 or later, asyncio only.
+> LionAGI is a governed multi-agent orchestration framework. It runs CLI-backed
+> coding agents and API models through the same orchestration system, with typed
+> Python state, dependency-aware flows, durable run records, permissions, and
+> operational control through the CLI or Lion Studio.
 
-lionhub, Lion Studio and the li command are not in 2.x. They ship with 1.x: pip install "lionagi<2".
+## Choose the right surface
 
-## Which operation
+- One task or one continuing conversation: `li agent`
+- Independent parallel workers: `li o fanout`
+- Dependent or reactive work planned as a DAG: `li o flow`
+- A repeatable, version-controlled workflow: `li play`
+- A typed application or custom DAG: `Branch`, `Builder`, and `Session` in Python
+- Durable inspection, control, schedules, and UI: `li monitor`, `li wait`,
+  `li o ctl`, `li schedule`, and `li studio`
 
-- branch.chat(text): one answer, not kept on the Branch.
-- branch.communicate(text, response_format=Model): one answer, kept, as text or as an object. Calls no tool.
-- branch.operate(instruction=..., actions=True): one answer, and the tools it asks for are called once.
-- branch.run(text, tools=True, max_turns=...): goes on until the model has its answer; an async generator of messages.
-- branch.ReAct(instruction=...): rounds of reasoning and tool calls, then an answer.
-- session.flow(builder.get_graph()): a graph of operations.
+## Python contract
 
-## Pages
+- `Branch.communicate(...)` records a normal conversation turn. It does not
+  execute tools.
+- `Branch.operate(instruction=..., response_format=..., tools=...,
+  actions=True)` is the primary structured, tool-aware operation.
+- `Branch.chat(...)` is a lower-level model call and returns text by default;
+  pass `return_ins_res_message=True` only when instruction/response messages are
+  needed.
+- `Branch.ReAct(...)` runs iterative reasoning and action loops.
+- `Branch.run(...)` streams a CLI-backed agent endpoint.
+- `Builder` is the public alias for `OperationGraphBuilder`; `Session.flow(...)`
+  executes its dependency graph and returns a wrapper dictionary containing
+  operation results and final context.
+- The curated top-level exports live in `lionagi/__init__.py`. Agent
+  configuration (`AgentSpec`, `PermissionPolicy`, `create_agent`) lives under
+  `lionhub.agent`.
 
-- [Getting started](https://ohdearquant.github.io/lionagi/getting-started/)
-- [Concepts](https://ohdearquant.github.io/lionagi/concepts/)
+## Start
+
+- [Overview](https://ohdearquant.github.io/lionagi/)
+- [Install and authenticate](https://ohdearquant.github.io/lionagi/getting-started/install/)
+- [First agent and flow](https://ohdearquant.github.io/lionagi/getting-started/first-flow/)
+- [Python quickstart](https://ohdearquant.github.io/lionagi/getting-started/python/)
+- [Choose a surface](https://ohdearquant.github.io/lionagi/choosing-a-surface/)
+
+## Build and orchestrate
+
+- [Orchestration guide](https://ohdearquant.github.io/lionagi/guides/orchestration/)
+- [Core concepts](https://ohdearquant.github.io/lionagi/concepts/)
 - [Branch](https://ohdearquant.github.io/lionagi/api/branch/)
-- [Models](https://ohdearquant.github.io/lionagi/api/imodel/)
-- [Tools](https://ohdearquant.github.io/lionagi/api/tools/)
-- [Runs](https://ohdearquant.github.io/lionagi/api/run/)
 - [Session](https://ohdearquant.github.io/lionagi/api/session/)
-- [Flows](https://ohdearquant.github.io/lionagi/api/flow/)
-- [Stores](https://ohdearquant.github.io/lionagi/api/storage/)
-- [Testing](https://ohdearquant.github.io/lionagi/api/testing/)
-- [Hooks](https://ohdearquant.github.io/lionagi/reference/agent-hooks/)
+- [DAG workflows](https://ohdearquant.github.io/lionagi/api/flow/)
+- [Agent configuration and permissions](https://ohdearquant.github.io/lionagi/api/agent-config/)
+- [Models and providers](https://ohdearquant.github.io/lionagi/reference/providers/)
+
+## Operate
+
+- [Durable operations](https://ohdearquant.github.io/lionagi/guides/durable-operations/)
+- [Studio getting started](https://ohdearquant.github.io/lionagi/guides/studio-getting-started/)
+- [Studio Operator](https://ohdearquant.github.io/lionagi/guides/studio-operator/)
+- [Studio schedules](https://ohdearquant.github.io/lionagi/guides/studio-schedules/)
+- [Studio model](https://ohdearquant.github.io/lionagi/concepts/studio-model/)
+- [Studio surfaces](https://ohdearquant.github.io/lionagi/reference/studio-surfaces/)
+- [CLI reference](https://ohdearquant.github.io/lionagi/cli-reference/)
 - [Troubleshooting](https://ohdearquant.github.io/lionagi/reference/troubleshooting/)
-- [Moving a program from 1.x](https://ohdearquant.github.io/lionagi/migration/1.x-to-2.0.0-code/)
+
+## Architecture and source
+
+- [Reference map](https://ohdearquant.github.io/lionagi/reference/)
+- [ADR index](https://ohdearquant.github.io/lionagi/adr/)
+- [Contributing](https://ohdearquant.github.io/lionagi/contributing/)
+- [GitHub repository](https://github.com/ohdearquant/lionagi)
+
+Treat live code, tests, `li ... --help`, and accepted ADRs as authoritative.
+Proposed ADRs describe direction and must not be used as shipped CLI syntax.
