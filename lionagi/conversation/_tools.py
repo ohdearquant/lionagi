@@ -10,11 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
-from lionagi.protocols.action.function_calling import (
-    FunctionCalling,
-    RevalidationDeniedError,
-    _SessionGateDeniedError,
-)
+from lionagi.protocols.action.function_calling import FunctionCalling, RevalidationDeniedError
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
@@ -27,7 +23,7 @@ if TYPE_CHECKING:
 
 __all__ = ("Tools",)
 
-# (the arguments the gate let through, the request they were read from, the context) to the result
+# (the arguments, the request they were read from, the context) to the result
 _Run = Callable[[dict[str, Any], BaseModel, "Context"], Any]
 
 
@@ -98,12 +94,7 @@ class Tools(ActionManager):
 
         async def act(request: BaseModel, context: Context) -> Any:
             try:
-                arguments = command.arguments(request)
-                if calling._final_check is not None:
-                    arguments = await calling._final_check(tool.func_callable, arguments)
-                    if arguments is None:
-                        raise _SessionGateDeniedError("denied by governance gate")
-                value = command.run(arguments, request, context)
+                value = command.run(command.arguments(request), request, context)
                 value = await value if inspect.isawaitable(value) else value
                 # what a Handle stands for is the result, once it is there
                 if not isinstance(value, Handle):

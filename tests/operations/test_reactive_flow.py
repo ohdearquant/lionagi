@@ -559,28 +559,18 @@ async def test_no_spawn_behaves_like_normal_flow():
     assert len(result["completed_operations"]) == 1
 
 
-# Regression: execute() must subscribe via the public observer property
+# What the bus of the Session is told of an operation that was added
 
 
 @pytest.mark.asyncio
-async def test_execute_subscribes_via_public_observer_not_private():
-    """ReactiveExecutor.execute() must reach the bus via session.observer (the public property), not the private `_observer` attr: after construction, `_observer` is forced back to None to simulate an uninitialized private attr -- if execute() used `getattr(session, '_observer', None)` it would see None and silently drop SpawnRequests, whereas the property re-creates the observer and the spawn is received."""
-    executed: list[str] = []
-
+async def test_an_added_operation_is_told_once():
     async def spawner(**kw):
-        executed.append("spawner")
         return SpawnRequest(instruction="follow-up", independent=True)
 
     async def follow_up(**kw):
-        executed.append("follow_up")
         return "done"
 
     session = _session_with_ops(spawner=spawner, follow_up=follow_up)
-
-    # Forcibly clear the private attr to simulate the fragile pre-fix state.
-    # After this, getattr(session, '_observer', None) returns None,
-    # but session.observer (the property) will lazily recreate it.
-    session._observer = None
 
     def node_builder(req: SpawnRequest, emitter: Operation) -> Operation:
         return create_operation("follow_up", parameters={})
@@ -591,55 +581,14 @@ async def test_execute_subscribes_via_public_observer_not_private():
 
     result = await flow(session, graph, reactive=True, node_builder=node_builder)
 
-    # Without the fix, follow_up would never be scheduled (spawn silently dropped).
-    assert "follow_up" in executed, (
-        "follow_up did not run — execute() did not subscribe via the public observer property"
-    )
     assert result["spawned_operations"] == 1
+    (told,) = session.bus.events("flow.operation.spawned")
+    assert told.payload["independent"] is True
+    assert told.payload["operation"] in {str(node.id) for node in graph.internal_nodes}
 
 
 @pytest.mark.asyncio
-async def test_execute_stream_subscribes_via_public_observer_not_private():
-    """flow_stream() must also subscribe via session.observer when _observer is None."""
-    from lionagi.operations import flow_stream
-
-    executed: list[str] = []
-
-    async def spawner(**kw):
-        executed.append("spawner")
-        return SpawnRequest(instruction="follow-up", independent=True)
-
-    async def follow_up(**kw):
-        executed.append("follow_up")
-        return "done"
-
-    session = _session_with_ops(spawner=spawner, follow_up=follow_up)
-    session._observer = None  # simulate uninitialised private attr
-
-    def node_builder(req: SpawnRequest, emitter: Operation) -> Operation:
-        return create_operation("follow_up", parameters={})
-
-    builder = OperationGraphBuilder()
-    builder.add_operation("spawner")
-    graph = builder.get_graph()
-
-    events = []
-    async for event in flow_stream(session, graph, node_builder=node_builder):
-        events.append(event)
-
-    assert "follow_up" in executed, (
-        "follow_up did not run — execute_stream() did not subscribe via the public observer property"
-    )
-    assert any(e.spawned for e in events)
-
-
-# NodeSpawned signal: exactly one emission per accepted spawn, correct payload
-
-
-@pytest.mark.asyncio
-async def test_node_spawned_emitted_once_with_matching_payload():
-    from lionagi.session.signal import NodeSpawned
-
+async def test_a_handler_that_raises_changes_nothing_of_the_flow():
     async def spawner(**kw):
         return SpawnRequest(instruction="follow-up", independent=True)
 
@@ -647,8 +596,10 @@ async def test_node_spawned_emitted_once_with_matching_payload():
         return "done"
 
     session = _session_with_ops(spawner=spawner, follow_up=follow_up)
-    spawned_signals: list[NodeSpawned] = []
-    session.observe(NodeSpawned, handler=lambda s, _ctx: spawned_signals.append(s))
+
+    @session.on("flow.operation.")
+    async def breaks(event):
+        raise RuntimeError("handler boom")
 
     def node_builder(req: SpawnRequest, emitter: Operation) -> Operation:
         return create_operation("follow_up", parameters={})
@@ -658,61 +609,10 @@ async def test_node_spawned_emitted_once_with_matching_payload():
     graph = builder.get_graph()
 
     result = await flow(session, graph, reactive=True, node_builder=node_builder)
-    await asyncio.sleep(0)
-
-    assert result["spawned_operations"] == 1
-    assert len(spawned_signals) == 1
-    sig = spawned_signals[0]
-    assert sig.independent is True
-    assert sig.op_id  # traceable to the injected child operation
-
-
-# Fire-and-forget signal delivery: observer failure never changes the flow
-# result, and the executor's detached-task set drains after the run.
-
-
-@pytest.mark.asyncio
-async def test_spawn_observer_failure_does_not_change_flow_result(caplog, monkeypatch):
-    """A raising session.emit() (NodeSpawned observer) is consumed and logged;
-    the spawn/injection outcome is unaffected."""
-
-    async def failing_emit(self, event):
-        raise RuntimeError("observer boom")
-
-    async def spawner(**kw):
-        return SpawnRequest(instruction="follow-up", independent=True)
-
-    async def follow_up(**kw):
-        return "done"
-
-    session = _session_with_ops(spawner=spawner, follow_up=follow_up)
-    monkeypatch.setattr(Session, "emit", failing_emit)
-
-    def node_builder(req: SpawnRequest, emitter: Operation) -> Operation:
-        return create_operation("follow_up", parameters={})
-
-    builder = OperationGraphBuilder()
-    builder.add_operation("spawner")
-    graph = builder.get_graph()
-
-    executor_ref: dict[str, Any] = {}
-    with caplog.at_level(logging.WARNING, logger="lionagi.operations.flow"):
-        result = await flow(
-            session,
-            graph,
-            reactive=True,
-            node_builder=node_builder,
-            executor_ref=executor_ref,
-        )
-        for _ in range(50):
-            if not executor_ref["executor"]._signal_tasks:
-                break
-            await asyncio.sleep(0.01)
 
     assert result["spawned_operations"] == 1
     assert len(result["completed_operations"]) == 2
-    assert executor_ref["executor"]._signal_tasks == set()
-    assert any("emission failed" in r.message for r in caplog.records)
+    assert len(session.bus.errors) == len(session.bus.events("flow.operation."))
 
 
 # An operation added to a running graph cannot ask to inherit conversation (ADR-0023

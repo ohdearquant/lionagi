@@ -72,7 +72,7 @@ def test_a_quick_factory_calls_its_factory_each_time_and_takes_no_argument():
         (Graph, ["_lock", "_predecessor_cache", "_successor_cache"]),
         (Message, ["_render_cache"]),
         (Exchange, ["_owner_index", "_in_flight", "_in_flight_lock"]),
-        (Branch, ["_operations", "_signal_tasks", "_last_context_report", "_earlier", "_lent"]),
+        (Branch, ["_operations", "_last_context_report", "_earlier", "_lent"]),
         (Branch, ["_turns", "_telling"]),
         (Session, ["_operations"]),
     ],

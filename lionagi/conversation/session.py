@@ -22,7 +22,6 @@ from .branch import Branch, run_store
 if TYPE_CHECKING:
     from pandas import DataFrame
 
-    from lionagi.hooks.bus import HookBus
     from lionagi.ln import AlcallParams
     from lionagi.operations.flow import (
         DependencyAwareExecutor,
@@ -40,7 +39,6 @@ if TYPE_CHECKING:
     from lionagi.runtime.bus import Bus, Event, Handler
     from lionagi.runtime.runstore import RunStore
     from lionagi.session.exchange import Exchange
-    from lionagi.session.observer import SessionObserver
 
 __all__ = ("Session",)
 
@@ -82,8 +80,6 @@ class Session(Node, Relational):
     _exchange: Exchange = PrivateAttr()
     _shared: tuple[list[BeforeFn], list[AfterFn]] = PrivateAttr()
     _bus: Bus | None = PrivateAttr(None)
-    _observer: SessionObserver | None = PrivateAttr(None)
-    _hooks: HookBus | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
     _store: RunStore | None = PrivateAttr(None)
     _operations: dict[str, Callable[..., Awaitable[Any]]] = PrivateAttr({})
@@ -158,26 +154,6 @@ class Session(Node, Relational):
         """The functions given to `after`, in the order they are called."""
         return self._shared[1]
 
-    @property
-    def observer(self) -> SessionObserver:
-        """Who tells the subscribers of each event, and asks the gate."""
-        if self._observer is None:
-            from lionagi.session.observer import SessionObserver
-
-            self._observer = SessionObserver(session=self)
-        return self._observer
-
-    @property
-    def hooks(self) -> HookBus:
-        """The hook bus of every Branch here, made when first asked for."""
-        if self._hooks is None:
-            from lionagi.hooks import build_session_bus
-
-            self._hooks = build_session_bus(observer=self.observer)
-            for branch in self.branches:
-                branch.attach_hook_bus(self._hooks)
-        return self._hooks
-
     # --- the Branches -------------------------------------------------------------------------
 
     def include_branches(self, branches: Branch | Iterable[Branch]) -> None:
@@ -198,9 +174,6 @@ class Session(Node, Relational):
             branch.user = self.id
             branch._shared = self._shared
             branch._heard_by = self._hears(str(branch.id))
-            branch._observer = self.observer
-            if self._hooks is not None:
-                branch.attach_hook_bus(self._hooks)
             if branch._memory is None:
                 branch._memory = self.memory
             branch._store_from = lambda: self.store
@@ -267,10 +240,9 @@ class Session(Node, Relational):
         self.exchange.unregister(gone.id)
         gone._owning_session_id = None
         gone._shared = ([], [])
-        gone._observer = gone._store_from = gone._heard_by = None
+        gone._store_from = gone._heard_by = None
         _settle(gone)
         gone._operations = {}
-        gone.attach_hook_bus(None)
         if gone.user == self.id:
             gone.user = None
         if self.default_branch is gone:
@@ -481,35 +453,6 @@ class Session(Node, Relational):
 
         return forward
 
-    def observe(
-        self,
-        *keys: type | Callable[..., Any] | Any,
-        handler: Callable[..., Any] | None = None,
-        role: str | None = None,
-    ) -> Any:
-        """Calls `handler` with every event that meets all of `keys`. A decorator when `handler` is left
-        out."""
-        return self.observer.observe(*keys, handler=handler, role=role)
-
-    def route(self, condition: Callable[..., Any], *, into: str) -> SessionObserver:
-        """Keeps the events that meet `condition` in the observer's list `into`."""
-        return self.observer.route(condition, into=into)
-
-    def gate(self, check: Callable[..., Any]) -> SessionObserver:
-        """Asks `check` before every action of a Branch here. What it refuses does not happen."""
-        return self.observer.gate(check)
-
-    def clear_gate(self) -> SessionObserver:
-        return self.observer.clear_gate()
-
-    async def emit(self, event: Any) -> list[Any]:
-        """Tells the subscribers of `event` and answers what they returned."""
-        return await self.observer.emit(event)
-
-    async def authorize(self, action: Any) -> bool:
-        """Whether the gate lets `action` happen. Everything may, while there is none."""
-        return await self.observer.authorize(action)
-
     # --- all the messages ---------------------------------------------------------------------
 
     def concat_messages(self, branches: Iterable[ID.Ref] | None = None) -> Pile[RoledMessage]:
@@ -533,8 +476,8 @@ class Session(Node, Relational):
     def from_dict(cls, data: Mapping[str, Any]) -> Session:
         """The Session `to_dict` wrote, by this version or by lionagi 1.x.
 
-        Each Branch is read as `Branch.from_dict` reads it. The observers, the gate, the hooks, the memory,
-        the store, the registered operations and the messages between Branches are not stored.
+        Each Branch is read as `Branch.from_dict` reads it. The hooks, the events, the memory, the
+        store, the registered operations and the messages between Branches are not stored.
         """
         known = stored(cls, data, _1X)
         if isinstance(held := known.get("branches"), Mapping):

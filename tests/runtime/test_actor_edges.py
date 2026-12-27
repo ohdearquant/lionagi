@@ -29,6 +29,7 @@ from lionagi.runtime import (
     Success,
 )
 from lionagi.runtime import actor as runtime
+from lionagi.runtime.runstore import MemoryStore, StoreError
 from tests.runtime.stores import store as fresh_store
 from tests.runtime.test_actor import (
     Answer,
@@ -1097,3 +1098,53 @@ def test_an_aborts_reap_that_fails_after_a_second_cancel_reaches_the_caller_and_
 
     still, result, told = asyncio.run(asyncio.wait_for(main(), 5))
     assert still and isinstance(result, Defect) and told == []
+
+
+class Refuses(MemoryStore):
+    """A store that fails at one of its calls."""
+
+    def __init__(self, at):
+        super().__init__()
+        self.at = at
+
+    async def open(self, run, **how):
+        if self.at == "open":
+            raise StoreError("the disk is full")
+        await super().open(run, **how)
+
+    async def close(self, run):
+        if self.at == "close":
+            raise StoreError("the disk is full")
+        await super().close(run)
+
+
+@pytest.mark.parametrize(
+    "at, raises, ending, turns",
+    [
+        ("open", None, "failed", 0),
+        ("close", None, "failed", 1),
+        ("model", RuntimeError("no route"), "failed", 1),
+        ("model", TimeoutError("no route"), "timed_out", 1),
+        ("model", asyncio.CancelledError(), "cancelled", 1),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, BaseException) else str(value),
+)
+def test_a_run_that_is_told_to_start_is_told_how_it_failed(at, raises, ending, turns):
+    actor = Actor("told", store=Refuses(at))
+
+    def backend(messages):
+        if raises is not None:
+            raise raises
+        return "an answer"
+
+    error = StoreError if raises is None else type(raises)
+    with pytest.raises(error):
+        asyncio.run(actor.run(Profile("p"), RunRequest(inputs=("go",), max_turns=1), backend))
+    started, failed = actor.bus.events("run.")
+    assert (started.kind, failed.kind) == ("run.started", "run.failed")
+    assert failed.payload == {
+        "run": started.payload["run"],
+        "ending": ending,
+        "turns": turns,
+        "error": error.__name__,
+    }

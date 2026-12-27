@@ -51,6 +51,10 @@ is in. What the hook returns decides:
 A hook that raises refuses the call too. The model is told the class of the error and not its text, which is in the
 record of the run in the [store](../api/storage.md).
 
+!!! warning
+    The record has that text as `hook_failures`, word for word. It can hold whatever the hook itself knows: a path, an
+    argument, a key. A program that writes records to a file or sends them somewhere leaves `hook_failures` out.
+
 ## Change a result
 
 `after` is given the result of each tool that ran, also of one that failed. It keeps the result by returning `None`, or
@@ -128,7 +132,8 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
 | Kind | Payload | When |
 |---|---|---|
 | `run.started` | `run`, `actor`, `profile` | an operation or a model call of it begins |
-| `run.completed` | `run`, `outcome`, `turns` | it is over |
+| `run.completed` | `run`, `outcome`, `turns` | it is over, also when it was told to stop |
+| `run.failed` | `run`, `ending`, `turns`, `error` | an error ended it, or it was cancelled |
 | `turn.started` | `run`, `turn` | the model is about to be asked |
 | `turn.retry` | `run`, `turn`, `error` | the model's answer could not be used, and it is asked again |
 | `model.asked` | `model`, `provider` | a request to a model |
@@ -147,7 +152,8 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
     key. A function that writes events to a file or sends them somewhere leaves `args` out.
 
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
-tool. `error` of `model.answered` is the class of the error.
+tool. `error` of `model.answered` and of `run.failed` is the class of the error. `ending` is `failed`, `timed_out` or
+`cancelled`.
 
 ## Messages, and refusing a prompt
 

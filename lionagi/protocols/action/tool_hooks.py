@@ -3,9 +3,8 @@
 
 """Tool-event hook contract at the ``ActionManager.invoke`` chokepoint.
 
-Mutation-capable layer around every tool call, outermost and distinct from
-``HookBus`` (audit-only) and the spec-level pre/postprocessor chain
-(innermost). See docs/internals/core.md for the full pre/post verdict shape.
+Mutation-capable layer around every tool call, outside the pre- and
+postprocessor of the tool itself. See docs/internals/core.md for the full pre/post verdict shape.
 """
 
 from __future__ import annotations

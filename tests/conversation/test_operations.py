@@ -2,7 +2,6 @@
 (ADR-0159). What is asked and returned is what lionagi 1.x asks and returns."""
 
 import asyncio
-import contextlib
 import json
 
 import pytest
@@ -13,7 +12,6 @@ from lionagi.backends.catalog import CatalogError
 from lionagi.conversation import Branch
 from lionagi.conversation._operation import operation
 from lionagi.conversation.model import iModel
-from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import StoreError
 
@@ -143,14 +141,14 @@ async def test_the_detail_of_an_image_is_the_providers_to_choose_unless_it_is_gi
 
 
 async def test_an_instruction_asked_twice_at_once_is_changed_when_its_turn_comes():
-    asked, bus = [], HookBus()
-    b = Branch(chat_model=lambda view: asked.append(view[-1].content) or "an answer")
-    b.attach_hook_bus(bus)
+    asked = []
 
-    async def before(**said):
+    async def model(view):
+        asked.append(view[-1].content)
         await settle()
+        return "an answer"
 
-    bus.on(HookPoint.API_PRE_CALL, before)
+    b = Branch(chat_model=model)
     one = b.msgs.create_instruction(instruction="one")
     await asyncio.gather(*(b.chat(one, guidance=text) for text in ("first", "second")))
     assert [("first" in text, "second" in text) for text in asked] == [(True, False), (False, True)]
@@ -204,16 +202,11 @@ async def test_an_answer_cut_at_the_output_limit_is_not_sent_to_be_written_again
     assert dumped(got) == TOM  # whole as it is
 
 
-async def test_who_keeps_the_messages_is_given_the_one_that_was_written_again():
+async def test_a_message_that_was_written_again_keeps_what_was_said_first():
     b = New(PROSE, JSON).branch
-    updated = []
-
-    async def update(message):
-        updated.append((message.id, message.response, message.metadata["original_text"]))
-
-    b._persist_message_update = update
     await b.communicate("one", response_format=Cat)
-    assert updated == [(b.messages[-1].id, JSON, PROSE)]
+    said = b.messages[-1]
+    assert (said.response, said.metadata["original_text"]) == (JSON, PROSE)
 
 
 # --- one run -------------------------------------------------------------------------------------
@@ -312,86 +305,23 @@ async def test_a_repair_the_store_did_not_take_stops_the_operation():
 # --- what others hear ----------------------------------------------------------------------------
 
 
-class Observer:
-    def __init__(self, raises=False):
-        self.told, self.raises = [], raises
-
-    async def emit(self, event):
-        self.told.append(event)
-        if self.raises:
-            raise ValueError("not now")
-        return []
-
-    async def authorize(self, action):
-        return True
-
-    @property
-    def names(self):
-        return [type(event).__name__ for event in self.told]
-
-
-async def test_a_session_hears_an_operation_start_and_end_as_in_1x():
+async def test_an_operation_is_told_to_start_and_to_end():
     b = New(PROSE, JSON, RuntimeError("no route")).branch
-    b._observer = observer = Observer()
     await b.communicate("one", response_format=Cat)
     with pytest.raises(Exception, match="no route"):
         await b.communicate("two")
-    await b.parse(JSON, response_format=Cat)  # which 1.x tells nobody of
-    # 1.x tells of each request too, as an `APICalling`, which 2.0 does not have
-    added = ["MessageAdded"] * 2
-    assert observer.names == ["RunStart", *added, "RunEnd", "RunStart", "RunFailed"]
-    assert dumped(observer.told[3].data) == TOM and observer.told[3].duration_ms > 0
-    assert "no route" in str(observer.told[5].data)
-
-
-async def test_the_end_of_an_operation_says_what_its_answers_took():
-    b = Branch(chat_model=New(Reply("an answer", prompt_tokens=7, cost=0.25)))
-    b._observer = observer = Observer()
-    await b.communicate("one")
-    assert (observer.told[-1].input_tokens, observer.told[-1].total_cost_usd) == (7, 0.25)
-
-
-@pytest.mark.parametrize("fails", [False, True])
-async def test_an_operation_ends_once_all_that_was_in_it_is_heard(fails):
-    class Slow(Observer):
-        async def emit(self, event):
-            if type(event).__name__ == "MessageAdded":
-                await settle()
-            return await super().emit(event)
-
-    b = Branch(chat_model=echo)
-    b._observer = observer = Slow()
-
-    async def work():
-        b.msgs.add_message(instruction="one")
-        if fails:
-            raise ValueError("not now")
-
-    with contextlib.suppress(ValueError):
-        await operation(b, "note", "one", work, observed=True)
-    assert observer.names == ["RunStart", "MessageAdded", "RunFailed" if fails else "RunEnd"]
-
-
-async def test_an_observer_that_raises_changes_nothing(caplog):
-    b = Branch(chat_model=echo)
-    b._observer = Observer(raises=True)
-    assert await b.communicate("one") == "re: one"
-    assert "an observer raised as it was told RunStart" in caplog.text
-
-
-async def test_the_hook_bus_is_told_once_what_was_asked():
-    b, told = New(PROSE, JSON, "clearer").branch, []
-    bus = HookBus()
-
-    async def submitted(**given):
-        told.append(given)
-
-    bus.on(HookPoint.USER_PROMPT_SUBMIT, submitted)
-    b.attach_hook_bus(bus)
-    await b.communicate("one", response_format=Cat)
-    assert len(told) == 1
-    await b.interpret("do it")
-    assert len(told) == 2
+    runs = [e.payload["run"] for e in b.actor.bus.events("run.started")]
+    whole = [
+        e.payload["run"]
+        for e in b.actor.bus.events("run.started")
+        if "operation." in e.payload["profile"]
+    ]
+    ended = [e for e in b.actor.bus.events("run.") if e.kind != "run.started"]
+    assert sorted(e.payload["run"] for e in ended) == sorted(runs)  # each once
+    (first, second) = (e for e in ended if e.payload["run"] in whole)
+    assert (first.kind, first.payload["outcome"]) == ("run.completed", "Success")
+    assert (second.kind, second.payload["ending"]) == ("run.failed", "failed")
+    assert "no route" not in str(b.actor.bus.log)
 
 
 # --- on_turn -------------------------------------------------------------------------------------

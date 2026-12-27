@@ -5,13 +5,12 @@
 
 Verifies that an EscalationRequest emitted by a node is consumed by the
 executor, drives the intended routing (higher_tier re-spawn / give_up),
-and emits NodeEscalated on the session bus.
+and is told on the Session's bus as `flow.operation.escalated`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
 import sys
 from typing import Any
 
@@ -27,7 +26,6 @@ from lionagi.protocols._concepts import Condition
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.graph.edge import Edge
 from lionagi.protocols.graph.graph import Graph
-from lionagi.session.signal import NodeEscalated, NodeSpawned
 
 
 def _session(**ops):
@@ -38,6 +36,11 @@ def _session(**ops):
     for name, fn in ops.items():
         session.register_operation(name, fn)
     return session
+
+
+def _told(session, kind):
+    """What the bus of the Session was told of operations that came to this, in order."""
+    return [e.payload for e in session.bus.events(f"flow.operation.{kind}")]
 
 
 async def _run_flow(*args, timeout: float = 5.0, **kwargs):
@@ -296,15 +299,13 @@ def test_prepared_context_uses_the_final_replacement_result():
 
 
 @pytest.mark.asyncio
-async def test_escalation_higher_tier_emits_node_escalated_signal():
-    """NodeEscalated is emitted on the session bus when higher_tier routing fires."""
-    escalated_signals: list[NodeEscalated] = []
+async def test_escalation_higher_tier_is_told():
+    """The bus is told when higher_tier routing fires."""
 
     async def cheap(**kw):
         return EscalationRequest(reason="stuck", context={"route": "higher_tier"})
 
     session = _session(cheap=cheap)
-    session.observe(NodeEscalated, handler=lambda s, _: escalated_signals.append(s))
 
     builder = OperationGraphBuilder()
     builder.add_operation("cheap")
@@ -312,14 +313,11 @@ async def test_escalation_higher_tier_emits_node_escalated_signal():
 
     await flow(session, graph, reactive=True)
 
-    # Give the event loop a tick to flush fire-and-forget tasks
-    await asyncio.sleep(0)
-
-    assert len(escalated_signals) >= 1
-    sig = escalated_signals[0]
-    assert sig.route == "higher_tier"
-    assert "stuck" in sig.reason
-    assert isinstance(sig.escalation_request, EscalationRequest)
+    assert len(_told(session, "escalated")) >= 1
+    sig = _told(session, "escalated")[0]
+    assert sig["route"] == "higher_tier"
+    assert "stuck" in sig["reason"]
+    assert isinstance(sig["escalation_request"], EscalationRequest)
 
 
 @pytest.mark.asyncio
@@ -331,7 +329,6 @@ async def test_escalation_child_carries_readable_name_and_parent_pointer():
     possibly-stale reference to the parent op."""
 
     attempts = 0
-    spawned_signals: list[NodeSpawned] = []
     progress_events: list[tuple[str, str, str]] = []
 
     async def cheap(**kw):
@@ -342,7 +339,6 @@ async def test_escalation_child_carries_readable_name_and_parent_pointer():
         return "completed after retry"
 
     session = _session(cheap=cheap)
-    session.observe(NodeSpawned, handler=lambda signal, _: spawned_signals.append(signal))
 
     builder = OperationGraphBuilder()
     parent_id = builder.add_operation("cheap", node_id="cheap")
@@ -366,9 +362,9 @@ async def test_escalation_child_carries_readable_name_and_parent_pointer():
     assert child.metadata["display_name"] == "cheap escalation retry"
     assert child.metadata["reference_id"] == str(child.id)
     assert (str(child.id), "cheap escalation retry", "queued") in progress_events
-    assert len(spawned_signals) == 1
-    assert spawned_signals[0].parent_id == child.metadata["escalated_from"] == str(parent_id)
-    assert spawned_signals[0].independent is False
+    (spawned,) = _told(session, "spawned")
+    assert spawned["parent_id"] == child.metadata["escalated_from"] == str(parent_id)
+    assert spawned["independent"] is False
 
 
 @pytest.mark.asyncio
@@ -532,27 +528,24 @@ async def test_escalation_give_up_does_not_spawn():
 
 
 @pytest.mark.asyncio
-async def test_escalation_give_up_emits_node_escalated_signal():
-    """NodeEscalated is emitted on the bus even for give_up route."""
-    escalated_signals: list[NodeEscalated] = []
+async def test_escalation_give_up_is_told():
+    """The bus is told even for give_up route."""
 
     async def give_up_op(**kw):
         return EscalationRequest(reason="cannot proceed", context={"route": "give_up"})
 
     session = _session(give_up_op=give_up_op)
-    session.observe(NodeEscalated, handler=lambda s, _: escalated_signals.append(s))
 
     builder = OperationGraphBuilder()
     builder.add_operation("give_up_op")
     graph = builder.get_graph()
 
     await flow(session, graph, reactive=True)
-    await asyncio.sleep(0)
 
-    assert len(escalated_signals) >= 1
-    sig = escalated_signals[0]
-    assert sig.route == "give_up"
-    assert isinstance(sig.escalation_request, EscalationRequest)
+    assert len(_told(session, "escalated")) >= 1
+    sig = _told(session, "escalated")[0]
+    assert sig["route"] == "give_up"
+    assert isinstance(sig["escalation_request"], EscalationRequest)
 
 
 # Default route (no explicit route key) → higher_tier
@@ -561,23 +554,20 @@ async def test_escalation_give_up_emits_node_escalated_signal():
 @pytest.mark.asyncio
 async def test_escalation_default_route_is_higher_tier():
     """EscalationRequest without a route key in context defaults to higher_tier."""
-    escalated_signals: list[NodeEscalated] = []
 
     async def unsure(**kw):
         return EscalationRequest(reason="unsure")  # no context.route
 
     session = _session(unsure=unsure)
-    session.observe(NodeEscalated, handler=lambda s, _: escalated_signals.append(s))
 
     builder = OperationGraphBuilder()
     builder.add_operation("unsure")
     graph = builder.get_graph()
 
     result = await flow(session, graph, reactive=True)
-    await asyncio.sleep(0)
 
-    assert len(escalated_signals) >= 1
-    assert escalated_signals[0].route == "higher_tier"
+    assert len(_told(session, "escalated")) >= 1
+    assert _told(session, "escalated")[0]["route"] == "higher_tier"
     assert result["spawned_operations"] >= 1
 
 
@@ -587,7 +577,6 @@ async def test_escalation_default_route_is_higher_tier():
 @pytest.mark.asyncio
 async def test_escalation_request_deduplicated():
     """The same EscalationRequest object is not processed twice."""
-    escalated_signals: list[NodeEscalated] = []
     call_count = {"n": 0}
 
     req = EscalationRequest(reason="once", context={"route": "give_up"})
@@ -597,62 +586,14 @@ async def test_escalation_request_deduplicated():
         return req  # same object reference each time
 
     session = _session(emitter=emitter)
-    session.observe(NodeEscalated, handler=lambda s, _: escalated_signals.append(s))
 
     builder = OperationGraphBuilder()
     builder.add_operation("emitter")
     graph = builder.get_graph()
 
     await flow(session, graph, reactive=True)
-    await asyncio.sleep(0)
 
-    # NodeEscalated fires at most once per unique EscalationRequest object
-    assert len(escalated_signals) <= 1
-
-
-@pytest.mark.asyncio
-async def test_equivalent_escalation_requests_seen_on_bus_and_result_run_once():
-    async def emitter(instruction: str = "", **kw):
-        if instruction.startswith("[escalation]"):
-            return "completed"
-        await session.emit(
-            EscalationRequest(
-                reason="needs help",
-                urgency="blocked",
-                context={"route": "higher_tier", "options": ["first", "second"]},
-            )
-        )
-        return EscalationRequest(
-            reason="needs help",
-            urgency="blocked",
-            context={"options": ["first", "second"], "route": "higher_tier"},
-        )
-
-    session = _session(emitter=emitter)
-    builder = OperationGraphBuilder()
-    emitter_id = builder.add_operation("emitter", instruction="initial")
-    graph = builder.get_graph()
-
-    result = await flow(session, graph, reactive=True)
-
-    retries = [
-        node
-        for node in graph.internal_nodes.values()
-        if isinstance(node, Operation) and node.metadata.get("escalated_from") == str(emitter_id)
-    ]
-    assert len(retries) == 1
-    assert result["spawned_operations"] == 1
-
-
-# NodeEscalated.escalation_request is stored in a named field, not Signal.data
-
-
-def test_node_escalated_request_not_in_data_field():
-    """escalation_request lives in a named field, not Signal.data, so it can't re-trigger the bus."""
-    req = EscalationRequest(reason="test")
-    sig = NodeEscalated(op_id="x", name="x", reason="test", route="give_up", escalation_request=req)
-    assert not isinstance(sig.data, EscalationRequest)
-    assert sig.escalation_request is req
+    assert len(_told(session, "escalated")) == 1
 
 
 # SpawnRequest and EscalationRequest coexist without interference
@@ -661,8 +602,6 @@ def test_node_escalated_request_not_in_data_field():
 @pytest.mark.asyncio
 async def test_spawn_and_escalation_coexist():
     """SpawnRequest and EscalationRequest are both consumed without mutual interference."""
-    spawn_signal_received: list[bool] = []
-    escalation_signal_received: list[NodeEscalated] = []
 
     async def both_emitter(**kw):
         # Return a SpawnRequest — EscalationRequest is tested separately below
@@ -672,7 +611,6 @@ async def test_spawn_and_escalation_coexist():
         return EscalationRequest(reason="needs help", context={"route": "give_up"})
 
     session = _session(both_emitter=both_emitter, follow_up=follow_up)
-    session.observe(NodeEscalated, handler=lambda s, _: escalation_signal_received.append(s))
 
     def node_builder(req: SpawnRequest, emitter: Operation) -> Operation:
         return create_operation("follow_up", parameters={})
@@ -682,42 +620,31 @@ async def test_spawn_and_escalation_coexist():
     graph = builder.get_graph()
 
     result = await flow(session, graph, reactive=True, node_builder=node_builder)
-    await asyncio.sleep(0)
 
     # spawner spawned follow_up, which in turn escalated
     assert result["spawned_operations"] >= 1
-    assert len(escalation_signal_received) >= 1
+    assert len(_told(session, "escalated")) == 1
     assert len(result["escalated_operations"]) >= 1
-
-
-# Bus-based emission path (observe fires _on_bus_escalation)
 
 
 @pytest.mark.asyncio
 async def test_escalation_via_result_extraction():
     """EscalationRequest returned as a direct result is extracted and routed."""
-    escalated_signals: list[NodeEscalated] = []
 
     async def stuck(**kw):
         return EscalationRequest(reason="extracted-from-result", context={"route": "give_up"})
 
     session = _session(stuck=stuck)
-    session.observe(NodeEscalated, handler=lambda s, _: escalated_signals.append(s))
 
     builder = OperationGraphBuilder()
     builder.add_operation("stuck")
     graph = builder.get_graph()
 
     result = await flow(session, graph, reactive=True)
-    await asyncio.sleep(0)
 
     assert len(result["escalated_operations"]) >= 1
-    assert len(escalated_signals) >= 1
-    assert escalated_signals[0].route == "give_up"
-
-
-# Fire-and-forget signal delivery: observer failure never changes the flow
-# result, and the executor's detached-task set drains after the run.
+    assert len(_told(session, "escalated")) >= 1
+    assert _told(session, "escalated")[0]["route"] == "give_up"
 
 
 # Help-signal urgency: urgency="fyi" -> "notify" route, non-hanging
@@ -725,27 +652,24 @@ async def test_escalation_via_result_extraction():
 
 @pytest.mark.asyncio
 async def test_help_signal_fyi_defaults_to_notify_route():
-    """A soft ('fyi') EscalationRequest defaults to route='notify': NodeEscalated
-    still fires for visibility, but the op is neither retried nor marked
+    """A soft ('fyi') EscalationRequest defaults to route='notify': the bus
+    is still told, but the op is neither retried nor marked
     escalated — the help-signal channel is orthogonal to the op's own
     completion (an unanswered help signal must never hang the worker)."""
-    escalated_signals: list[NodeEscalated] = []
 
     async def chatty(**kw):
         return EscalationRequest(reason="fyi, just letting you know", urgency="fyi")
 
     session = _session(chatty=chatty)
-    session.observe(NodeEscalated, handler=lambda s, _: escalated_signals.append(s))
 
     builder = OperationGraphBuilder()
     builder.add_operation("chatty")
     graph = builder.get_graph()
 
     result = await flow(session, graph, reactive=True)
-    await asyncio.sleep(0)
 
-    assert len(escalated_signals) >= 1
-    assert escalated_signals[0].route == "notify"
+    assert len(_told(session, "escalated")) >= 1
+    assert _told(session, "escalated")[0]["route"] == "notify"
     assert result["spawned_operations"] == 0
     assert result["escalated_operations"] == []
 
@@ -790,36 +714,3 @@ async def test_help_signal_explicit_route_overrides_urgency_default():
 
     assert result["spawned_operations"] == 0
     assert len(result["escalated_operations"]) >= 1
-
-
-@pytest.mark.asyncio
-async def test_escalation_observer_failure_does_not_change_flow_result(caplog, monkeypatch):
-    """A raising session.emit() (NodeEscalated observer) is consumed and logged;
-    the escalation routing outcome is unaffected."""
-
-    async def failing_emit(self, event):
-        raise RuntimeError("observer boom")
-
-    async def cheap(**kw):
-        return EscalationRequest(reason="stuck", context={"route": "higher_tier"})
-
-    session = _session(cheap=cheap)
-    monkeypatch.setattr(Session, "emit", failing_emit)
-
-    builder = OperationGraphBuilder()
-    builder.add_operation("cheap")
-    graph = builder.get_graph()
-
-    executor_ref: dict[str, Any] = {}
-    with caplog.at_level(logging.WARNING, logger="lionagi.operations.flow"):
-        result = await flow(session, graph, reactive=True, executor_ref=executor_ref)
-        # Give the detached emission task(s) a moment to run and clean up.
-        for _ in range(50):
-            if not executor_ref["executor"]._signal_tasks:
-                break
-            await asyncio.sleep(0.01)
-
-    assert len(result["escalated_operations"]) >= 1
-    assert result["spawned_operations"] >= 1
-    assert executor_ref["executor"]._signal_tasks == set()
-    assert any("emission failed" in r.message for r in caplog.records)

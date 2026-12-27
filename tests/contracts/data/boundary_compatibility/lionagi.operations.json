@@ -11,9 +11,6 @@
       "from .node import BranchOperations, Operation",
       "__all__ = (\n    \"ExpansionStrategy\",\n    \"OperationGraphBuilder\",\n    \"flow\",\n    \"flow_stream\",\n    \"FlowEvent\",\n    \"DependencyAwareExecutor\",\n    \"ReactiveExecutor\",\n    \"BranchOperations\",\n    \"Operation\",\n    \"Builder\",\n)"
     ],
-    "lionagi/operations/_turn_origin.py": [
-      "__all__ = (\"TurnOrigin\", \"resolve_turn_origin\", \"consume_turn_origin\")"
-    ],
     "lionagi/operations/_unrecorded.py": [
       "__all__ = (\"unrecorded\", \"unrecorded_in\")"
     ],
@@ -65,23 +62,12 @@
     "lionagi/operations/_guards.py": [
       "reject_removed_kwargs"
     ],
-    "lionagi/operations/_observe.py": [
-      "emit_message"
-    ],
-    "lionagi/operations/_turn_origin.py": [
-      "TurnOrigin",
-      "consume_turn_origin",
-      "resolve_turn_origin"
-    ],
     "lionagi/operations/_unrecorded.py": [
       "unrecorded",
       "unrecorded_in"
     ],
     "lionagi/operations/_visualize_graph.py": [
       "visualize_graph"
-    ],
-    "lionagi/operations/act/_gate_arguments.py": [
-      "gate_arguments"
     ],
     "lionagi/operations/act/act.py": [
       "act",

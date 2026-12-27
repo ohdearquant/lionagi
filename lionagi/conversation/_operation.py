@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import re
-import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import aclosing, nullcontext
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from lionagi.runtime.actor import Profile, RunRequest
@@ -19,9 +16,8 @@ from ._turns import over, words
 if TYPE_CHECKING:
     from .branch import Branch
 
-__all__ = ("Feed", "announced", "given", "named_operation", "operation", "streamed")
+__all__ = ("Feed", "given", "named_operation", "operation", "streamed")
 
-_logger = logging.getLogger(__name__)
 _END = object()
 _UNFIT = re.compile(r"[^A-Za-z0-9_.-]|\.(?=\.)")  # for a profile's name
 
@@ -31,19 +27,14 @@ async def operation(
     name: str,
     asked: Any,
     call: Callable[[], Awaitable[Any]],
-    *,
-    observed: bool = False,
 ) -> Any:
     """What `call` returns, as the output of a run of the profile `operation.<name>` that was `asked` this.
 
     The Branch is held until the call is over and its messages are recorded, and each model turn made in it
     is a step of the run. Inside another operation on the same Branch it is part of that one's run and opens
     none; inside a chat it is a step of the chat.
-    With `observed`, the Session's observers hear it start and end.
     """
     async with admitted(branch) as admission:
-        if observed:
-            call = partial(announced, branch, call)
         if admission.work is not None:
             return await call()
         actor, text = actor_of(branch, runs=True), words(asked)
@@ -156,31 +147,3 @@ def streamed(
         return item
 
     return given(feed, lambda: operation(branch, name, asked, call))
-
-
-async def announced(branch: Branch, call: Callable[[], Awaitable[Any]]) -> Any:
-    """What `call` returns. The Session's observers hear it start and end."""
-    if branch._observer is None:
-        return await call()
-    from lionagi.session.signal import RunFailed, RunStart, build_run_end
-
-    await _tell(branch, RunStart())
-    started = time.monotonic()
-    try:
-        output = await call()
-    except BaseException as e:
-        await branch.drain_signals()
-        await _tell(branch, RunFailed(data=e))
-        raise
-    await branch.drain_signals()
-    took = (time.monotonic() - started) * 1000
-    await _tell(branch, build_run_end(branch, duration_ms=took, result=output))
-    return output
-
-
-async def _tell(branch: Branch, signal: Any) -> None:
-    """An observer that raises changes nothing of what it hears of."""
-    try:
-        await branch.emit(signal)
-    except Exception:
-        _logger.exception("an observer raised as it was told %s", type(signal).__name__)

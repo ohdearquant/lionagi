@@ -7,25 +7,9 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError
-from lionagi.conversation.branch import Branch
-from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.protocols.generic import Progression
 
 from ._programs import IMAGE, OTHER, New, assistant, held, user
-
-
-def heard(branch):
-    """The points of a chat as a hook bus on the Branch is told them, in order."""
-    told = []
-    bus = HookBus()
-    for point in (HookPoint.USER_PROMPT_SUBMIT, HookPoint.API_PRE_CALL, HookPoint.API_POST_CALL):
-
-        async def handler(_point=point, **fields):
-            told.append((_point, fields))
-
-        bus.on(point, handler)
-    branch._hooks = bus
-    return told
 
 
 async def test_a_chat_asks_and_adds_nothing():
@@ -189,46 +173,21 @@ async def test_context_providers_are_not_asked_without_a_system_message():
     assert p.branch.last_context_report.skipped == ["door"]
 
 
-async def test_a_hook_bus_is_told_the_instruction_then_the_call_and_its_end():
-    p = New("hello")
-    told = heard(p.branch)
-    await p.branch.chat_and_record("Hi")
-    (first, submitted), (second, before), (third, after) = told
-    assert (first, second, third) == (
-        HookPoint.USER_PROMPT_SUBMIT,
-        HookPoint.API_PRE_CALL,
-        HookPoint.API_POST_CALL,
-    )
-    for fields in (submitted, before, after):
-        assert fields["branch_id"] == fields["session_id"] == str(p.branch.id)
-    assert (submitted["prompt"], submitted["permission_mode"]) == ("Instruction: Hi", "default")
-    assert (after["status"], after["error"]) == ("completed", None)
-    assert (before["model"], before["provider"]) == (after["model"], after["provider"])
-
-
-async def test_a_hook_bus_is_told_that_the_call_failed():
-    p = New(ValueError("the provider is down"))
-    told = heard(p.branch)
-    with pytest.raises(ExecutionError):
-        await p.branch.chat("Hi")
-    assert [point for point, _ in told][1:] == [HookPoint.API_PRE_CALL, HookPoint.API_POST_CALL]
-    assert told[-1][1]["status"] == "failed"
-    assert "the provider is down" not in str(told[-1][1])
-
-
-async def test_a_request_that_cannot_be_made_still_ends_for_the_hook_bus():
+async def test_a_request_that_cannot_be_made_is_told_to_have_ended():
     p = New("never")
-    told = heard(p.branch)
     with pytest.raises(Exception) as raised:
         await p.branch.chat("Hi", progression=[p.branch.id])
     assert p.sent == []
-    assert [point for point, _ in told][1:] == [HookPoint.API_PRE_CALL, HookPoint.API_POST_CALL]
-    assert (told[-1][1]["status"], told[-1][1]["error"]) == ("error", type(raised.value).__name__)
+    asked, ended = p.branch.actor.bus.events("model.")
+    assert (asked.kind, ended.kind) == ("model.asked", "model.answered")
+    assert (ended.payload["status"], ended.payload["error"]) == (
+        "error",
+        type(raised.value).__name__,
+    )
 
 
-async def test_a_call_that_was_not_reached_has_no_end_for_the_hook_bus():
+async def test_a_call_that_was_not_reached_is_not_told():
     p = New("never", system="You count.")
-    told = heard(p.branch)
     waits = asyncio.Event()
 
     class Waits:
@@ -242,35 +201,19 @@ async def test_a_call_that_was_not_reached_has_no_end_for_the_hook_bus():
     chat.cancel()
     with pytest.raises(asyncio.CancelledError):
         await chat
-    assert [point for point, _ in told] == [HookPoint.USER_PROMPT_SUBMIT]
-
-
-async def test_the_hook_bus_is_told_the_session_a_branch_is_in():
-    p = New("hello")
-    told = heard(p.branch)
-    p.branch._owning_session_id = "a session"
-    await p.branch.chat("Hi")
-    assert {fields["session_id"] for _, fields in told} == {"a session"}
-    assert {fields["branch_id"] for _, fields in told} == {str(p.branch.id)}
+    assert p.branch.actor.bus.events("model.") == []
 
 
 async def test_a_view_curated_before_the_call_is_what_the_call_shows():
     p = New("one", "two", "three", "four")
     await p.branch.chat_and_record("First")
     await p.branch.chat_and_record("Second")
-    bus = HookBus()
-
-    async def fold(**_):
-        view = Progression(order=list(p.branch.messages.progression)[2:])
-        p.branch.metadata["current_progression"] = view
-
-    bus.on(HookPoint.API_PRE_CALL, fold)
-    p.branch._hooks = bus
+    view = Progression(order=list(p.branch.messages.progression)[2:])
+    p.branch.metadata["current_progression"] = view
     await p.branch.chat_and_record("Third")
     shown = [user("Instruction: Second"), assistant("two"), user("Instruction: Third")]
     assert p.sent[2] == shown
     # a message added later enters the view
-    p.branch._hooks = None
     await p.branch.chat("Fourth")
     assert p.sent[3] == [*shown, assistant("three"), user("Instruction: Fourth")]
 

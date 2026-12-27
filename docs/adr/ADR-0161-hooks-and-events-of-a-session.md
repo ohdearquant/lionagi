@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: partial: step 1 of D6. The mechanisms of D5 are still there
+- **Implementation-status**: implemented; what D5 lists is on the `release/1.x` branch alone
 - **Area**: hooks
 - **Date**: 2026-12-27
 - **Relations**: extends [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
@@ -132,7 +132,8 @@ Each Branch's actor keeps its bus. A Session hears all of them: what a Branch's 
 | Kind | Payload beside `branch` | Replaces |
 | --- | --- | --- |
 | `run.started` | `run`, `actor`, `profile` | `RunStart` |
-| `run.completed` | `run`, `outcome`, `turns` | `RunEnd`, `RunFailed` |
+| `run.completed` | `run`, `outcome`, `turns` | `RunEnd` |
+| `run.failed` | `run`, `ending`, `turns`, `error` | `RunFailed` |
 | `command.requested` | `run`, `alias`, `name`, `args` | `tool.pre` as an observer |
 | `command.settled` | `run`, `alias`, `name`, `ok`, `reason`, `execution` | `tool.post`, `tool.error`, `GateDenied` |
 | `model.asked` | `model`, `provider` | `api.pre_call` |
@@ -145,6 +146,12 @@ The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `i
 - **A tool call is told once.** In `run` the model's command and the `act` that makes the call are two commands of the
   runtime. The Branch's bus has the one of the `act`, and the model's own when no tool was called for it.
 
+- **A run that was told to start is told to be over**, once: as `run.completed`, also when it was told to stop, or as
+  `run.failed` when an error ended it or it was cancelled. The runtime told nothing of the second until this record. `ending`
+  is `failed`, `timed_out` or `cancelled`, and `error` the class of the error. The error's text is on the run's record.
+- **An order left with `Branch.control`** ends a run as `run.completed` with the outcome `Stopped`, for `CANCEL` and for
+  `BREAK`. In ADR-0159 Amendment 7 the second was heard as `RunFailed`. Without tools the model is asked once, and an order read at
+  its answer finds that run over.
 - **A refused call** is `command.settled` with `ok` false and `reason` `refused` or `privilege`. The event has the reason's
   kind and not its text. The text is on the run's record.
 - **`model.asked` and `model.answered`** keep the rule of ADR-0158 D8: a name, a count or an error's class, and never a text a

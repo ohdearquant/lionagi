@@ -78,16 +78,21 @@ class Bus:
             self.log.append(event)
             if len(self.log) > self.keep:
                 del self.log[: len(self.log) - self.keep]
-        for pattern, handler in list(self._subs):
-            if not self.matches(pattern, kind):
-                continue
-            try:
-                result = handler(event)
-            except Exception as e:
-                self._failed(event, handler, e)
-                continue
-            if inspect.isawaitable(result):
-                self._schedule(event, handler, result)
+        # a task copies the context it is made in, also one the handler makes and returns
+        token = _HANDLING.set((*_HANDLING.get(), self))
+        try:
+            for pattern, handler in list(self._subs):
+                if not self.matches(pattern, kind):
+                    continue
+                try:
+                    result = handler(event)
+                except Exception as e:
+                    self._failed(event, handler, e)
+                    continue
+                if inspect.isawaitable(result):
+                    self._schedule(event, handler, result)
+        finally:
+            _HANDLING.reset(token)
         return event
 
     def _failed(self, event: Event, handler: Handler, error: BaseException) -> None:
@@ -102,7 +107,6 @@ class Bus:
         # The awaitable itself is tracked, never a wrapper around it: cancelling a tracked task
         # cancels what the handler returned, and a coroutine cancelled before its first step is
         # closed, where a wrapper cancelled that early would never have awaited it.
-        token = _HANDLING.set((*_HANDLING.get(), self))  # the task copies the context it is made in
         try:
             task = asyncio.ensure_future(awaitable, loop=asyncio.get_running_loop())
         except (
@@ -110,8 +114,6 @@ class Bus:
         ) as e:  # a future bound to another loop: recorded, as a handler that raised
             self._failed(event, handler, e)
             return
-        finally:
-            _HANDLING.reset(token)
 
         def done(task: asyncio.Future) -> None:
             self.tasks.discard(task)

@@ -1456,8 +1456,9 @@ class Actor:
                     step=request.step,
                 )
             )
-        except BaseException:  # no rows: the run never started, and it is not left behind
+        except BaseException as e:  # no rows: the run never started, and it is not left behind
             self.runs.pop(run.id, None)
+            self._failed(run, e)
             raise
         if cancelled is not None:  # it has its row, which nobody else would close
             await self._broken(run, cancelled)
@@ -1481,8 +1482,19 @@ class Actor:
             error_text(error),
         )
         cancelled = await seen_through(self._close_broken(run, error, call)) or cancelled
+        self._failed(run, error, run.ending)
         if cancelled is not None and not isinstance(error, asyncio.CancelledError):
             raise cancelled from error
+
+    def _failed(self, run: Run, error: BaseException, ending: Ending | None = None) -> None:
+        """Tells that an error ended the run, by the error's class. What it says is on the record alone."""
+        self.bus.emit(
+            "run.failed",
+            run=run.id,
+            ending=ending or ending_of(error),
+            turns=run.turn,
+            error=type(error).__name__,
+        )
 
     async def _close_broken(self, run: Run, error: BaseException, call: str | None) -> None:
         """The open call and the run close as what they are (C2, C5). A store that fails here does not hide
@@ -1497,7 +1509,11 @@ class Actor:
 
     async def _completed(self, run: Run) -> None:
         _unasked(run)
-        cancelled = await seen_through(self.store.close(run))
+        try:
+            cancelled = await seen_through(self.store.close(run))
+        except BaseException as e:
+            self._failed(run, e)
+            raise
         self.runs.pop(run.id, None)
         self._deliver(run)
         self.bus.emit(

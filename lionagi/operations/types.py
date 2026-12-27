@@ -14,8 +14,6 @@ from lionagi.protocols.action.tool import ToolRef
 from lionagi.protocols.generic.element import ID
 from lionagi.protocols.messages.manager import SenderRecipient
 
-from ._turn_origin import TurnOrigin
-
 if TYPE_CHECKING:
     from lionagi.conversation import Branch, iModel
     from lionagi.protocols.messages.instruction import Instruction
@@ -116,11 +114,6 @@ class ChatParam(MorphParam):
     plain_content: str = None
     imodel: "iModel" = None
     imodel_kw: dict = None
-    # Tri-state USER_PROMPT_SUBMIT disposition (see ._turn_origin.TurnOrigin).
-    # Unset by default: a genuine outside caller lets the model-submission
-    # boundary mint and fire. Internal callers set an explicit forwarded/
-    # no-origin value to control whether that boundary fires again.
-    turn_origin: TurnOrigin = None
 
     @classmethod
     def from_branch(cls, branch: "Branch", **overrides) -> "ChatParam":

@@ -59,7 +59,7 @@ Branch. A clone, and a Branch read from a saved form, have none.
 
 | Removed in 2.0.0 | Use instead | 1.6.0 warns |
 |---|---|---|
-| a Session's observer of `APICalling`, which hears each model call | `HookPoint.API_POST_CALL` on the hook bus, or `Branch.logs` | when `Session.observe` is given `APICalling` |
+| a Session's observer of `APICalling`, which hears each model call | `Session.on("model.answered")` ([ADR-0161](ADR-0161-hooks-and-events-of-a-session.md)), or `Branch.logs` | when `Session.observe` is given `APICalling` |
 | `operative=` and `exclude_fields=` on `operate` | `response_format=`; 1.x made an operative of its own and left no field out | when `operate` is given either |
 | `verbose_analysis=` and `verbose_action=` on `ReAct` and `ReActStream` | `verbose=` | when either is given |
 | a tool whose annotations cannot be resolved or have no JSON schema | annotations that resolve, or `Tool(request_options=...)` with a pydantic model, which also serves a function that takes `**kwargs` | when the tool is registered, naming the function and the parameter |
@@ -259,8 +259,9 @@ bounds. A Branch's bounds are the program's to raise.
 `Branch.control`, and `run` reads it before it gives the next message. D5 did not name this. The `run` of 2.0 took the
 order and did nothing with it. It now reads one before a message is given, a call is made or the model is asked:
 
-- `CANCEL` ends the run as closing it does. The observers hear `RunEnd`.
-- `BREAK` raises `LoopBreak` with the reason that was given, and they hear `RunFailed`.
+- `CANCEL` ends the run as closing it does.
+- `BREAK` raises `LoopBreak` with the reason that was given. What a subscriber hears of both is in
+  [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) D2.
 - A call the model asked for and that has not begun is not made. In 1.x the agent had made it by then.
 
 An order is read once. When it is found as a message is recorded, that message is on the Branch and is not given to
@@ -602,7 +603,7 @@ warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** a
 | an operation or a run that calls a tool of the Branch or of a plugin which its model was not offered | name it in `tools=`, or leave `tools=` out to offer all the Branch has |
 | `Tool(preprocessor=..., postprocessor=...)` | the actor's hooks before and after a call, or a function that wraps the tool |
 | providers declared by a plugin | a backend given as `chat_model`; a plugin's tools stay |
-| `HookRegistry`, `HookedEvent` and `Broadcaster`, exported from `lionagi` | the Branch's hook bus and `Session.observe` |
+| `HookRegistry`, `HookedEvent` and `Broadcaster`, exported from `lionagi` | `before`, `after` and `on` ([ADR-0161](ADR-0161-hooks-and-events-of-a-session.md)) |
 | `ScriptedEndpoint`, `MockClaudeCode`, `IModelKwargCaptor`, `LionAGIMockFactory` and `oai_chat_endpoint_config` in `lionagi.testing` | `TestBranch`, `ScriptModel` and `scripted_env`, which stay; `scripted_imodel` returns a backend (**amended by Amendment 7:** an `iModel`) |
 | `lionagi.operations.run` and `lionagi.operations.chat` as modules, with `RunParam` | `Branch.run` and `Branch.chat` |
 

@@ -48,7 +48,6 @@ from ._slots import Slots
 if TYPE_CHECKING:
     from pandas import DataFrame
 
-    from lionagi.hooks.bus import HookBus
     from lionagi.ln import AlcallParams
     from lionagi.ln.types import Spec
     from lionagi.operations.fields import ActionResponseModel, Instruct
@@ -124,18 +123,14 @@ class Branch(Element, Relational):
     _tools: ActionManager | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
     # what a Session gives its Branches: its before and after hooks, what is called with each event of the
-    # actor's bus, and what ends that. Then who hears their signals and the bus their 1.x hooks are on
+    # actor's bus, and what ends that
     _shared: tuple[list[BeforeFn], list[AfterFn]] = PrivateAttr(
         default_factory=quick_factory(lambda: ([], []))
     )
     _heard_by: Callable[[Event], None] | None = PrivateAttr(None)
     _unheard: Callable[[], None] | None = PrivateAttr(None)
-    _observer: Any = PrivateAttr(None)
-    _hooks: HookBus | None = PrivateAttr(None)
     _owning_session_id: Any = PrivateAttr(None)
     _operations: dict[str, Callable[..., Any]] = PrivateAttr({})
-    _signal_tasks: set[asyncio.Task[None]] = PrivateAttr(set())
-    _persist_message_update: Any = PrivateAttr(None)  # set by lionagi.hooks.persist
     _loop_control: LoopControl | None = PrivateAttr(None)
     _context_providers: Any = PrivateAttr(None)
     _last_context_report: ContextVar[Any] = PrivateAttr(
@@ -201,7 +196,6 @@ class Branch(Element, Relational):
             raise TypeError(f"privileges are names, each an item: pass ({privileges!r},) for one")
         self._privileges = frozenset(privileges)
         self._message_manager = MessageManager(messages=messages)
-        self._message_manager._on_message_added.append(self._schedule_emit)
         self._message_manager._on_message_added.append(self._track_message_in_view)
         self._message_manager._on_pile_rewritten.append(self._sync_view_with_pile)
         if system or system_datetime or use_lion_system_message:
@@ -388,53 +382,7 @@ class Branch(Element, Relational):
             view.exclude(self.system.id)
             view.insert(0, self.system.id)
 
-    # --- what a Session hears of its Branches -------------------------------------------------
-
-    @property
-    def on_message_added(self) -> list[Any]:
-        """The functions called with each message as it is added, in order. Add one to be told."""
-        return self._message_manager._on_message_added
-
-    async def emit(self, event: Any) -> list[Any]:
-        """Tells the Session's observers of `event`. A Branch in no Session tells nobody."""
-        return [] if self._observer is None else await self._observer.emit(event)
-
-    async def emit_and_log(self, event: Any) -> list[Any]:
-        self._log_manager.log(event)
-        return await self.emit(event)
-
-    async def authorize(self, action: Any) -> bool:
-        """Whether the Session's gate lets `action` happen. A Branch in no Session has no gate."""
-        return True if self._observer is None else await self._observer.authorize(action)
-
-    def _schedule_emit(self, message: Any) -> None:
-        """Tells the observers of a new message beside the call that adds it."""
-        if self._observer is None:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        from lionagi.operations._observe import emit_message
-
-        task = loop.create_task(emit_message(self, message))
-        self._signal_tasks.add(task)
-        task.add_done_callback(self._signal_tasks.discard)
-
-    async def drain_signals(self) -> None:
-        """Waits until the observers have heard of every message added before this call."""
-        await asyncio.gather(*self._signal_tasks, return_exceptions=True)
-
-    def attach_hook_bus(self, bus: HookBus | None) -> None:
-        """Puts the hooks of this Branch's calls on `bus`, or on none."""
-        self._hooks = bus
-
-    async def _persist_via_bus(self, message: Any) -> None:
-        """What `lionagi.hooks.persist` adds to `on_message_added`."""
-        if self._hooks is not None:
-            from lionagi.hooks.bus import HookPoint
-
-            await self._hooks.emit(HookPoint.MESSAGE_ADD, branch_id=str(self.id), message=message)
+    # --- an order to the operation that is running ---------------------------------------------
 
     def control(self, directive: LoopDirective, *, reason: str | None = None) -> None:
         """Leaves a directive for the operation that is running, in the place of an earlier one."""
@@ -631,7 +579,7 @@ class Branch(Element, Relational):
         from ._chat import admitted, chat
 
         _count_shown(kwargs.pop("include_token_usage_to_model", False))
-        record, origin = kwargs.pop("_record", False), kwargs.pop("_turn_origin", None)
+        record = kwargs.pop("_record", False)
         async with admitted(self):
             asked = self.msgs.create_instruction(
                 instruction=instruction,
@@ -652,7 +600,6 @@ class Branch(Element, Relational):
                 progression=progression,
                 model=named(imodel, made=True),
                 options=kwargs,
-                submitted=_submitted(origin),
                 record=record,
             )
         return (asked, answer) if return_ins_res_message else answer.response
@@ -699,7 +646,7 @@ class Branch(Element, Relational):
 
         given = param.to_dict()
         _count_shown(given.pop("include_token_usage_to_model", False))
-        origin, shown = given.pop("turn_origin", None), given.pop("progression", None)
+        shown = given.pop("progression", None)
         model = given.pop("imodel", None) or self.chat_model
         options = given.pop("imodel_kw", None) or {}
         if isinstance(model, iModel):
@@ -716,7 +663,6 @@ class Branch(Element, Relational):
             progression=shown,
             model=model,
             options=options,
-            submitted=_submitted(origin),
             record=record,
         )
         return asked, answer
@@ -776,7 +722,7 @@ class Branch(Element, Relational):
             return await communicate(self, **prepared)
 
         asked = plain_content if instruction is None or instruction == "" else instruction
-        return await operation(self, "communicate", asked, call, observed=True)
+        return await operation(self, "communicate", asked, call)
 
     async def parse(
         self,
@@ -1015,7 +961,7 @@ class Branch(Element, Relational):
             return await operate(self, **prepared)
 
         asked = _asked_of({"instruct": instruct, "instruction": instruction})
-        return await operation(self, "operate", asked, call, observed=True)
+        return await operation(self, "operate", asked, call)
 
     async def ReAct(  # noqa: N802
         self,
@@ -1069,7 +1015,7 @@ class Branch(Element, Relational):
                 between_rounds=between_rounds,
             )
 
-        return await operation(self, "ReAct", _asked_of(given), call, observed=True)
+        return await operation(self, "ReAct", _asked_of(given), call)
 
     async def ReActStream(  # noqa: N802
         self,
@@ -1182,12 +1128,3 @@ def _count_shown(asked: Any) -> None:
             "include_token_usage_to_model is not in lionagi 2: a count in the request changes it at every "
             "call, so the provider's cache never applies"
         )
-
-
-def _submitted(origin: Any) -> bool:
-    """Whether what is asked is a person's or a program's own words, which an operation says by `origin`."""
-    if origin is None:
-        return True
-    from lionagi.operations._turn_origin import consume_turn_origin
-
-    return consume_turn_origin(origin) is not None

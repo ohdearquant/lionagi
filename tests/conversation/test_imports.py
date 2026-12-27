@@ -23,7 +23,7 @@ LEAVE = (
     "lionagi.session.session",
 )
 # and these only inside a function, so that loading a Branch loads neither
-LATER = ("lionagi.operations", "lionagi.session", "lionagi.hooks")
+LATER = ("lionagi.operations", "lionagi.session")
 
 
 def imported(tree: ast.AST, package: str = "lionagi.conversation", inside: bool = False):

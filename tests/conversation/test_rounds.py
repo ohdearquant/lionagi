@@ -6,13 +6,11 @@ import json
 from contextlib import aclosing
 
 import pytest
-from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation import Branch
 from lionagi.conversation._operation import streamed
 from lionagi.conversation.model import iModel
-from lionagi.hooks.bus import HookBus, HookPoint
 from lionagi.ln import AlcallParams
 from lionagi.ln.types import Spec
 from lionagi.operations.fields import Instruct
@@ -20,8 +18,8 @@ from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 
-from ._programs import Gate, Kept, New, as_in_1x, dumped, echo, kept, settle
-from .test_operations import JSON, PROSE, TOM, Cat, Observer
+from ._programs import Gate, Kept, New, as_in_1x, dumped, kept, settle
+from .test_operations import JSON, PROSE, TOM, Cat
 from .test_tools import add, broken, later, results
 
 
@@ -252,31 +250,23 @@ async def test_a_tool_the_turn_was_not_offered_is_not_run_and_nobody_is_asked(wh
             b.register_tools(secret)
         return json.dumps({"action_required": True, "action_requests": [calls("secret")]})
 
-    class Gated(Observer):
-        async def authorize(self, action):
-            heard.append(action)
-            return True
-
-    store, bus = Kept(), HookBus()
+    store = Kept()
     b = Branch(chat_model=model, tools=[add], store=store)
     if when == "before":
         b.register_tools(secret)
-    b._observer = Gated()
-    b.attach_hook_bus(bus)
-    for point in (HookPoint.TOOL_PRE, HookPoint.TOOL_POST, HookPoint.TOOL_ERROR):
-        bus.on(point, lambda **said: heard.append(said))
+    b.before(lambda run, call, request: heard.append(call.name))
     got = await b.operate(
         instruction="one", actions=True, tools=["add"] if when == "before" else None
     )
     (answer,) = got.action_responses
     why = "secret is not a tool this turn was offered; the tools are: add"
     assert answer.output["error"] == why and ran == []
-    assert [h for h in heard if getattr(h, "function", None) or "tool_name" in str(h)] == []
+    assert heard == [] == b.actor.bus.events("command.")
     assert [kind for kind, _ in kept(b)][2:] == ["ActionRequest", "ActionResponse"]
     assert why in kept(b)[-1][1] and await results(store, store.opened[0]) == []
     # the program may call it
     (answer,) = await b.act(calls("secret"))
-    assert answer.output == "told"
+    assert answer.output == "told" and heard == ["secret"]
 
 
 async def test_react_offers_each_round_what_it_was_given():
@@ -330,40 +320,6 @@ async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
     got = await b.operate(instruction="one", response_format=Cat)
     assert dumped(got) == TOM and b.chat_model.is_cli
     assert (await shape(store))[1] == [("chat", "success")]
-
-
-async def test_a_session_and_the_hook_bus_hear_what_they_hear_in_1x():
-    b = New(says("a", calls("add", a=1), more=True), says("b"), DONE, JSON).branch
-    b.register_tools(add)
-    b._observer, bus, told = Observer(), HookBus(), []
-    for point in (HookPoint.USER_PROMPT_SUBMIT, HookPoint.TOOL_PRE, HookPoint.TOOL_POST):
-
-        async def hear(_point=point, **said):
-            told.append(_point.name)
-
-        bus.on(point, hear)
-    b.attach_hook_bus(bus)
-    await b.ReAct(instruction="one", tools=True, include_token_usage_to_model=False)
-    await b.operate(instruction="two", response_format=Cat)
-    # 1.x tells a Session of each request too, as an `APICalling`, which 2.0 does not have
-    assert b._observer.names == [
-        "RunStart",
-        "MessageAdded",
-        "MessageAdded",
-        "FunctionCalling",
-        "MessageAdded",
-        "MessageAdded",
-        "MessageAdded",
-        "MessageAdded",
-        "MessageAdded",
-        "MessageAdded",
-        "RunEnd",
-        "RunStart",
-        "MessageAdded",
-        "MessageAdded",
-        "RunEnd",
-    ]
-    assert told == ["USER_PROMPT_SUBMIT", "TOOL_PRE", "TOOL_POST", "USER_PROMPT_SUBMIT"]
 
 
 @pytest.mark.parametrize(

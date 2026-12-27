@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Request contracts shared by flow execution and session signals."""
+"""What an operation of a flow returns to add work to it or to escalate."""
 
 from __future__ import annotations
 

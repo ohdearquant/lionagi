@@ -326,7 +326,8 @@ How the ones with a counterpart in the runtime are carried:
   otherwise, and `dump_logs` writes them where it says.
 - **Hooks and signals.** A hook bus attached to a Branch hears the points it hears today around a chat.
   `emit`, `authorize` and the capabilities keep their rules (**ADR-0159 Amendment 12**: the capabilities leave), and `Session.observe`, `route` and `gate`
-  theirs. The runtime's bus stays the actor's own and is not the Session's.
+  theirs. The runtime's bus stays the actor's own and is not the Session's. **Replaced by
+  [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md):** these leave, and a Session has the hooks and one bus of events.
 - **Cloning and loading.** A clone has its own actor, its own store and a copy of the messages, and
   shares no run. **Amended by [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)
   Amendment 3:** the store is its own until it joins a Session, and a clone a flow makes has the flow's.
@@ -343,7 +344,7 @@ release. **Amendment 1** adds ten rows and **Amendment 2** one.
 | Removed in 2.0.0 | Use instead |
 |---|---|
 | calling an `iModel` itself: `invoke`, `stream`, `create_event`, `create_api_calling` and the `APICalling` they return | `Branch.chat`, or the backend, which is a function from messages to a reply |
-| `iModel` arguments `hook_registry`, `exit_hook`, `streaming_process_func`, `queue_capacity`, `capacity_refresh_time`, `interval`, `limit_requests`, `limit_tokens` | the Branch's hook bus; the backend waits as a provider's limits ask; `concurrency_limit` |
+| `iModel` arguments `hook_registry`, `exit_hook`, `streaming_process_func`, `queue_capacity`, `capacity_refresh_time`, `interval`, `limit_requests`, `limit_tokens` | `before`, `after` and `on` (ADR-0161); the backend waits as a provider's limits ask; `concurrency_limit` |
 | `iModel(endpoint=<Endpoint>)` and `provider_catalog=` | nothing for a provider the core names; a backend given as `chat_model` for any other |
 | `iModel` for search and page reading: SearXNG, Brave, Tavily, Jina, Exa, Firecrawl, Perplexity search | the web tools of `lionagi.handlers` |
 | `iModel` for embeddings, audio, images and batches | none in 2.0.0; 1.x keeps them |

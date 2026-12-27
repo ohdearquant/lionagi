@@ -25,13 +25,6 @@ ARGUMENTS_TOO_DEEP = "<arguments too deeply nested>"
 """Recorded in place of call arguments that are too deeply nested to serialize."""
 
 
-_FinalCheck = Callable[[Callable, dict], Awaitable[dict | None]]
-
-
-class _SessionGateDeniedError(ActionGovernanceDeniedError):
-    """The Session refused the final bound tool call."""
-
-
 class RevalidationDeniedError(ActionGovernanceDeniedError):
     """Raised when rewritten tool arguments fail schema revalidation after a
     hook rewrote them. A governance denial, not an ordinary tool
@@ -62,7 +55,6 @@ def _add_alias_keys(alias: Any, keys: set[str]) -> None:
 class FunctionCalling(Event):
     """Executes a Tool's callable asynchronously."""
 
-    _final_check: _FinalCheck | None = PrivateAttr(default=None)
     # what runs the call in place of this class, where the tool's manager has its own way to
     _runner: Callable[[Any], Awaitable[Any]] | None = PrivateAttr(default=None)
 
@@ -135,12 +127,6 @@ class FunctionCalling(Event):
             self.arguments = {**validated_args, **extra_args}
 
         target = self.func_tool.func_callable
-        if self._final_check is not None:
-            approved = await self._final_check(target, self.arguments)
-            if approved is None:
-                raise _SessionGateDeniedError("denied by governance gate")
-            self.arguments = approved
-
         if is_coro_func(target):
             response = await target(**self.arguments)
         else:
