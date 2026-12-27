@@ -428,6 +428,19 @@ async def test_a_hook_after_the_call_may_put_another_result_in_its_place():
     assert seen == ["later", "broken"] * 2
 
 
+async def test_a_clone_has_the_hooks_and_one_given_to_it_later_is_its_own():
+    b, _ = a_branch(add)
+    b.actor.before(lambda run, call, request: "too many" if request.a > 5 else None)
+    b.actor.after(lambda run, call, request, result: dataclasses.replace(result, value="---"))
+    session = Session(default_branch=b)
+    for copy in (b.clone(), session.split(b), b.clone().clone()):
+        with pytest.raises(ActionGovernanceDeniedError, match="^refused: too many$"):
+            await called(copy, "add", a=6)
+        assert await called(copy, "add", a=1) == "---"
+        copy.actor.before(lambda run, call, request: "nothing")
+    assert await called(b, "add", a=1) == "---"
+
+
 async def test_the_gate_of_a_session_decides_on_what_the_tool_is_given():
     decided = []
 

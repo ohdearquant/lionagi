@@ -753,3 +753,26 @@ async def test_a_flow_cancelled_at_any_moment_leaves_no_row_open(tmp_path):
         assert len(ends(store)) > 12 and None not in {outcome for _, outcome in ends(store)}
         left = "SELECT (SELECT COUNT(*) FROM calls WHERE status = 'open'), COUNT(*) FROM steps WHERE outcome IS NULL"
         assert tuple(store._conn.execute(left).fetchone()) == (0, 0)
+
+
+@pytest.mark.parametrize("refuses", [True, False])
+async def test_what_refuses_a_call_on_the_branch_refuses_it_in_a_flow(refuses):
+    ran = []
+
+    def note(text: str) -> str:
+        """Notes it."""
+        ran.append(text)
+        return text
+
+    branch = Branch(chat_model=echo, tools=[note])
+    if refuses:
+        branch.actor.before(lambda run, call, request: "not that")
+    session = Session(default_branch=branch)
+    asked = [{"function": "note", "arguments": {"text": text}} for text in "ab"]
+    done = await session.flow(
+        graph(**{f"n{i}": calls("act", action_request=a) for i, a in enumerate(asked)})
+    )
+    assert len(session.branches) > 1  # each ran on a clone
+    assert sorted(ran) == ([] if refuses else ["a", "b"])
+    said = str(done["operation_results"])
+    assert ("refused: not that" in said) is refuses
