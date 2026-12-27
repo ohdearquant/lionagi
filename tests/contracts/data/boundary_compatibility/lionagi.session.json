@@ -1,6 +1,7 @@
 {
   "package_exports": {
     "lionagi/session/__init__.py": [
+      "from lionagi._removed import module_leaves",
       "from lionagi.protocols.messages import Message",
       "from .branch import Branch",
       "from .capabilities import CapabilityViolation, render_capabilities_prompt",

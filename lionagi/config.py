@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, field
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from lionagi._paths import LIONAGI_HOME
+from lionagi._removed import module_leaves
 
 _ACCOUNT_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 # The secret lookup's variable-name rule, bounded.
@@ -314,3 +315,5 @@ class AppSettings(BaseSettings, frozen=True):
 
 settings = AppSettings()
 AppSettings._instance = settings
+
+module_leaves(__name__)

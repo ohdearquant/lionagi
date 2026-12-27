@@ -3,14 +3,12 @@
 
 from __future__ import annotations
 
-import warnings
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, field_serializer, field_validator
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
-from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._moved import HUB_STAYS
+from lionagi._removed import warn_removed
 from lionagi.adapters._base import Adaptable, AdapterNotFoundError, AsyncAdaptable
 from lionagi.ln import json_loads, now_utc
 from lionagi.ln.types import DataClass
@@ -56,6 +54,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
         raise ValueError("Invalid embedding type; must be list or JSON-encoded string.")
 
     async def adapt_to_async(self, obj_key: str, many=False, **kwargs: Any) -> Any:
+        warn_removed("adapt", name="Node.adapt_to_async")
         # Only register postgres adapter if this specific operation needs it
         if obj_key == _POSTGRES_ADAPTER_KEY:
             _ensure_postgres_adapter(type(self))
@@ -72,6 +71,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
         many=False,
         **kwargs: Any,
     ) -> Node:
+        warn_removed("adapt", name="Node.adapt_from_async")
         # Only register postgres adapter if this specific operation needs it
         if obj_key == _POSTGRES_ADAPTER_KEY:
             _ensure_postgres_adapter(cls)
@@ -81,6 +81,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
 
     def adapt_to(self, obj_key: str, many=False, **kwargs: Any) -> Any:
         """Serialize this Node via a registered adapter."""
+        warn_removed("adapt", name="Node.adapt_to")
         kwargs["adapt_meth"] = "to_dict"
         kwargs["adapt_kw"] = {"mode": "db"}
         return super().adapt_to(obj_key=obj_key, many=many, **kwargs)
@@ -94,6 +95,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
         **kwargs: Any,
     ) -> Node:
         """Construct a Node from an external format via a registered adapter."""
+        warn_removed("adapt", name="Node.adapt_from")
         kwargs["adapt_meth"] = "from_dict"
         return super().adapt_from(obj, obj_key=obj_key, many=many, **kwargs)
 
@@ -244,14 +246,13 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
 
     ``owner`` is the class whose adapter is about to be used, ``Node`` when not given. When
     it already finds an adapter under the key, registered by the caller on it or on a class
-    it inherits adapters from, nothing is registered and nothing is warned.
+    it inherits adapters from, nothing is registered.
 
     Otherwise the adapter is built by ``lionhub.integrations.postgres_adapter`` and
     registered where ``owner`` will look it up: on ``Node``, or, when ``owner`` uses an async
     registry that a class below ``Node`` holds of its own, in that registry, which ``Node``
-    does not share. Either way a ``DeprecationWarning`` at the caller of ``adapt_to_async`` or
-    ``adapt_from_async`` names the class to register the adapter on: lionagi 2.0.0 registers
-    nothing on first use.
+    does not share. That 2.0.0 has no adapters is said by ``adapt_to_async`` and
+    ``adapt_from_async``, which call this.
     When sqlalchemy or asyncpg is missing this raises the ``ImportError`` that names the
     ``postgres`` extra, and when lionhub is not installed it raises the same error, chained
     to the ``ModuleNotFoundError``. Any other failure to import or build the adapter
@@ -283,16 +284,6 @@ def _ensure_postgres_adapter(owner: type | None = None) -> None:
     target.register_async_adapter(create_lionagi_async_postgres_adapter())
     if shared:
         Node._postgres_adapter_checked = True
-    name = target.__name__
-    warnings.warn(
-        f"{name} registered the {_POSTGRES_ADAPTER_KEY} adapter automatically on its first "
-        f"use. lionagi {REMOVAL_RELEASE} no longer does: register it before using the key, "
-        f"with {name}.register_async_adapter(create_lionagi_async_postgres_adapter()) and "
-        "create_lionagi_async_postgres_adapter imported from "
-        f"lionhub.integrations.postgres_adapter. {HUB_STAYS}",
-        DeprecationWarning,
-        stacklevel=3,
-    )
 
 
 if not _ADAPTER_REGISTERED:

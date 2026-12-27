@@ -8,10 +8,13 @@ Each function in ``USES`` is a small program with one such use, on the line mark
 """
 
 import asyncio
+import contextlib
 import importlib
+import importlib.util
 import inspect
 import json
 import linecache
+import os
 import pkgutil
 import subprocess
 import sys
@@ -31,11 +34,18 @@ from pydantic import BaseModel, model_validator
 import lionagi
 from lionagi import Branch, Session, _removed, iModel
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import REMOVED, unwarned
+from lionagi._removed import LEFT, REMOVED, unwarned
+from lionagi.adapters import AdapterError, JsonAdapter
 from lionagi.config import AppSettings, settings
 from lionagi.hooks import HookBus, HookPoint
+from lionagi.ln.types import Operable, Spec
+from lionagi.operations.operate.operative import Operative
+from lionagi.operations.operate.step import Step
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
+from lionagi.protocols.generic.element import Element
+from lionagi.protocols.generic.pile import Pile
+from lionagi.protocols.graph.node import Node
 from lionagi.service.connections import (
     Endpoint,
     EndpointConfig,
@@ -817,6 +827,148 @@ def a_hook_of_the_1_x_model_layer():
     from lionagi.service.hooks import HookRegistry  # noqa: F401 # said
 
 
+def left(module, name):
+    return use("name", name=name, module=module, instead=LEFT[module][name])
+
+
+@left("lionagi", "FieldModel")
+def a_field_from_the_root():
+    from lionagi import FieldModel  # noqa: F401 # said
+
+
+@left("lionagi", "JsonAdapter")
+def an_adapter_read_from_the_root():
+    lionagi.JsonAdapter  # said
+
+
+@left("lionagi.ln", "hash_dict")
+def a_second_name_of_a_function():
+    from lionagi.ln import hash_dict  # noqa: F401 # said
+
+
+@left("lionagi.models", "Note")
+def a_model_of_lionagis_own():
+    from lionagi.models import Note  # noqa: F401 # said
+
+
+@use("name", name="Branch", module="lionagi.session.branch", instead="import it from lionagi")
+def a_branch_from_the_module_it_is_in():
+    from lionagi.session.branch import Branch  # noqa: F401 # said
+
+
+@use(
+    "name",
+    name="Pile",
+    module="lionagi.types",
+    instead="import it from lionagi.protocols.generic.pile",
+)
+def a_type_read_from_types():
+    lionagi.types.Pile  # said
+
+
+@use(
+    "name",
+    name="Instruct",
+    module="lionagi.types",
+    instead="import it from lionagi.operations.fields",
+)
+def a_form_read_from_types():
+    lionagi.types.Instruct  # said
+
+
+@use("adapt", name="Pile.adapt_to")
+def a_pile_through_an_adapter():
+    Pile([Element()]).adapt_to("json", many=True)  # said
+
+
+@use("adapt", name="Pile.adapt_from")
+def a_pile_from_an_adapter():
+    with contextlib.suppress(AdapterError):
+        Pile.adapt_from("{", "json")  # said
+
+
+@use("adapt", name="Pile.list_adapters")
+def the_adapters_of_a_pile():
+    Pile.list_adapters()  # said
+
+
+@use("adapt", name="Node.adapt_to")
+def a_node_through_an_adapter():
+    Node(content=1).adapt_to("json")  # said
+
+
+@use("adapt", name="Node.adapt_from")
+def a_node_from_an_adapter():
+    Node.adapt_from('{"content": 1}', "json")  # said
+
+
+@use("adapt", name="Node.adapt_to_async")
+async def a_node_through_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await Node(content=1).adapt_to_async("none")  # said
+
+
+@use("adapt", name="Node.adapt_from_async")
+async def a_node_from_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await Node.adapt_from_async({}, "none")  # said
+
+
+@use("adapt", name="Pile.adapt_to_async")
+async def a_pile_through_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await Pile([Element()]).adapt_to_async("none")  # said
+
+
+@use("adapt", name="Pile.adapt_from_async")
+async def a_pile_from_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await Pile.adapt_from_async({}, "none")  # said
+
+
+@use("adapt", name="Mine.register_adapter")
+def an_adapter_of_ones_own():
+    class Mine(Node):
+        pass
+
+    Mine.register_adapter(JsonAdapter)  # said
+
+
+@use("spec-adapter", name="Operable.create_model")
+def the_adapter_of_a_model():
+    Operable((Spec(int, name="n"),)).create_model("pydantic", "M")  # said
+
+
+@use("spec-adapter", name="Operative")
+def the_adapter_of_an_operative():
+    Operative(adapter="pydantic")  # said
+
+
+@use("spec-adapter", name="Step.request_operative")
+def the_adapter_of_a_step():
+    Step.request_operative(adapter="pydantic")  # said
+
+
+@use("capabilities", name="grant_capabilities")
+def granting():
+    a_branch().grant_capabilities(Operable((Spec(int, name="n"),)))  # said
+
+
+@use("capabilities", name="revoke_capabilities")
+def revoking():
+    a_branch().revoke_capabilities()  # said
+
+
+@use("capabilities", name="capabilities")
+def reading_a_grant():
+    a_branch().capabilities  # noqa: B018 # said
+
+
+@use("capabilities", name="capabilities")
+def setting_a_grant():
+    a_branch().capabilities = None  # said
+
+
 @pytest.mark.parametrize(("key", "names", "program"), USES)
 def test_a_use_is_said_once_at_its_line(key, names, program):
     what, instead = (part.format(**names) for part in REMOVED[key])
@@ -833,12 +985,11 @@ def test_each_removal_has_a_use():
     assert {use.values[0] for use in USES} == set(REMOVED)
 
 
-def _service_names():
-    """Each public name of each public module of lionagi.service."""
-    import lionagi.service
-
-    modules = ["lionagi.service"]
-    for found in pkgutil.walk_packages(lionagi.service.__path__, "lionagi.service."):
+def _names(package):
+    """Each public name of each public module of a package."""
+    modules = [package]
+    path = getattr(importlib.import_module(package), "__path__", ())
+    for found in pkgutil.walk_packages(path, f"{package}."):
         if not any(part.startswith("_") for part in found.name.split(".")):
             modules.append(found.name)
     for module in modules:
@@ -852,12 +1003,11 @@ def _service_names():
 @needs_hub
 def test_each_name_of_the_service_is_said_where_a_program_takes_it():
     silent = {}
-    for module, name in _service_names():
+    for module, name in _names("lionagi.service"):
         said = heard(lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"}))
         if len(said) != 1:
             silent.setdefault(name, []).append((module, len(said)))
     assert set(silent) == {
-        "iModel",  # it stays
         # these are said when they are called
         "MCPConnectionPool",
         "create_mcp_tool",
@@ -875,6 +1025,48 @@ def test_a_module_or_a_private_name_of_the_service_is_not_said(monkeypatch, name
 
     monkeypatch.setitem(vars(service), "_removed_name", object())
     assert not heard(lambda: getattr(service, name) and None)
+
+
+@pytest.mark.parametrize(
+    "package",
+    ["lionagi.adapters", "lionagi.models", "lionagi.protocols.types", "lionagi.utils"],
+)
+def test_each_name_of_a_module_that_goes_is_said_where_a_program_takes_it(package):
+    taken = 0
+    for module, name in _names(package):
+        if module.endswith("pandas_") and importlib.util.find_spec("pandas") is None:
+            continue
+        said = heard(lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"}))
+        [warning] = said
+        assert f" removes {name} from {module}: " in str(warning.message)
+        taken += 1
+    assert taken >= len(LEFT[package]) - 1
+
+
+def test_where_a_name_is_to_be_imported_from_has_it_in_1_x_too():
+    checked = 0
+    for module, names in LEFT.items():
+        for name, instead in names.items():
+            if instead.startswith("import it from "):
+                home = importlib.import_module(instead.removeprefix("import it from "))
+                held = getattr(importlib.import_module(module), name)
+                assert getattr(home, name) is held, (module, name)
+                checked += 1
+    assert checked > 50
+
+
+def test_what_python_reads_about_a_method_is_not_said():
+    assert not heard(lambda: inspect.getdoc(Branch.clone) and None)
+
+
+def test_a_name_that_stays_in_a_module_others_leave_is_not_said():
+    def program():
+        from lionagi.config import settings  # noqa: F401
+        from lionagi.ln import hash_obj  # noqa: F401
+        from lionagi.session import Exchange, SessionObserver  # noqa: F401
+        from lionagi.session.signal import RunEnd  # noqa: F401
+
+    assert not heard(program)
 
 
 def test_lionagis_own_imports_of_the_service_are_not_said():
@@ -1030,6 +1222,64 @@ def a_server_that_speaks_the_chat_protocol():
 @pytest.mark.parametrize("program", KEPT)
 def test_a_program_that_uses_none_hears_nothing(program):
     assert [str(w.message) for w in heard(program)] == []
+
+
+A_PROGRAM_OF_BOTH = """
+import asyncio
+
+from pydantic import BaseModel
+
+from lionagi import Branch, Builder, Node, Operable, Pile, Session, Spec, load_mcp_tools
+from lionagi.testing import TestBranch
+
+
+class Answer(BaseModel):
+    value: int
+
+
+def add(a: int, b: int) -> int:
+    return a + b
+
+
+def text(content):
+    return {"type": "text", "content": content}
+
+
+async def main():
+    branch = TestBranch.from_responses(
+        [text("one"), text('{"value": 2}'), text("three"), text("four")], tools=[add], system="Be short."
+    )
+    assert await branch.chat("hi") == "one"
+    assert (await branch.operate(instruction="go", response_format=Answer)).value == 2
+    await branch.act({"function": "add", "arguments": {"a": 1, "b": 2}})
+    session = Session(default_branch=branch)
+    builder = Builder()
+    first = builder.add_operation("communicate", instruction="one")
+    builder.add_operation("communicate", depends_on=[first], instruction="two")
+    await session.flow(builder.get_graph())
+    branch.clone()
+    Branch.from_dict(Branch().to_dict())
+
+
+asyncio.run(main())
+form = Operable([Spec(int, name="value")]).create_model(model_name="Form")
+assert form(value=1).value == 1
+assert len(Pile.from_dict(Pile([Node(content=1)]).to_dict())) == 1
+print("done")
+"""
+
+
+def test_a_program_of_1_x_and_2_0_runs_with_every_warning_an_error(tmp_path):
+    program = tmp_path / "program.py"
+    program.write_text(A_PROGRAM_OF_BOTH)
+    ran = subprocess.run(  # noqa: S603
+        [sys.executable, "-W", "error", str(program)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))},
+        timeout=60,
+    )
+    assert (ran.returncode, ran.stdout) == (0, "done\n"), ran.stderr
 
 
 # ------ whose line it is

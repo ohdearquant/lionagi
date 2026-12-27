@@ -12,8 +12,6 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
-from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._moved import HUB_STAYS
 from lionagi.adapters._base import AdapterNotFoundError, AsyncAdaptable, AsyncAdapterRegistry
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.graph.node import Node, _ensure_postgres_adapter
@@ -486,22 +484,6 @@ class TestPostgresAdapterIntegration:
         assert len(hub_adapter) == 1
         assert Node._postgres_adapter_checked is True
 
-    def test_registering_on_first_use_warns_once_that_2_0_0_stops(
-        self, unchecked, extra_present, hub_adapter
-    ):
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            _ensure_postgres_adapter()
-            _ensure_postgres_adapter()
-
-        (warning,) = _first_use_warnings(record)
-        message = str(warning.message)
-        assert warning.category is DeprecationWarning
-        assert f"lionagi {REMOVAL_RELEASE} no longer does" in message
-        assert "Node.register_async_adapter(create_lionagi_async_postgres_adapter())" in message
-        assert "lionhub.integrations.postgres_adapter" in message
-        assert message.endswith(HUB_STAYS)
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize("direction", ["to", "from"])
     async def test_the_warning_names_the_line_that_used_the_key(
@@ -523,7 +505,8 @@ class TestPostgresAdapterIntegration:
             else:
                 await Node.adapt_from_async({}, "lionagi_async_pg")
 
-        (warning,) = _first_use_warnings(record)
+        (warning,) = record
+        assert f"removes Node.adapt_{direction}_async" in str(warning.message)
         assert warning.filename == __file__
 
     def test_an_adapter_the_caller_registered_on_node_is_kept_without_a_warning(
@@ -564,7 +547,7 @@ class TestPostgresAdapterIntegration:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("direction", ["to", "from"])
-    async def test_a_subclass_using_its_own_adapter_registers_and_warns_nothing(
+    async def test_a_subclass_using_its_own_adapter_registers_nothing(
         self, monkeypatch, hub_absent, direction
     ):
         monkeypatch.setattr(Node, "_postgres_adapter_checked", False, raising=False)
@@ -587,7 +570,7 @@ class TestPostgresAdapterIntegration:
         )
 
         with warnings.catch_warnings():
-            warnings.simplefilter("error")
+            warnings.simplefilter("ignore", DeprecationWarning)
             if direction == "to":
                 await OwnPostgresNode(content="x").adapt_to_async("lionagi_async_pg")
             else:
@@ -602,12 +585,9 @@ class TestPostgresAdapterIntegration:
             pass
 
         assert "_async_registry" not in LaterNode.__dict__
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            _ensure_postgres_adapter(LaterNode)
+        _ensure_postgres_adapter(LaterNode)
 
         assert "_async_registry" not in LaterNode.__dict__
-        assert len(_first_use_warnings(record)) == 1
         assert unchecked == hub_adapter
 
     @pytest.mark.parametrize("node_checked", [False, True])
@@ -626,26 +606,14 @@ class TestPostgresAdapterIntegration:
             type("OtherAdapter", (), {"obj_key": "other_async"})
         )
 
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            _ensure_postgres_adapter(OtherAdaptersNode)
-            _ensure_postgres_adapter(OtherAdaptersNode)
+        _ensure_postgres_adapter(OtherAdaptersNode)
+        _ensure_postgres_adapter(OtherAdaptersNode)
 
         assert len(hub_adapter) == 1
         assert OtherAdaptersNode._areg().get("lionagi_async_pg") is hub_adapter[0]
         with pytest.raises(AdapterNotFoundError):
             node_registry.get("lionagi_async_pg")
         assert Node._postgres_adapter_checked is node_checked
-        (warning,) = _first_use_warnings(record)
-        message = str(warning.message)
-        assert message.startswith("OtherAdaptersNode registered the lionagi_async_pg adapter")
-        assert (
-            "OtherAdaptersNode.register_async_adapter(create_lionagi_async_postgres_adapter())"
-            in message
-        )
-        assert "Node.register_async_adapter" not in message.replace(
-            "OtherAdaptersNode.register_async_adapter", ""
-        )
 
     @pytest.mark.asyncio
     async def test_a_subclass_holding_its_own_registry_adapts_with_the_key(
@@ -678,10 +646,6 @@ class TestPostgresAdapterIntegration:
             stored = await OtherAdaptersNode(content="x").adapt_to_async("lionagi_async_pg")
 
         assert stored == "stored"
-
-
-def _first_use_warnings(record) -> list:
-    return [w for w in record if "adapter automatically on its first use" in str(w.message)]
 
 
 class TestNodeIntegration:

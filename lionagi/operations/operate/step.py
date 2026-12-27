@@ -7,6 +7,7 @@ import warnings
 from typing import TYPE_CHECKING, Literal
 
 from lionagi._deprecation import REMOVAL_RELEASE
+from lionagi._removed import warn_removed
 from lionagi.ln.types import Operable, Spec
 
 from ..fields import _get_default_spec
@@ -24,7 +25,7 @@ class Step:
         *,
         name: str | None = None,
         operative_name: str | None = None,  # backward compat
-        adapter: Literal["pydantic"] = "pydantic",
+        adapter: Literal["pydantic"] | None = None,
         reason: bool = False,
         actions: bool = False,
         fields: dict[str, Spec] | None = None,
@@ -46,6 +47,8 @@ class Step:
         """Build a request-phase Operative with optional reason/action fields; deprecated params are silently ignored. Returned model TYPE may be shared (process-wide cache) — do not mutate it."""
         from .._guards import reject_removed_kwargs
 
+        if adapter is not None:
+            warn_removed("spec-adapter", name="Step.request_operative")
         reject_removed_kwargs(
             kwargs,
             {

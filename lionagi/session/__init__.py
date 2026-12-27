@@ -1,6 +1,7 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+from lionagi._removed import module_leaves
 from lionagi.protocols.messages import Message  # noqa: E402
 
 from .branch import Branch
@@ -46,3 +47,5 @@ __all__ = [
     "lane_for",
     "render_capabilities_prompt",
 ]
+
+module_leaves(__name__)

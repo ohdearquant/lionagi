@@ -4,6 +4,7 @@
 import logging
 from typing import TYPE_CHECKING, Any, Literal
 
+from lionagi._removed import warn_removed
 from lionagi.ln.types import Operable
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ class Operative:
     def __init__(
         self,
         name: str | None = None,
-        adapter: Literal["pydantic"] = "pydantic",
+        adapter: Literal["pydantic"] | None = None,
         strict: bool = False,
         auto_retry_parse: bool = True,
         max_retries: int = 3,
@@ -27,7 +28,9 @@ class Operative:
         request_exclude: set[str] | None = None,
     ):
         self.name = name or (base_type.__name__ if base_type else "Operative")
-        self.adapter = adapter
+        if adapter is not None:
+            warn_removed("spec-adapter", name="Operative")
+        self.adapter = adapter or "pydantic"
         self.strict = strict
         self.auto_retry_parse = auto_retry_parse
         self.max_retries = max_retries

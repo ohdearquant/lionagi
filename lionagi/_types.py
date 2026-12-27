@@ -7,6 +7,19 @@ _SOURCE_MODULES = ("operations.fields", "models", "protocols.types")
 
 
 def __getattr__(name: str):
+    value = _find(name)
+    from lionagi._removed import LEFT, warn_removed_name
+
+    instead = (
+        LEFT["lionagi.protocols.types"].get(name)
+        or LEFT["lionagi.models"].get(name)
+        or "import it from lionagi.operations.fields"
+    )
+    warn_removed_name("name", name=name, module="lionagi.types", instead=instead)
+    return value
+
+
+def _find(name: str) -> object:
     if name in _lazy_type_cache:
         return _lazy_type_cache[name]
 

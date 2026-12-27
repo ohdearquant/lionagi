@@ -3,6 +3,8 @@
 
 """Inlined adapter stack: protocols, registries, and built-in JSON/CSV/TOML/DataFrame adapters."""
 
+from lionagi._removed import module_leaves
+
 from ._base import (
     Adaptable,
     Adapter,
@@ -49,3 +51,5 @@ __all__ = (
     "CsvAdapter",
     "TomlAdapter",
 )
+
+module_leaves(__name__)
