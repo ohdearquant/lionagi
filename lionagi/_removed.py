@@ -210,6 +210,15 @@ REMOVED: dict[str, tuple[str, str]] = {
         "SessionObserver.persist_refusal",
         "read persist_dropped, which counts the signals that were not written",
     ),
+    # ADR-0159 Amendment 8
+    "process-group": (
+        "lionagi.ln.{name}",
+        "start the command with start_new_session=True and end its group with os.killpg",
+    ),
+    "operation-manager": (
+        "OperationManager of lionagi.operations.manager",
+        "register an operation on a Session with register_operation",
+    ),
 }
 
 # ------ whose line it is

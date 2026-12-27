@@ -16,9 +16,9 @@ from lionagi.ln._utils import quick_factory
 from lionagi.ln.types import Unset
 from lionagi.models.field_model import FieldModel
 from lionagi.operations._api_hooks import _durable_identifier
+from lionagi.operations._manager import OperationManager
 from lionagi.operations._overlap import _IndependentCall
 from lionagi.operations.fields import Instruct
-from lionagi.operations.manager import OperationManager
 from lionagi.protocols._concepts import Relational
 from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.manager import ActionManager

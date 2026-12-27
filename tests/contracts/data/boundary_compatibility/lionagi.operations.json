@@ -24,6 +24,9 @@
       "def __getattr__(name: str):\n    if name in _FIELD_CONSTANTS:\n        with _FIELD_CONSTANTS_LOCK:\n            if name not in globals():\n                field_name, kwargs = _FIELD_CONSTANTS[name]\n                globals()[name] = get_default_field(field_name, **kwargs)\n            return globals()[name]\n    raise AttributeError(f\"module '{__name__}' has no attribute '{name}'\")",
       "__all__ = (\n    \"ACTION_REQUESTS_FIELD\",\n    \"ACTION_RESPONSES_FIELD\",\n    \"ACTION_REQUIRED_FIELD\",\n    \"INSTRUCT_FIELD\",\n    \"LIST_INSTRUCT_FIELD_MODEL\",\n    \"REASON_FIELD\",\n    \"ActionRequestModel\",\n    \"ActionResponseModel\",\n    \"Instruct\",\n    \"Reason\",\n    \"get_default_field\",\n)"
     ],
+    "lionagi/operations/manager.py": [
+      "def __getattr__(name: str) -> Any:\n    if name != \"OperationManager\":\n        raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n    from lionagi._removed import warn_removed_name\n\n    from ._manager import OperationManager\n\n    warn_removed_name(\"operation-manager\")\n    return OperationManager"
+    ],
     "lionagi/operations/operate/operative.py": [
       "__all__ = (\"Operative\",)"
     ],
@@ -70,6 +73,9 @@
     ],
     "lionagi/operations/_guards.py": [
       "reject_removed_kwargs"
+    ],
+    "lionagi/operations/_manager.py": [
+      "OperationManager"
     ],
     "lionagi/operations/_observe.py": [
       "StopStream",
@@ -125,9 +131,6 @@
     "lionagi/operations/interpret/interpret.py": [
       "interpret",
       "prepare_interpret_kw"
-    ],
-    "lionagi/operations/manager.py": [
-      "OperationManager"
     ],
     "lionagi/operations/node.py": [
       "Operation",
