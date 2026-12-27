@@ -9,18 +9,6 @@ import asyncio
 import inspect
 
 
-def test_cancelled_exc_safe_outside_loop():
-    """cancelled_exc_classes() must not raise when called from a sync context (no running event loop)."""
-    from lionagi.ln.concurrency.errors import cancelled_exc_classes
-
-    result = cancelled_exc_classes()
-
-    assert isinstance(result, tuple)
-    assert len(result) >= 1
-    # asyncio.CancelledError must always be in the tuple (the safe baseline)
-    assert asyncio.CancelledError in result
-
-
 def test_is_cancelled_works_with_cancelled_error():
     """is_cancelled() must recognise asyncio.CancelledError outside a loop."""
     from lionagi.ln.concurrency.errors import is_cancelled

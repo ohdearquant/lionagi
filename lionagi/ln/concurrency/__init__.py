@@ -5,7 +5,6 @@ from builtins import BaseExceptionGroup, ExceptionGroup
 
 from .cancel import CancelScope, fail_after, move_on_after
 from .errors import (
-    cancelled_exc_classes,
     get_cancelled_exc_class,
     is_cancelled,
     non_cancel_subgroup,
@@ -21,7 +20,6 @@ __all__ = (
     "CancelScope",
     "fail_after",
     "move_on_after",
-    "cancelled_exc_classes",
     "get_cancelled_exc_class",
     "is_cancelled",
     "non_cancel_subgroup",

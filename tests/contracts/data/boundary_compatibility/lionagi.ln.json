@@ -59,18 +59,18 @@
     "lionagi/ln/concurrency/__init__.py": [
       "from builtins import BaseExceptionGroup, ExceptionGroup",
       "from .cancel import CancelScope, fail_after, move_on_after",
-      "from .errors import (\n    cancelled_exc_classes,\n    get_cancelled_exc_class,\n    is_cancelled,\n    non_cancel_subgroup,\n)",
+      "from .errors import (\n    get_cancelled_exc_class,\n    is_cancelled,\n    non_cancel_subgroup,\n)",
       "from .patterns import gather",
       "from .primitives import CapacityLimiter, Event, Lock, Semaphore",
       "from .task import TaskGroup, create_task_group",
       "from .utils import current_time, is_coro_func, maybe_await, run_sync, sleep",
-      "__all__ = (\n    \"CancelScope\",\n    \"fail_after\",\n    \"move_on_after\",\n    \"cancelled_exc_classes\",\n    \"get_cancelled_exc_class\",\n    \"is_cancelled\",\n    \"non_cancel_subgroup\",\n    \"TaskGroup\",\n    \"create_task_group\",\n    \"Lock\",\n    \"Semaphore\",\n    \"CapacityLimiter\",\n    \"Event\",\n    \"gather\",\n    \"is_coro_func\",\n    \"maybe_await\",\n    \"ConcurrencyEvent\",\n    \"BaseExceptionGroup\",\n    \"ExceptionGroup\",\n    \"run_sync\",\n    \"current_time\",\n    \"sleep\",\n)"
+      "__all__ = (\n    \"CancelScope\",\n    \"fail_after\",\n    \"move_on_after\",\n    \"get_cancelled_exc_class\",\n    \"is_cancelled\",\n    \"non_cancel_subgroup\",\n    \"TaskGroup\",\n    \"create_task_group\",\n    \"Lock\",\n    \"Semaphore\",\n    \"CapacityLimiter\",\n    \"Event\",\n    \"gather\",\n    \"is_coro_func\",\n    \"maybe_await\",\n    \"ConcurrencyEvent\",\n    \"BaseExceptionGroup\",\n    \"ExceptionGroup\",\n    \"run_sync\",\n    \"current_time\",\n    \"sleep\",\n)"
     ],
     "lionagi/ln/concurrency/cancel.py": [
       "__all__ = (\n    \"CancelScope\",\n    \"fail_after\",\n    \"move_on_after\",\n)"
     ],
     "lionagi/ln/concurrency/errors.py": [
-      "__all__ = (\n    \"cancelled_exc_classes\",\n    \"get_cancelled_exc_class\",\n    \"is_cancelled\",\n    \"non_cancel_subgroup\",\n)"
+      "__all__ = (\n    \"get_cancelled_exc_class\",\n    \"is_cancelled\",\n    \"non_cancel_subgroup\",\n)"
     ],
     "lionagi/ln/concurrency/patterns.py": [
       "__all__ = (\"gather\",)"
@@ -196,7 +196,6 @@
       "move_on_after"
     ],
     "lionagi/ln/concurrency/errors.py": [
-      "cancelled_exc_classes",
       "get_cancelled_exc_class",
       "is_cancelled",
       "non_cancel_subgroup"

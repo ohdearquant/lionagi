@@ -1,15 +1,11 @@
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from ..types import KeysLike
 from ._extract_json import extract_json
 from ._fuzzy_match import fuzzy_match_keys
 from ._string_similarity import SIMILARITY_TYPE
 from ._to_dict import to_dict
-
-if TYPE_CHECKING:
-    pass
-
 
 __all__ = ()
 

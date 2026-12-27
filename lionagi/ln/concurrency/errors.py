@@ -11,16 +11,10 @@ import sys
 import anyio
 
 __all__ = (
-    "cancelled_exc_classes",
     "get_cancelled_exc_class",
     "is_cancelled",
     "non_cancel_subgroup",
 )
-
-
-def cancelled_exc_classes() -> tuple[type[BaseException], ...]:
-    """The cancellation exception types that can be named outside a running loop."""
-    return (asyncio.CancelledError,)
 
 
 def get_cancelled_exc_class() -> type[BaseException]:
@@ -30,7 +24,7 @@ def get_cancelled_exc_class() -> type[BaseException]:
 
 def is_cancelled(exc: BaseException) -> bool:
     """True if exc is asyncio's or, once trio is imported, trio's cancellation exception."""
-    if isinstance(exc, cancelled_exc_classes()):
+    if isinstance(exc, asyncio.CancelledError):
         return True
     # trio's can only be raised once trio has been imported.
     trio = sys.modules.get("trio")
