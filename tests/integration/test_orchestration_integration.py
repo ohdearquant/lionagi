@@ -37,26 +37,6 @@ def test_is_cancelled_false_for_non_cancel():
     assert is_cancelled(RuntimeError()) is False
 
 
-async def test_cancelled_exc_cache_populated_after_explicit_cache():
-    """cache_cancelled_exc_class() inside an event loop populates the module cache."""
-    from lionagi.ln.concurrency import errors as _err_mod
-    from lionagi.ln.concurrency.errors import cache_cancelled_exc_class, cancelled_exc_classes
-
-    # Reset module-level cache to simulate first call
-    original = _err_mod._CANCELLED_EXC_CLASS
-    _err_mod._CANCELLED_EXC_CLASS = None
-    try:
-        # Must be called from inside an event loop
-        cache_cancelled_exc_class()
-        result = cancelled_exc_classes()
-        assert isinstance(result, tuple)
-        assert len(result) >= 1
-        assert asyncio.CancelledError in result
-    finally:
-        # Restore original state
-        _err_mod._CANCELLED_EXC_CLASS = original
-
-
 def test_flow_aggregation_wait_reads_metadata():
     """DependencyAwareExecutor._wait_for_dependencies reads aggregation_sources
     from operation.metadata (not operation.parameters).

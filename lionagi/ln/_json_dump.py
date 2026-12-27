@@ -30,8 +30,6 @@ __all__ = [
     "make_options",
     "json_dumpb",
     "json_dumps",
-    "json_lines_iter",
-    "raise_if_non_finite",
 ]
 
 # Types orjson serializes natively; routed through default() only when passthrough is requested.
@@ -490,35 +488,6 @@ def _locate_non_finite(
     return _locate_non_finite(converted, default, opt, path)
 
 
-def _locate_stdlib_non_finite(
-    obj: Any, default: Callable[[Any], Any], path: str = "$"
-) -> str | None:
-    """Follow the standard-library JSON encoder and return a non-finite path."""
-    if isinstance(obj, float):
-        return None if math.isfinite(obj) else path
-    if isinstance(obj, str | int | bool) or obj is None:
-        return None
-    if isinstance(obj, dict):
-        for key, value in obj.items():
-            if isinstance(key, float) and not math.isfinite(key):
-                return f"{path}.<key>"
-            found = _locate_stdlib_non_finite(value, default, f"{path}.{key}")
-            if found is not None:
-                return found
-        return None
-    if isinstance(obj, list | tuple):
-        for index, value in enumerate(obj):
-            found = _locate_stdlib_non_finite(value, default, f"{path}[{index}]")
-            if found is not None:
-                return found
-        return None
-    try:
-        converted = default(obj)
-    except Exception:
-        return None
-    return _locate_stdlib_non_finite(converted, default, path)
-
-
 def _raise_non_finite(found: str | None) -> None:
     if found is not None:
         raise ValueError(
@@ -527,30 +496,6 @@ def _raise_non_finite(found: str | None) -> None:
             "something no reader can recover -- a null indistinguishable from a "
             "real one, or the tokens NaN and Infinity that strict parsers reject"
         )
-
-
-def raise_if_non_finite(
-    obj: Any,
-    *,
-    default: Callable[[Any], Any] | None = None,
-    options: int = 0,
-) -> None:
-    """Raise ValueError naming the path of the first non-finite float in *obj*.
-
-    For callers persisting through a serializer other than json_dumpb —
-    notably stdlib ``json``, which writes inf/-inf/nan as ``Infinity``/``NaN``
-    tokens that Python reads back but strict parsers reject downstream.
-
-    ``default`` should be the conversion the writer itself applies (e.g.
-    ``str`` for ``json.dumps(..., default=str)``); when supplied, the walk
-    follows the standard-library encoder instead of orjson's.
-    """
-    if default is None:
-        default = _cached_default(False, False, False, False, False, 2048)
-        found = _locate_non_finite(obj, default, options)
-    else:
-        found = _locate_stdlib_non_finite(obj, default)
-    _raise_non_finite(found)
 
 
 def _dumpb(
@@ -674,53 +619,3 @@ def json_dumps(
 
 
 # streaming for very large outputs
-
-
-def json_lines_iter(
-    it: Iterable[Any],
-    *,
-    # default() configuration for each line
-    deterministic_sets: bool = False,
-    decimal_as_float: bool = False,
-    enum_as_name: bool = False,
-    passthrough_datetime: bool = False,
-    safe_fallback: bool = False,
-    fallback_clip: int = 2048,
-    check_non_finite: bool = False,
-    # options
-    naive_utc: bool = False,
-    utc_z: bool = False,
-    allow_non_str_keys: bool = False,
-    # advanced
-    default: Callable[[Any], Any] | None = None,
-    options: int | None = None,
-) -> Iterable[bytes]:
-    """Stream iterable as NDJSON bytes (one orjson-serialized object per line, always newline-terminated).
-
-    check_non_finite=True raises ValueError on the first line holding an inf, -inf or
-    nan rather than writing it as `null`; see json_dumpb for what that costs and covers.
-    """
-    if default is None:
-        default = _cached_default(
-            deterministic_sets=deterministic_sets,
-            decimal_as_float=decimal_as_float,
-            enum_as_name=enum_as_name,
-            passthrough_datetime=passthrough_datetime,
-            safe_fallback=safe_fallback,
-            fallback_clip=fallback_clip,
-        )
-    if options is None:
-        opt = make_options(
-            pretty=False,
-            sort_keys=False,
-            naive_utc=naive_utc,
-            utc_z=utc_z,
-            append_newline=True,  # enforce newline for NDJSON
-            passthrough_datetime=passthrough_datetime,
-            allow_non_str_keys=allow_non_str_keys,
-        )
-    else:
-        opt = options | orjson.OPT_APPEND_NEWLINE
-
-    for item in it:
-        yield _dumpb(item, default, opt, check_non_finite)

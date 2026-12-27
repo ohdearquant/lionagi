@@ -8,7 +8,7 @@ import pytest
 from anyio.lowlevel import checkpoint
 from pydantic import BaseModel
 
-from lionagi.ln import AlcallParams, BcallParams, alcall, bcall
+from lionagi.ln import AlcallParams, alcall
 from lionagi.ln.concurrency import BaseExceptionGroup
 
 
@@ -436,55 +436,6 @@ class TestAlcallOutputProcessing:
         assert sorted(results) == [1, 2, 3]
 
 
-class TestBcall:
-    @pytest.mark.anyio
-    async def test_bcall_basic(self):
-        inputs = [1, 2, 3, 4, 5]
-        batches = []
-        async for batch in bcall(inputs, async_func, batch_size=2):
-            batches.append(batch)
-        assert batches == [[1, 2], [3, 4], [5]]
-
-    @pytest.mark.anyio
-    async def test_bcall_with_retries(self):
-        inputs = [1, 2, 3, 4, 5]
-        batches = []
-        async for batch in bcall(
-            inputs,
-            async_func_with_error,
-            batch_size=2,
-            retry_attempts=1,
-            retry_initial_delay=0,
-            retry_default=0,
-        ):
-            batches.append(batch)
-        assert batches == [[1, 2], [0, 4], [5]]
-
-    @pytest.mark.anyio
-    async def test_bcall_with_kwargs(self):
-        inputs = [1, 2, 3, 4, 5]
-        batches = []
-        async for batch in bcall(inputs, async_func, batch_size=2, add=10):
-            batches.append(batch)
-        assert batches == [[11, 12], [13, 14], [15]]
-
-    @pytest.mark.anyio
-    async def test_bcall_with_all_options(self):
-        inputs = [1, 2, 3, 4, 5]
-        batches = []
-        async for batch in bcall(
-            inputs,
-            async_func,
-            batch_size=2,
-            input_flatten=False,
-            output_flatten=False,
-            max_concurrent=2,
-            throttle_period=0.01,
-        ):
-            batches.append(batch)
-        assert batches == [[1, 2], [3, 4], [5]]
-
-
 class TestParams:
     # AlcallParams/BcallParams.__call__ are thin alcall/bcall wrappers; dataclass inheritance
     # makes them hard to unit-test directly — coverage comes from the alcall tests above.
@@ -496,13 +447,6 @@ class TestParams:
         assert hasattr(AlcallParams, "_func")
         # Lines 297-298 covered conceptually through alcall tests
 
-    @pytest.mark.anyio
-    async def test_bcall_params_concept(self):
-        # Verify the class exists and has correct structure
-        assert hasattr(BcallParams, "__call__")
-        assert hasattr(BcallParams, "_func")
-        assert hasattr(BcallParams, "__annotations__")
-        assert "batch_size" in BcallParams.__annotations__
         # Lines 310-311 covered conceptually through bcall tests
 
 

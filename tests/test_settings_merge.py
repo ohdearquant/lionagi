@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""The settings layer merge follows ``deep_merge(mutate=True)``'s rules and records a source for
-every part of the value it builds."""
+"""The settings layer merge: mappings key by key, two lists one after the other, anything else replaced;
+and a source is recorded for every part of the value it builds."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from lionagi.libs.nested import deep_merge
 from lionagi.settings import merge_settings_layers
 
 _CASES: dict[str, list[dict[str, Any]]] = {
@@ -37,6 +36,19 @@ _CASES: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def _plain_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, new in over.items():
+        old = out.get(key)
+        if isinstance(old, dict) and isinstance(new, dict):
+            out[key] = _plain_merge(old, new)
+        elif isinstance(old, list) and isinstance(new, list):
+            out[key] = [*old, *new]
+        else:
+            out[key] = new
+    return out
+
+
 def _layers(case: str) -> list[tuple[Path, Any]]:
     return [(Path(f"layer-{i}.yaml"), layer) for i, layer in enumerate(copy.deepcopy(_CASES[case]))]
 
@@ -55,10 +67,10 @@ def _assert_sources_fit(value: Any, sources: Any, files: set[str]) -> None:
 
 
 @pytest.mark.parametrize("case", list(_CASES))
-def test_the_layer_merge_gives_what_deep_merge_gives(case: str) -> None:
+def test_the_layer_merge_follows_its_rules(case: str) -> None:
     expected: dict[str, Any] = {}
     for layer in copy.deepcopy(_CASES[case]):
-        deep_merge(expected, layer, mutate=True)
+        expected = _plain_merge(expected, layer)
 
     merged, _sources = merge_settings_layers(_layers(case))
 

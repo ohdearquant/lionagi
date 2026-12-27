@@ -18,30 +18,8 @@ from ._sentinel import (
     not_sentinel,
 )
 from .base import DataClass, Enum, KeysDict, KeysLike, Meta, ModelConfig, Params
-from .filters import (
-    FieldRef,
-    Filter,
-    RoleFilter,
-    SpecFilter,
-    TypeFilter,
-    all_of,
-    as_filter,
-    resolve_path,
-)
+from .filters import FieldRef, Filter, SpecFilter, TypeFilter, as_filter, resolve_path
 from .operable import Operable
-from .registry import (
-    DuplicateRegistryKeyError,
-    DuplicateRegistryOwnerError,
-    Registry,
-    RegistryCompositionError,
-    RegistryEntry,
-    RegistryFragment,
-    RegistryOverride,
-    RegistryOverrideRule,
-    RegistryRecord,
-    RegistrySource,
-    RegistryValueError,
-)
 from .spec import CommonMeta, Spec
 
 __all__ = (
@@ -66,17 +44,6 @@ __all__ = (
     "KeysDict",
     "KeysLike",
     "T",
-    "Registry",
-    "RegistryEntry",
-    "RegistryFragment",
-    "RegistryOverrideRule",
-    "RegistrySource",
-    "RegistryRecord",
-    "RegistryOverride",
-    "RegistryCompositionError",
-    "DuplicateRegistryOwnerError",
-    "DuplicateRegistryKeyError",
-    "RegistryValueError",
     # Spec system
     "Spec",
     "CommonMeta",
@@ -86,8 +53,6 @@ __all__ = (
     "TypeFilter",
     "SpecFilter",
     "FieldRef",
-    "RoleFilter",
     "as_filter",
-    "all_of",
     "resolve_path",
 )

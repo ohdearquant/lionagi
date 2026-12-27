@@ -38,9 +38,6 @@ Results
 Scenarios (initial set)
 
 - gather_100_yield: 100 tasks, each yields once (sleep 0)
-- bounded_map_2000_limit_100: 2000 items, async no-op mapper, limit=100
-- completion_stream_1000_limit_100: 1000 awaitables streamed with limit=100
-- race_first_completion_10: 10 tasks where one completes immediately
 - cancel_propagation_500: 500 tasks; one fails quickly to trigger cancellation
 - taskgroup_start_1000_noop: start 1000 short-lived tasks
 

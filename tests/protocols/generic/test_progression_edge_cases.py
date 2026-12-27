@@ -9,8 +9,7 @@ import pytest
 
 from lionagi._errors import ItemNotFoundError
 from lionagi.protocols.generic.event import Event
-from lionagi.protocols.generic.processor import Processor
-from lionagi.protocols.generic.progression import Progression, prog
+from lionagi.protocols.generic.progression import Progression
 
 
 class _OkEvent(Event):
@@ -27,16 +26,6 @@ class _SlowEvent(Event):
     async def _invoke(self):
         await asyncio.sleep(0.05)
         return "slow-ok"
-
-
-class _Proc(Processor):
-    event_type = _OkEvent
-
-
-def _proc(**kw) -> _Proc:
-    defaults = dict(queue_capacity=10, capacity_refresh_time=0.01, concurrency_limit=2)
-    defaults.update(kw)
-    return _Proc(**defaults)
 
 
 class TestProgressionInit:
@@ -414,27 +403,3 @@ class TestProgressionNext:
         p.append(uid)
         result = next(iter(p))
         assert result == uid
-
-
-class TestProgFactory:
-    def test_prog_with_empty_list(self):
-        p = prog([])
-        assert isinstance(p, Progression)
-        assert len(p) == 0
-
-    def test_prog_with_uuid(self):
-        uid = uuid4()
-        p = prog(uid)
-        assert uid in p
-
-    def test_prog_with_list(self):
-        ids = [uuid4(), uuid4()]
-        p = prog(ids)
-        assert len(p) == 2
-
-    def test_prog_with_name(self):
-        uid = uuid4()
-        p = prog([uid], "myname")
-        assert isinstance(p, Progression)
-        assert p.name == "myname"
-        assert uid in p

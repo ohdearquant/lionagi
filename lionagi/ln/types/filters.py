@@ -12,9 +12,7 @@ __all__ = (
     "TypeFilter",
     "SpecFilter",
     "FieldRef",
-    "RoleFilter",
     "as_filter",
-    "all_of",
     "resolve_path",
 )
 
@@ -129,37 +127,6 @@ def as_filter(x: Filter | type | Callable) -> Filter:
     if callable(x):
         return SpecFilter(x, getattr(x, "__name__", "predicate"))
     raise TypeError(f"Cannot use {x!r} as a Filter")
-
-
-def all_of(*keys: Filter | type | Callable) -> Filter:
-    """AND-compose filters; all must match the same payload. Zero keys raises TypeError."""
-    flts = [as_filter(k) for k in keys]
-    if not flts:
-        raise TypeError("all_of() requires at least one filter")
-    if len(flts) == 1:
-        return flts[0]
-    composed = "(" + " & ".join(repr(f) for f in flts) + ")"
-    return SpecFilter(lambda p: all(f(p) for f in flts), composed)
-
-
-class RoleFilter(Filter):
-    """Matches an envelope whose ``emitter_role`` equals the subscribed role; the payload is not read."""
-
-    __slots__ = ("role",)
-
-    def __init__(self, role: str) -> None:
-        self.role = role
-
-    def matches(self, event: Any) -> list[Any]:
-        # Called with the event itself, not its payload.
-        role = getattr(event, "emitter_role", None)
-        if role != self.role:
-            return []
-        payload = getattr(event, "data", None)
-        return [payload] if payload is not None else [event]
-
-    def __repr__(self) -> str:
-        return f"RoleFilter({self.role!r})"
 
 
 class FieldRef:

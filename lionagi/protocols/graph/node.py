@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any
 
 from pydantic import BaseModel, field_serializer, field_validator
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
-from lionagi.ln import json_loads, now_utc
+from lionagi.ln import json_loads
 from lionagi.ln.types import DataClass
 
 from .._concepts import Relational
@@ -16,9 +16,7 @@ from ..generic.element import Element
 
 
 class Node(Element, Relational):
-    """Graph node with content, optional embedding, and lifecycle methods driven by node_config."""
-
-    node_config: ClassVar[Any] = None
+    """Graph node with content and an optional embedding."""
 
     content: Any = None
     embedding: list[float] | None = None
@@ -64,107 +62,5 @@ class Node(Element, Relational):
             return Element.from_dict(value)
         return value
 
-    # ==================== Lifecycle Methods ====================
-
-    def _has_real_field(self, name: str) -> bool:
-        """Check if a real Pydantic model field exists on this instance."""
-        return name in self.__class__.model_fields
-
-    def touch(self, by: str | None = None) -> None:
-        """Update timestamps, version, and content hash per config; no-op if node_config is None."""
-        config = self.node_config
-        if config is None:
-            return
-
-        if config.track_updated_at:
-            ts = now_utc().isoformat()
-            if self._has_real_field("updated_at"):
-                self.updated_at = ts
-            else:
-                self.metadata["updated_at"] = ts
-
-        if by is not None:
-            if (
-                config.track_created_by
-                and self._has_real_field("created_by")
-                and not getattr(self, "created_by", None)
-            ):
-                self.created_by = str(by)
-            self.metadata["updated_by"] = str(by)
-
-        if config.versioning:
-            if self._has_real_field("version"):
-                self.version = (self.version or 0) + 1
-            else:
-                self.metadata["version"] = self.metadata.get("version", 0) + 1
-
-        if config.content_hashing:
-            self.rehash()
-
-    def soft_delete(self, by: str | None = None) -> None:
-        """Mark as deleted (reversible); raises RuntimeError if soft_delete not enabled in config."""
-        config = self.node_config
-        if config is None or not config.soft_delete:
-            raise RuntimeError(
-                f"{self.__class__.__name__} does not support soft_delete. "
-                "Enable with NodeConfig(soft_delete=True)."
-            )
-
-        ts = now_utc().isoformat()
-
-        if self._has_real_field("is_deleted"):
-            self.is_deleted = True
-        else:
-            self.metadata["is_deleted"] = True
-
-        if self._has_real_field("deleted_at"):
-            self.deleted_at = ts
-        else:
-            self.metadata["deleted_at"] = ts
-
-        if by is not None:
-            self.metadata["deleted_by"] = str(by)
-
-        self.touch(by)
-
-    def restore(self, by: str | None = None) -> None:
-        """Undelete a soft-deleted node; raises RuntimeError if soft_delete not enabled in config."""
-        config = self.node_config
-        if config is None or not config.soft_delete:
-            raise RuntimeError(
-                f"{self.__class__.__name__} does not support restore. "
-                "Enable with NodeConfig(soft_delete=True)."
-            )
-
-        if self._has_real_field("is_deleted"):
-            self.is_deleted = False
-        else:
-            self.metadata["is_deleted"] = False
-
-        if self._has_real_field("deleted_at"):
-            self.deleted_at = None
-        else:
-            self.metadata.pop("deleted_at", None)
-
-        self.metadata.pop("deleted_by", None)
-        self.touch(by)
-
-    def rehash(self) -> str | None:
-        """Recompute and store SHA-256 content hash; returns hash string or None if disabled."""
-        config = self.node_config
-        if config is None or not config.content_hashing:
-            return None
-
-        from lionagi.ln import compute_hash
-
-        new_hash = compute_hash(self.content, none_as_valid=True)
-        if self._has_real_field("content_hash"):
-            self.content_hash = new_hash
-        else:
-            self.metadata["content_hash"] = new_hash
-        return new_hash
-
 
 __all__ = ("Node",)
-
-# File: lionagi/protocols/graph/node.py

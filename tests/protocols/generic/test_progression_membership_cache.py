@@ -16,7 +16,7 @@ from uuid import uuid4
 import pytest
 
 from lionagi._errors import ItemNotFoundError
-from lionagi.protocols.generic.progression import Progression, prog
+from lionagi.protocols.generic.progression import Progression
 from lionagi.testing import MockElement
 
 
@@ -533,14 +533,6 @@ def test_remove_missing_raises_item_not_found(progression):
 def test_move_out_of_range_raises_item_not_found(progression):
     with pytest.raises(ItemNotFoundError):
         progression.move(0, 100)
-
-
-def test_factory_prog_preserves_membership():
-    ids = [uuid4(), uuid4()]
-    p = prog(ids, "named")
-    assert p.name == "named"
-    for i in ids:
-        assert i in p
 
 
 # Performance regression: membership cost must not scale with n.

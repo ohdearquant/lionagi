@@ -3,7 +3,7 @@
 import asyncio
 import json
 import re
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from pathlib import Path
 
 import pytest
@@ -15,7 +15,7 @@ from lionagi.operations.node import create_operation
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
-from lionagi.protocols.messages import ActionRequest
+from lionagi.protocols.messages import ActionRequest, MessageManager
 from lionagi.runtime import Result
 from lionagi.runtime.record import Kind
 from lionagi.session.control import LoopDirective
@@ -437,6 +437,27 @@ async def test_a_call_the_program_did_not_wait_for_is_told_once(way):
         "cancelled",
         "not executed",
     )
+    assert deletes.gone == []
+
+
+async def test_a_call_whose_request_cannot_be_kept_is_told_as_failed(monkeypatch):
+    deletes = Deletes()
+    made = New('<lact a>delete(path="notes.txt")</lact>', "Done.", tools=[deletes.tool()])
+    session = Session(default_branch=made.branch)
+    keep = MessageManager.a_add_message
+
+    async def breaks(self, **given):
+        if "action_request" in given:
+            raise OSError("no room")
+        return await keep(self, **given)
+
+    monkeypatch.setattr(MessageManager, "a_add_message", breaks)
+    with suppress(Exception):
+        async for _ in made.branch.run("tidy", tools=True):
+            pass
+    requested, settled = session.bus.events("command.")
+    assert requested.payload["args"] == {"path": "notes.txt"}
+    assert (settled.payload["reason"], settled.payload["execution"]) == ("failed", "not executed")
     assert deletes.gone == []
 
 

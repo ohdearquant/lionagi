@@ -15,7 +15,6 @@ PROJECT = PYPROJECT["project"]
 DISTRIBUTION = {"yaml": "pyyaml", "pydantic_core": "pydantic", "_pytest": "pytest"}
 # imported only where the program calls for one, and named by no extra: the user installs it
 BROUGHT_BY_THE_USER = {
-    "datamodel-code-generator",
     "ipython",
     "matplotlib",
     "msgspec",

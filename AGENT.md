@@ -35,7 +35,7 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 - `lionagi/session/` — the mailboxes between Branches; the orders that stop a run
 - `lionagi/protocols/` — core types: messages, graph, generic, action
 - `lionagi/plugins/` — discovery and trust of plugins
-- `lionagi/ln/` — concurrency utils (alcall, bcall), fuzzy JSON, sentinels
+- `lionagi/ln/` — concurrency utils (alcall), fuzzy JSON, sentinels
 - `lionagi/testing/` — scripted models for tests without a provider
 - `lionagi/migration/` — converts data saved by 1.x
 - `li`, Studio, the agent layer and the providers of 1.x: on the `release/1.x` branch, with their tests, examples and guides. A fix to them is a pull request into that branch.
@@ -69,8 +69,8 @@ A part that is individually redundant is not necessarily wrong — redundancy ac
 - Line length: 100 chars (`ruff format` + `ruff check`; `[tool.ruff]` in `pyproject.toml` is the source of truth). Target `py311`.
 - Ruff lint selects `E F W B I UP N S A` (incl. bugbear, isort, pyupgrade, naming, bandit).
 - New or materially changed `.py` files under `lionagi/` should keep/add the Apache-2.0 SPDX header, `from __future__ import annotations`, and an `__all__` tuple for public surface.
-- Reuse existing abstractions before creating new ones — `lionagi.ln` (`alcall`, `bcall`, `race`, `retry`, `fuzzy_json`, `json_dumps`, sentinels), `Pile`/`Progression`/`Element`, `iModel`. Don't fork near-duplicates.
-- Prefer LionAGI-native primitives over naked stdlib/third-party calls when a local helper exists. Examples: `alcall`/`bcall` over raw gather loops, `json_dumps`/`fuzzy_json` over direct `json` on model/provider payloads, `now_utc`/`to_uuid` over ad hoc time/UUID handling. Raw stdlib is fine at process boundaries when no LionAGI abstraction applies.
+- Reuse existing abstractions before creating new ones — `lionagi.ln` (`alcall`, `fuzzy_json`, `json_dumps`, sentinels), `Pile`/`Progression`/`Element`, `iModel`. Don't fork near-duplicates.
+- Prefer LionAGI-native primitives over naked stdlib/third-party calls when a local helper exists. Examples: `alcall` over raw gather loops, `json_dumps`/`fuzzy_json` over direct `json` on model/provider payloads, `now_utc`/`to_uuid` over ad hoc time/UUID handling. Raw stdlib is fine at process boundaries when no LionAGI abstraction applies.
 - Keep code async-safe; avoid blocking calls in async execution paths.
 - Follow existing typing patterns; add type hints on new/changed public APIs.
 - Keep changes surgical: do not refactor unrelated modules in the same patch.

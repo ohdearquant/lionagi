@@ -45,6 +45,7 @@ from ._chat import (
 )
 from ._notices import Notices
 from ._operation import Feed, given
+from ._tools import _why
 from ._turns import ToolCall, Turn, called, over, tell, turn_of
 from .model import iModel
 
@@ -324,7 +325,8 @@ class _Acting:
         when it did."""
         from lionagi.operations.act.act import _act
 
-        branch, feed, made = self._branch, self._feed, False
+        branch, feed = self._branch, self._feed
+        unmade: str | None = "cancelled"  # why the call is not made, until it is
         try:
             if self._error is not None or not await feed.taken():
                 return None
@@ -337,10 +339,13 @@ class _Acting:
             feed.put(asked)
             if not await feed.taken():
                 return None
-            made = True
+            unmade = None
+        except Exception as e:
+            unmade = _why(e)
+            raise
         finally:
-            if not made:  # `_heard` leaves the call to the `act`, and there is none
-                branch._action_manager.not_made(tool.function, _written(arguments), "cancelled")
+            if unmade:  # `_heard` leaves the call to the `act`, and there is none
+                branch._action_manager.not_made(tool.function, _written(arguments), unmade)
         await _act(branch, asked, suppress_errors=True)
         answer = branch.messages[asked.content.action_response_id]
         feed.put(answer)
