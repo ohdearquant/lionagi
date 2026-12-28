@@ -18,7 +18,7 @@ from pydantic import Field, PrivateAttr, field_serializer
 from typing_extensions import Self, override
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError, ValidationError
-from lionagi._removed import warn_removed
+from lionagi._removed import check_in, check_loop, warn_removed
 from lionagi.adapters._base import Adaptable, AsyncAdaptable
 from lionagi.ln import is_same_dtype, is_union_type, union_members
 from lionagi.ln._utils import async_synchronized, quick_factory, synchronized
@@ -219,6 +219,8 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     # wrapper already holds it.
     _lock: threading.RLock = PrivateAttr(default_factory=quick_factory(threading.RLock))
     _async_lock: ConcurrencyLock = PrivateAttr(default_factory=quick_factory(ConcurrencyLock))
+    # The name a program reads this Pile by, where 2.0.0 holds it in another type (ADR-0162 D8).
+    _said_as: str | None = PrivateAttr(default=None)
 
     @classmethod
     def _validate_before(cls, data: dict[str, Any]) -> dict[str, Any]:
@@ -248,6 +250,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         strict_type: bool = False,
         **kwargs,
     ) -> None:
+        warn_removed("pile")
         data = Pile._validate_before(
             {
                 "collections": collections,
@@ -281,6 +284,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         data: dict[str, Any],
         /,
     ) -> Pile:
+        warn_removed("pile")
         if "node_metadata" in data:  # as `to_dict(mode="db")` writes it
             data = dict(data)
             data["metadata"] = data.pop("node_metadata")
@@ -391,6 +395,8 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         return len(self.progression)
 
     def __iter__(self) -> Iterator[T]:
+        if self._said_as is not None:
+            check_loop(self._said_as)
         with self._lock:
             order = list(self.progression)
 
@@ -410,9 +416,11 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     def __getitem__(self, key: ID.Ref | ID.RefSeq | int | slice) -> Any | list | T:
         return self._getitem(key)
 
-    @synchronized
     def __contains__(self, item: ID.RefSeq | ID.Ref) -> bool:
-        return item in self.progression
+        if self._said_as is not None:
+            check_in(self._said_as, item)
+        with self._lock:
+            return item in self.progression
 
     @synchronized
     def __len__(self) -> int:

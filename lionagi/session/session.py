@@ -17,7 +17,7 @@ from pydantic import Field, JsonValue, PrivateAttr, field_serializer, model_vali
 from typing_extensions import Self
 
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import check_call, check_observed
+from lionagi._removed import check_call, check_observed, warn_removed
 from lionagi.protocols.memory import InMemoryStore, MemoryStore
 from lionagi.protocols.types import (
     ID,
@@ -198,6 +198,8 @@ class Session(Node, Relational):
 
     @model_validator(mode="after")
     def _initialize_branches(self) -> Self:
+        # 2.0.0 gives them as a tuple, where an id is never in it (ADR-0162 D8).
+        self.branches._said_as = "Session.branches"
         if self.default_branch is None:
             self.default_branch = Branch()
         if self.default_branch not in self.branches:
@@ -306,6 +308,7 @@ class Session(Node, Relational):
         self.default_branch = branch
 
     def register_participant(self, entity_id: UUID) -> Flow[Message, Progression]:
+        warn_removed("exchange", name="Session.register_participant")
         return self.exchange.register(entity_id)
 
     def send(
@@ -315,18 +318,23 @@ class Session(Node, Relational):
         content: Any,
         channel: str | None = None,
     ) -> Message:
+        warn_removed("exchange", name="Session.send")
         return self.exchange.send(sender, recipient, content, channel)
 
     def receive(self, owner_id: UUID, sender: UUID | None = None) -> list[Message]:
+        warn_removed("exchange", name="Session.receive")
         return self.exchange.receive(owner_id, sender)
 
     def pop_message(self, owner_id: UUID, sender: UUID) -> Message | None:
+        warn_removed("exchange", name="Session.pop_message")
         return self.exchange.pop_message(owner_id, sender)
 
     async def collect(self, owner_id: UUID) -> int:
+        warn_removed("exchange", name="Session.collect")
         return await self.exchange.collect(owner_id)
 
     async def sync(self) -> int:
+        warn_removed("exchange", name="Session.sync")
         return await self.exchange.sync()
 
     def to_df(

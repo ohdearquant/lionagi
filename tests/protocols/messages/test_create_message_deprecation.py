@@ -19,7 +19,7 @@ class TestCreateMessageDeprecation:
         deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
         assert len(deprecations) == 1
         assert "create_message" in str(deprecations[0].message)
-        assert "MessageManager.create_message" in str(deprecations[0].message)
+        assert "make the message from its class" in str(deprecations[0].message)
 
     def test_stacklevel_identifies_caller(self):
         with warnings.catch_warnings(record=True) as caught:
@@ -35,16 +35,21 @@ class TestCreateMessageDeprecation:
             warnings.simplefilter("ignore", DeprecationWarning)
             free_result = create_message(instruction="hello")
 
-        manager_result = MessageManager.create_message(instruction="hello")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            manager_result = MessageManager.create_message(instruction="hello")
 
         assert isinstance(free_result, Instruction)
         assert isinstance(manager_result, Instruction)
         assert free_result.content.to_dict() == manager_result.content.to_dict()
 
-    def test_manager_create_message_does_not_warn(self):
+    def test_manager_create_message_says_what_2_0_has(self):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             MessageManager.create_message(instruction="hello")
 
         deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-        assert len(deprecations) == 0
+        assert [str(w.message) for w in deprecations] == [
+            "lionagi 2.0.0 removes MessageManager.create_message: make the message from its class, "
+            "as Instruction(content={'instruction': ...})."
+        ]

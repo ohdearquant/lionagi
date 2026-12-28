@@ -11,6 +11,7 @@ from pydantic import BaseModel, JsonValue
 
 from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._errors import ItemNotFoundError
+from lionagi._removed import MANAGER_METHODS, warn_removed
 from lionagi.ln.concurrency._compat import BaseExceptionGroup as _BaseExceptionGroup
 
 from .._concepts import Manager
@@ -86,6 +87,8 @@ class MessageManager(Manager):
                 strict_type=False,
                 progression=progression,
             )
+        # 2.0.0 gives them as a tuple, where an id is never in it (ADR-0162 D8).
+        self.messages._said_as = "Branch.messages"
         if system and not isinstance(system, System):
             raise ValueError("System message must be a System instance.")
         self.system = system
@@ -113,10 +116,16 @@ class MessageManager(Manager):
             callback()
 
     async def aclear_messages(self):
+        warn_removed(
+            "message-manager", name="aclear_messages", instead=MANAGER_METHODS["aclear_messages"]
+        )
         async with self.messages:
             self.clear_messages()
 
     async def a_add_message(self, **kwargs):
+        warn_removed(
+            "message-manager", name="a_add_message", instead=MANAGER_METHODS["a_add_message"]
+        )
         async with self.messages:
             _msg = self.create_message(**{k: v for k, v in kwargs.items() if v is not None})
             system = kwargs.get("system")
@@ -168,6 +177,11 @@ class MessageManager(Manager):
         sender: SenderRecipient = None,
         recipient: SenderRecipient = None,
     ) -> Instruction:
+        warn_removed(
+            "message-manager",
+            name="create_instruction",
+            instead=MANAGER_METHODS["create_instruction"],
+        )
         raw_params = {k: v for k, v in locals().items() if k != "instruction" and v is not None}
 
         handle_ctx = raw_params.get("handle_context", "extend")
@@ -207,6 +221,11 @@ class MessageManager(Manager):
         recipient: Any = None,
         assistant_response: AssistantResponse | Any = None,
     ) -> AssistantResponse:
+        warn_removed(
+            "message-manager",
+            name="create_assistant_response",
+            instead=MANAGER_METHODS["create_assistant_response"],
+        )
         params = {k: v for k, v in locals().items() if k != "assistant_response" and v is not None}
 
         if isinstance(assistant_response, AssistantResponse):
@@ -229,6 +248,11 @@ class MessageManager(Manager):
         arguments: dict[str, Any] | None = None,
         action_request: ActionRequest | None = None,
     ) -> ActionRequest:
+        warn_removed(
+            "message-manager",
+            name="create_action_request",
+            instead=MANAGER_METHODS["create_action_request"],
+        )
         params = {k: v for k, v in locals().items() if k != "action_request" and v is not None}
 
         if isinstance(action_request, ActionRequest):
@@ -255,6 +279,11 @@ class MessageManager(Manager):
         sender: SenderRecipient = None,
         recipient: SenderRecipient = None,
     ) -> ActionResponse:
+        warn_removed(
+            "message-manager",
+            name="create_action_response",
+            instead=MANAGER_METHODS["create_action_response"],
+        )
         if not isinstance(action_request, ActionRequest):
             raise ValueError(
                 "Error: please provide a corresponding action request for an action response."
@@ -282,6 +311,9 @@ class MessageManager(Manager):
         sender: Any = None,
         recipient: Any = None,
     ) -> System:
+        warn_removed(
+            "message-manager", name="create_system", instead=MANAGER_METHODS["create_system"]
+        )
         params = {k: v for k, v in locals().items() if k != "system" and v is not None}
 
         if isinstance(system, System):
@@ -328,6 +360,9 @@ class MessageManager(Manager):
         action_request: ActionRequest | None = None,
         action_response: ActionResponse | Any = None,
     ):
+        warn_removed(
+            "message-manager", name="create_message", instead=MANAGER_METHODS["create_message"]
+        )
         message_types = [instruction, assistant_response, system]
         if action_request and action_output is None and action_response is None:
             message_types.append(action_request)
@@ -418,6 +453,7 @@ class MessageManager(Manager):
         action_request: ActionRequest | None = None,
         action_response: ActionResponse | Any = None,
     ) -> Message:
+        warn_removed("message-manager", name="add_message", instead=MANAGER_METHODS["add_message"])
         hook_snapshot = self._snapshot_hooks_or_reject_async()
 
         params = {
@@ -458,6 +494,9 @@ class MessageManager(Manager):
             _raise_callback_errors(errors)
 
     def clear_messages(self):
+        warn_removed(
+            "message-manager", name="clear_messages", instead=MANAGER_METHODS["clear_messages"]
+        )
         self.messages.clear()
         if self.system:
             self.messages.insert(0, self.system)
@@ -478,6 +517,9 @@ class MessageManager(Manager):
             ValueError: An item is the system message.
             ItemNotFoundError: An item is not in the pile.
         """
+        warn_removed(
+            "message-manager", name="remove_messages", instead=MANAGER_METHODS["remove_messages"]
+        )
         targets = [messages] if isinstance(messages, Message) else list(messages)
         for msg in targets:
             if not isinstance(msg, Message):
@@ -532,6 +574,7 @@ class MessageManager(Manager):
 
     @property
     def actions(self) -> Pile[ActionRequest | ActionResponse]:
+        warn_removed("message-manager", name="actions", instead=MANAGER_METHODS["actions"])
         return self.messages.filter_by_type(
             item_type={ActionRequest, ActionResponse},
             strict_type=True,
@@ -563,10 +606,20 @@ class MessageManager(Manager):
         )
 
     def remove_last_instruction_tool_schemas(self) -> None:
+        warn_removed(
+            "message-manager",
+            name="remove_last_instruction_tool_schemas",
+            instead=MANAGER_METHODS["remove_last_instruction_tool_schemas"],
+        )
         if self.last_instruction:
             self.messages[self.last_instruction.id].content.tool_schemas.clear()
 
     def concat_recent_action_responses_to_instruction(self, instruction: Instruction) -> None:
+        warn_removed(
+            "message-manager",
+            name="concat_recent_action_responses_to_instruction",
+            instead=MANAGER_METHODS["concat_recent_action_responses_to_instruction"],
+        )
         for i in reversed(list(self.messages.progression)):
             if isinstance(self.messages[i], ActionResponse):
                 instruction.content.prompt_context.append(self.messages[i].content)
@@ -574,6 +627,9 @@ class MessageManager(Manager):
                 break
 
     def to_chat_msgs(self, progression=None, *, _use_render_cache: bool = True) -> list[dict]:
+        warn_removed(
+            "message-manager", name="to_chat_msgs", instead=MANAGER_METHODS["to_chat_msgs"]
+        )
         if progression == []:
             return []
         try:
@@ -638,7 +694,7 @@ def _deprecated_create_message(spelling: str) -> Callable[..., Any]:
     def create_message(*args: Any, **kwargs: Any):
         warnings.warn(
             f"{spelling} is deprecated and will be removed in lionagi {REMOVAL_RELEASE}; "
-            "use MessageManager.create_message instead.",
+            "make the message from its class instead, as Instruction(content={'instruction': ...}).",
             DeprecationWarning,
             stacklevel=2,
         )

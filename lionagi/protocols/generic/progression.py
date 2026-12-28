@@ -11,6 +11,7 @@ from pydantic import Field, PrivateAttr, field_serializer, field_validator
 from typing_extensions import Self
 
 from lionagi._errors import ItemNotFoundError
+from lionagi._removed import warn_removed
 
 from .._concepts import Ordering
 from .element import ID, Element, validate_order
@@ -158,6 +159,7 @@ class Progression(Element, Ordering[T], Generic[T]):
     _order_len: int = PrivateAttr(default=0)
 
     def model_post_init(self, __context: Any) -> None:
+        warn_removed("progression", name="Progression")
         super().model_post_init(__context)
         self._rebuild_members()
 
@@ -461,4 +463,5 @@ class Progression(Element, Ordering[T], Generic[T]):
 
 
 def prog(order: Any, name: str | None = None, /) -> Progression:
+    warn_removed("progression", name="prog")
     return Progression(order=order, name=name)

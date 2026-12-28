@@ -3,6 +3,9 @@
     "lionagi/protocols/_concepts.py": [
       "__all__ = (\n    \"Observer\",\n    \"Manager\",\n    \"Relational\",\n    \"Sendable\",\n    \"Observable\",\n    \"Communicatable\",\n    \"Condition\",\n    \"Collective\",\n    \"Ordering\",\n    \"Composable\",\n    \"Composed\",\n)"
     ],
+    "lionagi/protocols/action/__init__.py": [
+      "from lionagi._removed import module_leaves"
+    ],
     "lionagi/protocols/action/gate.py": [
       "__all__ = (\n    \"ControlUnavailableError\",\n    \"GateDeniedError\",\n    \"GateEvaluator\",\n    \"GateResult\",\n    \"adapt_legacy_hook\",\n    \"adapt_session_gate\",\n    \"adapt_tool_hook\",\n    \"run_gate_pass\",\n)"
     ],
@@ -28,6 +31,7 @@
       "__all__ = (\n    \"EscalationRequest\",\n    \"SpawnRequest\",\n    \"SPAWN_ALLOWED_OPERATIONS\",\n)"
     ],
     "lionagi/protocols/generic/__init__.py": [
+      "from lionagi._removed import module_leaves",
       "from .element import ID, Element",
       "from .event import Event, EventStatus, Execution",
       "from .flow import Flow",
@@ -84,6 +88,7 @@
       "__all__ = (\n    \"MemoryItem\",\n    \"MemoryQuery\",\n    \"MemoryStore\",\n    \"InMemoryStore\",\n)"
     ],
     "lionagi/protocols/messages/__init__.py": [
+      "from lionagi._removed import module_leaves",
       "from .action_request import ActionRequest, ActionRequestContent",
       "from .action_response import ActionResponse, ActionResponseContent",
       "from .assistant_response import AssistantResponse, AssistantResponseContent",

@@ -1,6 +1,8 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+from lionagi._removed import module_leaves
+
 from .action_request import ActionRequest, ActionRequestContent
 from .action_response import ActionResponse, ActionResponseContent
 from .assistant_response import AssistantResponse, AssistantResponseContent
@@ -40,3 +42,6 @@ __all__ = (
     "prepare_messages_for_chat",
     "validate_image_url",
 )
+
+module_leaves(__name__)
+del module_leaves

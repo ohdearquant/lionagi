@@ -34,7 +34,7 @@ from pydantic import BaseModel, model_validator
 import lionagi
 from lionagi import Branch, Session, _removed, iModel
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import LEFT, REMOVED, unwarned
+from lionagi._removed import LEFT, MANAGER_METHODS, REMOVED, unwarned
 from lionagi.adapters import AdapterError, JsonAdapter
 from lionagi.config import AppSettings, settings
 from lionagi.hooks import HookBus, HookPoint
@@ -45,6 +45,9 @@ from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.pile import Pile
+from lionagi.protocols.generic.progression import Progression, prog
+from lionagi.protocols.graph.edge import Edge
+from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.graph.node import Node
 from lionagi.service.connections import (
     Endpoint,
@@ -856,12 +859,7 @@ def a_branch_from_the_module_it_is_in():
     from lionagi.session.branch import Branch  # noqa: F401 # said
 
 
-@use(
-    "name",
-    name="Pile",
-    module="lionagi.types",
-    instead="import it from lionagi.protocols.generic.pile",
-)
+@use("name", name="Pile", module="lionagi.types", instead=LEFT["lionagi.protocols.types"]["Pile"])
 def a_type_read_from_types():
     lionagi.types.Pile  # said
 
@@ -878,7 +876,9 @@ def a_form_read_from_types():
 
 @use("adapt", name="Pile.adapt_to")
 def a_pile_through_an_adapter():
-    Pile([Element()]).adapt_to("json", many=True)  # said
+    with unwarned():
+        pile = Pile([Element()])
+    pile.adapt_to("json", many=True)  # said
 
 
 @use("adapt", name="Pile.adapt_from")
@@ -917,7 +917,7 @@ async def a_node_from_an_async_adapter():
 @use("adapt", name="Pile.adapt_to_async")
 async def a_pile_through_an_async_adapter():
     with contextlib.suppress(AdapterError):
-        await Pile([Element()]).adapt_to_async("none")  # said
+        await PILE.adapt_to_async("none")  # said
 
 
 @use("adapt", name="Pile.adapt_from_async")
@@ -947,6 +947,146 @@ def the_adapter_of_an_operative():
 @use("spec-adapter", name="Step.request_operative")
 def the_adapter_of_a_step():
     Step.request_operative(adapter="pydantic")  # said
+
+
+# ------ ADR-0162 D8: the data classes and the machinery that leave with them
+
+with unwarned():
+    PILE = Pile([Element()])
+
+
+def a_graph():
+    graph, first, second = Graph(), Node(content=1), Node(content=2)
+    graph.add_node(first)
+    graph.add_node(second)
+    graph.add_edge(Edge(head=first, tail=second))
+    return graph, first
+
+
+@use("pile")
+def making_a_pile():
+    Pile([Element()])  # said
+
+
+@use("pile")
+def a_pile_from_its_saved_form():
+    Pile.from_dict(PILE.to_dict())  # said
+
+
+@use("progression", name="Progression")
+def making_a_progression():
+    Progression(order=[])  # said
+
+
+@use("progression", name="prog")
+def making_a_progression_with_prog():
+    prog([])  # said
+
+
+def manager(name):
+    return use("message-manager", name=name, instead=MANAGER_METHODS[name])
+
+
+@manager("add_message")
+def adding_a_message_through_the_manager():
+    a_branch().msgs.add_message(instruction="hi")  # said
+
+
+@manager("a_add_message")
+async def adding_a_message_in_a_coroutine():
+    await a_branch().msgs.a_add_message(instruction="hi")  # said
+
+
+@manager("create_instruction")
+def making_an_instruction_through_the_manager():
+    a_branch().msgs.create_instruction(instruction="hi")  # said
+
+
+@manager("clear_messages")
+def emptying_the_manager():
+    a_branch().msgs.clear_messages()  # said
+
+
+@manager("actions")
+def the_actions_of_the_manager():
+    a_branch().msgs.actions  # noqa: B018 # said
+
+
+@manager("to_chat_msgs")
+def the_request_the_manager_makes():
+    a_branch().msgs.to_chat_msgs()  # said
+
+
+@use("exchange", name="Session.register_participant")
+def a_mailbox_of_a_session():
+    session = Session()
+    session.register_participant(session.id)  # said
+
+
+@use("exchange", name="Session.sync")
+async def routing_the_mail_of_a_session():
+    await Session().sync()  # said
+
+
+def asked_in(name, what, kind, instead):
+    return use("asked-in", name=name, what=what, kind=kind, instead=instead)
+
+
+@asked_in("Branch.messages", "an id", *_removed._HELD_BY_ID["Branch.messages"])
+def an_id_asked_of_the_messages():
+    branch = a_branch(system="Be short.")
+    assert branch.messages[0].id in branch.messages  # said
+
+
+@asked_in("Branch.messages", "an id", *_removed._HELD_BY_ID["Branch.messages"])
+def an_id_as_text_asked_of_the_messages():
+    branch = a_branch(system="Be short.")
+    assert str(branch.messages[0].id) in branch.msgs.messages  # said
+
+
+@asked_in("Session.branches", "an id", *_removed._HELD_BY_ID["Session.branches"])
+def an_id_asked_of_the_branches():
+    session = Session()
+    assert session.default_branch.id in session.branches  # said
+
+
+@asked_in("Graph.internal_nodes", "a node", "a dict by id", "ask for its id")
+def a_node_asked_of_a_graph():
+    graph, node = a_graph()
+    assert node in graph.internal_nodes  # said
+
+
+@asked_in("Graph.internal_nodes", "an id as text", "a dict by id", "ask for the id as a UUID")
+def an_id_as_text_asked_of_a_graph():
+    graph, node = a_graph()
+    assert str(node.id) in graph.internal_nodes  # said
+
+
+@asked_in("Graph.internal_edges", "an edge", "a dict by id", "ask for its id")
+def an_edge_asked_of_a_graph():
+    graph, _ = a_graph()
+    [edge] = graph.internal_edges.values()
+    assert edge in graph.internal_edges  # said
+
+
+@use("graph-loop", name="internal_nodes")
+def looping_over_the_nodes_of_a_graph():
+    graph, _ = a_graph()
+    assert len(list(graph.internal_nodes)) == 2  # said
+
+
+@use("graph-loop", name="internal_edges")
+def looping_over_the_edges_of_a_graph():
+    graph, _ = a_graph()
+    for edge in graph.internal_edges:  # said
+        assert edge.head
+
+
+@use(
+    "name", name="Event", module="lionagi.protocols.generic.event", instead=LEFT["lionagi"]["Event"]
+)
+def an_event_from_the_module_it_is_in():
+    from lionagi.protocols.generic.event import Event  # noqa: F401 # said
 
 
 @use("capabilities", name="grant_capabilities")
@@ -1043,6 +1183,61 @@ def test_each_name_of_a_module_that_goes_is_said_where_a_program_takes_it(packag
     assert taken >= len(LEFT[package]) - 1
 
 
+_GENERIC = "lionagi.protocols.generic"
+LEFT_WITH_THE_DATA_CLASSES = [
+    ("lionagi", "Event"),
+    ("lionagi", "Pile"),
+    ("lionagi", "Progression"),
+    *(
+        (_GENERIC, name)
+        for name in ("Event", "Executor", "Flow", "Pile", "Processor", "Progression")
+    ),
+    (f"{_GENERIC}.event", "Event"),
+    (f"{_GENERIC}.flow", "Flow"),
+    (f"{_GENERIC}.pile", "Pile"),
+    (f"{_GENERIC}.pile", "to_list_type"),
+    (f"{_GENERIC}.processor", "Executor"),
+    (f"{_GENERIC}.processor", "Processor"),
+    (f"{_GENERIC}.progression", "Progression"),
+    (f"{_GENERIC}.progression", "prog"),
+    ("lionagi.protocols.messages", "MessageManager"),
+    ("lionagi.protocols.messages.manager", "MessageManager"),
+    ("lionagi.protocols.action.function_calling", "FunctionCalling"),
+    ("lionagi.protocols.action.function_calling", "RevalidationDeniedError"),
+    ("lionagi.protocols.types", "Event"),
+    ("lionagi.protocols.types", "MessageManager"),
+    ("lionagi.protocols.types", "Pile"),
+    ("lionagi.protocols.types", "prog"),
+    ("lionagi.session", "Exchange"),
+    ("lionagi.session.exchange", "Exchange"),
+]
+
+
+@pytest.mark.parametrize(("module", "name"), LEFT_WITH_THE_DATA_CLASSES)
+def test_each_name_that_leaves_with_the_data_classes_is_said_where_a_program_takes_it(module, name):
+    [warning] = heard(lambda: exec(f"from {module} import {name}", {"__name__": "program"}))
+    assert f" removes {name} from {module}: " in str(warning.message)
+    assert "import it from" not in str(warning.message)
+
+
+def test_what_stays_beside_the_data_classes_is_not_said():
+    def program():
+        from lionagi.protocols.action.tool import Tool  # noqa: F401
+        from lionagi.protocols.generic import (  # noqa: F401
+            ID,
+            DataLogger,
+            Element,
+            EventStatus,
+            Execution,
+            Log,
+        )
+        from lionagi.protocols.generic.element import validate_order  # noqa: F401
+        from lionagi.protocols.generic.event import EventStatus as Status  # noqa: F401
+        from lionagi.protocols.messages import Instruction, RoledMessage, System  # noqa: F401
+
+    assert not heard(program)
+
+
 def test_where_a_name_is_to_be_imported_from_has_it_in_1_x_too():
     checked = 0
     for module, names in LEFT.items():
@@ -1069,17 +1264,18 @@ def test_a_name_that_stays_in_a_module_others_leave_is_not_said():
     def program():
         from lionagi.config import settings  # noqa: F401
         from lionagi.ln import hash_obj  # noqa: F401
-        from lionagi.session import Exchange, SessionObserver  # noqa: F401
+        from lionagi.session import SessionObserver  # noqa: F401
         from lionagi.session.signal import RunEnd  # noqa: F401
 
     assert not heard(program)
 
 
-def test_lionagis_own_imports_of_the_service_are_not_said():
+@pytest.mark.parametrize("package", ["lionagi.service", "lionagi.protocols"])
+def test_lionagis_own_imports_of_the_service_are_not_said(package):
     """Also where a program makes each such warning an error, which would end the import."""
     program = (
-        "import importlib, pkgutil, lionagi.service as service\n"
-        "found = [m.name for m in pkgutil.walk_packages(service.__path__, 'lionagi.service.')]\n"
+        f"import importlib, pkgutil, {package} as service\n"
+        f"found = [m.name for m in pkgutil.walk_packages(service.__path__, '{package}.')]\n"
         "for name in found:\n"
         "    importlib.import_module(name)\n"
         "print(len(found))\n"
@@ -1209,6 +1405,18 @@ async def copies_and_saves():
     branch.to_dict(), session.to_dict()
 
 
+@kept
+def asks_what_2_0_answers_alike():
+    branch, session = a_branch(system="Be short."), Session()
+    message = branch.messages[0]
+    assert message in branch.messages and [message] == list(branch.messages)
+    assert session.default_branch in session.branches and len(list(session.branches)) == 1
+    graph, node = a_graph()
+    assert node.id in graph.internal_nodes and graph.internal_nodes[node.id] is node
+    assert len(list(graph.internal_nodes.values())) == 2 and len(graph.internal_edges) == 1
+    assert set(graph.internal_nodes.keys()) == {n.id for n in graph.internal_nodes.values()}
+
+
 @kept(hub=True)
 def what_a_program_leaves_out():
     Branch(), Session()
@@ -1235,7 +1443,7 @@ import asyncio
 
 from pydantic import BaseModel
 
-from lionagi import Branch, Builder, Node, Operable, Pile, Session, Spec, load_mcp_tools
+from lionagi import Branch, Builder, Node, Operable, Session, Spec, load_mcp_tools
 from lionagi.testing import TestBranch
 
 
@@ -1270,7 +1478,7 @@ async def main():
 asyncio.run(main())
 form = Operable([Spec(int, name="value")]).create_model(model_name="Form")
 assert form(value=1).value == 1
-assert len(Pile.from_dict(Pile([Node(content=1)]).to_dict())) == 1
+assert Node.from_dict(Node(content=1).to_dict()).content == 1
 print("done")
 """
 
