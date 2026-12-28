@@ -31,7 +31,7 @@
       "__all__ = (\"MCPTools\", \"load_mcp_tools\")"
     ],
     "lionagi/conversation/_messages.py": [
-      "__all__ = (\"Messages\", \"instruction_of\", \"system_of\")"
+      "__all__ = (\"Messages\",)"
     ],
     "lionagi/conversation/_models.py": [
       "__all__ = (\"Models\", \"named\")"
@@ -113,9 +113,7 @@
       "load_mcp_tools"
     ],
     "lionagi/conversation/_messages.py": [
-      "Messages",
-      "instruction_of",
-      "system_of"
+      "Messages"
     ],
     "lionagi/conversation/_models.py": [
       "Models",

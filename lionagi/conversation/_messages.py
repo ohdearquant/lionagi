@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Literal, NoReturn, TypeVar
 from uuid import UUID
@@ -19,7 +20,7 @@ from lionagi.protocols.messages import (
     System,
 )
 
-__all__ = ("Messages", "instruction_of", "system_of")
+__all__ = ("Messages",)
 
 _M = TypeVar("_M", bound=RoledMessage)
 
@@ -41,7 +42,7 @@ def _key(message: RoledMessage | UUID | str) -> UUID:
     raise TypeError(f"a message or its id, not {type(message).__name__}")
 
 
-def instruction_of(
+def _instruction_of(
     instruction: Any = None,
     *,
     context: Any = None,
@@ -92,7 +93,7 @@ def instruction_of(
     )
 
 
-def system_of(
+def _system_of(
     system: Any = None,
     *,
     system_datetime: bool | str | None = None,
@@ -138,7 +139,7 @@ class Messages:
     """The messages of a Branch, each once, in the order they were added, the system message first.
 
     What it gives back is read only: `messages` and `progression` are tuples, and a message is added,
-    replaced or removed only through `add`, `remove`, `set_system`, `clear` and `replace`. A message
+    replaced or removed only through `add`, `remove`, `set_system` and `clear`. A message
     itself is edited in place, as any object is.
     """
 
@@ -173,7 +174,7 @@ class Messages:
             order = value.get("order")
             if order is None and isinstance(progression := value.get("progression"), dict):
                 order = progression.get("order")
-            if order:
+            if order is not None:  # an empty order holds no message, as 1.x reads it
                 by_id = {m.id: m for m in items}
                 ids = [_key(uid) for uid in order]
                 if len(set(ids)) != len(ids) or set(ids) != set(by_id):
@@ -185,7 +186,8 @@ class Messages:
         return cls([_message(item) for item in value])
 
     def saved(self, mode: str = "python") -> dict[str, Any]:
-        """The saved form `read` takes, which lionagi 1.x reads as the messages of a Branch."""
+        """The saved form `read` takes. lionagi 1.x reads it as a `Pile` of the messages, though it does not
+        load a whole Branch that 2.0 saved."""
         return {
             "collections": [m.to_dict(mode=mode) for m in self.messages],
             "progression": {"order": [str(uid) for uid in self._order]},
@@ -208,7 +210,13 @@ class Messages:
         return self._system
 
     def get(self, message_id: RoledMessage | UUID | str) -> RoledMessage:
-        """The message of that id. Raises `ItemNotFoundError` for one this does not hold."""
+        """The message of that id.
+
+        Raises:
+            ItemNotFoundError: This holds no message of that id.
+            ValueError: A string that is not an id.
+            TypeError: Neither a message nor an id.
+        """
         uid = _key(message_id)
         try:
             return self._by_id[uid]
@@ -317,7 +325,7 @@ class Messages:
             self._order.append(system.id)
         self._fire_rewritten()
 
-    def replace(self, messages: Iterable[RoledMessage]) -> None:
+    def _replace(self, messages: Iterable[RoledMessage]) -> None:
         """Holds `messages` alone, in their order, in the place of every message it held. A `System`
         among them is the system message; with none, the system message before stays."""
         given = list(messages)
@@ -356,7 +364,7 @@ class Messages:
         errors: list[BaseException] = []
         for hook in list(self._added):
             try:
-                hook(message)
+                _not_awaited(hook, hook(message))
             except BaseException as exc:  # noqa: BLE001  every hook runs, then all errors are raised
                 errors.append(exc)
         if errors:
@@ -364,4 +372,15 @@ class Messages:
 
     def _fire_rewritten(self) -> None:
         for hook in list(self._rewritten):
-            hook()
+            _not_awaited(hook, hook())
+
+
+def _not_awaited(hook: Callable[..., Any], result: Any) -> None:
+    """A hook is called and never awaited, so one that gives back an awaitable is refused, and the
+    coroutine it made is closed rather than left to warn that it was never awaited."""
+    if inspect.isawaitable(result):
+        if inspect.iscoroutine(result):
+            result.close()
+        raise TypeError(
+            f"a message hook is called and not awaited, so it cannot be async: {hook!r}"
+        )

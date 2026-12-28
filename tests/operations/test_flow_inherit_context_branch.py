@@ -12,7 +12,7 @@ import pytest
 
 from lionagi import Branch, Session
 from lionagi._errors import OperationError
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.flow import DependencyAwareExecutor, flow
 from lionagi.protocols.generic.event import EventStatus
@@ -36,7 +36,7 @@ def _session_with(*branches: Branch) -> Session:
 
 
 def _seed(branch: Branch) -> None:
-    branch.msgs.add(instruction_of(instruction="first question"))
+    branch.msgs.add(_instruction_of(instruction="first question"))
     branch.msgs.add(AssistantResponse(content={"assistant_response": "first answer"}))
 
 

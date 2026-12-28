@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from lionagi._errors import EmptyOutgoingContentError
 from lionagi.conversation._compile import compile_chat
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.protocols.messages import ActionRequest, ActionResponse, AssistantResponse
 
@@ -47,7 +47,7 @@ def conversation(r):
     for _ in range(r.randrange(9)):
         kind = r.random()
         if kind < 0.35:
-            b.msgs.add(instruction(r, instruction_of))
+            b.msgs.add(instruction(r, _instruction_of))
         elif kind < 0.65:
             said = r.choice(["ans", "", "  ", "two\nlines", "z" * 30])
             b.msgs.add(AssistantResponse.from_response(said))
@@ -99,8 +99,8 @@ def compiled(b, asked, shown, blocks, model):
 
 def test_plain_content_is_shown_in_place_of_the_system_message():
     b = Branch(system="You are x.")
-    plain = instruction_of(instruction="one", plain_content="just this")
-    after = instruction_of(instruction="two")
+    plain = _instruction_of(instruction="one", plain_content="just this")
+    after = _instruction_of(instruction="two")
     model = SimpleNamespace(tool_result_max_chars=None)
     assert compiled(b, plain, None, None, model) == [["user", "just this"]]
     assert "You are x." in compiled(b, after, None, None, model)[0][1]
@@ -112,9 +112,9 @@ def test_plain_content_is_shown_in_place_of_the_system_message():
 
 def test_an_empty_progression_shows_no_earlier_message():
     b = Branch()
-    b.msgs.add(instruction_of(instruction="before"))
+    b.msgs.add(_instruction_of(instruction="before"))
     b.msgs.add(AssistantResponse.from_response("yes"))
-    asked = instruction_of(instruction="now")
+    asked = _instruction_of(instruction="now")
     model = SimpleNamespace(tool_result_max_chars=None)
     said = str(compiled(b, asked, [], None, model))
     assert "now" in said and "before" not in said
@@ -127,7 +127,7 @@ def test_the_request_is_the_one_1x_makes(hundred):
     for seed in range(hundred * 100, hundred * 100 + 100):
         r = random.Random(seed)
         b = conversation(r)
-        asked = instruction(r, instruction_of)
+        asked = instruction(r, _instruction_of)
         shown = [uid for uid in b.msgs.progression if r.random() < 0.6]
         shown = r.choice([None, None, None, None, shown, shown, []])
         if shown and r.random() < 0.2:

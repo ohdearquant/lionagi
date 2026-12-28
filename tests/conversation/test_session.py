@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from lionagi._errors import ItemNotFoundError
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.session import Session
 from lionagi.protocols.generic import Pile
@@ -28,7 +28,7 @@ def names(branches):
 
 
 def say(branch, text):
-    return branch.msgs.add(instruction_of(instruction=text, sender="user", recipient=branch.id))
+    return branch.msgs.add(_instruction_of(instruction=text, sender="user", recipient=branch.id))
 
 
 def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():

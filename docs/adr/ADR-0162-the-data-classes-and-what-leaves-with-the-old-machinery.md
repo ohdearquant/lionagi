@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: not-started
+- **Implementation-status**: partial: step 2 of D8 has begun with D3, where `Messages` replaces `MessageManager`
 - **Area**: core-data-model
 - **Date**: 2026-12-27
 - **Relations**: amends [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and

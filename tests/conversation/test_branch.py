@@ -7,7 +7,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.protocols.generic import Progression
 
 from ._programs import IMAGE, OTHER, New, assistant, held, user
@@ -58,7 +58,7 @@ async def test_a_message_edited_or_removed_is_so_in_the_next_request():
 
 async def test_an_instruction_made_before_is_asked_as_it_is():
     p = New("a cat")
-    asked = instruction_of(instruction="Look", images=[IMAGE], image_detail="low")
+    asked = _instruction_of(instruction="Look", images=[IMAGE], image_detail="low")
     instruction, answer = await p.branch.chat(asked, return_ins_res_message=True)
     assert instruction.id == asked.id
     assert answer.response == "a cat"
@@ -78,7 +78,7 @@ async def test_an_instruction_made_before_is_asked_as_it_is():
 
 async def test_what_is_given_beside_an_instruction_goes_over_what_it_holds():
     p = New("ok", "ok")
-    asked = instruction_of(
+    asked = _instruction_of(
         instruction="Look",
         images=[IMAGE],
         image_detail="low",

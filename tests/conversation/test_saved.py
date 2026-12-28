@@ -14,7 +14,7 @@ from lionagi.backends.gemini import Gemini
 from lionagi.backends.openai_responses import OpenAIResponses
 from lionagi.backends.openrouter import ChatCompletions
 from lionagi.config import settings
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.protocols.generic import Element, Log, Progression
@@ -35,7 +35,7 @@ def read_file(path: str) -> str:
 async def talked(branch):
     """A question, a tool's call and its answer, then an answer the view shows instead of that one."""
     msgs = branch.msgs
-    msgs.add(instruction_of(instruction="one", sender=branch.user or "user", recipient=branch.id))
+    msgs.add(_instruction_of(instruction="one", sender=branch.user or "user", recipient=branch.id))
     asked = msgs.add(ActionRequest(content={"function": "read_file", "arguments": {"path": "a"}}))
     whole = msgs.add(ActionResponse.answering(asked, "all of it"))
     short = ActionResponse(
@@ -67,7 +67,7 @@ async def test_a_clone_goes_on_by_itself():
     assert {m.sender for m in made.messages} == {branch.id}
     assert {m.recipient for m in made.messages} == {made.id}
     assert (made.user, made.name, len(made.logs)) == ("someone", None, 0)
-    made.msgs.add(instruction_of(instruction="two", sender="user", recipient=made.id))
+    made.msgs.add(_instruction_of(instruction="two", sender="user", recipient=made.id))
     made.metadata["context_read_results"].popitem()[1][0].append("b")
     assert branch.to_dict() == before
 
@@ -252,7 +252,7 @@ def test_what_does_not_fit_is_refused_without_its_value(wrong, said):
 
 def test_a_stored_view_names_only_what_is_stored():
     branch = Branch(system="Be brief.")
-    said = branch.msgs.add(instruction_of(instruction="one", sender="user", recipient=branch.id))
+    said = branch.msgs.add(_instruction_of(instruction="one", sender="user", recipient=branch.id))
     branch.metadata["current_progression"] = Progression(order=[said.id])
     data = branch.to_dict(mode="json")
     data["metadata"]["current_progression"]["order"].append(str(uuid.uuid4()))

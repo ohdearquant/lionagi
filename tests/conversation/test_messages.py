@@ -32,6 +32,20 @@ def test_messages_keep_their_order_and_read_as_tuples():
     assert len(msgs) == 3 and bool(msgs) and list(msgs) == [a, b, c]
 
 
+def test_the_saved_order_is_the_order_read_and_names_each_message_once():
+    a, b = _ins("a"), _res("b")
+    saved = Messages([a, b]).saved(mode="json")
+    assert Messages.read(saved).progression == (a.id, b.id)
+    saved["progression"]["order"].reverse()
+    assert Messages.read(saved).progression == (b.id, a.id)
+    # no order at all: the messages in the order of their collection
+    assert Messages.read({"collections": saved["collections"]}).progression == (a.id, b.id)
+    for order in ([], [str(a.id)], [str(a.id), str(a.id), str(b.id)]):
+        with pytest.raises(ValueError, match="does not name the saved messages"):
+            Messages.read({**saved, "progression": {"order": order}})
+    assert Messages.read({"collections": [], "progression": {"order": []}}).messages == ()
+
+
 def test_a_message_is_found_by_itself_its_uuid_or_its_string_id():
     a = _ins("a")
     msgs = Messages([a])
@@ -101,10 +115,10 @@ def test_clear_keeps_the_system_message_alone():
 def test_replace_holds_the_given_messages_and_keeps_a_system_they_lack():
     s, a, b = System(content={"system_message": "s"}), _ins("a"), _res("b")
     msgs = Messages([s, a])
-    msgs.replace([b])
+    msgs._replace([b])
     assert msgs.messages == (s, b)
     other = System(content={"system_message": "other"})
-    msgs.replace([a, other])
+    msgs._replace([a, other])
     assert msgs.messages == (other, a) and msgs.system is other
 
 
@@ -181,3 +195,86 @@ def test_read_takes_messages_dicts_or_nothing_and_refuses_the_rest():
 def test_add_refuses_what_is_not_a_message():
     with pytest.raises(TypeError):
         Messages().add("text")  # type: ignore[arg-type]
+
+
+def test_a_hook_that_is_async_is_refused_and_the_coroutine_it_made_is_closed():
+    made = []
+
+    async def later():
+        pass
+
+    def hook(*_):
+        made.append(coroutine := later())
+        return coroutine
+
+    msgs = Messages()
+    msgs._added.append(hook)
+    with pytest.raises(TypeError, match="cannot be async"):
+        msgs.add(_ins("a"))
+    assert len(msgs) == 1  # the message is held whatever its hooks do
+    msgs._added.clear()
+    msgs._rewritten.append(hook)
+    with pytest.raises(TypeError, match="cannot be async"):
+        msgs.clear()
+    assert len(made) == 2 and all(c.cr_frame is None for c in made)  # closed, so none warns
+
+
+def test_a_hook_added_while_the_hooks_run_is_called_from_the_next_message_on():
+    msgs, seen = Messages(), []
+
+    def late(message):
+        seen.append(("late", message))
+
+    def first(message):
+        seen.append(("first", message))
+        if late not in msgs._added:
+            msgs._added.append(late)
+
+    msgs._added.append(first)
+    a, b = msgs.add(_ins("a")), msgs.add(_ins("b"))
+    assert seen == [("first", a), ("first", b), ("late", b)]
+
+
+def test_a_hook_that_adds_a_message_is_told_of_it_and_both_are_held_in_order():
+    msgs, seen = Messages(), []
+    reply = _res("r")
+
+    def answer(message):
+        seen.append(message)
+        if message is not reply:
+            msgs.add(reply)
+
+    msgs._added.append(answer)
+    a = msgs.add(_ins("a"))
+    assert msgs.messages == (a, reply)
+    assert seen == [a, reply]
+
+
+def test_context_given_with_an_instruction_is_added_to_its_own_unless_it_replaces_it():
+    from lionagi.conversation._messages import _instruction_of
+
+    asked = _instruction_of("q", context=["a"])
+    assert list(asked.content.prompt_context) == ["a"]
+    assert _instruction_of(asked, context="b") is asked
+    assert list(asked.content.prompt_context) == ["a", "b"]
+    _instruction_of(asked, context=["c"], handle_context="replace")
+    assert list(asked.content.prompt_context) == ["c"]
+
+
+def test_a_view_kept_in_metadata_follows_a_remove_a_new_system_message_and_a_clear():
+    from lionagi.conversation.branch import Branch
+
+    branch = Branch(system="s")
+    s = branch.system
+    branch.msgs.add(_ins("a"))
+    b = branch.msgs.add(_ins("b"))
+    branch.metadata["current_progression"] = [s.id, b.id]
+    c = branch.msgs.add(_ins("c"))
+    assert branch.progression == (s.id, b.id, c.id)
+    branch.msgs.remove(b.id)
+    assert branch.progression == (s.id, c.id)
+    t = System(content={"system_message": "t"})
+    branch.msgs.set_system(t)
+    assert branch.progression == (t.id, c.id)
+    branch.msgs.clear()
+    assert branch.progression == (t.id,) == branch.msgs.progression
