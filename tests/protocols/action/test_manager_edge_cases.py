@@ -1,4 +1,4 @@
-"""ActionManager at its edges: what it registers, matches and describes."""
+"""The tools of a Branch at their edges: what they register, match and describe."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -6,27 +6,34 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from pydantic import BaseModel
 
-from lionagi.conversation._mcp import load_mcp_tools
-from lionagi.protocols.action.manager import ActionManager, qualified_mcp_name
+from lionagi import Branch
+from lionagi.conversation._mcp import load_mcp_tools, qualified_mcp_name
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages.action_request import ActionRequest
 
 
+def _tools(*tools):
+    """The tools of a new Branch, holding these."""
+    made = Branch()._action_manager
+    made.register_tools(list(tools))
+    return made
+
+
 class TestActionManagerDictRegistration:
     def test_register_tool_invalid_type(self):
-        manager = ActionManager()
+        manager = _tools()
 
         # Test with invalid types
-        with pytest.raises(TypeError, match="Must provide a `Tool` object"):
+        with pytest.raises(TypeError, match="a tool is a function"):
             manager.register_tool(123)
 
-        with pytest.raises(TypeError, match="Must provide a `Tool` object"):
+        with pytest.raises(TypeError, match="a tool is a function"):
             manager.register_tool(["not", "a", "tool"])
 
 
 class TestActionManagerMatchToolEdgeCases:
     def test_match_tool_with_dict_input(self):
-        manager = ActionManager()
+        manager = _tools()
 
         def test_func(x: int = 1) -> int:
             return x * 2
@@ -41,13 +48,13 @@ class TestActionManagerMatchToolEdgeCases:
         assert function_calling.arguments == {"x": 5}
 
     def test_match_tool_unsupported_type_error(self):
-        manager = ActionManager()
+        manager = _tools()
 
         with pytest.raises(TypeError, match="Unsupported type"):
             manager.match_tool("invalid_input")
 
     def test_match_tool_unregistered_function_error(self):
-        manager = ActionManager()
+        manager = _tools()
 
         request = ActionRequest(content={"function": "nonexistent_func", "arguments": {}})
 
@@ -57,7 +64,7 @@ class TestActionManagerMatchToolEdgeCases:
 
 class TestActionManagerSchemaEdgeCases:
     def test_get_tool_schema_with_single_item_list(self):
-        manager = ActionManager()
+        manager = _tools()
 
         def test_func():
             return "test"
@@ -72,13 +79,13 @@ class TestActionManagerSchemaEdgeCases:
         assert result["tools"]["function"]["name"] == "test_func"
 
     def test_get_tool_schema_false_returns_empty_list(self):
-        manager = ActionManager()
+        manager = _tools()
 
         result = manager.get_tool_schema(False)
         assert result == []
 
     def test_get_tool_schema_with_already_schema_dict(self):
-        manager = ActionManager()
+        manager = _tools()
 
         schema_dict = {
             "function": {
@@ -92,7 +99,7 @@ class TestActionManagerSchemaEdgeCases:
         assert result == schema_dict
 
     def test_get_tool_schema_with_tool_object(self):
-        manager = ActionManager()
+        manager = _tools()
 
         def test_func():
             return "test"
@@ -105,43 +112,10 @@ class TestActionManagerSchemaEdgeCases:
         assert result["function"]["name"] == "test_func"
 
     def test_get_tool_schema_unregistered_string_error(self):
-        manager = ActionManager()
+        manager = _tools()
 
         with pytest.raises(ValueError, match="Tool unregistered_name is not registered"):
             manager._get_tool_schema("unregistered_name")
-
-
-class TestActionManagerInitialization:
-    def test_init_with_args_and_kwargs(self):
-
-        def func1():
-            return "func1"
-
-        def func2():
-            return "func2"
-
-        def func3():
-            return "func3"
-
-        # Initialize with both positional and keyword tools
-        manager = ActionManager(func1, func2, named_tool=func3)
-
-        assert "func1" in manager.registry
-        assert "func2" in manager.registry
-        assert "func3" in manager.registry
-        assert len(manager.registry) == 3
-
-    def test_init_with_none_values_filtered(self):
-
-        def valid_func():
-            return "valid"
-
-        # Pass None values that should be filtered out
-        manager = ActionManager(valid_func, None, none_tool=None)
-
-        # Only valid_func should be registered
-        assert "valid_func" in manager.registry
-        assert len(manager.registry) == 1
 
 
 class TestActionManagerMCPNaming:
@@ -189,14 +163,14 @@ class TestLoadMCPToolsFunction:
 
 class TestActionManagerValidation:
     def test_action_manager_is_manager_subclass(self):
-        manager = ActionManager()
+        manager = _tools()
 
         # ActionManager should have basic Manager characteristics
         assert hasattr(manager, "registry")
         assert isinstance(manager.registry, dict)
 
     def test_registry_tools_are_valid_tools(self):
-        manager = ActionManager()
+        manager = _tools()
 
         def test_func(x: int) -> int:
             return x + 1

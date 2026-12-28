@@ -15,8 +15,7 @@ from lionagi.backends import openrouter
 from lionagi.conversation import Branch, Session, iModel
 from lionagi.conversation._messages import Messages
 from lionagi.operations.node import create_operation
-from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
+from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime import Handler, Result
@@ -609,7 +608,6 @@ async def test_a_run_tells_of_calls_that_no_tool_was_there_for():
 @pytest.mark.parametrize(
     ("function", "arguments", "reason"),
     [
-        ("delete", {"path": "notes.txt"}, "refused"),
         ("delete", {}, "invalid"),
         ("nothing", {"x": 1}, "unknown"),
         ("", {}, "invalid"),
@@ -622,10 +620,6 @@ async def test_a_call_that_goes_to_no_tool_is_told_once(function, arguments, rea
     session = Session(default_branch=Branch(tools=[deletes.tool()]))
     branch = session.default_branch
 
-    async def denies(name, given):
-        raise PermissionError("not that")
-
-    branch._action_manager.add_tool_pre_hook(denies)
     asked = {"function": function, "arguments": arguments}
     await branch.act(asked, suppress_errors=True)
     requested, settled = session.bus.events("command.")
@@ -654,14 +648,14 @@ async def test_a_call_that_ends_before_the_actor_has_it_is_told_once(monkeypatch
     branch = session.default_branch
     late = reason == "cancelled"
 
-    async def waits(name, given):
+    async def waits(calling):
         await asyncio.sleep(60)
 
     def breaks(tool):
         raise TypeError("no such tool")
 
     if late:
-        branch._action_manager.add_tool_pre_hook(waits)
+        monkeypatch.setattr(branch._action_manager, "_call", waits)
     else:
         monkeypatch.setattr(branch._action_manager, "command", breaks)
     with pytest.raises(TimeoutError if late else TypeError):
@@ -876,3 +870,78 @@ async def test_a_result_is_kept_as_the_hooks_left_it():
     await branch.act(request())
     (entry,) = [e for e in await store.history(store.opened[0]) if e.kind is Kind.RESULT]
     assert entry.content.value == "---" and entry.meta["returned"]["value"] == "deleted notes.txt"
+
+
+# the tools of a Branch and its hooks
+
+
+async def test_a_call_runs_the_tool_it_was_matched_to_when_another_is_registered_meanwhile():
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def look(path: str) -> str:
+        """Looks at a file."""
+        started.set()
+        await go.wait()
+        return "old"
+
+    def newer(path: str) -> str:
+        """Looks at a file."""
+        return "new"
+
+    newer.__name__ = "look"
+    branch = Branch(tools=[look])
+    asked = {"function": "look", "arguments": {"path": "a"}}
+    running = asyncio.create_task(branch.act(asked))
+    await started.wait()
+    branch.register_tools(newer, update=True)
+    go.set()
+    (first,) = await running
+    (second,) = await branch.act(asked)
+    assert (first.output, second.output) == ("old", "new")
+
+    matched = branch._action_manager.match_tool(asked)  # the one registered now
+    branch.register_tools(look, update=True)
+    await matched.invoke()
+    assert matched.response == "new"
+
+
+async def test_arguments_that_are_not_valid_are_refused_before_any_hook_is_asked():
+    asked = []
+
+    def count(n: int) -> int:
+        """Counts."""
+        return n
+
+    branch = Branch(tools=[count])
+    session = Session(default_branch=branch)
+    session.before(lambda run, call, arguments: asked.append("session"))
+    branch.before(lambda run, call, arguments: asked.append("branch"))
+    with pytest.raises(ActionGovernanceDeniedError):
+        await branch.act({"function": "count", "arguments": {"n": "many"}}, suppress_errors=False)
+    assert asked == []
+    (answer,) = await branch.act({"function": "count", "arguments": {"n": 2}})
+    assert asked == ["session", "branch"] and answer.output == 2
+
+
+async def test_a_call_made_through_the_tools_of_a_branch_asks_the_sessions_hook():
+    files = Deletes()
+    branch = Branch(tools=[files.tool()])
+    session = Session(default_branch=branch)
+    session.before(lambda run, call, arguments: "no")
+    calling = await branch._action_manager.invoke(
+        {"function": "delete", "arguments": {"path": "a"}}
+    )
+    assert files.gone == [] and "refused: no" in str(calling.execution.error)
+    session.befores.clear()
+    calling = await branch._action_manager.invoke(
+        {"function": "delete", "arguments": {"path": "a"}}
+    )
+    assert files.gone == ["a"] and calling.response == "deleted a"
+
+
+async def test_a_before_that_answers_false_lets_the_call_go():
+    files = Deletes()
+    branch = Branch(tools=[files.tool()])
+    branch.before(lambda run, call, arguments: False)
+    await branch.act({"function": "delete", "arguments": {"path": "a"}})
+    assert files.gone == ["a"]  # the migration guide says so; a text is what refuses

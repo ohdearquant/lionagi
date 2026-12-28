@@ -12,8 +12,7 @@ from pydantic import BaseModel, Field
 from lionagi.conversation import Branch, Session
 from lionagi.conversation._chat import Admission, working
 from lionagi.protocols.action.function_calling import RevalidationDeniedError
-from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
+from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
 from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime.actor import Handler
 from lionagi.runtime.record import Kind

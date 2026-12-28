@@ -7,9 +7,16 @@ from types import ModuleType
 
 import pytest
 
+from lionagi import Branch
 from lionagi.libs.schema.function_to_schema import function_to_schema
-from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
+
+
+def _tools(*tools):
+    """The tools of a new Branch, holding these."""
+    made = Branch()._action_manager
+    made.register_tools(list(tools))
+    return made
 
 
 def test_postponed_parameters_match_concrete_tool_schemas():
@@ -19,7 +26,7 @@ def test_postponed_parameters_match_concrete_tool_schemas():
         return text
 
     deferred = Tool(func_callable=sample).tool_schema
-    manager = ActionManager()
+    manager = _tools()
     manager.register_tool(sample)
     assert manager.registry["sample"].tool_schema == deferred
 

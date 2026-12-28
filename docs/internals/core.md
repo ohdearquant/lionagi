@@ -143,19 +143,13 @@ reading a dict detached from the restored public field. `to_dict` includes
 for type/`BaseModel` references, which can't round-trip through
 `to_dict` → `from_dict`.
 
-**`action/manager.py`** — `invoke()`: every tool routed through this method (function tools, `Tool`
-objects, MCP-discovered tools) passes through the same tool-pre/tool-post
-hook layer; constructing `FunctionCalling` directly bypasses it entirely
-(documented, tested limit). Pre hooks run before the tool's own
-`preprocessor` chain and may rewrite arguments; a denial raises before the
-tool is invoked. Rewritten arguments are revalidated against the tool's
-declared request model inside `FunctionCalling._invoke()`, after the
-spec-level chain has also had a chance to mutate them — the re-validation
-step means a rewrite can never bypass the tool's declared schema, and a
-tool with no `request_options` never had schema enforcement to bypass. Post
-hooks run after invocation completes (success or failure) and are advisory
-only — they observe final arguments/result/error and cannot change any of
-them. `_resolve_plugin_tool` (ADR-0088 D3): on a registry miss, asks the
+**`conversation/_tools.py`** — `Tools` keeps the tools of a Branch by name, and the
+Branch's actor runs each call: the arguments are validated against the tool's
+model, `before` of the Session and of the Branch is asked with the validated
+request (ADR-0161), and `after` is given the result. A call whose arguments are
+not valid is refused before any hook is asked. A call that `match_tool` made runs
+with the tool it was matched to, whatever is registered by the time it runs.
+`_resolve_plugin_tool` (ADR-0088 D3): on a registry miss, asks the
 plugin registry whether a trusted, enabled, version-compatible plugin
 declares the tool. Import of `lionagi.plugins` is deferred until an actual
 miss (see `tests/test_import_laziness.py`); resolution and trust are
@@ -163,19 +157,6 @@ re-checked fresh on every call, never cached onto `self.registry`, so a
 plugin disabled or edited mid-session stops being reachable immediately.
 Raises `PluginToolCollisionError` unmodified when two enabled plugins
 declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
-
-**`action/tool_hooks.py`** — Hook contract at the `ActionManager.invoke`
-chokepoint: the mutation-capable layer outermost around every tool call,
-deliberately separate from `before` and `after` of a Session or a Branch, which the actor
-asks inside it with the validated request (ADR-0161), and from the per-`Tool`
-`preprocessor`/`postprocessor` chain, which runs innermost. A pre hook returns `None` (allow, unchanged), a plain `dict`
-(allow, replace arguments), or a `ToolPreDecision` (`"allow"` optionally
-with `updated_input`, `"deny"`, `"ask"` — fails closed, no interactive
-approval surface exists — or any other value, which fails closed with a
-diagnostic). A post hook receives the tool name, final arguments, result
-(`None` on failure), and error (`None` on success); post hooks are advisory
-only since the action already happened, matching the harness convention
-that `block` on a post-invocation event cannot un-run the call.
 
 ## protocols/ (additional entries)
 
@@ -327,14 +308,14 @@ publish a copied snapshot after building the result, and mutators evict
 entries by the same copy-and-replace strategy under that lock, which prevents
 a concurrent miss from publishing stale adjacency.
 
-### ActionManager plugin-shadow diagnostics
+### Plugin-shadow diagnostics of a Branch's tools
 
 A registered local tool remains authoritative when a plugin declares the same
-name. `ActionManager` resolves that collision only for its warning and caches
+name. `Tools` resolves that collision only for its warning and caches
 the answer per registry generation and tool name. The cache also records the
 user-settings revision, so trust and enable/disable writes invalidate it
 immediately even when no `PluginRegistry.reset()` occurs. Other same-generation
 mutations, including bundle edits and cross-process settings rewrites that
-deliberately preserve file metadata, are refreshed on a one-second monotonic
+deliberately preserve file metadata, are refreshed on a one-minute monotonic
 deadline. That is the complete accepted staleness window for this diagnostic;
 it never affects tool routing or plugin activation.

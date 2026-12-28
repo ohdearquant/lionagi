@@ -5,12 +5,19 @@ import pytest
 
 from lionagi import Branch
 from lionagi.conversation._messages import Messages, _instruction_of
-from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages.action_request import (
     ActionRequest,
     ActionRequestContent,
 )
+
+
+def _tools(*tools):
+    """The tools of a new Branch, holding these."""
+    made = Branch()._action_manager
+    made.register_tools(list(tools))
+    return made
+
 
 # Test tools
 
@@ -50,12 +57,12 @@ def branch_with_tools():
 
 @pytest.fixture
 def action_manager():
-    return ActionManager()
+    return _tools()
 
 
 @pytest.fixture
 def populated_manager():
-    m = ActionManager()
+    m = _tools()
     m.register_tool(add)
     return m
 
@@ -175,18 +182,9 @@ class TestBranchSerialization:
 
 class TestActionManagerInit:
     def test_empty_init(self):
-        m = ActionManager()
+        m = _tools()
         assert isinstance(m.registry, dict)
         assert len(m.registry) == 0
-
-    def test_init_with_tool(self):
-        m = ActionManager(add)
-        assert "add" in m.registry
-
-    def test_init_with_multiple_tools(self):
-        m = ActionManager(add, multiply)
-        assert "add" in m.registry
-        assert "multiply" in m.registry
 
     def test_registry_is_dict(self, action_manager):
         assert isinstance(action_manager.registry, dict)
@@ -362,7 +360,7 @@ class TestActionManagerInvoke:
 
     @pytest.mark.asyncio
     async def test_invoke_multiply(self):
-        m = ActionManager()
+        m = _tools()
         m.register_tool(multiply)
         fc = await m.invoke({"function": "multiply", "arguments": {"x": 4, "y": 5}})
         assert fc.execution.response == 20

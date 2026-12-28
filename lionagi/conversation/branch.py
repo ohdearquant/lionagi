@@ -55,7 +55,6 @@ if TYPE_CHECKING:
     from lionagi.operations.operate.operative import Operative
     from lionagi.operations.types import ChatParam, Middle
     from lionagi.protocols.action.lion_tool import LionTool
-    from lionagi.protocols.action.manager import ActionManager
     from lionagi.protocols.action.tool import FuncTool, Tool, ToolRef
     from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
     from lionagi.protocols.memory import MemoryStore
@@ -68,6 +67,7 @@ if TYPE_CHECKING:
     from ._budget import TokenBudget
     from ._chat import Admission, BeforeModelFn, Held
     from ._models import Model
+    from ._tools import Tools
     from ._turns import Turn
     from .model import iModel
 
@@ -130,7 +130,7 @@ class Branch(Element, Relational):
     _messages: Messages = PrivateAttr()
     _log_manager: DataLogger = PrivateAttr()
     _models: Models = PrivateAttr()
-    _tools: ActionManager | None = PrivateAttr(None)
+    _tools: Tools | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
     # what a Session gives its Branches: its before, after and before_model hooks, what is called with each
     # event of the actor's bus, and what ends that
@@ -329,7 +329,7 @@ class Branch(Element, Relational):
             self._action_manager.register_tool(tool, update=update)
 
     @property
-    def _action_manager(self) -> ActionManager:
+    def _action_manager(self) -> Tools:
         if self._tools is None:
             from ._tools import Tools
 

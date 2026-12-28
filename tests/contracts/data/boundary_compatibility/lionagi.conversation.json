@@ -110,7 +110,8 @@
     ],
     "lionagi/conversation/_mcp.py": [
       "MCPTools",
-      "load_mcp_tools"
+      "load_mcp_tools",
+      "qualified_mcp_name"
     ],
     "lionagi/conversation/_messages.py": [
       "Messages"
