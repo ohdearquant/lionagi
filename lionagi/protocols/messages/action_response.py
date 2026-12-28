@@ -1,11 +1,16 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from __future__ import annotations
 
-from .base import _coerce_id_field, _unwrap_action_data
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from .base import SenderRecipient, _coerce_id_field, _unwrap_action_data
 from .message import Message, MessageContent, MessageRole
+
+if TYPE_CHECKING:
+    from .action_request import ActionRequest
 
 
 @dataclass(slots=True)
@@ -64,7 +69,7 @@ class ActionResponseContent(MessageContent):
         return minimal_yaml(doc).strip()
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ActionResponseContent":
+    def from_dict(cls, data: dict[str, Any]) -> ActionResponseContent:
         """Construct ActionResponseContent from a dict; handles legacy nested action_response key."""
         function, arguments = _unwrap_action_data(data, "action_response")
 
@@ -93,6 +98,30 @@ class ActionResponse(Message):
     _role: ClassVar[MessageRole] = MessageRole.ACTION
     _content_type: ClassVar[type] = ActionResponseContent
     content: ActionResponseContent
+
+    @classmethod
+    def answering(
+        cls,
+        request: ActionRequest,
+        output: Any = None,
+        *,
+        sender: SenderRecipient = None,
+        recipient: SenderRecipient = None,
+    ) -> ActionResponse:
+        """The response to `request` that holds `output`. The two name each other: the response holds the
+        request's id, and the request is given the response's."""
+        response = cls(
+            content={
+                "function": request.content.function,
+                "arguments": request.content.arguments,
+                "output": output,
+                "action_request_id": str(request.id),
+            },
+            sender=sender,
+            recipient=recipient,
+        )
+        request.content.action_response_id = str(response.id)
+        return response
 
     @property
     def function(self) -> str:

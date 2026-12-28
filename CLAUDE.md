@@ -7,7 +7,7 @@ Claude Code guidance. Read AGENT.md first (commands, workflow, standards). This 
 ```text
 Session (several Branches, their hooks and one bus of events)
   └─ Branch (one conversation)
-       ├─ msgs / messages  → MessageManager over Pile[RoledMessage] + Progression
+       ├─ msgs / messages  → Messages (msgs), whose tuple of RoledMessage in order is messages
        ├─ tools            → the functions and handlers the model may call
        ├─ chat_model, parse_model → iModel, which names a backend and its options
        ├─ actor            → the runtime actor that runs the model with its tools

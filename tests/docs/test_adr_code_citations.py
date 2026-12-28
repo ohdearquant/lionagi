@@ -101,6 +101,7 @@ ON_RELEASE_1X = (
     "lionagi/operations/chat/",
     "lionagi/operations/run/",
     "lionagi/protocols/generic/processor.py",
+    "lionagi/protocols/messages/manager.py",
     "lionagi/protocols/messages/prepare.py",
     "lionagi/service/connections/",
     "lionagi/service/hooks/",

@@ -4,13 +4,13 @@
 import pytest
 
 from lionagi import Branch
+from lionagi.conversation._messages import Messages, _instruction_of
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages.action_request import (
     ActionRequest,
     ActionRequestContent,
 )
-from lionagi.protocols.messages.manager import MessageManager
 
 # Test tools
 
@@ -80,7 +80,7 @@ class TestBranchSystemMessage:
 
 class TestBranchProperties:
     def test_msgs_returns_message_manager(self, plain_branch):
-        assert isinstance(plain_branch.msgs, MessageManager)
+        assert isinstance(plain_branch.msgs, Messages)
 
     def test_tools_dict(self, branch_with_tools):
         assert isinstance(plain_branch := branch_with_tools, Branch)
@@ -122,7 +122,7 @@ class TestBranchClone:
     def test_clone_messages_are_independent(self, system_branch):
         cloned = system_branch.clone()
         original_count = len(cloned.messages)
-        system_branch.msgs.add_message(instruction="extra instruction")
+        system_branch.msgs.add(_instruction_of(instruction="extra instruction"))
         assert len(cloned.messages) == original_count
 
     def test_clone_has_system_message(self, system_branch):

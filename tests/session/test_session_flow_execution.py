@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from lionagi import Branch, Session, iModel
+from lionagi.conversation._messages import _instruction_of
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
@@ -150,7 +151,8 @@ class TestEdgeCasesAndErrors:
             sender="user",
             recipient=branch.id,
         )
-        branch.messages.include([msg1, msg2])
+        branch.msgs.add(msg1)
+        branch.msgs.add(msg2)
         session.include_branches(branch)
 
         messages = session.concat_messages([branch.id])
@@ -172,8 +174,8 @@ class TestEdgeCasesAndErrors:
             sender="user",
             recipient=branch2.id,
         )
-        branch1.messages.include(msg1)
-        branch2.messages.include(msg2)
+        branch1.msgs.add(msg1)
+        branch2.msgs.add(msg2)
 
         session.include_branches([branch1, branch2])
 
@@ -191,8 +193,8 @@ class TestEdgeCasesAndErrors:
             sender="user",
             recipient=branch1.id,
         )
-        branch1.messages.include(msg)
-        branch2.messages.include(msg)
+        branch1.msgs.add(msg)
+        branch2.msgs.add(msg)
 
         session.include_branches([branch1, branch2])
 
@@ -205,7 +207,7 @@ class TestEdgeCasesAndErrors:
         session = Session()
         assert list(session.to_df().columns) and len(session.to_df()) == 0
         for branch in (session.default_branch, session.new_branch()):
-            branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
+            branch.msgs.add(_instruction_of(instruction="one", sender="user", recipient=branch.id))
 
         assert len(session.concat_messages()) == len(session.to_df()) == 2
         assert len(session.concat_messages([])) == len(session.to_df([])) == 0
@@ -219,7 +221,7 @@ class TestEdgeCasesAndErrors:
             sender="user",
             recipient=branch.id,
         )
-        branch.messages.include(msg)
+        branch.msgs.add(msg)
         session.include_branches(branch)
 
         df = session.to_df([branch.id])

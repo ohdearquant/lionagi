@@ -10,8 +10,10 @@ from pydantic import BaseModel
 from lionagi._errors import ExecutionError
 from lionagi.backends.catalog import CatalogError
 from lionagi.conversation import Branch
+from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation._operation import operation
 from lionagi.conversation.model import iModel
+from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import StoreError
 
@@ -124,7 +126,7 @@ async def test_the_options_of_an_operation_reach_the_request(monkeypatch):
 async def test_an_instruction_keeps_what_it_holds():
     async def ask(b):
         holds = {"guidance": "Be brief.", "images": [IMAGE], "image_detail": "low"}
-        return await b.communicate(b.msgs.create_instruction(instruction="what is it?", **holds))
+        return await b.communicate(_instruction_of(instruction="what is it?", **holds))
 
     _, ((message,),), _ = await as_in_1x(ask, "a cat")
     text, image = message["content"]
@@ -149,7 +151,7 @@ async def test_an_instruction_asked_twice_at_once_is_changed_when_its_turn_comes
         return "an answer"
 
     b = Branch(chat_model=model)
-    one = b.msgs.create_instruction(instruction="one")
+    one = _instruction_of(instruction="one")
     await asyncio.gather(*(b.chat(one, guidance=text) for text in ("first", "second")))
     assert [("first" in text, "second" in text) for text in asked] == [(True, False), (False, True)]
 
@@ -406,8 +408,10 @@ async def test_a_turn_has_the_calls_the_model_made_in_it():
     async def work():
         await b.chat_and_record("look")
         for given in ({"action_output": "a cat"}, {"action_output": "a dog"}):
-            asked = await b.msgs.a_add_message(action_function="see", action_arguments={"at": "it"})
-            result = await b.msgs.a_add_message(action_request=asked, **given)
+            asked = b.msgs.add(
+                ActionRequest(content={"function": "see", "arguments": {"at": "it"}})
+            )
+            result = b.msgs.add(ActionResponse.answering(asked, given["action_output"]))
         result.content.error = "it moved"
         assert len(told) == 1  # the model's turn is over when the next begins
         return await b.chat_and_record("and now")
@@ -452,8 +456,8 @@ async def test_a_turn_told_late_has_its_own_calls_and_no_later_ones():
     b = Branch(chat_model=echo, on_turn=told.append)
 
     async def called(name):
-        asked = await b.msgs.a_add_message(action_function=name, action_arguments={"at": "it"})
-        await b.msgs.a_add_message(action_request=asked, action_output=name)
+        asked = b.msgs.add(ActionRequest(content={"function": name, "arguments": {"at": "it"}}))
+        b.msgs.add(ActionResponse.answering(asked, name))
 
     async def work():
         await asyncio.gather(b.chat_and_record("one"), b.chat_and_record("two"))

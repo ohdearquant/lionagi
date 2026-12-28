@@ -19,7 +19,7 @@ from lionagi.ln import (
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Undefined
 from lionagi.operations.schema.structure import Structure
-from lionagi.protocols.messages.manager import AssistantResponse
+from lionagi.protocols.messages import AssistantResponse
 
 from .._defaults import get_default_parse_call as get_default_call
 from ..types import (

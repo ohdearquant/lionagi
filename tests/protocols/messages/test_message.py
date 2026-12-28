@@ -530,23 +530,6 @@ def test_unrenderable_content_returns_none():
     assert message.chat_msg is None
 
 
-def test_unrenderable_content_surfaces_through_the_manager():
-    """Manager conversion stays strict despite the nullable public property."""
-    from lionagi.protocols.messages.manager import MessageManager
-
-    class _Unrenderable:
-        @property
-        def rendered(self) -> str:
-            raise RuntimeError("cannot render")
-
-    manager = MessageManager()
-    manager.add_message(instruction="hello", sender="user", recipient="assistant")
-    manager.messages[manager.progression[0]].content = _Unrenderable()
-
-    with pytest.raises(ValueError):
-        manager.to_chat_msgs()
-
-
 def test_message_content_untracked_mutable_field_still_bypasses_cache():
     """Guards the precondition the generic-payload change relies on: a
     `MessageContent` field holding a value the revision tracker cannot watch

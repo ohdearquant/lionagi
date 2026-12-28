@@ -140,10 +140,9 @@ def _calls(branch: Branch, answer: AssistantResponse) -> tuple[ToolCall, ...]:
     """The results on the Branch between `answer` and the turn after it. There are none when the answer is
     no longer there."""
     found: list[ToolCall] = []
-    for uid in reversed(branch.messages.progression.order):
-        if uid == answer.id:
+    for message in reversed(branch.msgs.messages):
+        if message.id == answer.id:
             return tuple(reversed(found))
-        message = branch.messages[uid]
         if isinstance(message, ActionResponse):
             found.append(called(message))
         elif not isinstance(message, ActionRequest):

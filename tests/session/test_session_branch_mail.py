@@ -179,7 +179,7 @@ class TestBranchManagement:
             sender=branch.user,
             recipient=branch.id,
         )
-        branch.messages.include(msg)
+        branch.msgs.add(msg)
 
         cloned_branch = session.split(branch.id)
 

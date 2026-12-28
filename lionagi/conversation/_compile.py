@@ -144,13 +144,13 @@ def compile_chat(
     result it is shown (`tool_result_max_chars`).
     """
     projection = _projection_session(branch, model)
-    stored, system = branch.msgs.messages, branch.msgs.system
+    stored, system = branch.msgs, branch.msgs.system
     entries: list[_Entry] = []
     results: list[ActionResponse] = []
     asked = False  # whether the message before is an instruction, itself shown or not
     once, shown = _shown_once(), False  # what a loop shows in the first instruction that has it
     for uid in branch.progression if progression is None else progression:
-        message = stored[uid]
+        message = stored.get(uid)
         if isinstance(message, ActionResponse):
             results.append(message)
         elif isinstance(message, AssistantResponse):

@@ -297,7 +297,7 @@ class _Acting:
         answer = answer_of(branch, self._run.id, backend, said)
         if not said:
             answer.metadata["says_nothing"] = True
-        await branch.msgs.a_add_message(assistant_response=answer)
+        branch.msgs.add(answer)
         if branch._on_turn is not None:
             self._said = turn_of(answer, self._run.id, self._model)
         self._feed.put(answer)
@@ -339,7 +339,7 @@ class _Acting:
                 sender=branch.id,
                 recipient=tool.id,
             )
-            await branch.msgs.a_add_message(action_request=asked)
+            branch.msgs.add(asked)
             feed.put(asked)
             if not await feed.taken():
                 return None
@@ -351,7 +351,7 @@ class _Acting:
             if unmade:  # `_heard` leaves the call to the `act`, and there is none
                 branch._action_manager.not_made(tool.function, _written(arguments), unmade)
         await _act(branch, asked, suppress_errors=True)
-        answer = branch.messages[asked.content.action_response_id]
+        answer = branch.msgs.get(asked.content.action_response_id)
         feed.put(answer)
         return answer
 
@@ -385,7 +385,7 @@ class _Acting:
 
         while self._unmade:
             answer = await _refused(self._branch, *self._unmade.pop(0))
-            self._feed.put(self._branch.messages[answer.content.action_request_id])
+            self._feed.put(self._branch.msgs.get(answer.content.action_request_id))
             self._feed.put(answer)
             self._calls.append((next(self._asked), called(answer)))
 

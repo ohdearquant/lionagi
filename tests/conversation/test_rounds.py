@@ -134,7 +134,7 @@ async def test_a_round_with_nothing_in_it_ends_the_loop_unless_it_is_to_go_on(mo
 async def test_a_context_whose_round_was_removed_is_shown_again():
     async def ask(branch):
         async def clear(b, number):
-            b.msgs.clear_messages()
+            b.msgs.clear()
 
         given = {"context": {"menu": "soup"}, "include_token_usage_to_model": False}
         return await branch.ReAct(instruction="one", between_rounds=clear, **given)

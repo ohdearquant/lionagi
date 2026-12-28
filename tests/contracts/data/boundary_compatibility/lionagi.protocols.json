@@ -78,11 +78,10 @@
       "from .assistant_response import AssistantResponse, AssistantResponseContent",
       "from .base import MESSAGE_FIELDS, MessageRole, SenderRecipient",
       "from .instruction import Instruction, InstructionContent",
-      "from .manager import MessageManager",
       "from .message import Message, MessageContent, RoledMessage",
       "from .system import System, SystemContent",
       "from .validators import validate_image_url",
-      "__all__ = (\n    \"ActionRequest\",\n    \"ActionRequestContent\",\n    \"ActionResponse\",\n    \"ActionResponseContent\",\n    \"AssistantResponse\",\n    \"AssistantResponseContent\",\n    \"Instruction\",\n    \"InstructionContent\",\n    \"MESSAGE_FIELDS\",\n    \"Message\",\n    \"MessageContent\",\n    \"MessageManager\",\n    \"MessageRole\",\n    \"RoledMessage\",\n    \"SenderRecipient\",\n    \"System\",\n    \"SystemContent\",\n    \"validate_image_url\",\n)"
+      "__all__ = (\n    \"ActionRequest\",\n    \"ActionRequestContent\",\n    \"ActionResponse\",\n    \"ActionResponseContent\",\n    \"AssistantResponse\",\n    \"AssistantResponseContent\",\n    \"Instruction\",\n    \"InstructionContent\",\n    \"MESSAGE_FIELDS\",\n    \"Message\",\n    \"MessageContent\",\n    \"MessageRole\",\n    \"RoledMessage\",\n    \"SenderRecipient\",\n    \"System\",\n    \"SystemContent\",\n    \"validate_image_url\",\n)"
     ],
     "lionagi/protocols/messages/_result_projection.py": [
       "__all__ = ()"
@@ -208,9 +207,6 @@
     "lionagi/protocols/messages/instruction.py": [
       "Instruction",
       "InstructionContent"
-    ],
-    "lionagi/protocols/messages/manager.py": [
-      "MessageManager"
     ],
     "lionagi/protocols/messages/message.py": [
       "Message",

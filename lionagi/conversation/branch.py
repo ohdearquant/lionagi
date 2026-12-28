@@ -14,6 +14,7 @@ from contextlib import aclosing
 from contextvars import ContextVar
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, overload
+from uuid import UUID
 
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
@@ -34,13 +35,13 @@ from lionagi.protocols.generic import (
 from lionagi.protocols.messages import (
     AssistantResponse,
     Instruction,
-    MessageManager,
     MessageRole,
     RoledMessage,
     SenderRecipient,
     System,
 )
 
+from ._messages import Messages, _instruction_of, _system_of
 from ._models import Models, named
 from ._saved import made, stored
 from ._slots import Slots
@@ -82,6 +83,15 @@ _OPERATIONS = frozenset(
 _SAVED = ("messages", "logs", "system", "log_config", "chat_model", "parse_model")
 
 
+def _view_of(view: Any) -> list[UUID]:
+    """The ids of a stored view: a list of them, or the dict a lionagi 1.x `Progression` was saved as."""
+    if isinstance(view, Mapping):
+        view = view.get("order") or ()
+    if isinstance(view, str | bytes) or not isinstance(view, Iterable):
+        raise TypeError(f"a view is a list of message ids, not {type(view).__name__}")
+    return [uid if isinstance(uid, UUID) else UUID(str(uid)) for uid in view]
+
+
 def run_store(store: Any) -> RunStore | None:
     """`store` as given, when it can keep runs."""
     if store is not None:
@@ -117,7 +127,7 @@ class Branch(Element, Relational):
     user: SenderRecipient | None = None
     name: str | None = None
 
-    _message_manager: MessageManager = PrivateAttr()
+    _messages: Messages = PrivateAttr()
     _log_manager: DataLogger = PrivateAttr()
     _models: Models = PrivateAttr()
     _tools: ActionManager | None = PrivateAttr(None)
@@ -160,7 +170,7 @@ class Branch(Element, Relational):
         *,
         user: SenderRecipient | None = None,
         name: str | None = None,
-        messages: Pile[RoledMessage] | None = None,
+        messages: Iterable[RoledMessage] | Mapping[str, Any] | None = None,
         system: System | JsonValue = None,
         system_sender: SenderRecipient | None = None,
         chat_model: Model | None = None,
@@ -196,20 +206,22 @@ class Branch(Element, Relational):
         if isinstance(privileges, str):
             raise TypeError(f"privileges are names, each an item: pass ({privileges!r},) for one")
         self._privileges = frozenset(privileges)
-        self._message_manager = MessageManager(messages=messages)
-        self._message_manager._on_message_added.append(self._track_message_in_view)
-        self._message_manager._on_pile_rewritten.append(self._sync_view_with_pile)
+        self._messages = Messages.read(messages)
+        self._messages._added.append(self._track_message_in_view)
+        self._messages._rewritten.append(self._sync_view_with_pile)
         if system or system_datetime or use_lion_system_message:
             if use_lion_system_message:
                 from lionagi.session.prompts import LION_SYSTEM_MESSAGE
 
                 own = f"Developer Prompt: {system}" if system else ""
                 system = f"{LION_SYSTEM_MESSAGE}\n\n{own}".strip()
-            self._message_manager.add_message(
-                system=system,
-                system_datetime=system_datetime,
-                recipient=self.id,
-                sender=system_sender or self.user or MessageRole.SYSTEM,
+            self._messages.set_system(
+                _system_of(
+                    system,
+                    system_datetime=system_datetime,
+                    recipient=self.id,
+                    sender=system_sender or self.user or MessageRole.SYSTEM,
+                )
             )
 
         self._models = Models(chat_model, parse_model)
@@ -229,23 +241,25 @@ class Branch(Element, Relational):
         self._on_turn = on_turn
 
     @property
-    def msgs(self) -> MessageManager:
-        return self._message_manager
+    def msgs(self) -> Messages:
+        """The messages, and where one is added or removed."""
+        return self._messages
 
     @property
-    def messages(self) -> Pile[RoledMessage]:
-        return self._message_manager.messages
+    def messages(self) -> tuple[RoledMessage, ...]:
+        """The messages, in order. Whether one is here is asked of `msgs`: `message_id in branch.msgs`."""
+        return self._messages.messages
 
     @property
     def system(self) -> System | None:
-        return self._message_manager.system
+        return self._messages.system
 
     @property
-    def progression(self) -> Progression:
-        """The messages a chat shows its model, in order: all of them, or the part of them kept in
-        `metadata["current_progression"]` by a program that folds a long conversation."""
+    def progression(self) -> tuple[UUID, ...]:
+        """The ids of the messages a chat shows its model, in order: all of them, or those kept in
+        `metadata["current_progression"]`, a list of ids, by a program that folds a long conversation."""
         view = self.metadata.get("current_progression")
-        return self._message_manager.progression if view is None else view
+        return self._messages.progression if view is None else tuple(view)
 
     @property
     def logs(self) -> Pile[Log]:
@@ -389,14 +403,13 @@ class Branch(Element, Relational):
             view.append(message.id)
 
     def _sync_view_with_pile(self) -> None:
-        """The view names only messages the Branch still has, the system message first."""
+        """The view names only messages the Branch still has, each once, the system message first."""
         view = self.metadata.get("current_progression")
         if view is None:
             return
-        view.exclude([uid for uid in view if uid not in self.messages])
-        if self.system is not None:
-            view.exclude(self.system.id)
-            view.insert(0, self.system.id)
+        system = None if self.system is None else self.system.id
+        kept = list(dict.fromkeys(uid for uid in view if uid in self._messages and uid != system))
+        view[:] = kept if system is None else [system, *kept]
 
     # --- an order to the operation that is running ---------------------------------------------
 
@@ -422,17 +435,19 @@ class Branch(Element, Relational):
         return cloned(self, sender)
 
     async def aclone(self, sender: ID.Ref | None = None) -> Branch:
-        """`clone`, while no other task changes the messages."""
-        async with self.messages:
-            return self.clone(sender)
+        """`clone`. Adding a message awaits nothing, so no other task changes the messages while it copies them."""
+        return self.clone(sender)
 
-    def to_df(self, *, progression: Progression | None = None) -> DataFrame:
+    def to_df(self, *, progression: Iterable[UUID | str] | None = None) -> DataFrame:
         """The messages as a table: all of them, or those of `progression`."""
+        import pandas as pd
+
         from lionagi.protocols.messages.base import MESSAGE_FIELDS
 
-        order = self.msgs.progression if progression is None else progression
-        held = [self.messages[uid] for uid in order if uid in self.messages]
-        return Pile(collections=held).to_df(columns=MESSAGE_FIELDS)
+        order = self._messages.progression if progression is None else progression
+        held = [self._messages.get(uid).to_dict() for uid in order if uid in self._messages]
+        frame = pd.DataFrame(held)
+        return frame[list(MESSAGE_FIELDS)] if held else frame.reindex(columns=list(MESSAGE_FIELDS))
 
     def to_dict(
         self,
@@ -448,11 +463,7 @@ class Branch(Element, Relational):
         tools and its runs are not in it; a `store` keeps those. A model's description holds its options and
         its concurrency limit always, so the two arguments that ask 1.x for them change nothing."""
         data = super().to_dict(mode=mode, db_meta_key=db_meta_key, **kw)
-        data["messages"] = (
-            self.messages.to_dict(mode=mode)
-            if self.messages
-            else {"collections": [], "progression": {"order": []}}
-        )
+        data["messages"] = self._messages.saved(mode=mode)
         if include_logs and self.logs:
             data["logs"] = self.logs.to_dict(mode=mode)
         if self.system is not None:
@@ -477,8 +488,8 @@ class Branch(Element, Relational):
         """
         known = stored(cls, data, _1X)
         if isinstance(metadata := known.get("metadata"), dict):
-            if isinstance(view := metadata.get("current_progression"), Mapping):
-                metadata["current_progression"] = Progression.from_dict(dict(view))
+            if (view := metadata.get("current_progression")) is not None:
+                metadata["current_progression"] = _view_of(view)
         if "messages" in known:
             known.pop("system", None)  # it is one of them
         given = {"chat_model": chat_model, "parse_model": parse_model}
@@ -597,8 +608,8 @@ class Branch(Element, Relational):
         _count_shown(kwargs.pop("include_token_usage_to_model", False))
         record = kwargs.pop("_record", False)
         async with admitted(self):
-            asked = self.msgs.create_instruction(
-                instruction=instruction,
+            asked = _instruction_of(
+                instruction,
                 guidance=guidance,
                 context=context,
                 sender=sender or self.user or "user",
@@ -670,9 +681,7 @@ class Branch(Element, Relational):
         if not given.get("images") and given.get("image_detail") == "auto":
             del given["image_detail"]
         # an empty value is nothing the caller gave, and would erase what an Instruction holds
-        asked = self.msgs.create_instruction(
-            instruction=instruction, **{k: v for k, v in given.items() if v}
-        )
+        asked = _instruction_of(instruction, **{k: v for k, v in given.items() if v})
         answer = await chat(
             self,
             asked,
@@ -846,8 +855,8 @@ class Branch(Element, Relational):
         from ._run import run
 
         def asked() -> Instruction:
-            return self.msgs.create_instruction(
-                instruction=instruction,
+            return _instruction_of(
+                instruction,
                 guidance=guidance,
                 context=context,
                 sender=sender or self.user or "user",

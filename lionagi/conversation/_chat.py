@@ -398,7 +398,7 @@ async def opening(
     if record:
         await _turns.asked(branch, admission, instruction)
     if feed is not None:
-        await branch.msgs.a_add_message(instruction=instruction)
+        branch.msgs.add(instruction)
         feed.put(instruction)
         if not await feed.taken():  # the model is not asked
             text = _turns.words(instruction)
@@ -511,8 +511,8 @@ async def chat(
         answer = answer_of(branch, run.id, backend, run.output)
         if record:
             if feed is None:
-                await branch.msgs.a_add_message(instruction=instruction)
-            await branch.msgs.a_add_message(assistant_response=answer)
+                branch.msgs.add(instruction)
+            branch.msgs.add(answer)
             _turns.answered(branch, admission, answer, model)
             if admission.work is None:  # else the operation tells, when the turn is over
                 await _turns.over(branch, admission)

@@ -14,10 +14,11 @@ from lionagi.backends.gemini import Gemini
 from lionagi.backends.openai_responses import OpenAIResponses
 from lionagi.backends.openrouter import ChatCompletions
 from lionagi.config import settings
+from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.protocols.generic import Element, Log, Progression
-from lionagi.protocols.messages import ActionResponse, System
+from lionagi.protocols.messages import ActionRequest, ActionResponse, System
 
 from ._programs import New, held
 
@@ -34,14 +35,14 @@ def read_file(path: str) -> str:
 async def talked(branch):
     """A question, a tool's call and its answer, then an answer the view shows instead of that one."""
     msgs = branch.msgs
-    msgs.add_message(instruction="one", sender=branch.user or "user", recipient=branch.id)
-    asked = await msgs.a_add_message(action_function="read_file", action_arguments={"path": "a"})
-    whole = await msgs.a_add_message(action_request=asked, action_output="all of it")
+    msgs.add(_instruction_of(instruction="one", sender=branch.user or "user", recipient=branch.id))
+    asked = msgs.add(ActionRequest(content={"function": "read_file", "arguments": {"path": "a"}}))
+    whole = msgs.add(ActionResponse.answering(asked, "all of it"))
     short = ActionResponse(
         content={"function": "read_file", "arguments": {"path": "a"}, "output": "a part"},
         metadata={"clipped_from": str(whole.id)},
     )
-    await msgs._a_add_built_response(short)
+    msgs.add(short)
     branch.metadata |= {
         "current_progression": Progression(order=[branch.system.id, short.id]),
         "context_delivered": [str(asked.id), str(whole.id), "no message of it"],
@@ -66,7 +67,7 @@ async def test_a_clone_goes_on_by_itself():
     assert {m.sender for m in made.messages} == {branch.id}
     assert {m.recipient for m in made.messages} == {made.id}
     assert (made.user, made.name, len(made.logs)) == ("someone", None, 0)
-    made.msgs.add_message(instruction="two", sender="user", recipient=made.id)
+    made.msgs.add(_instruction_of(instruction="two", sender="user", recipient=made.id))
     made.metadata["context_read_results"].popitem()[1][0].append("b")
     assert branch.to_dict() == before
 
@@ -146,7 +147,7 @@ async def test_a_saved_branch_comes_back(mode):
     )
     assert [m.id for m in back.messages] == [m.id for m in branch.messages]
     assert back.system.id == branch.system.id and held(back).count("System") == 1
-    assert type(back.progression) is Progression
+    assert type(back.progression) is tuple
     assert list(back.progression) == list(branch.progression)
     assert [log.content for log in back.logs] == [{"a": 1}] and not back.tools
     assert back.chat_model.to_dict() == model.to_dict() and back.parse_model is back.chat_model
@@ -251,7 +252,7 @@ def test_what_does_not_fit_is_refused_without_its_value(wrong, said):
 
 def test_a_stored_view_names_only_what_is_stored():
     branch = Branch(system="Be brief.")
-    said = branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
+    said = branch.msgs.add(_instruction_of(instruction="one", sender="user", recipient=branch.id))
     branch.metadata["current_progression"] = Progression(order=[said.id])
     data = branch.to_dict(mode="json")
     data["metadata"]["current_progression"]["order"].append(str(uuid.uuid4()))

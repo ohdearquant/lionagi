@@ -12,9 +12,11 @@ import pytest
 
 from lionagi import Branch, Session
 from lionagi._errors import OperationError
+from lionagi.conversation._messages import _instruction_of
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.flow import DependencyAwareExecutor, flow
 from lionagi.protocols.generic.event import EventStatus
+from lionagi.protocols.messages import AssistantResponse
 
 
 def _branch(name: str) -> Branch:
@@ -34,8 +36,8 @@ def _session_with(*branches: Branch) -> Session:
 
 
 def _seed(branch: Branch) -> None:
-    branch.msgs.add_message(instruction="first question")
-    branch.msgs.add_message(assistant_response="first answer")
+    branch.msgs.add(_instruction_of(instruction="first question"))
+    branch.msgs.add(AssistantResponse(content={"assistant_response": "first answer"}))
 
 
 def _mark_completed(graph, op_id) -> None:

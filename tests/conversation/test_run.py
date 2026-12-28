@@ -9,6 +9,7 @@ import pytest
 from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi.backends import claude_code, codex, openrouter
 from lionagi.conversation import Branch, Session, _chat, _run, iModel
+from lionagi.conversation._messages import _instruction_of, _system_of
 from lionagi.conversation._operation import Feed
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages import (
@@ -71,11 +72,11 @@ async def test_without_tools_a_run_is_one_chat(tools):
     store, turns = Kept(), []
     chat, run = New("four"), New("four", store=store, on_turn=turns.append)
     for branch in (chat.branch, run.branch):
-        branch.msgs.add_message(system="Be brief.")
+        branch.msgs.set_system(_system_of("Be brief."))
     await chat.branch.chat_and_record("What is 2 + 2?", guidance="Count.")
 
     seen, added = [], []
-    run.branch.msgs._on_message_added.append(added.append)
+    run.branch.msgs._added.append(added.append)
     async for message in run.branch.run("What is 2 + 2?", guidance="Count.", tools=tools):
         seen.append(message)
         assert list(run.branch.messages)[1:] == seen == added  # recorded once, before it is given
@@ -118,7 +119,7 @@ async def test_an_acting_run_closed_before_it_begins_asks_nothing():
     offered = _run._offered(branch, True)
     acting = _run._Acting(branch, Feed(), offered, branch.chat_model, None, {})
     acting.close()
-    await acting(branch.msgs.create_instruction(instruction="Hello"))
+    await acting(_instruction_of(instruction="Hello"))
     assert program.sent == [] and await store.outcomes() == ["stopped"]
 
 
@@ -173,7 +174,7 @@ async def test_what_the_program_does_with_the_instruction_the_model_is_shown():
     async for message in program.branch.run("Hello"):
         if isinstance(message, Instruction):
             assert await program.branch.chat("Aside") == "noted"
-            program.branch.msgs.add_message(system="Be brief.")
+            program.branch.msgs.set_system(_system_of("Be brief."))
     assert "Aside" in str(program.sent[0]) and "Be brief." in str(program.sent[1])
     (step,) = await store.steps(store.opened[0])
     assert step["run_id"] == store.opened[1]
@@ -217,7 +218,7 @@ async def test_a_session_hears_a_run_start_and_end():
 async def test_the_model_calls_a_tool_and_answers():
     store, turns, added, runs = Kept(), [], [], []
     program = New(ADDS, "It is 5.", store=store, tools=[add, broken], on_turn=turns.append)
-    program.branch.msgs._on_message_added.append(added.append)
+    program.branch.msgs._added.append(added.append)
     bus = program.branch.actor.bus
     unsubscribe = bus.subscribe("run.started", lambda event: runs.append(event.payload["profile"]))
     seen = await everything(program.branch.run("What is 1 + 4?", tools=["add"]))
@@ -929,10 +930,10 @@ def ordered(program, kind, directive):
 
     def leave(message):
         if isinstance(message, kind):
-            program.branch.msgs._on_message_added.remove(leave)
+            program.branch.msgs._added.remove(leave)
             program.branch.control(directive, reason="enough")
 
-    program.branch.msgs._on_message_added.append(leave)
+    program.branch.msgs._added.append(leave)
 
 
 def made_by_add(asked):

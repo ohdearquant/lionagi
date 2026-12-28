@@ -1,8 +1,9 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import logging
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 from pydantic import BaseModel
 
@@ -21,6 +22,16 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
+
+_M = TypeVar("_M", ActionRequest, ActionResponse)
+
+
+async def _keep(branch: "Branch", message: _M) -> _M:
+    """Store one message on the branch. It gives the loop one turn first, as the locked add of 1.x
+    did, so the requests and results of calls run together are stored in the order 1.x stored
+    them, and the next request shows them in that order."""
+    await asyncio.sleep(0)
+    return branch.msgs.add(message)
 
 
 def _argument_text(arguments: object) -> str:
@@ -55,12 +66,15 @@ async def _refused(branch: "Branch", name: str | None, args: dict, error: str) -
     request = ActionRequest(
         content={"function": name or "", "arguments": args}, sender=branch.id, recipient=branch.id
     )
-    await branch.msgs.a_add_message(action_request=request)
-    return await branch.msgs.a_add_message(
-        action_request=request,
-        action_output={"error": error, "function": name, "arguments": args},
-        sender=branch.id,
-        recipient=branch.id,
+    await _keep(branch, request)
+    return await _keep(
+        branch,
+        ActionResponse.answering(
+            request,
+            {"error": error, "function": name, "arguments": args},
+            sender=branch.id,
+            recipient=branch.id,
+        ),
     )
 
 
@@ -127,12 +141,15 @@ async def _act(
             failed_request = ActionRequest(
                 content=safe_request, sender=branch.id, recipient=branch.id
             )
-            await branch.msgs.a_add_message(action_request=failed_request)
-            await branch.msgs.a_add_message(
-                action_request=failed_request,
-                action_output={**safe_request, "error": error},
-                sender=branch.id,
-                recipient=branch.id,
+            await _keep(branch, failed_request)
+            await _keep(
+                branch,
+                ActionResponse.answering(
+                    failed_request,
+                    {**safe_request, "error": error},
+                    sender=branch.id,
+                    recipient=branch.id,
+                ),
             )
             if not suppress_errors:
                 raise ValueError(error)
@@ -203,17 +220,20 @@ async def _act(
                     sender=branch.id,
                     recipient=branch.id,
                 )
-            if action_request not in branch.messages:
-                await branch.msgs.a_add_message(action_request=action_request)
-            await branch.msgs.a_add_message(
-                action_request=action_request,
-                action_output={
-                    "error": str(e),
-                    "function": _request.get("function"),
-                    "arguments": _request.get("arguments"),
-                },
-                sender=branch.id,
-                recipient=branch.id,
+            if action_request not in branch.msgs:
+                await _keep(branch, action_request)
+            await _keep(
+                branch,
+                ActionResponse.answering(
+                    action_request,
+                    {
+                        "error": str(e),
+                        "function": _request.get("function"),
+                        "arguments": _request.get("arguments"),
+                    },
+                    sender=branch.id,
+                    recipient=branch.id,
+                ),
             )
 
         if suppress_errors:
@@ -242,22 +262,10 @@ async def _act(
             recipient=func_call.func_tool.id,
         )
 
-    if action_request not in branch.messages:
-        await branch.msgs.a_add_message(action_request=action_request)
-
-    # Build the response explicitly and hand it to the manager as a response: a
-    # successful call whose output is None must still leave a linked ActionResponse,
-    # and an explicit response object says "the output is None" where a bare
-    # action_output=None would read as an omitted keyword.
-    action_response = branch.msgs.create_action_response(
-        action_request=action_request,
-        action_output=func_call.response,
-    )
-    await branch.msgs.a_add_message(
-        action_request=action_request,
-        action_output=func_call.response,
-        action_response=action_response,
-    )
+    if action_request not in branch.msgs:
+        await _keep(branch, action_request)
+    # a call whose output is None still leaves a response, linked to its request
+    await _keep(branch, ActionResponse.answering(action_request, func_call.response))
 
     return ActionResponseModel(
         function=action_request.function,
