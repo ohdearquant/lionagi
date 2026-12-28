@@ -12,7 +12,7 @@
       "from __future__ import annotations",
       "from ._cache import BoundedLRUCache",
       "from ._hash import MAX_HASH_INPUT_BYTES, HashAlgorithm, compute_hash, hash_file, hash_obj",
-      "from ._json_dump import get_orjson_default, json_dumpb, json_dumps, make_options",
+      "from ._json_dump import get_json_default, json_dumpb, json_dumps",
       "from ._json_load import JSONDecodeError, json_loads",
       "from ._lazy_init import LazyInit, lazy_import",
       "from ._list_call import lcall",
@@ -21,7 +21,7 @@
       "from .types import (\n    CommonMeta,\n    DataClass,\n    Enum,\n    FieldRef,\n    Filter,\n    KeysDict,\n    KeysLike,\n    MaybeSentinel,\n    MaybeUndefined,\n    MaybeUnset,\n    Meta,\n    ModelConfig,\n    Operable,\n    Params,\n    SingletonType,\n    Spec,\n    SpecFilter,\n    T,\n    TypeFilter,\n    Undefined,\n    UndefinedType,\n    UnhashableStructuralValueError,\n    Unset,\n    UnsetType,\n    as_filter,\n    is_sentinel,\n    not_sentinel,\n    resolve_path,\n)",
       "_LAZY_MAP: dict[str, tuple[str, str | None]] = {\n    # ._async_call\n    \"AlcallParams\": (\"_async_call\", \"AlcallParams\"),\n    \"alcall\": (\"_async_call\", \"alcall\"),\n    # ._to_list\n    \"to_list\": (\"_to_list\", \"to_list\"),\n    # ._utils (imports anyio.Path at module scope)\n    \"async_synchronized\": (\"_utils\", \"async_synchronized\"),\n    \"coerce_created_at\": (\"_utils\", \"coerce_created_at\"),\n    \"copy\": (\"_utils\", \"copy\"),\n    \"create_path\": (\"_utils\", \"create_path\"),\n    \"import_module\": (\"_utils\", \"import_module\"),\n    \"is_import_installed\": (\"_utils\", \"is_import_installed\"),\n    \"is_pydantic_model_class\": (\"_utils\", \"is_pydantic_model_class\"),\n    \"is_same_dtype\": (\"_utils\", \"is_same_dtype\"),\n    \"is_union_type\": (\"_utils\", \"is_union_type\"),\n    \"load_type_from_string\": (\"_utils\", \"load_type_from_string\"),\n    \"now_utc\": (\"_utils\", \"now_utc\"),\n    \"register_type_prefix\": (\"_utils\", \"register_type_prefix\"),\n    \"synchronized\": (\"_utils\", \"synchronized\"),\n    \"to_uuid\": (\"_utils\", \"to_uuid\"),\n    \"union_members\": (\"_utils\", \"union_members\"),\n    # .concurrency (imports anyio)\n    \"create_task_group\": (\"concurrency\", \"create_task_group\"),\n    \"fail_after\": (\"concurrency\", \"fail_after\"),\n    \"gather\": (\"concurrency\", \"gather\"),\n    \"get_cancelled_exc_class\": (\"concurrency\", \"get_cancelled_exc_class\"),\n    \"is_cancelled\": (\"concurrency\", \"is_cancelled\"),\n    \"is_coro_func\": (\"concurrency\", \"is_coro_func\"),\n    \"move_on_after\": (\"concurrency\", \"move_on_after\"),\n}",
       "def __getattr__(name: str):\n    if name == \"concurrency\":\n        import importlib\n\n        # `from . import concurrency` would ask this function for the name again, without end.\n        return importlib.import_module(f\"{__name__}.concurrency\")\n    return lazy_import(name, _LAZY_MAP, __name__, globals())",
-      "__all__ = (\n    \"alcall\",\n    \"BoundedLRUCache\",\n    \"HashAlgorithm\",\n    \"MAX_HASH_INPUT_BYTES\",\n    \"compute_hash\",\n    \"hash_file\",\n    \"hash_obj\",\n    \"get_orjson_default\",\n    \"json_dumps\",\n    \"json_loads\",\n    \"JSONDecodeError\",\n    \"make_options\",\n    \"json_dumpb\",\n    \"lcall\",\n    \"to_list\",\n    \"async_synchronized\",\n    \"coerce_created_at\",\n    \"copy\",\n    \"create_path\",\n    \"import_module\",\n    \"is_import_installed\",\n    \"is_pydantic_model_class\",\n    \"is_same_dtype\",\n    \"is_union_type\",\n    \"load_type_from_string\",\n    \"now_utc\",\n    \"register_type_prefix\",\n    \"synchronized\",\n    \"to_uuid\",\n    \"union_members\",\n    \"create_task_group\",\n    \"fail_after\",\n    \"gather\",\n    \"get_cancelled_exc_class\",\n    \"is_cancelled\",\n    \"is_coro_func\",\n    \"move_on_after\",\n    \"SIMILARITY_TYPE\",\n    \"extract_json\",\n    \"fuzzy_json\",\n    \"fuzzy_match_keys\",\n    \"string_similarity\",\n    \"is_sentinel\",\n    \"not_sentinel\",\n    \"to_dict\",\n    \"fuzzy_validate_mapping\",\n    \"AlcallParams\",\n    \"MAX_JSON_INPUT_SIZE\",\n    # ln.types\n    \"Undefined\",\n    \"Unset\",\n    \"MaybeUndefined\",\n    \"MaybeUnset\",\n    \"MaybeSentinel\",\n    \"SingletonType\",\n    \"UndefinedType\",\n    \"UnsetType\",\n    \"UnhashableStructuralValueError\",\n    \"ModelConfig\",\n    \"Enum\",\n    \"Params\",\n    \"DataClass\",\n    \"Meta\",\n    \"KeysDict\",\n    \"KeysLike\",\n    \"T\",\n    \"Spec\",\n    \"CommonMeta\",\n    \"Operable\",\n    \"Filter\",\n    \"TypeFilter\",\n    \"SpecFilter\",\n    \"FieldRef\",\n    \"as_filter\",\n    \"resolve_path\",\n    # is_ssrf_safe, lazy_import\n    \"is_ssrf_safe\",\n    \"LazyInit\",\n    \"lazy_import\",\n)"
+      "__all__ = (\n    \"alcall\",\n    \"BoundedLRUCache\",\n    \"HashAlgorithm\",\n    \"MAX_HASH_INPUT_BYTES\",\n    \"compute_hash\",\n    \"hash_file\",\n    \"hash_obj\",\n    \"get_json_default\",\n    \"json_dumps\",\n    \"json_loads\",\n    \"JSONDecodeError\",\n    \"json_dumpb\",\n    \"lcall\",\n    \"to_list\",\n    \"async_synchronized\",\n    \"coerce_created_at\",\n    \"copy\",\n    \"create_path\",\n    \"import_module\",\n    \"is_import_installed\",\n    \"is_pydantic_model_class\",\n    \"is_same_dtype\",\n    \"is_union_type\",\n    \"load_type_from_string\",\n    \"now_utc\",\n    \"register_type_prefix\",\n    \"synchronized\",\n    \"to_uuid\",\n    \"union_members\",\n    \"create_task_group\",\n    \"fail_after\",\n    \"gather\",\n    \"get_cancelled_exc_class\",\n    \"is_cancelled\",\n    \"is_coro_func\",\n    \"move_on_after\",\n    \"SIMILARITY_TYPE\",\n    \"extract_json\",\n    \"fuzzy_json\",\n    \"fuzzy_match_keys\",\n    \"string_similarity\",\n    \"is_sentinel\",\n    \"not_sentinel\",\n    \"to_dict\",\n    \"fuzzy_validate_mapping\",\n    \"AlcallParams\",\n    \"MAX_JSON_INPUT_SIZE\",\n    # ln.types\n    \"Undefined\",\n    \"Unset\",\n    \"MaybeUndefined\",\n    \"MaybeUnset\",\n    \"MaybeSentinel\",\n    \"SingletonType\",\n    \"UndefinedType\",\n    \"UnsetType\",\n    \"UnhashableStructuralValueError\",\n    \"ModelConfig\",\n    \"Enum\",\n    \"Params\",\n    \"DataClass\",\n    \"Meta\",\n    \"KeysDict\",\n    \"KeysLike\",\n    \"T\",\n    \"Spec\",\n    \"CommonMeta\",\n    \"Operable\",\n    \"Filter\",\n    \"TypeFilter\",\n    \"SpecFilter\",\n    \"FieldRef\",\n    \"as_filter\",\n    \"resolve_path\",\n    # is_ssrf_safe, lazy_import\n    \"is_ssrf_safe\",\n    \"LazyInit\",\n    \"lazy_import\",\n)"
     ],
     "lionagi/ln/_async_call.py": [
       "_lazy = LazyInit()",
@@ -35,7 +35,7 @@
       "_lazy = LazyInit()"
     ],
     "lionagi/ln/_json_dump.py": [
-      "__all__ = [\n    \"get_orjson_default\",\n    \"make_options\",\n    \"json_dumpb\",\n    \"json_dumps\",\n]"
+      "__all__ = [\n    \"get_json_default\",\n    \"json_dumpb\",\n    \"json_dumps\",\n]"
     ],
     "lionagi/ln/_json_load.py": [
       "__all__ = (\"JSONDecodeError\", \"json_loads\")"
@@ -146,13 +146,12 @@
       "hash_obj"
     ],
     "lionagi/ln/_json_dump.py": [
-      "get_orjson_default",
+      "get_json_default",
       "json_dumpb",
       "json_dumps",
       "json_dumps",
       "json_dumps",
-      "json_dumps",
-      "make_options"
+      "json_dumps"
     ],
     "lionagi/ln/_json_load.py": [
       "json_loads"

@@ -851,10 +851,6 @@
       "layer": "sdk",
       "owner": "graph"
     },
-    "orjson": {
-      "layer": "foundation",
-      "owner": "serialization"
-    },
     "packaging": {
       "layer": "root",
       "owner": "testing"

@@ -3,10 +3,10 @@
 
 """Warm compiler work and provider-visible bytes for historical and pending results."""
 
+import json
 import sys
 from types import SimpleNamespace
 
-import orjson
 import pytest
 
 from lionagi import Branch
@@ -34,7 +34,7 @@ def _compile(branch, *, bound=None, cached=True, ins=None):
                 message._render_cache.clear()
                 message._render_cache.update(was)
     asked = [[turn.role, turn.content] for turn in (*made.history, *made.inputs)]
-    return orjson.dumps(asked, default=str)
+    return json.dumps(asked, default=str, ensure_ascii=False).encode()
 
 
 async def _history():

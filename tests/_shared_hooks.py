@@ -95,7 +95,7 @@ def _missing_optional_dep(exc):
     """Return the dep message if exc (or its cause chain) names a missing OPTIONAL extra, else None.
 
     Gated on _OPTIONAL_DEPS: a missing required/internal import (e.g. a typo or a
-    broken core dependency like orjson) is NOT a missing-optional-dep and must still
+    broken core dependency like pydantic) is NOT a missing-optional-dep and must still
     fail loudly rather than be silently skipped.
     """
     seen = set()

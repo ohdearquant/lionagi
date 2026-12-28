@@ -6,9 +6,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import orjson
 from pydantic import BaseModel
 
+from lionagi.ln import json_dumps
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 
 from .structure import Structure
@@ -67,7 +67,7 @@ class JsonStructure(Structure):
         if not response_format:
             return ""
         try:
-            example = orjson.dumps(response_format).decode("utf-8")
+            example = json_dumps(response_format)
         except Exception:
             example = str(response_format)
         return (

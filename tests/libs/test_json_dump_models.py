@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from enum import Enum
 from pathlib import Path
 
-import orjson
-
-from lionagi.ln._json_dump import get_orjson_default, json_dumpb, json_dumps, make_options
+from lionagi.ln._json_dump import get_json_default, json_dumps
 
 
 # Test fixtures and helpers
@@ -49,62 +48,6 @@ class ComplexObject:
         return f"ComplexObject(value={self.value})"
 
 
-def test_make_options_default():
-    """Test make_options with defaults."""
-    opt = make_options()
-    assert opt == 0
-
-
-def test_make_options_pretty():
-    """Test make_options with pretty printing."""
-    opt = make_options(pretty=True)
-    assert opt & orjson.OPT_INDENT_2
-
-
-def test_make_options_sort_keys():
-    """Test make_options with sorted keys."""
-    opt = make_options(sort_keys=True)
-    assert opt & orjson.OPT_SORT_KEYS
-
-
-def test_make_options_append_newline():
-    """Test make_options with append newline."""
-    opt = make_options(append_newline=True)
-    assert opt & orjson.OPT_APPEND_NEWLINE
-
-
-def test_make_options_naive_utc():
-    """Test make_options with naive UTC."""
-    opt = make_options(naive_utc=True)
-    assert opt & orjson.OPT_NAIVE_UTC
-
-
-def test_make_options_utc_z():
-    """Test make_options with UTC Z."""
-    opt = make_options(utc_z=True)
-    assert opt & orjson.OPT_UTC_Z
-
-
-def test_make_options_passthrough_datetime():
-    """Test make_options with passthrough datetime."""
-    opt = make_options(passthrough_datetime=True)
-    assert opt & orjson.OPT_PASSTHROUGH_DATETIME
-
-
-def test_make_options_allow_non_str_keys():
-    """Test make_options with non-string keys."""
-    opt = make_options(allow_non_str_keys=True)
-    assert opt & orjson.OPT_NON_STR_KEYS
-
-
-def test_make_options_combined():
-    """Test make_options with multiple flags."""
-    opt = make_options(pretty=True, sort_keys=True, append_newline=True)
-    assert opt & orjson.OPT_INDENT_2
-    assert opt & orjson.OPT_SORT_KEYS
-    assert opt & orjson.OPT_APPEND_NEWLINE
-
-
 def test_custom_default_function():
     """Test providing custom default function."""
 
@@ -115,27 +58,17 @@ def test_custom_default_function():
 
     obj = ComplexObject("test")
     result = json_dumps(obj, default=custom_default)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert data == {"custom": "test"}
 
 
-def test_custom_options():
-    """Test providing custom options."""
-    opt = orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2
-    result = json_dumpb({"b": 2, "a": 1}, options=opt)
-
-    result_str = result.decode("utf-8")
-    assert result_str.index('"a"') < result_str.index('"b"')
-    assert "\n" in result_str
-
-
-def test_get_orjson_default_with_order():
-    """Test get_orjson_default with custom type order."""
+def test_get_json_default_with_order():
+    """Test get_json_default with custom type order."""
 
     class CustomType:
         pass
 
-    default = get_orjson_default(
+    default = get_json_default(
         order=[CustomType],
         additional={CustomType: lambda x: "custom"},
     )
@@ -145,13 +78,13 @@ def test_get_orjson_default_with_order():
     assert result == "custom"
 
 
-def test_get_orjson_default_extend_default():
-    """Test get_orjson_default with extend_default."""
+def test_get_json_default_extend_default():
+    """Test get_json_default with extend_default."""
 
     class CustomType:
         pass
 
-    default = get_orjson_default(
+    default = get_json_default(
         order=[CustomType],
         additional={CustomType: lambda x: "custom"},
         extend_default=True,
@@ -162,13 +95,13 @@ def test_get_orjson_default_extend_default():
     assert result == "/tmp/test"
 
 
-def test_get_orjson_default_no_extend():
-    """Test get_orjson_default without extend_default."""
+def test_get_json_default_no_extend():
+    """Test get_json_default without extend_default."""
 
     class CustomType:
         pass
 
-    default = get_orjson_default(
+    default = get_json_default(
         order=[CustomType],
         additional={CustomType: lambda x: "custom"},
         extend_default=False,
@@ -184,6 +117,6 @@ def test_passthrough_datetime_option():
     dt_val = dt.datetime(2024, 1, 1, 12, 0, 0)
 
     result = json_dumps(dt_val, passthrough_datetime=True)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert isinstance(data, str)
     assert "2024-01-01" in data

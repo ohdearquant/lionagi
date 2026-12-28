@@ -13,7 +13,7 @@ REQUIRED_DEP_META_KEYS: dict[str, list[str]] = {
     "concurrency-trio": ["anyio"],
     "ln-asyncio": ["anyio"],
     "ln-trio": ["anyio"],
-    "fuzzy": ["anyio", "orjson"],
+    "fuzzy": ["anyio"],
 }
 
 # Interpreter identity (benchmarks/_compat.py:lionagi_provenance); must be identical across arms, always required.

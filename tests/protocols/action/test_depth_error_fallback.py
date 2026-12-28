@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Only known depth and bytearray errors trigger the arguments fallback."""
 
-import orjson
+import json
+
 import pytest
 
+from lionagi.ln import json_dumps
 from lionagi.protocols.action.function_calling import FunctionCalling, Tool
 from lionagi.protocols.generic import element
 
@@ -76,7 +78,6 @@ def test_measured_depth_errors_take_existing_fallback(monkeypatch, error):
     call = _call()
     attempts = _inject_first_serializer_error(monkeypatch, call, error)
 
-    assert orjson.dumps({"foreign": True}) == b'{"foreign":true}'
     assert _call().to_dict(mode="json")["arguments"] == {"value": "ok"}
     assert attempts == []
 
@@ -90,7 +91,7 @@ def test_measured_depth_errors_take_existing_fallback(monkeypatch, error):
 
 
 @pytest.mark.parametrize("shape", ["deep", "cycle"])
-def test_installed_orjson_depth_error_has_the_expected_exact_signature(shape):
+def test_the_depth_error_of_json_dumps_has_the_expected_exact_signature(shape):
     if shape == "deep":
         value = "leaf"
         for _ in range(255):
@@ -100,7 +101,7 @@ def test_installed_orjson_depth_error_has_the_expected_exact_signature(shape):
         value.append(value)
 
     with pytest.raises(TypeError) as caught:
-        orjson.dumps(value)
+        json_dumps(value)
 
     assert type(caught.value) is TypeError
     assert caught.value.args == ("Recursion limit reached",)
@@ -120,7 +121,7 @@ def test_bytearray_omission_matches_the_installed_event_serializer():
     for mode in ("json", "db"):
         saved = call.to_dict(mode=mode)
         assert saved["arguments"] == "<unserializable>"
-        assert b"private-sample" not in orjson.dumps(saved)
+        assert "private-sample" not in json.dumps(saved)
     assert call.to_dict()["arguments"]["value"][0] is payload
 
 

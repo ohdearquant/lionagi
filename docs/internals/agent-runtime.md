@@ -39,38 +39,17 @@ and never deadlocks.
 
 ## non-finite-float-detection
 
-`lionagi/ln/_json_dump.py`: orjson writes `inf`, `-inf` and `nan` as `null`,
-which is indistinguishable from a genuine null on read — the value silently
-changes and no consumer can detect it. JSON has no representation for these,
-so callers that ask for the check (`check_non_finite=True` on `json_dumpb`)
-get a loud `ValueError` naming the offending path instead.
+`lionagi/ln/_json_dump.py`: JSON has no representation for `inf`, `-inf` and
+`nan`. `json_dumpb` writes them as `null`, which is indistinguishable from a
+genuine null on read: the value silently changes and no consumer can detect
+it. Callers that pass `check_non_finite=True` get a loud `ValueError` naming
+the offending path instead.
 
-Detection (`_locate_non_finite`) walks the object the way orjson does. That
-means covering every form orjson encodes natively, because those never
-reach `default()`; a walk that follows only `default()` sees nothing inside
-a dataclass, an `Enum`, or a numpy array and reports the payload clean. The
-forms orjson encodes natively that can carry a float are: `float`, `dict`,
-`list`, `tuple` (and subclasses), dataclass instances, `Enum` members
-(written by value), and numpy arrays/scalars under `OPT_SERIALIZE_NUMPY`.
-The remaining native forms — `str`, `int`, `bool`, `None`, `bytes`,
-`datetime`, `date`, `time`, `UUID` — cannot contain a float.
+`_Plain` turns a value into text, numbers, lists and dicts before `json`
+writes it, and every float goes through its `_float`: one inside a dataclass,
+the value of an `Enum` member, one that `default()` returned. The check sits
+there, and in `_key` for a float that is a key, so it needs no second walk, and
+a type that `_Plain` learns to write later is covered without a change here.
 
-Two forms are outside what any walk can decide:
-
-- `orjson.Fragment` holds pre-serialized bytes that orjson copies into the
-  output verbatim, without parsing them and without calling `default()`. A
-  `null` inside a Fragment is indistinguishable from one a non-finite float
-  would have produced, because neither exists as a Python float by the time
-  the Fragment is built. Fragment contents are the caller's to validate; the
-  walk skips them.
-- A future orjson may encode a container type natively that this list does
-  not name (the declared dependency floor is a minimum, not an exact
-  version). The list is written against the native types orjson documents;
-  it is not enforced against the installed version at run time.
-
-Cost: on a 200-item object with one legitimate null, the traversal costs
-roughly 20x the dump it guards; even scanning the output for `null` first
-costs about half a dump again, so gating on it doesn't help a payload that
-has any null at all (most of them do). This is why `check_non_finite` is off
-by default. A null-free serialized result is provably clean, so the walk is
-skipped in that case regardless.
+The check is off by default because `null` is what 1.x wrote, and hashes of
+saved values depend on it.
