@@ -459,12 +459,19 @@ change logs one line that names this command.
 ### Signing in to the Antigravity CLI on macOS
 
 On macOS a `gemini-cli` agent runs in a sandbox that never opens the login keychain. The Antigravity CLI
-(`agy`) keeps its sign-in in the keychain when it can reach it, and an agent cannot read it there. Sign in
-once with the keychain out of reach, and `agy` keeps the sign-in in a file the agent can read.
+(`agy`) keeps its sign-in in the keychain when it can reach it, and an agent cannot read it there. Signed in
+once with the keychain out of reach, `agy` keeps the sign-in in a file instead, and the agent can use it.
 
-Save this as `agy-nokeychain.sb`:
+**Decide first whether you accept what that costs.** The agent can read the file, and so can every command it
+runs. A `gemini-cli` agent always has network access, so a command it was tricked into running could send the
+sign-in elsewhere. lionagi cannot hide the file from those commands, because `agy` runs them in the sandbox it
+reads the file in. Do this only with an account you would hand to the agent, and not for agents that work on
+code or text you do not trust. Otherwise leave the sign-in in the keychain and run `agy` yourself, outside
+lionagi.
 
-```
+To go ahead, save this as `agy-nokeychain.sb`:
+
+```text
 (version 1)
 (allow default)
 (deny mach-lookup
@@ -479,8 +486,6 @@ Then sign in under it. The command prints an address; open it, sign in, and past
 AGY_CLI_DISABLE_AUTO_UPDATE=true /usr/bin/sandbox-exec -f agy-nokeychain.sb agy login --no-browser
 ```
 
-- **The agent can read the sign-in, and so can the commands it runs.** That is the price of keeping it in a
-  file. The sandbox does not limit where an agent with network access can send it.
 - **Run `agy` yourself under the same profile.** Started without it, `agy` can move the sign-in back to the
   keychain, and agents fail to sign in again.
 - **Sign in with the `agy` that lionagi starts.** That is the first one on the `PATH` of the process that

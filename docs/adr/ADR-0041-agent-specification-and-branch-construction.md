@@ -490,8 +490,11 @@ Decision:
 
 A person whose Antigravity CLI keeps its sign-in in the login keychain signs in once with the keychain
 service denied, or runs the CLI themselves outside lionagi, where this policy does not apply. A sign-in
-kept in a file is readable to the child and to the commands it runs. That exposes one login. The setting
-exposed every keychain item `/usr/bin/security` may read.
+kept in a file is readable to the child and to the commands it runs, which have the network, so a command
+the child was tricked into running can send it elsewhere. Amendment 4 names that limit, and no policy here
+removes it: the CLI must read the file in the sandbox its commands run in. It exposes one login, where the
+setting exposed every keychain item `/usr/bin/security` may read. The CLI reference states the cost before
+the steps and advises against it for work on untrusted input.
 
 Required checks:
 

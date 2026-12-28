@@ -250,7 +250,8 @@ def test_the_sign_in_hint_names_a_section_the_cli_reference_has(monkeypatch):
     assert page.endswith("/cli-reference/")
     reference = Path(__file__).resolve().parents[4] / "docs" / "cli-reference.md"
     headings = re.findall(r"^#+ (.+)$", reference.read_text(encoding="utf-8"), re.MULTILINE)
-    assert anchor in {re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in headings}
+    # once: a second heading of the same name would get another address
+    assert [re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in headings].count(anchor) == 1
 
 
 def test_yolo_without_the_sandbox_is_refused_with_the_child_sandbox_off(monkeypatch, tmp_path):
