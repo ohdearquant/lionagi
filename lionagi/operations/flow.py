@@ -1362,7 +1362,7 @@ class DependencyAwareExecutor:
                     # system message, which is the one a chat shows, and none of the other's.
                     from lionagi.protocols.messages import System
 
-                    branch.msgs.replace(
+                    branch.msgs._replace(
                         msg.clone()
                         for msg in primary_branch.msgs.messages
                         if not isinstance(msg, System)

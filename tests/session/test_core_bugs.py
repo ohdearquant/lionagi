@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from lionagi import Session
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.protocols.messages.instruction import InstructionContent
 
 # InstructionContent dict response_format survives serialization
@@ -88,7 +88,7 @@ class TestBranchStateRegressions:
 
         s = Session()
         b = s.new_branch()
-        b.msgs.add(instruction_of(instruction="hi"))
+        b.msgs.add(_instruction_of(instruction="hi"))
         clone = s.split(b.id)
 
         d1 = clone.to_dict()
@@ -105,7 +105,7 @@ class TestBranchStateRegressions:
 
         s = Session()
         b = s.new_branch()
-        b.msgs.add(instruction_of(instruction="hello"))
+        b.msgs.add(_instruction_of(instruction="hello"))
         snap = b.to_dict(include_log_config=True)
         before = copy.deepcopy(snap)
 
@@ -121,7 +121,7 @@ class TestBranchStateRegressions:
 
         s = Session()
         b = s.new_branch()
-        b.msgs.add(instruction_of(instruction="hi"))
+        b.msgs.add(_instruction_of(instruction="hi"))
 
         aclone_calls = 0
         real_aclone = Branch.aclone

@@ -107,7 +107,7 @@ async def test_another_message_with_the_same_words_is_not_taken_from_an_earlier_
     first = b.messages[0]
     again = first.clone()
     b.msgs.remove(first)
-    b.msgs.replace([again, *b.messages])
+    b.msgs._replace([again, *b.messages])
     await b.chat("Second")
     assert not (await store.result(store.opened[1]))["replays"]
     held = await store.history(store.opened[1])

@@ -4,7 +4,7 @@
 import pytest
 
 from lionagi import Branch
-from lionagi.conversation._messages import Messages, instruction_of
+from lionagi.conversation._messages import Messages, _instruction_of
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages.action_request import (
     ActionRequest,
@@ -129,7 +129,7 @@ class TestBranchClone:
     def test_clone_messages_are_independent(self, system_branch):
         cloned = system_branch.clone()
         original_count = len(cloned.messages)
-        system_branch.msgs.add(instruction_of(instruction="extra instruction"))
+        system_branch.msgs.add(_instruction_of(instruction="extra instruction"))
         assert len(cloned.messages) == original_count
 
     def test_clone_has_system_message(self, system_branch):

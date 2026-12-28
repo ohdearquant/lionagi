@@ -41,7 +41,7 @@ from lionagi.protocols.messages import (
     System,
 )
 
-from ._messages import Messages, instruction_of, system_of
+from ._messages import Messages, _instruction_of, _system_of
 from ._models import Models, named
 from ._saved import made, stored
 from ._slots import Slots
@@ -216,7 +216,7 @@ class Branch(Element, Relational):
                 own = f"Developer Prompt: {system}" if system else ""
                 system = f"{LION_SYSTEM_MESSAGE}\n\n{own}".strip()
             self._messages.set_system(
-                system_of(
+                _system_of(
                     system,
                     system_datetime=system_datetime,
                     recipient=self.id,
@@ -608,7 +608,7 @@ class Branch(Element, Relational):
         _count_shown(kwargs.pop("include_token_usage_to_model", False))
         record = kwargs.pop("_record", False)
         async with admitted(self):
-            asked = instruction_of(
+            asked = _instruction_of(
                 instruction,
                 guidance=guidance,
                 context=context,
@@ -681,7 +681,7 @@ class Branch(Element, Relational):
         if not given.get("images") and given.get("image_detail") == "auto":
             del given["image_detail"]
         # an empty value is nothing the caller gave, and would erase what an Instruction holds
-        asked = instruction_of(instruction, **{k: v for k, v in given.items() if v})
+        asked = _instruction_of(instruction, **{k: v for k, v in given.items() if v})
         answer = await chat(
             self,
             asked,
@@ -855,7 +855,7 @@ class Branch(Element, Relational):
         from ._run import run
 
         def asked() -> Instruction:
-            return instruction_of(
+            return _instruction_of(
                 instruction,
                 guidance=guidance,
                 context=context,

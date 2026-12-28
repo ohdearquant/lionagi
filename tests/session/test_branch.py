@@ -2,7 +2,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi import Branch
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.protocols.generic.progression import Progression
 from lionagi.protocols.messages import ActionRequest
 from lionagi.protocols.messages.base import MessageRole
@@ -58,11 +58,11 @@ async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones(
 @pytest.mark.parametrize("given", [list, lambda pile: pile], ids=["list", "pile"])
 def test_a_branch_begins_with_the_messages_it_is_given(given):
     before = Branch(system="Be brief.")
-    before.msgs.add(instruction_of(instruction="one", sender="user", recipient=before.id))
+    before.msgs.add(_instruction_of(instruction="one", sender="user", recipient=before.id))
     branch = Branch(messages=given(before.messages))
     assert [m.id for m in branch.messages] == [m.id for m in before.messages]
     assert branch.system is before.system
-    branch.msgs.add(instruction_of(instruction="two", sender="user", recipient=branch.id))
+    branch.msgs.add(_instruction_of(instruction="two", sender="user", recipient=branch.id))
     assert (len(branch.messages), len(before.messages)) == (3, 2)
 
 
@@ -211,7 +211,7 @@ def test_branch_clone_rejects_invalid_sender_and_rewrites_valid_sender():
 
     branch = Branch(system="hello", user="tester")
     branch.msgs.add(
-        instruction_of(
+        _instruction_of(
             instruction="test instruction", sender=branch.user or "user", recipient=branch.id
         )
     )
@@ -231,7 +231,7 @@ def test_branch_round_trips_without_duplicate_system_message():
 
     original = Branch(system="You are a helpful assistant.", user="tester")
     original.msgs.add(
-        instruction_of(instruction="hello", sender=original.user or "user", recipient=original.id)
+        _instruction_of(instruction="hello", sender=original.user or "user", recipient=original.id)
     )
 
     original_msg_count = len(original.msgs.messages)

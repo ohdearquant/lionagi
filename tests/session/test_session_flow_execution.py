@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from lionagi import Branch, Session, iModel
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.operations.builder import OperationGraphBuilder
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
@@ -207,7 +207,7 @@ class TestEdgeCasesAndErrors:
         session = Session()
         assert list(session.to_df().columns) and len(session.to_df()) == 0
         for branch in (session.default_branch, session.new_branch()):
-            branch.msgs.add(instruction_of(instruction="one", sender="user", recipient=branch.id))
+            branch.msgs.add(_instruction_of(instruction="one", sender="user", recipient=branch.id))
 
         assert len(session.concat_messages()) == len(session.to_df()) == 2
         assert len(session.concat_messages([])) == len(session.to_df([])) == 0

@@ -10,7 +10,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from lionagi import Branch
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 
 
 class _SelectionResponse(BaseModel):
@@ -26,7 +26,7 @@ def chat_msgs(messages, *, _use_render_cache=True):
 
 def test_content_object_replacement_invalidates_rendering():
     branch = Branch()
-    message = branch.msgs.add(instruction_of(instruction="Original text."))
+    message = branch.msgs.add(_instruction_of(instruction="Original text."))
 
     assert "Original text." in chat_msgs(branch.msgs)[0]["content"]
 
@@ -46,8 +46,8 @@ def test_content_object_replacement_invalidates_rendering():
 def test_render_cache_is_message_identity_scoped_across_branches():
     first = Branch()
     second = Branch()
-    first_message = first.msgs.add(instruction_of(instruction="Same text."))
-    second_message = second.msgs.add(instruction_of(instruction="Same text."))
+    first_message = first.msgs.add(_instruction_of(instruction="Same text."))
+    second_message = second.msgs.add(_instruction_of(instruction="Same text."))
 
     assert chat_msgs(first.msgs) == chat_msgs(second.msgs)
     second_before = second_message._render_cache["chat"]
@@ -61,7 +61,7 @@ def test_render_cache_is_message_identity_scoped_across_branches():
 def test_response_format_structure_derives_from_tracked_copy():
     schema = {"answer": {"type": "string", "description": "before"}}
     branch = Branch()
-    message = branch.msgs.add(instruction_of(instruction="historic", response_format=schema))
+    message = branch.msgs.add(_instruction_of(instruction="historic", response_format=schema))
     chat_msgs(branch.msgs)
 
     # Mutating the caller's original dict is invisible: the structure was
@@ -89,7 +89,7 @@ def test_response_format_nested_object_mutated_in_place_invalidates_cache():
 
     answer = Answer(note="draft")
     branch = Branch()
-    branch.msgs.add(instruction_of(instruction="historic", response_format={"answer": answer}))
+    branch.msgs.add(_instruction_of(instruction="historic", response_format={"answer": answer}))
 
     first = chat_msgs(branch.msgs)[0]["content"]
     assert "draft" in first
@@ -120,7 +120,7 @@ def test_response_format_mutable_dict_key_mutation_invalidates_cache():
 
     key = Key("draft")
     branch = Branch()
-    branch.msgs.add(instruction_of(instruction="historic", response_format={key: "string"}))
+    branch.msgs.add(_instruction_of(instruction="historic", response_format={key: "string"}))
 
     first = chat_msgs(branch.msgs)[0]["content"]
     assert "draft" in first
@@ -144,9 +144,9 @@ def test_a_dict_held_by_a_tuple_renders_as_it_is_now(tracked_by):
     selection = {"menu": "draft"}
     if tracked_by:
         # A dict another message tracks reports its changes to that message only.
-        other = branch.msgs.add(instruction_of(instruction="other", context=[selection]))
+        other = branch.msgs.add(_instruction_of(instruction="other", context=[selection]))
         selection = other.content.prompt_context[0]
-    message = branch.msgs.add(instruction_of(instruction="historic", context=[(selection,)]))
+    message = branch.msgs.add(_instruction_of(instruction="historic", context=[(selection,)]))
 
     assert "draft" in message.chat_msg["content"]
     selection["menu"] = "final"
@@ -178,7 +178,7 @@ def test_cyclic_prompt_context_does_not_raise_recursion_error():
     # allowed() field, including `prompt_context`, regardless of what the
     # renderer actually uses.
     message = branch.msgs.add(
-        instruction_of(instruction="ignored", plain_content="stable", context=[cyclic_tuple])
+        _instruction_of(instruction="ignored", plain_content="stable", context=[cyclic_tuple])
     )
 
     chat = message.chat_msg
@@ -197,7 +197,7 @@ def test_json_safe_content_untracked_mutable_walk_runs_once_per_revision(monkeyp
     import lionagi.protocols.messages.message as message_module
 
     branch = Branch()
-    branch.msgs.add(instruction_of(instruction="historic", context=[{"a": 1, "b": [1, 2, 3]}]))
+    branch.msgs.add(_instruction_of(instruction="historic", context=[{"a": 1, "b": [1, 2, 3]}]))
 
     calls: list = []
     original = message_module._content_has_untracked_mutable

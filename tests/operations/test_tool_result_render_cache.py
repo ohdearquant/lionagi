@@ -11,7 +11,7 @@ import pytest
 
 from lionagi import Branch
 from lionagi.conversation._compile import compile_chat
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.protocols.messages import ActionResponse, AssistantResponse
 
 
@@ -21,7 +21,7 @@ def _branch():
 
 def _compile(branch, *, bound=None, cached=True, ins=None):
     """The request as bytes. With `cached=False` nothing that was rendered before is used, or kept."""
-    ins = ins or instruction_of(instruction="current instruction")
+    ins = ins or _instruction_of(instruction="current instruction")
     kept = [(m, dict(m._render_cache)) for m in branch.messages]
     if not cached:
         for message, _ in kept:
@@ -43,7 +43,7 @@ async def _history():
     results = []
     for i in range(3):
         branch.msgs.add(
-            instruction_of(instruction=f"read item {i}", context=[{"known": [0, False]}])
+            _instruction_of(instruction=f"read item {i}", context=[{"known": [0, False]}])
         )
         branch.msgs.add(AssistantResponse(content={"assistant_response": f"reading item {i}"}))
         for j in range(2):
@@ -119,7 +119,7 @@ async def test_untracked_result_and_ambiguous_context_use_the_full_current_value
     branch, results = await _history()
     inner = {"label": "before"}
     results[-1].content.output = (inner,)
-    current = instruction_of(
+    current = _instruction_of(
         instruction="next",
         context=["__lionagi_tool_result_tail__", {"basis": [1, 0]}],
         tool_schemas=[{"name": "reader"}],
@@ -147,7 +147,7 @@ async def test_merged_result_sequence_ends_and_deduplication_match_the_whole_doc
             ["__lionagi_tool_result_tail__"],
             ["before", "also before\n\n"],
         ):
-            ins = instruction_of(
+            ins = _instruction_of(
                 instruction="current\n\n", context=context, tool_schemas=trailing_tools
             )
             warm = _compile(branch, ins=ins)
@@ -171,7 +171,7 @@ async def test_equal_ids_in_independent_branches_keep_separate_result_bytes():
         assert clone.id == results[-1].id and not clone._render_cache
         clone.content.output = "independent-account-result"
         other = _branch()
-        other.msgs.add(instruction_of(instruction="account B"))
+        other.msgs.add(_instruction_of(instruction="account B"))
         other.msgs.add(AssistantResponse(content={"assistant_response": "reading"}))
         other.msgs.add(clone)
         assert b"independent-account-result" in _compile(other)

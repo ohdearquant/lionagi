@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from lionagi._errors import ExecutionError
 from lionagi.backends.catalog import CatalogError
 from lionagi.conversation import Branch
-from lionagi.conversation._messages import instruction_of
+from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation._operation import operation
 from lionagi.conversation.model import iModel
 from lionagi.protocols.messages import ActionRequest, ActionResponse
@@ -126,7 +126,7 @@ async def test_the_options_of_an_operation_reach_the_request(monkeypatch):
 async def test_an_instruction_keeps_what_it_holds():
     async def ask(b):
         holds = {"guidance": "Be brief.", "images": [IMAGE], "image_detail": "low"}
-        return await b.communicate(instruction_of(instruction="what is it?", **holds))
+        return await b.communicate(_instruction_of(instruction="what is it?", **holds))
 
     _, ((message,),), _ = await as_in_1x(ask, "a cat")
     text, image = message["content"]
@@ -151,7 +151,7 @@ async def test_an_instruction_asked_twice_at_once_is_changed_when_its_turn_comes
         return "an answer"
 
     b = Branch(chat_model=model)
-    one = instruction_of(instruction="one")
+    one = _instruction_of(instruction="one")
     await asyncio.gather(*(b.chat(one, guidance=text) for text in ("first", "second")))
     assert [("first" in text, "second" in text) for text in asked] == [(True, False), (False, True)]
 
