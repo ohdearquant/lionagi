@@ -4,10 +4,6 @@ A hook is a function of yours that is asked before a tool is called or a model i
 An event tells what happened, and nothing waits for whoever listens. A `Session` has both for all of its Branches, and a
 `Branch` has hooks of its own.
 
-!!! note
-    `before`, `after`, `before_model`, `on` and `bus` of a `Session`, and `before`, `after` and `before_model` of a `Branch`,
-    come after 2.0.0b1, with the next beta.
-
 ## Refuse a call
 
 `before` is asked at every call of a tool, whether your program or the model made it. When it returns a text the tool is
@@ -48,8 +44,9 @@ is in. What the hook returns decides:
 | a text | it is not, and the model reads `refused:` and the text |
 | a `dict` of arguments | they are validated and take the place of the ones asked for |
 
-A hook that raises refuses the call too. The model is told the class of the error and not its text, which is in the
-record of the run in the [store](../api/storage.md).
+A hook that raises refuses the call too, and so does one that returns anything else, `False` among them: the reason
+names what it returned. The model is told the class of an error and not its text, which is in the record of the run in
+the [store](../api/storage.md).
 
 !!! warning
     The record has that text as `hook_failures`, word for word. It can hold whatever the hook itself knows: a path, an

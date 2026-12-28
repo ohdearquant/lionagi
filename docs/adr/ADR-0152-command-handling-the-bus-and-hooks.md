@@ -108,15 +108,16 @@ fourth step of C1.
 ### C4: A before hook decides for the command, and a gate that fails admits nothing _(enforced: mechanical)_ ^c4
 
 - **Subject**: every command past validation and privilege.
-- **Violated when**: a handler runs after a hook refused, raised or timed out, a refusal reaches the
-  model without its reason, or a shell hook's exit 0 without a JSON object refuses the command.
+- **Violated when**: a handler runs after a hook refused, raised or timed out, or after a hook gave an
+  answer that is none of those below (S10), a refusal reaches the model without its reason, or a shell
+  hook's exit 0 without a JSON object refuses the command.
 
 Hooks run in registration order, each seeing the request as those before it left it: a guard after a
 rewriting hook judges the rewrite; the order is the operator's.
 
 None lets the command run; a string refuses it (`refused: <reason>`). A dict or an instance of the
 Spec replaces the arguments, rebuilt from its fields as its Spec reads them, extras kept; a model of
-another class refuses the command (S8); any other value changes nothing. A hook that raises, exits
+another class refuses the command (S8), and so does any other value (S10). A hook that raises, exits
 non-zero or times out refuses the command.
 
 A hook runs in its own process group (C9). `out` goes through them too
@@ -329,3 +330,7 @@ runs under `-I` with lion's own interpreter (C7).
   points at a later write of its turn now closes a circle and is refused `invalid`. Under `hub/`
   only the web commands declare a class, `read` (lion1 ADR-0023/C1); every
   other command of a hub turn waits for the one before it.
+- **S10**: Amended 2026-12-28. A before hook's answer that is neither None, a string, a dict nor an
+  instance of the Spec refuses the command, and the reason names the class of what it returned. lion1
+  let such an answer change nothing, so a hook that answered `False` to mean no let the command run:
+  a gate that fails open on an answer it does not know. A `before_model` hook already refused one.

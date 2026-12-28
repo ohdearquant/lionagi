@@ -939,9 +939,15 @@ async def test_a_call_made_through_the_tools_of_a_branch_asks_the_sessions_hook(
     assert files.gone == ["a"] and calling.response == "deleted a"
 
 
-async def test_a_before_that_answers_false_lets_the_call_go():
+@pytest.mark.parametrize("answer", [False, True, 0, ["no"]])
+async def test_a_before_that_answers_what_it_does_not_know_refuses(answer):
     files = Deletes()
     branch = Branch(tools=[files.tool()])
-    branch.before(lambda run, call, arguments: False)
+    branch.before(lambda run, call, arguments: answer)
+    with pytest.raises(ActionGovernanceDeniedError, match=f"returned {type(answer).__name__}"):
+        await branch.act({"function": "delete", "arguments": {"path": "a"}}, suppress_errors=False)
+    assert files.gone == []
+    branch.actor.befores.clear()
+    branch.before(lambda run, call, arguments: None)
     await branch.act({"function": "delete", "arguments": {"path": "a"}})
-    assert files.gone == ["a"]  # the migration guide says so; a text is what refuses
+    assert files.gone == ["a"]

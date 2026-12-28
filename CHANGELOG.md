@@ -35,6 +35,17 @@ final. The entries say what differs from 1.6.0.
   which are read between turns. When a run ends without an answer, the error's `details["reason"]` names the bound that
   was spent. A long run takes old tool results out of the model's view, and the model can bring one back.
 
+- `before` and `after` on `Session` and `Branch`: a hook asked before each tool call, which can refuse it with a reason
+  the model reads or change its arguments, and one given each result. Any other answer of a `before` hook refuses the
+  call. A Session's hooks hold for all of its Branches, also those that join later and those a flow makes.
+
+- `before_model` on `Session` and `Branch`: a function asked before each request to a model. A text it returns, or an
+  error it raises, refuses the request, and the operation raises `RequestRefusedError`.
+
+- `Session.on` and `Session.bus`: the events of all the Branches of a Session by kind, such as `command.settled`,
+  `model.answered`, `flow.operation.completed` and `run.failed`, each with the id of its Branch. A flow waits for the
+  async functions that listen before it returns.
+
 - `chat_model` may be a function, async or not, from the messages to the reply.
 
 - `examples/one_chat.py` asks a model one question from the command line, with the key read from a file that only its
@@ -61,6 +72,15 @@ final. The entries say what differs from 1.6.0.
 - An answer in the wrong form is asked for again at once. 1.x waited between the attempts, 6.3 seconds in all for a
   `parse` that used every one.
 
+- A request over the model's `max_input_tokens` raises `InputTokenCapError` as before, which is now an `ExecutionError`
+  too. Its `details` have `reason` and `turns`. `parse` raises it at once instead of asking again.
+
+- `branch.messages` is a tuple of the messages in order and `branch.progression` a tuple of their ids. `id in
+  branch.messages` is `False` and raises nothing, because the tuple holds messages, and so is `str(id)` or a message
+  asked in `branch.progression`: ask `id in branch.msgs`. A slice is a tuple, and `branch.msgs.get(id)` finds a message.
+
+- An action response is linked to its request with `ActionResponse.answering(request, output)`.
+
 - A model call that fails raises `ExecutionError`, whose text says why. `CredentialMissingError`, `ProviderStreamError`
   and `RateLimitError` can still be imported and are not raised.
 
@@ -70,12 +90,25 @@ final. The entries say what differs from 1.6.0.
 - Every request to Anthropic is marked for its prompt cache. 1.x left the last request of an operation unmarked, so an
   operation writes the cache once more.
 
-- `load_mcp_tools` needs no extra. It returns a list with a `close`.
+- `load_mcp_tools` needs no extra for a server it starts, and `lionagi[mcp-http]` for a server at an address. It returns
+  a list with a `close`.
 
-- lionagi supports asyncio only.
+- The settings file is `settings.toml` and a plugin's manifest is `plugin.toml`. `python -m lionagi.migration convert`
+  writes them from the YAML files of 1.x, which stay as they are, and a plugin trusted in 1.x stays trusted. The command
+  needs PyYAML, which 1.x installs and 2.0.0 does not: run `pip install pyyaml` first. A tool call ends its operation
+  with an error when a plugin is installed and the settings file cannot be read.
 
-- `aiocache`, `aiosqlite`, `json-repair`, `markdown-it-py`, `psutil`, `python-dotenv` and `sqlalchemy` are no longer
-  required.
+- lionagi supports asyncio only, and `lionagi.ln.concurrency` is written over it. A `CancelScope` cancels the code inside
+  once, as `asyncio.Task.cancel` does. `run_sync` uses the event loop's default executor and drops the result of a
+  function whose caller a scope cancelled. A task that holds a token of a `CapacityLimiter` may take a second one.
+
+- lionagi requires `pydantic`, `tiktoken` and `typing-extensions`, and no longer `aiocache`, `aiosqlite`, `anyio`, `httpx`,
+  `json-repair`, `markdown-it-py`, `orjson`, `packaging`, `psutil`, `pydantic-settings`, `python-dotenv`, `pyyaml`,
+  `sniffio`, `sqlalchemy` or `toml`. It reads the environment and the dotenv files itself, by the same rules.
+
+- JSON is written with Python's own `json`, as the text `orjson` wrote, so a hash of a saved value stays the same, and the
+  YAML a model reads is, for text, numbers, lists and mappings, the text PyYAML wrote. The migration guide lists the
+  differences. `JSONDecodeError` of `lionagi.ln` is the class of the standard library.
 
 ### Removed
 
@@ -97,8 +130,34 @@ final. The entries say what differs from 1.6.0.
   `from_dict` and `to_json`.
 
 - `lionagi.adapters`, with `adapt_to`, `adapt_from`, their async forms and `list_adapters` of `Node` and `Pile`, the eight
-  adapter names `lionagi` exported, and the requirement on `toml`. `Pile.dump` writes JSON, CSV and Parquet, and `Pile.to_df`
+  adapter names `lionagi` exported. `Pile.dump` writes JSON, CSV and Parquet, and `Pile.to_df`
   makes a DataFrame, as before. `Operable.create_model`, `Operative` and `Step.request_operative` take no `adapter=`.
+
+- The observer, the signals and the hook bus: `Session.observe`, `route`, `emit`, `gate`, `clear_gate`, `authorize`,
+  `observer` and `hooks`, `Branch.authorize`, `emit`, `emit_and_log`, `on_message_added`, `drain_signals` and
+  `attach_hook_bus`, `lionagi.hooks`, `lionagi.session.observer` and `lionagi.session.signal`. `before`, `after`,
+  `before_model`, `on` and `on_turn` take their place. A running flow takes a `SpawnRequest` or an `EscalationRequest`
+  when an operation returns it, and not when it is emitted.
+
+- `MessageManager` and its message makers. `branch.msgs` has `get`, `add`, `remove`, `set_system` and `clear`, and a
+  message is made with its own class, for example `Instruction(content={"instruction": "..."})`.
+
+- `ActionManager`, and the tool hooks of `lionagi.protocols.action.tool_hooks` such as `add_tool_pre_hook`. A Branch's
+  tools are `branch.tools`, by name. `branch.register_tools` adds them and `branch.act` calls them; with
+  `suppress_errors=False` it raises `ActionGovernanceDeniedError` for a refused call.
+
+- The settings file of a project's `.lionagi` directory, with `load_settings` and the other functions of
+  `lionagi.settings` that read it. A warning names such a file.
+
+- Helpers of `lionagi.ln`, `lionagi.libs` and `lionagi.protocols` that nothing in the library used, among them `bcall`,
+  `race`, `retry`, `bounded_map`, `CompletionStream`, `run_async`, `short_id`, `parse_duration`, the `Registry` classes,
+  `Executor` and `Processor`, `NodeConfig` and `create_node`, `load_pydantic_model_from_schema`, `deep_update` and
+  `make_options`. `get_orjson_default` is now `get_json_default`.
+
+- `shield` and the settable `deadline` of `CancelScope`, `TaskGroup.start`, `Event.statistics`, and `remaining_tokens`,
+  `acquire_on_behalf_of` and `release_on_behalf_of` of `CapacityLimiter`.
+
+- `MinimalDumper`, and the parameters `indent`, `line_width` and `sort_keys` of `minimal_yaml`.
 
 - `Branch.grant_capabilities`, `revoke_capabilities` and `capabilities`, with `CapabilityViolation` and
   `render_capabilities_prompt`. A tool that takes the same fields replaces a grant.
@@ -109,8 +168,8 @@ final. The entries say what differs from 1.6.0.
 - What lionagi 1.6.0 warns of. `docs/migration/1.x-to-2.0.0-code.md` lists each with what to use instead. An argument
   that left is refused by its name.
 
-- The extras `mcp`, `sqlite`, `postgres`, `studio`, `ollama`, `ruvector` and `ag2`. `all` is `rich`, `pandas`, `graph`
-  and `xml`.
+- The extras `mcp`, `sqlite`, `postgres`, `studio`, `ollama`, `ruvector` and `ag2`. `all` is `rich`, `pandas`, `graph`,
+  `xml` and `mcp-http`.
 
 - `ANTHROPIC_ACCOUNTS`. While it is set, an Anthropic model that is given no `api_key=` is refused.
 
@@ -122,6 +181,18 @@ final. The entries say what differs from 1.6.0.
 
 - Design records about code that ships only with 1.x. They are on the `release/1.x` branch, and their numbers stay
   taken.
+
+### Fixed
+
+- A tool result that held an `Enum`, a `Decimal` or a `UUID` made every later request of its Branch fail.
+
+- A `response_format` dict that holds a path, a `Decimal` or a set is shown to the model as JSON. It was the text Python
+  prints.
+
+- A `datetime.time` with fewer than 100,000 microseconds was written as another time: `08:56:43.019922` became
+  `08:56:43.19922`.
+
+- `from lionagi.ln import concurrency` ended in a `RecursionError` unless that module had been imported before.
 
 ## [1.6.0] - 2027-01-01
 

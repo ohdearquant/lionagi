@@ -457,9 +457,10 @@ class RunRequest:
     time_budget: float | None = None  # seconds of wall clock for the whole run
     cost_budget: float | None = None  # what the backend's replies report the calls cost, summed
     context_budget: int | None = None  # tokens, the notification's `context:` figure
-    # the system's gate on OUT{} beyond validation: returns why the output is not acceptable, or None;
-    # the last before hook of `out`, and a refusal is told to the model and the run continues
-    accept: Callable[[Run, Any], Awaitable[str | None] | str | None] | None = None
+    # the system's gate on OUT{} beyond validation: returns why the output is not acceptable, or None or
+    # True when it is, and any other answer refuses; the last before hook of `out`, and a refusal is told
+    # to the model and the run continues
+    accept: Callable[[Run, Any], Awaitable[str | bool | None] | str | bool | None] | None = None
     max_refusals: int | None = None  # consecutive refusals of OUT{} before the run ends as Refused
     # answers `run.more(bound, amount, reason)`: truthy grants, and the bound rises by the amount
     extend: Callable[[Run, str, float, str], Awaitable[bool] | bool] = _grant
@@ -1369,10 +1370,14 @@ class Actor:
                         verdict = accept(run, fields)
                         if inspect.isawaitable(verdict):
                             verdict = await verdict
+                        if verdict is None or verdict is True:
+                            return Output(fields=fields)
+                        if isinstance(verdict, str):
+                            return verdict
+                        # an answer it does not know, `False` among them, refuses (ADR-0150/S8)
                         return (
-                            verdict
-                            if isinstance(verdict, str | BaseModel)
-                            else Output(fields=fields)
+                            f"{_hook_name(accept)} returned {type(verdict).__name__}, "
+                            "neither None, True nor a text"
                         )
 
                     judge.__name__ = _hook_name(request.accept)
@@ -1990,6 +1995,13 @@ class Actor:
                 why = (
                     f"refused: {_hook_name(hook)} returned {type(verdict).__name__}, "
                     f"neither a dict nor {spec.__name__}"
+                )
+                return Result(la.name, False, error=why, reason="refused")
+            if verdict is not None and not isinstance(verdict, dict | BaseModel):
+                # an answer it does not know, `False` among them, refuses: a gate fails closed
+                why = (
+                    f"refused: {_hook_name(hook)} returned {type(verdict).__name__}, "
+                    f"neither None, a text, a dict nor {spec.__name__}"
                 )
                 return Result(la.name, False, error=why, reason="refused")
         return request

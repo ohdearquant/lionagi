@@ -11,8 +11,8 @@ pip install "lionagi>=2.0.0b1"
 2.0 is a beta, so it is installed only when the version is named. `pip install lionagi` installs 1.x, which has
 [its own docs](https://ohdearquant.github.io/lionagi/).
 
-The extras `rich`, `pandas`, `graph` and `xml` add printing in color, data frames, drawings of a graph and XML. From the next
-beta, `mcp-http` adds MCP servers at an address. `pip install "lionagi[all]>=2.0.0b1"` installs them all.
+The extras `rich`, `pandas`, `graph` and `xml` add printing in color, data frames, drawings of a graph and XML, and
+`mcp-http` adds MCP servers at an address. `pip install "lionagi[all]>=2.0.0b1"` installs them all.
 
 ## Give it a key
 

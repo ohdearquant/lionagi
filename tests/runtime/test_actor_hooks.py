@@ -332,7 +332,9 @@ def test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_ref
         if la.alias == "a3":
             req.text = "changed in place"  # its own copy: nothing reaches the handler
             return None
-        return 5  # neither a verdict nor a replacement: the command runs as asked
+        return (
+            5  # neither a verdict nor a replacement: refused, as an answer it does not know (S10)
+        )
 
     out = run(
         actor,
@@ -351,7 +353,9 @@ def test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_ref
     assert failed.startswith("swap: ValidationError: 1 validation error for Echo")
     assert [out.record.get(a).meta["execution"] for a in ("a1", "a2")] == ["not executed"] * 2
     assert r["a3"].ok and r["a3"].value == "three"
-    assert r["a4"].ok and r["a4"].value == "four"
+    assert r["a4"].reason == "refused"
+    assert r["a4"].error == "refused: swap returned int, neither None, a text, a dict nor Echo"
+    assert out.record.get("a4").meta["execution"] == "not executed"
 
 
 def test_the_request_entered_and_the_return_before_the_after_hooks_ride_the_entry_as_copies(store):
